@@ -2,19 +2,14 @@ import SwiftUI
 
 @main
 struct StewardApp: App {
-    /// One hardcoded workspace until the sidebar (#7) drives selection from the store.
-    /// `TerminalSessionManager` keys its retained session off this `id`.
-    private static let hardcodedWorkspace = Workspace(
-        id: "steward",
-        name: "Steward",
-        path: "~/code/ghcom/adimoldovan/steward",
-        type: .code,
-        claudeCommand: "claude"
-    )
+    /// The single source of truth for the workspace list, loaded from the hand-editable
+    /// JSON5 config and observed by the sidebar. `@StateObject` so it's created once and
+    /// owned for the app's lifetime.
+    @StateObject private var store = WorkspaceStore()
 
     var body: some Scene {
         WindowGroup {
-            WorkspaceView(workspace: Self.hardcodedWorkspace)
+            WorkspaceListView(store: store)
                 .frame(minWidth: 900, minHeight: 520)
         }
     }

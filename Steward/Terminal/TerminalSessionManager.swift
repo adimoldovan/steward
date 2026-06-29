@@ -11,18 +11,26 @@ import Foundation
 /// `session(for:)` returns the *same* session on every later call — that identity is what
 /// keeps the running session alive across switches.
 ///
-/// `ObservableObject` is declared for the sidebar to come (#7): the running/stopped dot will
-/// observe session creation and eviction. It publishes nothing yet — see `sessions`.
+/// `ObservableObject` drives the sidebar's per-row status dot (#7) via `openWorkspaceIDs`,
+/// which is published as sessions are created and evicted.
 @MainActor
 final class TerminalSessionManager: ObservableObject {
     /// Process-wide instance. Held for the app's lifetime so sessions outlive any view.
     static let shared = TerminalSessionManager()
 
-    /// Live sessions by workspace id. Deliberately *not* `@Published`: it is mutated from
-    /// within `session(for:)`, which views call during `body` evaluation — publishing there
-    /// would trip SwiftUI's "modifying state during view update" guard. The session objects
-    /// it returns are observable in their own right, which is what the panes watch.
+    /// Live sessions by workspace id. Deliberately *not* `@Published`: the session objects
+    /// it returns are observable in their own right, which is what the panes watch; the
+    /// sidebar instead observes the lightweight `openWorkspaceIDs` mirror below.
     private var sessions: [Workspace.ID: WorkspaceSession] = [:]
+
+    /// Ids of workspaces with a live (retained) session, mirroring the keys of `sessions`.
+    /// Published so the sidebar's status dot (#7) reflects which workspaces are running a
+    /// background session. Mutated only alongside `sessions` in `session(for:)` / `evict`,
+    /// which run from a view's `.task` (open) or a user-action handler such as the sidebar's
+    /// delete (evict) — never during view-body evaluation — so publishing here can't trip
+    /// SwiftUI's "modifying state during view update" guard. (Per-pane running/stopped nuance
+    /// is deferred to #8.)
+    @Published private(set) var openWorkspaceIDs: Set<Workspace.ID> = []
 
     init() {}
 
@@ -39,6 +47,7 @@ final class TerminalSessionManager: ObservableObject {
         if let existing = sessions[workspace.id] { return existing }
         let session = WorkspaceSession(workspace: workspace)
         sessions[workspace.id] = session
+        openWorkspaceIDs.insert(workspace.id)
         return session
     }
 
@@ -51,6 +60,7 @@ final class TerminalSessionManager: ObservableObject {
     func evict(_ id: Workspace.ID) {
         sessions[id]?.stop()
         sessions[id] = nil
+        openWorkspaceIDs.remove(id)
     }
 }
 

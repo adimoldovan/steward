@@ -20,9 +20,10 @@ struct WorkspaceView: View {
     /// The resolved session for `workspace`. Held in `@State` and populated from a `.task`
     /// rather than looked up in `body`: `session(for:)` lazily *creates and spawns* the
     /// session, which is a side effect that must not run during view-body evaluation (SwiftUI
-    /// may evaluate `body` speculatively). Keying the task on `workspace.id` re-resolves when
-    /// the sidebar (#7) switches workspaces; the manager returns the cached session on a
-    /// revisit, so `claude` keeps running.
+    /// may evaluate `body` speculatively). The sidebar (#7) keys the detail by `workspace.id`,
+    /// so switching workspaces builds a *fresh* `WorkspaceView` and this `.task` runs anew;
+    /// the manager returns the cached session on a revisit, so `claude` keeps running. Keying
+    /// the task on `workspace.id` too is belt-and-suspenders should that outer `.id()` ever go.
     @State private var session: WorkspaceSession?
 
     var body: some View {

@@ -50,6 +50,25 @@ final class TerminalSessionManagerTests: XCTestCase {
         XCTAssertTrue(manager.hasSession(for: workspace.id))
     }
 
+    /// `openWorkspaceIDs` (the sidebar status-dot signal, #7) mirrors the live sessions:
+    /// empty initially, gains an id when a session opens, loses it on eviction.
+    func testOpenWorkspaceIDsTracksLiveSessions() {
+        let manager = TerminalSessionManager()
+        let workspace = makeWorkspace(id: "a")
+
+        XCTAssertTrue(manager.openWorkspaceIDs.isEmpty)
+
+        _ = manager.session(for: workspace)
+        XCTAssertEqual(manager.openWorkspaceIDs, [workspace.id])
+
+        // Re-requesting a cached session must not duplicate or change the set.
+        _ = manager.session(for: workspace)
+        XCTAssertEqual(manager.openWorkspaceIDs, [workspace.id])
+
+        manager.evict(workspace.id)
+        XCTAssertTrue(manager.openWorkspaceIDs.isEmpty)
+    }
+
     /// Eviction forgets the session; the next `session(for:)` builds a fresh one.
     func testEvictDropsSessionAndNextLookupRebuilds() {
         let manager = TerminalSessionManager()
