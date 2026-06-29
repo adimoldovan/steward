@@ -38,6 +38,9 @@ struct WorkspaceView: View {
         }
         .id(workspaceRootURL)
         .task(id: workspace.id) {
+            // Skip spawning the workspace's shells under UI testing — the file-browser tests
+            // don't need them, and launching `claude`/login shells on every run is slow and noisy.
+            guard ProcessInfo.processInfo.environment["STEWARD_UI_TESTING"] == nil else { return }
             session = TerminalSessionManager.shared.session(for: workspace)
         }
     }

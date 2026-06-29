@@ -51,6 +51,19 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "6.0"
 
+  StewardUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - StewardUITests
+    dependencies:
+      - target: Steward
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.adimoldovan.StewardUITests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+
 schemes:
   Steward:
     build:
@@ -59,3 +72,4 @@ schemes:
     test:
       targets:
         - StewardTests
+        - StewardUITests

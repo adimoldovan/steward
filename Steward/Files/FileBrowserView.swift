@@ -40,6 +40,14 @@ struct FileBrowserView: View {
     /// the watcher reports a change via `changeToken`.
     @State private var rootNode: FileNode?
 
+    /// The `List`'s selected row, mirrored from `activeURL`. The `List` binds to this `@State`
+    /// rather than straight to `activeURL` because SwiftUI invokes a selection binding's setter
+    /// *during* its view-update pass: writing `@Published` state (which `activeURL`/`FileTabs` are)
+    /// there is the "Publishing changes from within view updates" undefined behavior. Writing
+    /// `@State` during an update is fine, so the row highlight updates synchronously here, and the
+    /// tab-opening side effect runs from `.onChange` — after the update — where publishing is legal.
+    @State private var listSelection: URL?
+
     var body: some View {
         Group {
             if let rootNode {
@@ -65,26 +73,15 @@ struct FileBrowserView: View {
         }
     }
 
-    /// The list's selection, projected straight onto `activeURL` so there's a single source of
-    /// truth: reading it highlights the active file's row; setting it (a row click or keyboard
-    /// move) opens that file in the viewer's preview tab via `onOpen`, which is what advances
-    /// `activeURL`. Routing selection directly through the binding — rather than mirroring it into
-    /// a separate `@State` and reconciling with two `onChange`s — keeps the highlight correct
-    /// across the wholesale tree rebuilds the watcher triggers and removes the feedback path that
-    /// could drop or echo a click. The setter is invoked only on user selection, never when
-    /// `activeURL` changes externally, so an in-viewer tab switch updates the highlight without
-    /// re-firing `onOpen`.
-    private var selection: Binding<URL?> {
-        Binding(
-            get: { activeURL },
-            // Skip real directories: the viewer previews only files, so opening a folder would
-            // park a junk tab (and try to read the directory as a document). A symlink — even to a
-            // directory — is a leaf that opens, matching `FileNode` and `FileViewerView.previewState`.
-            set: { newValue in
-                guard let newValue, Self.isOpenable(newValue) else { return }
-                onOpen(newValue)
-            }
-        )
+    /// React to the user picking a row: open it in the viewer's preview tab. Guarded against
+    /// re-firing for a selection that merely mirrors the current `activeURL` (e.g. the
+    /// `activeURL → listSelection` sync below, or a tree rebuild), so an in-viewer tab switch
+    /// updates the highlight without re-opening. Skips real directories: the viewer previews only
+    /// files, so opening a folder would park a junk tab. A symlink — even to a directory — is a
+    /// leaf that opens, matching `FileNode` and `FileViewerView.previewState`.
+    private func selectionChanged(to newValue: URL?) {
+        guard let newValue, newValue != activeURL, Self.isOpenable(newValue) else { return }
+        onOpen(newValue)
     }
 
     /// Whether selecting `url` should open it in the viewer. False only for a *real* directory;
@@ -103,13 +100,22 @@ struct FileBrowserView: View {
     /// browser reads as "the contents of the workspace". `OutlineGroup` recurses through
     /// `children`, lazily loading each directory as it's expanded.
     private func tree(of rootNode: FileNode) -> some View {
-        List(selection: selection) {
+        List(selection: $listSelection) {
             OutlineGroup(rootNode.children ?? [], children: \.children) { node in
                 FileRow(node: node)
+                    // Fill the row and give it one uniform hit shape so a click anywhere on it —
+                    // crucially *on the name text*, not just the empty area beside it — registers.
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                     .tag(node.url)
-                    // The `List` handles the single-click selection (→ `onOpen`); this adds the
-                    // double-click-to-pin on top without suppressing it. Files only — pinning a
-                    // directory tab would just show the viewer's "folder" empty state.
+                    // Drive selection ourselves rather than leaning on the `List`'s native
+                    // row-click: that only fired in the cell's empty region, leaving clicks on the
+                    // row's own content (the name) dead — the real bug. A `count: 1` tap fires
+                    // immediately, so single-click stays instant (→ `onOpen` via `onChange`); a
+                    // `count: 2` tap then pins. Opening the preview tab on the first click and
+                    // promoting it on the second is the intended, lossless sequence (see `FileTabs`).
+                    // Files only — pinning a directory would just show the viewer's "folder" state.
+                    .simultaneousGesture(TapGesture(count: 1).onEnded { listSelection = node.url })
                     .simultaneousGesture(
                         TapGesture(count: 2).onEnded {
                             if !node.isDirectory { onOpenInNewTab(node.url) }
@@ -118,6 +124,14 @@ struct FileBrowserView: View {
             }
         }
         .listStyle(.sidebar)
+        // Open the picked file after the update pass (publishing `activeURL` is legal here).
+        .onChange(of: listSelection) { _, newValue in selectionChanged(to: newValue) }
+        // Keep the highlight tracking the active file when it changes from elsewhere — an in-viewer
+        // tab switch or close. The `!=` guard makes this a no-op echo when they already agree.
+        .onChange(of: activeURL) { _, newValue in
+            if listSelection != newValue { listSelection = newValue }
+        }
+        .onAppear { listSelection = activeURL }
         .overlay {
             if (rootNode.children ?? []).isEmpty {
                 ContentUnavailableView("Empty Folder", systemImage: "folder")
@@ -152,5 +166,6 @@ private struct FileRow: View {
             Image(systemName: node.isDirectory ? "folder" : "doc")
                 .foregroundStyle(node.isDirectory ? Color.accentColor : .secondary)
         }
+        .accessibilityIdentifier("file-row-\(node.name)")
     }
 }

@@ -84,13 +84,12 @@ struct FileViewerView: View {
             // Edit text files; fall back to QuickLook for images/PDFs/binaries that have no buffer.
             let document = documents.document(for: url)
             if document.isText {
-                // `.id(url)` ties the editor's identity to the file, so switching the active tab
-                // tears down the old `SourceEditor` and builds a fresh one for the new document.
-                // Without it SwiftUI keeps the same editor in this position and only swaps the
-                // bound `document`; `CodeEditSourceEditor` doesn't reset its text storage on a bare
-                // binding swap, so the previously opened file's content would stay on screen.
+                // Deliberately *no* `.id(url)`: a stable identity lets `EditorPane` keep one
+                // `TextViewController` alive and swap files via `setText` (see its doc comment),
+                // instead of tearing down and rebuilding the whole AppKit editor on every switch —
+                // that rebuild was the file-switch freeze (#21).
                 EditorPane(document: document)
-                    .id(url)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 QuickLookPreview(url: url, reloadToken: reloadToken)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -231,37 +230,192 @@ private struct FileTabChip: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
         .onHover { hovering = $0 }
+        .accessibilityIdentifier("file-tab-\(tab.url.lastPathComponent)")
     }
 }
 
-/// The editable code editor for a text file: `SourceEditor` (CodeEditSourceEditor) bound to the
-/// document's buffer and editor state, with syntax highlighting for its detected language. Edits
-/// flow back into `document.text` (flipping its dirty flag); Cmd-S in the viewer saves.
-private struct EditorPane: View {
+/// The editable code editor for a text file. Wraps `CodeEditSourceEditor`'s `TextViewController`
+/// directly (rather than the stock `SourceEditor` SwiftUI view) so a single controller — its whole
+/// AppKit hierarchy and async `TreeSitterClient` — is **reused** across file switches: changing the
+/// active file calls `setText` on the existing controller instead of rebuilding it. The stock view
+/// can't do this (it treats its text binding as one-way and only reloads on a SwiftUI identity
+/// change), which is why the old `.id(url)`-per-file approach rebuilt everything and froze the UI
+/// on each switch (#21).
+///
+/// This couples us to the controller's internals — `init`, `setText`, `cursorPositions`,
+/// `scrollView` — but those are all `public`. The work the stock view did for us is re-wired here:
+/// theme (light/dark) via `configuration`, per-file cursor/scroll restore via `SourceEditorState`,
+/// the detected `language`, and the dirty-text write-back via a `TextViewCoordinator`.
+///
+/// Because the vended controller is a single shared instance it must be presented in one place at a
+/// time — fine with the viewer's one-editor model.
+private struct EditorPane: NSViewControllerRepresentable {
     @ObservedObject var document: FileDocument
 
     /// Read so the theme recomputes when the user switches light/dark; also used to resolve the
     /// system colors for the matching appearance.
     @Environment(\.colorScheme) private var colorScheme
 
-    var body: some View {
-        SourceEditor(
-            $document.text,
-            language: document.language,
-            configuration: SourceEditorConfiguration(
-                appearance: .init(
-                    theme: .stewardDefault(for: nsAppearance),
-                    font: .monospacedSystemFont(ofSize: 12, weight: .regular),
-                    wrapLines: false
-                )
-            ),
-            state: $document.editorState
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSViewController(context: Context) -> TextViewController {
+        context.coordinator.makeController(for: document, appearance: nsAppearance)
+    }
+
+    func updateNSViewController(_ controller: TextViewController, context: Context) {
+        context.coordinator.sync(controller: controller, document: document, appearance: nsAppearance)
     }
 
     private var nsAppearance: NSAppearance {
         NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua) ?? NSApp.effectiveAppearance
+    }
+
+    /// Keeps the reused `TextViewController` in sync with whichever `FileDocument` is active, and
+    /// carries the editor's per-file state across switches. A `TextViewCoordinator` so it can write
+    /// text changes back into the document (the dirty-dot signal) without re-mounting the editor.
+    /// The controller holds coordinators weakly, so SwiftUI's retention of this instance keeps it
+    /// alive for the editor's lifetime.
+    // `@preconcurrency`: `TextViewCoordinator`'s callbacks are declared `nonisolated`, but the
+    // controller only ever invokes them on the main thread (text editing is main-thread work), so
+    // the main-actor methods below satisfy them with a runtime isolation check rather than a static
+    // one.
+    @MainActor
+    final class Coordinator: @preconcurrency TextViewCoordinator {
+        /// The currently displayed document. Weak: the `FileDocumentStore` owns it for as long as
+        /// the tab is open, and this coordinator must not outlive that.
+        private weak var document: FileDocument?
+        /// The bound document's URL, used to detect a file switch (`document` alone can't be
+        /// compared once it's been repointed).
+        private var boundURL: URL?
+
+        /// The last-built editor configuration and the appearance it was built for. The theme
+        /// resolves 15 system colors through an appearance-switching context, which is wasteful to
+        /// redo on every `sync` (i.e. every keystroke) when only the light/dark appearance actually
+        /// affects it — so it's cached and rebuilt only when the appearance changes.
+        private var cachedConfiguration: SourceEditorConfiguration?
+        private var cachedAppearanceName: NSAppearance.Name?
+
+        /// True while we're pushing text *into* the controller from `sync` (a file switch or disk
+        /// reload). `setText` synchronously fires `textViewDidChangeText`; that callback must not
+        /// write the value back into the document, because `sync` runs inside a SwiftUI view update
+        /// and mutating `@Published var text` there trips "Publishing changes from within view
+        /// updates". The value being applied already equals the document's, so skipping is correct.
+        private var isApplyingTextToController = false
+
+        /// Point the coordinator at `document` so text write-back targets it.
+        func bind(to document: FileDocument) {
+            self.document = document
+            self.boundURL = document.url
+        }
+
+        /// Build the single `TextViewController` for `document`, installing this coordinator. The
+        /// guard suppresses any text-change echo the controller's construction might emit, since
+        /// `makeNSViewController` runs inside a SwiftUI view update where publishing is illegal.
+        func makeController(for document: FileDocument, appearance: NSAppearance) -> TextViewController {
+            bind(to: document)
+            isApplyingTextToController = true
+            defer { isApplyingTextToController = false }
+            return TextViewController(
+                string: document.text,
+                language: document.language,
+                configuration: configuration(for: appearance),
+                cursorPositions: document.editorState.cursorPositions ?? [],
+                coordinators: [self]
+            )
+        }
+
+        /// The editor configuration for `appearance`, rebuilt only when the appearance changes.
+        func configuration(for appearance: NSAppearance) -> SourceEditorConfiguration {
+            if let cachedConfiguration, cachedAppearanceName == appearance.name {
+                return cachedConfiguration
+            }
+            let configuration = SourceEditorConfiguration(
+                appearance: .init(
+                    theme: .stewardDefault(for: appearance),
+                    font: .monospacedSystemFont(ofSize: 12, weight: .regular),
+                    wrapLines: false
+                )
+            )
+            cachedConfiguration = configuration
+            cachedAppearanceName = appearance.name
+            return configuration
+        }
+
+        /// Reconcile the live controller with the document SwiftUI now wants shown.
+        func sync(controller: TextViewController, document newDocument: FileDocument, appearance: NSAppearance) {
+            if boundURL != newDocument.url {
+                // Switching files. Stash the outgoing file's cursor/scroll so returning to it
+                // restores where you were, then load the incoming file into the same controller.
+                if let outgoing = document {
+                    outgoing.editorState.cursorPositions = controller.cursorPositions
+                    outgoing.editorState.scrollPosition = controller.scrollView.contentView.bounds.origin
+                }
+                // Repoint *before* `setText`: the text it triggers flows through
+                // `textViewDidChangeText`, which must write into the new document, not the old one.
+                bind(to: newDocument)
+                controller.language = newDocument.language
+                applyText(newDocument.text, to: controller)
+                restore(newDocument.editorState, into: controller)
+            } else if controller.text != newDocument.text {
+                // Same file, but its buffer changed underneath us — a clean buffer reloaded from
+                // disk by `reconcile` (#11). A dirty buffer stays equal to the controller's text
+                // (write-back keeps them in sync), so an in-progress edit is never clobbered.
+                // Preserve the caret/scroll across the in-place reload so an external edit to the
+                // open file doesn't bounce the user to the top.
+                let preserved = SourceEditorState(
+                    cursorPositions: controller.cursorPositions,
+                    scrollPosition: controller.scrollView.contentView.bounds.origin
+                )
+                applyText(newDocument.text, to: controller)
+                restore(preserved, into: controller)
+            }
+
+            // Theme/appearance changes arrive as a new configuration; the diff avoids restyle churn.
+            let configuration = configuration(for: appearance)
+            if controller.configuration != configuration {
+                controller.configuration = configuration
+            }
+        }
+
+        /// Restore a file's saved cursor selection and scroll offset (mirrors what the stock
+        /// `SourceEditor` does from its state binding). `setText` resets both, so this runs after.
+        private func restore(_ state: SourceEditorState, into controller: TextViewController) {
+            if let positions = state.cursorPositions, !positions.isEmpty {
+                controller.setCursorPositions(positions, scrollToVisible: false)
+            }
+            guard let scrollPosition = state.scrollPosition else { return }
+            // Defer the scroll: right after `setText` the text view's lines are laid out lazily, so
+            // the document isn't yet tall enough and `scroll(_:to:)` would clamp a deep offset to a
+            // shorter height — landing the user above where they left off. Re-check `boundURL` on the
+            // next runloop so a rapid re-switch before this fires doesn't scroll the wrong file.
+            let targetURL = boundURL
+            Task { @MainActor [weak self, weak controller] in
+                guard let self, let controller, self.boundURL == targetURL else { return }
+                controller.scrollView.scroll(controller.scrollView.contentView, to: scrollPosition)
+                controller.scrollView.reflectScrolledClipView(controller.scrollView.contentView)
+            }
+        }
+
+        /// Push `text` into the controller, marking it as a representable-driven change so the
+        /// resulting `textViewDidChangeText` doesn't echo it back into the (published) document.
+        private func applyText(_ text: String, to controller: TextViewController) {
+            isApplyingTextToController = true
+            controller.setText(text)
+            isApplyingTextToController = false
+        }
+
+        // MARK: TextViewCoordinator
+
+        func prepareCoordinator(controller: TextViewController) {}
+
+        /// The text view's contents changed: push them into the document so `isDirty` flips and the
+        /// tab's unsaved dot lights up. Skipped while we're applying text *to* the controller (a
+        /// file switch or disk reload from `sync`): that value already equals the document's, and
+        /// writing the `@Published` text during `sync`'s view-update phase is undefined behavior.
+        func textViewDidChangeText(controller: TextViewController) {
+            guard !isApplyingTextToController else { return }
+            document?.text = controller.text
+        }
     }
 }
 

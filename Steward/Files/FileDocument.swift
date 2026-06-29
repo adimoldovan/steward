@@ -28,8 +28,11 @@ final class FileDocument: ObservableObject, Identifiable {
     /// The contents as last loaded from / saved to disk. `text != savedText` ⇒ unsaved edits.
     @Published private(set) var savedText: String = ""
 
-    /// The editor's cursor/scroll/selection state, persisted across tab switches.
-    @Published var editorState = SourceEditorState()
+    /// The editor's cursor/scroll/selection state, persisted across tab switches. Deliberately
+    /// **not** `@Published`: no view observes it (the editor reads/writes it imperatively via its
+    /// `NSViewControllerRepresentable`), and the editor saves into it from within a SwiftUI view
+    /// update — publishing there trips "Publishing changes from within view updates".
+    var editorState = SourceEditorState()
 
     nonisolated var id: URL { url }
 
