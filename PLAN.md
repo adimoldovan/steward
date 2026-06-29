@@ -41,6 +41,10 @@ NavigationSplitView
   markdown/code/PDF/images natively, no custom rendering.
 - **File browser:** SwiftUI `OutlineGroup`/`List` over a `FileNode` model built lazily from
   `FileManager`; skip `.git`, `node_modules`, etc. Selecting a file drives the viewer.
+- **Live refresh:** a file-system watcher (FSEvents or a `DispatchSource` vnode/path monitor
+  on the workspace root) refreshes the tree as Claude creates/edits/deletes files, and
+  reloads `QLPreviewView` when the selected file changes on disk — otherwise the browser and
+  viewer go stale within seconds, and watching files Claude touches is the whole point.
 
 ### Critical design point — terminal session lifetime
 Terminals must **survive workspace switches** so `claude` keeps running when you navigate
@@ -50,14 +54,25 @@ away and back. SwiftUI recreates views freely, so the `NSView` terminal instance
 - `TerminalSessionManager` (singleton/`ObservableObject`) keyed by workspace id holds the
   two `LocalProcessTerminalView` instances, created lazily on first open.
 - `NSViewRepresentable.makeNSView` returns the cached instance instead of constructing one.
-- Explicit "restart session" controls per pane.
+- Explicit **restart** and **stop/close** controls per pane — close releases the pty +
+  `claude` process to reclaim resources, not just restart.
+- Otherwise sessions are retained indefinitely, so N open workspaces = 2 ptys + a live
+  `claude` each, running in the background (CPU, memory, ongoing token use). The sidebar
+  status dot reflects **running vs. stopped** so background sessions stay visible; an
+  idle-eviction policy is optional.
 
 ### Workspace config
 Hand-editable JSON at `~/.config/steward/workspaces.json` (developer-friendly; readable
 once sandbox is off). Loaded/saved by a `WorkspaceStore` (`ObservableObject`) supporting
 add / remove / reorder.
 
-```json
+Parsed with `JSONSerialization` using `.json5Allowed` (macOS 12+) so the file may contain
+`//` comments and trailing commas — plain `JSONDecoder` rejects both, which would otherwise
+break hand-editing. `path` may use `~` (expanded via `expandingTildeInPath` before use).
+Because both the app and a hand-edit can write this file, either watch it and reload on
+external change, or treat hand-edits as "app closed only" so the app never clobbers them.
+
+```json5
 {
   "workspaces": [
     {
@@ -73,10 +88,14 @@ add / remove / reorder.
 ```
 
 ### Launching processes correctly
-- Spawn the user's `$SHELL` as a **login interactive** shell with `cwd = workspace.path`
-  so PATH/env match the user's terminal (Claude on PATH).
-- Claude pane: after the shell starts, send `claude\n` (configurable via `claudeCommand`).
-  Using a real shell means that if Claude exits, a usable prompt remains.
+- Spawn the user's `$SHELL` as a **login interactive** shell via
+  `startProcess(executable: shell, args: ["-l", "-i"], currentDirectory: workspace.path)`
+  so PATH/env match the user's terminal (Claude on PATH). Login shells **inherit** this cwd
+  (they don't auto-`cd` to `$HOME`), so no `cd` keystroke is needed.
+- Claude pane: once the shell is ready (on the process-launched callback, not immediately
+  after `startProcess`), send `claude\n` (configurable via `claudeCommand`) — this only
+  launches the command; the directory is already set. Using a real shell means that if
+  Claude exits, a usable prompt remains.
 - Free pane: just the login shell in the workspace path.
 
 ### External-app bridges (keep, even though embedding)
@@ -90,37 +109,62 @@ Toolbar actions so the in-app viewer handles quick looks while real editing stil
 window/quit. Implemented via SwiftUI `Commands` / `NSEvent` monitor (SwiftTerm captures
 keystrokes, so app-level shortcuts must be registered above the terminal).
 
+### Edge cases & failure handling
+Fail gracefully (personal app, but these are the common silent breakers):
+- Workspace `path` missing / not a directory → inline error in the detail view; don't spawn.
+- `claude` not on `PATH` → the shell prints its own "command not found" and the pane stays a
+  usable prompt (free, since we launch via the shell); `claudeCommand` can be an absolute path.
+- Shell spawn failure → surface it in the pane rather than crashing.
+- Malformed `workspaces.json` → surface the parse error, keep the app usable, and **do not
+  overwrite** the file (avoid clobbering hand-edits).
+- `~`-prefixed paths → expand via `expandingTildeInPath` before any use.
+
 ## Project setup
 
-- `git init` (repo is currently empty, non-git).
+- Repo is **already a git repo** (`main`, with a remote) — no `git init` needed; the
+  Swift/Xcode `.gitignore` is in place.
 - **XcodeGen** (`project.yml` → generated `.xcodeproj`, gitignored) so the project
   definition stays text-based, diffable, and Claude-editable — avoids hand-editing
   `.pbxproj`. (Fallback: a plain committed `.xcodeproj` if XcodeGen is unwanted.)
 - macOS App target, SwiftUI lifecycle, deployment target current macOS.
 - **Disable App Sandbox** in entitlements (required by SwiftTerm for shell/file access).
-  App is locally/ad-hoc signed; note first-launch Gatekeeper may need right-click→Open.
-- SPM dependency: SwiftTerm. QuickLook is a system framework (no dep).
+  Even unsandboxed, macOS still gates `~/Documents`, `~/Desktop`, `~/Downloads`, and external
+  volumes behind TCC consent prompts — relevant for `vault`/`docs` workspaces living there;
+  `~/code` paths are unaffected.
+- App is locally/ad-hoc signed. Locally built/run apps aren't quarantined, so the
+  right-click→Open Gatekeeper step is only needed if the app is moved via a quarantining
+  channel (download/AirDrop).
+- SPM dependency: **SwiftTerm, pinned to a tagged version** in `project.yml` (its API has
+  evolved, e.g. the newer Subprocess path); to fully lock resolution, un-ignore and commit
+  `Package.resolved` (currently in `.gitignore`). QuickLook is a system framework (no dep).
 
 ## Build milestones (risk-first ordering)
 
 1. **M1 — Prove the hard part.** Scaffold (XcodeGen + SwiftTerm + sandbox off). One
    hardcoded workspace; render **two live embedded terminals**, pane 1 auto-running
-   `claude`, pane 2 a free shell, both in the workspace path.
+   `claude`, pane 2 a free shell, both in the workspace path. **Validate the caching bet
+   here too:** a manual toggle that tears down and recreates the SwiftUI view must return the
+   *same* terminal instance (Claude keeps running) — proving the retained-`NSView` pattern
+   before M2 builds the store on it.
 2. **M2 — Workspaces.** `WorkspaceStore` + JSON config; sidebar list with selection;
    add/remove/reorder; `TerminalSessionManager` caching so sessions survive switches.
-3. **M3 — Files.** Lazy file browser + `QLPreviewView` viewer wired to selection.
+3. **M3 — Files.** Lazy file browser + `QLPreviewView` viewer wired to selection, plus a
+   file-system watcher that refreshes the tree and reloads the preview on disk changes.
 4. **M4 — Polish.** External-app bridges, `⌘1..9`/focus shortcuts, persisted UI state
    (last workspace, window size, split positions), sidebar status indicators.
 
 ## Key files (to be created)
-- `project.yml`, `.gitignore`
+- `project.yml` (`.gitignore` already present)
 - `Steward/StewardApp.swift` (app + `Commands`)
 - `Steward/Models/Workspace.swift`, `Steward/Stores/WorkspaceStore.swift`
 - `Steward/Terminal/TerminalSessionManager.swift`, `Steward/Terminal/TerminalPaneView.swift`
-- `Steward/Files/FileBrowserView.swift`, `Steward/Files/FileViewerView.swift`
+- `Steward/Files/FileBrowserView.swift`, `Steward/Files/FileViewerView.swift`,
+  `Steward/Files/FileSystemWatcher.swift`
 - `Steward/Views/WorkspaceListView.swift`, `Steward/Views/WorkspaceView.swift`
 - `Steward/Services/ExternalApps.swift`
 - `Steward/Steward.entitlements` (sandbox disabled)
+- `StewardTests/` — unit tests for `WorkspaceStore` (JSON round-trip) and `FileNode` tree
+  building (the pure-logic parts most likely to break silently)
 
 ## Verification (end-to-end)
 1. `xcodegen generate` then `xcodebuild -scheme Steward build` (and/or open in Xcode, ⌘R).
@@ -128,6 +172,8 @@ keystrokes, so app-level shortcuts must be registered above the terminal).
 3. Confirm: pane 1 launches `claude` in the workspace path; pane 2 is a usable shell;
    running a long command in pane 2 works.
 4. File tree lists files (no `.git`/`node_modules`); clicking a `.md`/image/PDF previews it.
+   Create/delete a file from a terminal → the tree updates live; editing the open file
+   refreshes the preview.
 5. Switch to another workspace and back → **Claude is still running** (session survived).
 6. "Open in VS Code" opens the folder; Obsidian opens for a `vault` workspace.
 7. `⌘1..9` switches workspaces; relaunch app → last workspace + layout restored.
