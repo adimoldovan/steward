@@ -149,8 +149,9 @@ struct WorkspaceListView: View {
 private struct WorkspaceRow: View {
     let workspace: Workspace
 
-    /// Observed so the status dot updates as sessions open and close. The manager is a shared
-    /// singleton this row doesn't own, so `@ObservedObject` (not `@StateObject`) is correct.
+    /// Observed so the status dot tracks `runningWorkspaceIDs` as panes start and stop. The
+    /// manager is a shared singleton this row doesn't own, so `@ObservedObject` (not
+    /// `@StateObject`) is correct.
     @ObservedObject private var sessions = TerminalSessionManager.shared
 
     var body: some View {
@@ -158,7 +159,7 @@ private struct WorkspaceRow: View {
             Circle()
                 .fill(statusColor)
                 .frame(width: 8, height: 8)
-                .accessibilityLabel(hasOpenSession ? "Session open" : "No session")
+                .accessibilityLabel(isRunning ? "Running" : "Stopped")
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(workspace.name)
@@ -177,16 +178,16 @@ private struct WorkspaceRow: View {
         .padding(.vertical, 2)
     }
 
-    /// True while a background session is open for this workspace. This is "a session exists,"
-    /// not per-pane running/stopped — that nuance is #8; here it's the available signal
-    /// (PLAN.md, status dot).
-    private var hasOpenSession: Bool {
-        sessions.openWorkspaceIDs.contains(workspace.id)
+    /// True while this workspace has at least one running pane (#8). Distinct from "a session is
+    /// cached": stopping both panes frees their processes but keeps the session, so this goes
+    /// false — and the dot gray — even though the workspace is still open.
+    private var isRunning: Bool {
+        sessions.runningWorkspaceIDs.contains(workspace.id)
     }
 
-    /// Green when a session is live in the background, gray otherwise.
+    /// Green while a pane is running in the background, gray when stopped or never opened.
     private var statusColor: Color {
-        hasOpenSession ? .green : Color.secondary.opacity(0.5)
+        isRunning ? .green : Color.secondary.opacity(0.5)
     }
 }
 

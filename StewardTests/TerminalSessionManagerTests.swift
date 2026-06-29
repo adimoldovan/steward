@@ -50,7 +50,7 @@ final class TerminalSessionManagerTests: XCTestCase {
         XCTAssertTrue(manager.hasSession(for: workspace.id))
     }
 
-    /// `openWorkspaceIDs` (the sidebar status-dot signal, #7) mirrors the live sessions:
+    /// `openWorkspaceIDs` (which workspaces have a cached session) mirrors the live sessions:
     /// empty initially, gains an id when a session opens, loses it on eviction.
     func testOpenWorkspaceIDsTracksLiveSessions() {
         let manager = TerminalSessionManager()
@@ -98,4 +98,71 @@ final class TerminalSessionManagerTests: XCTestCase {
         XCTAssertEqual(session.claude.path, workspace.expandedPath)
         XCTAssertEqual(session.shell.path, workspace.expandedPath)
     }
+
+    /// A session whose panes never spawned (invalid path) is *open* but not *running*: it
+    /// belongs to `openWorkspaceIDs` (cached) yet stays out of `runningWorkspaceIDs` (the
+    /// sidebar dot signal, #8), so the dot reads stopped while the session is still cached.
+    func testOpenButStoppedSessionIsNotRunning() {
+        let manager = TerminalSessionManager()
+        let workspace = makeWorkspace(id: "a")
+
+        let session = manager.session(for: workspace)
+
+        XCTAssertFalse(session.isRunning)
+        XCTAssertTrue(manager.openWorkspaceIDs.contains(workspace.id))
+        XCTAssertFalse(manager.runningWorkspaceIDs.contains(workspace.id))
+    }
+
+    /// `runningWorkspaceIDs` tracks a real session's live processes: a session spawned in a
+    /// valid directory is running on open, drops out of the set when both panes are stopped,
+    /// and the session itself reports the aggregate via `isRunning`. Eviction is the cleanup
+    /// path and must also leave the set. This is the only test here that launches real shells,
+    /// so it creates a temp directory and tears the session down in a `defer`.
+    func testRunningWorkspaceIDsTracksLiveProcesses() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("steward-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer {
+            managerCleanup?.evict("live")
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        let manager = TerminalSessionManager()
+        managerCleanup = manager
+        let workspace = Workspace(id: "live", name: "live", path: dir.path, type: .code)
+
+        let session = manager.session(for: workspace)
+        // Real spawn sets `isRunning` synchronously; the manager forwards it on subscribe.
+        XCTAssertTrue(session.isRunning)
+        XCTAssertTrue(manager.runningWorkspaceIDs.contains("live"))
+
+        // Stopping ONE pane must keep the workspace running — the other pane is still alive,
+        // still burning CPU/tokens. This exercises the aggregate `||` the feature hinges on:
+        // the dot stays green until *both* panes are down.
+        session.shell.stop()
+        XCTAssertTrue(session.isRunning)
+        XCTAssertTrue(manager.runningWorkspaceIDs.contains("live"))
+
+        // Stopping the second pane frees the last process: now stopped, but the session stays
+        // cached — out of the running set, still in the open set.
+        session.claude.stop()
+        XCTAssertFalse(session.isRunning)
+        XCTAssertFalse(manager.runningWorkspaceIDs.contains("live"))
+        XCTAssertTrue(manager.openWorkspaceIDs.contains("live"))
+
+        // Restarting a stopped pane re-arms the dot: the start/restart transition puts the
+        // workspace back in the running set.
+        session.claude.restart()
+        XCTAssertTrue(session.isRunning)
+        XCTAssertTrue(manager.runningWorkspaceIDs.contains("live"))
+
+        // Eviction forgets the session entirely and clears it from the running set too.
+        manager.evict("live")
+        XCTAssertFalse(manager.runningWorkspaceIDs.contains("live"))
+        XCTAssertFalse(manager.openWorkspaceIDs.contains("live"))
+    }
+
+    /// Holds the one manager whose session spawns real shells so the `defer`ed cleanup can tear
+    /// it down even if the test exits early — guarding against leaking the child processes.
+    private var managerCleanup: TerminalSessionManager?
 }
