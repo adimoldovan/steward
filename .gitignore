@@ -1,0 +1,20 @@
+# Xcode / Swift
+*.xcodeproj/
+!*.xcodeproj/project.pbxproj
+xcuserdata/
+DerivedData/
+build/
+.build/
+*.xcworkspace/
+!default.xcworkspace
+
+# XcodeGen generates the project; keep project.yml, ignore the output
+# (uncomment if Steward.xcodeproj is generated rather than committed)
+# Steward.xcodeproj/
+
+# SPM
+.swiftpm/
+Package.resolved
+
+# macOS
+.DS_Store
