@@ -20,6 +20,11 @@ final class TerminalController: ObservableObject {
     let shell: String
 
     /// True while the shell process is alive.
+    ///
+    /// `terminate()` is synchronous and, in SwiftTerm 1.13, cancels the process
+    /// monitor — so an explicit stop/restart fires no `processTerminated` callback
+    /// (only a *natural* exit does). `isRunning` is therefore set directly on
+    /// start/stop and cleared by `processTerminated` for the natural-exit case.
     @Published private(set) var isRunning = false
     /// Set when the workspace path is missing or not a directory; nil otherwise.
     @Published private(set) var startupError: String?
@@ -41,7 +46,30 @@ final class TerminalController: ObservableObject {
     /// would race shell initialization (PLAN.md, "Launching processes correctly").
     func start() {
         guard !isRunning else { return }
+        spawn()
+    }
 
+    /// Restart the shell from scratch: terminate the current process, then relaunch.
+    ///
+    /// `terminate()` synchronously kills the old shell (firing no callback), so the
+    /// new process is spawned immediately and `isRunning` stays `true` throughout —
+    /// no flicker to `false`.
+    func restart() {
+        if isRunning {
+            terminalView.terminate()
+        }
+        spawn()
+    }
+
+    /// Terminate the shell, releasing the pty and child process to reclaim resources.
+    func stop() {
+        guard isRunning else { return }
+        terminalView.terminate()
+        isRunning = false
+    }
+
+    /// Validate the path, arm the optional first-output command, and spawn the shell.
+    private func spawn() {
         var isDirectory: ObjCBool = false
         let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
         guard exists, isDirectory.boolValue else {
@@ -65,26 +93,21 @@ final class TerminalController: ObservableObject {
             currentDirectory: path
         )
     }
-
-    /// Restart the shell from scratch: terminate the current process, then relaunch.
-    func restart() {
-        stop()
-        start()
-    }
-
-    /// Terminate the shell, releasing the pty and child process to reclaim resources.
-    func stop() {
-        guard isRunning else { return }
-        terminalView.terminate()
-        isRunning = false
-    }
 }
 
 // The delegate protocol is not actor-isolated, so the conformance methods are
 // `nonisolated`; the one that touches main-actor state hops back onto the actor.
 extension TerminalController: LocalProcessTerminalViewDelegate {
+    // Reached only when the shell exits on its own (e.g. the user types `exit`);
+    // an explicit `terminate()` cancels the monitor and fires no callback.
+    //
+    // SwiftTerm delivers this on `DispatchQueue.main` (its `LocalProcess` is created
+    // with the default queue), so we update synchronously via `assumeIsolated`.
+    // Deferring with `Task { @MainActor }` would push the `isRunning = false` to a
+    // later main-actor turn, letting a Restart/Start click that lands in between
+    // desync the flag against a freshly-spawned shell.
     nonisolated func processTerminated(source: TerminalView, exitCode: Int32?) {
-        Task { @MainActor in self.isRunning = false }
+        MainActor.assumeIsolated { isRunning = false }
     }
 
     nonisolated func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
