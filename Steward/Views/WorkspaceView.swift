@@ -65,9 +65,45 @@ struct WorkspaceView: View {
             }
             .help("M1 check: tear down and rebuild the terminal panes — the running "
                 + "claude session should survive (retained-NSView caching).")
+
+            cachingValidationReadout
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
+    }
+
+    /// M1 caching-validation readout (temporary; removed with the toggle in M2).
+    /// After "Recreate terminal views" forces a SwiftUI rebuild, this confirms
+    /// `makeNSView` re-ran (the vend count climbs past its initial value) yet handed back
+    /// the same cached `NSView` for both panes — the retained-NSView guarantee. The claude
+    /// pane's still-green status dot proving the process survived completes the check.
+    @ViewBuilder
+    private var cachingValidationReadout: some View {
+        // Only a pane that actually vended a view has something to attest to: a pane
+        // showing its startup-error branch never calls makeNSView, leaving its default
+        // `reusedSameInstance == true` — which must not read as a passing verdict.
+        let bothVended = claude.viewVendCount > 0 && shell.viewVendCount > 0
+        let cachingHeld = claude.reusedSameInstance && shell.reusedSameInstance
+        VStack(spacing: 4) {
+            Text("makeNSView vended — claude ×\(claude.viewVendCount), shell ×\(shell.viewVendCount)")
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            // Claim a verdict only once the user has actually pressed Recreate (token != 0,
+            // robust to the wrapping increment) and both panes have vended. A vend count
+            // above 1 can also come from window restoration or AppKit re-hosting, so the
+            // count alone wouldn't prove the toggle exercised the rebuild path.
+            if paneRecreationToken != 0 && bothVended {
+                Label(
+                    cachingHeld
+                        ? "Same terminal instances reused after recreation"
+                        : "A new terminal instance appeared — caching broke",
+                    systemImage: cachingHeld ? "checkmark.seal.fill" : "xmark.octagon.fill"
+                )
+                .foregroundStyle(cachingHeld ? .green : .red)
+            }
+        }
+        .font(.caption)
+        .multilineTextAlignment(.center)
     }
 }
 

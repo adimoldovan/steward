@@ -29,6 +29,22 @@ final class TerminalController: ObservableObject {
     /// Set when the workspace path is missing or not a directory; nil otherwise.
     @Published private(set) var startupError: String?
 
+    /// M1 caching validation (temporary; removed with the toggle in M2). Counts how
+    /// many times `TerminalPaneView.makeNSView` has vended a terminal view. A value
+    /// above 1 means SwiftUI rebuilt the representable and re-ran `makeNSView` at least
+    /// once. Paired with `reusedSameInstance` and the still-green status dot, it shows
+    /// the retained-NSView bet holds: a rebuild re-ran `makeNSView`, yet the same view
+    /// (and its live `claude`) came back rather than a freshly constructed one.
+    @Published private(set) var viewVendCount = 0
+    /// True while `makeNSView` has vended the *same* instance on every call. Each vend is
+    /// compared against the previous one (`lastVendedViewID`), so this genuinely flips to
+    /// false if `makeNSView` is ever changed to construct a new view per call — the exact
+    /// failure mode (claude restarting on every rebuild) this issue exists to rule out.
+    @Published private(set) var reusedSameInstance = true
+    /// Identity of the most recently vended terminal view, for the cross-vend comparison
+    /// in `noteViewVended`. An `ObjectIdentifier` so no extra strong reference is held.
+    private var lastVendedViewID: ObjectIdentifier?
+
     init(path: String, command: String? = nil, shell: String? = nil) {
         self.path = (path as NSString).expandingTildeInPath
         self.command = command
@@ -66,6 +82,17 @@ final class TerminalController: ObservableObject {
         guard isRunning else { return }
         terminalView.terminate()
         isRunning = false
+    }
+
+    /// Record that `TerminalPaneView.makeNSView` vended `view`, and confirm it is the
+    /// same instance vended last time (the caching guarantee). Drives the M1 validation
+    /// readout. Callers defer this off the current SwiftUI update cycle, since
+    /// `makeNSView` runs mid-render.
+    func noteViewVended(_ view: ReadyDetectingTerminalView) {
+        viewVendCount += 1
+        let id = ObjectIdentifier(view)
+        if let lastVendedViewID, lastVendedViewID != id { reusedSameInstance = false }
+        lastVendedViewID = id
     }
 
     /// Validate the path, arm the optional first-output command, and spawn the shell.
@@ -156,7 +183,13 @@ struct TerminalPaneView: NSViewRepresentable {
     @ObservedObject var controller: TerminalController
 
     func makeNSView(context: Context) -> ReadyDetectingTerminalView {
-        controller.terminalView
+        let view = controller.terminalView
+        // Record the vend off the current update cycle: makeNSView runs inside SwiftUI's
+        // view update, and mutating the controller's @Published counters synchronously
+        // here would modify observed state mid-render. A beat's delay is fine for a
+        // validation readout.
+        Task { @MainActor [controller] in controller.noteViewVended(view) }
+        return view
     }
 
     func updateNSView(_ nsView: ReadyDetectingTerminalView, context: Context) {}
