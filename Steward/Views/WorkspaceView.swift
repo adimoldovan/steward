@@ -26,19 +26,17 @@ struct WorkspaceView: View {
     /// the task on `workspace.id` too is belt-and-suspenders should that outer `.id()` ever go.
     @State private var session: WorkspaceSession?
 
-    /// The file currently selected in the browser, which `FileViewerView` previews. Reset per
-    /// workspace because this view is rebuilt with a fresh identity on every workspace switch
-    /// (see `WorkspaceListView`).
-    @State private var selectedFile: URL?
-
     var body: some View {
-        HSplitView {
-            fileColumn
-                .frame(minWidth: 180, idealWidth: 240, maxWidth: 360)
-
+        // Three columns left-to-right: file browser, file viewer, terminals. The browser and
+        // viewer sit side by side (viewer to the right of the browser as the 3rd column overall)
+        // rather than stacked, so opened files preview alongside the tree. `WorkspaceSplit` owns
+        // the `FileSystemWatcher` and the open-file `FileTabs` driving both file columns; its
+        // `.id(root)` ties their lifetime to the path.
+        WorkspaceSplit(root: workspaceRootURL) {
             terminalColumn
                 .frame(minWidth: 480)
         }
+        .id(workspaceRootURL)
         .task(id: workspace.id) {
             session = TerminalSessionManager.shared.session(for: workspace)
         }
@@ -58,20 +56,6 @@ struct WorkspaceView: View {
         }
     }
 
-    /// The left column (PLAN.md "Architecture"): the file browser over the file viewer in a
-    /// vertical split, kept live by a `FileSystemWatcher` on the workspace root (#11). Split
-    /// into `FileColumn` so that watcher can be a `@StateObject` whose lifetime is tied to this
-    /// workspace's view identity — it starts on first open and stops when the user navigates
-    /// away (no point watching an unviewed workspace).
-    private var fileColumn: some View {
-        // `.id(root)` ties `FileColumn`'s identity — and so its `@StateObject` watcher — to the
-        // path. `WorkspaceView` is already rebuilt per `workspace.id`, so today `root` is constant
-        // for a given instance; this makes a root change rebuild the watcher rather than leaving it
-        // bound to the old path (which would desync from `FileBrowserView`, which follows `root`).
-        FileColumn(root: workspaceRootURL, selection: $selectedFile)
-            .id(workspaceRootURL)
-    }
-
     /// The workspace root as a file URL, with any leading `~` expanded (PLAN.md, "Edge
     /// cases": expand `~` before any use).
     private var workspaceRootURL: URL {
@@ -79,37 +63,68 @@ struct WorkspaceView: View {
     }
 }
 
-/// The file browser over the file viewer, with a live `FileSystemWatcher` (#11) on the
-/// workspace root driving both. Owns the watcher as a `@StateObject` — created once for this
-/// view's identity and torn down with it — and forwards its change signals down: the browser
-/// rebuilds its tree when `changeCount` advances, and the viewer reloads the open file's
-/// preview when a `fileChanges` batch names it. A thin wrapper around the split so
-/// `WorkspaceView` stays free of the watcher's lifecycle.
-private struct FileColumn: View {
+/// The whole-workspace horizontal split: file browser, then file viewer, then the terminals
+/// column (supplied by the caller). The browser and viewer are independent columns side by
+/// side — viewer to the right of the browser — rather than a vertical stack.
+///
+/// Owns the live `FileSystemWatcher` (#11) on the workspace root and the open-file `FileTabs`,
+/// both as `@StateObject`s created once for this view's identity and torn down with it. Forwards
+/// the watcher's change signals to both file columns: the browser rebuilds its tree when
+/// `changeCount` advances, and the viewer reloads the active file's preview when a `fileChanges`
+/// batch names it. The shared `tabs` lets a browser click open a file the viewer then previews.
+/// Holding both here keeps `WorkspaceView` free of their lifecycle while letting browser and
+/// viewer be peer columns.
+private struct WorkspaceSplit<Terminals: View>: View {
     let root: URL
-    @Binding var selection: URL?
+    private let terminals: Terminals
 
     /// The watcher for `root`. Built in the `@StateObject` initializer (once per identity) so a
     /// body re-evaluation never restarts the FSEvents stream.
     @StateObject private var watcher: FileSystemWatcher
 
-    init(root: URL, selection: Binding<URL?>) {
+    /// The files open as tabs, shared between browser and viewer. Reset with this view's identity,
+    /// so switching workspace (or root) starts with no tabs open.
+    @StateObject private var tabs = FileTabs()
+
+    /// The editable buffers behind the open tabs. Held alongside `tabs` so a tab's edits and dirty
+    /// state live as long as the tab, and reset with the workspace.
+    @StateObject private var documents = FileDocumentStore()
+
+    init(root: URL, @ViewBuilder terminals: () -> Terminals) {
         self.root = root
-        self._selection = selection
+        self.terminals = terminals()
         self._watcher = StateObject(wrappedValue: FileSystemWatcher(root: root))
     }
 
     var body: some View {
-        VSplitView {
-            FileBrowserView(root: root, selection: $selection, changeToken: watcher.changeCount)
-                .frame(minHeight: 160)
+        HSplitView {
+            FileBrowserView(
+                root: root,
+                activeURL: $tabs.activeURL,
+                onOpen: { url in
+                    // Replacing the preview tab orphans the displaced file's buffer; drop it so
+                    // browsing doesn't accumulate `FileDocument`s indefinitely. A *dirty* displaced
+                    // buffer is kept, so unsaved edits in a preview tab survive opening another file
+                    // and are still there if it's reopened.
+                    if let displaced = tabs.open(url),
+                       !documents.document(for: displaced).isDirty {
+                        documents.forget(displaced)
+                    }
+                },
+                onOpenInNewTab: { tabs.openInNewTab($0) },
+                changeToken: watcher.changeCount
+            )
+            .frame(minWidth: 180, idealWidth: 240, maxWidth: 360)
 
             FileViewerView(
-                file: selection,
+                tabs: tabs,
+                documents: documents,
                 changeToken: watcher.changeCount,
                 fileChanges: watcher.fileChanges
             )
-            .frame(minHeight: 100)
+            .frame(minWidth: 240, idealWidth: 360)
+
+            terminals
         }
     }
 }

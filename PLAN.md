@@ -24,11 +24,11 @@ workspace path. Personal use only; no portability needed. Minimize long-term mai
 ```
 NavigationSplitView
 ├── Sidebar: WorkspaceListView      (all workspaces, status dot, type badge, ⌘1..9)
-└── Detail: WorkspaceView (HSplitView)
-    ├── Left column (VSplitView)
-    │   ├── FileBrowserView          (lazy file tree, FileManager/OutlineGroup)
-    │   └── FileViewerView           (QLPreviewView, selected file)
-    └── Right column (VSplitView)
+└── Detail: WorkspaceView (HSplitView, three columns)
+    ├── FileBrowserView              (lazy file tree, FileManager/OutlineGroup)
+    ├── FileViewerView               (tabbed editor: SourceEditor for text,
+    │                                 QLPreviewView fallback for images/PDFs/binaries)
+    └── Terminal column (VSplitView)
         ├── TerminalPane "claude"    (LocalProcessTerminalView, auto-runs claude)
         └── TerminalPane "shell"     (LocalProcessTerminalView, free shell)
 ```
@@ -37,14 +37,19 @@ NavigationSplitView
 - **Terminals:** `SwiftTerm.LocalProcessTerminalView` (AppKit `NSView` over a pty) wrapped
   in `NSViewRepresentable`. Runs real processes — `claude` behaves exactly as in iTerm2.
   Added via SPM: `https://github.com/migueldeicaza/SwiftTerm`.
-- **File viewer:** `QLPreviewView` (QuickLookUI) wrapped in `NSViewRepresentable` — renders
-  markdown/code/PDF/images natively, no custom rendering.
+- **File viewer/editor:** an editable, syntax-highlighting `SourceEditor`
+  (`CodeEditSourceEditor`, the editor component from the CodeEdit app; added via SPM) for text
+  files — Cmd-S saves, tree-sitter highlighting by detected language, per-tab buffers and dirty
+  state. Non-text content (images/PDF/binaries) falls back to `QLPreviewView` (QuickLookUI)
+  wrapped in `NSViewRepresentable`, which renders those natively.
 - **File browser:** SwiftUI `OutlineGroup`/`List` over a `FileNode` model built lazily from
-  `FileManager`; skip `.git`, `node_modules`, etc. Selecting a file drives the viewer.
+  `FileManager`; skip `.git`, `node_modules`, etc. Single-click opens a file in the reusable
+  preview tab; double-click pins it as a new tab.
 - **Live refresh:** a file-system watcher (FSEvents or a `DispatchSource` vnode/path monitor
   on the workspace root) refreshes the tree as Claude creates/edits/deletes files, and
-  reloads `QLPreviewView` when the selected file changes on disk — otherwise the browser and
-  viewer go stale within seconds, and watching files Claude touches is the whole point.
+  reconciles open editor buffers when files change on disk — reloading *clean* buffers in place
+  while leaving buffers with unsaved edits untouched (no clobbering). Otherwise the browser and
+  editor go stale within seconds, and watching files Claude touches is the whole point.
 
 ### Critical design point — terminal session lifetime
 Terminals must **survive workspace switches** so `claude` keeps running when you navigate
@@ -99,7 +104,7 @@ external change, or treat hand-edits as "app closed only" so the app never clobb
 - Free pane: just the login shell in the workspace path.
 
 ### External-app bridges (keep, even though embedding)
-Toolbar actions so the in-app viewer handles quick looks while real editing still jumps out:
+Toolbar actions so files can still jump out to a full editor when the in-app editor isn't enough:
 - **Open in VS Code** → `code <path>` (requires the `code` CLI installed).
 - **Open in Obsidian** → `obsidian://open?path=<encoded>` (for `vault` type).
 - **Open in TextMate** → `mate <path>`; **Reveal in Finder**; **Open external iTerm2 here**.
@@ -134,9 +139,12 @@ Fail gracefully (personal app, but these are the common silent breakers):
 - App is locally/ad-hoc signed. Locally built/run apps aren't quarantined, so the
   right-click→Open Gatekeeper step is only needed if the app is moved via a quarantining
   channel (download/AirDrop).
-- SPM dependency: **SwiftTerm, pinned to a tagged version** in `project.yml` (its API has
-  evolved, e.g. the newer Subprocess path); to fully lock resolution, un-ignore and commit
-  `Package.resolved` (currently in `.gitignore`). QuickLook is a system framework (no dep).
+- SPM dependencies (all pinned to tagged versions in `project.yml`): **SwiftTerm** (its API has
+  evolved, e.g. the newer Subprocess path); **CodeEditSourceEditor** + **CodeEditLanguages** for
+  the code editor. To fully lock resolution, un-ignore and commit `Package.resolved` (currently
+  in `.gitignore`). QuickLook is a system framework (no dep). Note: CLI `xcodebuild` needs
+  `-skipPackagePluginValidation` because CodeEditSourceEditor bundles a SwiftLint build-tool
+  plugin; the Xcode GUI shows a one-time trust prompt instead.
 
 ## Build milestones (risk-first ordering)
 
@@ -148,8 +156,9 @@ Fail gracefully (personal app, but these are the common silent breakers):
    before M2 builds the store on it.
 2. **M2 — Workspaces.** `WorkspaceStore` + JSON config; sidebar list with selection;
    add/remove/reorder; `TerminalSessionManager` caching so sessions survive switches.
-3. **M3 — Files.** Lazy file browser + `QLPreviewView` viewer wired to selection, plus a
-   file-system watcher that refreshes the tree and reloads the preview on disk changes.
+3. **M3 — Files.** Lazy file browser + tabbed editor (`SourceEditor` for text, `QLPreviewView`
+   fallback for non-text) wired to selection, plus a file-system watcher that refreshes the tree
+   and reconciles open buffers on disk changes.
 4. **M4 — Polish.** External-app bridges, `⌘1..9`/focus shortcuts, persisted UI state
    (last workspace, window size, split positions), sidebar status indicators.
 
@@ -179,6 +188,8 @@ Fail gracefully (personal app, but these are the common silent breakers):
 7. `⌘1..9` switches workspaces; relaunch app → last workspace + layout restored.
 
 ## Open defaults (chosen; easy to revisit)
-- In-app viewer is **read-only QuickLook**; real editing happens via the external-app
-  buttons (matches "file viewer"). Can add inline text editing later if desired.
+- In-app **editing** of text files via `CodeEditSourceEditor` (Cmd-S to save), with a
+  **read-only QuickLook** fallback for non-text content; the external-app buttons remain for
+  jumping to a full editor. (Originally planned as read-only QuickLook only; upgraded to an
+  editable in-app editor.)
 - Config at `~/.config/steward/`; XcodeGen for project generation.

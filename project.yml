@@ -8,6 +8,12 @@ packages:
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
     exactVersion: 1.13.0
+  CodeEditSourceEditor:
+    url: https://github.com/CodeEditApp/CodeEditSourceEditor
+    exactVersion: 0.15.2
+  CodeEditLanguages:
+    url: https://github.com/CodeEditApp/CodeEditLanguages
+    exactVersion: 0.1.20
 
 targets:
   Steward:
@@ -17,6 +23,8 @@ targets:
       - Steward
     dependencies:
       - package: SwiftTerm
+      - package: CodeEditSourceEditor
+      - package: CodeEditLanguages
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.adimoldovan.Steward

@@ -1,25 +1,30 @@
 import Combine
 import SwiftUI
 import QuickLookUI
+import CodeEditSourceEditor
 
-/// The read-only file preview pane (PLAN.md "Architecture": bottom of the detail view's
-/// left column). Wraps QuickLook's `QLPreviewView`, which renders markdown/code/PDF/images
-/// natively with no custom rendering (PLAN.md, "Core building blocks": *`QLPreviewView`
-/// (QuickLookUI) … renders markdown/code/PDF/images natively*). Editing happens via the
-/// external-app bridges in M4, not here (PLAN.md, "Open defaults": *in-app viewer is
-/// read-only QuickLook*).
+/// The file editor/preview pane (PLAN.md "Architecture": a column of the detail view). Text
+/// files open in an editable, syntax-highlighting `SourceEditor` (CodeEditSourceEditor, the
+/// editor component from the CodeEdit app) — edit and Cmd-S to save. Non-text content (images,
+/// PDFs, binaries) has no text buffer, so it falls back to QuickLook's `QLPreviewView`, which
+/// renders those natively.
 ///
-/// Driven by the browser's selection: `FileBrowserView` publishes the selected entry's URL
-/// and this view previews it. The browser lets a folder row be selected, but the viewer only
-/// previews files, so a directory selection shows a distinct "this is a folder" empty state
-/// rather than a folder preview — and a `nil` or vanished selection shows the no-file state.
+/// Driven by the browser through a shared `FileTabs`: each open file is a tab in a bar across the
+/// top (file name shown there, with a dot when it has unsaved edits), and the pane shows the
+/// *active* tab. The browser lets a folder row be selected, but only files open, so a directory
+/// active tab shows a "this is a folder" empty state — and an empty tab set shows the no-file state.
 struct FileViewerView: View {
-    /// The file to preview, as surfaced by `FileBrowserView`'s selection. `nil` when nothing
-    /// is selected.
-    let file: URL?
+    /// The open tabs and which is active, shared with `FileBrowserView`. Single-click opens/replaces
+    /// the preview tab, double-click pins a new one (see `FileTabs`); clicking a tab here activates
+    /// it, and its close button removes it.
+    @ObservedObject var tabs: FileTabs
+
+    /// The per-file editable buffers behind the tabs. Looked up by the active URL to drive the
+    /// editor, by each tab to show its dirty dot, and reconciled against disk changes.
+    let documents: FileDocumentStore
 
     /// The `FileSystemWatcher`'s change counter (#11). Passed only to force a body re-evaluation
-    /// on every change batch: that re-runs `previewState`, so a deleted open file re-stats to
+    /// on every change batch: that re-runs `previewState`, so a deleted active file re-stats to
     /// `.empty` regardless of whether its (now-vanished) path matched a `fileChanges` batch —
     /// deletion handling that doesn't depend on path matching. The *content reload* of an edited
     /// file is driven separately by `fileChanges` below.
@@ -27,29 +32,69 @@ struct FileViewerView: View {
 
     /// One emission per change batch carrying that batch's resolved paths (#11). Subscribed via
     /// `.onReceive` so **every** batch is seen (a coalesced `@Published` snapshot could skip a
-    /// batch that touched the open file); when a batch names the open file, the preview is
+    /// batch that touched the open file); when a batch names the active file, the preview is
     /// reloaded in place — the "editing the open file refreshes the preview" acceptance criterion.
     let fileChanges: PassthroughSubject<Set<String>, Never>
 
-    /// Advanced whenever a `fileChanges` batch names the open file, signalling `QuickLookPreview`
+    /// Advanced whenever a `fileChanges` batch names the active file, signalling `QuickLookPreview`
     /// to reload. Driven from `.onReceive` (not coalesced), so no qualifying batch is missed even
     /// if several land before SwiftUI renders.
     @State private var reloadToken = 0
 
     var body: some View {
-        previewContent
-            .onReceive(fileChanges) { changedPaths in
-                guard let file, changedPaths.contains(file.resolvingSymlinksInPath().path) else { return }
-                reloadToken += 1
+        VStack(spacing: 0) {
+            if !tabs.tabs.isEmpty {
+                FileTabBar(tabs: tabs, documents: documents)
+                Divider()
             }
+            previewContent
+        }
+        .background {
+            // Cmd-S saves the active file. A zero-size button rather than an app-level command so
+            // the shortcut lives with the editor that owns the buffer; `.keyboardShortcut` still
+            // registers it window-wide while this view is on screen.
+            Button("Save", action: saveActiveDocument)
+                .keyboardShortcut("s", modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
+        .onReceive(fileChanges) { changedPaths in
+            // Refresh every clean cached buffer that changed on disk (the active editor and any
+            // background tabs); dirty buffers are left untouched by `reconcile`.
+            documents.reconcile(changedPaths: changedPaths)
+            // And bump the QuickLook reload token when the *active* (non-text) file changed.
+            guard let active = tabs.activeURL,
+                  changedPaths.contains(active.resolvingSymlinksInPath().path) else { return }
+            reloadToken += 1
+        }
+    }
+
+    /// Save the active tab's buffer, if it's an editable file. Failures are surfaced via the dirty
+    /// dot staying lit rather than an alert (a follow-up could add error reporting).
+    private func saveActiveDocument() {
+        guard let active = tabs.activeURL else { return }
+        try? documents.document(for: active).save()
     }
 
     @ViewBuilder
     private var previewContent: some View {
-        switch Self.previewState(for: file) {
+        switch Self.previewState(for: tabs.activeURL) {
         case .file(let url):
-            QuickLookPreview(url: url, reloadToken: reloadToken)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Edit text files; fall back to QuickLook for images/PDFs/binaries that have no buffer.
+            let document = documents.document(for: url)
+            if document.isText {
+                // `.id(url)` ties the editor's identity to the file, so switching the active tab
+                // tears down the old `SourceEditor` and builds a fresh one for the new document.
+                // Without it SwiftUI keeps the same editor in this position and only swaps the
+                // bound `document`; `CodeEditSourceEditor` doesn't reset its text storage on a bare
+                // binding swap, so the previously opened file's content would stay on screen.
+                EditorPane(document: document)
+                    .id(url)
+            } else {
+                QuickLookPreview(url: url, reloadToken: reloadToken)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         case .folder(let url):
             emptyState(
                 "Folder Selected",
@@ -60,7 +105,7 @@ struct FileViewerView: View {
             emptyState(
                 "No File Selected",
                 systemImage: "doc",
-                description: "Pick a file from the browser above."
+                description: "Pick a file from the browser to open it here."
             )
         }
     }
@@ -107,6 +152,157 @@ struct FileViewerView: View {
         // A symlink to a directory still counts as a leaf here, matching `FileNode.init`'s
         // `isDirectory && !isSymlink` rule.
         return (isDirectory && !isSymbolicLink) ? .folder(selection) : .file(selection)
+    }
+}
+
+/// The row of open-file tabs across the top of the viewer (PLAN.md "Architecture": the viewer
+/// surfaces the open file's name). Scrolls horizontally when tabs overflow; each tab shows the
+/// file name — italicised while it's the reusable *preview* tab (VS Code convention) — and a
+/// close button. Clicking a tab activates it; the active tab is highlighted.
+private struct FileTabBar: View {
+    @ObservedObject var tabs: FileTabs
+    let documents: FileDocumentStore
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 0) {
+                ForEach(Array(tabs.tabs.enumerated()), id: \.element.id) { index, tab in
+                    if index > 0 { Divider() }
+                    FileTabChip(
+                        tab: tab,
+                        document: documents.document(for: tab.url),
+                        isActive: tab.url == tabs.activeURL,
+                        onSelect: { tabs.activeURL = tab.url },
+                        onClose: {
+                            tabs.close(tab.url)
+                            documents.forget(tab.url)
+                        }
+                    )
+                }
+            }
+        }
+        .frame(height: 30)
+        .background(.bar)
+    }
+}
+
+/// One tab in `FileTabBar`: the file name, an unsaved-edits dot, and a close button. The close
+/// button shows on hover or when active; while not hovering, an unsaved file shows a dot in its
+/// place (VS Code convention). Observes its `FileDocument` so the dot tracks dirty state live.
+private struct FileTabChip: View {
+    let tab: FileTabs.Tab
+    @ObservedObject var document: FileDocument
+    let isActive: Bool
+    let onSelect: () -> Void
+    let onClose: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(tab.url.lastPathComponent)
+                .font(.callout)
+                .italic(tab.isPreview)
+                .lineLimit(1)
+                .foregroundStyle(isActive ? .primary : .secondary)
+
+            // The close button, or — when there are unsaved edits and the pointer is away — a dot.
+            ZStack {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.caption2)
+                }
+                .buttonStyle(.borderless)
+                .opacity(hovering || (isActive && !document.isDirty) ? 1 : 0)
+                .help("Close \(tab.url.lastPathComponent)")
+                .accessibilityLabel("Close \(tab.url.lastPathComponent)")
+
+                Image(systemName: "circle.fill")
+                    .font(.system(size: 7))
+                    .foregroundStyle(.secondary)
+                    .opacity(document.isDirty && !hovering ? 1 : 0)
+                    .accessibilityLabel("Unsaved changes")
+            }
+            .frame(width: 14)
+        }
+        .padding(.horizontal, 10)
+        .frame(maxHeight: .infinity)
+        .background(isActive ? Color.accentColor.opacity(0.18) : Color.clear)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// The editable code editor for a text file: `SourceEditor` (CodeEditSourceEditor) bound to the
+/// document's buffer and editor state, with syntax highlighting for its detected language. Edits
+/// flow back into `document.text` (flipping its dirty flag); Cmd-S in the viewer saves.
+private struct EditorPane: View {
+    @ObservedObject var document: FileDocument
+
+    /// Read so the theme recomputes when the user switches light/dark; also used to resolve the
+    /// system colors for the matching appearance.
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        SourceEditor(
+            $document.text,
+            language: document.language,
+            configuration: SourceEditorConfiguration(
+                appearance: .init(
+                    theme: .stewardDefault(for: nsAppearance),
+                    font: .monospacedSystemFont(ofSize: 12, weight: .regular),
+                    wrapLines: false
+                )
+            ),
+            state: $document.editorState
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var nsAppearance: NSAppearance {
+        NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua) ?? NSApp.effectiveAppearance
+    }
+}
+
+private extension EditorTheme {
+    /// A neutral editor theme resolved from system colors for `appearance`, so it tracks
+    /// light/dark rather than shipping a fixed palette. Every color is flattened into the sRGB
+    /// space first: `SourceEditor` reads color components (e.g. `brightnessComponent`) directly,
+    /// which **traps** on unresolved catalog colors like `textBackgroundColor`
+    /// ("-brightnessComponent not valid for the NSColor Catalog color"). Syntax colors mirror the
+    /// usual code-editor roles (keywords pink, types purple, strings red, comments green).
+    static func stewardDefault(for appearance: NSAppearance) -> EditorTheme {
+        // Resolve dynamic/catalog colors against `appearance`, then convert to a concrete sRGB
+        // color the editor can read components from.
+        func solid(_ color: NSColor) -> NSColor {
+            var resolved = color
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.sRGB) ?? color
+            }
+            return resolved
+        }
+        func attr(_ color: NSColor, bold: Bool = false, italic: Bool = false) -> Attribute {
+            Attribute(color: solid(color), bold: bold, italic: italic)
+        }
+        return EditorTheme(
+            text: attr(.textColor),
+            insertionPoint: solid(.textColor),
+            invisibles: attr(.tertiaryLabelColor),
+            background: solid(.textBackgroundColor),
+            lineHighlight: solid(NSColor.textColor.withAlphaComponent(0.06)),
+            selection: solid(.selectedTextBackgroundColor),
+            keywords: attr(.systemPink, bold: true),
+            commands: attr(.systemBlue),
+            types: attr(.systemPurple),
+            attributes: attr(.systemTeal),
+            variables: attr(.textColor),
+            values: attr(.systemOrange),
+            numbers: attr(.systemOrange),
+            strings: attr(.systemRed),
+            characters: attr(.systemRed),
+            comments: attr(.systemGreen, italic: true)
+        )
     }
 }
 
