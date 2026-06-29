@@ -3,10 +3,11 @@ import SwiftTerm
 
 /// Owns a single `LocalProcessTerminalView` and its shell process.
 ///
-/// The terminal view is retained here, *outside* the SwiftUI view tree (held by
-/// a `@StateObject` now, or by a session manager later), so the terminal — and
-/// any running command such as `claude` — survives SwiftUI recreating its views.
-/// See PLAN.md, "Critical design point — terminal session lifetime".
+/// The terminal view is retained here, *outside* the SwiftUI view tree — the controller
+/// itself is held by a `WorkspaceSession` in `TerminalSessionManager` — so the terminal,
+/// and any running command such as `claude`, survives SwiftUI recreating its views (and
+/// the whole detail view) on a workspace switch. See PLAN.md, "Critical design point —
+/// terminal session lifetime".
 @MainActor
 final class TerminalController: ObservableObject {
     /// The AppKit terminal view rendered by `TerminalPaneView`.
@@ -28,22 +29,6 @@ final class TerminalController: ObservableObject {
     @Published private(set) var isRunning = false
     /// Set when the workspace path is missing or not a directory; nil otherwise.
     @Published private(set) var startupError: String?
-
-    /// M1 caching validation (temporary; removed with the toggle in M2). Counts how
-    /// many times `TerminalPaneView.makeNSView` has vended a terminal view. A value
-    /// above 1 means SwiftUI rebuilt the representable and re-ran `makeNSView` at least
-    /// once. Paired with `reusedSameInstance` and the still-green status dot, it shows
-    /// the retained-NSView bet holds: a rebuild re-ran `makeNSView`, yet the same view
-    /// (and its live `claude`) came back rather than a freshly constructed one.
-    @Published private(set) var viewVendCount = 0
-    /// True while `makeNSView` has vended the *same* instance on every call. Each vend is
-    /// compared against the previous one (`lastVendedViewID`), so this genuinely flips to
-    /// false if `makeNSView` is ever changed to construct a new view per call — the exact
-    /// failure mode (claude restarting on every rebuild) this issue exists to rule out.
-    @Published private(set) var reusedSameInstance = true
-    /// Identity of the most recently vended terminal view, for the cross-vend comparison
-    /// in `noteViewVended`. An `ObjectIdentifier` so no extra strong reference is held.
-    private var lastVendedViewID: ObjectIdentifier?
 
     init(path: String, command: String? = nil, shell: String? = nil) {
         self.path = (path as NSString).expandingTildeInPath
@@ -84,23 +69,17 @@ final class TerminalController: ObservableObject {
         isRunning = false
     }
 
-    /// Record that `TerminalPaneView.makeNSView` vended `view`, and confirm it is the
-    /// same instance vended last time (the caching guarantee). Drives the M1 validation
-    /// readout. Callers defer this off the current SwiftUI update cycle, since
-    /// `makeNSView` runs mid-render.
-    func noteViewVended(_ view: ReadyDetectingTerminalView) {
-        viewVendCount += 1
-        let id = ObjectIdentifier(view)
-        if let lastVendedViewID, lastVendedViewID != id { reusedSameInstance = false }
-        lastVendedViewID = id
-    }
-
     /// Validate the path, arm the optional first-output command, and spawn the shell.
     private func spawn() {
         var isDirectory: ObjCBool = false
         let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
         guard exists, isDirectory.boolValue else {
             startupError = "Workspace path is not an existing directory: \(path)"
+            // Clear the flag so both spawn paths agree on failure: `restart()` terminates
+            // the old process without pre-clearing `isRunning`, so without this a failed
+            // re-spawn (e.g. the directory was deleted at runtime) would leave `isRunning`
+            // true for a process that is already dead — a "Stop" button for nothing.
+            isRunning = false
             return
         }
         startupError = nil
@@ -179,17 +158,21 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
 /// The terminal view is owned by `controller` so it is retained across SwiftUI
 /// view recreation; `makeNSView` returns that cached instance rather than building
 /// a new one. Resize is handled by SwiftTerm itself via `sizeChanged`.
+///
+/// Because the vended `NSView` is a single shared instance, a given controller's terminal
+/// must be presented in only one place at a time — an `NSView` can live in one view
+/// hierarchy. Two simultaneous presentations of the same workspace (e.g. a second window)
+/// would make AppKit yank the view between them; not a concern with the current
+/// one-detail-view model.
 struct TerminalPaneView: NSViewRepresentable {
     @ObservedObject var controller: TerminalController
 
+    // Returns the controller's cached terminal view rather than constructing one, so the
+    // same `NSView` (and its running session) is reused every time SwiftUI rebuilds this
+    // representable. The controller is retained by `TerminalSessionManager`, so the view
+    // outlives the SwiftUI view tree across workspace switches.
     func makeNSView(context: Context) -> ReadyDetectingTerminalView {
-        let view = controller.terminalView
-        // Record the vend off the current update cycle: makeNSView runs inside SwiftUI's
-        // view update, and mutating the controller's @Published counters synchronously
-        // here would modify observed state mid-render. A beat's delay is fine for a
-        // validation readout.
-        Task { @MainActor [controller] in controller.noteViewVended(view) }
-        return view
+        controller.terminalView
     }
 
     func updateNSView(_ nsView: ReadyDetectingTerminalView, context: Context) {}

@@ -1,109 +1,71 @@
 import SwiftUI
 
-/// M1: the detail view for a single, hardcoded workspace.
+/// The detail view for a single workspace.
 ///
 /// Layout follows PLAN.md "Architecture": an `HSplitView` whose right column is a
 /// vertical split of two live terminals rooted at the same path — pane 1 auto-runs
 /// `claude`, pane 2 is a free login shell. The left column is a placeholder for the
 /// file browser/viewer arriving in M3.
 ///
-/// The two `TerminalController`s are held as `@StateObject`s so each terminal's
-/// `NSView` — and any running `claude` — is retained across SwiftUI view recreation
-/// (PLAN.md "Critical design point — terminal session lifetime"). M2 moves this
-/// ownership into a `TerminalSessionManager` keyed by workspace id.
+/// The two `TerminalController`s are *not* owned by this view. They live in the
+/// workspace's `WorkspaceSession`, retained by `TerminalSessionManager` keyed by
+/// workspace id, so each terminal's `NSView` — and any running `claude` — survives this
+/// detail view being torn down and rebuilt on a workspace switch (PLAN.md, "Critical
+/// design point — terminal session lifetime"). The view merely looks the session up.
 struct WorkspaceView: View {
-    /// M1: one hardcoded workspace path. Replaced by the workspace store in M2.
-    /// Tilde-expanded by `TerminalController`.
-    private static let hardcodedPath = "~/code/ghcom/adimoldovan/steward"
+    /// The workspace to show. The sidebar (#7) drives this; for now `StewardApp` passes a
+    /// single hardcoded workspace.
+    let workspace: Workspace
 
-    @StateObject private var claude = TerminalController(
-        path: WorkspaceView.hardcodedPath,
-        command: "claude"
-    )
-    @StateObject private var shell = TerminalController(
-        path: WorkspaceView.hardcodedPath
-    )
-
-    /// Bumping this changes the terminal column's `.id`, forcing SwiftUI to tear
-    /// down and recreate the `TerminalPaneView`s. Used by the M1 caching-validation
-    /// control below; remove in M2 once the session manager owns this guarantee.
-    @State private var paneRecreationToken = 0
+    /// The resolved session for `workspace`. Held in `@State` and populated from a `.task`
+    /// rather than looked up in `body`: `session(for:)` lazily *creates and spawns* the
+    /// session, which is a side effect that must not run during view-body evaluation (SwiftUI
+    /// may evaluate `body` speculatively). Keying the task on `workspace.id` re-resolves when
+    /// the sidebar (#7) switches workspaces; the manager returns the cached session on a
+    /// revisit, so `claude` keeps running.
+    @State private var session: WorkspaceSession?
 
     var body: some View {
         HSplitView {
             fileColumnPlaceholder
                 .frame(minWidth: 180, idealWidth: 240, maxWidth: 360)
 
+            terminalColumn
+                .frame(minWidth: 480)
+        }
+        .task(id: workspace.id) {
+            session = TerminalSessionManager.shared.session(for: workspace)
+        }
+    }
+
+    /// The two terminal panes, once the session has been resolved. Shows nothing for the
+    /// single frame before `.task` runs on first appearance.
+    @ViewBuilder
+    private var terminalColumn: some View {
+        if let session {
             VSplitView {
-                LabeledTerminalPane(title: "claude", controller: claude)
-                LabeledTerminalPane(title: "shell", controller: shell)
+                LabeledTerminalPane(title: "claude", controller: session.claude)
+                LabeledTerminalPane(title: "shell", controller: session.shell)
             }
-            // Recreating this subtree must return the *same* cached terminal NSViews
-            // (claude keeps running) — the retained-NSView bet M1 exists to prove.
-            .id(paneRecreationToken)
-            .frame(minWidth: 480)
+        } else {
+            Color.clear
         }
     }
 
     /// Stand-in for the M3 file browser + viewer so the split layout is visible now.
     private var fileColumnPlaceholder: some View {
-        VStack(spacing: 12) {
-            VStack(spacing: 6) {
-                Image(systemName: "folder")
-                    .font(.largeTitle)
-                    .foregroundStyle(.secondary)
-                Text("File browser")
-                    .font(.callout)
-                Text("Coming in M3")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            // Temporary M1 affordance: prove terminals survive SwiftUI view recreation.
-            Button("Recreate terminal views") {
-                paneRecreationToken &+= 1
-            }
-            .help("M1 check: tear down and rebuild the terminal panes — the running "
-                + "claude session should survive (retained-NSView caching).")
-
-            cachingValidationReadout
+        VStack(spacing: 6) {
+            Image(systemName: "folder")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+            Text("File browser")
+                .font(.callout)
+            Text("Coming in M3")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
-    }
-
-    /// M1 caching-validation readout (temporary; removed with the toggle in M2).
-    /// After "Recreate terminal views" forces a SwiftUI rebuild, this confirms
-    /// `makeNSView` re-ran (the vend count climbs past its initial value) yet handed back
-    /// the same cached `NSView` for both panes — the retained-NSView guarantee. The claude
-    /// pane's still-green status dot proving the process survived completes the check.
-    @ViewBuilder
-    private var cachingValidationReadout: some View {
-        // Only a pane that actually vended a view has something to attest to: a pane
-        // showing its startup-error branch never calls makeNSView, leaving its default
-        // `reusedSameInstance == true` — which must not read as a passing verdict.
-        let bothVended = claude.viewVendCount > 0 && shell.viewVendCount > 0
-        let cachingHeld = claude.reusedSameInstance && shell.reusedSameInstance
-        VStack(spacing: 4) {
-            Text("makeNSView vended — claude ×\(claude.viewVendCount), shell ×\(shell.viewVendCount)")
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-            // Claim a verdict only once the user has actually pressed Recreate (token != 0,
-            // robust to the wrapping increment) and both panes have vended. A vend count
-            // above 1 can also come from window restoration or AppKit re-hosting, so the
-            // count alone wouldn't prove the toggle exercised the rebuild path.
-            if paneRecreationToken != 0 && bothVended {
-                Label(
-                    cachingHeld
-                        ? "Same terminal instances reused after recreation"
-                        : "A new terminal instance appeared — caching broke",
-                    systemImage: cachingHeld ? "checkmark.seal.fill" : "xmark.octagon.fill"
-                )
-                .foregroundStyle(cachingHeld ? .green : .red)
-            }
-        }
-        .font(.caption)
-        .multilineTextAlignment(.center)
     }
 }
 
