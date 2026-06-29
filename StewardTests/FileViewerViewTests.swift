@@ -1,0 +1,86 @@
+import XCTest
+@testable import Steward
+
+/// Unit tests for `FileViewerView.previewState(for:)` — the classification that decides
+/// whether QuickLook gets a file, or the viewer shows a "folder"/"no file" empty state. The
+/// QuickLook view itself is AppKit UI and out of scope for unit tests; this pure-ish decision
+/// is the part worth pinning down. Each test stats real entries in a throwaway temp dir.
+///
+/// `@MainActor` to match `FileViewerView`'s main-actor isolation as a SwiftUI `View`.
+@MainActor
+final class FileViewerViewTests: XCTestCase {
+    private var tempDir: URL!
+
+    override func setUpWithError() throws {
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("steward-fileviewer-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    /// A nil selection (nothing picked in the browser) is the empty state.
+    func testNilSelectionIsEmpty() {
+        XCTAssertEqual(FileViewerView.previewState(for: nil), .empty)
+    }
+
+    /// An existing file is previewable, passed through unchanged.
+    func testExistingFileIsPreviewable() throws {
+        let file = tempDir.appendingPathComponent("notes.md")
+        try "# Hello".write(to: file, atomically: true, encoding: .utf8)
+
+        XCTAssertEqual(FileViewerView.previewState(for: file), .file(file))
+    }
+
+    /// A real directory classifies as `.folder`: the browser allows selecting folder rows,
+    /// but the viewer previews only files and says so explicitly.
+    func testDirectoryIsFolder() throws {
+        let dir = tempDir.appendingPathComponent("src", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        XCTAssertEqual(FileViewerView.previewState(for: dir), .folder(dir))
+    }
+
+    /// A path that no longer exists (e.g. the selected file was deleted on disk) reads as the
+    /// empty state rather than a blank or stale preview.
+    func testMissingPathIsEmpty() {
+        let missing = tempDir.appendingPathComponent("does-not-exist.txt")
+
+        XCTAssertEqual(FileViewerView.previewState(for: missing), .empty)
+    }
+
+    /// A file that was listed via `contentsOfDirectory` (so Foundation cached its resource
+    /// values on the URL, exactly as `FileNode` does), then deleted, still classifies as
+    /// `.empty` — `previewState` drops the cache so a vanished file doesn't report a stale
+    /// `.file`. Exercises the real selection path, which the fresh-URL `testMissingPathIsEmpty`
+    /// doesn't reach.
+    func testDeletedFileWithCachedResourceValuesIsEmpty() throws {
+        let file = tempDir.appendingPathComponent("doomed.txt")
+        try "bye".write(to: file, atomically: true, encoding: .utf8)
+
+        let listed = try FileManager.default.contentsOfDirectory(
+            at: tempDir,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+        )
+        let cachedURL = try XCTUnwrap(listed.first { $0.lastPathComponent == "doomed.txt" })
+
+        try FileManager.default.removeItem(at: file)
+
+        XCTAssertEqual(FileViewerView.previewState(for: cachedURL), .empty)
+    }
+
+    /// A symlink to a directory is previewable (a `.file`), not a `.folder`: `FileNode` treats
+    /// such a symlink as a leaf and lets the browser select it with a file icon, so the viewer
+    /// must agree rather than refuse what looks like a file. Guards the cross-component
+    /// consistency between `FileNode.init` and `previewState(for:)`.
+    func testSymlinkToDirectoryIsPreviewable() throws {
+        let realDir = tempDir.appendingPathComponent("realDir", isDirectory: true)
+        try FileManager.default.createDirectory(at: realDir, withIntermediateDirectories: true)
+        let link = tempDir.appendingPathComponent("linkDir")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: realDir)
+
+        XCTAssertEqual(FileViewerView.previewState(for: link), .file(link))
+    }
+}

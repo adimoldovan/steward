@@ -26,9 +26,9 @@ struct WorkspaceView: View {
     /// the task on `workspace.id` too is belt-and-suspenders should that outer `.id()` ever go.
     @State private var session: WorkspaceSession?
 
-    /// The file currently selected in the browser, which the viewer placeholder reflects (and
-    /// `FileViewerView` will preview in #10). Reset per workspace because this view is rebuilt
-    /// with a fresh identity on every workspace switch (see `WorkspaceListView`).
+    /// The file currently selected in the browser, which `FileViewerView` previews. Reset per
+    /// workspace because this view is rebuilt with a fresh identity on every workspace switch
+    /// (see `WorkspaceListView`).
     @State private var selectedFile: URL?
 
     var body: some View {
@@ -59,14 +59,14 @@ struct WorkspaceView: View {
     }
 
     /// The left column (PLAN.md "Architecture"): the file browser over the file viewer in a
-    /// vertical split. The browser is live now (#9); the viewer is a placeholder until #10
-    /// drops a `QLPreviewView` into the same slot, driven by the shared `selectedFile`.
+    /// vertical split. The browser (#9) publishes the selected file's URL through
+    /// `selectedFile`, which `FileViewerView` (#10) previews via QuickLook.
     private var fileColumn: some View {
         VSplitView {
             FileBrowserView(root: workspaceRootURL, selection: $selectedFile)
                 .frame(minHeight: 160)
 
-            fileViewerPlaceholder
+            FileViewerView(file: selectedFile)
                 .frame(minHeight: 100)
         }
     }
@@ -75,36 +75,6 @@ struct WorkspaceView: View {
     /// cases": expand `~` before any use).
     private var workspaceRootURL: URL {
         URL(fileURLWithPath: workspace.expandedPath, isDirectory: true)
-    }
-
-    /// Stand-in for the M3 file viewer (#10) so the split layout is visible now. Reflects the
-    /// browser selection, proving selection is wired through end to end.
-    private var fileViewerPlaceholder: some View {
-        Group {
-            if let selectedFile {
-                VStack(spacing: 6) {
-                    Image(systemName: "doc.text.magnifyingglass")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                    Text(selectedFile.lastPathComponent)
-                        .font(.callout)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text("Preview coming in M3")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding()
-            } else {
-                ContentUnavailableView(
-                    "No File Selected",
-                    systemImage: "doc",
-                    description: Text("Pick a file from the browser above.")
-                )
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background)
     }
 }
 
