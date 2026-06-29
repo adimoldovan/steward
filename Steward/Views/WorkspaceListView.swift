@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The app's root view (PLAN.md "Architecture"): a `NavigationSplitView` whose sidebar lists
@@ -51,12 +52,45 @@ struct WorkspaceListView: View {
         }
         .toolbar {
             ToolbarItem {
+                Button(action: addWorkspace) {
+                    Label("Add Workspace", systemImage: "plus")
+                }
+                // Disabled while the config is unparseable: `store.add` would no-op behind
+                // `guard canMutate`, so offering the picker would silently discard the choice.
+                .disabled(!store.canMutate)
+                .help("Add a workspace by choosing a folder")
+            }
+            ToolbarItem {
                 Button(action: store.load) {
                     Label("Reload", systemImage: "arrow.clockwise")
                 }
                 .help("Reload workspaces from \(store.configURL.path)")
             }
         }
+    }
+
+    /// Prompt for a folder and add it as a workspace (#18). Uses `NSOpenPanel` in
+    /// directory-only mode; a chosen folder becomes a `.code` workspace named after it
+    /// (`Workspace.forFolder`). Cancelling the panel is a no-op.
+    ///
+    /// Non-sandboxed app, so the bare path string is enough to reach the folder later. If
+    /// the app ever adopts the App Sandbox, an NSOpenPanel grant only survives relaunch via
+    /// a security-scoped bookmark — the stored path alone would lose access.
+    private func addWorkspace() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Add Workspace"
+        panel.message = "Choose a folder to add as a workspace."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let workspace = Workspace.forFolder(at: url)
+        // Skip if this folder is already a workspace: a second row with the same name and
+        // path is indistinguishable in the sidebar and would spawn its own terminal session.
+        // Compare `expandedPath` so a `~/…` entry and its absolute form count as the same folder.
+        guard !store.workspaces.contains(where: { $0.expandedPath == workspace.expandedPath }) else { return }
+        store.add(workspace)
     }
 
     /// Inline banner shown when `workspaces.json` is present but unparseable. The store keeps
@@ -69,13 +103,13 @@ struct WorkspaceListView: View {
             .listRowSeparator(.hidden)
     }
 
-    /// First-run / no-workspaces guidance. The config is hand-editable JSON5; once the user
-    /// creates it, Reload (or relaunch) picks it up.
+    /// First-run / no-workspaces guidance. Either use the toolbar "+" to pick a folder, or
+    /// hand-edit the JSON5 config (then Reload / relaunch to pick it up).
     private var emptyState: some View {
         ContentUnavailableView {
             Label("No Workspaces", systemImage: "square.stack.3d.up.slash")
         } description: {
-            Text("Add one to \(store.configURL.path), then Reload.")
+            Text("Click + to choose a folder, or edit \(store.configURL.path) and Reload.")
         }
     }
 

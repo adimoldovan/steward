@@ -109,6 +109,43 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(workspace.expandedPath, "\(home)/projects/w")
     }
 
+    /// The "+" folder picker (#18) turns a chosen directory into a workspace: name from the
+    /// folder, path stored home-relative, default `.code` type, and a fresh UUID id.
+    func testForFolderDerivesWorkspaceFromURL() {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let url = home.appendingPathComponent("projects/my-app", isDirectory: true)
+
+        let workspace = Workspace.forFolder(at: url)
+
+        XCTAssertEqual(workspace.name, "my-app")
+        XCTAssertEqual(workspace.path, "~/projects/my-app")
+        XCTAssertEqual(workspace.expandedPath, "\(home.path)/projects/my-app")
+        XCTAssertEqual(workspace.type, .code)
+        XCTAssertNil(workspace.claudeCommand)
+        XCTAssertNil(workspace.editor)
+        XCTAssertNotNil(UUID(uuidString: workspace.id), "id should be a generated UUID")
+    }
+
+    /// A folder outside the home directory keeps its absolute path (no `~` to abbreviate),
+    /// and the explicit `type` argument is honored.
+    func testForFolderKeepsAbsolutePathAndHonorsType() {
+        let url = URL(fileURLWithPath: "/opt/notes", isDirectory: true)
+
+        let workspace = Workspace.forFolder(at: url, type: .vault)
+
+        XCTAssertEqual(workspace.name, "notes")
+        XCTAssertEqual(workspace.path, "/opt/notes")
+        XCTAssertEqual(workspace.type, .vault)
+    }
+
+    /// Each call mints a distinct id, so the factory never produces colliding ids even from
+    /// the same folder (the sidebar dedups same-folder picks separately, by path).
+    func testForFolderGeneratesUniqueIDs() {
+        let url = URL(fileURLWithPath: "/tmp/repo", isDirectory: true)
+
+        XCTAssertNotEqual(Workspace.forFolder(at: url).id, Workspace.forFolder(at: url).id)
+    }
+
     /// A missing config file is first-run, not an error: empty list, no `loadError`.
     func testMissingFileYieldsEmptyListNoError() {
         let store = WorkspaceStore(configURL: configURL)

@@ -43,6 +43,19 @@ struct Workspace: Identifiable, Codable, Hashable {
     var expandedPath: String {
         (path as NSString).expandingTildeInPath
     }
+
+    /// Build a workspace for a folder the user picked on disk via the sidebar "+" button
+    /// (#18). The folder's last path component becomes the name and the path is stored
+    /// home-relative (`~/…`) to match the hand-written config style — `expandedPath`
+    /// reverses it. The id is a generated UUID (these aren't hand-authored slugs), and the
+    /// type defaults to `.code` since that's the common case; it stays hand-editable after.
+    static func forFolder(at url: URL, type: WorkspaceType = .code) -> Workspace {
+        Workspace(
+            name: url.lastPathComponent,
+            path: (url.path as NSString).abbreviatingWithTildeInPath,
+            type: type
+        )
+    }
 }
 
 /// What kind of project a workspace is. Drives the sidebar badge and, for `vault`, the
