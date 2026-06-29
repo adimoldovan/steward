@@ -17,9 +17,17 @@ struct FileBrowserView: View {
     /// The currently selected entry's URL, surfaced to the parent so the viewer can track it.
     @Binding var selection: URL?
 
+    /// The `FileSystemWatcher`'s change counter (#11). Each advance means files changed beneath
+    /// `root`, so the tree is rebuilt from disk. An opaque token rather than the changed paths:
+    /// any create/delete/rename can reshape the listing, so the whole tree is refreshed rather
+    /// than trying to patch individual nodes — the wholesale rebuild `FileNode`'s lazy, URL-keyed
+    /// design was written to accommodate.
+    let changeToken: Int
+
     /// The lazily-loading root node. Built in `.task` rather than `body` so the (disk-touching)
     /// construction and its cached subtree aren't rebuilt on every body evaluation, and so the
-    /// node identity `OutlineGroup` relies on stays stable. Rebuilt when `root` changes.
+    /// node identity `OutlineGroup` relies on stays stable. Rebuilt when `root` changes, or when
+    /// the watcher reports a change via `changeToken`.
     @State private var rootNode: FileNode?
 
     var body: some View {
@@ -36,6 +44,13 @@ struct FileBrowserView: View {
             }
         }
         .task(id: root) {
+            rootNode = FileNode(url: root)
+        }
+        .onChange(of: changeToken) {
+            // A change beneath the root landed: rebuild the tree from disk. New `FileNode`s with
+            // the same URL ids let `OutlineGroup` keep expansion state and `selection` (a URL)
+            // stay valid across the swap; the rebuilt nodes re-read directory contents lazily, so
+            // the listing reflects the new on-disk state.
             rootNode = FileNode(url: root)
         }
     }

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import QuickLookUI
 
@@ -17,10 +18,37 @@ struct FileViewerView: View {
     /// is selected.
     let file: URL?
 
+    /// The `FileSystemWatcher`'s change counter (#11). Passed only to force a body re-evaluation
+    /// on every change batch: that re-runs `previewState`, so a deleted open file re-stats to
+    /// `.empty` regardless of whether its (now-vanished) path matched a `fileChanges` batch —
+    /// deletion handling that doesn't depend on path matching. The *content reload* of an edited
+    /// file is driven separately by `fileChanges` below.
+    let changeToken: Int
+
+    /// One emission per change batch carrying that batch's resolved paths (#11). Subscribed via
+    /// `.onReceive` so **every** batch is seen (a coalesced `@Published` snapshot could skip a
+    /// batch that touched the open file); when a batch names the open file, the preview is
+    /// reloaded in place — the "editing the open file refreshes the preview" acceptance criterion.
+    let fileChanges: PassthroughSubject<Set<String>, Never>
+
+    /// Advanced whenever a `fileChanges` batch names the open file, signalling `QuickLookPreview`
+    /// to reload. Driven from `.onReceive` (not coalesced), so no qualifying batch is missed even
+    /// if several land before SwiftUI renders.
+    @State private var reloadToken = 0
+
     var body: some View {
+        previewContent
+            .onReceive(fileChanges) { changedPaths in
+                guard let file, changedPaths.contains(file.resolvingSymlinksInPath().path) else { return }
+                reloadToken += 1
+            }
+    }
+
+    @ViewBuilder
+    private var previewContent: some View {
         switch Self.previewState(for: file) {
         case .file(let url):
-            QuickLookPreview(url: url)
+            QuickLookPreview(url: url, reloadToken: reloadToken)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .folder(let url):
             emptyState(
@@ -87,12 +115,28 @@ struct FileViewerView: View {
 ///
 /// Unlike `TerminalPaneView`, the AppKit view here is owned by the representable (constructed
 /// in `makeNSView`), not cached in a controller: a preview holds no live process or session
-/// worth surviving a view rebuild, so letting SwiftUI recreate it is fine. The watcher in #11
-/// will reload the *existing* view on disk changes via `refreshPreviewItem()`.
+/// worth surviving a view rebuild, so letting SwiftUI recreate it is fine. When the watcher
+/// (#11) reports the open file changed on disk, the *existing* view is reloaded in place via
+/// `refreshPreviewItem()` rather than reassigning the same item.
 private struct QuickLookPreview: NSViewRepresentable {
     /// The file to preview. Already vetted as an existing, non-directory path by
     /// `FileViewerView.previewState(for:)`.
     let url: URL
+
+    /// A counter `FileViewerView` advances each time a change batch named this file. The
+    /// coordinator compares it against the last value it acted on, so the preview reloads exactly
+    /// once per advance — and never on an unrelated change, since the token only moves for batches
+    /// that touched this file.
+    let reloadToken: Int
+
+    /// Tracks the last `reloadToken` this view reacted to, so each advance triggers at most one
+    /// `refreshPreviewItem()`.
+    func makeCoordinator() -> Coordinator { Coordinator(lastReloadToken: reloadToken) }
+
+    final class Coordinator {
+        var lastReloadToken: Int
+        init(lastReloadToken: Int) { self.lastReloadToken = lastReloadToken }
+    }
 
     func makeNSView(context: Context) -> QLPreviewView {
         // `init(frame:style:)` is failable but effectively never fails; fall back to the
@@ -103,17 +147,23 @@ private struct QuickLookPreview: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: QLPreviewView, context: Context) {
-        // Only reassign when the selection actually changed — re-setting the same item would
-        // needlessly reload the preview on every unrelated body update.
         if nsView.previewItem?.previewItemURL != url {
+            // The selection changed: point the view at the new file. Assigning the item reloads
+            // it, so a concurrent content refresh would be redundant — just sync the token.
             nsView.previewItem = url as NSURL
+            context.coordinator.lastReloadToken = reloadToken
+        } else if reloadToken != context.coordinator.lastReloadToken {
+            // This file changed on disk (the token only advances for batches that named it):
+            // reload the existing preview in place.
+            context.coordinator.lastReloadToken = reloadToken
+            nsView.refreshPreviewItem()
         }
     }
 
     // Release the preview item and its resources when SwiftUI tears the view down. Required
     // for sandboxed apps and harmless otherwise (PLAN.md ships with the sandbox disabled, but
     // closing keeps QuickLook's file handles from lingering).
-    static func dismantleNSView(_ nsView: QLPreviewView, coordinator: ()) {
+    static func dismantleNSView(_ nsView: QLPreviewView, coordinator: Coordinator) {
         nsView.close()
     }
 }

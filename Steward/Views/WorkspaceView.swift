@@ -59,22 +59,58 @@ struct WorkspaceView: View {
     }
 
     /// The left column (PLAN.md "Architecture"): the file browser over the file viewer in a
-    /// vertical split. The browser (#9) publishes the selected file's URL through
-    /// `selectedFile`, which `FileViewerView` (#10) previews via QuickLook.
+    /// vertical split, kept live by a `FileSystemWatcher` on the workspace root (#11). Split
+    /// into `FileColumn` so that watcher can be a `@StateObject` whose lifetime is tied to this
+    /// workspace's view identity — it starts on first open and stops when the user navigates
+    /// away (no point watching an unviewed workspace).
     private var fileColumn: some View {
-        VSplitView {
-            FileBrowserView(root: workspaceRootURL, selection: $selectedFile)
-                .frame(minHeight: 160)
-
-            FileViewerView(file: selectedFile)
-                .frame(minHeight: 100)
-        }
+        // `.id(root)` ties `FileColumn`'s identity — and so its `@StateObject` watcher — to the
+        // path. `WorkspaceView` is already rebuilt per `workspace.id`, so today `root` is constant
+        // for a given instance; this makes a root change rebuild the watcher rather than leaving it
+        // bound to the old path (which would desync from `FileBrowserView`, which follows `root`).
+        FileColumn(root: workspaceRootURL, selection: $selectedFile)
+            .id(workspaceRootURL)
     }
 
     /// The workspace root as a file URL, with any leading `~` expanded (PLAN.md, "Edge
     /// cases": expand `~` before any use).
     private var workspaceRootURL: URL {
         URL(fileURLWithPath: workspace.expandedPath, isDirectory: true)
+    }
+}
+
+/// The file browser over the file viewer, with a live `FileSystemWatcher` (#11) on the
+/// workspace root driving both. Owns the watcher as a `@StateObject` — created once for this
+/// view's identity and torn down with it — and forwards its change signals down: the browser
+/// rebuilds its tree when `changeCount` advances, and the viewer reloads the open file's
+/// preview when a `fileChanges` batch names it. A thin wrapper around the split so
+/// `WorkspaceView` stays free of the watcher's lifecycle.
+private struct FileColumn: View {
+    let root: URL
+    @Binding var selection: URL?
+
+    /// The watcher for `root`. Built in the `@StateObject` initializer (once per identity) so a
+    /// body re-evaluation never restarts the FSEvents stream.
+    @StateObject private var watcher: FileSystemWatcher
+
+    init(root: URL, selection: Binding<URL?>) {
+        self.root = root
+        self._selection = selection
+        self._watcher = StateObject(wrappedValue: FileSystemWatcher(root: root))
+    }
+
+    var body: some View {
+        VSplitView {
+            FileBrowserView(root: root, selection: $selection, changeToken: watcher.changeCount)
+                .frame(minHeight: 160)
+
+            FileViewerView(
+                file: selection,
+                changeToken: watcher.changeCount,
+                fileChanges: watcher.fileChanges
+            )
+            .frame(minHeight: 100)
+        }
     }
 }
 
