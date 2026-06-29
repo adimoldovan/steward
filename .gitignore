@@ -1,20 +1,26 @@
-# Xcode / Swift
-*.xcodeproj/
-!*.xcodeproj/project.pbxproj
+# macOS
+.DS_Store
+
+# Xcode build output
 xcuserdata/
 DerivedData/
 build/
 .build/
-*.xcworkspace/
-!default.xcworkspace
 
-# XcodeGen generates the project; keep project.yml, ignore the output
-# (uncomment if Steward.xcodeproj is generated rather than committed)
-# Steward.xcodeproj/
+# Standalone Xcode workspaces (XcodeGen embeds one inside the .xcodeproj instead)
+/*.xcworkspace/
 
-# SPM
+# SwiftPM caches
 .swiftpm/
-Package.resolved
 
-# macOS
-.DS_Store
+# XcodeGen regenerates Steward.xcodeproj from project.yml on every run — ignore the
+# generated project, but keep the embedded SwiftPM Package.resolved (XcodeGen leaves
+# it in place) so the transitive dependency graph stays locked alongside the
+# exactVersion pin in project.yml. Each parent directory is re-included so the
+# nested file can be tracked.
+/Steward.xcodeproj/**
+!/Steward.xcodeproj/
+!/Steward.xcodeproj/project.xcworkspace/
+!/Steward.xcodeproj/project.xcworkspace/xcshareddata/
+!/Steward.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+!/Steward.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
