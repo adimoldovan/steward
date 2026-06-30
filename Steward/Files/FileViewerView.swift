@@ -504,11 +504,21 @@ private struct EditorPane: NSViewControllerRepresentable {
                 language: document.language,
                 configuration: configuration(isEditable: isEditable, wrapLines: wrapLines),
                 cursorPositions: document.editorState.cursorPositions ?? [],
-                // The default `TreeSitterClient` keeps highlighting code (including fenced code blocks
-                // inside markdown, via tree-sitter injections), and `MarkdownHighlightProvider` adds
-                // markdown's own structure that tree-sitter drops (#52). The markdown provider self-gates
-                // on language, so it's inert for non-markdown files sharing this reused controller.
-                highlightProviders: [TreeSitterClient(), MarkdownHighlightProvider()],
+                // A **single** highlight provider, deliberately. CodeEditSourceEditor 0.15.2 traps with
+                // a second provider: during `setText`, the gutter's line-count-driven width change posts
+                // an `NSView` frame-change notification that synchronously re-enters the highlighter
+                // (`VisibleRangeProvider.visibleTextChanged` → query → `applyHighlightResult`) *before*
+                // the text-storage edit has resized the per-provider `RangeStore`s. `applyHighlightResult`
+                // extends only the *applying* provider's store, so any *other* provider's store still sits
+                // at the pre-edit length; the immediately following `runsIn` then queries every store and
+                // trips `RangeStore.runs(in:)`'s `upperBound <= length` assertion on the lagging one. The
+                // crash surfaced most readily when switching to a larger XHTML file (HTML's tree-sitter
+                // injections answer the re-entrant query synchronously). The stock `SourceEditor` ships
+                // one provider and never hits this; matching that. Cost: this drops the `MarkdownHighlight`
+                // structure coloring (#52) — tree-sitter still highlights code, incl. fenced blocks inside
+                // markdown. Revisit (e.g. fold markdown into one composite provider) if the package fixes
+                // the re-entrant store-sync bug.
+                highlightProviders: [TreeSitterClient()],
                 foldProvider: NoFoldProvider(),
                 coordinators: [self]
             )
