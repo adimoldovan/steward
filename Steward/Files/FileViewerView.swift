@@ -823,8 +823,8 @@ private struct DiffPane: View {
                 let result = await GitDiffReader.read(source)
                 // A newer change token cancels this task and starts a fresh read; bail before
                 // assigning so a slower, now-superseded read can't overwrite newer diff state with a
-                // stale result. (`GitDiffReader` isn't cancellation-aware — the git process still
-                // finishes — but its result is simply discarded.)
+                // stale result. The superseded read's git process is signalled to terminate (#35, see
+                // `GitProcess`); whatever partial result it returns is discarded by this guard.
                 guard !Task.isCancelled else { return }
                 switch result {
                 case .diff(let text): state = .loaded(text)

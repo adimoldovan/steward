@@ -133,6 +133,64 @@ final class GitStatusReaderTests: XCTestCase {
         XCTAssertEqual(result.unstaged.first?.isOpenable, false)
     }
 
+    /// Passing a known repo root (#35) skips `rev-parse` yet still reads status, producing the same
+    /// result the discovering read would — the repo root is used directly and `git status` runs in
+    /// the workspace as before.
+    func testKnownRepositoryRootReadsStatus() async throws {
+        try makeRepoWithBaseline()
+        try write("hello\n", to: "fresh.txt")
+
+        let result = await GitStatusReader.read(workspaceRoot: tempDir, knownRepositoryRoot: tempDir)
+
+        XCTAssertTrue(result.isRepository)
+        XCTAssertEqual(result.repositoryRoot?.standardizedFileURL, tempDir.standardizedFileURL)
+        XCTAssertEqual(result.unstaged.map(\.path), ["fresh.txt"])
+        XCTAssertEqual(result.unstaged.first?.kind, .untracked)
+    }
+
+    /// With a known repo root, status is read against the repo root the caller supplied even when the
+    /// reader runs from a subdirectory — paths stay relative to that root, matching the discovering
+    /// read. This is the cached-root case the pane relies on for a workspace nested in a larger repo.
+    func testKnownRepositoryRootFromSubdirectory() async throws {
+        try makeRepoWithBaseline()
+        let subdir = tempDir.appendingPathComponent("sub", isDirectory: true)
+        try write("hi\n", to: "sub/nested.txt")
+
+        let result = await GitStatusReader.read(workspaceRoot: subdir, knownRepositoryRoot: tempDir)
+
+        XCTAssertEqual(result.repositoryRoot?.standardizedFileURL, tempDir.standardizedFileURL)
+        XCTAssertEqual(result.unstaged.map(\.path), ["sub/nested.txt"])
+    }
+
+    /// A workspace that isn't a repository yet must keep being read with no known root so a later
+    /// `git init` is detected: the nil-root read reports not-a-repo before init and the repo after.
+    func testInitAfterNonRepositoryIsDetected() async throws {
+        let before = await GitStatusReader.read(workspaceRoot: tempDir)
+        XCTAssertFalse(before.isRepository)
+
+        try makeRepoWithBaseline()
+
+        let after = await GitStatusReader.read(workspaceRoot: tempDir)
+        XCTAssertTrue(after.isRepository)
+        XCTAssertEqual(after.repositoryRoot?.standardizedFileURL, tempDir.standardizedFileURL)
+    }
+
+    /// A repository de-initialized under a live cache (its `.git` removed) is reported as
+    /// not-a-repository, not pinned to a stale "clean repo": a known-root read whose `git status`
+    /// now fails re-confirms the root by rediscovering it (#35), and finds it gone.
+    func testKnownRepositoryRootDetectsDeinitializedRepo() async throws {
+        try makeRepoWithBaseline()
+        // Cache the root as the pane would, then de-initialize the repo.
+        let discovered = await GitStatusReader.read(workspaceRoot: tempDir)
+        let cachedRoot = try XCTUnwrap(discovered.repositoryRoot)
+        try FileManager.default.removeItem(at: tempDir.appendingPathComponent(".git"))
+
+        let result = await GitStatusReader.read(workspaceRoot: tempDir, knownRepositoryRoot: cachedRoot)
+
+        XCTAssertFalse(result.isRepository)
+        XCTAssertTrue(result.isEmpty)
+    }
+
     /// Run from a subdirectory of the repo, the reader still finds the repo root and reports paths
     /// relative to it — the case that justifies resolving against `rev-parse --show-toplevel` rather
     /// than the workspace root.
