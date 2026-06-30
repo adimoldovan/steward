@@ -11,13 +11,16 @@ import CodeEditLanguages
 final class FileDocumentTests: XCTestCase {
     private var tempDir: URL!
 
-    override func setUpWithError() throws {
+    // The `async` setUp/tearDown (rather than the throwing-sync `setUpWithError`) inherit this
+    // `@MainActor` class's isolation, so touching the main-actor-isolated `tempDir` below is
+    // warning-free — XCTest awaits them on the main actor.
+    override func setUp() async throws {
         tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("steward-filedoc-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         try? FileManager.default.removeItem(at: tempDir)
     }
 

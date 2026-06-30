@@ -13,7 +13,10 @@ final class WorkspaceFilesManagerTests: XCTestCase {
     private var fileA: URL!
     private var fileB: URL!
 
-    override func setUpWithError() throws {
+    // The `async` setUp/tearDown (rather than the throwing-sync `setUpWithError`) inherit this
+    // `@MainActor` class's isolation, so touching the main-actor-isolated properties below is
+    // warning-free — XCTest awaits them on the main actor.
+    override func setUp() async throws {
         suiteName = "steward.filestests.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)
 
@@ -26,7 +29,7 @@ final class WorkspaceFilesManagerTests: XCTestCase {
         try "b".write(to: fileB, atomically: true, encoding: .utf8)
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         defaults.removePersistentDomain(forName: suiteName)
         try? FileManager.default.removeItem(at: tempDir)
     }
