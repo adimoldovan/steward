@@ -42,6 +42,25 @@ final class TerminalController: ObservableObject {
         self.command = command
         self.shell = shell ?? ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         self.terminalView = ReadyDetectingTerminalView(frame: .zero)
+        // Don't forward mouse events to the running program. Full-screen TUIs like Claude
+        // Code enable any-event mouse tracking (DEC 1003) to highlight the item under the
+        // pointer, but SwiftTerm 1.13 mis-encodes a button-less hover as a *left-button*
+        // motion: `encodeButton(button: 0, release: true)` returns `3`, `sendMotion` adds the
+        // motion bit → `Cb=35`, then `sendEvent`'s SGR branch collapses `(Cb & 3) == 3` back to
+        // `Cb=32` (button 0) with an `m` terminator — so the program gets `CSI<32;x;y m` and
+        // reads it as a left-button event, committing the hovered menu option. (iTerm keeps the
+        // no-button form `Cb=35`, so there hover only highlights.)
+        //
+        // `mouseMoved`/`sendEvent` are `public`, not `open`, so the bad encoding can't be
+        // overridden from here, and the bug is specific to motion-reporting modes. We can't
+        // disable *only* motion reporting either, so this turns off all mouse reporting — a
+        // deliberately broad fix: plain click/drag interaction (DEC 1000 press/release, 1002
+        // drag) in vim, tmux, htop, less, etc. also stops reaching the program. Acceptable for
+        // this keyboard-driven, Claude-Code-centric app. In return SwiftTerm handles the mouse
+        // itself, enabling click-drag text selection *inside* such programs (and selections survive
+        // streaming output). Wheel scrolling is still forwarded manually (see `forwardWheel`),
+        // independent of this flag.
+        self.terminalView.allowMouseReporting = false
         self.terminalView.processDelegate = self
         // Forward the view's BEL callback through this controller's `onBell`, so the owner
         // wires attention against the controller rather than reaching into its terminal view.
@@ -308,7 +327,11 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
     private func forwardWheel(
         deltaY: CGFloat, precise: Bool, modifiers: NSEvent.ModifierFlags, locationInWindow: NSPoint
     ) -> Bool {
-        guard allowMouseReporting, let terminal, terminal.mouseMode != .off else { return false }
+        // Note: deliberately *not* gated on `allowMouseReporting` — that flag is forced off (see
+        // the controller init) to stop hover being mis-reported as a click, but wheel scrolling
+        // must still reach mouse-tracking programs. This path sends wheel reports itself, so it
+        // only needs the program to have mouse mode on.
+        guard let terminal, terminal.mouseMode != .off else { return false }
         // Shift+scroll is the conventional escape hatch back to SwiftTerm's local
         // scrollback while a program is tracking the mouse. (That scrollback only holds
         // content for normal-buffer programs; an alternate-buffer TUI like Claude Code

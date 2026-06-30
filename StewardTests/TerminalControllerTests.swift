@@ -58,6 +58,17 @@ final class TerminalControllerTests: XCTestCase {
         XCTAssertNotNil(controller.startupError)
     }
 
+    /// Regression guard: the terminal view must never report mouse events to the running
+    /// program. SwiftTerm 1.13 mis-encodes a button-less hover as a left-button click, so a
+    /// hover over a Claude Code menu item would commit it; forcing `allowMouseReporting` off
+    /// is the fix. Locks the flag down so a refactor or SwiftTerm bump can't silently re-enable
+    /// hover-commits. Uses a missing path so no process launches — the view is built in `init`.
+    func testMouseReportingDisabled() {
+        let controller = TerminalController(path: nonexistentPath())
+
+        XCTAssertFalse(controller.terminalView.allowMouseReporting)
+    }
+
     /// Holds the one controller that spawns a real shell so a thrown assertion can't leak it.
     private var controllerCleanup: TerminalController?
 }
