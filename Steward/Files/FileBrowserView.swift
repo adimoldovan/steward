@@ -213,8 +213,8 @@ private struct FileNodeRow: View {
 }
 
 /// One row in the file tree: an icon, the entry name, and a copy-path button revealed on hover
-/// (#32). Directories get a folder icon; files get a generic document icon. (Per-type icons /
-/// `NSWorkspace` thumbnails are a possible later polish; the name is what matters for navigation.)
+/// (#32). Directories get the accent-colored folder icon; files get a per-type SF Symbol from
+/// `FileIcon` (#40), so a `.swift`, an image, and a JSON file read differently at a glance.
 ///
 /// The row owns its select/pin gestures (rather than the caller wrapping them around the whole
 /// row) so they can be scoped to the **name region only** — clicking the trailing copy button
@@ -270,8 +270,14 @@ private struct FileRow: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         } icon: {
-            Image(systemName: node.isDirectory ? "folder" : "doc")
-                .foregroundStyle(node.isDirectory ? Color.accentColor : .secondary)
+            if node.isDirectory {
+                Image(systemName: "folder")
+                    .foregroundStyle(Color.accentColor)
+            } else {
+                let icon = FileIcon.category(for: node.url)
+                Image(systemName: icon.symbol)
+                    .foregroundStyle(icon.color)
+            }
         }
         // Kept on the name leaf (not the HStack) so the row still surfaces as a `StaticText` with
         // this identifier — what `FileSelectionUITests` queries. On the multi-child HStack it would
