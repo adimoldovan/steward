@@ -192,6 +192,9 @@ struct WorkspaceListView: View {
             // Also drop the workspace's files session and its persisted open files, so a later
             // workspace reusing the id doesn't inherit the deleted one's tabs (#38).
             WorkspaceFilesManager.shared.evict(id)
+            // And reclaim its persisted split-layout keys (divider positions + seed flags) so they
+            // don't linger in UserDefaults forever (#30).
+            SplitView.evictPersistedLayout(for: id)
         }
         store.remove(atOffsets: offsets)
     }

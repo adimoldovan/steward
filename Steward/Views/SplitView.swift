@@ -102,12 +102,70 @@ struct SplitView: NSViewControllerRepresentable {
     }
 }
 
+// MARK: - Per-workspace persistence
+
+extension SplitView {
+    /// Autosave name for the workspace's top-level column split (browser / viewer / terminals).
+    nonisolated static func columnsAutosaveName(for id: Workspace.ID) -> String { "steward.columns.\(id)" }
+    /// Autosave name for the workspace's claude/shell terminal split.
+    nonisolated static func terminalsAutosaveName(for id: Workspace.ID) -> String { "steward.terminals.\(id)" }
+    /// Autosave name for the workspace's left-column file-browser split (tree / changed files, #28).
+    nonisolated static func browserAutosaveName(for id: Workspace.ID) -> String { "steward.browser.\(id)" }
+
+    /// Every autosave name a single workspace persists, in one place so the views that *set* them
+    /// (`WorkspaceView`) and the cleanup that *clears* them (`evictPersistedLayout`) can't drift.
+    nonisolated static func persistedAutosaveNames(for id: Workspace.ID) -> [String] {
+        [columnsAutosaveName(for: id), terminalsAutosaveName(for: id), browserAutosaveName(for: id)]
+    }
+
+    /// `UserDefaults` key under which AppKit autosaves an `NSSplitView`'s divider frames for the
+    /// given `autosaveName`. The `"NSSplitView Subview Frames "` prefix is undocumented but stable;
+    /// it's used only to *reclaim* keys on deletion, so if it ever drifted the worst case is the
+    /// pre-existing harmless leak (#30), never a behavior bug.
+    nonisolated static func autosaveFramesKey(for autosaveName: String) -> String {
+        "NSSplitView Subview Frames \(autosaveName)"
+    }
+
+    /// Drop every split-layout key the workspace left in `UserDefaults` — each split's autosave
+    /// frame blob and its seed flag — so deleting a workspace fully reclaims its persisted state
+    /// rather than leaking keys forever (#30). Called from `WorkspaceListView.deleteWorkspaces`
+    /// alongside the session evictions.
+    nonisolated static func evictPersistedLayout(for id: Workspace.ID, from defaults: UserDefaults = .standard) {
+        let names = persistedAutosaveNames(for: id)
+        for name in names {
+            defaults.removeObject(forKey: autosaveFramesKey(for: name))
+        }
+        // Seed flags carry the pane count (`...<name>.<count>`). A split's pane count is fixed within
+        // a run but can change across app versions (a future edit adding a pane), leaving a stale
+        // count behind, so match by prefix rather than reconstructing the one current key. The match
+        // must be count-agnostic *without* swallowing a neighbouring workspace's flags: ids are
+        // free-form slugs that may contain dots, so id `a`'s prefix is also a textual prefix of id
+        // `a.foo`'s key. Requiring the remainder after the prefix to be the numeric count anchors the
+        // boundary — `a.foo.2` has a non-numeric remainder under `a.`'s prefix and is left alone.
+        let seedPrefixes = names.map(SplitViewController.seedKeyPrefix(forAutosaveName:))
+        for key in defaults.dictionaryRepresentation().keys {
+            guard let prefix = seedPrefixes.first(where: key.hasPrefix) else { continue }
+            let count = key.dropFirst(prefix.count)
+            if !count.isEmpty, count.allSatisfy(\.isWholeNumber) {
+                defaults.removeObject(forKey: key)
+            }
+        }
+    }
+}
+
 /// `NSSplitViewController` that seeds a weighted default layout the first time it lays out at a real
 /// size, but only when its `autosaveName` has nothing stored — once the user has dragged (or on any
 /// later launch) the autosaved positions win and the default is skipped.
 final class SplitViewController: NSSplitViewController {
     var weights: [CGFloat] = []
     private var didApplyDefaultLayout = false
+
+    /// Prefix of the seed-flag key for the split autosaved as `name`; the full key appends the pane
+    /// count (`...<name>.<count>`). Single source of truth shared by the seeding logic above and the
+    /// per-workspace cleanup in `SplitView.evictPersistedLayout` so they can't disagree on the shape.
+    nonisolated static func seedKeyPrefix(forAutosaveName name: String) -> String {
+        "steward.split.seeded.\(name)."
+    }
 
     override func viewDidLayout() {
         super.viewDidLayout()
@@ -130,7 +188,7 @@ final class SplitViewController: NSSplitViewController {
         // discards its now-mismatched saved frames, and a fresh key makes us re-seed rather than
         // get stuck on AppKit's even fallback. After the first seed, `autosaveName` owns the
         // positions (default, then whatever the user drags to) and restores them on every launch.
-        let seededKey = "steward.split.seeded.\(name).\(weights.count)"
+        let seededKey = Self.seedKeyPrefix(forAutosaveName: name) + "\(weights.count)"
         if UserDefaults.standard.bool(forKey: seededKey) {
             didApplyDefaultLayout = true // already seeded; autosave restores from here on
             return
