@@ -41,7 +41,7 @@ final class FileDocument: ObservableObject, Identifiable {
 
     init(url: URL) {
         self.url = url
-        self.language = CodeLanguage.detectLanguageFrom(url: url)
+        self.language = Self.detectLanguage(for: url)
         if let loaded = Self.loadText(at: url) {
             self.isText = true
             self.text = loaded
@@ -68,6 +68,28 @@ final class FileDocument: ObservableObject, Identifiable {
         guard isText else { return }
         try text.write(to: url, atomically: true, encoding: .utf8)
         savedText = text
+    }
+
+    /// Path extensions CodeEditLanguages doesn't itself associate with any language, mapped to the
+    /// grammar that fits. `xhtml`/`xht` are XHTML — valid HTML that highlights cleanly with the HTML
+    /// grammar — but the package's HTML definition only knows `html`/`htm`/`shtml`, so these would
+    /// otherwise fall back to plain text. Keyed by lowercased path extension.
+    private static let extraLanguagesByExtension: [String: CodeLanguage] = [
+        "xhtml": .html,
+        "xht": .html
+    ]
+
+    /// Detect the tree-sitter language for `url`, filling gaps in CodeEditLanguages' own extension
+    /// table (e.g. `.xhtml`). The package runs first; the override only kicks in when it returns
+    /// plain text, so a future package version that learns these extensions natively wins instead of
+    /// being shadowed by our hardcoded mapping.
+    static func detectLanguage(for url: URL) -> CodeLanguage {
+        let detected = CodeLanguage.detectLanguageFrom(url: url)
+        if detected.id == .plainText,
+           let extra = extraLanguagesByExtension[url.pathExtension.lowercased()] {
+            return extra
+        }
+        return detected
     }
 
     /// Load `url` as UTF-8 text, or return `nil` if it isn't text. A NUL byte in the leading bytes

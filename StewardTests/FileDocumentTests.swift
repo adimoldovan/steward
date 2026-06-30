@@ -1,4 +1,5 @@
 import XCTest
+import CodeEditLanguages
 @testable import Steward
 
 /// Unit tests for `FileDocument` / `FileDocumentStore` — load/dirty/save and the "don't clobber
@@ -97,6 +98,28 @@ final class FileDocumentTests: XCTestCase {
 
         XCTAssertEqual(doc.text, "my edits", "reload must not clobber unsaved edits")
         XCTAssertTrue(doc.isDirty)
+    }
+
+    /// `.xhtml` files highlight as HTML even though CodeEditLanguages omits the extension from its
+    /// own HTML definition — Steward fills that gap (#41).
+    func testXHTMLDetectsAsHTML() {
+        XCTAssertEqual(FileDocument.detectLanguage(for: URL(fileURLWithPath: "/tmp/page.xhtml")).id, .html)
+        XCTAssertEqual(FileDocument.detectLanguage(for: URL(fileURLWithPath: "/tmp/page.xht")).id, .html)
+    }
+
+    /// The gap-filling override is case-insensitive on the extension, matching path-extension
+    /// detection elsewhere.
+    func testXHTMLDetectionIsCaseInsensitive() {
+        XCTAssertEqual(FileDocument.detectLanguage(for: URL(fileURLWithPath: "/tmp/PAGE.XHTML")).id, .html)
+    }
+
+    /// Extensions CodeEditLanguages already handles still route through it (no regression from the
+    /// override), and unknown extensions still fall back to plain text. The override is a fallback
+    /// only — it must not shadow the package for extensions the package already resolves.
+    func testKnownAndUnknownExtensionsStillDetectNormally() {
+        XCTAssertEqual(FileDocument.detectLanguage(for: URL(fileURLWithPath: "/tmp/index.html")).id, .html)
+        XCTAssertEqual(FileDocument.detectLanguage(for: URL(fileURLWithPath: "/tmp/app.swift")).id, .swift)
+        XCTAssertEqual(FileDocument.detectLanguage(for: URL(fileURLWithPath: "/tmp/notes.zzz")).id, .plainText)
     }
 
     /// The store returns the same document instance per URL, so a tab keeps one live buffer.
