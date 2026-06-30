@@ -22,7 +22,7 @@ enum DiffLineRole: Equatable {
     case context
 
     /// The editor capture slot this role borrows for its color. The capture names are just plumbing
-    /// to reach the diff theme's colors (see `EditorTheme.stewardDiff`); they carry no syntactic
+    /// to reach the diff theme's colors (see `EditorTheme.darkPlusDiff`); they carry no syntactic
     /// meaning here. Context lines map to `nil` so they render in the theme's plain text color.
     var capture: CaptureName? {
         switch self {

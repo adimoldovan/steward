@@ -393,8 +393,8 @@ private struct DiffTabChip: View {
 ///
 /// This couples us to the controller's internals — `init`, `setText`, `cursorPositions`,
 /// `scrollView` — but those are all `public`. The work the stock view did for us is re-wired here:
-/// theme (light/dark) via `configuration`, per-file cursor/scroll restore via `SourceEditorState`,
-/// the detected `language`, and the dirty-text write-back via a `TextViewCoordinator`.
+/// the fixed `darkPlus` theme via `configuration`, per-file cursor/scroll restore via
+/// `SourceEditorState`, the detected `language`, and the dirty-text write-back via a `TextViewCoordinator`.
 ///
 /// Because the vended controller is a single shared instance it must be presented in one place at a
 /// time — fine with the viewer's one-editor model.
@@ -405,14 +405,10 @@ private struct EditorPane: NSViewControllerRepresentable {
     /// pane so a click into the text view marks the editor active.
     let focus: PaneFocusModel
 
-    /// Read so the theme recomputes when the user switches light/dark; also used to resolve the
-    /// system colors for the matching appearance.
-    @Environment(\.colorScheme) private var colorScheme
-
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSViewController(context: Context) -> TextViewController {
-        let controller = context.coordinator.makeController(for: document, appearance: nsAppearance)
+        let controller = context.coordinator.makeController(for: document)
         // Register the controller's root view: the text view that actually becomes first responder
         // is a descendant, so `PaneFocusModel.recompute` walks up to this and resolves `.editor`.
         focus.register(controller.view, as: .editor)
@@ -420,11 +416,7 @@ private struct EditorPane: NSViewControllerRepresentable {
     }
 
     func updateNSViewController(_ controller: TextViewController, context: Context) {
-        context.coordinator.sync(controller: controller, document: document, appearance: nsAppearance)
-    }
-
-    private var nsAppearance: NSAppearance {
-        NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua) ?? NSApp.effectiveAppearance
+        context.coordinator.sync(controller: controller, document: document)
     }
 
     /// Keeps the reused `TextViewController` in sync with whichever `FileDocument` is active, and
@@ -445,12 +437,18 @@ private struct EditorPane: NSViewControllerRepresentable {
         /// compared once it's been repointed).
         private var boundURL: URL?
 
-        /// The last-built editor configuration and the appearance it was built for. The theme
-        /// resolves 15 system colors through an appearance-switching context, which is wasteful to
-        /// redo on every `sync` (i.e. every keystroke) when only the light/dark appearance actually
-        /// affects it — so it's cached and rebuilt only when the appearance changes.
-        private var cachedConfiguration: SourceEditorConfiguration?
-        private var cachedAppearanceName: NSAppearance.Name?
+        /// The editor configuration. Fixed for the editor's lifetime — the `darkPlus` theme is an
+        /// appearance-independent palette, so there's nothing to recompute on a light/dark switch.
+        private let configuration = SourceEditorConfiguration(
+            appearance: .init(
+                theme: .darkPlus,
+                font: .monospacedSystemFont(ofSize: 12, weight: .regular),
+                wrapLines: false
+            ),
+            // Breathing room around the code so the first line isn't jammed against the tab-bar
+            // divider and the text isn't flush to the gutter / right edge.
+            layout: .init(additionalTextInsets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8))
+        )
 
         /// True while we're pushing text *into* the controller from `sync` (a file switch or disk
         /// reload). `setText` synchronously fires `textViewDidChangeText`; that callback must not
@@ -468,41 +466,21 @@ private struct EditorPane: NSViewControllerRepresentable {
         /// Build the single `TextViewController` for `document`, installing this coordinator. The
         /// guard suppresses any text-change echo the controller's construction might emit, since
         /// `makeNSViewController` runs inside a SwiftUI view update where publishing is illegal.
-        func makeController(for document: FileDocument, appearance: NSAppearance) -> TextViewController {
+        func makeController(for document: FileDocument) -> TextViewController {
             bind(to: document)
             isApplyingTextToController = true
             defer { isApplyingTextToController = false }
             return TextViewController(
                 string: document.text,
                 language: document.language,
-                configuration: configuration(for: appearance),
+                configuration: configuration,
                 cursorPositions: document.editorState.cursorPositions ?? [],
                 coordinators: [self]
             )
         }
 
-        /// The editor configuration for `appearance`, rebuilt only when the appearance changes.
-        func configuration(for appearance: NSAppearance) -> SourceEditorConfiguration {
-            if let cachedConfiguration, cachedAppearanceName == appearance.name {
-                return cachedConfiguration
-            }
-            let configuration = SourceEditorConfiguration(
-                appearance: .init(
-                    theme: .stewardDefault(for: appearance),
-                    font: .monospacedSystemFont(ofSize: 12, weight: .regular),
-                    wrapLines: false
-                ),
-                // Breathing room around the code so the first line isn't jammed against the tab-bar
-                // divider and the text isn't flush to the gutter / right edge.
-                layout: .init(additionalTextInsets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8))
-            )
-            cachedConfiguration = configuration
-            cachedAppearanceName = appearance.name
-            return configuration
-        }
-
         /// Reconcile the live controller with the document SwiftUI now wants shown.
-        func sync(controller: TextViewController, document newDocument: FileDocument, appearance: NSAppearance) {
+        func sync(controller: TextViewController, document newDocument: FileDocument) {
             if boundURL != newDocument.url {
                 // Switching files. Stash the outgoing file's cursor/scroll so returning to it
                 // restores where you were, then load the incoming file into the same controller.
@@ -530,12 +508,6 @@ private struct EditorPane: NSViewControllerRepresentable {
                 applyText(newDocument.text, to: controller)
                 restore(preserved, into: controller)
                 refreshHighlighting(on: controller)
-            }
-
-            // Theme/appearance changes arrive as a new configuration; the diff avoids restyle churn.
-            let configuration = configuration(for: appearance)
-            if controller.configuration != configuration {
-                controller.configuration = configuration
             }
         }
 
@@ -629,79 +601,74 @@ private struct EditorPane: NSViewControllerRepresentable {
 }
 
 private extension EditorTheme {
-    /// Resolve a dynamic/catalog color against `appearance`, then flatten it into the sRGB space.
-    /// `SourceEditor` reads color components (e.g. `brightnessComponent`) directly, which **traps**
-    /// on unresolved catalog colors like `textBackgroundColor` ("-brightnessComponent not valid for
-    /// the NSColor Catalog color"), so every theme color goes through here first.
-    static func solid(_ color: NSColor, for appearance: NSAppearance) -> NSColor {
-        var resolved = color
-        appearance.performAsCurrentDrawingAppearance {
-            resolved = color.usingColorSpace(.sRGB) ?? color
-        }
-        return resolved
+    /// Build a solid sRGB `NSColor` from a `0xRRGGBB` literal. `SourceEditor` reads raw color
+    /// components (e.g. `brightnessComponent`), which **trap** on unresolved catalog colors — an
+    /// sRGB color built here is concrete, so it's always safe to read.
+    static func hex(_ value: UInt32) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat((value >> 16) & 0xFF) / 255,
+            green: CGFloat((value >> 8) & 0xFF) / 255,
+            blue: CGFloat(value & 0xFF) / 255,
+            alpha: 1
+        )
     }
 
-    /// A theme `Attribute` from a system color resolved for `appearance` (see `solid`).
-    static func attr(_ color: NSColor, for appearance: NSAppearance, bold: Bool = false, italic: Bool = false) -> Attribute {
-        Attribute(color: solid(color, for: appearance), bold: bold, italic: italic)
-    }
-
-    /// A neutral editor theme resolved from system colors for `appearance`, so it tracks
-    /// light/dark rather than shipping a fixed palette. Syntax colors mirror the usual code-editor
-    /// roles (keywords pink, types purple, strings red, comments green).
-    static func stewardDefault(for appearance: NSAppearance) -> EditorTheme {
-        func solid(_ color: NSColor) -> NSColor { Self.solid(color, for: appearance) }
-        func attr(_ color: NSColor, bold: Bool = false, italic: Bool = false) -> Attribute {
-            Self.attr(color, for: appearance, bold: bold, italic: italic)
-        }
-        return EditorTheme(
-            text: attr(.textColor),
-            insertionPoint: solid(.textColor),
-            invisibles: attr(.tertiaryLabelColor),
-            background: solid(.textBackgroundColor),
-            lineHighlight: solid(NSColor.textColor.withAlphaComponent(0.06)),
-            selection: solid(.selectedTextBackgroundColor),
-            keywords: attr(.systemPink, bold: true),
-            commands: attr(.systemBlue),
-            types: attr(.systemPurple),
-            attributes: attr(.systemTeal),
-            variables: attr(.textColor),
-            values: attr(.systemOrange),
-            numbers: attr(.systemOrange),
-            strings: attr(.systemRed),
-            characters: attr(.systemRed),
-            comments: attr(.systemGreen, italic: true)
+    /// The editor theme: VS Code's built-in **Dark+** palette, applied verbatim. Unlike the old
+    /// system-color theme this is a *fixed dark* palette, so the editor stays Dark+ in both light and
+    /// dark mode — matching how VS Code shows the same theme regardless of OS appearance. Styles
+    /// follow VS Code too: comments aren't italic and keywords aren't bold. (Source: VS Code's
+    /// `theme-defaults/dark_plus.json` plus the `dark_vs.json` it includes.)
+    ///
+    /// VS Code splits some scopes that Steward's single slots can't: control-flow keywords (`#C586C0`
+    /// purple) collapse into the one blue `keywords` slot, and the light-blue `#9CDCFE` parameter
+    /// color is kept for `attributes` only — blanket-coloring every tree-sitter `@variable` light blue
+    /// would over-tint code that VS Code leaves as default foreground, so `variables` stays `#D4D4D4`.
+    static var darkPlus: EditorTheme {
+        EditorTheme(
+            text: Attribute(color: hex(0xD4D4D4)),
+            insertionPoint: hex(0xD4D4D4),
+            invisibles: Attribute(color: hex(0x404040)),
+            background: hex(0x1E1E1E),
+            lineHighlight: hex(0x2A2A2A),
+            selection: hex(0x264F78),
+            keywords: Attribute(color: hex(0x569CD6)),   // keyword / storage / this
+            commands: Attribute(color: hex(0xDCDCAA)),   // function names
+            types: Attribute(color: hex(0x4EC9B0)),      // types / classes
+            attributes: Attribute(color: hex(0x9CDCFE)), // attributes / parameters
+            variables: Attribute(color: hex(0xD4D4D4)),
+            values: Attribute(color: hex(0x569CD6)),     // language constants (true/false/nil)
+            numbers: Attribute(color: hex(0xB5CEA8)),
+            strings: Attribute(color: hex(0xCE9178)),
+            characters: Attribute(color: hex(0xCE9178)),
+            comments: Attribute(color: hex(0x6A9955))
         )
     }
 
     /// A diff-specific theme (#39): `DiffHighlightProvider` repurposes the editor's capture slots as
-    /// unified-diff line colors — additions green, deletions red, hunk headers teal/bold, and the
+    /// unified-diff line colors — additions green, deletions red, hunk headers teal, and the
     /// `diff`/`index`/`+++`/`---` file-header lines a muted gray. Context lines carry no capture, so
-    /// they fall back to the plain `text` color. Background/selection match `stewardDefault` so the
-    /// diff sits in the same editor chrome. (Unlike `stewardDefault`, additions aren't italicised —
-    /// a whole green italic line reads as off rather than as code-comment styling.)
-    static func stewardDiff(for appearance: NSAppearance) -> EditorTheme {
-        func solid(_ color: NSColor) -> NSColor { Self.solid(color, for: appearance) }
-        func attr(_ color: NSColor, bold: Bool = false, italic: Bool = false) -> Attribute {
-            Self.attr(color, for: appearance, bold: bold, italic: italic)
-        }
-        return EditorTheme(
-            text: attr(.textColor),
-            insertionPoint: solid(.textColor),
-            invisibles: attr(.tertiaryLabelColor),
-            background: solid(.textBackgroundColor),
-            lineHighlight: solid(NSColor.textColor.withAlphaComponent(0.06)),
-            selection: solid(.selectedTextBackgroundColor),
-            keywords: attr(.systemTeal, bold: true),     // hunk headers (`@@`)
-            commands: attr(.systemBlue),                 // unused by diff captures
-            types: attr(.secondaryLabelColor),           // file-header / metadata lines
-            attributes: attr(.systemTeal),
-            variables: attr(.textColor),
-            values: attr(.systemOrange),
-            numbers: attr(.systemOrange),
-            strings: attr(.systemRed),                   // deletions (`-`)
-            characters: attr(.systemRed),
-            comments: attr(.systemGreen)                 // additions (`+`)
+    /// they fall back to the plain `text` color. Chrome (background/selection) matches `darkPlus` so
+    /// the diff sits in the same editor frame; the red/green line colors borrow VS Code's
+    /// `gitDecoration` added/deleted hues rather than a textmate scope (VS Code tints diff lines by
+    /// background, which has no foreground-color equivalent to copy here).
+    static var darkPlusDiff: EditorTheme {
+        EditorTheme(
+            text: Attribute(color: hex(0xD4D4D4)),
+            insertionPoint: hex(0xD4D4D4),
+            invisibles: Attribute(color: hex(0x404040)),
+            background: hex(0x1E1E1E),
+            lineHighlight: hex(0x2A2A2A),
+            selection: hex(0x264F78),
+            keywords: Attribute(color: hex(0x4EC9B0)),   // hunk headers (`@@`)
+            commands: Attribute(color: hex(0x569CD6)),   // unused by diff captures
+            types: Attribute(color: hex(0x858585)),      // file-header / metadata lines
+            attributes: Attribute(color: hex(0x9CDCFE)),
+            variables: Attribute(color: hex(0xD4D4D4)),
+            values: Attribute(color: hex(0x569CD6)),
+            numbers: Attribute(color: hex(0xB5CEA8)),
+            strings: Attribute(color: hex(0xC74E39)),    // deletions (`-`)
+            characters: Attribute(color: hex(0xC74E39)),
+            comments: Attribute(color: hex(0x81B88B))    // additions (`+`)
         )
     }
 }
@@ -832,20 +799,17 @@ private struct DiffPane: View {
 /// `TextViewController` with `behavior.isEditable = false`. CodeEditLanguages ships no tree-sitter
 /// `diff` grammar, so in place of the default tree-sitter highlighter it installs a
 /// `DiffHighlightProvider` that colors each line by its `+`/`-`/`@@`/header marker (#39), paired
-/// with the `stewardDiff` theme. Unlike `EditorPane`, it needs no write-back coordinator or
+/// with the `darkPlusDiff` theme. Unlike `EditorPane`, it needs no write-back coordinator or
 /// shared-controller reuse: a diff is transient and read-only, so letting SwiftUI recreate the view
 /// on a switch is fine.
 private struct DiffTextView: NSViewControllerRepresentable {
     let text: String
 
-    /// Read so the theme recomputes when the user switches light/dark.
-    @Environment(\.colorScheme) private var colorScheme
-
     func makeNSViewController(context: Context) -> TextViewController {
         TextViewController(
             string: text,
             language: .default,
-            configuration: configuration(for: nsAppearance),
+            configuration: configuration,
             cursorPositions: [],
             highlightProviders: [DiffHighlightProvider()]
         )
@@ -853,19 +817,17 @@ private struct DiffTextView: NSViewControllerRepresentable {
 
     func updateNSViewController(_ controller: TextViewController, context: Context) {
         // The diff text changes when the watcher triggers a re-read; push it into the existing view.
+        // The configuration is fixed (the `darkPlusDiff` theme is appearance-independent), so it's
+        // set once at construction and never needs reconciling here.
         if controller.text != text {
             controller.setText(text)
         }
-        let configuration = configuration(for: nsAppearance)
-        if controller.configuration != configuration {
-            controller.configuration = configuration
-        }
     }
 
-    private func configuration(for appearance: NSAppearance) -> SourceEditorConfiguration {
+    private var configuration: SourceEditorConfiguration {
         SourceEditorConfiguration(
             appearance: .init(
-                theme: .stewardDiff(for: appearance),
+                theme: .darkPlusDiff,
                 font: .monospacedSystemFont(ofSize: 12, weight: .regular),
                 wrapLines: false
             ),
@@ -873,9 +835,5 @@ private struct DiffTextView: NSViewControllerRepresentable {
             behavior: .init(isEditable: false),
             layout: .init(additionalTextInsets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8))
         )
-    }
-
-    private var nsAppearance: NSAppearance {
-        NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua) ?? NSApp.effectiveAppearance
     }
 }
