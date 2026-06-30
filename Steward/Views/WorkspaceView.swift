@@ -85,7 +85,7 @@ struct WorkspaceView: View {
             // across switches and restarts (issue #26). Equal weights → an even split by default.
             SplitView(
                 axis: .vertical,
-                autosaveName: "steward.terminals.\(workspace.id)",
+                autosaveName: SplitView.terminalsAutosaveName(for: workspace.id),
                 panes: [
                     SplitView.Pane(minThickness: 120) {
                         LabeledTerminalPane(title: "claude", controller: session.claude)
@@ -173,7 +173,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         // evenly between the viewer and the terminals, so those two start at equal widths.
         SplitView(
             axis: .horizontal,
-            autosaveName: "steward.columns.\(workspaceID)",
+            autosaveName: SplitView.columnsAutosaveName(for: workspaceID),
             panes: [
                 SplitView.Pane(minThickness: 180, weight: 1) {
                     // The left column is itself split vertically: the file tree on top, the git
@@ -181,7 +181,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
                     // persists like the others (#26); the tree gets the larger default share.
                     SplitView(
                         axis: .vertical,
-                        autosaveName: "steward.browser.\(workspaceID)",
+                        autosaveName: SplitView.browserAutosaveName(for: workspaceID),
                         panes: [
                             SplitView.Pane(minThickness: 120, weight: 2) {
                                 FileBrowserView(
