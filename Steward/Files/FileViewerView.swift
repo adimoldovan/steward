@@ -475,6 +475,11 @@ private struct EditorPane: NSViewControllerRepresentable {
                 language: document.language,
                 configuration: configuration,
                 cursorPositions: document.editorState.cursorPositions ?? [],
+                // The default `TreeSitterClient` keeps highlighting code (including fenced code blocks
+                // inside markdown, via tree-sitter injections), and `MarkdownHighlightProvider` adds
+                // markdown's own structure that tree-sitter drops (#52). The markdown provider self-gates
+                // on language, so it's inert for non-markdown files sharing this reused controller.
+                highlightProviders: [TreeSitterClient(), MarkdownHighlightProvider()],
                 coordinators: [self]
             )
         }
