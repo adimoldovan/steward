@@ -516,6 +516,7 @@ private struct EditorPane: NSViewControllerRepresentable {
                 controller.language = newDocument.language
                 applyText(newDocument.text, to: controller)
                 restore(newDocument.editorState, into: controller)
+                refreshHighlighting(on: controller)
             } else if controller.text != newDocument.text {
                 // Same file, but its buffer changed underneath us — a clean buffer reloaded from
                 // disk by `reconcile` (#11). A dirty buffer stays equal to the controller's text
@@ -528,6 +529,7 @@ private struct EditorPane: NSViewControllerRepresentable {
                 )
                 applyText(newDocument.text, to: controller)
                 restore(preserved, into: controller)
+                refreshHighlighting(on: controller)
             }
 
             // Theme/appearance changes arrive as a new configuration; the diff avoids restyle churn.
@@ -564,9 +566,56 @@ private struct EditorPane: NSViewControllerRepresentable {
             isApplyingTextToController = false
         }
 
+        /// Kick the freshly built syntax highlighter into coloring the currently-visible lines (#31).
+        ///
+        /// `setText` (and the controller's own `loadView`) rebuild the highlighter and, with it, the
+        /// `VisibleRangeProvider` that decides which lines to highlight. That provider only learns the
+        /// visible range from the text view's scroll/frame-change notifications — but the frame update
+        /// caused by setting the text fires *before* the new provider has registered its observers, so
+        /// the highlighter never hears about the initial visible range and leaves the file unhighlighted
+        /// until the first manual scroll posts a fresh notification. (Same gap on first open: the
+        /// highlighter is built while the view is still off-screen with an empty visible range.)
+        ///
+        /// We replay that missing signal by posting the clip view's bounds-changed notification — the
+        /// very one a small scroll sends — without actually moving. This intentionally re-fires the
+        /// *whole* scroll signal (the gutter/minimap also observe it), not just a highlighter poke;
+        /// with a zero-delta origin that's a harmless no-op for those, and the highlighter is the only
+        /// observer that matters here. (Like the rest of `EditorPane`, this couples us to the
+        /// controller's internals — there's no public "re-highlight the visible range" API to call.)
+        /// The provider then recomputes the visible range and queries it; because that query waits
+        /// behind the tree-sitter parse in the editor's executor, it lands real highlights rather than
+        /// the empty result a too-early query would cache.
+        ///
+        /// Deferred to the next runloop so AppKit has laid the view out on-screen first, where the text
+        /// view reports a real visible range instead of `nil`. If layout still isn't ready (`nil`
+        /// range), posting would be a silent no-op that leaves the file unhighlighted with nothing to
+        /// recover it — so re-schedule a few times before giving up, rather than reintroducing #31 on a
+        /// slow first layout.
+        private func refreshHighlighting(on controller: TextViewController, retriesRemaining: Int = 3) {
+            Task { @MainActor [weak self, weak controller] in
+                guard let controller else { return }
+                guard controller.textView.visibleTextRange != nil else {
+                    if retriesRemaining > 0 {
+                        self?.refreshHighlighting(on: controller, retriesRemaining: retriesRemaining - 1)
+                    }
+                    return
+                }
+                let contentView = controller.scrollView.contentView
+                NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: contentView)
+            }
+        }
+
         // MARK: TextViewCoordinator
 
         func prepareCoordinator(controller: TextViewController) {}
+
+        /// The editor became visible. The controller built its highlighter back in `loadView`, while
+        /// the view was off-screen with an empty visible range, so trigger a highlight pass now that
+        /// it's on screen with a real one — this is the first-open half of #31 (file switches are
+        /// handled from `sync`, where the already-appeared controller won't fire this again).
+        func controllerDidAppear(controller: TextViewController) {
+            refreshHighlighting(on: controller)
+        }
 
         /// The text view's contents changed: push them into the document so `isDirty` flips and the
         /// tab's unsaved dot lights up. Skipped while we're applying text *to* the controller (a
