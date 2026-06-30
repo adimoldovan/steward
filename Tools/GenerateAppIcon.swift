@@ -23,8 +23,8 @@ let sizes: [Int] = [16, 32, 64, 128, 256, 512, 1024]
 let repoRoot = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent()  // Tools/
     .deletingLastPathComponent()  // repo root
-let outputDir = repoRoot
-    .appendingPathComponent("Steward/Assets.xcassets/AppIcon.appiconset")
+let assetsDir = repoRoot
+    .appendingPathComponent("Steward/Assets.xcassets")
     .path
 
 // MARK: - Helpers
@@ -33,6 +33,51 @@ let space = CGColorSpaceCreateDeviceRGB()
 
 func color(_ r: Double, _ g: Double, _ b: Double, _ a: Double = 1) -> CGColor {
     CGColor(colorSpace: space, components: [CGFloat(r / 255), CGFloat(g / 255), CGFloat(b / 255), CGFloat(a)])!
+}
+
+// MARK: - Variants
+//
+// Only the frosted tile changes between builds; the compass rose, hub, and cyan
+// accent stay constant so both icons read as the same mark, just a different
+// shade in the dock. Production is the original slate-blue; the dev build wears a
+// violet tile so a Debug run is obvious next to the installed Release app.
+
+struct Palette {
+    let assetName: String           // .appiconset folder name
+    let shadowFill: CGColor         // fill behind the drop shadow
+    let tileStops: [(CGFloat, CGColor)]  // vertical tile gradient, bottom→top
+}
+
+let prod = Palette(
+    assetName: "AppIcon",
+    shadowFill: color(42, 54, 88),
+    tileStops: [
+        (0.0, color(34, 44, 74)),
+        (0.55, color(46, 62, 108)),
+        (1.0, color(74, 108, 168)),
+    ]
+)
+
+let dev = Palette(
+    assetName: "AppIcon-Dev",
+    shadowFill: color(66, 48, 96),
+    tileStops: [
+        (0.0, color(52, 36, 82)),
+        (0.55, color(78, 54, 124)),
+        (1.0, color(128, 96, 190)),
+    ]
+)
+
+// Select variant(s) from the first CLI arg: "prod", "dev", or omit for both.
+let variantArg = CommandLine.arguments.dropFirst().first?.lowercased()
+let palettes: [Palette]
+switch variantArg {
+case "prod": palettes = [prod]
+case "dev": palettes = [dev]
+case nil, "all", "both": palettes = [prod, dev]
+default:
+    fputs("usage: swift Tools/GenerateAppIcon.swift [prod|dev|all]\n", stderr)
+    exit(2)
 }
 
 /// Linear gradient between stops, drawn within the current clip.
@@ -57,7 +102,7 @@ func point(angleDeg: CGFloat, radius: CGFloat, center: CGPoint) -> CGPoint {
 
 // MARK: - The drawing (all coordinates in a 1024 x 1024 space)
 
-func drawIcon(_ ctx: CGContext, px: Int) {
+func drawIcon(_ ctx: CGContext, px: Int, palette: Palette) {
     // Fine detail (thin bezel ticks, thin rims) only survives at larger sizes;
     // below 128px we drop it so the mark reads as a bold compass, not noise.
     let detail = px >= 128
@@ -74,7 +119,7 @@ func drawIcon(_ ctx: CGContext, px: Int) {
     ctx.saveGState()
     ctx.setShadow(offset: CGSize(width: 0, height: -18), blur: 48, color: color(8, 14, 30, 0.55))
     ctx.addPath(tilePath)
-    ctx.setFillColor(color(42, 54, 88))
+    ctx.setFillColor(palette.shadowFill)
     ctx.fillPath()
     ctx.restoreGState()
 
@@ -82,11 +127,8 @@ func drawIcon(_ ctx: CGContext, px: Int) {
     ctx.saveGState()
     ctx.addPath(tilePath)
     ctx.clip()
-    linear(ctx, [
-        (0.0, color(34, 44, 74)),
-        (0.55, color(46, 62, 108)),
-        (1.0, color(74, 108, 168)),
-    ], from: CGPoint(x: 0, y: tileRect.minY), to: CGPoint(x: 0, y: tileRect.maxY))
+    linear(ctx, palette.tileStops,
+           from: CGPoint(x: 0, y: tileRect.minY), to: CGPoint(x: 0, y: tileRect.maxY))
 
     // Top inner highlight — the lit top edge of a thick glass slab.
     linear(ctx, [
@@ -243,14 +285,14 @@ func drawIcon(_ ctx: CGContext, px: Int) {
 
 // MARK: - Render each size and write PNGs
 
-func render(size px: Int) -> CGImage? {
+func render(size px: Int, palette: Palette) -> CGImage? {
     guard let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8,
                               bytesPerRow: 0, space: space,
                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
     ctx.interpolationQuality = .high
     let scale = CGFloat(px) / 1024
     ctx.scaleBy(x: scale, y: scale)
-    drawIcon(ctx, px: px)
+    drawIcon(ctx, px: px, palette: palette)
     return ctx.makeImage()
 }
 
@@ -265,13 +307,38 @@ func write(_ image: CGImage, to path: String) {
     }
 }
 
-let fm = FileManager.default
-try? fm.createDirectory(atPath: outputDir, withIntermediateDirectories: true)
+// Shared image manifest — both appiconsets index the same filenames.
+let contentsJSON = """
+{
+  "images" : [
+    { "idiom" : "mac", "scale" : "1x", "size" : "16x16", "filename" : "icon_16.png" },
+    { "idiom" : "mac", "scale" : "2x", "size" : "16x16", "filename" : "icon_32.png" },
+    { "idiom" : "mac", "scale" : "1x", "size" : "32x32", "filename" : "icon_32.png" },
+    { "idiom" : "mac", "scale" : "2x", "size" : "32x32", "filename" : "icon_64.png" },
+    { "idiom" : "mac", "scale" : "1x", "size" : "128x128", "filename" : "icon_128.png" },
+    { "idiom" : "mac", "scale" : "2x", "size" : "128x128", "filename" : "icon_256.png" },
+    { "idiom" : "mac", "scale" : "1x", "size" : "256x256", "filename" : "icon_256.png" },
+    { "idiom" : "mac", "scale" : "2x", "size" : "256x256", "filename" : "icon_512.png" },
+    { "idiom" : "mac", "scale" : "1x", "size" : "512x512", "filename" : "icon_512.png" },
+    { "idiom" : "mac", "scale" : "2x", "size" : "512x512", "filename" : "icon_1024.png" }
+  ],
+  "info" : { "author" : "xcode", "version" : 1 }
+}
 
-for px in sizes {
-    guard let img = render(size: px) else { fputs("render failed at \(px)\n", stderr); continue }
-    let path = "\(outputDir)/icon_\(px).png"
-    write(img, to: path)
-    print("wrote \(path)")
+"""
+
+let fm = FileManager.default
+
+for palette in palettes {
+    let outputDir = "\(assetsDir)/\(palette.assetName).appiconset"
+    try? fm.createDirectory(atPath: outputDir, withIntermediateDirectories: true)
+    try? contentsJSON.write(toFile: "\(outputDir)/Contents.json", atomically: true, encoding: .utf8)
+
+    for px in sizes {
+        guard let img = render(size: px, palette: palette) else { fputs("render failed at \(px)\n", stderr); continue }
+        let path = "\(outputDir)/icon_\(px).png"
+        write(img, to: path)
+        print("wrote \(path)")
+    }
 }
 print("done")
