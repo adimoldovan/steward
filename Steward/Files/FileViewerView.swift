@@ -3,6 +3,17 @@ import SwiftUI
 import QuickLookUI
 import CodeEditSourceEditor
 
+/// App-wide editor preferences persisted in `UserDefaults`. Centralizes the `@AppStorage` keys so
+/// the toolbar toggle (`WorkspaceListView`) and the editors that consume the setting can't drift on
+/// a misspelled string.
+enum EditorPreferences {
+    /// Whether the code editor and diff view soft-wrap long lines (#68). App-wide, off by default.
+    static let wrapLinesKey = "editorWrapLines"
+    /// The default for `wrapLinesKey` before the user first toggles it. Centralized alongside the key
+    /// so the toolbar control and both editors can't disagree on the unset value.
+    static let wrapLinesDefault = false
+}
+
 /// The file editor/preview pane (PLAN.md "Architecture": a column of the detail view). Text
 /// files open in an editable, syntax-highlighting `SourceEditor` (CodeEditSourceEditor, the
 /// editor component from the CodeEdit app) — edit and Cmd-S to save. Non-text content (images,
@@ -416,10 +427,18 @@ private struct EditorPane: NSViewControllerRepresentable {
     /// read-only so a keystroke can't be silently overwritten when the off-main read lands.
     let isEditable: Bool
 
+    /// App-wide soft-wrap setting (#68), read straight from the shared `@AppStorage` key rather than
+    /// drilled down from the toolbar. Flipping the toggle changes this UserDefaults value, SwiftUI
+    /// re-evaluates this representable, and `updateNSViewController` reconciles the live controller's
+    /// configuration — CodeEditSourceEditor applies a `wrapLines` change in place (no rebuild).
+    @AppStorage(EditorPreferences.wrapLinesKey) private var wrapLines = EditorPreferences.wrapLinesDefault
+
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSViewController(context: Context) -> TextViewController {
-        let controller = context.coordinator.makeController(for: document, isEditable: isEditable)
+        let controller = context.coordinator.makeController(
+            for: document, isEditable: isEditable, wrapLines: wrapLines
+        )
         // Register the controller's root view: the text view that actually becomes first responder
         // is a descendant, so `PaneFocusModel.recompute` walks up to this and resolves `.editor`.
         focus.register(controller.view, as: .editor)
@@ -427,7 +446,9 @@ private struct EditorPane: NSViewControllerRepresentable {
     }
 
     func updateNSViewController(_ controller: TextViewController, context: Context) {
-        context.coordinator.sync(controller: controller, document: document, isEditable: isEditable)
+        context.coordinator.sync(
+            controller: controller, document: document, isEditable: isEditable, wrapLines: wrapLines
+        )
     }
 
     /// Keeps the reused `TextViewController` in sync with whichever `FileDocument` is active, and
@@ -448,13 +469,15 @@ private struct EditorPane: NSViewControllerRepresentable {
         /// compared once it's been repointed).
         private var boundURL: URL?
 
-        /// The last-built editor configuration and the editability it was built for. The `darkPlus`
-        /// theme and layout are fixed (appearance-independent), so the only thing that varies is
+        /// The last-built editor configuration and the inputs it was built for. The `darkPlus`
+        /// theme and layout are fixed (appearance-independent), so the only things that vary are
         /// `behavior.isEditable` — `false` while a document is `.loading` (#25), `true` once it's
-        /// text. Cached so `sync` (which runs on every keystroke) doesn't rebuild it unless
-        /// editability flips.
+        /// text — and `appearance.wrapLines`, the app-wide soft-wrap toggle (#68). Cached so `sync`
+        /// (which runs on every keystroke) doesn't rebuild it unless one of those flips; the cache
+        /// key tracks both, or a wrap toggle would be masked by a stale entry.
         private var cachedConfiguration: SourceEditorConfiguration?
         private var cachedIsEditable: Bool?
+        private var cachedWrapLines: Bool?
 
         /// True while we're pushing text *into* the controller from `sync` (a file switch or disk
         /// reload). `setText` synchronously fires `textViewDidChangeText`; that callback must not
@@ -472,14 +495,14 @@ private struct EditorPane: NSViewControllerRepresentable {
         /// Build the single `TextViewController` for `document`, installing this coordinator. The
         /// guard suppresses any text-change echo the controller's construction might emit, since
         /// `makeNSViewController` runs inside a SwiftUI view update where publishing is illegal.
-        func makeController(for document: FileDocument, isEditable: Bool) -> TextViewController {
+        func makeController(for document: FileDocument, isEditable: Bool, wrapLines: Bool) -> TextViewController {
             bind(to: document)
             isApplyingTextToController = true
             defer { isApplyingTextToController = false }
             return TextViewController(
                 string: document.text,
                 language: document.language,
-                configuration: configuration(isEditable: isEditable),
+                configuration: configuration(isEditable: isEditable, wrapLines: wrapLines),
                 cursorPositions: document.editorState.cursorPositions ?? [],
                 // The default `TreeSitterClient` keeps highlighting code (including fenced code blocks
                 // inside markdown, via tree-sitter injections), and `MarkdownHighlightProvider` adds
@@ -491,20 +514,21 @@ private struct EditorPane: NSViewControllerRepresentable {
             )
         }
 
-        /// The editor configuration for `isEditable`, rebuilt only when editability flips. The
-        /// `darkPlus` theme is an appearance-independent palette, so nothing recomputes on a
-        /// light/dark switch; only the `.loading → .text` flip changes `behavior.isEditable`, which
-        /// `sync`'s diff then applies. Folding is disabled (`showFoldingRibbon: false` plus the
-        /// `NoFoldProvider`) to sidestep the `LineFoldCalculator` crash (#25).
-        func configuration(isEditable: Bool) -> SourceEditorConfiguration {
-            if let cachedConfiguration, cachedIsEditable == isEditable {
+        /// The editor configuration for `isEditable`/`wrapLines`, rebuilt only when one of those
+        /// flips. The `darkPlus` theme is an appearance-independent palette, so nothing recomputes
+        /// on a light/dark switch; the `.loading → .text` flip changes `behavior.isEditable` and the
+        /// toolbar toggle changes `appearance.wrapLines` (#68), both of which `sync`'s diff then
+        /// applies. Folding is disabled (`showFoldingRibbon: false` plus the `NoFoldProvider`) to
+        /// sidestep the `LineFoldCalculator` crash (#25).
+        func configuration(isEditable: Bool, wrapLines: Bool) -> SourceEditorConfiguration {
+            if let cachedConfiguration, cachedIsEditable == isEditable, cachedWrapLines == wrapLines {
                 return cachedConfiguration
             }
             let configuration = SourceEditorConfiguration(
                 appearance: .init(
                     theme: .darkPlus,
                     font: .monospacedSystemFont(ofSize: 12, weight: .regular),
-                    wrapLines: false
+                    wrapLines: wrapLines
                 ),
                 behavior: .init(isEditable: isEditable),
                 // Breathing room around the code so the first line isn't jammed against the tab-bar
@@ -514,11 +538,12 @@ private struct EditorPane: NSViewControllerRepresentable {
             )
             cachedConfiguration = configuration
             cachedIsEditable = isEditable
+            cachedWrapLines = wrapLines
             return configuration
         }
 
         /// Reconcile the live controller with the document SwiftUI now wants shown.
-        func sync(controller: TextViewController, document newDocument: FileDocument, isEditable: Bool) {
+        func sync(controller: TextViewController, document newDocument: FileDocument, isEditable: Bool, wrapLines: Bool) {
             if boundURL != newDocument.url {
                 // Switching files. Stash the outgoing file's cursor/scroll so returning to it
                 // restores where you were, then load the incoming file into the same controller.
@@ -548,9 +573,9 @@ private struct EditorPane: NSViewControllerRepresentable {
                 refreshHighlighting(on: controller)
             }
 
-            // Editability changes arrive as a new configuration; the diff avoids restyle churn and
-            // flips read-only→editable when the load lands.
-            let configuration = configuration(isEditable: isEditable)
+            // Editability and wrap changes arrive as a new configuration; the diff avoids restyle
+            // churn and flips read-only→editable when the load lands or soft-wrap when toggled (#68).
+            let configuration = configuration(isEditable: isEditable, wrapLines: wrapLines)
             if controller.configuration != configuration {
                 controller.configuration = configuration
             }
@@ -850,6 +875,11 @@ private struct DiffPane: View {
 private struct DiffTextView: NSViewControllerRepresentable {
     let text: String
 
+    /// App-wide soft-wrap setting (#68), shared with `EditorPane` via the same `@AppStorage` key so
+    /// the toolbar toggle wraps the diff view too. A change re-evaluates this representable; the live
+    /// reconcile in `updateNSViewController` then applies it in place.
+    @AppStorage(EditorPreferences.wrapLinesKey) private var wrapLines = EditorPreferences.wrapLinesDefault
+
     func makeNSViewController(context: Context) -> TextViewController {
         TextViewController(
             string: text,
@@ -862,10 +892,15 @@ private struct DiffTextView: NSViewControllerRepresentable {
 
     func updateNSViewController(_ controller: TextViewController, context: Context) {
         // The diff text changes when the watcher triggers a re-read; push it into the existing view.
-        // The configuration is fixed (the `darkPlusDiff` theme is appearance-independent), so it's
-        // set once at construction and never needs reconciling here.
         if controller.text != text {
             controller.setText(text)
+        }
+        // The `darkPlusDiff` theme is appearance-independent, but `wrapLines` tracks the app-wide
+        // toggle (#68), so reconcile the configuration when it flips. Gate on the cheap `wrapLines`
+        // comparison so the common (unchanged) update doesn't rebuild the theme just to discard it —
+        // this view has no config cache and updates run on every `changeToken` bump.
+        if controller.configuration.appearance.wrapLines != wrapLines {
+            controller.configuration = configuration
         }
     }
 
@@ -874,7 +909,7 @@ private struct DiffTextView: NSViewControllerRepresentable {
             appearance: .init(
                 theme: .darkPlusDiff,
                 font: .monospacedSystemFont(ofSize: 12, weight: .regular),
-                wrapLines: false
+                wrapLines: wrapLines
             ),
             // Read-only but still selectable, so the diff can be copied.
             behavior: .init(isEditable: false),

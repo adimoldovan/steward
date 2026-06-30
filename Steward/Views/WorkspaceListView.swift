@@ -16,6 +16,11 @@ struct WorkspaceListView: View {
     /// list changes (see `syncSelection`).
     @State private var selection: Workspace.ID?
 
+    /// App-wide code-editor soft-wrap toggle (#68). Backed by the shared `@AppStorage` key the
+    /// editors read (`EditorPreferences.wrapLinesKey`), so the toolbar control and every editor
+    /// stay in sync through `UserDefaults` without threading the value down the view tree.
+    @AppStorage(EditorPreferences.wrapLinesKey) private var wrapLines = EditorPreferences.wrapLinesDefault
+
     /// Whether the app/window is frontmost. Together with `selection` this defines the
     /// "foreground" workspace the user is actually looking at, so its "needs attention" dot can
     /// be cleared and a bell while watching it suppressed (#33).
@@ -99,6 +104,15 @@ struct WorkspaceListView: View {
                     Label("Reload", systemImage: "arrow.clockwise")
                 }
                 .help("Reload workspaces from \(store.configURL.path)")
+            }
+            ToolbarItem {
+                // App-wide soft-wrap toggle for the code editor and diff view (#68). As a `Toggle`
+                // it reads as on/off to VoiceOver and renders highlighted while active; the icon
+                // (`text.wrap`) is the standard wrap glyph.
+                Toggle(isOn: $wrapLines) {
+                    Label("Wrap Lines", systemImage: "text.wrap")
+                }
+                .help(wrapLines ? "Disable line wrapping in the editor" : "Enable line wrapping in the editor")
             }
         }
     }
