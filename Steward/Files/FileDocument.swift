@@ -113,6 +113,8 @@ final class FileDocument: ObservableObject, Identifiable {
     /// editor responsive — but the app-quit guard (#47) runs inside `applicationShouldTerminate`,
     /// which must return its veto decision synchronously, so the quit path saves inline. Blocking is
     /// acceptable there: the app is on its way out. Same clean-against-the-snapshot rule as `save()`.
+    /// The write mirrors `save()`/`write(_:to:)` (UTF-8, atomic) — keep the encoding/atomicity in
+    /// lockstep with them so the two save paths don't drift.
     func saveSynchronously() throws {
         guard isText else { return }
         let snapshot = text

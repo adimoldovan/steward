@@ -200,13 +200,23 @@ private struct FileTabBar: View {
     @ObservedObject var tabs: FileTabs
     let documents: FileDocumentStore
 
-    /// The dirty file's document the user clicked to close, awaiting the save-changes alert (#23).
-    /// `nil` when no alert is up. Held as the live `FileDocument` (not just its URL) so the alert's
-    /// Save acts on the exact buffer being closed: re-resolving by URL through the store could hand
-    /// back a freshly-reloaded, *clean* document if the cache changed while the alert was up, and
-    /// saving that would write the wrong contents. Setting it re-evaluates `body`, presenting the
-    /// alert below.
-    @State private var pendingClose: FileDocument?
+    /// The close/confirm state machine (#48), extracted from this view so its decisions are
+    /// unit-tested headlessly (`FileTabCloserTests`). Owned as `@StateObject` so the pending-alert
+    /// state survives `body` re-evaluations; `WorkspaceView` keys the `WorkspaceSplit` subtree by
+    /// workspace (`.id(workspaceRootURL)`), so the closer is rebuilt — with that workspace's
+    /// `tabs`/`documents` — on a workspace switch rather than holding stale references.
+    ///
+    /// The `StateObject(wrappedValue:)` autoclosure runs once per identity, so the closer captures
+    /// the *first* `tabs`/`documents` it's handed. That's safe because both are workspace-stable
+    /// identities — the retained per-workspace `WorkspaceFilesSession` owns them, so within a
+    /// workspace they're never re-pointed, and a workspace switch changes identity (above).
+    @StateObject private var closer: FileTabCloser
+
+    init(tabs: FileTabs, documents: FileDocumentStore) {
+        self._tabs = ObservedObject(wrappedValue: tabs)
+        self.documents = documents
+        self._closer = StateObject(wrappedValue: FileTabCloser(tabs: tabs, documents: documents))
+    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -220,14 +230,18 @@ private struct FileTabBar: View {
         .frame(height: 30)
         .background(.bar)
         // Closing a dirty tab would discard its buffer, so confirm first with the native
-        // macOS save-changes prompt (#23). Clean tabs skip this and close immediately.
+        // macOS save-changes prompt (#23). Clean tabs skip this and close immediately. The decision
+        // logic lives in `closer`; this view just presents its `pendingClose` state.
         .alert(
             saveChangesTitle,
-            isPresented: Binding(get: { pendingClose != nil }, set: { if !$0 { pendingClose = nil } }),
-            presenting: pendingClose
+            isPresented: Binding(
+                get: { closer.pendingClose != nil },
+                set: { if !$0 { closer.pendingClose = nil } }
+            ),
+            presenting: closer.pendingClose
         ) { document in
-            Button("Save") { saveAndClose(document) }
-            Button("Don’t Save", role: .destructive) { close(document.url) }
+            Button("Save") { Task { await closer.saveAndClose(document) } }
+            Button("Don’t Save", role: .destructive) { closer.close(document.url) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("Your changes will be lost if you don’t save them.")
@@ -236,45 +250,8 @@ private struct FileTabBar: View {
 
     /// The save-changes alert title, naming the file whose close is pending.
     private var saveChangesTitle: String {
-        let name = pendingClose?.url.lastPathComponent ?? "this file"
+        let name = closer.pendingClose?.url.lastPathComponent ?? "this file"
         return "Do you want to save the changes you made to \(name)?"
-    }
-
-    /// Close request from a file tab's button. A dirty buffer would be discarded, so route it
-    /// through the confirmation alert; a clean tab closes straight away (#23). Ignored while an alert
-    /// is already pending, so a second close can't retarget the one on screen.
-    private func requestClose(_ url: URL) {
-        guard pendingClose == nil else { return }
-        let document = documents.document(for: url)
-        if document.isDirty {
-            pendingClose = document
-        } else {
-            close(url)
-        }
-    }
-
-    /// Save the buffer, then close — the alert's "Save". If the write *fails*, the tab stays open so
-    /// the edits aren't lost (the dirty dot stays lit, as with a failed Cmd-S), rather than closing
-    /// and discarding them.
-    private func saveAndClose(_ document: FileDocument) {
-        // `save()` now writes off the main actor (#25), so hop through a Task. The `close` runs only
-        // after a successful `await`, back on the main actor — same control flow as the old
-        // synchronous save, just without blocking the main thread on the write.
-        Task {
-            do {
-                try await document.save()
-                close(document.url)
-            } catch {
-                // Keep the tab open on save failure — closing now would lose the unsaved edits.
-            }
-        }
-    }
-
-    /// Remove the file tab and drop its buffer — the unconditional close used once the dirty buffer
-    /// is dealt with (saved, explicitly discarded, or never dirty).
-    private func close(_ url: URL) {
-        tabs.close(.file(url))
-        documents.forget(url)
     }
 
     /// A file tab shows a dirty dot driven by its `FileDocument`; a diff tab (#37) is read-only with
@@ -289,7 +266,7 @@ private struct FileTabBar: View {
                 document: documents.document(for: url),
                 isActive: isActive,
                 onSelect: { tabs.activate(tab.content) },
-                onClose: { requestClose(url) }
+                onClose: { closer.requestClose(url) }
             )
         case .diff:
             DiffTabChip(

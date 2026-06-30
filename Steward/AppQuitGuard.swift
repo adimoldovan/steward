@@ -65,9 +65,10 @@ enum SaveChangesGuard {
         }
     }
 
-    /// Attempt to save each document, returning the URLs whose writes failed (empty ⇒ all saved). A
-    /// failed save leaves its buffer dirty (`saveSynchronously` only clears the flag on success), so
-    /// the edits survive for another attempt.
+    /// Attempt to save each document, returning the URLs whose writes failed (empty ⇒ all saved).
+    /// Uses the synchronous `saveSynchronously()` because `applicationShouldTerminate` can't await. A
+    /// failed save leaves its buffer dirty (the write only clears the flag on success), so the edits
+    /// survive for another attempt.
     static func saveAll(_ documents: [FileDocument]) -> [URL] {
         documents.compactMap { document in
             do {
