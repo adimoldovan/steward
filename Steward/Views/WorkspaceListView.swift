@@ -189,6 +189,9 @@ struct WorkspaceListView: View {
     private func deleteWorkspaces(_ offsets: IndexSet) {
         for id in offsets.map({ store.workspaces[$0].id }) {
             TerminalSessionManager.shared.evict(id)
+            // Also drop the workspace's files session and its persisted open files, so a later
+            // workspace reusing the id doesn't inherit the deleted one's tabs (#38).
+            WorkspaceFilesManager.shared.evict(id)
         }
         store.remove(atOffsets: offsets)
     }

@@ -26,6 +26,14 @@ struct WorkspaceView: View {
     /// the task on `workspace.id` too is belt-and-suspenders should that outer `.id()` ever go.
     @State private var session: WorkspaceSession?
 
+    /// The resolved file-browser/viewer state for `workspace`: the open tabs, their buffers, and the
+    /// folder expansion. Like the terminal `session`, it's looked up from a process-wide manager
+    /// keyed by `workspace.id` and held in `@State` from a `.task` rather than `body` (the lookup
+    /// lazily creates and *restores* the session, a side effect that mustn't run during speculative
+    /// body evaluation). Retaining it outside the view is what makes open files survive a workspace
+    /// switch (#38); the manager persists them across app restarts too.
+    @State private var files: WorkspaceFilesSession?
+
     /// Tracks which pane (editor / claude / shell) holds keyboard focus so the active one is
     /// bordered and the rest dimmed. Owned here — the common ancestor of both the terminals and
     /// the editor column — and shared into both via `focus:`.
@@ -34,16 +42,33 @@ struct WorkspaceView: View {
     var body: some View {
         // Three columns left-to-right: file browser, file viewer, terminals. The browser and
         // viewer sit side by side (viewer to the right of the browser as the 3rd column overall)
-        // rather than stacked, so opened files preview alongside the tree. `WorkspaceSplit` owns
-        // the `FileSystemWatcher` and the open-file `FileTabs` driving both file columns; its
-        // `.id(root)` ties their lifetime to the path.
-        WorkspaceSplit(root: workspaceRootURL, workspaceID: workspace.id, focus: paneFocus) {
-            terminalColumn
+        // rather than stacked, so opened files preview alongside the tree. `WorkspaceSplit` owns the
+        // path-bound `FileSystemWatcher`; the open-file `FileTabs`/documents and folder expansion
+        // come from the workspace's retained `WorkspaceFilesSession` so they outlive this view.
+        Group {
+            if let files {
+                WorkspaceSplit(
+                    root: workspaceRootURL,
+                    workspaceID: workspace.id,
+                    tabs: files.tabs,
+                    documents: files.documents,
+                    expansion: files.expansion,
+                    focus: paneFocus
+                ) {
+                    terminalColumn
+                }
+                .id(workspaceRootURL)
+            } else {
+                // The single frame before `.task` resolves the files session on first appearance.
+                Color.clear
+            }
         }
-        .id(workspaceRootURL)
         .onAppear { paneFocus.start() }
         .onDisappear { paneFocus.stop() }
         .task(id: workspace.id) {
+            // Resolve the files session always — the file-browser UI tests need it, and it spawns
+            // nothing (just restores persisted tabs).
+            files = WorkspaceFilesManager.shared.session(for: workspace.id)
             // Skip spawning the workspace's shells under UI testing — the file-browser tests
             // don't need them, and launching `claude`/login shells on every run is slow and noisy.
             guard ProcessInfo.processInfo.environment["STEWARD_UI_TESTING"] == nil else { return }
@@ -90,13 +115,13 @@ struct WorkspaceView: View {
 /// column (supplied by the caller). The browser and viewer are independent columns side by
 /// side — viewer to the right of the browser — rather than a vertical stack.
 ///
-/// Owns the live `FileSystemWatcher` (#11) on the workspace root and the open-file `FileTabs`,
-/// both as `@StateObject`s created once for this view's identity and torn down with it. Forwards
-/// the watcher's change signals to both file columns: the browser rebuilds its tree when
+/// Owns the live `FileSystemWatcher` (#11) on the workspace root as a `@StateObject` tied to this
+/// view's identity. The open-file `FileTabs`, their `documents`, and the folder `expansion` are
+/// *passed in* from the workspace's retained `WorkspaceFilesSession` rather than created here, so
+/// they outlive a workspace switch (#38) — only the path-bound watcher is rebuilt with the view.
+/// Forwards the watcher's change signals to both file columns: the browser rebuilds its tree when
 /// `changeCount` advances, and the viewer reloads the active file's preview when a `fileChanges`
 /// batch names it. The shared `tabs` lets a browser click open a file the viewer then previews.
-/// Holding both here keeps `WorkspaceView` free of their lifecycle while letting browser and
-/// viewer be peer columns.
 private struct WorkspaceSplit<Terminals: View>: View {
     let root: URL
     /// The workspace id, used to key the per-workspace column-width autosave (issue #26).
@@ -110,17 +135,32 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// body re-evaluation never restarts the FSEvents stream.
     @StateObject private var watcher: FileSystemWatcher
 
-    /// The files open as tabs, shared between browser and viewer. Reset with this view's identity,
-    /// so switching workspace (or root) starts with no tabs open.
-    @StateObject private var tabs = FileTabs()
+    /// The files open as tabs, shared between browser and viewer. Owned by `WorkspaceFilesManager`
+    /// and `@ObservedObject` here so this view (and its `$tabs.activeURL` binding) tracks changes,
+    /// while the tab set persists across workspace switches.
+    @ObservedObject var tabs: FileTabs
 
-    /// The editable buffers behind the open tabs. Held alongside `tabs` so a tab's edits and dirty
-    /// state live as long as the tab, and reset with the workspace.
-    @StateObject private var documents = FileDocumentStore()
+    /// The editable buffers behind the open tabs, retained alongside `tabs` in the files session.
+    let documents: FileDocumentStore
 
-    init(root: URL, workspaceID: String, focus: PaneFocusModel, @ViewBuilder terminals: () -> Terminals) {
+    /// The browser's expanded-folder set, retained in the files session so expansion survives a
+    /// workspace switch. Forwarded to `FileBrowserView`, which observes it.
+    let expansion: BrowserExpansion
+
+    init(
+        root: URL,
+        workspaceID: String,
+        tabs: FileTabs,
+        documents: FileDocumentStore,
+        expansion: BrowserExpansion,
+        focus: PaneFocusModel,
+        @ViewBuilder terminals: () -> Terminals
+    ) {
         self.root = root
         self.workspaceID = workspaceID
+        self._tabs = ObservedObject(wrappedValue: tabs)
+        self.documents = documents
+        self.expansion = expansion
         self.focus = focus
         self.terminals = terminals()
         self._watcher = StateObject(wrappedValue: FileSystemWatcher(root: root))
@@ -146,6 +186,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
                                 FileBrowserView(
                                     root: root,
                                     activeURL: $tabs.activeURL,
+                                    expansion: expansion,
                                     onOpen: openInPreview,
                                     onOpenInNewTab: { tabs.openInNewTab($0) },
                                     changeToken: watcher.changeCount

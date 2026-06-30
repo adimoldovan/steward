@@ -1,0 +1,156 @@
+import XCTest
+@testable import Steward
+
+/// Unit tests for `WorkspaceFilesManager` / `WorkspaceFilesSession` — the retained, keyed-by-id home
+/// for a workspace's open files, so they survive workspace switches (same in-memory session) and app
+/// restarts (persisted open files). Each test uses a throwaway `UserDefaults` suite and real temp
+/// files, so nothing touches the user's real defaults or disk state.
+@MainActor
+final class WorkspaceFilesManagerTests: XCTestCase {
+    private var suiteName: String!
+    private var defaults: UserDefaults!
+    private var tempDir: URL!
+    private var fileA: URL!
+    private var fileB: URL!
+
+    override func setUpWithError() throws {
+        suiteName = "steward.filestests.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)
+
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("steward-files-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        fileA = tempDir.appendingPathComponent("a.txt")
+        fileB = tempDir.appendingPathComponent("b.txt")
+        try "a".write(to: fileA, atomically: true, encoding: .utf8)
+        try "b".write(to: fileB, atomically: true, encoding: .utf8)
+    }
+
+    override func tearDownWithError() throws {
+        defaults.removePersistentDomain(forName: suiteName)
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    /// The same workspace id always resolves to the same session instance — that identity is what
+    /// keeps open files and expansion alive across a workspace switch.
+    func testSessionForReturnsSameInstance() {
+        let manager = WorkspaceFilesManager(defaults: defaults)
+        let first = manager.session(for: "ws")
+        let second = manager.session(for: "ws")
+        XCTAssertTrue(first === second)
+    }
+
+    /// Different workspace ids get distinct sessions.
+    func testDistinctWorkspacesGetDistinctSessions() {
+        let manager = WorkspaceFilesManager(defaults: defaults)
+        XCTAssertFalse(manager.session(for: "ws1") === manager.session(for: "ws2"))
+    }
+
+    /// Opening files in one manager persists them; a fresh manager over the same defaults restores
+    /// them — the "open files survive app restart" path.
+    func testPersistsAndRestoresOpenFiles() {
+        let manager = WorkspaceFilesManager(defaults: defaults)
+        let session = manager.session(for: "ws")
+        session.tabs.openInNewTab(fileA)
+        session.tabs.open(fileB)
+
+        // A new manager simulates a relaunch: the session is rebuilt and should restore from disk.
+        let relaunched = WorkspaceFilesManager(defaults: defaults)
+        let restored = relaunched.session(for: "ws")
+
+        XCTAssertEqual(restored.tabs.tabs.map(\.url), [fileA, fileB])
+        XCTAssertEqual(restored.tabs.tabs.map(\.isPreview), [false, true])
+        XCTAssertEqual(restored.tabs.activeURL, fileB)
+    }
+
+    /// A persisted file that no longer exists on disk is dropped on restore rather than reopening as
+    /// a phantom tab.
+    func testRestoreDropsMissingFiles() throws {
+        let manager = WorkspaceFilesManager(defaults: defaults)
+        manager.session(for: "ws").tabs.openInNewTab(fileA)
+        manager.session(for: "ws").tabs.openInNewTab(fileB)
+
+        // Delete one of the files, then relaunch.
+        try FileManager.default.removeItem(at: fileB)
+
+        let restored = WorkspaceFilesManager(defaults: defaults).session(for: "ws")
+        XCTAssertEqual(restored.tabs.tabs.map(\.url), [fileA], "the deleted file is not restored")
+    }
+
+    /// Eviction forgets the session and clears its persisted open files, so a workspace reusing the
+    /// id later starts clean.
+    func testEvictClearsPersistedFiles() {
+        let manager = WorkspaceFilesManager(defaults: defaults)
+        manager.session(for: "ws").tabs.openInNewTab(fileA)
+        XCTAssertTrue(manager.hasSession(for: "ws"))
+
+        manager.evict("ws")
+        XCTAssertFalse(manager.hasSession(for: "ws"))
+
+        // A fresh manager (relaunch) finds nothing persisted for the evicted id.
+        let restored = WorkspaceFilesManager(defaults: defaults).session(for: "ws")
+        XCTAssertTrue(restored.tabs.tabs.isEmpty)
+    }
+
+    /// Closing every tab persists the empty state, so a relaunch restores no tabs (not the last
+    /// non-empty snapshot).
+    func testClosingAllTabsPersistsEmpty() {
+        let manager = WorkspaceFilesManager(defaults: defaults)
+        let session = manager.session(for: "ws")
+        session.tabs.openInNewTab(fileA)
+        session.tabs.close(fileA)
+
+        let restored = WorkspaceFilesManager(defaults: defaults).session(for: "ws")
+        XCTAssertTrue(restored.tabs.tabs.isEmpty)
+    }
+
+    /// Folder expansion survives a workspace switch: the same manager returns the same session, so
+    /// the expanded-folder set is intact when the user comes back (issue requirement #3, the
+    /// switch-but-not-restart half).
+    func testExpansionSurvivesWorkspaceSwitch() {
+        let manager = WorkspaceFilesManager(defaults: defaults)
+        let dir = tempDir.appendingPathComponent("src", isDirectory: true)
+        manager.session(for: "ws").expansion.binding(for: dir).wrappedValue = true
+
+        // Switching away and back resolves the same retained session.
+        XCTAssertTrue(manager.session(for: "ws").expansion.expandedDirectories.contains(dir))
+    }
+
+    /// Folder expansion is *not* persisted across an app restart: a fresh manager builds a new
+    /// session whose expansion is empty even though files persist (issue requirement #3, the
+    /// not-across-restart half).
+    func testExpansionIsNotPersistedAcrossRelaunch() {
+        let manager = WorkspaceFilesManager(defaults: defaults)
+        let session = manager.session(for: "ws")
+        session.expansion.binding(for: tempDir.appendingPathComponent("src")).wrappedValue = true
+        session.tabs.openInNewTab(fileA) // a file, which *is* persisted
+
+        let relaunched = WorkspaceFilesManager(defaults: defaults).session(for: "ws")
+        XCTAssertTrue(relaunched.expansion.expandedDirectories.isEmpty, "expansion is in-memory only")
+        XCTAssertEqual(relaunched.tabs.tabs.map(\.url), [fileA], "open files still persist across the relaunch")
+    }
+
+    /// When the active tab is a transient diff, the diff isn't persisted; on relaunch the open file
+    /// tabs are restored and the active selection falls back to a file tab, not the gone diff.
+    func testActiveDiffTabRestoresToFile() {
+        let manager = WorkspaceFilesManager(defaults: defaults)
+        let session = manager.session(for: "ws")
+        session.tabs.openInNewTab(fileA)
+        // A diff over a second file becomes the active tab.
+        session.tabs.openDiff(DiffSource(repositoryRoot: tempDir, path: "b.txt", staged: false, untracked: false))
+
+        let restored = WorkspaceFilesManager(defaults: defaults).session(for: "ws")
+        XCTAssertEqual(restored.tabs.tabs.map(\.url), [fileA], "only the file tab persists, not the diff")
+        XCTAssertEqual(restored.tabs.activeURL, fileA, "active falls back to the file tab")
+    }
+
+    /// With persistence disabled (nil defaults, as under UI testing), open files are neither saved
+    /// nor restored — a fresh manager starts clean even if files were opened.
+    func testNilDefaultsDisablesPersistence() {
+        let manager = WorkspaceFilesManager(defaults: nil)
+        manager.session(for: "ws").tabs.openInNewTab(fileA)
+
+        let restored = WorkspaceFilesManager(defaults: nil).session(for: "ws")
+        XCTAssertTrue(restored.tabs.tabs.isEmpty)
+    }
+}

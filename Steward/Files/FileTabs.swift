@@ -47,6 +47,13 @@ final class FileTabs: ObservableObject {
         }
     }
 
+    /// A persisted open *file* tab: its path and whether it was the reusable preview slot (#38).
+    /// Diff tabs are transient git views and aren't persisted, so this only ever describes files.
+    struct OpenFile: Equatable {
+        let url: URL
+        let isPreview: Bool
+    }
+
     /// One open tab. `isPreview` marks the single reusable slot a single click rewrites, as opposed
     /// to a pinned tab. `content`-identified so the same file (or diff) never opens twice.
     struct Tab: Identifiable, Equatable {
@@ -158,5 +165,35 @@ final class FileTabs: ObservableObject {
         tabs.remove(at: index)
         guard wasActive else { return }
         active = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].content
+    }
+
+    // MARK: - Persistence (#38)
+
+    /// The open *file* tabs, left-to-right, for persisting across an app restart. Diff tabs are
+    /// transient git views and are dropped — only files are remembered.
+    var openFiles: [OpenFile] {
+        tabs.compactMap { tab in
+            guard case .file(let url) = tab.content else { return nil }
+            return OpenFile(url: url, isPreview: tab.isPreview)
+        }
+    }
+
+    /// Repopulate an *empty* tab set from a persisted snapshot (#38). Replays `open`/`openInNewTab`
+    /// in order so the preview/pinned invariants hold exactly as if the user had opened them — at
+    /// most one preview tab, pinned tabs preserved. A no-op if any tabs are already open, so a
+    /// restore can't clobber live state. `activeURL` then selects the previously-active file (the
+    /// setter ignores a file with no matching tab, e.g. one dropped because it no longer exists).
+    func restore(openFiles: [OpenFile], activeURL: URL?) {
+        guard tabs.isEmpty else { return }
+        for file in openFiles {
+            if file.isPreview {
+                open(file.url)
+            } else {
+                openInNewTab(file.url)
+            }
+        }
+        if let activeURL {
+            self.activeURL = activeURL
+        }
     }
 }

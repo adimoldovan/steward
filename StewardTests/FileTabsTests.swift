@@ -247,6 +247,79 @@ final class FileTabsTests: XCTestCase {
         XCTAssertNil(tabs.activeURL, "the active diff tab maps to no browser row")
     }
 
+    // MARK: Persistence (#38)
+
+    /// The `openFiles` snapshot lists file tabs in order with their preview flag, and drops diff
+    /// tabs (those are transient git views, not persisted).
+    func testOpenFilesSnapshotExcludesDiffs() {
+        let tabs = FileTabs()
+        tabs.openInNewTab(a)                        // pinned
+        tabs.openDiff(diff("b.txt", staged: false)) // a diff tab, must be excluded
+        tabs.open(c)                                // preview
+
+        XCTAssertEqual(
+            tabs.openFiles,
+            [FileTabs.OpenFile(url: a, isPreview: false), FileTabs.OpenFile(url: c, isPreview: true)]
+        )
+    }
+
+    /// Restoring into a fresh tab set replays the open files — preserving order, the single preview
+    /// slot, and the previously-active file.
+    func testRestoreReplaysOpenFilesAndActive() {
+        let tabs = FileTabs()
+        tabs.restore(
+            openFiles: [
+                FileTabs.OpenFile(url: a, isPreview: false),
+                FileTabs.OpenFile(url: b, isPreview: false),
+                FileTabs.OpenFile(url: c, isPreview: true),
+            ],
+            activeURL: b
+        )
+
+        XCTAssertEqual(tabs.tabs.map(\.url), [a, b, c])
+        XCTAssertEqual(tabs.tabs.map(\.isPreview), [false, false, true])
+        XCTAssertEqual(tabs.activeURL, b, "the previously-active file is reselected")
+    }
+
+    /// A snapshot round-trips: restoring `openFiles` into a fresh set reproduces the same snapshot.
+    func testOpenFilesRoundTrips() {
+        let original = FileTabs()
+        original.openInNewTab(a)
+        original.open(b) // preview beside the pinned a
+
+        let restored = FileTabs()
+        restored.restore(openFiles: original.openFiles, activeURL: original.activeURL)
+
+        XCTAssertEqual(restored.openFiles, original.openFiles)
+        XCTAssertEqual(restored.activeURL, original.activeURL)
+    }
+
+    /// A preview tab in the *middle* of pinned tabs round-trips — the replay (`open` for the preview,
+    /// `openInNewTab` for pins) must preserve both order and which slot is the preview.
+    func testMidListPreviewRoundTrips() {
+        let original = FileTabs()
+        original.openInNewTab(a) // pinned
+        original.open(b)         // preview, between the two pins
+        original.openInNewTab(c) // pinned
+        XCTAssertEqual(original.tabs.map(\.isPreview), [false, true, false], "b is the middle preview")
+
+        let restored = FileTabs()
+        restored.restore(openFiles: original.openFiles, activeURL: original.activeURL)
+
+        XCTAssertEqual(restored.tabs.map(\.url), [a, b, c])
+        XCTAssertEqual(restored.tabs.map(\.isPreview), [false, true, false])
+        XCTAssertEqual(restored.activeURL, original.activeURL)
+    }
+
+    /// Restore refuses to run once any tab is open, so it can never clobber live state.
+    func testRestoreIsNoOpWhenTabsAlreadyOpen() {
+        let tabs = FileTabs()
+        tabs.openInNewTab(a)
+        tabs.restore(openFiles: [FileTabs.OpenFile(url: b, isPreview: false)], activeURL: b)
+
+        XCTAssertEqual(tabs.tabs.map(\.url), [a], "existing tabs are untouched")
+    }
+
     /// When both a file tab and a diff tab exist for the same path, the `activeURL` setter prefers
     /// the file tab — even when the diff tab comes first in the list.
     func testActiveURLSetterPrefersFileTab() {
