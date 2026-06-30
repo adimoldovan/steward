@@ -37,9 +37,8 @@ struct WorkspaceView: View {
         // rather than stacked, so opened files preview alongside the tree. `WorkspaceSplit` owns
         // the `FileSystemWatcher` and the open-file `FileTabs` driving both file columns; its
         // `.id(root)` ties their lifetime to the path.
-        WorkspaceSplit(root: workspaceRootURL, focus: paneFocus) {
+        WorkspaceSplit(root: workspaceRootURL, workspaceID: workspace.id, focus: paneFocus) {
             terminalColumn
-                .frame(minWidth: 480)
         }
         .id(workspaceRootURL)
         .onAppear { paneFocus.start() }
@@ -57,14 +56,24 @@ struct WorkspaceView: View {
     @ViewBuilder
     private var terminalColumn: some View {
         if let session {
-            VSplitView {
-                LabeledTerminalPane(title: "claude", controller: session.claude)
-                    .paneHighlight(.claude, focus: paneFocus)
-                    .onAppear { paneFocus.register(session.claude.terminalView, as: .claude) }
-                LabeledTerminalPane(title: "shell", controller: session.shell)
-                    .paneHighlight(.shell, focus: paneFocus)
-                    .onAppear { paneFocus.register(session.shell.terminalView, as: .shell) }
-            }
+            // Per-workspace autosave so each workspace remembers its own claude/shell split height
+            // across switches and restarts (issue #26). Equal weights → an even split by default.
+            SplitView(
+                axis: .vertical,
+                autosaveName: "steward.terminals.\(workspace.id)",
+                panes: [
+                    SplitView.Pane(minThickness: 120) {
+                        LabeledTerminalPane(title: "claude", controller: session.claude)
+                            .paneHighlight(.claude, focus: paneFocus)
+                            .onAppear { paneFocus.register(session.claude.terminalView, as: .claude) }
+                    },
+                    SplitView.Pane(minThickness: 120) {
+                        LabeledTerminalPane(title: "shell", controller: session.shell)
+                            .paneHighlight(.shell, focus: paneFocus)
+                            .onAppear { paneFocus.register(session.shell.terminalView, as: .shell) }
+                    },
+                ]
+            )
         } else {
             Color.clear
         }
@@ -90,6 +99,8 @@ struct WorkspaceView: View {
 /// viewer be peer columns.
 private struct WorkspaceSplit<Terminals: View>: View {
     let root: URL
+    /// The workspace id, used to key the per-workspace column-width autosave (issue #26).
+    let workspaceID: String
     /// Shared active-pane focus tracker, forwarded to the editor column (for its highlight and
     /// view registration). The terminals register themselves up in `WorkspaceView`.
     let focus: PaneFocusModel
@@ -107,49 +118,60 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// state live as long as the tab, and reset with the workspace.
     @StateObject private var documents = FileDocumentStore()
 
-    init(root: URL, focus: PaneFocusModel, @ViewBuilder terminals: () -> Terminals) {
+    init(root: URL, workspaceID: String, focus: PaneFocusModel, @ViewBuilder terminals: () -> Terminals) {
         self.root = root
+        self.workspaceID = workspaceID
         self.focus = focus
         self.terminals = terminals()
         self._watcher = StateObject(wrappedValue: FileSystemWatcher(root: root))
     }
 
     var body: some View {
-        HSplitView {
-            FileBrowserView(
-                root: root,
-                activeURL: $tabs.activeURL,
-                onOpen: { url in
-                    // Replacing the preview tab orphans the displaced file's buffer; drop it so
-                    // browsing doesn't accumulate `FileDocument`s indefinitely. A *dirty* displaced
-                    // buffer is kept, so unsaved edits in a preview tab survive opening another file
-                    // and are still there if it's reopened.
-                    if let displaced = tabs.open(url),
-                       !documents.document(for: displaced).isDirty {
-                        documents.forget(displaced)
-                    }
+        // Per-workspace autosave so column widths persist across workspace switches and restarts
+        // (issue #26). Default weights give the browser the narrow first column and split the rest
+        // evenly between the viewer and the terminals, so those two start at equal widths.
+        SplitView(
+            axis: .horizontal,
+            autosaveName: "steward.columns.\(workspaceID)",
+            panes: [
+                SplitView.Pane(minThickness: 180, weight: 1) {
+                    FileBrowserView(
+                        root: root,
+                        activeURL: $tabs.activeURL,
+                        onOpen: { url in
+                            // Replacing the preview tab orphans the displaced file's buffer; drop it
+                            // so browsing doesn't accumulate `FileDocument`s indefinitely. A *dirty*
+                            // displaced buffer is kept, so unsaved edits in a preview tab survive
+                            // opening another file and are still there if it's reopened.
+                            if let displaced = tabs.open(url),
+                               !documents.document(for: displaced).isDirty {
+                                documents.forget(displaced)
+                            }
+                        },
+                        onOpenInNewTab: { tabs.openInNewTab($0) },
+                        changeToken: watcher.changeCount
+                    )
                 },
-                onOpenInNewTab: { tabs.openInNewTab($0) },
-                changeToken: watcher.changeCount
-            )
-            .frame(minWidth: 180, idealWidth: 240, maxWidth: 360)
-
-            FileViewerView(
-                tabs: tabs,
-                documents: documents,
-                changeToken: watcher.changeCount,
-                fileChanges: watcher.fileChanges,
-                focus: focus
-            )
-            .frame(minWidth: 240, idealWidth: 360)
-            // Highlight spans the whole viewer column, but only the *text editor* registers as the
-            // `.editor` pane (FileViewerView.swift). So this column dims when a terminal is active,
-            // yet only lights its own border when a text file is focused — a QuickLook preview or
-            // empty state can be dimmed but never becomes the active pane. Intentional: "editor pane".
-            .paneHighlight(.editor, focus: focus)
-
-            terminals
-        }
+                SplitView.Pane(minThickness: 240, weight: 2) {
+                    FileViewerView(
+                        tabs: tabs,
+                        documents: documents,
+                        changeToken: watcher.changeCount,
+                        fileChanges: watcher.fileChanges,
+                        focus: focus
+                    )
+                    // Highlight spans the whole viewer column, but only the *text editor* registers
+                    // as the `.editor` pane (FileViewerView.swift). So this column dims when a
+                    // terminal is active, yet only lights its own border when a text file is focused —
+                    // a QuickLook preview or empty state can be dimmed but never becomes the active
+                    // pane. Intentional: "editor pane".
+                    .paneHighlight(.editor, focus: focus)
+                },
+                SplitView.Pane(minThickness: 360, weight: 2) {
+                    terminals
+                },
+            ]
+        )
     }
 }
 

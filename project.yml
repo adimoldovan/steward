@@ -27,8 +27,6 @@ targets:
       - package: CodeEditLanguages
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.adimoldovan.Steward
-        INFOPLIST_KEY_CFBundleDisplayName: Steward
         CODE_SIGN_ENTITLEMENTS: Steward/Steward.entitlements
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
@@ -38,11 +36,17 @@ targets:
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
       configs:
-        # Debug builds (run from Xcode) wear the violet dev icon; Release builds
-        # (packaged into /Applications) keep the slate-blue production icon.
+        # Debug builds (run from Xcode / tests) get a distinct bundle id, name, and the violet
+        # dev icon so they install and run side by side with the production app instead of
+        # colliding with it in LaunchServices — and so each keeps its own UserDefaults domain.
+        # Release builds (packaged into /Applications) keep the production id and slate-blue icon.
         Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.adimoldovan.Steward.debug
+          INFOPLIST_KEY_CFBundleDisplayName: Steward Dev
           ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon-Dev
         Release:
+          PRODUCT_BUNDLE_IDENTIFIER: com.adimoldovan.Steward
+          INFOPLIST_KEY_CFBundleDisplayName: Steward
           ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 
   StewardTests:
