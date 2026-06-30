@@ -8,6 +8,34 @@ viewer, all rooted at the workspace path. macOS-only, personal use.
 
 Built with SwiftUI + [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm).
 
+## Tests
+
+The project (generated from `project.yml` via [XcodeGen](https://github.com/yonaskolb/XcodeGen)) has two test schemes:
+
+- **`Steward`** — runs the unit tests (`StewardTests`) only. This is the default; nothing pops up.
+- **`StewardUITests`** — runs the XCUITest UI tests (`StewardUITests`). macOS UI tests can't run headless: they launch the real app window, so it will appear on screen while they run.
+
+Run the unit tests (the usual case):
+
+```sh
+xcodebuild test -scheme Steward -destination 'platform=macOS' -skipPackagePluginValidation
+```
+
+Run the UI tests only:
+
+```sh
+xcodebuild test -scheme StewardUITests -destination 'platform=macOS' -skipPackagePluginValidation
+```
+
+Run everything (unit + UI) — two invocations, since `xcodebuild` takes one scheme at a time:
+
+```sh
+xcodebuild test -scheme Steward -destination 'platform=macOS' -skipPackagePluginValidation
+xcodebuild test -scheme StewardUITests -destination 'platform=macOS' -skipPackagePluginValidation
+```
+
+`-skipPackagePluginValidation` is required because CodeEditSourceEditor bundles a SwiftLint build plugin. After editing `project.yml`, run `xcodegen generate`.
+
 ## Terminal mouse behavior
 
 Mouse **clicks and drags are not forwarded to programs running in the terminal** (e.g.

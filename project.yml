@@ -83,6 +83,10 @@ targets:
         SWIFT_VERSION: "6.0"
 
 schemes:
+  # Default scheme: runs only the unit tests. UI tests are excluded here because
+  # macOS XCUITest launches the real app window (no headless mode), which is
+  # disruptive during normal/agent-driven dev. Run them via the StewardUITests
+  # scheme when you actually want them.
   Steward:
     build:
       targets:
@@ -90,4 +94,12 @@ schemes:
     test:
       targets:
         - StewardTests
+  # UI tests, on demand. Pops up the app window while running.
+  StewardUITests:
+    build:
+      targets:
+        Steward: all
+        StewardUITests: all
+    test:
+      targets:
         - StewardUITests
