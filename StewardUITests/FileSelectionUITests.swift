@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// End-to-end UI tests for the file browser → viewer selection path, driving the real app.
@@ -120,6 +121,58 @@ final class FileSelectionUITests: XCTestCase {
         XCTAssertTrue(
             fileTab("project.yml", in: app).exists,
             "pinned project.yml tab vanished when another file opened — double-click did not pin it"
+        )
+    }
+
+    /// #32, end to end: the hover-revealed copy button copies the row's workspace-relative path to
+    /// the pasteboard, and must **not** also select/open the file. The gestures were deliberately
+    /// scoped to the name region so the button has its own hit area — this proves clicking it does
+    /// the copy without falling through to selection, which only a running app can exercise.
+    func testCopyButtonCopiesRelativePathWithoutOpeningFile() throws {
+        let app = try launchAppRootedAtRepo()
+
+        // Reveal the hover-only copy button by moving the pointer over the row.
+        let row = fileRow("README.md", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: uiTimeout), "file browser never listed README.md")
+        row.hover()
+
+        // The button exists in the tree even while transparent; wait until hovering makes it
+        // hittable (it gates hit-testing on hover) before clicking.
+        let copyButton = app.buttons["file-row-copy-README.md"]
+        XCTAssertTrue(
+            copyButton.waitForExistence(timeout: uiTimeout),
+            "copy button never appeared for README.md"
+        )
+        let hittableDeadline = Date().addingTimeInterval(uiTimeout)
+        while !copyButton.isHittable && Date() < hittableDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertTrue(copyButton.isHittable, "copy button never became hittable on hover")
+
+        // Seed a sentinel so we can prove the click overwrote the pasteboard.
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString("SENTINEL", forType: .string)
+
+        copyButton.click()
+
+        // The copy happens synchronously in the button action; poll briefly for UI latency,
+        // spinning the run loop so the click's event handling can complete.
+        var copied = pasteboard.string(forType: .string)
+        let deadline = Date().addingTimeInterval(uiTimeout)
+        while copied != "README.md" && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            copied = pasteboard.string(forType: .string)
+        }
+
+        // README.md is a top-level entry, so its workspace-relative path is just its name.
+        XCTAssertEqual(copied, "README.md")
+        // Crucially, copying must not have opened the file. Give a leaked selection a short window
+        // to render a tab (it would open roughly synchronously with the click) and assert none does,
+        // rather than checking `.exists` a single tick after the click and risking a false pass.
+        XCTAssertFalse(
+            fileTab("README.md", in: app).waitForExistence(timeout: 2),
+            "clicking the copy button also opened README.md — the copy gesture leaked into selection"
         )
     }
 }

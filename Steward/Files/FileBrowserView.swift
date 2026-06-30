@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The workspace file tree (PLAN.md "Architecture": the detail view's left column). A `List` +
@@ -102,25 +103,16 @@ struct FileBrowserView: View {
     private func tree(of rootNode: FileNode) -> some View {
         List(selection: $listSelection) {
             OutlineGroup(rootNode.children ?? [], children: \.children) { node in
-                FileRow(node: node)
-                    // Fill the row and give it one uniform hit shape so a click anywhere on it —
-                    // crucially *on the name text*, not just the empty area beside it — registers.
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .tag(node.url)
-                    // Drive selection ourselves rather than leaning on the `List`'s native
-                    // row-click: that only fired in the cell's empty region, leaving clicks on the
-                    // row's own content (the name) dead — the real bug. A `count: 1` tap fires
-                    // immediately, so single-click stays instant (→ `onOpen` via `onChange`); a
-                    // `count: 2` tap then pins. Opening the preview tab on the first click and
-                    // promoting it on the second is the intended, lossless sequence (see `FileTabs`).
-                    // Files only — pinning a directory would just show the viewer's "folder" state.
-                    .simultaneousGesture(TapGesture(count: 1).onEnded { listSelection = node.url })
-                    .simultaneousGesture(
-                        TapGesture(count: 2).onEnded {
-                            if !node.isDirectory { onOpenInNewTab(node.url) }
-                        }
-                    )
+                // The select/pin gestures live *inside* `FileRow`, scoped to the name region only,
+                // so they don't fire when the trailing copy button is clicked (#32). The `.tag`
+                // still drives the `List`'s selection highlight for the whole row.
+                FileRow(
+                    node: node,
+                    root: root,
+                    onSelect: { listSelection = node.url },
+                    onOpenInNewTab: { onOpenInNewTab(node.url) }
+                )
+                .tag(node.url)
             }
         }
         .listStyle(.sidebar)
@@ -151,13 +143,59 @@ struct FileBrowserView: View {
     }
 }
 
-/// One row in the file tree: an icon and the entry name. Directories get a folder icon;
-/// files get a generic document icon. (Per-type icons / `NSWorkspace` thumbnails are a
-/// possible later polish; the name is what matters for navigation.)
+/// One row in the file tree: an icon, the entry name, and a copy-path button revealed on hover
+/// (#32). Directories get a folder icon; files get a generic document icon. (Per-type icons /
+/// `NSWorkspace` thumbnails are a possible later polish; the name is what matters for navigation.)
+///
+/// The row owns its select/pin gestures (rather than the caller wrapping them around the whole
+/// row) so they can be scoped to the **name region only** — clicking the trailing copy button
+/// then copies without also selecting/opening the row.
 private struct FileRow: View {
     let node: FileNode
 
+    /// Workspace root, used to render the copied path relative to it.
+    let root: URL
+
+    /// Single click (or keyboard move) onto the name: select the row (→ opens in the preview tab).
+    let onSelect: () -> Void
+
+    /// Double click on the name: pin a file as a new tab. The caller no-ops this for directories.
+    let onOpenInNewTab: () -> Void
+
+    @State private var hovering = false
+
     var body: some View {
+        HStack(spacing: 4) {
+            name
+                // The name takes all the row width left of the copy button and carries the
+                // select/pin gestures. Filling it (`maxWidth: .infinity`) and giving it one uniform
+                // hit shape makes a click anywhere across it — crucially *on the text*, not just the
+                // empty area beside it — register. The trailing copy button sits outside this region
+                // with its own hit area, so clicking it copies without also selecting/opening the
+                // row; the only spot the name's gestures don't cover is the button itself (where a
+                // copy, not a pin, is the intended action).
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                // Drive selection ourselves rather than leaning on the `List`'s native row-click:
+                // that only fired in the cell's empty region, leaving clicks on the row's own
+                // content (the name) dead — the real bug. A `count: 1` tap fires immediately, so
+                // single-click stays instant (→ `onOpen` via `onChange`); a `count: 2` tap then
+                // pins. Opening the preview tab on the first click and promoting it on the second is
+                // the intended, lossless sequence (see `FileTabs`). Files only — pinning a directory
+                // would just show the viewer's "folder" state.
+                .simultaneousGesture(TapGesture(count: 1).onEnded { onSelect() })
+                .simultaneousGesture(
+                    TapGesture(count: 2).onEnded {
+                        if !node.isDirectory { onOpenInNewTab() }
+                    }
+                )
+
+            copyButton
+        }
+        .onHover { hovering = $0 }
+    }
+
+    private var name: some View {
         Label {
             Text(node.name)
                 .lineLimit(1)
@@ -166,6 +204,37 @@ private struct FileRow: View {
             Image(systemName: node.isDirectory ? "folder" : "doc")
                 .foregroundStyle(node.isDirectory ? Color.accentColor : .secondary)
         }
+        // Kept on the name leaf (not the HStack) so the row still surfaces as a `StaticText` with
+        // this identifier — what `FileSelectionUITests` queries. On the multi-child HStack it would
+        // become a container group and the id wouldn't reach the name text.
         .accessibilityIdentifier("file-row-\(node.name)")
+    }
+
+    /// Copy-path button, shown only on hover. Plain click copies the workspace-relative path;
+    /// Shift-click copies the absolute path. Hidden via opacity (so the row layout doesn't jump on
+    /// hover) and made non-interactive while hidden so its slot can't catch stray clicks.
+    private var copyButton: some View {
+        Button(action: copyPath) {
+            Image(systemName: "doc.on.doc")
+                .font(.caption)
+        }
+        .buttonStyle(.borderless)
+        .opacity(hovering ? 1 : 0)
+        .allowsHitTesting(hovering)
+        .help("Copy path (⇧ for absolute)")
+        .accessibilityLabel("Copy path of \(node.name)")
+        .accessibilityIdentifier("file-row-copy-\(node.name)")
+    }
+
+    private func copyPath() {
+        // SwiftUI `Button` actions don't deliver the triggering event's modifiers, so read the
+        // keyboard state directly: Shift → absolute path, otherwise workspace-relative. This is the
+        // *live* state at action time, not the event's flags — fine here since the action runs
+        // synchronously on the main actor right after the click.
+        let absolute = NSEvent.modifierFlags.contains(.shift)
+        let text = FilePathFormatter.copyText(for: node.url, relativeTo: root, absolute: absolute)
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
     }
 }
