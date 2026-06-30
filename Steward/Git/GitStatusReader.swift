@@ -50,8 +50,9 @@ enum GitStatusReader {
             // it isn't one.
             return GitStatusResult(repositoryRoot: repositoryRoot, staged: [], unstaged: [])
         }
-        let output = String(decoding: status.stdout, as: UTF8.self)
-        let parsed = GitStatusParser.parse(porcelainZ: output)
+        // Parse the raw bytes (not a pre-decoded string) so a non-UTF-8 path can be flagged
+        // per-record rather than silently mangled into an unopenable one (#36).
+        let parsed = GitStatusParser.parse(porcelainZ: status.stdout)
         return GitStatusResult(repositoryRoot: repositoryRoot, staged: parsed.staged, unstaged: parsed.unstaged)
     }
 }
