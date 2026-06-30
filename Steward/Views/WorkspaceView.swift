@@ -135,21 +135,30 @@ private struct WorkspaceSplit<Terminals: View>: View {
             autosaveName: "steward.columns.\(workspaceID)",
             panes: [
                 SplitView.Pane(minThickness: 180, weight: 1) {
-                    FileBrowserView(
-                        root: root,
-                        activeURL: $tabs.activeURL,
-                        onOpen: { url in
-                            // Replacing the preview tab orphans the displaced file's buffer; drop it
-                            // so browsing doesn't accumulate `FileDocument`s indefinitely. A *dirty*
-                            // displaced buffer is kept, so unsaved edits in a preview tab survive
-                            // opening another file and are still there if it's reopened.
-                            if let displaced = tabs.open(url),
-                               !documents.document(for: displaced).isDirty {
-                                documents.forget(displaced)
-                            }
-                        },
-                        onOpenInNewTab: { tabs.openInNewTab($0) },
-                        changeToken: watcher.changeCount
+                    // The left column is itself split vertically: the file tree on top, the git
+                    // changed-files pane below (#28). Per-workspace autosave so its divider height
+                    // persists like the others (#26); the tree gets the larger default share.
+                    SplitView(
+                        axis: .vertical,
+                        autosaveName: "steward.browser.\(workspaceID)",
+                        panes: [
+                            SplitView.Pane(minThickness: 120, weight: 2) {
+                                FileBrowserView(
+                                    root: root,
+                                    activeURL: $tabs.activeURL,
+                                    onOpen: openInPreview,
+                                    onOpenInNewTab: { tabs.openInNewTab($0) },
+                                    changeToken: watcher.changeCount
+                                )
+                            },
+                            SplitView.Pane(minThickness: 100, weight: 1) {
+                                ChangedFilesView(
+                                    root: root,
+                                    onOpen: openInPreview,
+                                    changeToken: watcher.changeCount
+                                )
+                            },
+                        ]
                     )
                 },
                 SplitView.Pane(minThickness: 240, weight: 2) {
@@ -172,6 +181,19 @@ private struct WorkspaceSplit<Terminals: View>: View {
                 },
             ]
         )
+    }
+
+    /// Open `url` in the viewer's reusable preview tab — the single-click action shared by the file
+    /// browser and the changed-files pane, so both behave identically.
+    ///
+    /// Replacing the preview tab orphans the displaced file's buffer; drop it so browsing doesn't
+    /// accumulate `FileDocument`s indefinitely. A *dirty* displaced buffer is kept, so unsaved edits
+    /// in a preview tab survive opening another file and are still there if it's reopened.
+    private func openInPreview(_ url: URL) {
+        if let displaced = tabs.open(url),
+           !documents.document(for: displaced).isDirty {
+            documents.forget(displaced)
+        }
     }
 }
 

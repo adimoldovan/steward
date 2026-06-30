@@ -1,0 +1,182 @@
+import SwiftUI
+
+/// The git changed-files pane (#28): the bottom half of the workspace's left column, below the file
+/// browser. Lists everything `git status` reports as changed under the workspace, split into two
+/// sections — **Staged** and **Unstaged** — mirroring git's own grouping. A single click on a row
+/// opens that file in the viewer's preview tab via `onOpen`, the same gesture the file browser uses.
+///
+/// Refreshes off the same `FileSystemWatcher` token the browser rebuilds on (`changeToken`). Since
+/// the watcher observes the whole workspace subtree — including `.git/` — staging or unstaging in a
+/// terminal (which rewrites `.git/index`) bumps the token and re-reads status here automatically,
+/// with no git-specific watching of its own.
+struct ChangedFilesView: View {
+    /// Workspace root. Expect an already-`~`-expanded file URL (see `Workspace.expandedPath`).
+    let root: URL
+
+    /// Single click on a row: open the file in the viewer's preview tab. A no-op for entries that
+    /// aren't openable (deleted files, untracked directories) — those rows don't fire it.
+    let onOpen: (URL) -> Void
+
+    /// The `FileSystemWatcher`'s change counter (#11). Each advance re-reads `git status`, so the
+    /// pane tracks edits, creations, deletions, and index changes (staging) as they happen.
+    let changeToken: Int
+
+    /// The latest status read. Starts as "not a repository" and is replaced once the first read
+    /// completes (tracked by `loaded`, so the first frame shows nothing rather than a wrong state).
+    @State private var result: GitStatusResult = .notARepository
+    @State private var loaded = false
+
+    var body: some View {
+        Group {
+            if !loaded {
+                // The single frame before the first read completes.
+                Color.clear
+            } else if !result.isRepository {
+                ContentUnavailableView(
+                    "Not a Git Repository",
+                    systemImage: "folder.badge.questionmark",
+                    description: Text("This workspace isn't inside a git repository.")
+                )
+            } else if result.isEmpty {
+                ContentUnavailableView(
+                    "No Changes",
+                    systemImage: "checkmark.circle",
+                    description: Text("The working tree is clean.")
+                )
+            } else if let repositoryRoot = result.repositoryRoot {
+                list(repositoryRoot: repositoryRoot)
+            }
+        }
+        // Re-read on first appearance and whenever the watcher reports a change. Keyed on the root
+        // too (belt-and-suspenders: the parent already rebuilds this view per workspace via `.id`).
+        .task(id: RefreshKey(rootPath: root.path, token: changeToken)) {
+            let read = await GitStatusReader.read(workspaceRoot: root)
+            // A new change token cancels this task and starts a fresh read; bail before assigning so
+            // a slower, now-superseded read can't overwrite the newer result with staler status.
+            // (`read` itself isn't cancellation-aware — the git process still finishes — but its
+            // result is simply discarded.)
+            guard !Task.isCancelled else { return }
+            result = read
+            loaded = true
+        }
+    }
+
+    /// The two-section list. A section is shown only when it has entries, so a fully-staged or
+    /// fully-unstaged change set doesn't leave an empty header behind.
+    private func list(repositoryRoot: URL) -> some View {
+        List {
+            if !result.staged.isEmpty {
+                Section("Staged") {
+                    ForEach(result.staged) { status in
+                        ChangedFileRow(status: status, group: "staged", repositoryRoot: repositoryRoot, onOpen: onOpen)
+                    }
+                }
+            }
+            if !result.unstaged.isEmpty {
+                Section("Unstaged") {
+                    ForEach(result.unstaged) { status in
+                        ChangedFileRow(status: status, group: "unstaged", repositoryRoot: repositoryRoot, onOpen: onOpen)
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+    }
+
+    /// Equatable key for `.task(id:)` so the read re-runs on a path *or* token change.
+    private struct RefreshKey: Equatable {
+        let rootPath: String
+        let token: Int
+    }
+}
+
+/// One row in the changed-files pane: a colored status glyph, the file name, and its directory in
+/// dimmed secondary text so the same name in different folders is distinguishable in a narrow pane.
+private struct ChangedFileRow: View {
+    let status: GitFileStatus
+    /// Which group this row is in (`"staged"` / `"unstaged"`), used only to keep accessibility
+    /// identifiers unique: a file changed in both halves renders one row per group with the same
+    /// path, so the path alone would collide.
+    let group: String
+    let repositoryRoot: URL
+    let onOpen: (URL) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            badge
+            VStack(alignment: .leading, spacing: 1) {
+                Text(status.displayName)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let detail = secondaryText {
+                    Text(detail)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        // Dim rows that can't be opened (deleted files, untracked directories) so they don't look
+        // like a click target that silently does nothing.
+        .opacity(status.isOpenable ? 1 : 0.5)
+        .contentShape(Rectangle())
+        // Open on single click, matching the file browser. Skipped for entries with no openable
+        // file (deleted, or an untracked directory).
+        .onTapGesture {
+            guard status.isOpenable else { return }
+            onOpen(status.url(under: repositoryRoot))
+        }
+        .help(helpText)
+        .accessibilityIdentifier("changed-file-\(group)-\(status.path)")
+    }
+
+    /// A fixed-width letter badge (M, A, D, R, C, T, ?, !) tinted by change kind — the compact,
+    /// at-a-glance status convention familiar from other git UIs.
+    private var badge: some View {
+        Text(String(letter))
+            .font(.system(.caption, design: .monospaced).weight(.bold))
+            .foregroundStyle(color)
+            .frame(width: 14)
+    }
+
+    private var letter: Character {
+        switch status.kind {
+        case .modified: return "M"
+        case .added: return "A"
+        case .deleted: return "D"
+        case .renamed: return "R"
+        case .copied: return "C"
+        case .typeChanged: return "T"
+        case .untracked: return "?"
+        case .conflicted: return "!"
+        }
+    }
+
+    private var color: Color {
+        switch status.kind {
+        case .modified, .typeChanged: return .orange
+        case .added: return .green
+        case .deleted, .conflicted: return .red
+        case .renamed, .copied: return .blue
+        case .untracked: return .secondary
+        }
+    }
+
+    /// The dimmed second line beneath the name. For a rename/copy it's the source path (so the move
+    /// is visible); otherwise the containing directory, or `nil` at the repo root.
+    private var secondaryText: String? {
+        if status.kind == .renamed || status.kind == .copied, let originalPath = status.originalPath {
+            return "← \(originalPath)"
+        }
+        return status.directory
+    }
+
+    private var helpText: String {
+        if let original = status.originalPath {
+            return "\(original) → \(status.path)"
+        }
+        return status.path
+    }
+}
