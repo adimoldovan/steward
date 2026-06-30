@@ -318,7 +318,12 @@ private struct LabeledTerminalPane: View {
             .padding()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
+            // A little left breathing room inside the pane (#43). The strip shows the same color
+            // as the terminal's own background (both `textBackgroundColor`), so it reads as inner
+            // padding rather than a seam.
             TerminalPaneView(controller: controller)
+                .padding(.leading, 8)
+                .background(Color(nsColor: .textBackgroundColor))
         }
     }
 

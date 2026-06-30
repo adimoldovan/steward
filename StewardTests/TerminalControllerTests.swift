@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+import AppKit
 @testable import Steward
 
 /// Unit tests for `TerminalController`'s startup/running-state bookkeeping.
@@ -140,6 +141,21 @@ final class TerminalControllerTests: XCTestCase {
         let controller = TerminalController(path: nonexistentPath())
 
         XCTAssertFalse(controller.terminalView.allowMouseReporting)
+    }
+
+    /// Regression for #43: the terminal must adopt the app's text colors instead of SwiftTerm's
+    /// default black background, so it blends with the editor. Built with a missing path so no
+    /// process launches — `applyAppColors()` runs in `init`. Asserts the native colors point at the
+    /// same system colors the editor uses; comparing the catalog colors avoids resolving RGB.
+    func testTerminalUsesAppTextColors() throws {
+        let controller = TerminalController(path: nonexistentPath())
+
+        XCTAssertEqual(controller.terminalView.nativeBackgroundColor, NSColor.textBackgroundColor)
+        XCTAssertEqual(controller.terminalView.nativeForegroundColor, NSColor.textColor)
+        // Also cover the CALayer path `applyAppColors` refreshes: it must no longer be SwiftTerm's
+        // default opaque black, otherwise the background flashes black before the first redraw.
+        let layerBackground = try XCTUnwrap(controller.terminalView.layer?.backgroundColor)
+        XCTAssertNotEqual(layerBackground.components, [0, 0, 0, 1])
     }
 
     /// Holds the one controller that spawns a real shell so a thrown assertion can't leak it.

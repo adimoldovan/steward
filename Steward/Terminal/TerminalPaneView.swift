@@ -77,6 +77,10 @@ final class TerminalController: ObservableObject {
         // Forward the view's BEL callback through this controller's `onBell`, so the owner
         // wires attention against the controller rather than reaching into its terminal view.
         self.terminalView.onBell = { [weak self] in self?.onBell?() }
+        // Drop SwiftTerm's default black background for the app's text colors so the terminal
+        // blends with the editor instead of standing out as a black box (#43). The view re-applies
+        // these whenever its effective appearance changes, so it tracks light/dark.
+        self.terminalView.applyAppColors()
         start()
     }
 
@@ -231,6 +235,33 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
     override func bell(source: Terminal) {
         super.bell(source: source)
         onBell?()
+    }
+
+    // MARK: - App-matched background (#43)
+
+    /// Point SwiftTerm's foreground/background at the app's text colors (`textColor` /
+    /// `textBackgroundColor`) — the same system colors the editor uses — so the terminal
+    /// blends with the rest of the app instead of SwiftTerm's default black.
+    ///
+    /// `configureNativeColors()` resolves those dynamic catalog colors to fixed RGB through
+    /// `NSAppearance.current`, so it's run inside this view's effective appearance to pick the
+    /// right light/dark variant. The layer background is set too (SwiftTerm only sets it once at
+    /// setup, from the original black) to avoid a stale flash before the first redraw.
+    func applyAppColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            configureNativeColors()
+            layer?.backgroundColor = nativeBackgroundColor.cgColor
+        }
+        needsDisplay = true
+    }
+
+    // Re-resolve the app colors when the system (or window) appearance flips light/dark. SwiftTerm
+    // rebuilds its glyphs every draw from the *dynamic* `nativeForegroundColor`/`nativeBackgroundColor`,
+    // so default-cell text re-resolves on its own — the load-bearing refresh here is the CALayer
+    // background (set from a baked `.cgColor`), which would otherwise stay frozen at the old variant.
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyAppColors()
     }
 
     // MARK: - Scroll-wheel forwarding for mouse-tracking programs
