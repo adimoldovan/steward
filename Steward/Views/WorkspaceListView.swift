@@ -37,6 +37,7 @@ struct WorkspaceListView: View {
         .onAppear {
             syncSelection()
             updateForeground()
+            applyIdleEvictionConfig()
         }
         .onChange(of: store.workspaces) { syncSelection() }
         // Tell the session manager which workspace is in the foreground so it can clear that
@@ -44,6 +45,7 @@ struct WorkspaceListView: View {
         // when the selection changes or the app moves between active and inactive.
         .onChange(of: selection) { updateForeground() }
         .onChange(of: controlActiveState) { updateForeground() }
+        .onChange(of: store.idleEviction) { applyIdleEvictionConfig() }
     }
 
     /// The foreground workspace is the selected one while the app is active; nil when the app is
@@ -51,6 +53,13 @@ struct WorkspaceListView: View {
     private func updateForeground() {
         let foreground = controlActiveState == .inactive ? nil : selection
         TerminalSessionManager.shared.setForeground(foreground)
+    }
+
+    /// Push the global idle-eviction policy (#17) into the session manager. Re-run when the
+    /// store reloads the config (the sidebar "Reload" button republishes `idleEviction`); a
+    /// nil block means the policy is disabled.
+    private func applyIdleEvictionConfig() {
+        TerminalSessionManager.shared.setIdleEvictionConfig(store.idleEviction ?? .disabled)
     }
 
     // MARK: - Sidebar
@@ -182,19 +191,14 @@ struct WorkspaceListView: View {
         store.move(fromOffsets: source, toOffset: destination)
     }
 
-    /// Delete the workspaces at `offsets`, first evicting any live terminal sessions so the
-    /// detached `claude`/shell child processes are reclaimed — the store mutation alone would
-    /// drop the row but leave the session (and its processes) orphaned in the manager with no
-    /// UI to reach. Ids are resolved before the store mutates, while `offsets` are still valid.
+    /// Delete the workspaces at `offsets`, first reclaiming each one's persisted state (live
+    /// terminal/files sessions and split-layout keys) via `WorkspaceEvictor` — the store mutation
+    /// alone would drop the row but leave that state orphaned with no UI to reach. Ids are resolved
+    /// before the store mutates, while `offsets` are still valid; the per-workspace cleanup lives in
+    /// the testable `WorkspaceEvictor` seam rather than inline here (#53).
     private func deleteWorkspaces(_ offsets: IndexSet) {
         for id in offsets.map({ store.workspaces[$0].id }) {
-            TerminalSessionManager.shared.evict(id)
-            // Also drop the workspace's files session and its persisted open files, so a later
-            // workspace reusing the id doesn't inherit the deleted one's tabs (#38).
-            WorkspaceFilesManager.shared.evict(id)
-            // And reclaim its persisted split-layout keys (divider positions + seed flags) so they
-            // don't linger in UserDefaults forever (#30).
-            SplitView.evictPersistedLayout(for: id)
+            WorkspaceEvictor.evictPersistedState(for: id)
         }
         store.remove(atOffsets: offsets)
     }

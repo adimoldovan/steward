@@ -82,9 +82,11 @@ enum Editor: String, Codable, CaseIterable {
     case noEditor = "none"
 }
 
-/// Top-level shape of `workspaces.json`: `{ "workspaces": [ … ] }`. A wrapper object
-/// (rather than a bare array) leaves room for top-level settings later without a format
-/// migration.
+/// Top-level shape of `workspaces.json`: `{ "workspaces": [ … ] }`, plus an optional
+/// global `idleEviction` policy block (#17). A wrapper object (rather than a bare array)
+/// leaves room for top-level settings without a format migration.
 struct WorkspaceFile: Codable {
     var workspaces: [Workspace]
+    /// Optional global idle-eviction policy; absent → disabled. See `IdleEvictionConfig`.
+    var idleEviction: IdleEvictionConfig?
 }

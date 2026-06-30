@@ -291,4 +291,53 @@ final class WorkspaceStoreTests: XCTestCase {
         store.add(Workspace(id: "b", name: "B", path: "~/b", type: .docs))
         XCTAssertEqual(WorkspaceStore(configURL: configURL).workspaces.map(\.id), ["a", "b"])
     }
+
+    // MARK: - Idle-eviction config (#17)
+
+    /// A present `idleEviction` block is decoded and exposed.
+    func testLoadsIdleEvictionConfig() throws {
+        try writeConfig("""
+        {
+          "workspaces": [],
+          "idleEviction": { "enabled": true, "foregroundIdleMinutes": 20, "outputQuietMinutes": 3 }
+        }
+        """)
+        let store = WorkspaceStore(configURL: configURL)
+        XCTAssertEqual(store.idleEviction,
+            IdleEvictionConfig(enabled: true, foregroundIdleMinutes: 20, outputQuietMinutes: 3))
+    }
+
+    /// No block → `idleEviction` is nil (consumers treat nil as disabled).
+    func testAbsentIdleEvictionConfigIsNil() throws {
+        try writeConfig(#"{ "workspaces": [] }"#)
+        let store = WorkspaceStore(configURL: configURL)
+        XCTAssertNil(store.idleEviction)
+    }
+
+    /// `enabled: false` round-trips as a present-but-disabled config (not nil).
+    func testDisabledIdleEvictionConfigDecodes() throws {
+        try writeConfig("""
+        { "workspaces": [], "idleEviction": { "enabled": false } }
+        """)
+        let store = WorkspaceStore(configURL: configURL)
+        XCTAssertEqual(store.idleEviction?.enabled, false)
+    }
+
+    /// An app mutation (add) must not drop a hand-written `idleEviction` block: it is
+    /// re-encoded on save and still present after a reload.
+    func testSavePreservesIdleEvictionConfig() throws {
+        try writeConfig("""
+        {
+          "workspaces": [],
+          "idleEviction": { "enabled": true, "foregroundIdleMinutes": 15, "outputQuietMinutes": 1 }
+        }
+        """)
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a", type: .code))
+
+        let reloaded = WorkspaceStore(configURL: configURL)
+        XCTAssertEqual(reloaded.workspaces.map(\.id), ["a"])
+        XCTAssertEqual(reloaded.idleEviction,
+            IdleEvictionConfig(enabled: true, foregroundIdleMinutes: 15, outputQuietMinutes: 1))
+    }
 }

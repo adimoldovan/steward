@@ -82,7 +82,8 @@ struct FileViewerView: View {
     /// surfaced via the dirty dot staying lit rather than an alert (a follow-up could add reporting).
     private func saveActiveDocument() {
         guard case .file(let url) = tabs.active else { return }
-        try? documents.document(for: url).save()
+        let document = documents.document(for: url)
+        Task { try? await document.save() }
     }
 
     @ViewBuilder
@@ -107,23 +108,8 @@ struct FileViewerView: View {
     private var fileContent: some View {
         switch Self.previewState(for: tabs.activeURL) {
         case .file(let url):
-            // Edit text files; fall back to QuickLook for images/PDFs/binaries that have no buffer.
-            let document = documents.document(for: url)
-            if document.isText {
-                // Deliberately *no* `.id(url)`: a stable identity lets `EditorPane` keep one
-                // `TextViewController` alive and swap files via `setText` (see its doc comment),
-                // instead of tearing down and rebuilding the whole AppKit editor on every switch —
-                // that rebuild was the file-switch freeze (#21).
-                EditorPane(document: document, focus: focus)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    // Switching to a non-text file or losing the file (deleted on disk) unmounts the
-                    // editor with no click to follow; drop its registration so the active-pane border
-                    // doesn't stay stuck on a column that no longer shows an editor.
-                    .onDisappear { focus.unregister(.editor) }
-            } else {
-                QuickLookPreview(url: url, reloadToken: reloadToken)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            FilePreviewPane(document: documents.document(for: url), focus: focus, reloadToken: reloadToken)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .folder(let url):
             emptyState(
                 "Folder Selected",
@@ -184,6 +170,28 @@ struct FileViewerView: View {
     }
 }
 
+/// The preview for a file tab. Observes its `FileDocument` so an off-main load (#25) re-renders the
+/// pane when `loadState` resolves. A loading **or** text document shows the editor — kept mounted
+/// across switches, which is the #21 reuse win — and the loading editor is read-only
+/// (`isEditable: document.isText` is false until content lands) so nothing can be typed into a
+/// not-yet-loaded buffer and clobbered when the read applies. A non-text document falls back to
+/// QuickLook, which renders images/PDFs/binaries natively.
+private struct FilePreviewPane: View {
+    @ObservedObject var document: FileDocument
+    let focus: PaneFocusModel
+    let reloadToken: Int
+
+    var body: some View {
+        switch document.loadState {
+        case .loading, .text:
+            EditorPane(document: document, focus: focus, isEditable: document.isText)
+                .onDisappear { focus.unregister(.editor) }
+        case .nonText:
+            QuickLookPreview(url: document.url, reloadToken: reloadToken)
+        }
+    }
+}
+
 /// The row of open-file tabs across the top of the viewer (PLAN.md "Architecture": the viewer
 /// surfaces the open file's name). Scrolls horizontally when tabs overflow; each tab shows the
 /// file name — italicised while it's the reusable *preview* tab (VS Code convention) — and a
@@ -192,13 +200,23 @@ private struct FileTabBar: View {
     @ObservedObject var tabs: FileTabs
     let documents: FileDocumentStore
 
-    /// The dirty file's document the user clicked to close, awaiting the save-changes alert (#23).
-    /// `nil` when no alert is up. Held as the live `FileDocument` (not just its URL) so the alert's
-    /// Save acts on the exact buffer being closed: re-resolving by URL through the store could hand
-    /// back a freshly-reloaded, *clean* document if the cache changed while the alert was up, and
-    /// saving that would write the wrong contents. Setting it re-evaluates `body`, presenting the
-    /// alert below.
-    @State private var pendingClose: FileDocument?
+    /// The close/confirm state machine (#48), extracted from this view so its decisions are
+    /// unit-tested headlessly (`FileTabCloserTests`). Owned as `@StateObject` so the pending-alert
+    /// state survives `body` re-evaluations; `WorkspaceView` keys the `WorkspaceSplit` subtree by
+    /// workspace (`.id(workspaceRootURL)`), so the closer is rebuilt — with that workspace's
+    /// `tabs`/`documents` — on a workspace switch rather than holding stale references.
+    ///
+    /// The `StateObject(wrappedValue:)` autoclosure runs once per identity, so the closer captures
+    /// the *first* `tabs`/`documents` it's handed. That's safe because both are workspace-stable
+    /// identities — the retained per-workspace `WorkspaceFilesSession` owns them, so within a
+    /// workspace they're never re-pointed, and a workspace switch changes identity (above).
+    @StateObject private var closer: FileTabCloser
+
+    init(tabs: FileTabs, documents: FileDocumentStore) {
+        self._tabs = ObservedObject(wrappedValue: tabs)
+        self.documents = documents
+        self._closer = StateObject(wrappedValue: FileTabCloser(tabs: tabs, documents: documents))
+    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -212,14 +230,18 @@ private struct FileTabBar: View {
         .frame(height: 30)
         .background(.bar)
         // Closing a dirty tab would discard its buffer, so confirm first with the native
-        // macOS save-changes prompt (#23). Clean tabs skip this and close immediately.
+        // macOS save-changes prompt (#23). Clean tabs skip this and close immediately. The decision
+        // logic lives in `closer`; this view just presents its `pendingClose` state.
         .alert(
             saveChangesTitle,
-            isPresented: Binding(get: { pendingClose != nil }, set: { if !$0 { pendingClose = nil } }),
-            presenting: pendingClose
+            isPresented: Binding(
+                get: { closer.pendingClose != nil },
+                set: { if !$0 { closer.pendingClose = nil } }
+            ),
+            presenting: closer.pendingClose
         ) { document in
-            Button("Save") { saveAndClose(document) }
-            Button("Don’t Save", role: .destructive) { close(document.url) }
+            Button("Save") { Task { await closer.saveAndClose(document) } }
+            Button("Don’t Save", role: .destructive) { closer.close(document.url) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("Your changes will be lost if you don’t save them.")
@@ -228,40 +250,8 @@ private struct FileTabBar: View {
 
     /// The save-changes alert title, naming the file whose close is pending.
     private var saveChangesTitle: String {
-        let name = pendingClose?.url.lastPathComponent ?? "this file"
+        let name = closer.pendingClose?.url.lastPathComponent ?? "this file"
         return "Do you want to save the changes you made to \(name)?"
-    }
-
-    /// Close request from a file tab's button. A dirty buffer would be discarded, so route it
-    /// through the confirmation alert; a clean tab closes straight away (#23). Ignored while an alert
-    /// is already pending, so a second close can't retarget the one on screen.
-    private func requestClose(_ url: URL) {
-        guard pendingClose == nil else { return }
-        let document = documents.document(for: url)
-        if document.isDirty {
-            pendingClose = document
-        } else {
-            close(url)
-        }
-    }
-
-    /// Save the buffer, then close — the alert's "Save". If the write *fails*, the tab stays open so
-    /// the edits aren't lost (the dirty dot stays lit, as with a failed Cmd-S), rather than closing
-    /// and discarding them.
-    private func saveAndClose(_ document: FileDocument) {
-        do {
-            try document.save()
-            close(document.url)
-        } catch {
-            // Keep the tab open on save failure — closing now would lose the unsaved edits.
-        }
-    }
-
-    /// Remove the file tab and drop its buffer — the unconditional close used once the dirty buffer
-    /// is dealt with (saved, explicitly discarded, or never dirty).
-    private func close(_ url: URL) {
-        tabs.close(.file(url))
-        documents.forget(url)
     }
 
     /// A file tab shows a dirty dot driven by its `FileDocument`; a diff tab (#37) is read-only with
@@ -276,7 +266,7 @@ private struct FileTabBar: View {
                 document: documents.document(for: url),
                 isActive: isActive,
                 onSelect: { tabs.activate(tab.content) },
-                onClose: { requestClose(url) }
+                onClose: { closer.requestClose(url) }
             )
         case .diff:
             DiffTabChip(
@@ -383,6 +373,22 @@ private struct DiffTabChip: View {
     }
 }
 
+/// A `LineFoldProvider` that reports no fold regions, disabling code folding. Injected into the
+/// editor's `TextViewController` to sidestep a range-underflow crash in CodeEditSourceEditor
+/// 0.15.2's `LineFoldCalculator`: it captures the document length before iterating lines across
+/// `await` points, so a `setText` mid-calculation (which #25's load-then-populate flow makes
+/// frequent — worst restoring open tabs on launch, #38) builds a fold range whose lower bound
+/// exceeds the stale length and traps. With no folds ever produced, that cleanup path never runs.
+/// Folding is a nice-to-have for this viewer/light editor; revisit if the package fixes the race.
+@MainActor
+private final class NoFoldProvider: LineFoldProvider {
+    func foldLevelAtLine(
+        lineNumber: Int, lineRange: NSRange, previousDepth: Int, controller: TextViewController
+    ) -> [LineFoldProviderLineInfo] {
+        []
+    }
+}
+
 /// The editable code editor for a text file. Wraps `CodeEditSourceEditor`'s `TextViewController`
 /// directly (rather than the stock `SourceEditor` SwiftUI view) so a single controller — its whole
 /// AppKit hierarchy and async `TreeSitterClient` — is **reused** across file switches: changing the
@@ -405,10 +411,15 @@ private struct EditorPane: NSViewControllerRepresentable {
     /// pane so a click into the text view marks the editor active.
     let focus: PaneFocusModel
 
+    /// Whether the editor accepts input. `false` while the document is still `.loading` (#25): the
+    /// pane is mounted to preserve the reused controller (#21), but a not-yet-loaded buffer must be
+    /// read-only so a keystroke can't be silently overwritten when the off-main read lands.
+    let isEditable: Bool
+
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSViewController(context: Context) -> TextViewController {
-        let controller = context.coordinator.makeController(for: document)
+        let controller = context.coordinator.makeController(for: document, isEditable: isEditable)
         // Register the controller's root view: the text view that actually becomes first responder
         // is a descendant, so `PaneFocusModel.recompute` walks up to this and resolves `.editor`.
         focus.register(controller.view, as: .editor)
@@ -416,7 +427,7 @@ private struct EditorPane: NSViewControllerRepresentable {
     }
 
     func updateNSViewController(_ controller: TextViewController, context: Context) {
-        context.coordinator.sync(controller: controller, document: document)
+        context.coordinator.sync(controller: controller, document: document, isEditable: isEditable)
     }
 
     /// Keeps the reused `TextViewController` in sync with whichever `FileDocument` is active, and
@@ -437,18 +448,13 @@ private struct EditorPane: NSViewControllerRepresentable {
         /// compared once it's been repointed).
         private var boundURL: URL?
 
-        /// The editor configuration. Fixed for the editor's lifetime — the `darkPlus` theme is an
-        /// appearance-independent palette, so there's nothing to recompute on a light/dark switch.
-        private let configuration = SourceEditorConfiguration(
-            appearance: .init(
-                theme: .darkPlus,
-                font: .monospacedSystemFont(ofSize: 12, weight: .regular),
-                wrapLines: false
-            ),
-            // Breathing room around the code so the first line isn't jammed against the tab-bar
-            // divider and the text isn't flush to the gutter / right edge.
-            layout: .init(additionalTextInsets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8))
-        )
+        /// The last-built editor configuration and the editability it was built for. The `darkPlus`
+        /// theme and layout are fixed (appearance-independent), so the only thing that varies is
+        /// `behavior.isEditable` — `false` while a document is `.loading` (#25), `true` once it's
+        /// text. Cached so `sync` (which runs on every keystroke) doesn't rebuild it unless
+        /// editability flips.
+        private var cachedConfiguration: SourceEditorConfiguration?
+        private var cachedIsEditable: Bool?
 
         /// True while we're pushing text *into* the controller from `sync` (a file switch or disk
         /// reload). `setText` synchronously fires `textViewDidChangeText`; that callback must not
@@ -466,26 +472,53 @@ private struct EditorPane: NSViewControllerRepresentable {
         /// Build the single `TextViewController` for `document`, installing this coordinator. The
         /// guard suppresses any text-change echo the controller's construction might emit, since
         /// `makeNSViewController` runs inside a SwiftUI view update where publishing is illegal.
-        func makeController(for document: FileDocument) -> TextViewController {
+        func makeController(for document: FileDocument, isEditable: Bool) -> TextViewController {
             bind(to: document)
             isApplyingTextToController = true
             defer { isApplyingTextToController = false }
             return TextViewController(
                 string: document.text,
                 language: document.language,
-                configuration: configuration,
+                configuration: configuration(isEditable: isEditable),
                 cursorPositions: document.editorState.cursorPositions ?? [],
                 // The default `TreeSitterClient` keeps highlighting code (including fenced code blocks
                 // inside markdown, via tree-sitter injections), and `MarkdownHighlightProvider` adds
                 // markdown's own structure that tree-sitter drops (#52). The markdown provider self-gates
                 // on language, so it's inert for non-markdown files sharing this reused controller.
                 highlightProviders: [TreeSitterClient(), MarkdownHighlightProvider()],
+                foldProvider: NoFoldProvider(),
                 coordinators: [self]
             )
         }
 
+        /// The editor configuration for `isEditable`, rebuilt only when editability flips. The
+        /// `darkPlus` theme is an appearance-independent palette, so nothing recomputes on a
+        /// light/dark switch; only the `.loading → .text` flip changes `behavior.isEditable`, which
+        /// `sync`'s diff then applies. Folding is disabled (`showFoldingRibbon: false` plus the
+        /// `NoFoldProvider`) to sidestep the `LineFoldCalculator` crash (#25).
+        func configuration(isEditable: Bool) -> SourceEditorConfiguration {
+            if let cachedConfiguration, cachedIsEditable == isEditable {
+                return cachedConfiguration
+            }
+            let configuration = SourceEditorConfiguration(
+                appearance: .init(
+                    theme: .darkPlus,
+                    font: .monospacedSystemFont(ofSize: 12, weight: .regular),
+                    wrapLines: false
+                ),
+                behavior: .init(isEditable: isEditable),
+                // Breathing room around the code so the first line isn't jammed against the tab-bar
+                // divider and the text isn't flush to the gutter / right edge.
+                layout: .init(additionalTextInsets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)),
+                peripherals: .init(showFoldingRibbon: false)
+            )
+            cachedConfiguration = configuration
+            cachedIsEditable = isEditable
+            return configuration
+        }
+
         /// Reconcile the live controller with the document SwiftUI now wants shown.
-        func sync(controller: TextViewController, document newDocument: FileDocument) {
+        func sync(controller: TextViewController, document newDocument: FileDocument, isEditable: Bool) {
             if boundURL != newDocument.url {
                 // Switching files. Stash the outgoing file's cursor/scroll so returning to it
                 // restores where you were, then load the incoming file into the same controller.
@@ -513,6 +546,13 @@ private struct EditorPane: NSViewControllerRepresentable {
                 applyText(newDocument.text, to: controller)
                 restore(preserved, into: controller)
                 refreshHighlighting(on: controller)
+            }
+
+            // Editability changes arrive as a new configuration; the diff avoids restyle churn and
+            // flips read-only→editable when the load lands.
+            let configuration = configuration(isEditable: isEditable)
+            if controller.configuration != configuration {
+                controller.configuration = configuration
             }
         }
 
@@ -765,8 +805,8 @@ private struct DiffPane: View {
                 let result = await GitDiffReader.read(source)
                 // A newer change token cancels this task and starts a fresh read; bail before
                 // assigning so a slower, now-superseded read can't overwrite newer diff state with a
-                // stale result. (`GitDiffReader` isn't cancellation-aware — the git process still
-                // finishes — but its result is simply discarded.)
+                // stale result. The superseded read's git process is signalled to terminate (#35, see
+                // `GitProcess`); whatever partial result it returns is discarded by this guard.
                 guard !Task.isCancelled else { return }
                 switch result {
                 case .diff(let text): state = .loaded(text)

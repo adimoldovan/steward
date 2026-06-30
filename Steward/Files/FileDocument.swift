@@ -18,11 +18,14 @@ final class FileDocument: ObservableObject, Identifiable {
     /// (falls back to `.default`, i.e. plain text).
     let language: CodeLanguage
 
-    /// Whether the file decoded as editable text. `false` for binary/non-UTF-8 content, which the
-    /// viewer shows via QuickLook instead of the editor.
-    let isText: Bool
+    /// Where the file's content stands. Starts `.loading` because the read now happens off the
+    /// main actor (#25); it flips to `.text` (editable) or `.nonText` (binary/unreadable — the
+    /// viewer shows QuickLook) once the read lands on main.
+    enum LoadState: Equatable { case loading, text, nonText }
+    @Published private(set) var loadState: LoadState = .loading
 
-    /// The live buffer the editor reads and writes. Two-way bound into `SourceEditor`.
+    /// The live buffer the editor reads and writes. Two-way bound into `SourceEditor`. Empty until
+    /// the off-main load completes.
     @Published var text: String = ""
 
     /// The contents as last loaded from / saved to disk. `text != savedText` ⇒ unsaved edits.
@@ -34,40 +37,95 @@ final class FileDocument: ObservableObject, Identifiable {
     /// update — publishing there trips "Publishing changes from within view updates".
     var editorState = SourceEditorState()
 
+    /// The single in-flight load/reload. A new load cancels the prior one, so a watcher storm
+    /// hitting one file converges to the latest read's result (#25). Cancellation is *result-level*:
+    /// it discards a superseded read's value via the `Task.isCancelled` guard, not the synchronous
+    /// `Data(contentsOf:)` already running on its pool thread.
+    private var loadTask: Task<Void, Never>?
+
     nonisolated var id: URL { url }
 
-    /// Unsaved edits exist. Always `false` for non-text files (they're never editable).
+    /// Whether the file decoded as editable text. `false` while loading and for binary/non-UTF-8
+    /// content (which the viewer shows via QuickLook instead of the editor).
+    var isText: Bool { loadState == .text }
+
+    /// Unsaved edits exist. Always `false` for non-text files and while loading (`isText` is false).
     var isDirty: Bool { isText && text != savedText }
 
     init(url: URL) {
         self.url = url
         self.language = Self.detectLanguage(for: url)
-        if let loaded = Self.loadText(at: url) {
-            self.isText = true
-            self.text = loaded
-            self.savedText = loaded
-        } else {
-            self.isText = false
+        startLoad()
+    }
+
+    /// Kick off the initial off-main read, replacing any prior task. The result is applied
+    /// **unconditionally** (no dirty re-check, unlike `reloadFromDisk`). That's safe only because
+    /// the editor is read-only while `.loading` (see `FilePreviewPane`), so the user can't have
+    /// typed anything for the load to overwrite — and a dirty check couldn't help anyway, since
+    /// `isDirty` is `false` throughout loading.
+    private func startLoad() {
+        loadTask?.cancel()
+        let url = self.url
+        loadTask = Task { [weak self] in
+            let result = await Self.loadText(at: url)
+            guard !Task.isCancelled, let self else { return }
+            if let result {
+                self.text = result
+                self.savedText = result
+                self.loadState = .text
+            } else {
+                self.loadState = .nonText
+            }
         }
     }
 
     /// Re-read the file from disk, but **only when there are no unsaved edits** — never clobber the
-    /// user's in-progress changes. Called when the `FileSystemWatcher` (#11) reports this file
-    /// changed: an external edit (or the no-op event from our own `save()`) refreshes a clean
-    /// buffer; a dirty buffer is left alone.
+    /// user's in-progress changes (#11). The clobber rule is checked twice: before launching, and
+    /// again on main *after* the read returns, since an edit can land while the read is in flight.
+    /// Called when the `FileSystemWatcher` (#11) reports this file changed. Replaces any pending
+    /// read so a storm naming this file converges to the latest read (no-op while the initial load
+    /// is still running, since `isText` is then false).
     func reloadFromDisk() {
-        guard isText, !isDirty, let loaded = Self.loadText(at: url) else { return }
-        text = loaded
-        savedText = loaded
+        guard isText, !isDirty else { return }
+        loadTask?.cancel()
+        let url = self.url
+        loadTask = Task { [weak self] in
+            let result = await Self.loadText(at: url)
+            guard !Task.isCancelled, let self else { return }
+            guard self.isText, !self.isDirty, let result else { return }
+            self.text = result
+            self.savedText = result
+        }
     }
 
-    /// Write the buffer back to disk (Cmd-S). No-op for non-text files. On success the buffer is
-    /// no longer dirty; the watcher event this write triggers then finds a clean buffer and
-    /// reloads to the same content — a harmless round-trip, not a loop.
-    func save() throws {
+    /// Write the buffer back to disk (Cmd-S) off the main actor. No-op for non-text files. Marks the
+    /// buffer clean against the bytes actually written (`savedText = snapshot`, not `= text`), so
+    /// edits typed during the write correctly stay dirty.
+    func save() async throws {
         guard isText else { return }
-        try text.write(to: url, atomically: true, encoding: .utf8)
-        savedText = text
+        let snapshot = text
+        try await Self.write(snapshot, to: url)
+        savedText = snapshot
+    }
+
+    /// Write the buffer back to disk **synchronously**, blocking the calling (main) thread for the
+    /// write. The interactive paths use the async `save()` — #25 moved their I/O off main to keep the
+    /// editor responsive — but the app-quit guard (#47) runs inside `applicationShouldTerminate`,
+    /// which must return its veto decision synchronously, so the quit path saves inline. Blocking is
+    /// acceptable there: the app is on its way out. Same clean-against-the-snapshot rule as `save()`.
+    /// The write mirrors `save()`/`write(_:to:)` (UTF-8, atomic) — keep the encoding/atomicity in
+    /// lockstep with them so the two save paths don't drift.
+    func saveSynchronously() throws {
+        guard isText else { return }
+        let snapshot = text
+        try snapshot.write(to: url, atomically: true, encoding: .utf8)
+        savedText = snapshot
+    }
+
+    /// Await the current load/reload to finish. **Test support only** — production code reacts to
+    /// `loadState`/`text` via `@Published`, never by awaiting.
+    func settle() async {
+        await loadTask?.value
     }
 
     /// Path extensions CodeEditLanguages doesn't itself associate with any language, mapped to the
@@ -95,13 +153,21 @@ final class FileDocument: ObservableObject, Identifiable {
         return detected
     }
 
-    /// Load `url` as UTF-8 text, or return `nil` if it isn't text. A NUL byte in the leading bytes
-    /// marks it binary (the cheap, reliable heuristic editors use); otherwise it must decode as
-    /// UTF-8 — non-UTF-8 text falls through to QuickLook rather than risk a lossy decode.
-    private static func loadText(at url: URL) -> String? {
+    /// Read `url` as UTF-8 text **off the main actor**, or `nil` if it isn't text. A NUL byte in the
+    /// leading bytes marks it binary (the cheap, reliable heuristic editors use); otherwise it must
+    /// decode as UTF-8 — non-UTF-8 text falls through to QuickLook rather than risk a lossy decode.
+    /// `nonisolated async` so it runs on the cooperative thread pool, not the main actor that awaits
+    /// it (SE-0338). The synchronous read blocks one pool thread for its duration — an accepted
+    /// tradeoff at this app's scale (a handful of open tabs).
+    private nonisolated static func loadText(at url: URL) async -> String? {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
         if data.prefix(8192).contains(0) { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    /// Write `text` to `url` as UTF-8 **off the main actor** (same SE-0338 reasoning as `loadText`).
+    private nonisolated static func write(_ text: String, to url: URL) async throws {
+        try text.write(to: url, atomically: true, encoding: .utf8)
     }
 }
 
@@ -126,6 +192,13 @@ final class FileDocumentStore: ObservableObject {
     /// tab's dirty dot is the warning before that point.
     func forget(_ url: URL) {
         documents.removeValue(forKey: url)
+    }
+
+    /// The cached documents with unsaved edits. Used by the app-quit guard (#47) to decide whether
+    /// quitting would discard work — and which buffers to offer saving. Order is unspecified (the
+    /// backing dictionary's), which is fine: callers either count them or save them all.
+    var dirtyDocuments: [FileDocument] {
+        documents.values.filter(\.isDirty)
     }
 
     /// Reload every cached document whose path is in `changedPaths` (and that has no unsaved

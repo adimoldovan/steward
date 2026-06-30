@@ -276,6 +276,243 @@ final class TerminalSessionManagerTests: XCTestCase {
         XCTAssertFalse(manager.attentionWorkspaceIDs.contains("a"))
     }
 
+    // MARK: - Idle eviction (#17)
+
+    private func enabledConfig(foreground: Int = 30, output: Int = 2) -> IdleEvictionConfig {
+        IdleEvictionConfig(enabled: true, foregroundIdleMinutes: foreground, outputQuietMinutes: output)
+    }
+
+    /// With the policy disabled, a long-idle session is never considered idle.
+    func testDisabledPolicyNeverIdle() {
+        var clock = Date(timeIntervalSince1970: 0)
+        let manager = TerminalSessionManager(now: { clock })
+        _ = manager.session(for: makeWorkspace(id: "a"))
+        clock = Date(timeIntervalSince1970: 10_000)
+
+        XCTAssertFalse(manager.isSessionIdle("a"))
+    }
+
+    /// Past both thresholds, out of foreground → idle.
+    func testIdleWhenBothThresholdsExceeded() {
+        var clock = Date(timeIntervalSince1970: 0)
+        let manager = TerminalSessionManager(now: { clock })
+        manager.setIdleEvictionConfig(enabledConfig())
+        _ = manager.session(for: makeWorkspace(id: "a"))
+
+        clock = Date(timeIntervalSince1970: 40 * 60)
+        XCTAssertTrue(manager.isSessionIdle("a"))
+    }
+
+    /// The foreground workspace is exempt even when both clocks have expired.
+    func testForegroundWorkspaceNeverIdle() {
+        var clock = Date(timeIntervalSince1970: 0)
+        let manager = TerminalSessionManager(now: { clock })
+        manager.setIdleEvictionConfig(enabledConfig())
+        _ = manager.session(for: makeWorkspace(id: "a"))
+        manager.setForeground("a")
+
+        clock = Date(timeIntervalSince1970: 40 * 60)
+        XCTAssertFalse(manager.isSessionIdle("a"))
+    }
+
+    /// Hybrid AND: output-quiet but recently left foreground → not idle.
+    func testRecentlyLeftForegroundIsNotIdle() {
+        var clock = Date(timeIntervalSince1970: 0)
+        let manager = TerminalSessionManager(now: { clock })
+        manager.setIdleEvictionConfig(enabledConfig())
+        _ = manager.session(for: makeWorkspace(id: "a"))
+
+        // Output went quiet long ago, but the workspace left foreground only 1 min ago.
+        clock = Date(timeIntervalSince1970: 100 * 60)
+        manager.setForeground("a")
+        manager.setForeground(nil) // leftForegroundAt = 100 min
+        clock = Date(timeIntervalSince1970: 101 * 60) // 1 min since leaving < 30
+        XCTAssertFalse(manager.isSessionIdle("a"))
+    }
+
+    /// Hybrid AND: out of foreground long enough but output just arrived → not idle.
+    func testRecentOutputKeepsSessionAlive() {
+        var clock = Date(timeIntervalSince1970: 0)
+        let manager = TerminalSessionManager(now: { clock })
+        manager.setIdleEvictionConfig(enabledConfig())
+        let session = manager.session(for: makeWorkspace(id: "a"))
+
+        clock = Date(timeIntervalSince1970: 40 * 60)
+        // Output flows through the full view → controller → manager chain, bumping the clock.
+        session.claude.terminalView.onOutput?()
+        XCTAssertFalse(manager.isSessionIdle("a"))
+    }
+
+    /// Per-chunk activity writes are coalesced (#56): two output bumps within
+    /// `activityCoalesceInterval` re-stamp only once, so the stored time stays at the *first*
+    /// bump rather than advancing to the second.
+    func testActivityWritesAreCoalesced() {
+        var clock = Date(timeIntervalSince1970: 0)
+        let manager = TerminalSessionManager(now: { clock })
+        manager.setIdleEvictionConfig(enabledConfig()) // output-quiet = 2 min
+        let session = manager.session(for: makeWorkspace(id: "a"))
+
+        // First bump well after creation: re-stamps lastOutputAt to 40 min.
+        clock = Date(timeIntervalSince1970: 40 * 60)
+        session.claude.terminalView.onOutput?()
+
+        // Second bump 0.9s later — inside the 1s coalesce window, so it's skipped and the stamp
+        // stays at 40 min instead of advancing to 40 min + 0.9s.
+        clock = Date(timeIntervalSince1970: 40 * 60 + 0.9)
+        session.claude.terminalView.onOutput?()
+
+        // Check exactly output-quiet (2 min) after the *first* bump. Coalesced ⇒ the stamp is 40 min,
+        // so the gap is exactly 2 min and the session is idle. Had the second bump re-stamped to
+        // 40 min + 0.9s, the gap here would be 119.1s (< 2 min) and it would NOT be idle — so this
+        // moment distinguishes a coalesced write from a non-coalesced one (the prior 81-min check
+        // read idle either way and so couldn't tell them apart).
+        clock = Date(timeIntervalSince1970: 42 * 60)
+        XCTAssertTrue(manager.isSessionIdle("a"))
+    }
+
+    /// A bump past the coalesce window *does* re-stamp (#56): the second write advances the stored
+    /// time, keeping the session alive when measured from that later bump.
+    func testActivityWriteAfterCoalesceWindowReStamps() {
+        var clock = Date(timeIntervalSince1970: 0)
+        let manager = TerminalSessionManager(now: { clock })
+        manager.setIdleEvictionConfig(enabledConfig())
+        let session = manager.session(for: makeWorkspace(id: "a"))
+
+        clock = Date(timeIntervalSince1970: 40 * 60)
+        session.claude.terminalView.onOutput?()
+
+        // Second bump comfortably past the 1s window: re-stamps to ~45 min.
+        clock = Date(timeIntervalSince1970: 45 * 60)
+        session.claude.terminalView.onOutput?()
+
+        // 1 min after the second bump: output clock (1 min < 2 min) is fresh → not idle. Had the
+        // second write been coalesced away, the stamp would still read 40 min (6 min ago) → idle.
+        clock = Date(timeIntervalSince1970: 46 * 60)
+        XCTAssertFalse(manager.isSessionIdle("a"))
+    }
+
+    /// The idle clock starts when the workspace *leaves* the foreground, not when it entered:
+    /// a workspace viewed longer than the threshold is not instantly eligible on switch-away
+    /// (the regression from stamping on entry).
+    func testIdleClockStartsOnLeavingForeground() {
+        var clock = Date(timeIntervalSince1970: 0)
+        let manager = TerminalSessionManager(now: { clock })
+        manager.setIdleEvictionConfig(enabledConfig())
+        _ = manager.session(for: makeWorkspace(id: "a"))
+
+        manager.setForeground("a")
+        clock = Date(timeIntervalSince1970: 40 * 60) // viewed for 40 min (> 30)
+        manager.setForeground(nil)                   // leaves foreground now
+
+        // Immediately after leaving, NOT idle — only the output clock (40 min) is past; the
+        // foreground clock just reset to 0.
+        XCTAssertFalse(manager.isSessionIdle("a"))
+
+        // 31 min after leaving, both clocks are past → idle.
+        clock = Date(timeIntervalSince1970: 71 * 60)
+        XCTAssertTrue(manager.isSessionIdle("a"))
+    }
+
+    /// `evaluateIdleSessions` actually stops a running, idle session: its processes are
+    /// reclaimed (out of `runningWorkspaceIDs`) while the session stays cached. Spawns a real
+    /// shell in a temp dir; thresholds of 0 make it idle immediately, so no clock wait is
+    /// needed. Foreground is nil (default), so the session is eligible.
+    func testEvaluateStopsIdleRunningSession() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("steward-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer {
+            managerCleanup?.evict("idle")
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        let manager = TerminalSessionManager()
+        managerCleanup = manager
+        manager.setIdleEvictionConfig(
+            IdleEvictionConfig(enabled: true, foregroundIdleMinutes: 0, outputQuietMinutes: 0))
+        let session = manager.session(for: Workspace(id: "idle", name: "idle", path: dir.path, type: .code))
+        XCTAssertTrue(session.isRunning)
+        XCTAssertTrue(manager.runningWorkspaceIDs.contains("idle"))
+
+        manager.evaluateIdleSessions()
+
+        XCTAssertFalse(session.isRunning)
+        XCTAssertFalse(manager.runningWorkspaceIDs.contains("idle"))
+        // Stop-only: the session is still cached, ready to restart with scrollback intact.
+        XCTAssertTrue(manager.openWorkspaceIDs.contains("idle"))
+        XCTAssertTrue(manager.hasSession(for: "idle"))
+    }
+
+    /// End-to-end whole-app-background behavior (#57, follow-up from #17): the last-selected
+    /// workspace is exempt while it's the foreground, then app-backgrounding (`setForeground(nil)`)
+    /// stamps its `leftForegroundAt`, makes it eligible, and the very next sweep stops it. This
+    /// locks in the documented claim as a single integration test rather than a composition of the
+    /// two separately-tested halves (`testIdleClockStartsOnLeavingForeground` +
+    /// `testEvaluateStopsIdleRunningSession`). Real spawn in a temp dir; thresholds of 0 make the
+    /// session idle the instant it loses its foreground exemption, so no clock wait is needed.
+    ///
+    /// Non-flaky despite a real shell: this test is `throws`, not `async`, so it has no suspension
+    /// points and the spawned shell's `onActivity` callbacks (delivered on the main queue) can't
+    /// interleave between statements to bump `lastOutputAt`. And with both thresholds at 0 the idle
+    /// check is robust to output timing anyway — `now()` is always ≥ any earlier stamp. Don't convert
+    /// this to `async`: that would let main-queue output interleave and could introduce a real race.
+    func testAppBackgroundingStopsLastSelectedWorkspace() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("steward-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer {
+            managerCleanup?.evict("bg")
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        let manager = TerminalSessionManager()
+        managerCleanup = manager
+        manager.setIdleEvictionConfig(
+            IdleEvictionConfig(enabled: true, foregroundIdleMinutes: 0, outputQuietMinutes: 0))
+        let session = manager.session(for: Workspace(id: "bg", name: "bg", path: dir.path, type: .code))
+        XCTAssertTrue(session.isRunning)
+
+        // The user selects it: as the foreground workspace it's exempt, so a sweep leaves it
+        // running even though both thresholds are 0.
+        manager.setForeground("bg")
+        manager.evaluateIdleSessions()
+        XCTAssertTrue(session.isRunning)
+        XCTAssertTrue(manager.runningWorkspaceIDs.contains("bg"))
+
+        // The app backgrounds: foreground clears (nil), stamping `leftForegroundAt` for the
+        // outgoing workspace. With the exemption gone and both thresholds at 0 it's now idle.
+        manager.setForeground(nil)
+        manager.evaluateIdleSessions()
+
+        // The sweep reclaimed its processes; the session stays cached (scrollback intact).
+        XCTAssertFalse(session.isRunning)
+        XCTAssertFalse(manager.runningWorkspaceIDs.contains("bg"))
+        XCTAssertTrue(manager.openWorkspaceIDs.contains("bg"))
+        XCTAssertTrue(manager.hasSession(for: "bg"))
+    }
+
+    /// A disabled policy makes `evaluateIdleSessions` a no-op even for a running session.
+    func testEvaluateDoesNothingWhenDisabled() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("steward-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer {
+            managerCleanup?.evict("keep")
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        let manager = TerminalSessionManager()
+        managerCleanup = manager
+        // Policy left disabled (never enabled).
+        let session = manager.session(for: Workspace(id: "keep", name: "keep", path: dir.path, type: .code))
+        XCTAssertTrue(session.isRunning)
+
+        manager.evaluateIdleSessions()
+
+        XCTAssertTrue(session.isRunning)
+        XCTAssertTrue(manager.runningWorkspaceIDs.contains("keep"))
+    }
+
     /// Holds the one manager whose session spawns real shells so the `defer`ed cleanup can tear
     /// it down even if the test exits early — guarding against leaking the child processes.
     private var managerCleanup: TerminalSessionManager?

@@ -29,15 +29,26 @@ struct GitStatusResult: Equatable {
 /// it ran in, so the reader runs from the workspace root but resolves file URLs against the repo
 /// root — correct even when the workspace is a subdirectory of a larger repo.
 enum GitStatusReader {
-    static func read(workspaceRoot: URL) async -> GitStatusResult {
-        guard let top = await GitProcess.run(["rev-parse", "--show-toplevel"], in: workspaceRoot),
-              top.status == 0 else {
-            // Non-zero (typically 128) means "not a git repository", as does a failure to launch.
-            return .notARepository
+    /// Read status for `workspaceRoot`. Pass `knownRepositoryRoot` to skip the `rev-parse` spawn when
+    /// the caller already knows the repo root (#35): a workspace's repo root is constant for the
+    /// view's lifetime, so the pane caches the first result and reuses it, leaving only `git status`
+    /// to re-run on each refresh. Omit it (the default) to discover the root, which also detects
+    /// "not a repository" — so a workspace that *isn't* a repo yet must keep passing `nil` to notice
+    /// a later `git init`.
+    static func read(workspaceRoot: URL, knownRepositoryRoot: URL? = nil) async -> GitStatusResult {
+        let repositoryRoot: URL
+        if let knownRepositoryRoot {
+            repositoryRoot = knownRepositoryRoot
+        } else {
+            guard let top = await GitProcess.run(["rev-parse", "--show-toplevel"], in: workspaceRoot),
+                  top.status == 0 else {
+                // Non-zero (typically 128) means "not a git repository", as does a failure to launch.
+                return .notARepository
+            }
+            let trimmed = String(decoding: top.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return .notARepository }
+            repositoryRoot = URL(fileURLWithPath: trimmed, isDirectory: true)
         }
-        let trimmed = String(decoding: top.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return .notARepository }
-        let repositoryRoot = URL(fileURLWithPath: trimmed, isDirectory: true)
 
         // `--no-optional-locks` keeps this read-only poll from taking `.git/index.lock` to
         // opportunistically refresh the index. That matters because the pane re-runs on every
@@ -46,12 +57,20 @@ enum GitStatusReader {
         // contend with a concurrent git command in the terminal pane. GUI git tools poll this way.
         guard let status = await GitProcess.run(["--no-optional-locks", "status", "--porcelain=v1", "-z"], in: workspaceRoot),
               status.status == 0 else {
-            // It's a repo, but the status read failed — show it as a clean repo rather than claiming
-            // it isn't one.
+            // A `status` failure has two causes. With a *discovered* root we just confirmed the repo
+            // exists, so treat it as a clean repo rather than claiming it isn't one. With a *cached*
+            // root (#35) the repo may have been de-initialized since (`.git` removed) — the stale
+            // root would otherwise pin the pane to "clean repo" forever. So re-confirm by discovering
+            // the root afresh: if it's gone, this returns `.notARepository`; if it's still a repo,
+            // the same clean-repo fallback applies, now against a verified root.
+            if knownRepositoryRoot != nil {
+                return await read(workspaceRoot: workspaceRoot)
+            }
             return GitStatusResult(repositoryRoot: repositoryRoot, staged: [], unstaged: [])
         }
-        let output = String(decoding: status.stdout, as: UTF8.self)
-        let parsed = GitStatusParser.parse(porcelainZ: output)
+        // Parse the raw bytes (not a pre-decoded string) so a non-UTF-8 path can be flagged
+        // per-record rather than silently mangled into an unopenable one (#36).
+        let parsed = GitStatusParser.parse(porcelainZ: status.stdout)
         return GitStatusResult(repositoryRoot: repositoryRoot, staged: parsed.staged, unstaged: parsed.unstaged)
     }
 }

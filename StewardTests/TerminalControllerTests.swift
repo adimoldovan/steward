@@ -143,6 +143,31 @@ final class TerminalControllerTests: XCTestCase {
         XCTAssertFalse(controller.terminalView.allowMouseReporting)
     }
 
+    /// The terminal view fires `onOutput` each time the child produces output — the signal the
+    /// session manager turns into a "last activity" timestamp for idle-eviction (#17). Uses a
+    /// missing path so no process launches; `dataReceived` is invoked directly.
+    func testTerminalViewFiresOnOutput() {
+        let controller = TerminalController(path: nonexistentPath())
+        var fired = false
+        controller.terminalView.onOutput = { fired = true }
+
+        controller.terminalView.dataReceived(slice: ArraySlice([UInt8(0x41)]))
+
+        XCTAssertTrue(fired)
+    }
+
+    /// The controller forwards the view's output signal through its own `onActivity`, so the
+    /// owner wires activity against the controller rather than reaching into the view.
+    func testControllerForwardsOnActivity() {
+        let controller = TerminalController(path: nonexistentPath())
+        var fired = false
+        controller.onActivity = { fired = true }
+
+        controller.terminalView.onOutput?()
+
+        XCTAssertTrue(fired)
+    }
+
     /// Regression for #43: the terminal must adopt the app's text colors instead of SwiftTerm's
     /// default black background, so it blends with the editor. Built with a missing path so no
     /// process launches — `applyAppColors()` runs in `init`. Asserts the native colors point at the

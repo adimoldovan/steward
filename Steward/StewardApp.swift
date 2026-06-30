@@ -7,6 +7,10 @@ struct StewardApp: App {
     /// owned for the app's lifetime.
     @StateObject private var store = WorkspaceStore(configURL: StewardApp.configURL)
 
+    /// The AppKit lifecycle delegate, bridged into the SwiftUI scene. It guards quit against
+    /// silently discarding unsaved edits (#47) — SwiftUI's `App` exposes no equivalent hook.
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     var body: some Scene {
         WindowGroup {
             WorkspaceListView(store: store)

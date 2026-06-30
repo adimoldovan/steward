@@ -27,6 +27,12 @@ struct ChangedFilesView: View {
     @State private var result: GitStatusResult = .notARepository
     @State private var loaded = false
 
+    /// Cached repo root, once discovered (#35). A workspace's repo root is constant for this view's
+    /// lifetime, so after the first read finds it we pass it back to the reader to skip the
+    /// `rev-parse --show-toplevel` spawn and re-run only `git status`. Stays `nil` while the
+    /// workspace isn't a repository, so a later `git init` is still picked up by a full read.
+    @State private var repositoryRoot: URL?
+
     var body: some View {
         Group {
             if !loaded {
@@ -51,12 +57,26 @@ struct ChangedFilesView: View {
         // Re-read on first appearance and whenever the watcher reports a change. Keyed on the root
         // too (belt-and-suspenders: the parent already rebuilds this view per workspace via `.id`).
         .task(id: RefreshKey(rootPath: root.path, token: changeToken)) {
-            let read = await GitStatusReader.read(workspaceRoot: root)
+            // Debounce on top of the FSEvents window (#35): a burst of change tokens (a terminal git
+            // op or a bulk write churning `.git/`) cancels this task and restarts it per token, so
+            // the sleep only completes once the tree goes quiet — collapsing the burst into one read.
+            // Skip the wait on the first load so the pane fills promptly.
+            if loaded {
+                do {
+                    try await Task.sleep(for: .milliseconds(150))
+                } catch {
+                    return // superseded by a newer token before the window elapsed
+                }
+            }
+            // Reuse the cached repo root once known to skip the `rev-parse` spawn (#35).
+            let read = await GitStatusReader.read(workspaceRoot: root, knownRepositoryRoot: repositoryRoot)
             // A new change token cancels this task and starts a fresh read; bail before assigning so
-            // a slower, now-superseded read can't overwrite the newer result with staler status.
-            // (`read` itself isn't cancellation-aware — the git process still finishes — but its
-            // result is simply discarded.)
+            // a slower, now-superseded read can't overwrite the newer result with staler status. The
+            // superseded read's git process is also signalled to terminate (see `GitProcess`).
             guard !Task.isCancelled else { return }
+            // Cache the root for subsequent reads. Nil while not-a-repository, so a `git init` is
+            // still detected by the next full read.
+            repositoryRoot = read.repositoryRoot
             result = read
             loaded = true
         }

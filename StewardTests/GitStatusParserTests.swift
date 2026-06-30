@@ -155,6 +155,52 @@ final class GitStatusParserTests: XCTestCase {
         XCTAssertEqual(unstaged.count, 0)
     }
 
+    /// A path with valid UTF-8 (including non-ASCII) keeps `pathIsValid == true` and stays openable —
+    /// the common case, so the non-UTF-8 guard must not over-trigger on ordinary Unicode names.
+    func testValidUTF8PathStaysOpenable() {
+        let (_, unstaged) = GitStatusParser.parse(porcelainZ: " M café.txt\0")
+
+        XCTAssertEqual(unstaged.first?.path, "café.txt")
+        XCTAssertEqual(unstaged.first?.pathIsValid, true)
+        XCTAssertEqual(unstaged.first?.isOpenable, true)
+    }
+
+    /// A path containing non-UTF-8 bytes (#36) is still listed — with a lossy display name — but
+    /// flagged `pathIsValid == false` and therefore non-openable, since the mangled path can't
+    /// resolve to the real on-disk file. Built as raw bytes (`0xFF` is never valid UTF-8) via the
+    /// `Data` entry point, matching what git emits in `-z` mode.
+    func testNonUTF8PathIsFlaggedAndNotOpenable() {
+        var bytes = Data(" M caf".utf8) // ` M ` status prefix + start of the path
+        bytes.append(0xFF) // an invalid UTF-8 byte inside the file name
+        bytes.append(contentsOf: Data(".txt\0".utf8))
+
+        let (staged, unstaged) = GitStatusParser.parse(porcelainZ: bytes)
+
+        XCTAssertEqual(staged.count, 0)
+        XCTAssertEqual(unstaged.count, 1)
+        XCTAssertEqual(unstaged.first?.pathIsValid, false)
+        XCTAssertEqual(unstaged.first?.isOpenable, false)
+        XCTAssertEqual(unstaged.first?.kind, .modified)
+    }
+
+    /// A rename whose *source* path has non-UTF-8 bytes still renders the source lossily and, crucially,
+    /// doesn't drag down the destination: the entry stays openable because only the destination (the
+    /// path that exists on disk) gates `pathIsValid`. The destination here is plain ASCII.
+    func testNonUTF8RenameSourceDoesNotAffectDestination() {
+        var bytes = Data("R  new.txt\0old".utf8) // rename record, then start of the source token
+        bytes.append(0xFF) // invalid UTF-8 byte inside the *source* name
+        bytes.append(contentsOf: Data(".txt\0".utf8))
+
+        let (staged, _) = GitStatusParser.parse(porcelainZ: bytes)
+
+        XCTAssertEqual(staged.count, 1)
+        XCTAssertEqual(staged.first?.path, "new.txt")
+        XCTAssertEqual(staged.first?.kind, .renamed)
+        XCTAssertEqual(staged.first?.pathIsValid, true)
+        XCTAssertEqual(staged.first?.isOpenable, true)
+        XCTAssertEqual(staged.first?.originalPath, "old\u{FFFD}.txt") // lossy source rendering
+    }
+
     /// The real multi-record sample captured from `git status --porcelain=v1 -z` (a staged rename, a
     /// both-groups modification, and an untracked file) parses into the expected groups end to end.
     func testRealisticMixedOutput() {

@@ -34,6 +34,14 @@ final class GitFileStatusTests: XCTestCase {
         XCTAssertFalse(status(.untracked, "newdir/").isOpenable)
     }
 
+    /// A path that wasn't valid UTF-8 (`pathIsValid == false`, #36) isn't openable even for an
+    /// otherwise-openable kind — its lossy path can't resolve to the real on-disk file.
+    func testNonUTF8PathIsNotOpenable() {
+        let status = GitFileStatus(kind: .modified, path: "caf\u{FFFD}.txt", originalPath: nil, pathIsValid: false)
+
+        XCTAssertFalse(status.isOpenable)
+    }
+
     /// `displayName` is the last path component.
     func testDisplayNameIsLastComponent() {
         XCTAssertEqual(status(.modified, "sub/dir/file.swift").displayName, "file.swift")

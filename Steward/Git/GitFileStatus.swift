@@ -34,8 +34,20 @@ struct GitFileStatus: Identifiable, Hashable {
     /// The source path for a rename/copy; `nil` otherwise.
     let originalPath: String?
 
+    /// Whether `path` faithfully represents the file's real on-disk name (#36). git emits `-z`
+    /// paths as raw bytes; almost always valid UTF-8, but a name containing non-UTF-8 bytes can't be
+    /// represented losslessly — macOS's `URL`/file APIs are UTF-8-only and substitute U+FFFD, so the
+    /// resolved URL wouldn't match the real file. When the bytes weren't valid UTF-8 this is `false`
+    /// and `path` is a lossy, display-only rendering; such an entry is treated as non-openable rather
+    /// than opening (or diffing) the wrong path. Defaults to `true` for the common, valid case.
+    /// (Effectively unreachable on native APFS/HFS+ volumes, which require valid-Unicode names.)
+    var pathIsValid: Bool = true
+
     /// Identity within a group's list is the path: a file appears at most once per group. (The two
-    /// groups render as separate `ForEach`es, so the same path in both is not a collision.)
+    /// groups render as separate `ForEach`es, so the same path in both is not a collision.) Note that
+    /// for a non-UTF-8 path (`pathIsValid == false`, #36) `path` is a lossy rendering, so two distinct
+    /// on-disk names that decode to the same U+FFFD-substituted string would collide — cosmetic only,
+    /// as those rows are non-openable, and vanishingly rare.
     var id: String { path }
 
     /// The absolute URL of this entry's file, resolved against the repository root. Paths git emits
@@ -45,10 +57,11 @@ struct GitFileStatus: Identifiable, Hashable {
         repositoryRoot.appendingPathComponent(path)
     }
 
-    /// Whether opening this entry in the viewer makes sense. A deleted file is gone, and git
-    /// collapses an untracked directory to a trailing-slash entry (`dir/`) the viewer can't preview.
+    /// Whether opening this entry in the viewer makes sense. A deleted file is gone, git collapses an
+    /// untracked directory to a trailing-slash entry (`dir/`) the viewer can't preview, and a path
+    /// with non-UTF-8 bytes (`pathIsValid == false`) can't resolve to its real on-disk URL (#36).
     var isOpenable: Bool {
-        kind != .deleted && !path.hasSuffix("/")
+        pathIsValid && kind != .deleted && !path.hasSuffix("/")
     }
 
     /// The file (or collapsed directory) name to show in a row — the last component of the path,

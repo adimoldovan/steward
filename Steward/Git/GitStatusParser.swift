@@ -21,12 +21,16 @@ import Foundation
 /// `.conflicted` entry in the unstaged group, since they're neither cleanly staged nor unstaged.
 enum GitStatusParser {
     /// Parse NUL-separated porcelain v1 output. Returns the two groups in git's reported order.
-    static func parse(porcelainZ output: String) -> (staged: [GitFileStatus], unstaged: [GitFileStatus]) {
+    ///
+    /// Works on the raw bytes rather than a pre-decoded `String` so a path with non-UTF-8 bytes can
+    /// be detected per-record (#36): a lossy UTF-8 string can't be told apart from a path that really
+    /// contains U+FFFD, so the validity check has to happen on the bytes before decoding.
+    static func parse(porcelainZ output: Data) -> (staged: [GitFileStatus], unstaged: [GitFileStatus]) {
         // Split on NUL, dropping empty tokens. A git path is never empty, so the only empty token is
         // the trailing one the final NUL produces; dropping it matters because a rename record's
         // source is "the next token" — if the rename is the last record (truncated output), the
         // empty trailer must not be mistaken for its source path.
-        let tokens = output.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
+        let tokens = output.split(separator: 0, omittingEmptySubsequences: true).map(Array.init)
 
         var staged: [GitFileStatus] = []
         var unstaged: [GitFileStatus] = []
@@ -35,37 +39,55 @@ enum GitStatusParser {
         while index < tokens.count {
             let record = tokens[index]
             index += 1
-            // A valid record is at least `XY␠P`: two status chars, a separator, one path char.
+            // A valid record is at least `XY␠P`: two status chars, a separator, one path byte. The
+            // `XY` codes and the separating space are always ASCII, so reading them as bytes is safe.
             guard record.count >= 4 else { continue }
 
-            let chars = Array(record)
-            let x = chars[0]
-            let y = chars[1]
-            let path = String(chars[3...]) // skip `XY` and the single separating space
+            let x = Character(UnicodeScalar(record[0]))
+            let y = Character(UnicodeScalar(record[1]))
+            let (path, pathIsValid) = decode(Array(record[3...])) // skip `XY` and the separating space
 
             // A rename/copy in either half carries its source path as the following token.
             var originalPath: String?
             if x == "R" || x == "C" || y == "R" || y == "C" {
                 if index < tokens.count {
-                    originalPath = tokens[index]
+                    // Source path is display-only (it never exists on disk for the viewer to open), so
+                    // its decoded validity doesn't gate openability — only the destination's does.
+                    originalPath = decode(tokens[index]).path
                     index += 1
                 }
             }
 
             if isUnmerged(x: x, y: y) {
-                unstaged.append(GitFileStatus(kind: .conflicted, path: path, originalPath: originalPath))
+                unstaged.append(GitFileStatus(kind: .conflicted, path: path, originalPath: originalPath, pathIsValid: pathIsValid))
                 continue
             }
 
             if x != " " && x != "?" {
-                staged.append(GitFileStatus(kind: kind(for: x), path: path, originalPath: originalPath))
+                staged.append(GitFileStatus(kind: kind(for: x), path: path, originalPath: originalPath, pathIsValid: pathIsValid))
             }
             if y != " " {
-                unstaged.append(GitFileStatus(kind: kind(for: y), path: path, originalPath: originalPath))
+                unstaged.append(GitFileStatus(kind: kind(for: y), path: path, originalPath: originalPath, pathIsValid: pathIsValid))
             }
         }
 
         return (staged, unstaged)
+    }
+
+    /// Convenience for callers (and tests) holding already-decoded text. ASCII/valid-UTF-8 paths
+    /// round-trip through `Data` losslessly, so this matches the byte path exactly.
+    static func parse(porcelainZ output: String) -> (staged: [GitFileStatus], unstaged: [GitFileStatus]) {
+        parse(porcelainZ: Data(output.utf8))
+    }
+
+    /// Decode a path's raw bytes to a `String`, reporting whether the bytes were valid UTF-8. Invalid
+    /// bytes still get a lossy rendering (U+FFFD substituted) for display, but the `false` flag marks
+    /// the entry non-openable since that rendering won't resolve to the real on-disk file (#36).
+    private static func decode(_ bytes: [UInt8]) -> (path: String, isValid: Bool) {
+        if let valid = String(bytes: bytes, encoding: .utf8) {
+            return (valid, true)
+        }
+        return (String(decoding: bytes, as: UTF8.self), false)
     }
 
     /// Whether an `XY` code denotes an unmerged path. Git uses `U` in either half for most conflict

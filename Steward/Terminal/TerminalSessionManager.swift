@@ -59,7 +59,42 @@ final class TerminalSessionManager: ObservableObject {
     /// foreground has its pending attention cleared. Set by the sidebar via `setForeground(_:)`.
     private var foregroundWorkspaceID: Workspace.ID?
 
-    init() {}
+    /// Clock used for all idle-eviction timestamps. Injectable so tests can advance time
+    /// without waiting real minutes; production uses the wall clock.
+    private let now: () -> Date
+
+    /// Wall-clock time each workspace last produced pty output (either pane). Seeded when the
+    /// session is created and bumped on every `onActivity`. One half of the idle signal (#17).
+    private var lastOutputAt: [Workspace.ID: Date] = [:]
+
+    /// Wall-clock time each workspace last *left* the foreground (not when it entered). Seeded
+    /// at session creation (a background-spawned session was never foreground) and re-stamped
+    /// for the outgoing workspace on every `setForeground` transition. The other half of the
+    /// idle signal: this is what makes condition 2 mean "out of foreground for N minutes".
+    private var leftForegroundAt: [Workspace.ID: Date] = [:]
+
+    /// The active global policy (#17). Defaults to disabled until the sidebar pushes the
+    /// store's config via `setIdleEvictionConfig`.
+    private var idleEvictionConfig = IdleEvictionConfig.disabled
+
+    /// The repeating idle-sweep subscription, live only while the policy is enabled. Dropping
+    /// the cancellable invalidates the timer.
+    private var idleSweepCancellable: AnyCancellable?
+
+    /// How often the idle sweep runs. Coarse relative to the minute-scale thresholds.
+    static let idleSweepInterval: TimeInterval = 30
+
+    /// Minimum gap between successive `lastOutputAt` writes for a workspace. Streaming `claude`
+    /// output fires `onActivity` very frequently (potentially thousands/sec), but the timestamp
+    /// only matters at the 30s-sweep / minute-threshold granularity, so re-stamping is coalesced:
+    /// a bump is skipped while the existing stamp is fresher than this. That makes the stored time
+    /// lag true activity by at most this interval — negligible against the minute-scale idle
+    /// thresholds — while collapsing a burst of chunks into a single write (#56).
+    static let activityCoalesceInterval: TimeInterval = 1
+
+    init(now: @escaping () -> Date = { Date() }) {
+        self.now = now
+    }
 
     /// The session for `workspace`, creating and spawning it on first request (lazy "first
     /// open") and returning the same instance on every later call.
@@ -80,6 +115,11 @@ final class TerminalSessionManager: ObservableObject {
         // in the set immediately, while one that failed to spawn (invalid path) stays out — the
         // dot is correct from the first frame, then tracks later stop/start/restart transitions.
         let id = workspace.id
+        // Seed both idle clocks at creation: a background-spawned session was never foreground,
+        // so its grace period runs from now (#17).
+        let createdAt = now()
+        lastOutputAt[id] = createdAt
+        leftForegroundAt[id] = createdAt
         // `removeDuplicates` so only real running↔stopped transitions touch `runningWorkspaceIDs`:
         // mutating the `@Published` Set fires SwiftUI updates even when membership is unchanged, so
         // a redundant same-value emission would churn the sidebar. The session already dedups
@@ -94,6 +134,19 @@ final class TerminalSessionManager: ObservableObject {
         // signal. The closure is retained by the terminal view (in turn owned by the session),
         // and the session is owned here, so `[weak self]` avoids the manager keeping itself alive.
         session.claude.onBell = { [weak self] in self?.flagAttention(for: id) }
+        // Any pty output on either pane bumps the workspace's last-activity timestamp (#17),
+        // coalesced so a burst of streaming chunks re-stamps at most once per
+        // `activityCoalesceInterval` rather than on every chunk (#56). The stored stamp is the
+        // reference point, so no extra per-workspace bookkeeping is needed.
+        let bumpActivity: () -> Void = { [weak self] in
+            guard let self else { return }
+            let current = self.now()
+            if let last = self.lastOutputAt[id],
+               current.timeIntervalSince(last) < Self.activityCoalesceInterval { return }
+            self.lastOutputAt[id] = current
+        }
+        session.claude.onActivity = bumpActivity
+        session.shell.onActivity = bumpActivity
         return session
     }
 
@@ -108,7 +161,12 @@ final class TerminalSessionManager: ObservableObject {
     /// One global value, fine under the current one-window model; a second window would need this
     /// keyed per window (see the same one-detail-view assumption in `TerminalPaneView`).
     func setForeground(_ id: Workspace.ID?) {
+        let previous = foregroundWorkspaceID
         foregroundWorkspaceID = id
+        // Record when the outgoing workspace *left* the foreground — this is the moment its
+        // out-of-foreground idle clock starts (#17). App-backgrounding passes nil, which still
+        // stamps the workspace that was foreground.
+        if let previous, previous != id { leftForegroundAt[previous] = now() }
         // Only publish when membership actually changes: this runs on every selection and
         // app-active change, and a no-op write to the `@Published` set still re-renders every
         // sidebar row. Mirrors the `removeDuplicates` guarding of `runningWorkspaceIDs`.
@@ -139,6 +197,53 @@ final class TerminalSessionManager: ObservableObject {
         // Drop any pending attention for the evicted workspace: with no session left there's
         // nothing for the user to return to, so a lingering orange dot would be stale (#33).
         attentionWorkspaceIDs.remove(id)
+        // Drop idle-tracking state so an evicted id doesn't linger in the timestamp maps (#17).
+        lastOutputAt[id] = nil
+        leftForegroundAt[id] = nil
+    }
+
+    /// Apply the global idle-eviction policy and (re)schedule the sweep. The sidebar calls this
+    /// at launch and whenever the store reloads the config (#17). Disabling stops the sweep.
+    func setIdleEvictionConfig(_ config: IdleEvictionConfig) {
+        idleEvictionConfig = config
+        rescheduleIdleSweep()
+    }
+
+    /// (Re)build the repeating sweep subscription. Runs only while the policy is enabled; the
+    /// `Timer.publish` fires on the main run loop, matching this actor. Mirrors the file's other
+    /// Combine `.sink`s — `[weak self]` so the timer doesn't keep the manager alive.
+    private func rescheduleIdleSweep() {
+        idleSweepCancellable = nil
+        guard idleEvictionConfig.enabled else { return }
+        idleSweepCancellable = Timer
+            .publish(every: Self.idleSweepInterval, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] _ in self?.evaluateIdleSessions() }
+    }
+
+    /// Stop every cached session that is running and idle, reclaiming its processes/ptys while
+    /// leaving the session cached (scrollback preserved). `stop()` drives the session out of
+    /// `runningWorkspaceIDs` via its running-state subscription, greying the sidebar dot.
+    func evaluateIdleSessions() {
+        guard idleEvictionConfig.enabled else { return }
+        for (id, session) in sessions where session.isRunning && isSessionIdle(id) {
+            session.stop()
+        }
+    }
+
+    /// Whether `id`'s session has crossed both idle thresholds: out of foreground for
+    /// `foregroundIdleMinutes` AND output-quiet for `outputQuietMinutes`. The current
+    /// foreground workspace is never idle. Missing timestamps read as "not idle" (safe).
+    func isSessionIdle(_ id: Workspace.ID) -> Bool {
+        guard idleEvictionConfig.enabled, id != foregroundWorkspaceID else { return false }
+        let current = now()
+        guard let left = leftForegroundAt[id],
+              current.timeIntervalSince(left) >= Double(idleEvictionConfig.foregroundIdleMinutes) * 60
+        else { return false }
+        guard let output = lastOutputAt[id],
+              current.timeIntervalSince(output) >= Double(idleEvictionConfig.outputQuietMinutes) * 60
+        else { return false }
+        return true
     }
 }
 

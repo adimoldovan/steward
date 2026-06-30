@@ -18,6 +18,12 @@ final class WorkspaceStore: ObservableObject {
     /// The workspaces, in user-defined order. Mutated only through `add`/`remove`/`move`.
     @Published private(set) var workspaces: [Workspace] = []
 
+    /// The decoded global idle-eviction policy (#17), or nil when the config has no
+    /// `idleEviction` block. Consumers (the sidebar → `TerminalSessionManager`) treat nil
+    /// as disabled. Set on each successful load; preserved verbatim on `save()` so an app
+    /// mutation never drops a hand-written block.
+    @Published private(set) var idleEviction: IdleEvictionConfig?
+
     /// Non-nil when the on-disk file exists but couldn't be parsed. While set, `save()`
     /// is disabled so the unparseable file is preserved for the user to fix. Cleared by a
     /// subsequent successful `load()`. The UI surfaces this; the app stays usable.
@@ -53,6 +59,7 @@ final class WorkspaceStore: ObservableObject {
     func load() {
         guard FileManager.default.fileExists(atPath: configURL.path) else {
             workspaces = []
+            idleEviction = nil
             loadError = nil
             return
         }
@@ -67,6 +74,7 @@ final class WorkspaceStore: ObservableObject {
             if String(data: raw, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? false {
                 workspaces = []
+                idleEviction = nil
                 loadError = nil
                 return
             }
@@ -89,6 +97,7 @@ final class WorkspaceStore: ObservableObject {
             }
 
             workspaces = file.workspaces
+            idleEviction = file.idleEviction
             loadError = nil
         } catch {
             // Keep the previous in-memory workspaces; do NOT touch the file.
@@ -158,7 +167,8 @@ final class WorkspaceStore: ObservableObject {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
 
         do {
-            let data = try encoder.encode(WorkspaceFile(workspaces: workspaces))
+            let data = try encoder.encode(
+                WorkspaceFile(workspaces: workspaces, idleEviction: idleEviction))
             try FileManager.default.createDirectory(
                 at: configURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true
