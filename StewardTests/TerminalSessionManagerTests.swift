@@ -395,6 +395,54 @@ final class TerminalSessionManagerTests: XCTestCase {
         XCTAssertTrue(manager.hasSession(for: "idle"))
     }
 
+    /// End-to-end whole-app-background behavior (#57, follow-up from #17): the last-selected
+    /// workspace is exempt while it's the foreground, then app-backgrounding (`setForeground(nil)`)
+    /// stamps its `leftForegroundAt`, makes it eligible, and the very next sweep stops it. This
+    /// locks in the documented claim as a single integration test rather than a composition of the
+    /// two separately-tested halves (`testIdleClockStartsOnLeavingForeground` +
+    /// `testEvaluateStopsIdleRunningSession`). Real spawn in a temp dir; thresholds of 0 make the
+    /// session idle the instant it loses its foreground exemption, so no clock wait is needed.
+    ///
+    /// Non-flaky despite a real shell: this test is `throws`, not `async`, so it has no suspension
+    /// points and the spawned shell's `onActivity` callbacks (delivered on the main queue) can't
+    /// interleave between statements to bump `lastOutputAt`. And with both thresholds at 0 the idle
+    /// check is robust to output timing anyway — `now()` is always ≥ any earlier stamp. Don't convert
+    /// this to `async`: that would let main-queue output interleave and could introduce a real race.
+    func testAppBackgroundingStopsLastSelectedWorkspace() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("steward-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer {
+            managerCleanup?.evict("bg")
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        let manager = TerminalSessionManager()
+        managerCleanup = manager
+        manager.setIdleEvictionConfig(
+            IdleEvictionConfig(enabled: true, foregroundIdleMinutes: 0, outputQuietMinutes: 0))
+        let session = manager.session(for: Workspace(id: "bg", name: "bg", path: dir.path, type: .code))
+        XCTAssertTrue(session.isRunning)
+
+        // The user selects it: as the foreground workspace it's exempt, so a sweep leaves it
+        // running even though both thresholds are 0.
+        manager.setForeground("bg")
+        manager.evaluateIdleSessions()
+        XCTAssertTrue(session.isRunning)
+        XCTAssertTrue(manager.runningWorkspaceIDs.contains("bg"))
+
+        // The app backgrounds: foreground clears (nil), stamping `leftForegroundAt` for the
+        // outgoing workspace. With the exemption gone and both thresholds at 0 it's now idle.
+        manager.setForeground(nil)
+        manager.evaluateIdleSessions()
+
+        // The sweep reclaimed its processes; the session stays cached (scrollback intact).
+        XCTAssertFalse(session.isRunning)
+        XCTAssertFalse(manager.runningWorkspaceIDs.contains("bg"))
+        XCTAssertTrue(manager.openWorkspaceIDs.contains("bg"))
+        XCTAssertTrue(manager.hasSession(for: "bg"))
+    }
+
     /// A disabled policy makes `evaluateIdleSessions` a no-op even for a running session.
     func testEvaluateDoesNothingWhenDisabled() throws {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())

@@ -108,6 +108,18 @@ final class FileDocument: ObservableObject, Identifiable {
         savedText = snapshot
     }
 
+    /// Write the buffer back to disk **synchronously**, blocking the calling (main) thread for the
+    /// write. The interactive paths use the async `save()` — #25 moved their I/O off main to keep the
+    /// editor responsive — but the app-quit guard (#47) runs inside `applicationShouldTerminate`,
+    /// which must return its veto decision synchronously, so the quit path saves inline. Blocking is
+    /// acceptable there: the app is on its way out. Same clean-against-the-snapshot rule as `save()`.
+    func saveSynchronously() throws {
+        guard isText else { return }
+        let snapshot = text
+        try snapshot.write(to: url, atomically: true, encoding: .utf8)
+        savedText = snapshot
+    }
+
     /// Await the current load/reload to finish. **Test support only** — production code reacts to
     /// `loadState`/`text` via `@Published`, never by awaiting.
     func settle() async {

@@ -66,12 +66,12 @@ enum SaveChangesGuard {
     }
 
     /// Attempt to save each document, returning the URLs whose writes failed (empty ⇒ all saved). A
-    /// failed save leaves its buffer dirty (`FileDocument.save` only clears the flag on success), so
+    /// failed save leaves its buffer dirty (`saveSynchronously` only clears the flag on success), so
     /// the edits survive for another attempt.
     static func saveAll(_ documents: [FileDocument]) -> [URL] {
         documents.compactMap { document in
             do {
-                try document.save()
+                try document.saveSynchronously()
                 return nil
             } catch {
                 return document.url

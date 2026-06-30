@@ -226,13 +226,17 @@ final class FileDocumentTests: XCTestCase {
 
     /// `dirtyDocuments` reports exactly the cached buffers with unsaved edits — the input to the
     /// app-quit guard (#47). A clean store reports none; editing one buffer surfaces just that one.
-    func testDirtyDocumentsReportsOnlyEditedBuffers() throws {
+    func testDirtyDocumentsReportsOnlyEditedBuffers() async throws {
         let clean = try write("x", to: "clean.txt")
         let edited = try write("y", to: "edited.txt")
         let store = FileDocumentStore()
 
-        _ = store.document(for: clean)
+        let cleanDoc = store.document(for: clean)
         let editedDoc = store.document(for: edited)
+        // The reads are off-main (#25); settle both before editing so the buffer is loaded and an
+        // edit can actually mark it dirty.
+        await cleanDoc.settle()
+        await editedDoc.settle()
 
         XCTAssertTrue(store.dirtyDocuments.isEmpty, "no edits ⇒ nothing dirty")
 

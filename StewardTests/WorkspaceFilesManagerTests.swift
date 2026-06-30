@@ -151,17 +151,23 @@ final class WorkspaceFilesManagerTests: XCTestCase {
     /// app-quit guard (#47) reads to decide whether quitting would silently drop edits. Editing a
     /// buffer in two different workspaces surfaces both; clean buffers and never-opened workspaces
     /// contribute nothing.
-    func testDirtyDocumentsAggregatesAcrossSessions() {
+    func testDirtyDocumentsAggregatesAcrossSessions() async {
         let manager = WorkspaceFilesManager(defaults: defaults)
         XCTAssertTrue(manager.dirtyDocuments.isEmpty, "no sessions ⇒ nothing dirty")
 
-        // Dirty a buffer in workspace one, leave a clean buffer open in workspace two.
-        manager.session(for: "ws1").documents.document(for: fileA).text = "edited A"
+        // Dirty a buffer in workspace one, leave a clean buffer open in workspace two. The reads
+        // are off-main (#25), so settle each buffer before editing — a still-`.loading` document
+        // isn't `isText` yet and the edit couldn't mark it dirty.
+        let docA = manager.session(for: "ws1").documents.document(for: fileA)
+        await docA.settle()
+        docA.text = "edited A"
         _ = manager.session(for: "ws2").documents.document(for: fileB)
         XCTAssertEqual(manager.dirtyDocuments.map(\.url), [fileA], "only the edited buffer is reported")
 
         // Dirty the second workspace's buffer too — both now surface, across sessions.
-        manager.session(for: "ws2").documents.document(for: fileB).text = "edited B"
+        let docB = manager.session(for: "ws2").documents.document(for: fileB)
+        await docB.settle()
+        docB.text = "edited B"
         XCTAssertEqual(Set(manager.dirtyDocuments.map(\.url)), [fileA, fileB])
     }
 

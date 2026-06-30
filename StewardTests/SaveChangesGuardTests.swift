@@ -21,10 +21,13 @@ final class SaveChangesGuardTests: XCTestCase {
         try? FileManager.default.removeItem(at: tempDir)
     }
 
-    private func dirtyDocument(_ contents: String, edited: String, name: String) throws -> FileDocument {
+    private func dirtyDocument(_ contents: String, edited: String, name: String) async throws -> FileDocument {
         let url = tempDir.appendingPathComponent(name)
         try contents.write(to: url, atomically: true, encoding: .utf8)
         let doc = FileDocument(url: url)
+        // The read is off-main (#25), so wait for the buffer to load before editing it — otherwise
+        // the still-`.loading` document isn't `isText` yet and the edit can't make it dirty.
+        await doc.settle()
         doc.text = edited
         XCTAssertTrue(doc.isDirty)
         return doc
@@ -43,8 +46,8 @@ final class SaveChangesGuardTests: XCTestCase {
     }
 
     /// "Cancel" vetoes the quit and leaves the edits untouched on disk.
-    func testCancelVetoesTermination() throws {
-        let doc = try dirtyDocument("v1", edited: "v2", name: "a.txt")
+    func testCancelVetoesTermination() async throws {
+        let doc = try await dirtyDocument("v1", edited: "v2", name: "a.txt")
 
         let reply = SaveChangesGuard.confirmTermination(dirtyDocuments: [doc], present: { _ in .cancel })
 
@@ -54,8 +57,8 @@ final class SaveChangesGuardTests: XCTestCase {
     }
 
     /// "Don't Save" quits, dropping the edits the user chose to discard (disk keeps the old contents).
-    func testDiscardTerminatesWithoutSaving() throws {
-        let doc = try dirtyDocument("v1", edited: "v2", name: "a.txt")
+    func testDiscardTerminatesWithoutSaving() async throws {
+        let doc = try await dirtyDocument("v1", edited: "v2", name: "a.txt")
 
         let reply = SaveChangesGuard.confirmTermination(dirtyDocuments: [doc], present: { _ in .discard })
 
@@ -64,9 +67,9 @@ final class SaveChangesGuardTests: XCTestCase {
     }
 
     /// "Save All" writes every dirty buffer and then quits; the failure callback isn't invoked.
-    func testSaveAllPersistsThenTerminates() throws {
-        let first = try dirtyDocument("a", edited: "a+", name: "first.txt")
-        let second = try dirtyDocument("b", edited: "b+", name: "second.txt")
+    func testSaveAllPersistsThenTerminates() async throws {
+        let first = try await dirtyDocument("a", edited: "a+", name: "first.txt")
+        let second = try await dirtyDocument("b", edited: "b+", name: "second.txt")
 
         var failures: [URL]?
         let reply = SaveChangesGuard.confirmTermination(
@@ -85,9 +88,9 @@ final class SaveChangesGuardTests: XCTestCase {
 
     /// "Save All" with a failing write vetoes the quit, reports the failed file, and leaves it dirty
     /// so the edits aren't lost — the quit analogue of #23's failed-save keeps-tab-open rule.
-    func testSaveAllVetoesAndReportsOnFailure() throws {
-        let ok = try dirtyDocument("a", edited: "a+", name: "ok.txt")
-        let doomed = try dirtyDocument("b", edited: "b+", name: "doomed.txt")
+    func testSaveAllVetoesAndReportsOnFailure() async throws {
+        let ok = try await dirtyDocument("a", edited: "a+", name: "ok.txt")
+        let doomed = try await dirtyDocument("b", edited: "b+", name: "doomed.txt")
 
         // Removing the dir makes the atomic write fail for both files; assert the failure path.
         try FileManager.default.removeItem(at: tempDir)
@@ -106,23 +109,23 @@ final class SaveChangesGuardTests: XCTestCase {
     }
 
     /// `saveAll` returns the URLs whose writes failed — empty when every save succeeds.
-    func testSaveAllReturnsFailedURLs() throws {
-        let good = try dirtyDocument("x", edited: "x+", name: "good.txt")
+    func testSaveAllReturnsFailedURLs() async throws {
+        let good = try await dirtyDocument("x", edited: "x+", name: "good.txt")
         XCTAssertTrue(SaveChangesGuard.saveAll([good]).isEmpty)
 
-        let bad = try dirtyDocument("y", edited: "y+", name: "bad.txt")
+        let bad = try await dirtyDocument("y", edited: "y+", name: "bad.txt")
         try FileManager.default.removeItem(at: tempDir)
         XCTAssertEqual(SaveChangesGuard.saveAll([bad]), [bad.url])
     }
 
     /// The alert wording adapts to the dirty-file count: a single file is named (mirroring #23),
     /// several are counted, and the save button label matches.
-    func testAlertWordingAdaptsToCount() throws {
-        let one = try dirtyDocument("a", edited: "a+", name: "Notes.md")
+    func testAlertWordingAdaptsToCount() async throws {
+        let one = try await dirtyDocument("a", edited: "a+", name: "Notes.md")
         XCTAssertTrue(SaveChangesGuard.messageText(for: [one]).contains("Notes.md"))
         XCTAssertEqual(SaveChangesGuard.saveButtonTitle(for: [one]), "Save")
 
-        let two = try dirtyDocument("b", edited: "b+", name: "Other.md")
+        let two = try await dirtyDocument("b", edited: "b+", name: "Other.md")
         XCTAssertTrue(SaveChangesGuard.messageText(for: [one, two]).contains("2 files"))
         XCTAssertEqual(SaveChangesGuard.saveButtonTitle(for: [one, two]), "Save All")
     }
