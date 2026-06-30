@@ -28,8 +28,15 @@ targets:
     settings:
       base:
         CODE_SIGN_ENTITLEMENTS: Steward/Steward.entitlements
+        # Stable Apple Development identity (not ad-hoc "-"): macOS keys TCC grants
+        # (Full Disk Access, Files & Folders, Automation) to the code signature, and an
+        # ad-hoc signature changes hash on every rebuild — so each build looked like a new
+        # app and macOS re-prompted for everything. A fixed identity makes grants persist.
+        # Manual (no provisioning profile) because a local macOS dev build doesn't need one,
+        # which also lets CLI `xcodebuild` sign without account/provisioning access.
         CODE_SIGN_STYLE: Manual
-        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_IDENTITY: "Apple Development: my-apple-id@example.com (24Z84ZSWJ5)"
+        DEVELOPMENT_TEAM: "AGL6R4WN8N"
         GENERATE_INFOPLIST_FILE: YES
         ENABLE_HARDENED_RUNTIME: NO
         SWIFT_VERSION: "6.0"
