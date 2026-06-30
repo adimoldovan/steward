@@ -313,6 +313,10 @@ private struct FileRow: View {
     private var name: some View {
         Label {
             Text(node.name)
+                // Match the workspace sidebar rows' `.body` size: a `.sidebar` `List` otherwise
+                // renders rows in a larger default source-list font, making the file tree read
+                // bigger than the workspace list beside it.
+                .font(.body)
                 .lineLimit(1)
                 .truncationMode(.middle)
         } icon: {
