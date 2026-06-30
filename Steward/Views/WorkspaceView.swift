@@ -26,17 +26,24 @@ struct WorkspaceView: View {
     /// the task on `workspace.id` too is belt-and-suspenders should that outer `.id()` ever go.
     @State private var session: WorkspaceSession?
 
+    /// Tracks which pane (editor / claude / shell) holds keyboard focus so the active one is
+    /// bordered and the rest dimmed. Owned here — the common ancestor of both the terminals and
+    /// the editor column — and shared into both via `focus:`.
+    @StateObject private var paneFocus = PaneFocusModel()
+
     var body: some View {
         // Three columns left-to-right: file browser, file viewer, terminals. The browser and
         // viewer sit side by side (viewer to the right of the browser as the 3rd column overall)
         // rather than stacked, so opened files preview alongside the tree. `WorkspaceSplit` owns
         // the `FileSystemWatcher` and the open-file `FileTabs` driving both file columns; its
         // `.id(root)` ties their lifetime to the path.
-        WorkspaceSplit(root: workspaceRootURL) {
+        WorkspaceSplit(root: workspaceRootURL, focus: paneFocus) {
             terminalColumn
                 .frame(minWidth: 480)
         }
         .id(workspaceRootURL)
+        .onAppear { paneFocus.start() }
+        .onDisappear { paneFocus.stop() }
         .task(id: workspace.id) {
             // Skip spawning the workspace's shells under UI testing — the file-browser tests
             // don't need them, and launching `claude`/login shells on every run is slow and noisy.
@@ -52,7 +59,11 @@ struct WorkspaceView: View {
         if let session {
             VSplitView {
                 LabeledTerminalPane(title: "claude", controller: session.claude)
+                    .paneHighlight(.claude, focus: paneFocus)
+                    .onAppear { paneFocus.register(session.claude.terminalView, as: .claude) }
                 LabeledTerminalPane(title: "shell", controller: session.shell)
+                    .paneHighlight(.shell, focus: paneFocus)
+                    .onAppear { paneFocus.register(session.shell.terminalView, as: .shell) }
             }
         } else {
             Color.clear
@@ -79,6 +90,9 @@ struct WorkspaceView: View {
 /// viewer be peer columns.
 private struct WorkspaceSplit<Terminals: View>: View {
     let root: URL
+    /// Shared active-pane focus tracker, forwarded to the editor column (for its highlight and
+    /// view registration). The terminals register themselves up in `WorkspaceView`.
+    let focus: PaneFocusModel
     private let terminals: Terminals
 
     /// The watcher for `root`. Built in the `@StateObject` initializer (once per identity) so a
@@ -93,8 +107,9 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// state live as long as the tab, and reset with the workspace.
     @StateObject private var documents = FileDocumentStore()
 
-    init(root: URL, @ViewBuilder terminals: () -> Terminals) {
+    init(root: URL, focus: PaneFocusModel, @ViewBuilder terminals: () -> Terminals) {
         self.root = root
+        self.focus = focus
         self.terminals = terminals()
         self._watcher = StateObject(wrappedValue: FileSystemWatcher(root: root))
     }
@@ -123,9 +138,15 @@ private struct WorkspaceSplit<Terminals: View>: View {
                 tabs: tabs,
                 documents: documents,
                 changeToken: watcher.changeCount,
-                fileChanges: watcher.fileChanges
+                fileChanges: watcher.fileChanges,
+                focus: focus
             )
             .frame(minWidth: 240, idealWidth: 360)
+            // Highlight spans the whole viewer column, but only the *text editor* registers as the
+            // `.editor` pane (FileViewerView.swift). So this column dims when a terminal is active,
+            // yet only lights its own border when a text file is focused — a QuickLook preview or
+            // empty state can be dimmed but never becomes the active pane. Intentional: "editor pane".
+            .paneHighlight(.editor, focus: focus)
 
             terminals
         }

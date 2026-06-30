@@ -36,6 +36,11 @@ struct FileViewerView: View {
     /// reloaded in place — the "editing the open file refreshes the preview" acceptance criterion.
     let fileChanges: PassthroughSubject<Set<String>, Never>
 
+    /// Active-pane focus tracker, forwarded to `EditorPane` so the editor's backing view registers
+    /// itself as the `.editor` pane. Only used for registration here; the highlight itself is applied
+    /// to this whole column up in `WorkspaceSplit`.
+    let focus: PaneFocusModel
+
     /// Advanced whenever a `fileChanges` batch names the active file, signalling `QuickLookPreview`
     /// to reload. Driven from `.onReceive` (not coalesced), so no qualifying batch is missed even
     /// if several land before SwiftUI renders.
@@ -88,8 +93,12 @@ struct FileViewerView: View {
                 // `TextViewController` alive and swap files via `setText` (see its doc comment),
                 // instead of tearing down and rebuilding the whole AppKit editor on every switch —
                 // that rebuild was the file-switch freeze (#21).
-                EditorPane(document: document)
+                EditorPane(document: document, focus: focus)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Switching to a non-text file or losing the file (deleted on disk) unmounts the
+                    // editor with no click to follow; drop its registration so the active-pane border
+                    // doesn't stay stuck on a column that no longer shows an editor.
+                    .onDisappear { focus.unregister(.editor) }
             } else {
                 QuickLookPreview(url: url, reloadToken: reloadToken)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -252,6 +261,10 @@ private struct FileTabChip: View {
 private struct EditorPane: NSViewControllerRepresentable {
     @ObservedObject var document: FileDocument
 
+    /// Active-pane focus tracker. Used only to register the editor's root view as the `.editor`
+    /// pane so a click into the text view marks the editor active.
+    let focus: PaneFocusModel
+
     /// Read so the theme recomputes when the user switches light/dark; also used to resolve the
     /// system colors for the matching appearance.
     @Environment(\.colorScheme) private var colorScheme
@@ -259,7 +272,11 @@ private struct EditorPane: NSViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSViewController(context: Context) -> TextViewController {
-        context.coordinator.makeController(for: document, appearance: nsAppearance)
+        let controller = context.coordinator.makeController(for: document, appearance: nsAppearance)
+        // Register the controller's root view: the text view that actually becomes first responder
+        // is a descendant, so `PaneFocusModel.recompute` walks up to this and resolves `.editor`.
+        focus.register(controller.view, as: .editor)
+        return controller
     }
 
     func updateNSViewController(_ controller: TextViewController, context: Context) {
