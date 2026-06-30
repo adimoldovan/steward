@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import Steward
 
@@ -13,6 +14,15 @@ final class TerminalControllerTests: XCTestCase {
     /// A unique path under the temp directory that is guaranteed not to exist.
     private func nonexistentPath() -> String {
         NSTemporaryDirectory() + "steward-tests-missing-\(UUID().uuidString)"
+    }
+
+    /// Create a unique, existing temp directory for tests that need `spawn()` to clear the
+    /// path check. The caller is responsible for removing it.
+    private func makeTempDir() throws -> URL {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("steward-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
     }
 
     /// Constructing against a missing directory surfaces a startup error and leaves the
@@ -39,9 +49,7 @@ final class TerminalControllerTests: XCTestCase {
     /// re-spawn fails because the directory is gone — the flag must be cleared, not left
     /// dangling on a dead process. Without the fix this assertion fails (flag stuck `true`).
     func testRestartAfterDirectoryRemovedClearsRunning() throws {
-        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("steward-tests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dir = try makeTempDir()
         // Best-effort cleanup if an assertion below throws before the shell is torn down.
         defer { controllerCleanup?.stop() }
 
@@ -56,6 +64,71 @@ final class TerminalControllerTests: XCTestCase {
 
         XCTAssertFalse(controller.isRunning)
         XCTAssertNotNil(controller.startupError)
+    }
+
+    /// A login shell that isn't an executable file is caught synchronously before launch —
+    /// the same graceful "startup error, nothing running" path as a missing directory, just
+    /// for the common bad-`$SHELL` case (#15, shell spawn failure). The workspace directory is
+    /// valid so `spawn()` gets past the path check and reaches the shell check.
+    func testNonexecutableShellYieldsStartupErrorAndNotRunning() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let controller = TerminalController(path: dir.path, shell: nonexistentPath())
+
+        XCTAssertNotNil(controller.startupError)
+        XCTAssertFalse(controller.isRunning)
+    }
+
+    /// A shell that launches but exits immediately without producing output is surfaced as a
+    /// startup error rather than leaving a silently blank pane (#15). `/usr/bin/false` passes
+    /// the executable pre-check, then exits at once printing nothing — standing in for a shell
+    /// that dies on spawn past the synchronous checks. The failure arrives via the async
+    /// `processTerminated`, so the test waits for `startupError` to flip.
+    func testShellExitingImmediatelySurfacesStartupError() throws {
+        let falsePath = "/usr/bin/false"
+        try XCTSkipUnless(
+            FileManager.default.isExecutableFile(atPath: falsePath),
+            "Test needs an immediately-exiting executable at \(falsePath)")
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let controller = TerminalController(path: dir.path, shell: falsePath)
+        controllerCleanup = controller
+        // The synchronous checks pass, so spawn marks it running; the failure is asynchronous.
+        XCTAssertNil(controller.startupError)
+
+        let errored = expectation(description: "startupError set after the shell exits at once")
+        let cancellable = controller.$startupError
+            .compactMap { $0 }
+            .first()
+            .sink { _ in errored.fulfill() }
+        wait(for: [errored], timeout: 5)
+        cancellable.cancel()
+
+        XCTAssertFalse(controller.isRunning)
+        // Pin the failure to the async `processTerminated` branch (not the synchronous
+        // executable pre-check, which uses a different message), so a refactor that routes
+        // an immediate exit through the wrong path is caught.
+        XCTAssertEqual(controller.startupError, "The login shell exited immediately: \(falsePath)")
+    }
+
+    /// Explicitly stopping a *running* shell must not be mistaken for a spawn failure — the
+    /// `isStopping` guard exists exactly so our own `terminate()` doesn't trip the "exited
+    /// without output" heuristic. Stops the shell right after spawn (before it produces output,
+    /// the worst case for the heuristic) and asserts no startup error is surfaced (#15).
+    func testStoppingRunningShellDoesNotSetStartupError() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let controller = TerminalController(path: dir.path)
+        controllerCleanup = controller
+        XCTAssertTrue(controller.isRunning)
+
+        controller.stop()
+
+        XCTAssertFalse(controller.isRunning)
+        XCTAssertNil(controller.startupError)
     }
 
     /// Regression guard: the terminal view must never report mouse events to the running

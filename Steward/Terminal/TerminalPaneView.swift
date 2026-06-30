@@ -34,8 +34,20 @@ final class TerminalController: ObservableObject {
     /// (only a *natural* exit does). `isRunning` is therefore set directly on
     /// start/stop and cleared by `processTerminated` for the natural-exit case.
     @Published private(set) var isRunning = false
-    /// Set when the workspace path is missing or not a directory; nil otherwise.
+    /// Set when the shell can't start — the workspace path is missing/not a directory, the
+    /// login shell isn't executable, or the shell launched but exited at once (a spawn
+    /// failure); nil otherwise. Surfaced inline in the pane (#15).
     @Published private(set) var startupError: String?
+
+    /// True between an explicit `stop()`/`restart()` and the next `spawn()`. Our own
+    /// `terminate()` shouldn't be mistaken for a spawn failure if it happens to deliver a
+    /// `processTerminated` callback, so that handler skips the failure path while this is set.
+    private var isStopping = false
+
+    /// Set once the shell produces its first output after a spawn. Distinguishes a shell that
+    /// started (printed a prompt) from one that died before any output — i.e. a spawn failure
+    /// vs. a normal exit (#15). Reset at the start of each `spawn()`.
+    private var didProduceOutput = false
 
     init(path: String, command: String? = nil, shell: String? = nil) {
         self.path = (path as NSString).expandingTildeInPath
@@ -86,6 +98,7 @@ final class TerminalController: ObservableObject {
     /// no flicker to `false`.
     func restart() {
         if isRunning {
+            isStopping = true
             terminalView.terminate()
         }
         spawn()
@@ -94,12 +107,18 @@ final class TerminalController: ObservableObject {
     /// Terminate the shell, releasing the pty and child process to reclaim resources.
     func stop() {
         guard isRunning else { return }
+        isStopping = true
         terminalView.terminate()
         isRunning = false
     }
 
-    /// Validate the path, arm the optional first-output command, and spawn the shell.
+    /// Validate the path and shell, arm the first-output one-shot, and spawn the shell.
     private func spawn() {
+        // A fresh spawn is under way: this is no longer an explicit-stop, and the shell hasn't
+        // produced output yet. Reset before the guards so a failed spawn leaves a clean state.
+        isStopping = false
+        didProduceOutput = false
+
         var isDirectory: ObjCBool = false
         let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
         guard exists, isDirectory.boolValue else {
@@ -111,14 +130,24 @@ final class TerminalController: ObservableObject {
             isRunning = false
             return
         }
+        // Pre-flight the login shell too. A bad `$SHELL` (or an absolute shell override that
+        // doesn't exist) would otherwise spawn-fail asynchronously and leave a blank pane;
+        // catching it here surfaces *why* synchronously, mirroring the path check (#15).
+        guard FileManager.default.isExecutableFile(atPath: shell) else {
+            startupError = "Login shell is not executable: \(shell)"
+            isRunning = false
+            return
+        }
         startupError = nil
 
-        if let command {
-            terminalView.onFirstOutput = { [weak terminalView] in
-                terminalView?.send(txt: command + "\n")
-            }
-        } else {
-            terminalView.onFirstOutput = nil
+        // Re-arm the first-output one-shot on every spawn (setting it non-nil resets the
+        // view's fired flag). It both records that the shell started producing output — so a
+        // later termination can be told from a spawn failure (#15) — and, when a `command` is
+        // set, sends it once the shell is ready.
+        let command = self.command
+        terminalView.onFirstOutput = { [weak self, weak terminalView] in
+            self?.didProduceOutput = true
+            if let command { terminalView?.send(txt: command + "\n") }
         }
 
         isRunning = true
@@ -142,7 +171,17 @@ extension TerminalController: LocalProcessTerminalViewDelegate {
     // later main-actor turn, letting a Restart/Start click that lands in between
     // desync the flag against a freshly-spawned shell.
     nonisolated func processTerminated(source: TerminalView, exitCode: Int32?) {
-        MainActor.assumeIsolated { isRunning = false }
+        MainActor.assumeIsolated {
+            isRunning = false
+            // A termination that wasn't an explicit stop and produced no output means the
+            // shell never got going — a spawn failure that slipped past the synchronous
+            // pre-flight checks (e.g. the shell exec'd but died before its first read).
+            // Surface it instead of leaving the pane silently blank (#15). A normal `exit`
+            // always follows a prompt (output), so it stays a plain stop with no error.
+            if !isStopping && !didProduceOutput {
+                startupError = "The login shell exited immediately: \(shell)"
+            }
+        }
     }
 
     nonisolated func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
