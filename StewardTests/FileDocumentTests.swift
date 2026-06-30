@@ -107,6 +107,13 @@ final class FileDocumentTests: XCTestCase {
         XCTAssertEqual(FileDocument.detectLanguage(for: URL(fileURLWithPath: "/tmp/page.xht")).id, .html)
     }
 
+    /// `.opf` (EPUB package document) is XML; with no XML grammar in the package it highlights via
+    /// the HTML grammar — Steward fills that gap (#45).
+    func testOPFDetectsAsHTML() {
+        XCTAssertEqual(FileDocument.detectLanguage(for: URL(fileURLWithPath: "/tmp/content.opf")).id, .html)
+        XCTAssertEqual(FileDocument.detectLanguage(for: URL(fileURLWithPath: "/tmp/CONTENT.OPF")).id, .html)
+    }
+
     /// The gap-filling override is case-insensitive on the extension, matching path-extension
     /// detection elsewhere.
     func testXHTMLDetectionIsCaseInsensitive() {
