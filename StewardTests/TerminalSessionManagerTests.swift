@@ -343,6 +343,54 @@ final class TerminalSessionManagerTests: XCTestCase {
         XCTAssertFalse(manager.isSessionIdle("a"))
     }
 
+    /// Per-chunk activity writes are coalesced (#56): two output bumps within
+    /// `activityCoalesceInterval` re-stamp only once, so the stored time stays at the *first*
+    /// bump rather than advancing to the second.
+    func testActivityWritesAreCoalesced() {
+        var clock = Date(timeIntervalSince1970: 0)
+        let manager = TerminalSessionManager(now: { clock })
+        manager.setIdleEvictionConfig(enabledConfig()) // output-quiet = 2 min
+        let session = manager.session(for: makeWorkspace(id: "a"))
+
+        // First bump well after creation: re-stamps lastOutputAt to 40 min.
+        clock = Date(timeIntervalSince1970: 40 * 60)
+        session.claude.terminalView.onOutput?()
+
+        // Second bump 0.9s later — inside the 1s coalesce window, so it's skipped and the stamp
+        // stays at 40 min instead of advancing to 40 min + 0.9s.
+        clock = Date(timeIntervalSince1970: 40 * 60 + 0.9)
+        session.claude.terminalView.onOutput?()
+
+        // Check exactly output-quiet (2 min) after the *first* bump. Coalesced ⇒ the stamp is 40 min,
+        // so the gap is exactly 2 min and the session is idle. Had the second bump re-stamped to
+        // 40 min + 0.9s, the gap here would be 119.1s (< 2 min) and it would NOT be idle — so this
+        // moment distinguishes a coalesced write from a non-coalesced one (the prior 81-min check
+        // read idle either way and so couldn't tell them apart).
+        clock = Date(timeIntervalSince1970: 42 * 60)
+        XCTAssertTrue(manager.isSessionIdle("a"))
+    }
+
+    /// A bump past the coalesce window *does* re-stamp (#56): the second write advances the stored
+    /// time, keeping the session alive when measured from that later bump.
+    func testActivityWriteAfterCoalesceWindowReStamps() {
+        var clock = Date(timeIntervalSince1970: 0)
+        let manager = TerminalSessionManager(now: { clock })
+        manager.setIdleEvictionConfig(enabledConfig())
+        let session = manager.session(for: makeWorkspace(id: "a"))
+
+        clock = Date(timeIntervalSince1970: 40 * 60)
+        session.claude.terminalView.onOutput?()
+
+        // Second bump comfortably past the 1s window: re-stamps to ~45 min.
+        clock = Date(timeIntervalSince1970: 45 * 60)
+        session.claude.terminalView.onOutput?()
+
+        // 1 min after the second bump: output clock (1 min < 2 min) is fresh → not idle. Had the
+        // second write been coalesced away, the stamp would still read 40 min (6 min ago) → idle.
+        clock = Date(timeIntervalSince1970: 46 * 60)
+        XCTAssertFalse(manager.isSessionIdle("a"))
+    }
+
     /// The idle clock starts when the workspace *leaves* the foreground, not when it entered:
     /// a workspace viewed longer than the threshold is not instantly eligible on switch-away
     /// (the regression from stamping on entry).

@@ -84,6 +84,14 @@ final class TerminalSessionManager: ObservableObject {
     /// How often the idle sweep runs. Coarse relative to the minute-scale thresholds.
     static let idleSweepInterval: TimeInterval = 30
 
+    /// Minimum gap between successive `lastOutputAt` writes for a workspace. Streaming `claude`
+    /// output fires `onActivity` very frequently (potentially thousands/sec), but the timestamp
+    /// only matters at the 30s-sweep / minute-threshold granularity, so re-stamping is coalesced:
+    /// a bump is skipped while the existing stamp is fresher than this. That makes the stored time
+    /// lag true activity by at most this interval — negligible against the minute-scale idle
+    /// thresholds — while collapsing a burst of chunks into a single write (#56).
+    static let activityCoalesceInterval: TimeInterval = 1
+
     init(now: @escaping () -> Date = { Date() }) {
         self.now = now
     }
@@ -126,10 +134,16 @@ final class TerminalSessionManager: ObservableObject {
         // signal. The closure is retained by the terminal view (in turn owned by the session),
         // and the session is owned here, so `[weak self]` avoids the manager keeping itself alive.
         session.claude.onBell = { [weak self] in self?.flagAttention(for: id) }
-        // Any pty output on either pane bumps the workspace's last-activity timestamp (#17).
+        // Any pty output on either pane bumps the workspace's last-activity timestamp (#17),
+        // coalesced so a burst of streaming chunks re-stamps at most once per
+        // `activityCoalesceInterval` rather than on every chunk (#56). The stored stamp is the
+        // reference point, so no extra per-workspace bookkeeping is needed.
         let bumpActivity: () -> Void = { [weak self] in
             guard let self else { return }
-            self.lastOutputAt[id] = self.now()
+            let current = self.now()
+            if let last = self.lastOutputAt[id],
+               current.timeIntervalSince(last) < Self.activityCoalesceInterval { return }
+            self.lastOutputAt[id] = current
         }
         session.claude.onActivity = bumpActivity
         session.shell.onActivity = bumpActivity
