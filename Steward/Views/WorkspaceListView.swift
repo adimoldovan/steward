@@ -127,6 +127,8 @@ struct WorkspaceListView: View {
             // back re-attaches the same still-running `claude` (PLAN.md, session lifetime).
             WorkspaceView(workspace: workspace)
                 .id(workspace.id)
+                // Surface the open workspace in the window title bar instead of the app name.
+                .navigationTitle(workspace.name)
         } else {
             ContentUnavailableView(
                 "No Workspace Selected",

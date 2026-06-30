@@ -334,7 +334,10 @@ private struct EditorPane: NSViewControllerRepresentable {
                     theme: .stewardDefault(for: appearance),
                     font: .monospacedSystemFont(ofSize: 12, weight: .regular),
                     wrapLines: false
-                )
+                ),
+                // Breathing room around the code so the first line isn't jammed against the tab-bar
+                // divider and the text isn't flush to the gutter / right edge.
+                layout: .init(additionalTextInsets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8))
             )
             cachedConfiguration = configuration
             cachedAppearanceName = appearance.name
