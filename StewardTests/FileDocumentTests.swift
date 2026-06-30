@@ -30,25 +30,43 @@ final class FileDocumentTests: XCTestCase {
         return url
     }
 
-    /// A UTF-8 file loads as editable text, content intact, and starts clean.
-    func testTextFileLoadsAsEditableAndClean() throws {
+    /// A UTF-8 file loads as editable text, content intact, and starts clean — after the off-main
+    /// read settles.
+    func testTextFileLoadsAsEditableAndClean() async throws {
         let url = try write("let x = 1\n", to: "main.swift")
         let doc = FileDocument(url: url)
+        await doc.settle()
 
         XCTAssertTrue(doc.isText)
         XCTAssertEqual(doc.text, "let x = 1\n")
         XCTAssertFalse(doc.isDirty)
     }
 
+    /// The read is deferred off the synchronous `init` path: immediately after construction (before
+    /// any suspension) the document is still `.loading` with an empty buffer; it resolves only once
+    /// awaited. This is the core of #25 — `init` no longer does file I/O on the main thread.
+    func testLoadIsDeferredOffTheSynchronousInitPath() async throws {
+        let url = try write("hello", to: "deferred.txt")
+        let doc = FileDocument(url: url)
+
+        XCTAssertEqual(doc.loadState, .loading, "init must not read synchronously")
+        XCTAssertEqual(doc.text, "")
+
+        await doc.settle()
+        XCTAssertEqual(doc.loadState, .text)
+        XCTAssertEqual(doc.text, "hello")
+    }
+
     /// Editing the buffer marks it dirty; saving writes to disk and clears the dirty flag.
-    func testEditThenSaveClearsDirtyAndPersists() throws {
+    func testEditThenSaveClearsDirtyAndPersists() async throws {
         let url = try write("a", to: "notes.md")
         let doc = FileDocument(url: url)
+        await doc.settle()
 
         doc.text = "a and b"
         XCTAssertTrue(doc.isDirty)
 
-        try doc.save()
+        try await doc.save()
         XCTAssertFalse(doc.isDirty)
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "a and b")
     }
@@ -57,66 +75,95 @@ final class FileDocumentTests: XCTestCase {
     /// This is the invariant the close-confirmation's "Save" relies on (#23): when the write fails
     /// the tab is kept open *because* `save()` threw and the document is still dirty, so the edits
     /// aren't lost. Saving into a now-missing directory makes the atomic write fail.
-    func testFailedSaveThrowsAndKeepsDirty() throws {
+    func testFailedSaveThrowsAndKeepsDirty() async throws {
         let url = try write("a", to: "notes.md")
         let doc = FileDocument(url: url)
+        await doc.settle()
         doc.text = "a and b"
 
         try FileManager.default.removeItem(at: tempDir)   // the parent dir vanishes ⇒ write fails
 
-        XCTAssertThrowsError(try doc.save())
+        do {
+            try await doc.save()
+            XCTFail("saving into a now-missing directory should throw")
+        } catch {
+            // expected — the atomic write fails
+        }
         XCTAssertTrue(doc.isDirty, "a failed save must leave the buffer dirty so edits aren't lost")
         XCTAssertEqual(doc.text, "a and b", "the unsaved edits remain in the buffer")
     }
 
     /// A file with a NUL byte is treated as binary, not editable text (the viewer uses QuickLook).
-    func testBinaryFileIsNotText() throws {
+    func testBinaryFileIsNotText() async throws {
         let url = tempDir.appendingPathComponent("blob.bin")
         try Data([0x89, 0x50, 0x00, 0x4E, 0x47]).write(to: url)
 
         let doc = FileDocument(url: url)
+        await doc.settle()
 
+        XCTAssertEqual(doc.loadState, .nonText)
         XCTAssertFalse(doc.isText)
         XCTAssertFalse(doc.isDirty, "non-text files are never dirty")
     }
 
-    /// A directory isn't editable text — reading it as a document fails, so `isText` is false. This
-    /// is the model's half of "the browser must not open a folder as a file"; the viewer guards the
-    /// selection too, but a stray directory URL must still degrade safely here.
-    func testDirectoryIsNotText() throws {
+    /// A directory isn't editable text — reading it as a document fails, so it resolves `.nonText`.
+    func testDirectoryIsNotText() async throws {
         let dir = tempDir.appendingPathComponent("subdir", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
         let doc = FileDocument(url: dir)
+        await doc.settle()
 
         XCTAssertFalse(doc.isText)
         XCTAssertFalse(doc.isDirty)
     }
 
     /// A clean buffer reloads to pick up an external change on disk.
-    func testReloadWhenCleanPicksUpExternalChange() throws {
+    func testReloadWhenCleanPicksUpExternalChange() async throws {
         let url = try write("v1", to: "config.yml")
         let doc = FileDocument(url: url)
+        await doc.settle()
 
         try "v2".write(to: url, atomically: true, encoding: .utf8)
         doc.reloadFromDisk()
+        await doc.settle()
 
         XCTAssertEqual(doc.text, "v2")
         XCTAssertFalse(doc.isDirty)
     }
 
-    /// A dirty buffer is NOT reloaded — unsaved edits must survive a disk change (the editor's
-    /// half of the conflict rule that pairs with the watcher).
-    func testReloadWhenDirtyKeepsUnsavedEdits() throws {
+    /// A dirty buffer is NOT reloaded — unsaved edits must survive a disk change (the editor's half
+    /// of the conflict rule that pairs with the watcher). `reloadFromDisk` early-returns on the
+    /// dirty pre-check, so nothing is read.
+    func testReloadWhenDirtyKeepsUnsavedEdits() async throws {
         let url = try write("v1", to: "config.yml")
         let doc = FileDocument(url: url)
+        await doc.settle()
 
         doc.text = "my edits"            // dirty
         try "v2".write(to: url, atomically: true, encoding: .utf8)
         doc.reloadFromDisk()
+        await doc.settle()
 
         XCTAssertEqual(doc.text, "my edits", "reload must not clobber unsaved edits")
         XCTAssertTrue(doc.isDirty)
+    }
+
+    /// Issuing a second reload before the first settles converges to the latest on-disk content
+    /// (the cancel-and-replace path doesn't drop the final read).
+    func testReloadIssuedTwiceConvergesToLatest() async throws {
+        let url = try write("v1", to: "race.txt")
+        let doc = FileDocument(url: url)
+        await doc.settle()
+
+        try "v2".write(to: url, atomically: true, encoding: .utf8)
+        doc.reloadFromDisk()
+        try "v3".write(to: url, atomically: true, encoding: .utf8)
+        doc.reloadFromDisk()
+        await doc.settle()
+
+        XCTAssertEqual(doc.text, "v3")
+        XCTAssertFalse(doc.isDirty)
     }
 
     /// `.xhtml` files highlight as HTML even though CodeEditLanguages omits the extension from its
@@ -149,11 +196,12 @@ final class FileDocumentTests: XCTestCase {
     }
 
     /// The store returns the same document instance per URL, so a tab keeps one live buffer.
-    func testStoreCachesOneDocumentPerURL() throws {
+    func testStoreCachesOneDocumentPerURL() async throws {
         let url = try write("x", to: "a.txt")
         let store = FileDocumentStore()
 
         let first = store.document(for: url)
+        await first.settle()
         first.text = "edited"
         let second = store.document(for: url)
 
@@ -162,31 +210,38 @@ final class FileDocumentTests: XCTestCase {
     }
 
     /// `forget` drops the cached buffer; the next request loads a fresh one from disk.
-    func testForgetDropsCachedBuffer() throws {
+    func testForgetDropsCachedBuffer() async throws {
         let url = try write("x", to: "a.txt")
         let store = FileDocumentStore()
 
-        store.document(for: url).text = "edited"
+        let first = store.document(for: url)
+        await first.settle()
+        first.text = "edited"
         store.forget(url)
         let fresh = store.document(for: url)
+        await fresh.settle()
 
         XCTAssertEqual(fresh.text, "x", "after forget, a fresh document reloads from disk")
     }
 
     /// `reconcile` reloads only the cached documents whose resolved path changed (and that are
     /// clean), leaving others — and dirty ones — untouched.
-    func testReconcileReloadsOnlyMatchingCleanDocuments() throws {
+    func testReconcileReloadsOnlyMatchingCleanDocuments() async throws {
         let changed = try write("old", to: "changed.txt")
         let untouched = try write("keep", to: "untouched.txt")
         let store = FileDocumentStore()
 
         let changedDoc = store.document(for: changed)
         let untouchedDoc = store.document(for: untouched)
+        await changedDoc.settle()
+        await untouchedDoc.settle()
 
         try "new".write(to: changed, atomically: true, encoding: .utf8)
         try "modified".write(to: untouched, atomically: true, encoding: .utf8)
 
         store.reconcile(changedPaths: [changed.resolvingSymlinksInPath().path])
+        await changedDoc.settle()
+        await untouchedDoc.settle()
 
         XCTAssertEqual(changedDoc.text, "new", "the named file reloads")
         XCTAssertEqual(untouchedDoc.text, "keep", "an unnamed file is left alone")
