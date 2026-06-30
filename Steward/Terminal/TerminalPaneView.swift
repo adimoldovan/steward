@@ -20,6 +20,13 @@ final class TerminalController: ObservableObject {
     /// The login shell to spawn.
     let shell: String
 
+    /// Called on the main actor each time the running program rings the terminal bell
+    /// (BEL, `0x07`). Claude Code rings it when a turn finishes or it needs input, which
+    /// `TerminalSessionManager` turns into the sidebar "needs attention" highlight (#33) for
+    /// the claude pane. The shell pane forwards bells too; only the claude pane is wired to
+    /// attention. Set by the owner after init.
+    var onBell: (() -> Void)?
+
     /// True while the shell process is alive.
     ///
     /// `terminate()` is synchronous and, in SwiftTerm 1.13, cancels the process
@@ -36,6 +43,9 @@ final class TerminalController: ObservableObject {
         self.shell = shell ?? ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         self.terminalView = ReadyDetectingTerminalView(frame: .zero)
         self.terminalView.processDelegate = self
+        // Forward the view's BEL callback through this controller's `onBell`, so the owner
+        // wires attention against the controller rather than reaching into its terminal view.
+        self.terminalView.onBell = { [weak self] in self?.onBell?() }
         start()
     }
 
@@ -143,6 +153,11 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
     }
     private var didFireFirstOutput = false
 
+    /// Invoked each time the running program rings the terminal bell (BEL, `0x07`). Used to
+    /// surface "Claude finished / needs attention" in the sidebar (#33). SwiftTerm delivers
+    /// `bell(source:)` on the main thread, so this runs on the main actor.
+    var onBell: (() -> Void)?
+
     override func dataReceived(slice: ArraySlice<UInt8>) {
         super.dataReceived(slice: slice)
         guard !didFireFirstOutput else { return }
@@ -150,6 +165,14 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
         let callback = onFirstOutput
         onFirstOutput = nil
         callback?()
+    }
+
+    // SwiftTerm's terminal parser calls this on BEL (`0x07`). `bell` is `open` on the Mac
+    // terminal view; override to also notify `onBell`, then call `super` so any default
+    // bell handling (delegate forwarding) still runs.
+    override func bell(source: Terminal) {
+        super.bell(source: source)
+        onBell?()
     }
 
     // MARK: - Scroll-wheel forwarding for mouse-tracking programs

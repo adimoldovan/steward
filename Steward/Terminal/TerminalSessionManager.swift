@@ -45,6 +45,20 @@ final class TerminalSessionManager: ObservableObject {
     /// down; dropping the `AnyCancellable` cancels it.
     private var runningObservers: [Workspace.ID: AnyCancellable] = [:]
 
+    /// Ids of workspaces whose claude pane has signaled — rang the terminal bell — since the
+    /// user last had them in the foreground. This is the orange "needs attention" sidebar dot
+    /// (#33): Claude Code rings the bell when a turn finishes or it needs an answer, so a
+    /// workspace the user isn't looking at lights up until they return to it. A *subset shape*
+    /// independent of `runningWorkspaceIDs`: a finished turn may still be "running" (claude
+    /// awaiting input) yet also need attention, so orange takes priority over green at the dot.
+    @Published private(set) var attentionWorkspaceIDs: Set<Workspace.ID> = []
+
+    /// The workspace the user is currently looking at: the selected workspace while the app is
+    /// active, else nil (a different selection, or the app backgrounded). A claude bell for this
+    /// workspace is ignored — the user can already see it — and a workspace entering the
+    /// foreground has its pending attention cleared. Set by the sidebar via `setForeground(_:)`.
+    private var foregroundWorkspaceID: Workspace.ID?
+
     init() {}
 
     /// The session for `workspace`, creating and spawning it on first request (lazy "first
@@ -75,12 +89,40 @@ final class TerminalSessionManager: ObservableObject {
             if running { self.runningWorkspaceIDs.insert(id) }
             else { self.runningWorkspaceIDs.remove(id) }
         }
+        // Light the "needs attention" dot when *this workspace's* claude pane rings the bell
+        // (#33). Only the claude pane is wired — a bell from the free shell isn't a Claude
+        // signal. The closure is retained by the terminal view (in turn owned by the session),
+        // and the session is owned here, so `[weak self]` avoids the manager keeping itself alive.
+        session.claude.onBell = { [weak self] in self?.flagAttention(for: id) }
         return session
     }
 
     /// Whether a session has already been opened for `id` (e.g. to drive a running/stopped
     /// indicator without forcing a session to spawn).
     func hasSession(for id: Workspace.ID) -> Bool { sessions[id] != nil }
+
+    /// Record which workspace the user is currently viewing — the selected workspace while the
+    /// app is active, else nil — and clear that workspace's pending attention (the user is now
+    /// looking at it, #33). The sidebar calls this on selection and app-active changes.
+    ///
+    /// One global value, fine under the current one-window model; a second window would need this
+    /// keyed per window (see the same one-detail-view assumption in `TerminalPaneView`).
+    func setForeground(_ id: Workspace.ID?) {
+        foregroundWorkspaceID = id
+        // Only publish when membership actually changes: this runs on every selection and
+        // app-active change, and a no-op write to the `@Published` set still re-renders every
+        // sidebar row. Mirrors the `removeDuplicates` guarding of `runningWorkspaceIDs`.
+        if let id, attentionWorkspaceIDs.contains(id) { attentionWorkspaceIDs.remove(id) }
+    }
+
+    /// Flag `id` as needing attention because its claude pane rang the bell — unless the user is
+    /// already looking at it (it's the foreground workspace), in which case the signal is moot.
+    private func flagAttention(for id: Workspace.ID) {
+        // Skip when already flagged so a program spamming BEL doesn't churn the `@Published` set
+        // (and re-render the sidebar) on every bell.
+        guard id != foregroundWorkspaceID, !attentionWorkspaceIDs.contains(id) else { return }
+        attentionWorkspaceIDs.insert(id)
+    }
 
     /// Tear down and forget the workspace's session, releasing its ptys and child processes.
     /// A subsequent `session(for:)` spawns a fresh one.
@@ -94,6 +136,9 @@ final class TerminalSessionManager: ObservableObject {
         // backstop that keeps eviction self-contained regardless of the session's prior state.
         runningObservers[id] = nil
         runningWorkspaceIDs.remove(id)
+        // Drop any pending attention for the evicted workspace: with no session left there's
+        // nothing for the user to return to, so a lingering orange dot would be stale (#33).
+        attentionWorkspaceIDs.remove(id)
     }
 }
 

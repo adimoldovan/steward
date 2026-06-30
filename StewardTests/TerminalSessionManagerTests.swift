@@ -162,6 +162,120 @@ final class TerminalSessionManagerTests: XCTestCase {
         XCTAssertFalse(manager.openWorkspaceIDs.contains("live"))
     }
 
+    // MARK: - Attention (#33)
+
+    /// A bell from the claude pane flags the workspace as needing attention when it isn't the
+    /// one the user is looking at — the orange sidebar dot signal (#33).
+    func testClaudeBellFlagsAttentionWhenNotForeground() {
+        let manager = TerminalSessionManager()
+        let workspace = makeWorkspace(id: "a")
+
+        let session = manager.session(for: workspace)
+        XCTAssertFalse(manager.attentionWorkspaceIDs.contains("a"))
+
+        // Simulate Claude ringing the terminal bell.
+        session.claude.terminalView.onBell?()
+
+        XCTAssertTrue(manager.attentionWorkspaceIDs.contains("a"))
+    }
+
+    /// Exercises the real `bell(source:)` override — not just the `onBell` closure the other
+    /// tests poke. A bell on the claude terminal view must flow through the override →
+    /// `onBell` → controller → manager and flag attention, guarding the one hop (the
+    /// `ReadyDetectingTerminalView.bell` override and the controller's forwarding closure)
+    /// the closure-level tests bypass.
+    func testBellOverrideFlagsAttention() {
+        let manager = TerminalSessionManager()
+        let workspace = makeWorkspace(id: "a")
+        let session = manager.session(for: workspace)
+
+        let view = session.claude.terminalView
+        view.bell(source: view.getTerminal())
+
+        XCTAssertTrue(manager.attentionWorkspaceIDs.contains("a"))
+    }
+
+    /// A bell for the workspace the user is currently viewing (foreground) is ignored — they can
+    /// already see Claude finished, so the dot stays unlit.
+    func testClaudeBellIgnoredWhenForeground() {
+        let manager = TerminalSessionManager()
+        let workspace = makeWorkspace(id: "a")
+
+        let session = manager.session(for: workspace)
+        manager.setForeground("a")
+
+        session.claude.terminalView.onBell?()
+
+        XCTAssertFalse(manager.attentionWorkspaceIDs.contains("a"))
+    }
+
+    /// A bell from the *shell* pane is not a Claude signal and must not flag attention.
+    func testShellBellDoesNotFlagAttention() {
+        let manager = TerminalSessionManager()
+        let workspace = makeWorkspace(id: "a")
+
+        let session = manager.session(for: workspace)
+        session.shell.terminalView.onBell?()
+
+        XCTAssertFalse(manager.attentionWorkspaceIDs.contains("a"))
+    }
+
+    /// Returning to a flagged workspace (it becomes the foreground) clears its attention dot.
+    func testForegroundingClearsAttention() {
+        let manager = TerminalSessionManager()
+        let workspace = makeWorkspace(id: "a")
+
+        let session = manager.session(for: workspace)
+        session.claude.terminalView.onBell?()
+        XCTAssertTrue(manager.attentionWorkspaceIDs.contains("a"))
+
+        manager.setForeground("a")
+        XCTAssertFalse(manager.attentionWorkspaceIDs.contains("a"))
+    }
+
+    /// Foregrounding one workspace doesn't clear another's pending attention — only the viewed
+    /// one is cleared.
+    func testForegroundingOneWorkspaceLeavesOthersFlagged() {
+        let manager = TerminalSessionManager()
+        let a = manager.session(for: makeWorkspace(id: "a"))
+        let b = manager.session(for: makeWorkspace(id: "b"))
+
+        a.claude.terminalView.onBell?()
+        b.claude.terminalView.onBell?()
+        XCTAssertEqual(manager.attentionWorkspaceIDs, ["a", "b"])
+
+        manager.setForeground("a")
+        XCTAssertEqual(manager.attentionWorkspaceIDs, ["b"])
+    }
+
+    /// Clearing the foreground (app backgrounded, `nil`) leaves pending attention intact and lets
+    /// later bells flag again — including for the workspace that was previously foreground.
+    func testClearingForegroundReenablesFlagging() {
+        let manager = TerminalSessionManager()
+        let workspace = makeWorkspace(id: "a")
+        let session = manager.session(for: workspace)
+
+        manager.setForeground("a")
+        manager.setForeground(nil)
+
+        session.claude.terminalView.onBell?()
+        XCTAssertTrue(manager.attentionWorkspaceIDs.contains("a"))
+    }
+
+    /// Eviction drops the workspace's pending attention so no stale orange dot survives a session
+    /// the user can no longer return to.
+    func testEvictClearsAttention() {
+        let manager = TerminalSessionManager()
+        let workspace = makeWorkspace(id: "a")
+        let session = manager.session(for: workspace)
+
+        session.claude.terminalView.onBell?()
+        XCTAssertTrue(manager.attentionWorkspaceIDs.contains("a"))
+
+        manager.evict("a")
+        XCTAssertFalse(manager.attentionWorkspaceIDs.contains("a"))
+    }
+
     /// Holds the one manager whose session spawns real shells so the `defer`ed cleanup can tear
     /// it down even if the test exits early — guarding against leaking the child processes.
     private var managerCleanup: TerminalSessionManager?

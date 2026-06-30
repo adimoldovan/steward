@@ -16,6 +16,16 @@ struct WorkspaceListView: View {
     /// list changes (see `syncSelection`).
     @State private var selection: Workspace.ID?
 
+    /// Whether the app/window is frontmost. Together with `selection` this defines the
+    /// "foreground" workspace the user is actually looking at, so its "needs attention" dot can
+    /// be cleared and a bell while watching it suppressed (#33).
+    ///
+    /// `controlActiveState` (not `scenePhase`): on macOS `scenePhase` is unreliable for plain
+    /// app-deactivation (switching to another app), which is exactly the "Claude finished while
+    /// I was away" case. `controlActiveState` goes `.inactive` when the app resigns active and
+    /// `.key`/`.active` when it's frontmost.
+    @Environment(\.controlActiveState) private var controlActiveState
+
     var body: some View {
         NavigationSplitView {
             sidebar
@@ -24,8 +34,23 @@ struct WorkspaceListView: View {
         } detail: {
             detail
         }
-        .onAppear(perform: syncSelection)
+        .onAppear {
+            syncSelection()
+            updateForeground()
+        }
         .onChange(of: store.workspaces) { syncSelection() }
+        // Tell the session manager which workspace is in the foreground so it can clear that
+        // workspace's attention dot and ignore bells the user can already see (#33). Re-run
+        // when the selection changes or the app moves between active and inactive.
+        .onChange(of: selection) { updateForeground() }
+        .onChange(of: controlActiveState) { updateForeground() }
+    }
+
+    /// The foreground workspace is the selected one while the app is active; nil when the app is
+    /// inactive (another app frontmost) or nothing is selected. Pushed to the session manager (#33).
+    private func updateForeground() {
+        let foreground = controlActiveState == .inactive ? nil : selection
+        TerminalSessionManager.shared.setForeground(foreground)
     }
 
     // MARK: - Sidebar
@@ -195,7 +220,7 @@ private struct WorkspaceRow: View {
             Circle()
                 .fill(statusColor)
                 .frame(width: 8, height: 8)
-                .accessibilityLabel(isRunning ? "Running" : "Stopped")
+                .accessibilityLabel(statusLabel)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(workspace.name)
@@ -221,9 +246,25 @@ private struct WorkspaceRow: View {
         sessions.runningWorkspaceIDs.contains(workspace.id)
     }
 
-    /// Green while a pane is running in the background, gray when stopped or never opened.
+    /// True when the workspace's claude pane has signaled (rang the bell) while the user was
+    /// looking elsewhere — it finished a turn or needs an answer (#33). Cleared when the user
+    /// returns to the workspace.
+    private var needsAttention: Bool {
+        sessions.attentionWorkspaceIDs.contains(workspace.id)
+    }
+
+    /// Orange when the workspace needs attention (#33) — that takes priority since it's the
+    /// state the user must act on; otherwise green while a pane runs in the background, gray
+    /// when stopped or never opened.
     private var statusColor: Color {
-        isRunning ? .green : Color.secondary.opacity(0.5)
+        if needsAttention { return .orange }
+        return isRunning ? .green : Color.secondary.opacity(0.5)
+    }
+
+    /// VoiceOver description matching `statusColor`: attention wins, then running/stopped.
+    private var statusLabel: String {
+        if needsAttention { return "Needs attention" }
+        return isRunning ? "Running" : "Stopped"
     }
 }
 
