@@ -50,6 +50,22 @@ final class FileDocumentTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "a and b")
     }
 
+    /// A failed save throws and leaves the buffer dirty — never silently clearing the dirty flag.
+    /// This is the invariant the close-confirmation's "Save" relies on (#23): when the write fails
+    /// the tab is kept open *because* `save()` threw and the document is still dirty, so the edits
+    /// aren't lost. Saving into a now-missing directory makes the atomic write fail.
+    func testFailedSaveThrowsAndKeepsDirty() throws {
+        let url = try write("a", to: "notes.md")
+        let doc = FileDocument(url: url)
+        doc.text = "a and b"
+
+        try FileManager.default.removeItem(at: tempDir)   // the parent dir vanishes ⇒ write fails
+
+        XCTAssertThrowsError(try doc.save())
+        XCTAssertTrue(doc.isDirty, "a failed save must leave the buffer dirty so edits aren't lost")
+        XCTAssertEqual(doc.text, "a and b", "the unsaved edits remain in the buffer")
+    }
+
     /// A file with a NUL byte is treated as binary, not editable text (the viewer uses QuickLook).
     func testBinaryFileIsNotText() throws {
         let url = tempDir.appendingPathComponent("blob.bin")

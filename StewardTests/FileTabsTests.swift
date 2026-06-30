@@ -61,6 +61,65 @@ final class FileTabsTests: XCTestCase {
         XCTAssertNil(tabs.open(a), "re-opening the active preview displaces nothing")
     }
 
+    // MARK: - Dirty-displaced preview pins instead of vanishing (#23)
+
+    /// When `keepingDisplaced` keeps the content being pushed out, that preview tab is pinned in
+    /// place and the new file opens as a fresh preview — so a dirty buffer's tab survives instead of
+    /// silently disappearing (VS Code's behavior).
+    func testOpenKeepingDisplacedPinsItAndAppendsNewPreview() {
+        let tabs = FileTabs()
+        tabs.open(a)
+        tabs.open(b, keepingDisplaced: { $0 == .file(a) })
+
+        XCTAssertEqual(tabs.tabs.map(\.url), [a, b])
+        XCTAssertFalse(tabs.tabs[0].isPreview, "the kept tab is pinned in place")
+        XCTAssertTrue(tabs.tabs[1].isPreview, "the new file takes the preview slot")
+        XCTAssertEqual(tabs.activeURL, b)
+    }
+
+    /// A kept-and-pinned displaced tab is not reported as displaced — the buffer stays open, so the
+    /// caller must not forget it.
+    func testOpenKeepingDisplacedReturnsNil() {
+        let tabs = FileTabs()
+        tabs.open(a)
+        XCTAssertNil(tabs.open(b, keepingDisplaced: { _ in true }))
+    }
+
+    /// When `keepingDisplaced` declines, the preview slot is rewritten in place and the displaced
+    /// content is returned for cleanup — the default, unchanged behavior.
+    func testOpenNotKeepingDisplacedReplacesInPlace() {
+        let tabs = FileTabs()
+        tabs.open(a)
+        let displaced = tabs.open(b, keepingDisplaced: { _ in false })
+
+        XCTAssertEqual(tabs.tabs.map(\.url), [b])
+        XCTAssertEqual(displaced, .file(a))
+    }
+
+    /// A diff opened over a dirty file preview pins the file too — its unsaved edits must survive
+    /// regardless of whether a file or a diff displaced it.
+    func testOpenDiffKeepingDisplacedPinsTheFile() {
+        let tabs = FileTabs()
+        tabs.open(a)
+        let diff = DiffSource(repositoryRoot: URL(fileURLWithPath: "/tmp"), path: "b.txt", staged: false, untracked: false)
+        tabs.openDiff(diff, keepingDisplaced: { $0 == .file(a) })
+
+        XCTAssertEqual(tabs.tabs.map(\.content), [.file(a), .diff(diff)])
+        XCTAssertFalse(tabs.tabs[0].isPreview, "the dirty file is pinned")
+        XCTAssertTrue(tabs.tabs[1].isPreview, "the diff takes the preview slot")
+        XCTAssertEqual(tabs.active, .diff(diff))
+    }
+
+    /// Opening an already-open file just activates it — the keep predicate never fires, nothing is
+    /// displaced, no spurious pin.
+    func testOpenKeepingDisplacedAlreadyOpenIsANoOpDisplacement() {
+        let tabs = FileTabs()
+        tabs.open(a)
+        XCTAssertNil(tabs.open(a, keepingDisplaced: { _ in true }))
+        XCTAssertEqual(tabs.tabs.map(\.url), [a])
+        XCTAssertTrue(tabs.tabs[0].isPreview, "the lone preview stays a preview")
+    }
+
     /// Double click pins a permanent tab — "on double click it will open as a new tab".
     func testOpenInNewTabPins() {
         let tabs = FileTabs()

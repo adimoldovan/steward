@@ -227,20 +227,28 @@ private struct WorkspaceSplit<Terminals: View>: View {
 
     /// Open `url` in the viewer's reusable preview tab — the file browser's single-click action.
     private func openInPreview(_ url: URL) {
-        cleanUp(displaced: tabs.open(url))
+        cleanUp(displaced: tabs.open(url, keepingDisplaced: isDirtyFile))
     }
 
     /// Open a changed file's diff in the viewer's reusable preview tab (#37) — the changed-files
     /// pane's single-click action. Shares the one preview slot with `openInPreview`, so opening a
     /// diff and opening a file replace each other there.
     private func openDiffInPreview(_ source: DiffSource) {
-        cleanUp(displaced: tabs.openDiff(source))
+        cleanUp(displaced: tabs.openDiff(source, keepingDisplaced: isDirtyFile))
+    }
+
+    /// Whether displaced preview `content` is a file tab with unsaved edits. When it is, `FileTabs`
+    /// pins that tab rather than discarding it (#23), so the edits stay visible instead of being
+    /// orphaned in the document store with no tab. A diff tab holds no buffer and is never dirty.
+    private func isDirtyFile(_ content: FileTabs.Content) -> Bool {
+        guard case .file(let url) = content else { return false }
+        return documents.document(for: url).isDirty
     }
 
     /// Drop the buffer of the content displaced from the preview slot, so browsing doesn't
     /// accumulate `FileDocument`s indefinitely. Only file tabs have a buffer (a diff tab holds
-    /// none), and a *dirty* displaced buffer is kept — unsaved edits in a preview tab survive
-    /// opening another file and are still there if it's reopened.
+    /// none). A dirty preview is pinned rather than displaced (#23), so this normally only sees
+    /// clean buffers; the dirty guard stays as a backstop so unsaved edits can't be dropped here.
     private func cleanUp(displaced: FileTabs.Content?) {
         guard case .file(let url) = displaced, !documents.document(for: url).isDirty else { return }
         documents.forget(url)

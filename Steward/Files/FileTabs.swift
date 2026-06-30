@@ -98,25 +98,35 @@ final class FileTabs: ObservableObject {
 
     /// Single click on a file: show it in the reusable preview tab, replacing its prior content. If
     /// it's already open (preview or pinned), just activate that tab rather than duplicating it.
+    ///
+    /// `keepingDisplaced` is asked whether the content about to be pushed out of the preview slot
+    /// should be kept; when it says yes that tab is *pinned* in place instead of discarded (#23) —
+    /// see `replacePreview`.
     @discardableResult
-    func open(_ url: URL) -> Content? {
-        replacePreview(with: .file(url))
+    func open(_ url: URL, keepingDisplaced shouldKeep: (Content) -> Bool = { _ in false }) -> Content? {
+        replacePreview(with: .file(url), keepingDisplaced: shouldKeep)
     }
 
     /// Single click on a changed-files row: show that file's diff in the reusable preview tab (#37),
     /// replacing its prior content. Same preview semantics as `open` — one shared preview slot holds
-    /// whichever was opened last, a file or a diff.
+    /// whichever was opened last, a file or a diff — including the dirty-displaced pin (#23).
     @discardableResult
-    func openDiff(_ source: DiffSource) -> Content? {
-        replacePreview(with: .diff(source))
+    func openDiff(_ source: DiffSource, keepingDisplaced shouldKeep: (Content) -> Bool = { _ in false }) -> Content? {
+        replacePreview(with: .diff(source), keepingDisplaced: shouldKeep)
     }
 
     /// Show `content` in the preview slot, replacing whatever it held. If `content` is already open
     /// (preview or pinned), just activate it. Returns the content *displaced* from the preview slot,
     /// if any — the caller drops that file's cached buffer, since replacing the preview slot is the
     /// common single-click path and the displaced content is no longer open anywhere. Returns `nil`
-    /// when nothing was displaced (it was already open, or a fresh preview tab was appended).
-    private func replacePreview(with content: Content) -> Content? {
+    /// when nothing was displaced (it was already open, a fresh preview tab was appended, or the
+    /// displaced content was kept by being pinned).
+    ///
+    /// When `keepingDisplaced` returns true for the content being pushed out — a *dirty* preview tab,
+    /// whose unsaved edits would otherwise vanish with no visible tab — that tab is pinned in place
+    /// (VS Code's behavior, #23) and the new content is appended as a fresh preview tab, so nothing
+    /// is displaced and the edits stay reachable.
+    private func replacePreview(with content: Content, keepingDisplaced shouldKeep: (Content) -> Bool) -> Content? {
         if tabs.contains(where: { $0.content == content }) {
             active = content
             return nil
@@ -128,6 +138,11 @@ final class FileTabs: ObservableObject {
             return nil
         }
         let displaced = tabs[previewIndex].content
+        if shouldKeep(displaced) {
+            tabs[previewIndex].isPreview = false
+            tabs.append(tab)
+            return nil
+        }
         tabs[previewIndex] = tab
         return displaced
     }
