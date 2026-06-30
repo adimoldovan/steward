@@ -224,6 +224,24 @@ final class FileDocumentTests: XCTestCase {
         XCTAssertEqual(fresh.text, "x", "after forget, a fresh document reloads from disk")
     }
 
+    /// `dirtyDocuments` reports exactly the cached buffers with unsaved edits — the input to the
+    /// app-quit guard (#47). A clean store reports none; editing one buffer surfaces just that one.
+    func testDirtyDocumentsReportsOnlyEditedBuffers() throws {
+        let clean = try write("x", to: "clean.txt")
+        let edited = try write("y", to: "edited.txt")
+        let store = FileDocumentStore()
+
+        _ = store.document(for: clean)
+        let editedDoc = store.document(for: edited)
+
+        XCTAssertTrue(store.dirtyDocuments.isEmpty, "no edits ⇒ nothing dirty")
+
+        editedDoc.text = "y and more"
+        let dirty = store.dirtyDocuments
+        XCTAssertEqual(dirty.count, 1)
+        XCTAssertTrue(dirty.first === editedDoc, "only the edited buffer is reported")
+    }
+
     /// `reconcile` reloads only the cached documents whose resolved path changed (and that are
     /// clean), leaving others — and dirty ones — untouched.
     func testReconcileReloadsOnlyMatchingCleanDocuments() async throws {

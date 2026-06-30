@@ -51,6 +51,13 @@ final class WorkspaceFilesManager {
     /// Whether a session has already been created for `id` (without forcing one).
     func hasSession(for id: Workspace.ID) -> Bool { sessions[id] != nil }
 
+    /// Every open buffer with unsaved edits, across all live workspace sessions. The app-quit guard
+    /// (#47) reads this to decide whether terminating would silently discard work. Only sessions
+    /// already created are consulted — a workspace never opened this run holds no in-memory edits.
+    var dirtyDocuments: [FileDocument] {
+        sessions.values.flatMap(\.documents.dirtyDocuments)
+    }
+
     /// Forget the workspace's files session and drop its persisted open files — called when the
     /// workspace is deleted, so a later workspace reusing the id doesn't inherit stale tabs.
     func evict(_ id: Workspace.ID) {

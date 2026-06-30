@@ -180,6 +180,13 @@ final class FileDocumentStore: ObservableObject {
         documents.removeValue(forKey: url)
     }
 
+    /// The cached documents with unsaved edits. Used by the app-quit guard (#47) to decide whether
+    /// quitting would discard work — and which buffers to offer saving. Order is unspecified (the
+    /// backing dictionary's), which is fine: callers either count them or save them all.
+    var dirtyDocuments: [FileDocument] {
+        documents.values.filter(\.isDirty)
+    }
+
     /// Reload every cached document whose path is in `changedPaths` (and that has no unsaved
     /// edits). Lets background tabs — not just the visible one — track on-disk changes.
     func reconcile(changedPaths: Set<String>) {

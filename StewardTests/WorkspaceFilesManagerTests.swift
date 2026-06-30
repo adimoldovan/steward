@@ -147,6 +147,24 @@ final class WorkspaceFilesManagerTests: XCTestCase {
         XCTAssertEqual(restored.tabs.activeURL, fileA, "active falls back to the file tab")
     }
 
+    /// `dirtyDocuments` aggregates the unsaved buffers across *every* live session — the input the
+    /// app-quit guard (#47) reads to decide whether quitting would silently drop edits. Editing a
+    /// buffer in two different workspaces surfaces both; clean buffers and never-opened workspaces
+    /// contribute nothing.
+    func testDirtyDocumentsAggregatesAcrossSessions() {
+        let manager = WorkspaceFilesManager(defaults: defaults)
+        XCTAssertTrue(manager.dirtyDocuments.isEmpty, "no sessions ⇒ nothing dirty")
+
+        // Dirty a buffer in workspace one, leave a clean buffer open in workspace two.
+        manager.session(for: "ws1").documents.document(for: fileA).text = "edited A"
+        _ = manager.session(for: "ws2").documents.document(for: fileB)
+        XCTAssertEqual(manager.dirtyDocuments.map(\.url), [fileA], "only the edited buffer is reported")
+
+        // Dirty the second workspace's buffer too — both now surface, across sessions.
+        manager.session(for: "ws2").documents.document(for: fileB).text = "edited B"
+        XCTAssertEqual(Set(manager.dirtyDocuments.map(\.url)), [fileA, fileB])
+    }
+
     /// With persistence disabled (nil defaults, as under UI testing), open files are neither saved
     /// nor restored — a fresh manager starts clean even if files were opened.
     func testNilDefaultsDisablesPersistence() {
