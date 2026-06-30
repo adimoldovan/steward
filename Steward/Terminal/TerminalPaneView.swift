@@ -151,6 +151,181 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
         onFirstOutput = nil
         callback?()
     }
+
+    // MARK: - Scroll-wheel forwarding for mouse-tracking programs
+    //
+    // SwiftTerm's `scrollWheel` only ever scrolls its *local* buffer and never reports
+    // the wheel to the running program. That breaks full-screen TUIs like Claude Code,
+    // which run on the alternate screen buffer (mode 1049 — so there is no local
+    // scrollback to move) and enable mouse tracking (modes 1000 + 1006) precisely so
+    // they can scroll their own transcript in response to wheel events. Without
+    // forwarding, the wheel does nothing there ("can't scroll up in Claude Code").
+    //
+    // SwiftTerm declares `scrollWheel(with:)` as `public override` (not `open`), so it
+    // can't be overridden from this module. Instead a single application-local
+    // `NSEvent` monitor — shared by every terminal instance — sees scroll events first,
+    // routes each to the terminal under the pointer, and: when that terminal has a
+    // program tracking the mouse, forwards a mouse-wheel report and swallows the event;
+    // otherwise passes it through so SwiftTerm's native scrollback still works.
+    //
+    // The monitor is application-global, so it is installed once (not per view) and torn
+    // down when the last terminal leaves its window — `scrollMonitorClients` ref-counts
+    // the live registrants.
+
+    /// Points of precise (trackpad) scroll that make up one discrete wheel notch.
+    /// Trackpads emit many small pixel-deltas; a mouse wheel emits coarse line-deltas
+    /// (one line per notch). 16pt ≈ a typical text line, giving comparable feel to both.
+    private static let trackpadPointsPerNotch: CGFloat = 16
+
+    /// The one scroll-wheel monitor shared by all terminals; nil when none are in a window.
+    private static var sharedScrollMonitor: Any?
+    /// Number of terminal views currently registered with the shared monitor.
+    private static var scrollMonitorClients = 0
+
+    /// Whether *this* instance is currently counted in `scrollMonitorClients`. Guards
+    /// against `viewDidMoveToWindow` double-registering or double-releasing.
+    private var registeredWithScrollMonitor = false
+    /// Accumulates fractional trackpad scroll deltas across events so a slow,
+    /// fine-grained swipe still adds up to whole wheel "notches".
+    private var scrollWheelAccumulator: CGFloat = 0
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            unregisterFromScrollMonitor()
+        } else {
+            registerWithScrollMonitor()
+        }
+    }
+
+    deinit {
+        // Belt-and-suspenders: the view can't normally deallocate while in a window (its
+        // superview retains it), so `viewDidMoveToWindow(nil)` has already run — but keep
+        // the ref-count honest if a future ownership model deallocates it some other way.
+        if registeredWithScrollMonitor {
+            registeredWithScrollMonitor = false
+            ReadyDetectingTerminalView.scrollMonitorClients -= 1
+            if ReadyDetectingTerminalView.scrollMonitorClients == 0,
+               let monitor = ReadyDetectingTerminalView.sharedScrollMonitor {
+                NSEvent.removeMonitor(monitor)
+                ReadyDetectingTerminalView.sharedScrollMonitor = nil
+            }
+        }
+    }
+
+    private func registerWithScrollMonitor() {
+        guard !registeredWithScrollMonitor else { return }
+        installSharedScrollMonitorIfNeeded()
+        // Only count this client once the shared monitor is confirmed installed, so a
+        // failed install (a nil token) can't leave clients counted with no live monitor —
+        // which would let a later registrant install a second, orphaning the first.
+        guard Self.sharedScrollMonitor != nil else { return }
+        registeredWithScrollMonitor = true
+        Self.scrollMonitorClients += 1
+    }
+
+    private func installSharedScrollMonitorIfNeeded() {
+        guard Self.sharedScrollMonitor == nil else { return }
+        Self.sharedScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            // `NSEvent` isn't `Sendable`, so pull every value we need out here; nothing
+            // event-derived crosses the main-actor hop. Local monitors are delivered on
+            // the main thread, so `assumeIsolated` is sound.
+            let precise = event.hasPreciseScrollingDeltas
+            let delta = precise ? event.scrollingDeltaY : event.deltaY
+            let modifiers = event.modifierFlags
+            let location = event.locationInWindow
+            let windowNumber = event.windowNumber
+            let handled = MainActor.assumeIsolated {
+                ReadyDetectingTerminalView.routeScroll(
+                    deltaY: delta, precise: precise, modifiers: modifiers,
+                    locationInWindow: location, windowNumber: windowNumber)
+            }
+            return handled ? nil : event
+        }
+    }
+
+    private func unregisterFromScrollMonitor() {
+        guard registeredWithScrollMonitor else { return }
+        registeredWithScrollMonitor = false
+        Self.scrollMonitorClients -= 1
+        if Self.scrollMonitorClients == 0, let monitor = Self.sharedScrollMonitor {
+            NSEvent.removeMonitor(monitor)
+            Self.sharedScrollMonitor = nil
+        }
+    }
+
+    /// Routes a scroll event to the terminal under the pointer. Returns true if that
+    /// terminal handled it (and the event should be swallowed), false to let normal
+    /// dispatch — and SwiftTerm's native scrollback — handle it.
+    @MainActor
+    private static func routeScroll(
+        deltaY: CGFloat, precise: Bool, modifiers: NSEvent.ModifierFlags,
+        locationInWindow: NSPoint, windowNumber: Int
+    ) -> Bool {
+        guard let window = NSApp.window(withWindowNumber: windowNumber),
+              let hit = window.contentView?.hitTest(locationInWindow),
+              let terminal = enclosingTerminalView(hit) else { return false }
+        return terminal.forwardWheel(
+            deltaY: deltaY, precise: precise, modifiers: modifiers, locationInWindow: locationInWindow)
+    }
+
+    /// The nearest terminal view enclosing `view` (which may be a subview such as the
+    /// caret or scroller returned by `hitTest`), or nil if `view` isn't inside one.
+    private static func enclosingTerminalView(_ view: NSView) -> ReadyDetectingTerminalView? {
+        var node: NSView? = view
+        while let current = node {
+            if let terminal = current as? ReadyDetectingTerminalView { return terminal }
+            node = current.superview
+        }
+        return nil
+    }
+
+    /// Forwards the scroll to this terminal's program as a mouse-wheel report when it is
+    /// tracking the mouse. Returns true if handled (and the event should be swallowed).
+    private func forwardWheel(
+        deltaY: CGFloat, precise: Bool, modifiers: NSEvent.ModifierFlags, locationInWindow: NSPoint
+    ) -> Bool {
+        guard allowMouseReporting, let terminal, terminal.mouseMode != .off else { return false }
+        // Shift+scroll is the conventional escape hatch back to SwiftTerm's local
+        // scrollback while a program is tracking the mouse. (That scrollback only holds
+        // content for normal-buffer programs; an alternate-buffer TUI like Claude Code
+        // has none, so there it's a deliberate no-op rather than a forwarded scroll.)
+        if modifiers.contains(.shift) { return false }
+        guard deltaY != 0 else { return false }
+
+        let pointsPerNotch: CGFloat = precise ? Self.trackpadPointsPerNotch : 1
+        scrollWheelAccumulator += deltaY
+        let notches = Int(scrollWheelAccumulator / pointsPerNotch)
+        guard notches != 0 else { return true }
+        scrollWheelAccumulator -= CGFloat(notches) * pointsPerNotch
+
+        // deltaY > 0 is a scroll-up gesture → wheel up (button 4); < 0 → wheel down (5).
+        let button = notches > 0 ? 4 : 5
+        let buttonFlags = terminal.encodeButton(
+            button: button, release: false,
+            shift: false, meta: modifiers.contains(.option), control: modifiers.contains(.control))
+        let cell = wheelReportCell(at: locationInWindow, terminal: terminal)
+        for _ in 0 ..< abs(notches) {
+            terminal.sendEvent(buttonFlags: buttonFlags, x: cell.col, y: cell.row)
+        }
+        return true
+    }
+
+    /// The (column, row) under the pointer, reported as the mouse position in wheel
+    /// events. SwiftTerm's exact cell metrics are module-internal, so derive an
+    /// approximation from the view bounds and terminal dimensions — precise enough for
+    /// wheel reports, which programs use mainly to decide scroll direction.
+    private func wheelReportCell(at locationInWindow: NSPoint, terminal: Terminal) -> (col: Int, row: Int) {
+        let dims = terminal.getDims()
+        let point = convert(locationInWindow, from: nil)
+        let cellWidth = bounds.width / CGFloat(max(dims.cols, 1))
+        let cellHeight = bounds.height / CGFloat(max(dims.rows, 1))
+        guard cellWidth > 0, cellHeight > 0 else { return (0, 0) }
+        let col = min(max(0, Int(point.x / cellWidth)), dims.cols - 1)
+        // AppKit's y origin is bottom-left; terminal rows count from the top.
+        let row = min(max(0, Int((bounds.height - point.y) / cellHeight)), dims.rows - 1)
+        return (col, row)
+    }
 }
 
 /// A reusable SwiftUI pane that renders a live terminal rooted at a workspace path.
