@@ -52,6 +52,16 @@ struct SplitView: NSViewControllerRepresentable {
 
         for pane in panes {
             let hosting = NSHostingController(rootView: pane.content)
+            // Let the split view drive each pane's size purely from divider positions. By default an
+            // `NSHostingController` reports its SwiftUI content's intrinsic size, which `NSSplitView`
+            // honors — fine for a pane that fills the window, but when a pane *hosts another*
+            // `SplitView` (the file-browser column splits into tree + changed-files, #28), the inner
+            // split's flexible `List` content pushes an intrinsic height up through its hosting
+            // controller. Dragging the inner divider then fights that intrinsic sizing — every pane
+            // shrinks during the drag and AppKit snaps back to the intrinsic layout on release, so the
+            // drag never commits. Clearing `sizingOptions` removes that intrinsic-size influence, so
+            // nested splits resize and persist like the top-level one.
+            hosting.sizingOptions = []
             context.coordinator.hostingControllers.append(hosting)
             let item = NSSplitViewItem(viewController: hosting)
             item.minimumThickness = pane.minThickness
