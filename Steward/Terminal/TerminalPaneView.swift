@@ -27,6 +27,11 @@ final class TerminalController: ObservableObject {
     /// attention. Set by the owner after init.
     var onBell: (() -> Void)?
 
+    /// Called on the main actor each time the running program produces output. Forwarded from
+    /// the terminal view's `onOutput`; the session manager uses it as the workspace's "last pty
+    /// activity" timestamp for idle-eviction (#17). Set by the owner after init.
+    var onActivity: (() -> Void)?
+
     /// True while the shell process is alive.
     ///
     /// `terminate()` is synchronous and, in SwiftTerm 1.13, cancels the process
@@ -77,6 +82,9 @@ final class TerminalController: ObservableObject {
         // Forward the view's BEL callback through this controller's `onBell`, so the owner
         // wires attention against the controller rather than reaching into its terminal view.
         self.terminalView.onBell = { [weak self] in self?.onBell?() }
+        // Forward the view's output callback through this controller's `onActivity`, so the
+        // owner tracks activity against the controller rather than the terminal view.
+        self.terminalView.onOutput = { [weak self] in self?.onActivity?() }
         // Drop SwiftTerm's default black background for the app's text colors so the terminal
         // blends with the editor instead of standing out as a black box (#43). The view re-applies
         // these whenever its effective appearance changes, so it tracks light/dark.
@@ -220,8 +228,14 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
     /// `bell(source:)` on the main thread, so this runs on the main actor.
     var onBell: (() -> Void)?
 
+    /// Invoked each time the child process produces output (every `dataReceived`). The
+    /// session manager uses this as a "last pty activity" signal for idle-eviction (#17).
+    /// Delivered on the main thread (the `LocalProcess` default dispatch queue).
+    var onOutput: (() -> Void)?
+
     override func dataReceived(slice: ArraySlice<UInt8>) {
         super.dataReceived(slice: slice)
+        onOutput?()
         guard !didFireFirstOutput else { return }
         didFireFirstOutput = true
         let callback = onFirstOutput
