@@ -110,7 +110,7 @@ final class WorkspaceFilesManagerTests: XCTestCase {
     func testExpansionSurvivesWorkspaceSwitch() {
         let manager = WorkspaceFilesManager(defaults: defaults)
         let dir = tempDir.appendingPathComponent("src", isDirectory: true)
-        manager.session(for: "ws").expansion.binding(for: dir).wrappedValue = true
+        manager.session(for: "ws").expansion.folder(for: dir).isExpanded = true
 
         // Switching away and back resolves the same retained session.
         XCTAssertTrue(manager.session(for: "ws").expansion.expandedDirectories.contains(dir))
@@ -122,7 +122,7 @@ final class WorkspaceFilesManagerTests: XCTestCase {
     func testExpansionIsNotPersistedAcrossRelaunch() {
         let manager = WorkspaceFilesManager(defaults: defaults)
         let session = manager.session(for: "ws")
-        session.expansion.binding(for: tempDir.appendingPathComponent("src")).wrappedValue = true
+        session.expansion.folder(for: tempDir.appendingPathComponent("src")).isExpanded = true
         session.tabs.openInNewTab(fileA) // a file, which *is* persisted
 
         let relaunched = WorkspaceFilesManager(defaults: defaults).session(for: "ws")

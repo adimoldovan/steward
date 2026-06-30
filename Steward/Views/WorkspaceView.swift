@@ -143,8 +143,9 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// The editable buffers behind the open tabs, retained alongside `tabs` in the files session.
     let documents: FileDocumentStore
 
-    /// The browser's expanded-folder set, retained in the files session so expansion survives a
-    /// workspace switch. Forwarded to `FileBrowserView`, which observes it.
+    /// The browser's per-folder expansion store, retained in the files session so expansion survives
+    /// a workspace switch. Forwarded to `FileBrowserView`, which passes each directory row its own
+    /// `FolderExpansion` to observe (#44).
     let expansion: BrowserExpansion
 
     init(

@@ -60,9 +60,9 @@ final class WorkspaceFilesManager {
 }
 
 /// The file-browser/viewer state backing one workspace: the open `FileTabs`, their `FileDocument`
-/// buffers, and the `BrowserExpansion` set. Owned by `WorkspaceFilesManager` so all three survive
-/// workspace switches; the open files are also mirrored to `UserDefaults` so they survive an app
-/// restart (#38).
+/// buffers, and the per-folder `BrowserExpansion` store. Owned by `WorkspaceFilesManager` so all
+/// three survive workspace switches; the open files are also mirrored to `UserDefaults` so they
+/// survive an app restart (#38).
 @MainActor
 final class WorkspaceFilesSession {
     /// The files open as tabs, shared between browser and viewer.

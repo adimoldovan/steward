@@ -9,8 +9,10 @@ import SwiftUI
 ///
 /// Expansion is driven by the injected `BrowserExpansion` rather than `OutlineGroup`'s internal
 /// state: `OutlineGroup` gives no external hook, so its expansion is lost when the browser is rebuilt
-/// on a workspace switch. Sourcing it from a retained set keyed by URL makes expanded folders persist
-/// across switches (#38) and stay valid across the watcher's wholesale tree rebuilds.
+/// on a workspace switch. Sourcing it from a retained, per-folder store keyed by URL makes expanded
+/// folders persist across switches (#38) and stay valid across the watcher's wholesale tree rebuilds.
+/// Each directory row observes only *its own* folder's state, so an expand/collapse re-renders just
+/// that folder's subtree rather than the whole tree (#44) — see `DirectoryRow`.
 ///
 /// The highlight is a `URL?` rather than a `FileNode` so it stays valid across a tree rebuild
 /// (the watcher in #11 replaces nodes wholesale): a URL identifies a file independently of which
@@ -31,7 +33,11 @@ struct FileBrowserView: View {
     /// switch (#38). Drives the recursive `DisclosureGroup` tree below — `OutlineGroup` keeps its
     /// expansion in transient view state with no external hook, so it can't persist across the
     /// browser being rebuilt on a switch.
-    @ObservedObject var expansion: BrowserExpansion
+    ///
+    /// Held as a plain reference, **not** `@ObservedObject`: this view must *not* re-render on every
+    /// expand/collapse. Instead each `DirectoryRow` observes only its own folder's `FolderExpansion`,
+    /// so a toggle re-renders just that folder's subtree rather than the whole visible tree (#44).
+    let expansion: BrowserExpansion
 
     /// Single click (or keyboard move) onto a row: open it in the viewer's preview tab.
     let onOpen: (URL) -> Void
@@ -153,20 +159,22 @@ struct FileBrowserView: View {
     }
 }
 
-/// One node of the file tree, recursively. A directory with children renders as a `DisclosureGroup`
-/// whose nested `ForEach` produces its child rows (the List-aware shapes — `DisclosureGroup` and the
-/// `ForEach` inside it — let `List` flatten the subtree into real, selectable rows); files and empty
-/// directories are plain leaf rows. Expansion is bound to the shared `BrowserExpansion` (keyed by
-/// folder URL) rather than `DisclosureGroup`'s own `@State`, so it survives a workspace switch and
-/// the watcher's tree rebuilds (#38). Children load lazily: a directory's `children` is read to
+/// One node of the file tree, recursively. Dispatches on kind: a directory with children becomes a
+/// `DirectoryRow` (a `DisclosureGroup` that observes *its own* folder's expansion); files and empty
+/// directories are plain leaf rows. Routing the directory case through its own view is what scopes
+/// expansion observation to a single folder — only a `DirectoryRow` observes a `FolderExpansion`, so
+/// a toggle invalidates just that row's subtree, not every realized row the way each row observing a
+/// shared `BrowserExpansion` did (#44). Children load lazily: a directory's `children` is read to
 /// decide whether it gets a disclosure triangle (mirroring what `OutlineGroup` did), but a collapsed
 /// folder's subtree isn't walked until it's expanded.
 private struct FileNodeRow: View {
     let node: FileNode
     let root: URL
 
-    /// Shared expanded-folder set; observed so toggling a row's disclosure re-renders the tree.
-    @ObservedObject var expansion: BrowserExpansion
+    /// The retained per-folder expansion store. Held as a plain reference, **not** observed: this
+    /// row only passes it down, and — for a directory — hands the row's own `FolderExpansion` to the
+    /// observing `DirectoryRow`. Observing it here would reintroduce the whole-tree churn (#44).
+    let expansion: BrowserExpansion
 
     /// Select a row (drives the `List` highlight and, via the browser, opens the preview tab).
     let onSelect: (URL) -> Void
@@ -175,41 +183,79 @@ private struct FileNodeRow: View {
     let onOpenInNewTab: (URL) -> Void
 
     var body: some View {
-        // A directory with at least one child becomes a `DisclosureGroup`; files and empty
-        // directories are plain rows (no triangle), matching how `OutlineGroup` rendered a leaf vs
-        // an empty listing. Reading `children` here is the same one-level-ahead load the old
+        // A directory with at least one child becomes a `DirectoryRow` (a `DisclosureGroup`); files
+        // and empty directories are plain rows (no triangle), matching how `OutlineGroup` rendered a
+        // leaf vs an empty listing. Reading `children` here is the same one-level-ahead load the old
         // `OutlineGroup(children:)` performed on every visible directory row.
         if node.isDirectory, !(node.children ?? []).isEmpty {
-            DisclosureGroup(isExpanded: expansion.binding(for: node.url)) {
-                ForEach(node.children ?? []) { child in
-                    FileNodeRow(
-                        node: child,
-                        root: root,
-                        expansion: expansion,
-                        onSelect: onSelect,
-                        onOpenInNewTab: onOpenInNewTab
-                    )
-                }
-            } label: {
-                taggedRow
-            }
+            DirectoryRow(
+                node: node,
+                root: root,
+                expansion: expansion,
+                folder: expansion.folder(for: node.url),
+                onSelect: onSelect,
+                onOpenInNewTab: onOpenInNewTab
+            )
         } else {
-            taggedRow
+            taggedRow(node: node, root: root, onSelect: onSelect, onOpenInNewTab: onOpenInNewTab)
         }
     }
+}
 
-    /// One tagged `FileRow`. The select/pin gestures live *inside* `FileRow`, scoped to the name
-    /// region only, so they don't fire when the trailing copy button is clicked (#32); the `.tag`
-    /// drives the `List`'s selection highlight for the whole row.
-    private var taggedRow: some View {
-        FileRow(
-            node: node,
-            root: root,
-            onSelect: { onSelect(node.url) },
-            onOpenInNewTab: { onOpenInNewTab(node.url) }
-        )
-        .tag(node.url)
+/// The directory case of a tree row: a `DisclosureGroup` bound to — and observing — *only this*
+/// folder's `FolderExpansion`. Because it observes a single per-folder object rather than a shared
+/// set, expanding or collapsing this folder re-renders just this row and the subtree its `ForEach`
+/// produces; sibling and ancestor rows observe different `FolderExpansion`s and stay put (#44). The
+/// List-aware shapes — `DisclosureGroup` and the `ForEach` inside it — let `List` flatten the
+/// subtree into real, selectable rows; the nested `ForEach` recurses back into `FileNodeRow`, so
+/// each child directory in turn observes its own folder.
+private struct DirectoryRow: View {
+    let node: FileNode
+    let root: URL
+
+    /// Passed straight through to child rows so the recursion can vend each child its own folder.
+    let expansion: BrowserExpansion
+
+    /// This folder's expansion state — observed, so a toggle re-renders this row's subtree only.
+    @ObservedObject var folder: FolderExpansion
+
+    let onSelect: (URL) -> Void
+    let onOpenInNewTab: (URL) -> Void
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $folder.isExpanded) {
+            ForEach(node.children ?? []) { child in
+                FileNodeRow(
+                    node: child,
+                    root: root,
+                    expansion: expansion,
+                    onSelect: onSelect,
+                    onOpenInNewTab: onOpenInNewTab
+                )
+            }
+        } label: {
+            taggedRow(node: node, root: root, onSelect: onSelect, onOpenInNewTab: onOpenInNewTab)
+        }
     }
+}
+
+/// One tagged `FileRow`, shared by the leaf and directory-label cases. The select/pin gestures live
+/// *inside* `FileRow`, scoped to the name region only, so they don't fire when the trailing copy
+/// button is clicked (#32); the `.tag` drives the `List`'s selection highlight for the whole row.
+@MainActor
+private func taggedRow(
+    node: FileNode,
+    root: URL,
+    onSelect: @escaping (URL) -> Void,
+    onOpenInNewTab: @escaping (URL) -> Void
+) -> some View {
+    FileRow(
+        node: node,
+        root: root,
+        onSelect: { onSelect(node.url) },
+        onOpenInNewTab: { onOpenInNewTab(node.url) }
+    )
+    .tag(node.url)
 }
 
 /// One row in the file tree: an icon, the entry name, and a copy-path button revealed on hover
