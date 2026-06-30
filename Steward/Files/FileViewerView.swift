@@ -524,24 +524,30 @@ private struct EditorPane: NSViewControllerRepresentable {
 }
 
 private extension EditorTheme {
-    /// A neutral editor theme resolved from system colors for `appearance`, so it tracks
-    /// light/dark rather than shipping a fixed palette. Every color is flattened into the sRGB
-    /// space first: `SourceEditor` reads color components (e.g. `brightnessComponent`) directly,
-    /// which **traps** on unresolved catalog colors like `textBackgroundColor`
-    /// ("-brightnessComponent not valid for the NSColor Catalog color"). Syntax colors mirror the
-    /// usual code-editor roles (keywords pink, types purple, strings red, comments green).
-    static func stewardDefault(for appearance: NSAppearance) -> EditorTheme {
-        // Resolve dynamic/catalog colors against `appearance`, then convert to a concrete sRGB
-        // color the editor can read components from.
-        func solid(_ color: NSColor) -> NSColor {
-            var resolved = color
-            appearance.performAsCurrentDrawingAppearance {
-                resolved = color.usingColorSpace(.sRGB) ?? color
-            }
-            return resolved
+    /// Resolve a dynamic/catalog color against `appearance`, then flatten it into the sRGB space.
+    /// `SourceEditor` reads color components (e.g. `brightnessComponent`) directly, which **traps**
+    /// on unresolved catalog colors like `textBackgroundColor` ("-brightnessComponent not valid for
+    /// the NSColor Catalog color"), so every theme color goes through here first.
+    static func solid(_ color: NSColor, for appearance: NSAppearance) -> NSColor {
+        var resolved = color
+        appearance.performAsCurrentDrawingAppearance {
+            resolved = color.usingColorSpace(.sRGB) ?? color
         }
+        return resolved
+    }
+
+    /// A theme `Attribute` from a system color resolved for `appearance` (see `solid`).
+    static func attr(_ color: NSColor, for appearance: NSAppearance, bold: Bool = false, italic: Bool = false) -> Attribute {
+        Attribute(color: solid(color, for: appearance), bold: bold, italic: italic)
+    }
+
+    /// A neutral editor theme resolved from system colors for `appearance`, so it tracks
+    /// light/dark rather than shipping a fixed palette. Syntax colors mirror the usual code-editor
+    /// roles (keywords pink, types purple, strings red, comments green).
+    static func stewardDefault(for appearance: NSAppearance) -> EditorTheme {
+        func solid(_ color: NSColor) -> NSColor { Self.solid(color, for: appearance) }
         func attr(_ color: NSColor, bold: Bool = false, italic: Bool = false) -> Attribute {
-            Attribute(color: solid(color), bold: bold, italic: italic)
+            Self.attr(color, for: appearance, bold: bold, italic: italic)
         }
         return EditorTheme(
             text: attr(.textColor),
@@ -560,6 +566,37 @@ private extension EditorTheme {
             strings: attr(.systemRed),
             characters: attr(.systemRed),
             comments: attr(.systemGreen, italic: true)
+        )
+    }
+
+    /// A diff-specific theme (#39): `DiffHighlightProvider` repurposes the editor's capture slots as
+    /// unified-diff line colors — additions green, deletions red, hunk headers teal/bold, and the
+    /// `diff`/`index`/`+++`/`---` file-header lines a muted gray. Context lines carry no capture, so
+    /// they fall back to the plain `text` color. Background/selection match `stewardDefault` so the
+    /// diff sits in the same editor chrome. (Unlike `stewardDefault`, additions aren't italicised —
+    /// a whole green italic line reads as off rather than as code-comment styling.)
+    static func stewardDiff(for appearance: NSAppearance) -> EditorTheme {
+        func solid(_ color: NSColor) -> NSColor { Self.solid(color, for: appearance) }
+        func attr(_ color: NSColor, bold: Bool = false, italic: Bool = false) -> Attribute {
+            Self.attr(color, for: appearance, bold: bold, italic: italic)
+        }
+        return EditorTheme(
+            text: attr(.textColor),
+            insertionPoint: solid(.textColor),
+            invisibles: attr(.tertiaryLabelColor),
+            background: solid(.textBackgroundColor),
+            lineHighlight: solid(NSColor.textColor.withAlphaComponent(0.06)),
+            selection: solid(.selectedTextBackgroundColor),
+            keywords: attr(.systemTeal, bold: true),     // hunk headers (`@@`)
+            commands: attr(.systemBlue),                 // unused by diff captures
+            types: attr(.secondaryLabelColor),           // file-header / metadata lines
+            attributes: attr(.systemTeal),
+            variables: attr(.textColor),
+            values: attr(.systemOrange),
+            numbers: attr(.systemOrange),
+            strings: attr(.systemRed),                   // deletions (`-`)
+            characters: attr(.systemRed),
+            comments: attr(.systemGreen)                 // additions (`+`)
         )
     }
 }
@@ -687,10 +724,12 @@ private struct DiffPane: View {
 }
 
 /// A read-only, selectable text view rendering a unified diff (#37). Wraps `CodeEditSourceEditor`'s
-/// `TextViewController` with `behavior.isEditable = false`. There's no tree-sitter `diff` grammar,
-/// so the diff shows as plain monospaced text — still the familiar `+`/`-` unified-diff format.
-/// Unlike `EditorPane`, it needs no write-back coordinator or shared-controller reuse: a diff is
-/// transient and read-only, so letting SwiftUI recreate the view on a switch is fine.
+/// `TextViewController` with `behavior.isEditable = false`. CodeEditLanguages ships no tree-sitter
+/// `diff` grammar, so in place of the default tree-sitter highlighter it installs a
+/// `DiffHighlightProvider` that colors each line by its `+`/`-`/`@@`/header marker (#39), paired
+/// with the `stewardDiff` theme. Unlike `EditorPane`, it needs no write-back coordinator or
+/// shared-controller reuse: a diff is transient and read-only, so letting SwiftUI recreate the view
+/// on a switch is fine.
 private struct DiffTextView: NSViewControllerRepresentable {
     let text: String
 
@@ -702,7 +741,8 @@ private struct DiffTextView: NSViewControllerRepresentable {
             string: text,
             language: .default,
             configuration: configuration(for: nsAppearance),
-            cursorPositions: []
+            cursorPositions: [],
+            highlightProviders: [DiffHighlightProvider()]
         )
     }
 
@@ -720,7 +760,7 @@ private struct DiffTextView: NSViewControllerRepresentable {
     private func configuration(for appearance: NSAppearance) -> SourceEditorConfiguration {
         SourceEditorConfiguration(
             appearance: .init(
-                theme: .stewardDefault(for: appearance),
+                theme: .stewardDiff(for: appearance),
                 font: .monospacedSystemFont(ofSize: 12, weight: .regular),
                 wrapLines: false
             ),
