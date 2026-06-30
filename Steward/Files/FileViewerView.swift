@@ -68,22 +68,43 @@ struct FileViewerView: View {
             // Refresh every clean cached buffer that changed on disk (the active editor and any
             // background tabs); dirty buffers are left untouched by `reconcile`.
             documents.reconcile(changedPaths: changedPaths)
-            // And bump the QuickLook reload token when the *active* (non-text) file changed.
-            guard let active = tabs.activeURL,
+            // And bump the QuickLook reload token when the *active* (non-text) file changed. Only a
+            // file tab shows QuickLook; a diff tab renders its own view, so skip it there.
+            guard case .file(let active) = tabs.active,
                   changedPaths.contains(active.resolvingSymlinksInPath().path) else { return }
             reloadToken += 1
         }
     }
 
-    /// Save the active tab's buffer, if it's an editable file. Failures are surfaced via the dirty
-    /// dot staying lit rather than an alert (a follow-up could add error reporting).
+    /// Save the active tab's buffer, if it's an editable file. A diff tab is read-only and has no
+    /// buffer, so Cmd-S is a no-op there — guarding on `.file` also avoids lazily creating (and
+    /// writing back) a `FileDocument` for a diff's underlying path, which no tab tracks. Failures are
+    /// surfaced via the dirty dot staying lit rather than an alert (a follow-up could add reporting).
     private func saveActiveDocument() {
-        guard let active = tabs.activeURL else { return }
-        try? documents.document(for: active).save()
+        guard case .file(let url) = tabs.active else { return }
+        try? documents.document(for: url).save()
     }
 
     @ViewBuilder
     private var previewContent: some View {
+        // A diff tab (#37) shows the read-only git diff rather than the file's contents. Keyed on
+        // the source so switching between two diffs rebuilds with a clean loading state.
+        //
+        // This `if/else` gives the diff and file branches distinct SwiftUI identity, so crossing the
+        // file↔diff boundary rebuilds the editor's `TextViewController`. That's an accepted, bounded
+        // cost: the editor-reuse that avoids the file-switch freeze (#21) still holds for the common
+        // file↔file path; only the occasional diff boundary pays a single rebuild (the same cost as
+        // first opening that file), not one per navigation.
+        if case .diff(let source) = tabs.active {
+            DiffPane(source: source, changeToken: changeToken)
+                .id(source)
+        } else {
+            fileContent
+        }
+    }
+
+    @ViewBuilder
+    private var fileContent: some View {
         switch Self.previewState(for: tabs.activeURL) {
         case .file(let url):
             // Edit text files; fall back to QuickLook for images/PDFs/binaries that have no buffer.
@@ -176,25 +197,45 @@ private struct FileTabBar: View {
             HStack(spacing: 0) {
                 ForEach(Array(tabs.tabs.enumerated()), id: \.element.id) { index, tab in
                     if index > 0 { Divider() }
-                    FileTabChip(
-                        tab: tab,
-                        document: documents.document(for: tab.url),
-                        isActive: tab.url == tabs.activeURL,
-                        onSelect: { tabs.activeURL = tab.url },
-                        onClose: {
-                            tabs.close(tab.url)
-                            documents.forget(tab.url)
-                        }
-                    )
+                    chip(for: tab)
                 }
             }
         }
         .frame(height: 30)
         .background(.bar)
     }
+
+    /// A file tab shows a dirty dot driven by its `FileDocument`; a diff tab (#37) is read-only with
+    /// no buffer, so it renders the lighter `DiffTabChip` instead.
+    @ViewBuilder
+    private func chip(for tab: FileTabs.Tab) -> some View {
+        let isActive = tab.content == tabs.active
+        switch tab.content {
+        case .file(let url):
+            FileTabChip(
+                tab: tab,
+                document: documents.document(for: url),
+                isActive: isActive,
+                onSelect: { tabs.activate(tab.content) },
+                onClose: {
+                    tabs.close(tab.content)
+                    documents.forget(url)
+                }
+            )
+        case .diff:
+            DiffTabChip(
+                tab: tab,
+                isActive: isActive,
+                onSelect: { tabs.activate(tab.content) },
+                // A diff tab holds no buffer; closing it must not drop a file tab's buffer for the
+                // same path, so nothing is forgotten here.
+                onClose: { tabs.close(tab.content) }
+            )
+        }
+    }
 }
 
-/// One tab in `FileTabBar`: the file name, an unsaved-edits dot, and a close button. The close
+/// One file tab in `FileTabBar`: the file name, an unsaved-edits dot, and a close button. The close
 /// button shows on hover or when active; while not hovering, an unsaved file shows a dot in its
 /// place (VS Code convention). Observes its `FileDocument` so the dot tracks dirty state live.
 private struct FileTabChip: View {
@@ -208,7 +249,7 @@ private struct FileTabChip: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(tab.url.lastPathComponent)
+            Text(tab.content.title)
                 .font(.callout)
                 .italic(tab.isPreview)
                 .lineLimit(1)
@@ -222,8 +263,8 @@ private struct FileTabChip: View {
                 }
                 .buttonStyle(.borderless)
                 .opacity(hovering || (isActive && !document.isDirty) ? 1 : 0)
-                .help("Close \(tab.url.lastPathComponent)")
-                .accessibilityLabel("Close \(tab.url.lastPathComponent)")
+                .help("Close \(tab.content.title)")
+                .accessibilityLabel("Close \(tab.content.title)")
 
                 Image(systemName: "circle.fill")
                     .font(.system(size: 7))
@@ -240,6 +281,49 @@ private struct FileTabChip: View {
         .onTapGesture(perform: onSelect)
         .onHover { hovering = $0 }
         .accessibilityIdentifier("file-tab-\(tab.url.lastPathComponent)")
+    }
+}
+
+/// One diff tab in `FileTabBar` (#37): a leading diff glyph, the labelled title (e.g.
+/// `Cart.swift (Staged)`), and a close button. A diff is read-only with no editable buffer, so —
+/// unlike `FileTabChip` — there's no `FileDocument` to observe and no unsaved-edits dot.
+private struct DiffTabChip: View {
+    let tab: FileTabs.Tab
+    let isActive: Bool
+    let onSelect: () -> Void
+    let onClose: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "plusminus")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+
+            Text(tab.content.title)
+                .font(.callout)
+                .italic(tab.isPreview)
+                .lineLimit(1)
+                .foregroundStyle(isActive ? .primary : .secondary)
+
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.caption2)
+            }
+            .buttonStyle(.borderless)
+            .opacity(hovering || isActive ? 1 : 0)
+            .frame(width: 14)
+            .help("Close \(tab.content.title)")
+            .accessibilityLabel("Close \(tab.content.title)")
+        }
+        .padding(.horizontal, 10)
+        .frame(maxHeight: .infinity)
+        .background(isActive ? Color.accentColor.opacity(0.18) : Color.clear)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
+        .onHover { hovering = $0 }
+        .accessibilityIdentifier("diff-tab-\(tab.content.title)")
     }
 }
 
@@ -535,5 +619,118 @@ private struct QuickLookPreview: NSViewRepresentable {
     // closing keeps QuickLook's file handles from lingering).
     static func dismantleNSView(_ nsView: QLPreviewView, coordinator: Coordinator) {
         nsView.close()
+    }
+}
+
+/// The read-only git-diff view for an active diff tab (#37). Loads the unified diff via
+/// `GitDiffReader` and re-reads it whenever the workspace watcher reports a change (`changeToken`),
+/// so staging the file, editing it, or committing updates the diff in place. The parent keys this
+/// on the `DiffSource` (via `.id`), so switching to a *different* diff rebuilds with a fresh loading
+/// state rather than briefly showing the previous file's diff.
+private struct DiffPane: View {
+    let source: DiffSource
+    let changeToken: Int
+
+    @State private var state: LoadState = .loading
+
+    enum LoadState: Equatable {
+        case loading
+        case loaded(String)
+        case empty
+        case failed
+    }
+
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Read on first appearance and on every watcher change. Deliberately *not* reset to
+            // `.loading` on a refresh: the prior diff stays on screen until the new read returns, so
+            // the frequent change-token bumps (git rewrites `.git/` constantly) don't flash the view
+            // blank. A new `DiffSource` instead resets the state, via the parent's `.id(source)`.
+            .task(id: changeToken) {
+                let result = await GitDiffReader.read(source)
+                // A newer change token cancels this task and starts a fresh read; bail before
+                // assigning so a slower, now-superseded read can't overwrite newer diff state with a
+                // stale result. (`GitDiffReader` isn't cancellation-aware — the git process still
+                // finishes — but its result is simply discarded.)
+                guard !Task.isCancelled else { return }
+                switch result {
+                case .diff(let text): state = .loaded(text)
+                case .empty: state = .empty
+                case .failed: state = .failed
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch state {
+        case .loading:
+            // The single frame before the first read completes.
+            Color.clear
+        case .loaded(let diff):
+            DiffTextView(text: diff)
+        case .empty:
+            ContentUnavailableView(
+                "No Changes",
+                systemImage: "checkmark.circle",
+                description: Text("\(source.fileName) has no \(source.staged ? "staged" : "unstaged") changes.")
+            )
+        case .failed:
+            ContentUnavailableView(
+                "Diff Unavailable",
+                systemImage: "exclamationmark.triangle",
+                description: Text("Couldn't read the diff for \(source.fileName).")
+            )
+        }
+    }
+}
+
+/// A read-only, selectable text view rendering a unified diff (#37). Wraps `CodeEditSourceEditor`'s
+/// `TextViewController` with `behavior.isEditable = false`. There's no tree-sitter `diff` grammar,
+/// so the diff shows as plain monospaced text — still the familiar `+`/`-` unified-diff format.
+/// Unlike `EditorPane`, it needs no write-back coordinator or shared-controller reuse: a diff is
+/// transient and read-only, so letting SwiftUI recreate the view on a switch is fine.
+private struct DiffTextView: NSViewControllerRepresentable {
+    let text: String
+
+    /// Read so the theme recomputes when the user switches light/dark.
+    @Environment(\.colorScheme) private var colorScheme
+
+    func makeNSViewController(context: Context) -> TextViewController {
+        TextViewController(
+            string: text,
+            language: .default,
+            configuration: configuration(for: nsAppearance),
+            cursorPositions: []
+        )
+    }
+
+    func updateNSViewController(_ controller: TextViewController, context: Context) {
+        // The diff text changes when the watcher triggers a re-read; push it into the existing view.
+        if controller.text != text {
+            controller.setText(text)
+        }
+        let configuration = configuration(for: nsAppearance)
+        if controller.configuration != configuration {
+            controller.configuration = configuration
+        }
+    }
+
+    private func configuration(for appearance: NSAppearance) -> SourceEditorConfiguration {
+        SourceEditorConfiguration(
+            appearance: .init(
+                theme: .stewardDefault(for: appearance),
+                font: .monospacedSystemFont(ofSize: 12, weight: .regular),
+                wrapLines: false
+            ),
+            // Read-only but still selectable, so the diff can be copied.
+            behavior: .init(isEditable: false),
+            layout: .init(additionalTextInsets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8))
+        )
+    }
+
+    private var nsAppearance: NSAppearance {
+        NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua) ?? NSApp.effectiveAppearance
     }
 }

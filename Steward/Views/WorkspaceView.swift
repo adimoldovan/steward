@@ -154,7 +154,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
                             SplitView.Pane(minThickness: 100, weight: 1) {
                                 ChangedFilesView(
                                     root: root,
-                                    onOpen: openInPreview,
+                                    onOpenDiff: openDiffInPreview,
                                     changeToken: watcher.changeCount
                                 )
                             },
@@ -183,17 +183,25 @@ private struct WorkspaceSplit<Terminals: View>: View {
         )
     }
 
-    /// Open `url` in the viewer's reusable preview tab — the single-click action shared by the file
-    /// browser and the changed-files pane, so both behave identically.
-    ///
-    /// Replacing the preview tab orphans the displaced file's buffer; drop it so browsing doesn't
-    /// accumulate `FileDocument`s indefinitely. A *dirty* displaced buffer is kept, so unsaved edits
-    /// in a preview tab survive opening another file and are still there if it's reopened.
+    /// Open `url` in the viewer's reusable preview tab — the file browser's single-click action.
     private func openInPreview(_ url: URL) {
-        if let displaced = tabs.open(url),
-           !documents.document(for: displaced).isDirty {
-            documents.forget(displaced)
-        }
+        cleanUp(displaced: tabs.open(url))
+    }
+
+    /// Open a changed file's diff in the viewer's reusable preview tab (#37) — the changed-files
+    /// pane's single-click action. Shares the one preview slot with `openInPreview`, so opening a
+    /// diff and opening a file replace each other there.
+    private func openDiffInPreview(_ source: DiffSource) {
+        cleanUp(displaced: tabs.openDiff(source))
+    }
+
+    /// Drop the buffer of the content displaced from the preview slot, so browsing doesn't
+    /// accumulate `FileDocument`s indefinitely. Only file tabs have a buffer (a diff tab holds
+    /// none), and a *dirty* displaced buffer is kept — unsaved edits in a preview tab survive
+    /// opening another file and are still there if it's reopened.
+    private func cleanUp(displaced: FileTabs.Content?) {
+        guard case .file(let url) = displaced, !documents.document(for: url).isDirty else { return }
+        documents.forget(url)
     }
 }
 

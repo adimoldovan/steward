@@ -1,78 +1,162 @@
 import Foundation
 
-/// The files open as tabs in the file viewer, with VS Code-style *preview* semantics that give
-/// the browser's single- vs double-click their meaning:
+/// The tabs open in the file viewer, with VS Code-style *preview* semantics that give the browser's
+/// single- vs double-click their meaning. A tab shows either a **file** (the browser's editable
+/// content) or a **diff** (the changed-files pane's read-only git diff, #37):
 ///
-/// - A **single click** opens the file in the one reusable *preview* tab, replacing whatever it
+/// - A **single click** opens its content in the one reusable *preview* tab, replacing whatever it
 ///   last showed — never touching a pinned tab ("on click it will replace the open file").
 /// - A **double click** *pins* the file as its own permanent tab ("on double click it will open
 ///   as a new tab").
 ///
-/// At most one preview tab exists at a time; pinned tabs persist until closed. Because single
-/// click only ever rewrites the preview slot, the browser can safely fire `open` *then*
-/// `openInNewTab` on a double click (a double click is a single click plus a second): the first
-/// parks the file in the preview slot, the second promotes that same file to pinned — no pinned
-/// tab is ever lost. A reference type (`@StateObject` in the view) so both browser and viewer
-/// share one tab set; the transitions are pure and unit-tested directly.
+/// At most one preview tab exists at a time; pinned tabs persist until closed. Because single click
+/// only ever rewrites the preview slot, the browser can safely fire `open` *then* `openInNewTab` on
+/// a double click (a double click is a single click plus a second): the first parks the file in the
+/// preview slot, the second promotes that same file to pinned — no pinned tab is ever lost. A
+/// reference type (`@StateObject` in the view) so browser, changed-files pane, and viewer share one
+/// tab set; the transitions are pure and unit-tested directly.
 @MainActor
 final class FileTabs: ObservableObject {
-    /// One open file. `isPreview` marks the single reusable slot a single click rewrites, as
-    /// opposed to a pinned tab. `url`-identified so the same file never opens twice.
+    /// What a tab shows: a file's editable contents, or a read-only git diff (#37). A `file` and a
+    /// `diff` of the same path are distinct tabs, as are a path's staged and unstaged diffs — the
+    /// `DiffSource` carries the side.
+    enum Content: Hashable {
+        case file(URL)
+        case diff(DiffSource)
+
+        /// The file this tab refers to — the path on disk for a file tab, the changed file for a
+        /// diff tab. Drives the browser's row highlight and the displaced-buffer cleanup.
+        var url: URL {
+            switch self {
+            case .file(let url): return url
+            case .diff(let source): return source.fileURL
+            }
+        }
+
+        /// The tab's title in the tab bar: the file name, or the diff's labelled name.
+        var title: String {
+            switch self {
+            case .file(let url): return url.lastPathComponent
+            case .diff(let source): return source.title
+            }
+        }
+
+        var isDiff: Bool {
+            if case .diff = self { return true }
+            return false
+        }
+    }
+
+    /// One open tab. `isPreview` marks the single reusable slot a single click rewrites, as opposed
+    /// to a pinned tab. `content`-identified so the same file (or diff) never opens twice.
     struct Tab: Identifiable, Equatable {
-        let url: URL
+        let content: Content
         var isPreview: Bool
-        var id: URL { url }
+        var id: Content { content }
+        /// The file this tab refers to (a file tab's path, or a diff tab's changed file).
+        var url: URL { content.url }
     }
 
     /// The open tabs, left-to-right.
     @Published private(set) var tabs: [Tab] = []
 
-    /// The active tab's file — what the viewer previews and the browser highlights. `nil` when no
-    /// tabs are open.
-    @Published var activeURL: URL?
+    /// The active tab's content — what the viewer shows. `nil` when no tabs are open.
+    @Published private(set) var active: Content?
 
-    /// Single click: show `url` in the reusable preview tab, replacing its prior content. If `url`
-    /// is already open (preview or pinned), just activate that tab rather than duplicating it.
+    /// The active tab's file URL — what the browser highlights. Computed over `active` so the file
+    /// browser can keep binding to a `URL?` even though a tab may now hold a diff.
     ///
-    /// Returns the URL of the file that was *displaced* from the preview slot, if any — the caller
-    /// can drop that file's cached buffer, since replacing the preview tab is the common
-    /// single-click/arrow-key path and the displaced file is no longer open anywhere. Returns `nil`
-    /// when nothing was displaced (the file was already open, or a fresh preview tab was appended).
-    @discardableResult
-    func open(_ url: URL) -> URL? {
-        if tabs.contains(where: { $0.url == url }) {
-            activeURL = url
+    /// Reading yields the active tab's file **only when it's a file tab**; a diff tab reads as `nil`.
+    /// That's deliberate: a diff isn't the editable file, so it shouldn't highlight (and thereby
+    /// "lock") that file's browser row — if it did, single-clicking the highlighted row would be a
+    /// no-op (the browser only opens on a *selection change*), and the user couldn't open the
+    /// editable file while its diff is on screen. Clearing the highlight keeps that click working.
+    ///
+    /// Writing selects that file's open tab; the browser never opens a new tab this way — it opens
+    /// via `onOpen` — so a URL with no matching tab leaves the selection as is rather than parking a
+    /// junk tab.
+    var activeURL: URL? {
+        get {
+            if case .file(let url) = active { return url }
             return nil
         }
-        let tab = Tab(url: url, isPreview: true)
-        defer { activeURL = url }
+        set {
+            guard let newValue else { active = nil; return }
+            // Prefer the file tab for this URL; fall back to a diff tab on the same path.
+            if let tab = tabs.first(where: { $0.content == .file(newValue) }) ?? tabs.first(where: { $0.url == newValue }) {
+                active = tab.content
+            }
+        }
+    }
+
+    /// Single click on a file: show it in the reusable preview tab, replacing its prior content. If
+    /// it's already open (preview or pinned), just activate that tab rather than duplicating it.
+    @discardableResult
+    func open(_ url: URL) -> Content? {
+        replacePreview(with: .file(url))
+    }
+
+    /// Single click on a changed-files row: show that file's diff in the reusable preview tab (#37),
+    /// replacing its prior content. Same preview semantics as `open` — one shared preview slot holds
+    /// whichever was opened last, a file or a diff.
+    @discardableResult
+    func openDiff(_ source: DiffSource) -> Content? {
+        replacePreview(with: .diff(source))
+    }
+
+    /// Show `content` in the preview slot, replacing whatever it held. If `content` is already open
+    /// (preview or pinned), just activate it. Returns the content *displaced* from the preview slot,
+    /// if any — the caller drops that file's cached buffer, since replacing the preview slot is the
+    /// common single-click path and the displaced content is no longer open anywhere. Returns `nil`
+    /// when nothing was displaced (it was already open, or a fresh preview tab was appended).
+    private func replacePreview(with content: Content) -> Content? {
+        if tabs.contains(where: { $0.content == content }) {
+            active = content
+            return nil
+        }
+        let tab = Tab(content: content, isPreview: true)
+        defer { active = content }
         guard let previewIndex = tabs.firstIndex(where: { $0.isPreview }) else {
             tabs.append(tab)
             return nil
         }
-        let displaced = tabs[previewIndex].url
+        let displaced = tabs[previewIndex].content
         tabs[previewIndex] = tab
         return displaced
+    }
+
+    /// Make `content`'s tab the active one — the tab bar's click-to-switch. A no-op if no such tab
+    /// is open.
+    func activate(_ content: Content) {
+        guard tabs.contains(where: { $0.content == content }) else { return }
+        active = content
     }
 
     /// Double click: pin `url` as a permanent tab. If it's already open as the preview tab, promote
     /// it in place; if already pinned, just activate it; otherwise append a new pinned tab.
     func openInNewTab(_ url: URL) {
-        if let index = tabs.firstIndex(where: { $0.url == url }) {
+        let content = Content.file(url)
+        if let index = tabs.firstIndex(where: { $0.content == content }) {
             tabs[index].isPreview = false
         } else {
-            tabs.append(Tab(url: url, isPreview: false))
+            tabs.append(Tab(content: content, isPreview: false))
         }
-        activeURL = url
+        active = content
     }
 
-    /// Close `url`'s tab. If it was the active one, activate the tab that slides into its slot (or
-    /// the new last tab), or clear the selection when none remain.
+    /// Close the file tab for `url`. A convenience over `close(_:)` for the browser/tests, which
+    /// speak in URLs; the viewer's tab bar closes by `Content` so it can target a diff tab too.
     func close(_ url: URL) {
-        guard let index = tabs.firstIndex(where: { $0.url == url }) else { return }
-        let wasActive = activeURL == url
+        close(.file(url))
+    }
+
+    /// Close `content`'s tab. If it was the active one, activate the tab that slides into its slot
+    /// (or the new last tab), or clear the selection when none remain.
+    func close(_ content: Content) {
+        guard let index = tabs.firstIndex(where: { $0.content == content }) else { return }
+        let wasActive = active == content
         tabs.remove(at: index)
         guard wasActive else { return }
-        activeURL = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].url
+        active = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].content
     }
 }

@@ -13,9 +13,10 @@ struct ChangedFilesView: View {
     /// Workspace root. Expect an already-`~`-expanded file URL (see `Workspace.expandedPath`).
     let root: URL
 
-    /// Single click on a row: open the file in the viewer's preview tab. A no-op for entries that
-    /// aren't openable (deleted files, untracked directories) — those rows don't fire it.
-    let onOpen: (URL) -> Void
+    /// Single click on a row: open that file's **diff** in the viewer's preview tab (#37) — the
+    /// staged diff for a staged row, the working-tree diff for an unstaged one. A no-op for entries
+    /// that aren't openable (deleted files, untracked directories) — those rows don't fire it.
+    let onOpenDiff: (DiffSource) -> Void
 
     /// The `FileSystemWatcher`'s change counter (#11). Each advance re-reads `git status`, so the
     /// pane tracks edits, creations, deletions, and index changes (staging) as they happen.
@@ -68,14 +69,14 @@ struct ChangedFilesView: View {
             if !result.staged.isEmpty {
                 Section("Staged") {
                     ForEach(result.staged) { status in
-                        ChangedFileRow(status: status, group: "staged", repositoryRoot: repositoryRoot, onOpen: onOpen)
+                        ChangedFileRow(status: status, staged: true, repositoryRoot: repositoryRoot, onOpenDiff: onOpenDiff)
                     }
                 }
             }
             if !result.unstaged.isEmpty {
                 Section("Unstaged") {
                     ForEach(result.unstaged) { status in
-                        ChangedFileRow(status: status, group: "unstaged", repositoryRoot: repositoryRoot, onOpen: onOpen)
+                        ChangedFileRow(status: status, staged: false, repositoryRoot: repositoryRoot, onOpenDiff: onOpenDiff)
                     }
                 }
             }
@@ -94,12 +95,12 @@ struct ChangedFilesView: View {
 /// dimmed secondary text so the same name in different folders is distinguishable in a narrow pane.
 private struct ChangedFileRow: View {
     let status: GitFileStatus
-    /// Which group this row is in (`"staged"` / `"unstaged"`), used only to keep accessibility
-    /// identifiers unique: a file changed in both halves renders one row per group with the same
-    /// path, so the path alone would collide.
-    let group: String
+    /// Whether this row is in the staged group. Selects which diff to open (staged vs working-tree),
+    /// and keeps accessibility identifiers unique: a file changed in both halves renders one row per
+    /// group with the same path, so the path alone would collide.
+    let staged: Bool
     let repositoryRoot: URL
-    let onOpen: (URL) -> Void
+    let onOpenDiff: (DiffSource) -> Void
 
     var body: some View {
         HStack(spacing: 6) {
@@ -122,14 +123,14 @@ private struct ChangedFileRow: View {
         // like a click target that silently does nothing.
         .opacity(status.isOpenable ? 1 : 0.5)
         .contentShape(Rectangle())
-        // Open on single click, matching the file browser. Skipped for entries with no openable
-        // file (deleted, or an untracked directory).
+        // Open this row's diff on single click. Skipped for entries with no openable file (deleted,
+        // or an untracked directory).
         .onTapGesture {
             guard status.isOpenable else { return }
-            onOpen(status.url(under: repositoryRoot))
+            onOpenDiff(DiffSource(status: status, staged: staged, repositoryRoot: repositoryRoot))
         }
         .help(helpText)
-        .accessibilityIdentifier("changed-file-\(group)-\(status.path)")
+        .accessibilityIdentifier("changed-file-\(staged ? "staged" : "unstaged")-\(status.path)")
     }
 
     /// A fixed-width letter badge (M, A, D, R, C, T, ?, !) tinted by change kind — the compact,

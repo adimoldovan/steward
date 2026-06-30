@@ -32,13 +32,13 @@ final class FileTabsTests: XCTestCase {
         XCTAssertEqual(tabs.activeURL, b)
     }
 
-    /// Replacing the preview tab reports the displaced file, so the caller can drop its buffer.
+    /// Replacing the preview tab reports the displaced content, so the caller can drop its buffer.
     func testOpenReturnsDisplacedPreviewURL() {
         let tabs = FileTabs()
         tabs.open(a)
         let displaced = tabs.open(b)
 
-        XCTAssertEqual(displaced, a, "b displaced a from the preview slot")
+        XCTAssertEqual(displaced, .file(a), "b displaced a from the preview slot")
     }
 
     /// Appending the first preview tab displaces nothing.
@@ -153,5 +153,111 @@ final class FileTabsTests: XCTestCase {
 
         XCTAssertEqual(tabs.tabs.map(\.url), [b])
         XCTAssertEqual(tabs.activeURL, b)
+    }
+
+    // MARK: Diff tabs (#37)
+
+    private func diff(_ path: String, staged: Bool) -> DiffSource {
+        DiffSource(repositoryRoot: URL(fileURLWithPath: "/repo"), path: path, staged: staged, untracked: false)
+    }
+
+    /// Opening a diff parks it in the preview slot and activates it; its `activeURL` is the changed
+    /// file, so the browser highlights that file's row.
+    func testOpenDiffCreatesActivePreviewTab() {
+        let tabs = FileTabs()
+        let source = diff("a.txt", staged: false)
+        tabs.openDiff(source)
+
+        XCTAssertEqual(tabs.tabs.map(\.content), [.diff(source)])
+        XCTAssertTrue(tabs.tabs[0].isPreview)
+        XCTAssertEqual(tabs.active, .diff(source))
+        XCTAssertNil(tabs.activeURL, "a diff tab maps to no browser row, so it clears the highlight")
+    }
+
+    /// The single preview slot is shared between files and diffs: opening a diff replaces a file
+    /// preview in place, and reports the displaced file so its buffer can be dropped.
+    func testOpenDiffReplacesFilePreviewAndReportsIt() {
+        let tabs = FileTabs()
+        tabs.open(a)
+        let displaced = tabs.openDiff(diff("a.txt", staged: false))
+
+        XCTAssertEqual(displaced, .file(a))
+        XCTAssertEqual(tabs.tabs.count, 1, "the diff reused the one preview slot")
+    }
+
+    /// A file and its diff are distinct tabs (a pinned file isn't displaced by opening its diff),
+    /// and a path's staged and unstaged diffs are distinct from each other too.
+    func testFileAndItsDiffsCoexist() {
+        let tabs = FileTabs()
+        tabs.openInNewTab(a)                       // pinned file tab
+        tabs.openDiff(diff("a.txt", staged: false)) // a separate preview diff
+        tabs.openDiff(diff("a.txt", staged: true))  // replaces the preview diff, not the pinned file
+
+        XCTAssertEqual(tabs.tabs.count, 2)
+        XCTAssertEqual(tabs.tabs[0].content, .file(a), "the pinned file survives")
+        XCTAssertEqual(tabs.tabs[1].content, .diff(diff("a.txt", staged: true)))
+    }
+
+    /// Closing a diff tab activates its neighbor, like any other tab.
+    func testCloseDiffActivatesNeighbor() {
+        let tabs = FileTabs()
+        let source = diff("a.txt", staged: false)
+        tabs.openInNewTab(a)
+        tabs.openDiff(source)
+        tabs.openInNewTab(b)
+        tabs.activate(.diff(source))
+        tabs.close(.diff(source))
+
+        XCTAssertEqual(tabs.tabs.map(\.content), [.file(a), .file(b)])
+        XCTAssertEqual(tabs.active, .file(b), "the tab that took the diff's slot becomes active")
+    }
+
+    /// `close(_ url:)` targets the *file* tab, never a diff tab on the same path — so closing the
+    /// file leaves its diff open.
+    func testCloseURLLeavesDiffForSamePathOpen() {
+        let tabs = FileTabs()
+        let source = diff("a.txt", staged: false)
+        tabs.openInNewTab(a)
+        tabs.openDiff(source)
+        tabs.close(a)
+
+        XCTAssertEqual(tabs.tabs.map(\.content), [.diff(source)])
+    }
+
+    /// The `activeURL` setter selects an open tab for that URL but never opens a new one — a URL
+    /// with no matching tab leaves the selection unchanged (the browser opens via `onOpen`, not by
+    /// writing `activeURL`).
+    func testActiveURLSetterIgnoresUnknownURL() {
+        let tabs = FileTabs()
+        tabs.openInNewTab(a)
+        tabs.activeURL = c // never opened
+
+        XCTAssertEqual(tabs.tabs.map(\.url), [a], "no tab was created")
+        XCTAssertEqual(tabs.active, .file(a), "the selection is unchanged")
+    }
+
+    /// Activating a diff tab clears `activeURL`, so the file browser drops its row highlight while a
+    /// diff is on screen — keeping a single click on that row able to open the editable file.
+    func testActivatingDiffClearsActiveURL() {
+        let tabs = FileTabs()
+        tabs.openInNewTab(a) // a file tab is active
+        XCTAssertEqual(tabs.activeURL, a)
+
+        tabs.openDiff(diff("a.txt", staged: false)) // a separate diff tab becomes active
+        XCTAssertNil(tabs.activeURL, "the active diff tab maps to no browser row")
+    }
+
+    /// When both a file tab and a diff tab exist for the same path, the `activeURL` setter prefers
+    /// the file tab — even when the diff tab comes first in the list.
+    func testActiveURLSetterPrefersFileTab() {
+        let tabs = FileTabs()
+        // A diff whose file URL is exactly `a`, so both tabs share the same path.
+        let source = DiffSource(repositoryRoot: URL(fileURLWithPath: "/tmp"), path: "a.txt", staged: false, untracked: false)
+        XCTAssertEqual(source.fileURL, a)
+        tabs.openDiff(source)   // preview diff, first in the list
+        tabs.openInNewTab(a)    // pinned file tab, second
+        tabs.activeURL = a
+
+        XCTAssertEqual(tabs.active, .file(a))
     }
 }
