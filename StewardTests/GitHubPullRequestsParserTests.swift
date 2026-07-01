@@ -1,0 +1,137 @@
+import XCTest
+@testable import Steward
+
+/// Unit tests for the pure GitHub-pull-requests logic behind the PRs pane (#76):
+/// `GitHubPullRequestsParser`'s JSON decode and `GitHubPullRequestsReader.merge`'s union/dedup/tag.
+/// The process runner and the SwiftUI view aren't exercised here — like the other readers, only the
+/// pure parsing and merge logic are unit-tested.
+final class GitHubPullRequestsParserTests: XCTestCase {
+    /// A typical `gh pr list --json …` array decodes into PRs with their fields; `reviewRequested`
+    /// isn't in `gh`'s JSON and defaults to `false` until the reader sets it.
+    func testParsesPullRequestList() {
+        let json = """
+        [
+          {"number": 76, "title": "Add Github PRs list", "url": "https://github.com/adimoldovan/steward/pull/76",
+           "author": {"login": "adimoldovan"}, "isDraft": false, "updatedAt": "2026-07-01T16:11:01Z"},
+          {"number": 70, "title": "Draft work", "url": "https://github.com/adimoldovan/steward/pull/70",
+           "author": {"login": "someone"}, "isDraft": true, "updatedAt": "2026-06-30T09:00:00Z"}
+        ]
+        """
+
+        let prs = GitHubPullRequestsParser.parse(json)
+
+        XCTAssertEqual(prs?.count, 2)
+        XCTAssertEqual(prs?.first?.number, 76)
+        XCTAssertEqual(prs?.first?.title, "Add Github PRs list")
+        XCTAssertEqual(prs?.first?.author?.login, "adimoldovan")
+        XCTAssertEqual(prs?.first?.isDraft, false)
+        XCTAssertEqual(prs?.first?.reviewRequested, false)
+        XCTAssertEqual(prs?.last?.isDraft, true)
+    }
+
+    /// An empty array is a valid result (I'm involved in no open PR) — decoded as `[]`, not `nil`, so
+    /// the pane can tell "none" apart from a failed read.
+    func testEmptyArrayDecodesToEmpty() {
+        XCTAssertEqual(GitHubPullRequestsParser.parse("[]"), [])
+    }
+
+    /// A null author (a ghost/deleted user) decodes to `nil` rather than failing the whole parse.
+    func testNullAuthorDecodesToNil() {
+        let json = """
+        [{"number": 1, "title": "t", "url": "https://example.com/1", "author": null,
+          "isDraft": false, "updatedAt": "2026-01-01T00:00:00Z"}]
+        """
+        let prs = GitHubPullRequestsParser.parse(json)
+
+        XCTAssertEqual(prs?.count, 1)
+        XCTAssertNil(prs?.first?.author)
+    }
+
+    /// Malformed / non-JSON output returns `nil` so the caller shows a parse-error state rather than
+    /// silently rendering an empty list.
+    func testMalformedReturnsNil() {
+        XCTAssertNil(GitHubPullRequestsParser.parse("not json"))
+        XCTAssertNil(GitHubPullRequestsParser.parse(""))
+    }
+
+    // MARK: - merge
+
+    private func pr(_ number: Int, updated: String, url: String? = nil) -> GitHubPullRequest {
+        let json = """
+        {"number": \(number), "title": "PR \(number)", "url": "\(url ?? "https://example.com/\(number)")",
+         "author": {"login": "me"}, "isDraft": false, "updatedAt": "\(updated)"}
+        """
+        return GitHubPullRequestsParser.parse("[\(json)]")!.first!
+    }
+
+    /// A PR in only the review-requested query still appears, tagged `reviewRequested`. This is the
+    /// category `involves:@me` misses, so it must come from the second query.
+    func testMergeIncludesReviewOnlyPR() {
+        let merged = GitHubPullRequestsReader.merge(
+            involved: [],
+            reviewRequested: [pr(5, updated: "2026-01-01T00:00:00Z")]
+        )
+
+        XCTAssertEqual(merged.map(\.number), [5])
+        XCTAssertEqual(merged.first?.reviewRequested, true)
+    }
+
+    /// A PR matching both queries appears once, tagged `reviewRequested`.
+    func testMergeDedupsPRInBothQueries() {
+        let url = "https://example.com/9"
+        let merged = GitHubPullRequestsReader.merge(
+            involved: [pr(9, updated: "2026-01-01T00:00:00Z", url: url)],
+            reviewRequested: [pr(9, updated: "2026-01-01T00:00:00Z", url: url)]
+        )
+
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged.first?.reviewRequested, true)
+    }
+
+    /// An involved-only PR isn't tagged `reviewRequested`.
+    func testMergeLeavesInvolvedOnlyPRUntagged() {
+        let merged = GitHubPullRequestsReader.merge(
+            involved: [pr(3, updated: "2026-01-01T00:00:00Z")],
+            reviewRequested: []
+        )
+
+        XCTAssertEqual(merged.map(\.number), [3])
+        XCTAssertEqual(merged.first?.reviewRequested, false)
+    }
+
+    /// The union is ordered newest-updated first, across both inputs.
+    func testMergeSortsNewestUpdatedFirst() {
+        let merged = GitHubPullRequestsReader.merge(
+            involved: [
+                pr(1, updated: "2026-01-01T00:00:00Z"),
+                pr(2, updated: "2026-03-01T00:00:00Z"),
+            ],
+            reviewRequested: [pr(3, updated: "2026-02-01T00:00:00Z")]
+        )
+
+        XCTAssertEqual(merged.map(\.number), [2, 3, 1])
+    }
+
+    /// PRs sharing an `updatedAt` (timestamps are second-resolution, so batch edits collide) get a
+    /// stable order via the `number` tiebreak — otherwise the list would reshuffle between refreshes.
+    func testMergeBreaksEqualTimestampTiesDeterministically() {
+        let same = "2026-01-01T00:00:00Z"
+        let merged = GitHubPullRequestsReader.merge(
+            involved: [pr(1, updated: same), pr(3, updated: same), pr(2, updated: same)],
+            reviewRequested: []
+        )
+
+        XCTAssertEqual(merged.map(\.number), [3, 2, 1], "equal timestamps sort by descending number")
+    }
+
+    // MARK: - commands
+
+    /// The searches are repo-scoped (`gh pr list`, no `--repo`) and cover the issue's four categories:
+    /// `involves:@me` for created/assigned/mentioned/commented, `review-requested:@me` for asked-to-review.
+    func testCommandsScopeAndCoverTheCategories() {
+        XCTAssertTrue(GitHubPullRequestsReader.involvedCommand.contains("gh pr list"))
+        XCTAssertTrue(GitHubPullRequestsReader.involvedCommand.contains("--state open"))
+        XCTAssertTrue(GitHubPullRequestsReader.involvedCommand.contains("involves:@me"))
+        XCTAssertTrue(GitHubPullRequestsReader.reviewRequestedCommand.contains("review-requested:@me"))
+    }
+}

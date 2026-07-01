@@ -230,7 +230,21 @@ private struct WorkspaceSplit<Terminals: View>: View {
                                 .paneHighlight(.editor, focus: focus)
                             },
                             SplitView.Pane(minThickness: 120, weight: 1) {
-                                GitHubIssuesView(root: root)
+                                // The bottom row is split side-by-side (#76): open issues on the left,
+                                // the PRs I'm involved in on the right. Horizontal axis → a vertical
+                                // divider; its own per-workspace autosave so its width persists (#26).
+                                SplitView(
+                                    axis: .horizontal,
+                                    autosaveName: SplitView.bottomRowAutosaveName(for: workspaceID),
+                                    panes: [
+                                        SplitView.Pane(minThickness: 120, weight: 1) {
+                                            GitHubIssuesView(root: root)
+                                        },
+                                        SplitView.Pane(minThickness: 120, weight: 1) {
+                                            GitHubPullRequestsView(root: root)
+                                        },
+                                    ]
+                                )
                             },
                         ]
                     )

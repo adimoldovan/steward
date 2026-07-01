@@ -2,9 +2,9 @@ import XCTest
 @testable import Steward
 
 /// Unit tests for the pure GitHub-issues logic behind the issues pane (#34): `GitHubIssuesParser`'s
-/// JSON decode, and `GitHubIssuesReader`'s pure helpers (`jsonSlice`, `failureMessage`). The process
-/// runner and the SwiftUI view aren't exercised here — like the other readers, only the pure parsing
-/// is unit-tested.
+/// JSON decode, and `GitHubCLI`'s pure helpers (`jsonSlice`, `failureMessage`) shared by the readers.
+/// The process runner and the SwiftUI view aren't exercised here — like the other readers, only the
+/// pure parsing is unit-tested.
 final class GitHubIssuesParserTests: XCTestCase {
     /// A typical `gh issue list --json …` array decodes into ordered issues with their fields.
     func testParsesIssueList() {
@@ -81,13 +81,13 @@ final class GitHubIssuesParserTests: XCTestCase {
         XCTAssertEqual(GitHubIssuesParser.parse(json)?.first?.isOpen, true)
     }
 
-    // MARK: - GitHubIssuesReader pure helpers
+    // MARK: - GitHubCLI pure helpers
 
     /// `jsonSlice` trims leading shell-rc noise a login-interactive shell can prepend, keeping the
     /// bracketed array so the parser still decodes it.
     func testJSONSliceStripsLeadingNoise() {
         let noisy = Data("some rc chatter\n[{\"x\":1}]".utf8)
-        let sliced = GitHubIssuesReader.jsonSlice(of: noisy)
+        let sliced = GitHubCLI.jsonSlice(of: noisy)
 
         XCTAssertEqual(String(decoding: sliced, as: UTF8.self), "[{\"x\":1}]")
     }
@@ -96,7 +96,7 @@ final class GitHubIssuesParserTests: XCTestCase {
     /// caller surfaces the error rather than this silently masking it.
     func testJSONSliceWithoutBracketsReturnsInput() {
         let data = Data("no brackets here".utf8)
-        XCTAssertEqual(GitHubIssuesReader.jsonSlice(of: data), data)
+        XCTAssertEqual(GitHubCLI.jsonSlice(of: data), data)
     }
 
     /// The list command fetches only open issues (#75), so closed issues never reach the pane. Guards
@@ -109,13 +109,13 @@ final class GitHubIssuesParserTests: XCTestCase {
     func testFailureMessageUsesFirstStderrLine() {
         let stderr = "\n  none of the git remotes configured for this repository point to a known GitHub host\n"
         XCTAssertEqual(
-            GitHubIssuesReader.failureMessage(stderr: stderr),
+            GitHubCLI.failureMessage(stderr: stderr, fallback: "fallback"),
             "none of the git remotes configured for this repository point to a known GitHub host"
         )
     }
 
-    /// A silent failure (empty stderr) falls back to a generic message rather than an empty string.
+    /// A silent failure (empty stderr) falls back to the caller's message rather than an empty string.
     func testFailureMessageFallsBackWhenSilent() {
-        XCTAssertFalse(GitHubIssuesReader.failureMessage(stderr: "   \n  ").isEmpty)
+        XCTAssertEqual(GitHubCLI.failureMessage(stderr: "   \n  ", fallback: "fallback"), "fallback")
     }
 }

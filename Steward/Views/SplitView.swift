@@ -104,7 +104,7 @@ struct SplitView: NSViewControllerRepresentable {
 
 // MARK: - Layout slots
 
-/// The four persisted splits a workspace owns. The raw value is the middle component of the
+/// The five persisted splits a workspace owns. The raw value is the middle component of the
 /// autosave name (`steward.<slot>.<id>`) and doubles as the key under which a *global* default
 /// layout is stored per slot (#77), so the two can't drift.
 enum LayoutSlot: String, CaseIterable {
@@ -116,6 +116,8 @@ enum LayoutSlot: String, CaseIterable {
     case browser
     /// The middle-column viewer split (file viewer / GitHub issues, #34).
     case viewer
+    /// The bottom-row split beneath the viewer (GitHub issues / pull requests, #76).
+    case bottomRow
 
     /// Recover the slot from a split's autosave name (`steward.<slot>.<id>`). Workspace ids are
     /// free-form slugs that may contain dots, but slot names never do and always sit right after the
@@ -146,6 +148,8 @@ extension SplitView {
     nonisolated static func browserAutosaveName(for id: Workspace.ID) -> String { autosaveName(.browser, for: id) }
     /// Autosave name for the workspace's middle-column viewer split (file viewer / GitHub issues, #34).
     nonisolated static func viewerAutosaveName(for id: Workspace.ID) -> String { autosaveName(.viewer, for: id) }
+    /// Autosave name for the workspace's bottom-row split (GitHub issues / pull requests, #76).
+    nonisolated static func bottomRowAutosaveName(for id: Workspace.ID) -> String { autosaveName(.bottomRow, for: id) }
 
     /// Every autosave name a single workspace persists, in one place so the views that *set* them
     /// (`WorkspaceView`) and the cleanup that *clears* them (`evictPersistedLayout`) can't drift.
@@ -155,6 +159,7 @@ extension SplitView {
             terminalsAutosaveName(for: id),
             browserAutosaveName(for: id),
             viewerAutosaveName(for: id),
+            bottomRowAutosaveName(for: id),
         ]
     }
 
