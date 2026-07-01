@@ -628,16 +628,18 @@ struct WorkspaceListView: View {
         }
     }
 
-    /// Create a worktree that checks out a PR (#82) — the PRs-pane context menu action. The branch
-    /// and folder are `pr-<number>` (see `GitHubPullRequest.worktreeName`). Like `openIssueInWorktree`,
-    /// the worktree is created under `workspace`'s top-level repo (`repoParent`), so right-clicking
-    /// from an already-nested worktree still branches off the parent repo.
+    /// Create a worktree that checks out a PR (#82) — the PRs-pane context menu action. The folder is
+    /// `pr-<number>` (see `GitHubPullRequest.worktreeName`); the checked-out branch is the PR's own head
+    /// branch, not `pr-N`. Like `openIssueInWorktree`, the worktree is created under `workspace`'s
+    /// top-level repo (`repoParent`), so right-clicking from an already-nested worktree still branches
+    /// off the parent repo.
     ///
-    /// The `pr-N` name is fixed, so it can already be taken. Handled in the same order as issues: an
-    /// existing worktree child is simply selected; an existing *local* `pr-N` branch — a prior PR
-    /// checkout whose worktree was removed — is *attached* rather than re-fetched; otherwise the PR is
-    /// fetched and checked out into a fresh worktree (`git worktree add --detach` + `gh pr checkout`,
-    /// which unlike a plain issue branch pulls the PR's actual code and sets up push tracking).
+    /// The `pr-N` folder name is fixed, so it can already be taken: an existing worktree child is
+    /// simply selected (like issues). Otherwise the PR is fetched and checked out into a fresh worktree
+    /// (`git worktree add --detach` + `gh pr checkout`, which unlike a plain issue branch pulls the
+    /// PR's actual code and sets up push tracking). The checked-out branch is the PR's own head branch,
+    /// not `pr-N`; when that branch already exists locally (a prior checkout whose worktree was
+    /// removed), `gh` reuses it, so there's no separate attach path to maintain.
     private func openPullRequestInWorktree(_ pullRequest: GitHubPullRequest, on workspace: Workspace) {
         guard let parent = repoParent(of: workspace) else { return }
         let name = pullRequest.worktreeName
@@ -650,16 +652,9 @@ struct WorkspaceListView: View {
         runWorktreeCreation(for: parent) {
             let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
             let container = worktreeContainer(for: repoURL)
-            if await GitWorktreeService.existingBranchNames(in: repoURL).contains(name) {
-                // A local `pr-N` branch already exists (a prior checkout) — attach it, like #80.
-                await addWorktree(
-                    named: name, for: parent, repoURL: repoURL, container: container, newBranch: false)
-            } else {
-                // No local branch yet — fetch the PR and check it out into the new worktree.
-                await addPullRequestWorktree(
-                    number: pullRequest.number, named: name, for: parent,
-                    repoURL: repoURL, container: container)
-            }
+            await addPullRequestWorktree(
+                number: pullRequest.number, named: name, for: parent,
+                repoURL: repoURL, container: container)
         }
     }
 
@@ -743,16 +738,17 @@ struct WorkspaceListView: View {
         insertWorktree(result, named: name, for: parent, at: worktreeURL)
     }
 
-    /// Worktree-creation tail for a PR (#82): fetch and check out PR `number` onto a fresh `pr-N`
-    /// branch at `<container>/<name>` in `repoURL`, then insert the nested `Workspace` and select it.
-    /// The check-out mechanics live in `GitWorktreeService`; this only shares the post-creation
-    /// insert/select/error handling with `addWorktree`. Callers own the spinner gate.
+    /// Worktree-creation tail for a PR (#82): fetch and check out PR `number` into a fresh `pr-N`
+    /// folder (`<container>/<name>`) in `repoURL` — the checked-out branch is the PR's own head branch,
+    /// not `name` — then insert the nested `Workspace` and select it. The check-out mechanics live in
+    /// `GitWorktreeService`; this only shares the post-creation insert/select/error handling with
+    /// `addWorktree`. Callers own the spinner gate.
     private func addPullRequestWorktree(
         number: Int, named name: String, for parent: Workspace, repoURL: URL, container: URL
     ) async {
         let worktreeURL = container.appendingPathComponent(name, isDirectory: true)
         let result = await GitWorktreeService.addPullRequestWorktree(
-            number: number, branch: name, at: worktreeURL, in: repoURL)
+            number: number, at: worktreeURL, in: repoURL)
         insertWorktree(result, named: name, for: parent, at: worktreeURL)
     }
 

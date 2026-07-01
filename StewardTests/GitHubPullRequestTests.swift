@@ -15,8 +15,8 @@ final class GitHubPullRequestTests: XCTestCase {
         )
     }
 
-    /// The worktree name for the "open in a new worktree" action (#82) is `pr-<number>` — the branch
-    /// and leaf-folder name the PR is checked out onto.
+    /// The worktree name for the "open in a new worktree" action (#82) is `pr-<number>` — the leaf
+    /// folder name the PR is checked out into (the branch inside is the PR's own head branch).
     func testWorktreeNameIsPRNumber() {
         XCTAssertEqual(pullRequest(number: 82).worktreeName, "pr-82")
         XCTAssertEqual(pullRequest(number: 1).worktreeName, "pr-1")

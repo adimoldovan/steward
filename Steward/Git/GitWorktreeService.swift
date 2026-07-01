@@ -48,31 +48,41 @@ enum GitWorktreeService {
         return outcome
     }
 
-    /// Create a worktree at `worktreePath` that checks out GitHub PR `number` onto a fresh local
-    /// branch `branch` (the `pr-N` name), from the repo at `repo` — the #82 pull-requests-pane action.
+    /// The `gh pr checkout` command that switches a detached worktree to PR `number`'s own head
+    /// branch. Deliberately carries no `--branch`, so `gh` names the local branch after the PR's head
+    /// ref — the PR's *actual* branch — rather than a synthetic `pr-N` (#82: the folder is `pr-N`, but
+    /// the branch is the PR's). Run through a shell (`GitHubCLI` uses `zsh -l -i -c`), so injection
+    /// safety matters: only `number` (an `Int`) is interpolated, and an integer can't carry shell
+    /// metacharacters. Keep it that way — never interpolate a string (a branch name, a title) here
+    /// without quoting/escaping it first.
+    static func pullRequestCheckoutCommand(number: Int) -> String {
+        "gh pr checkout \(number)"
+    }
+
+    /// Create a worktree at `worktreePath` (the `pr-N` folder) that checks out GitHub PR `number` from
+    /// the repo at `repo` — the #82 pull-requests-pane action. The checked-out branch is the PR's own
+    /// head branch, not the `pr-N` folder name.
     ///
     /// Two steps, because "check out a PR" means the PR's *actual* code, not a branch off local HEAD:
     /// first `git worktree add --detach <path>` makes the worktree at the current commit without a
-    /// branch and *without moving the main repo's checkout*, then `gh pr checkout <number> --branch
-    /// <branch>` inside that worktree fetches the PR and switches the worktree to it. `gh` is used
-    /// (like the PRs pane that lists them) rather than a bare `git fetch pull/N/head` so a PR from a
-    /// fork resolves and the local branch is set up to push back — the case a raw ref fetch wouldn't
-    /// handle. Runs `gh` in the *worktree* dir so only its HEAD moves. If the `gh` step fails, the
-    /// just-created worktree is rolled back so a half-checked-out `pr-N` folder isn't left behind.
-    ///
-    /// The caller (`WorkspaceListView`) only reaches this when no local `pr-N` branch exists yet; a
-    /// pre-existing one is *attached* via `addWorktree(newBranch: false)` instead, mirroring #80.
+    /// branch and *without moving the main repo's checkout*, then `gh pr checkout <number>` (see
+    /// `pullRequestCheckoutCommand`) inside that worktree fetches the PR and switches the worktree to
+    /// its head branch. `gh` is used (like the PRs pane that lists them) rather than a bare `git fetch
+    /// pull/N/head` so a PR from a fork resolves and the local branch is set up to push back — the case
+    /// a raw ref fetch wouldn't handle. Runs `gh` in the *worktree* dir so only its HEAD moves. If the
+    /// `gh` step fails, the just-created worktree is rolled back so a half-checked-out `pr-N` folder
+    /// isn't left behind. When the PR's branch already exists locally (a prior checkout), `gh` reuses
+    /// and updates it — so no separate attach path is needed.
     static func addPullRequestWorktree(
         number: Int,
-        branch: String,
         at worktreePath: URL,
         in repo: URL
     ) async -> Result<Void, Failure> {
         let container = worktreePath.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
 
-        // Detached so no branch is created here (`gh pr checkout --branch` makes `pr-N`) and the main
-        // repo's HEAD is untouched.
+        // Detached so no branch is created here (`gh pr checkout` switches to the PR's head branch) and
+        // the main repo's HEAD is untouched.
         let addResult = await GitProcess.run(
             ["worktree", "add", "--detach", worktreePath.path],
             in: repo,
@@ -84,13 +94,8 @@ enum GitWorktreeService {
             return added
         }
 
-        // This string is run through a shell (`GitHubCLI` uses `zsh -l -i -c`), so it's only injection-
-        // safe because both interpolations are integer-derived: `number` is an `Int`, and `branch` is
-        // `pr-<number>` (`GitHubPullRequest.worktreeName`) — neither can carry shell metacharacters. If
-        // a future caller ever threads a *string* in here (a PR head-branch name, a title), it must be
-        // quoted/escaped first.
         let checkout = await GitHubCLI.run(
-            "gh pr checkout \(number) --branch \(branch)",
+            pullRequestCheckoutCommand(number: number),
             workingDirectory: worktreePath
         )
         switch checkout {
