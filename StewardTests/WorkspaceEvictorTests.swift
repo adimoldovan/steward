@@ -29,7 +29,7 @@ final class WorkspaceEvictorTests: XCTestCase {
     /// branch and never spawn a real shell or `claude` (the same trick `TerminalSessionManagerTests`
     /// uses to exercise session lifecycle without side effects).
     private func makeWorkspace(id: String) -> Workspace {
-        Workspace(id: id, name: id, path: "/steward-tests/does-not-exist/\(id)", type: .code)
+        Workspace(id: id, name: id, path: "/steward-tests/does-not-exist/\(id)")
     }
 
     /// Run the seam against the test `defaults`, defaulting any collaborator a given test doesn't

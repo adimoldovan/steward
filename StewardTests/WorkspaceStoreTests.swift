@@ -43,7 +43,7 @@ final class WorkspaceStoreTests: XCTestCase {
               "id": "steward",
               "name": "Steward",
               "path": "~/code/ghcom/adimoldovan/steward",
-              "type": "code",            // code | vault | docs | misc
+              "type": "code",            // legacy key: no longer modeled, ignored on load
               "claudeCommand": "claude",
               "editor": "vscode",        // trailing comma below is legal in JSON5
             },
@@ -51,7 +51,6 @@ final class WorkspaceStoreTests: XCTestCase {
               "id": "notes",
               "name": "Notes",
               "path": "~/notes",
-              "type": "vault",
             },
           ],
         }
@@ -65,12 +64,11 @@ final class WorkspaceStoreTests: XCTestCase {
         let steward = store.workspaces[0]
         XCTAssertEqual(steward.id, "steward")
         XCTAssertEqual(steward.name, "Steward")
-        XCTAssertEqual(steward.type, .code)
         XCTAssertEqual(steward.claudeCommand, "claude")
         XCTAssertEqual(steward.editor, .vscode)
 
         let notes = store.workspaces[1]
-        XCTAssertEqual(notes.type, .vault)
+        XCTAssertEqual(notes.name, "Notes")
         // Optionals absent in the file decode to nil, not a crash.
         XCTAssertNil(notes.claudeCommand)
         XCTAssertNil(notes.editor)
@@ -104,7 +102,7 @@ final class WorkspaceStoreTests: XCTestCase {
 
     /// `~` in a stored path expands for use, while the raw stored value is preserved.
     func testTildeExpansion() throws {
-        let workspace = Workspace(id: "w", name: "W", path: "~/projects/w", type: .code)
+        let workspace = Workspace(id: "w", name: "W", path: "~/projects/w")
         let home = FileManager.default.homeDirectoryForCurrentUser.path
 
         XCTAssertEqual(workspace.path, "~/projects/w")
@@ -113,7 +111,7 @@ final class WorkspaceStoreTests: XCTestCase {
     }
 
     /// The "+" folder picker (#18) turns a chosen directory into a workspace: name from the
-    /// folder, path stored home-relative, default `.code` type, and a fresh UUID id.
+    /// folder, path stored home-relative, and a fresh UUID id.
     func testForFolderDerivesWorkspaceFromURL() {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let url = home.appendingPathComponent("projects/my-app", isDirectory: true)
@@ -123,22 +121,19 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(workspace.name, "my-app")
         XCTAssertEqual(workspace.path, "~/projects/my-app")
         XCTAssertEqual(workspace.expandedPath, "\(home.path)/projects/my-app")
-        XCTAssertEqual(workspace.type, .code)
         XCTAssertNil(workspace.claudeCommand)
         XCTAssertNil(workspace.editor)
         XCTAssertNotNil(UUID(uuidString: workspace.id), "id should be a generated UUID")
     }
 
-    /// A folder outside the home directory keeps its absolute path (no `~` to abbreviate),
-    /// and the explicit `type` argument is honored.
-    func testForFolderKeepsAbsolutePathAndHonorsType() {
+    /// A folder outside the home directory keeps its absolute path (no `~` to abbreviate).
+    func testForFolderKeepsAbsolutePath() {
         let url = URL(fileURLWithPath: "/opt/notes", isDirectory: true)
 
-        let workspace = Workspace.forFolder(at: url, type: .vault)
+        let workspace = Workspace.forFolder(at: url)
 
         XCTAssertEqual(workspace.name, "notes")
         XCTAssertEqual(workspace.path, "/opt/notes")
-        XCTAssertEqual(workspace.type, .vault)
     }
 
     /// Each call mints a distinct id, so the factory never produces colliding ids even from
@@ -164,9 +159,9 @@ final class WorkspaceStoreTests: XCTestCase {
     func testMutationsPersistAcrossReload() {
         let store = WorkspaceStore(configURL: configURL)
 
-        let a = Workspace(id: "a", name: "Alpha", path: "~/a", type: .code)
-        let b = Workspace(id: "b", name: "Bravo", path: "~/b", type: .docs)
-        let c = Workspace(id: "c", name: "Charlie", path: "~/c", type: .misc)
+        let a = Workspace(id: "a", name: "Alpha", path: "~/a")
+        let b = Workspace(id: "b", name: "Bravo", path: "~/b")
+        let c = Workspace(id: "c", name: "Charlie", path: "~/c")
         store.add(a)
         store.add(b)
         store.add(c)
@@ -187,10 +182,10 @@ final class WorkspaceStoreTests: XCTestCase {
     func testRoundTripPreservesAllFields() {
         let store = WorkspaceStore(configURL: configURL)
         let full = Workspace(
-            id: "full", name: "Full", path: "~/full", type: .vault,
+            id: "full", name: "Full", path: "~/full",
             claudeCommand: "/usr/local/bin/claude", editor: .obsidian
         )
-        let sparse = Workspace(id: "sparse", name: "Sparse", path: "~/sparse", type: .misc)
+        let sparse = Workspace(id: "sparse", name: "Sparse", path: "~/sparse")
         store.add(full)
         store.add(sparse)
 
@@ -215,7 +210,7 @@ final class WorkspaceStoreTests: XCTestCase {
         // A mutation must NOT write over the broken file, and must NOT silently mutate the
         // in-memory list either (which would show a phantom workspace the sidebar believes
         // was saved).
-        store.add(Workspace(id: "x", name: "X", path: "~/x", type: .code))
+        store.add(Workspace(id: "x", name: "X", path: "~/x"))
         XCTAssertTrue(store.workspaces.isEmpty, "Mutation leaked into memory while file was broken")
 
         let onDisk = try String(contentsOf: configURL, encoding: .utf8)
@@ -233,7 +228,7 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertTrue(store.canMutate)
 
         // And it can be bootstrapped from within the app.
-        store.add(Workspace(id: "a", name: "A", path: "~/a", type: .code))
+        store.add(Workspace(id: "a", name: "A", path: "~/a"))
         XCTAssertEqual(WorkspaceStore(configURL: configURL).workspaces.map(\.id), ["a"])
     }
 
@@ -242,8 +237,8 @@ final class WorkspaceStoreTests: XCTestCase {
     func testDuplicateIdsAreRejectedAndNotClobbered() throws {
         let contents = """
         { "workspaces": [
-            { "id": "dup", "name": "One", "path": "~/one", "type": "code" },
-            { "id": "dup", "name": "Two", "path": "~/two", "type": "docs" },
+            { "id": "dup", "name": "One", "path": "~/one" },
+            { "id": "dup", "name": "Two", "path": "~/two" },
         ] }
         """
         try writeConfig(contents)
@@ -252,23 +247,25 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertNotNil(store.loadError)
         XCTAssertTrue(store.workspaces.isEmpty)
 
-        store.add(Workspace(id: "z", name: "Z", path: "~/z", type: .code))
+        store.add(Workspace(id: "z", name: "Z", path: "~/z"))
         let onDisk = try String(contentsOf: configURL, encoding: .utf8)
         XCTAssertEqual(onDisk, contents)
     }
 
-    /// Valid JSON5 syntax but an unknown `type` value is still a decode failure, and gets
-    /// the same no-clobber protection.
+    /// Valid JSON5 syntax but an unknown value for a modeled enum (here `editor`) is still a
+    /// decode failure, and gets the same no-clobber protection. (An unknown value for a key
+    /// Steward no longer models, like the legacy `type`, is simply ignored — that's covered
+    /// by `testLoadsJSON5WithCommentsAndTrailingCommas`, whose fixture still carries `type`.)
     func testUnknownEnumValueIsTreatedAsMalformed() throws {
         let contents = """
-        { "workspaces": [ { "id": "x", "name": "X", "path": "~/x", "type": "spreadsheet" } ] }
+        { "workspaces": [ { "id": "x", "name": "X", "path": "~/x", "editor": "emacs" } ] }
         """
         try writeConfig(contents)
 
         let store = WorkspaceStore(configURL: configURL)
         XCTAssertNotNil(store.loadError)
 
-        store.add(Workspace(id: "y", name: "Y", path: "~/y", type: .code))
+        store.add(Workspace(id: "y", name: "Y", path: "~/y"))
         let onDisk = try String(contentsOf: configURL, encoding: .utf8)
         XCTAssertEqual(onDisk, contents)
     }
@@ -288,7 +285,7 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(store.workspaces.map(\.id), ["a"])
 
         // Saving works again now that the file parses.
-        store.add(Workspace(id: "b", name: "B", path: "~/b", type: .docs))
+        store.add(Workspace(id: "b", name: "B", path: "~/b"))
         XCTAssertEqual(WorkspaceStore(configURL: configURL).workspaces.map(\.id), ["a", "b"])
     }
 
@@ -333,7 +330,7 @@ final class WorkspaceStoreTests: XCTestCase {
         }
         """)
         let store = WorkspaceStore(configURL: configURL)
-        store.add(Workspace(id: "a", name: "Alpha", path: "~/a", type: .code))
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
 
         let reloaded = WorkspaceStore(configURL: configURL)
         XCTAssertEqual(reloaded.workspaces.map(\.id), ["a"])

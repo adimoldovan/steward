@@ -41,7 +41,7 @@ final class FileSelectionUITests: XCTestCase {
         let configURL = directory.appendingPathComponent("workspaces.json")
         let config = """
         { "workspaces": [
-            { "id": "test-repo", "name": "Steward", "path": "\(repoRoot.path)", "type": "code" }
+            { "id": "test-repo", "name": "Steward", "path": "\(repoRoot.path)" }
         ] }
         """
         try config.write(to: configURL, atomically: true, encoding: .utf8)

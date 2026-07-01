@@ -4,9 +4,9 @@ import SwiftUI
 /// different types are distinguishable at a glance instead of all sharing one generic document
 /// icon (#40). Each category maps to an SF Symbol plus a tint.
 ///
-/// Mirrors the `WorkspaceType` badge convention (`WorkspaceListView.swift`): the category and its
-/// `symbol` string are pure and unit-tested; the SwiftUI `color` lives here too but, being a
-/// `Color`, isn't asserted. Differentiation is carried mainly by the *symbol* — only a few
+/// Presentation split: the category and its `symbol` string are pure and unit-tested; the
+/// SwiftUI `color` lives here too but, being a `Color`, isn't asserted. Differentiation is
+/// carried mainly by the *symbol* — only a few
 /// categories take a real tint (the rest stay `.secondary`, matching the row's prior look) so the
 /// sidebar keeps its restrained, mostly-monochrome style.
 ///

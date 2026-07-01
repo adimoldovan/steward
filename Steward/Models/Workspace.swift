@@ -15,7 +15,6 @@ struct Workspace: Identifiable, Codable, Hashable {
     var name: String
     /// Workspace root. May contain a leading `~`; read `expandedPath` before use.
     var path: String
-    var type: WorkspaceType
     /// Optional override for the command launched in the claude pane (defaults to
     /// `claude` at the call site). May be an absolute path if `claude` isn't on PATH.
     var claudeCommand: String?
@@ -26,14 +25,12 @@ struct Workspace: Identifiable, Codable, Hashable {
         id: String = UUID().uuidString,
         name: String,
         path: String,
-        type: WorkspaceType,
         claudeCommand: String? = nil,
         editor: Editor? = nil
     ) {
         self.id = id
         self.name = name
         self.path = path
-        self.type = type
         self.claudeCommand = claudeCommand
         self.editor = editor
     }
@@ -44,27 +41,32 @@ struct Workspace: Identifiable, Codable, Hashable {
         (path as NSString).expandingTildeInPath
     }
 
+    /// Whether the workspace folder is a git repository, used to drive the sidebar's git
+    /// badge. Detection is deliberately a cheap `.git` existence check rather than shelling
+    /// out to `git` (as `GitStatusReader` does): a `.git` entry is present for an ordinary
+    /// clone (a directory) and for a linked worktree or submodule (a `gitdir:` pointer
+    /// *file*), and `fileExists` is true for either.
+    ///
+    /// This performs a synchronous `stat`, so it isn't read live per render: `GitRepositoryDetector`
+    /// calls it off the main thread at explicit refresh points and caches the result, keeping the
+    /// filesystem I/O off the sidebar's layout path. Re-detected when the app returns to the
+    /// foreground, so a folder that gets `git init`-ed later starts showing the badge without
+    /// re-adding the workspace.
+    var isGitRepository: Bool {
+        FileManager.default.fileExists(
+            atPath: (expandedPath as NSString).appendingPathComponent(".git"))
+    }
+
     /// Build a workspace for a folder the user picked on disk via the sidebar "+" button
     /// (#18). The folder's last path component becomes the name and the path is stored
     /// home-relative (`~/…`) to match the hand-written config style — `expandedPath`
-    /// reverses it. The id is a generated UUID (these aren't hand-authored slugs), and the
-    /// type defaults to `.code` since that's the common case; it stays hand-editable after.
-    static func forFolder(at url: URL, type: WorkspaceType = .code) -> Workspace {
+    /// reverses it. The id is a generated UUID (these aren't hand-authored slugs).
+    static func forFolder(at url: URL) -> Workspace {
         Workspace(
             name: url.lastPathComponent,
-            path: (url.path as NSString).abbreviatingWithTildeInPath,
-            type: type
+            path: (url.path as NSString).abbreviatingWithTildeInPath
         )
     }
-}
-
-/// What kind of project a workspace is. Drives the sidebar badge and, for `vault`, the
-/// Obsidian bridge. Raw values are the strings written to the config file.
-enum WorkspaceType: String, Codable, CaseIterable {
-    case code
-    case vault
-    case docs
-    case misc
 }
 
 /// External editor a workspace opens in via the toolbar bridges (M4). `noEditor` (config

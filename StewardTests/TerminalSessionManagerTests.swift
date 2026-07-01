@@ -11,7 +11,7 @@ import XCTest
 @MainActor
 final class TerminalSessionManagerTests: XCTestCase {
     private func makeWorkspace(id: String) -> Workspace {
-        Workspace(id: id, name: id, path: "/steward-tests/does-not-exist/\(id)", type: .code)
+        Workspace(id: id, name: id, path: "/steward-tests/does-not-exist/\(id)")
     }
 
     /// The same workspace id returns the *same* session instance — the caching guarantee
@@ -88,7 +88,7 @@ final class TerminalSessionManagerTests: XCTestCase {
         let manager = TerminalSessionManager()
         let workspace = Workspace(
             id: "w", name: "W", path: "/steward-tests/does-not-exist/w",
-            type: .code, claudeCommand: "claude --resume"
+            claudeCommand: "claude --resume"
         )
 
         let session = manager.session(for: workspace)
@@ -129,7 +129,7 @@ final class TerminalSessionManagerTests: XCTestCase {
 
         let manager = TerminalSessionManager()
         managerCleanup = manager
-        let workspace = Workspace(id: "live", name: "live", path: dir.path, type: .code)
+        let workspace = Workspace(id: "live", name: "live", path: dir.path)
 
         let session = manager.session(for: workspace)
         // Real spawn sets `isRunning` synchronously; the manager forwards it on subscribe.
@@ -430,7 +430,7 @@ final class TerminalSessionManagerTests: XCTestCase {
         managerCleanup = manager
         manager.setIdleEvictionConfig(
             IdleEvictionConfig(enabled: true, foregroundIdleMinutes: 0, outputQuietMinutes: 0))
-        let session = manager.session(for: Workspace(id: "idle", name: "idle", path: dir.path, type: .code))
+        let session = manager.session(for: Workspace(id: "idle", name: "idle", path: dir.path))
         XCTAssertTrue(session.isRunning)
         XCTAssertTrue(manager.runningWorkspaceIDs.contains("idle"))
 
@@ -469,7 +469,7 @@ final class TerminalSessionManagerTests: XCTestCase {
         managerCleanup = manager
         manager.setIdleEvictionConfig(
             IdleEvictionConfig(enabled: true, foregroundIdleMinutes: 0, outputQuietMinutes: 0))
-        let session = manager.session(for: Workspace(id: "bg", name: "bg", path: dir.path, type: .code))
+        let session = manager.session(for: Workspace(id: "bg", name: "bg", path: dir.path))
         XCTAssertTrue(session.isRunning)
 
         // The user selects it: as the foreground workspace it's exempt, so a sweep leaves it
@@ -504,7 +504,7 @@ final class TerminalSessionManagerTests: XCTestCase {
         let manager = TerminalSessionManager()
         managerCleanup = manager
         // Policy left disabled (never enabled).
-        let session = manager.session(for: Workspace(id: "keep", name: "keep", path: dir.path, type: .code))
+        let session = manager.session(for: Workspace(id: "keep", name: "keep", path: dir.path))
         XCTAssertTrue(session.isRunning)
 
         manager.evaluateIdleSessions()

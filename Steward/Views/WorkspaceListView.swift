@@ -31,6 +31,11 @@ struct WorkspaceListView: View {
     /// `.key`/`.active` when it's frontmost.
     @Environment(\.controlActiveState) private var controlActiveState
 
+    /// Caches git-repository detection so the sidebar's `GitBadge` doesn't `stat` the filesystem
+    /// on the main thread every time a row re-renders. Refreshed at the explicit points below
+    /// rather than read live per row (see `GitRepositoryDetector`).
+    @StateObject private var gitDetector = GitRepositoryDetector()
+
     var body: some View {
         NavigationSplitView {
             sidebar
@@ -67,13 +72,24 @@ struct WorkspaceListView: View {
             syncSelection()
             updateForeground()
             applyIdleEvictionConfig()
+            gitDetector.refresh(store.workspaces)
         }
-        .onChange(of: store.workspaces) { syncSelection() }
+        .onChange(of: store.workspaces) {
+            syncSelection()
+            gitDetector.refresh(store.workspaces)
+        }
         // Tell the session manager which workspace is in the foreground so it can clear that
         // workspace's attention dot and ignore bells the user can already see (#33). Re-run
         // when the selection changes or the app moves between active and inactive.
         .onChange(of: selection) { updateForeground() }
-        .onChange(of: controlActiveState) { updateForeground() }
+        .onChange(of: controlActiveState) {
+            updateForeground()
+            // Returning to the app re-checks git status: a folder may have been `git init`-ed
+            // (or `.git` removed) while the user was in another app. Skip while going inactive.
+            if controlActiveState != .inactive {
+                gitDetector.refresh(store.workspaces)
+            }
+        }
         .onChange(of: store.idleEviction) { applyIdleEvictionConfig() }
     }
 
@@ -99,8 +115,11 @@ struct WorkspaceListView: View {
                 loadErrorBanner(loadError)
             }
             ForEach(store.workspaces) { workspace in
-                WorkspaceRow(workspace: workspace)
-                    .tag(workspace.id)
+                WorkspaceRow(
+                    workspace: workspace,
+                    isGitRepository: gitDetector.isGitRepository[workspace.id] ?? false
+                )
+                .tag(workspace.id)
             }
             // Disabled (passed `nil`) while the config is unparseable: the store's mutations
             // would no-op behind `guard canMutate`, leaving the row to animate and spring
@@ -133,7 +152,7 @@ struct WorkspaceListView: View {
     }
 
     /// Prompt for a folder and add it as a workspace (#18). Uses `NSOpenPanel` in
-    /// directory-only mode; a chosen folder becomes a `.code` workspace named after it
+    /// directory-only mode; a chosen folder becomes a workspace named after it
     /// (`Workspace.forFolder`). Cancelling the panel is a no-op.
     ///
     /// Non-sandboxed app, so the bare path string is enough to reach the folder later. If
@@ -247,9 +266,15 @@ struct WorkspaceListView: View {
     }
 }
 
-/// One sidebar row: a running-status dot, the workspace name + path, and a type badge.
+/// One sidebar row: a running-status dot, the workspace name + path, and — only for git
+/// repositories — a trailing git badge. Non-git folders show no trailing marker.
 private struct WorkspaceRow: View {
     let workspace: Workspace
+
+    /// Cached git-repository status passed down from `WorkspaceListView` (via
+    /// `GitRepositoryDetector`) rather than recomputed here: this row re-renders on every
+    /// session change, and a filesystem `stat` per render would be wasteful.
+    let isGitRepository: Bool
 
     /// Observed so the status dot tracks `runningWorkspaceIDs` as panes start and stop. The
     /// manager is a shared singleton this row doesn't own, so `@ObservedObject` (not
@@ -275,7 +300,9 @@ private struct WorkspaceRow: View {
 
             Spacer(minLength: 8)
 
-            TypeBadge(type: workspace.type)
+            if isGitRepository {
+                GitBadge()
+            }
         }
         .padding(.vertical, 2)
     }
@@ -309,55 +336,19 @@ private struct WorkspaceRow: View {
     }
 }
 
-/// Small capsule showing the workspace's type (PLAN.md: sidebar type badge).
-private struct TypeBadge: View {
-    let type: WorkspaceType
-
+/// Trailing sidebar marker shown only for git repositories: a single branch glyph, with no
+/// label or capsule. Rendered `.secondary` (neutral) rather than git's brand orange
+/// on purpose — orange is already the row's "needs attention" status-dot color, and reusing
+/// it here would blur the two signals.
+///
+/// `arrow.triangle.branch` is the SF Symbol conventionally used for a git branch; there is no
+/// trademarked Git logo in SF Symbols, and it keeps the badge consistent with the app's other
+/// symbol-based glyphs (no bundled asset).
+private struct GitBadge: View {
     var body: some View {
-        HStack(spacing: 3) {
-            Image(systemName: type.badgeSymbol)
-            Text(type.badgeLabel)
-        }
-        .font(.caption2.weight(.semibold))
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .foregroundStyle(type.badgeColor)
-        .background(type.badgeColor.opacity(0.18), in: Capsule())
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(type.badgeLabel) workspace")
-    }
-}
-
-/// Presentation for a `WorkspaceType`'s sidebar badge. Kept on the UI side (not the model)
-/// because it carries SwiftUI `Color`; the `label`/`symbol` strings are pure and unit-tested.
-extension WorkspaceType {
-    /// Short uppercase badge text.
-    var badgeLabel: String {
-        switch self {
-        case .code: return "CODE"
-        case .vault: return "VAULT"
-        case .docs: return "DOCS"
-        case .misc: return "MISC"
-        }
-    }
-
-    /// SF Symbol shown alongside the badge label.
-    var badgeSymbol: String {
-        switch self {
-        case .code: return "chevron.left.forwardslash.chevron.right"
-        case .vault: return "book.closed"
-        case .docs: return "doc.text"
-        case .misc: return "square.grid.2x2"
-        }
-    }
-
-    /// Accent color for the badge.
-    var badgeColor: Color {
-        switch self {
-        case .code: return .blue
-        case .vault: return .purple
-        case .docs: return .teal
-        case .misc: return .gray
-        }
+        Image(systemName: "arrow.triangle.branch")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Git repository")
     }
 }
