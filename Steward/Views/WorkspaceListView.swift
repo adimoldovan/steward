@@ -39,8 +39,14 @@ struct WorkspaceListView: View {
     /// Caches each worktree's live branch name (#72) so a worktree row can label itself by its current
     /// branch — read from git, since a rename leaves the directory name behind — without a
     /// `git symbolic-ref` per render. Refreshed at the same points as `gitDetector`, plus after a
-    /// rename completes.
+    /// rename completes and whenever `branchWatcher` sees a `.git` branch-ref change.
     @StateObject private var branchDetector = WorktreeBranchDetector()
+
+    /// Watches each top-level repo's `.git` so a branch renamed/switched in a terminal *inside the
+    /// app* refreshes the sidebar labels — the lifecycle refresh points above miss it because the
+    /// app never leaves the foreground and the change never touches the working tree. Its
+    /// `changeCount` drives `branchDetector.refresh` below.
+    @StateObject private var branchWatcher = WorktreeBranchWatcher()
 
     /// The worktree whose branch the rename sheet is editing (#72), or nil when the sheet is closed.
     /// Held alongside `renameText` (the field's live value) so the alert — attached once to the whole
@@ -184,6 +190,7 @@ struct WorkspaceListView: View {
             applyIdleEvictionConfig()
             gitDetector.refresh(store.workspaces)
             branchDetector.refresh(store.workspaces)
+            branchWatcher.sync(watchedRepoGitDirs)
             // Re-read on appear so a second window (or a relaunch) picks up a default saved elsewhere:
             // the value lives in shared UserDefaults, which SwiftUI doesn't observe. It only ever goes
             // false→true in practice, so a refresh on appear is enough to close the multi-window gap.
@@ -192,6 +199,12 @@ struct WorkspaceListView: View {
         .onChange(of: store.workspaces) {
             syncSelection()
             gitDetector.refresh(store.workspaces)
+            branchDetector.refresh(store.workspaces)
+            branchWatcher.sync(watchedRepoGitDirs)
+        }
+        // A branch renamed/switched in a terminal bumps the `.git` watcher's token; reread the
+        // worktree branch labels so the sidebar catches up without the user tabbing away and back.
+        .onChange(of: branchWatcher.changeCount) {
             branchDetector.refresh(store.workspaces)
         }
         // Tell the session manager which workspace is in the foreground so it can clear that
@@ -670,6 +683,24 @@ struct WorkspaceListView: View {
     /// the changes pane (#79), and the worktree action all key off, so it lives in one place.
     private func isGitRepository(_ workspace: Workspace) -> Bool {
         gitDetector.isGitRepository[workspace.id] ?? false
+    }
+
+    /// The `.git` directory to watch per top-level repo so a terminal branch rename refreshes the
+    /// sidebar (see `branchWatcher`). One entry per root workspace with a real `.git` *directory* —
+    /// every worktree's HEAD/refs live under its parent repo's `.git`, so watching the roots covers
+    /// all worktree rows. Reads the filesystem directly (not `gitDetector`'s async cache) so it's
+    /// correct on first appear before that cache lands; it's computed only at the sync points, not per
+    /// render, so the `stat` is cheap. A linked-worktree-as-root orphan (whose `.git` is a *file*) is
+    /// skipped — FSEvents watches directories, and that edge case has no worktree rows anyway.
+    private var watchedRepoGitDirs: [(id: Workspace.ID, gitDir: URL)] {
+        store.rootWorkspaces.compactMap { root in
+            let gitDir = URL(fileURLWithPath: root.expandedPath, isDirectory: true)
+                .appendingPathComponent(".git", isDirectory: true)
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: gitDir.path, isDirectory: &isDirectory),
+                  isDirectory.boolValue else { return nil }
+            return (root.id, gitDir)
+        }
     }
 
     /// The top-level git repo a worktree is created under for `workspace`: the workspace itself when
