@@ -270,9 +270,17 @@ final class WorkspaceSession: ObservableObject {
     private var cancellable: AnyCancellable?
 
     init(workspace: Workspace) {
+        // Resolve the claude command at spawn time, not once here: if a resumable Claude
+        // session already exists for this path, launch `claude --continue` so the pane picks
+        // up the prior conversation; otherwise plain `claude`. Re-evaluated on every respawn
+        // (app restart, idle-eviction restart, manual restart), so a session written during
+        // the first run makes the next spawn resume automatically (#83). `TerminalController`
+        // stays generic — the Claude-specific logic lives here.
+        let base = workspace.claudeCommand ?? "claude"
+        let claudePath = workspace.expandedPath
         claude = TerminalController(
             path: workspace.expandedPath,
-            command: workspace.claudeCommand ?? "claude"
+            commandProvider: { ClaudeSessionStore.resolveClaudeCommand(base: base, path: claudePath) }
         )
         shell = TerminalController(path: workspace.expandedPath)
 

@@ -82,8 +82,10 @@ final class TerminalSessionManagerTests: XCTestCase {
         XCTAssertFalse(original === rebuilt)
     }
 
-    /// The claude pane is armed with the workspace's command while the shell pane is free;
-    /// both are rooted at the workspace's expanded path.
+    /// The claude pane is armed with a provider resolving the workspace's command while the
+    /// shell pane is free; both are rooted at the workspace's expanded path. The path here has
+    /// no Claude session store, and the command already carries `--resume`, so the provider
+    /// returns it verbatim — no `--continue` is appended (#83).
     func testSessionWiresClaudeCommandAndPath() {
         let manager = TerminalSessionManager()
         let workspace = Workspace(
@@ -93,8 +95,8 @@ final class TerminalSessionManagerTests: XCTestCase {
 
         let session = manager.session(for: workspace)
 
-        XCTAssertEqual(session.claude.command, "claude --resume")
-        XCTAssertNil(session.shell.command)
+        XCTAssertEqual(session.claude.commandProvider?(), "claude --resume")
+        XCTAssertNil(session.shell.commandProvider?())
         XCTAssertEqual(session.claude.path, workspace.expandedPath)
         XCTAssertEqual(session.shell.path, workspace.expandedPath)
     }

@@ -15,8 +15,12 @@ final class TerminalController: ObservableObject {
 
     /// Directory the shell is rooted at (already tilde-expanded).
     let path: String
-    /// Optional command sent once the shell is ready (e.g. `claude`).
-    let command: String?
+    /// Optional provider for the command sent once the shell is ready (e.g. `claude`).
+    /// Evaluated on **every** `spawn()`, not stored once, so a value that depends on
+    /// external state — such as whether a resumable Claude session now exists on disk
+    /// (#83) — is re-resolved on each app-restart / idle-restart / manual restart. Returns
+    /// nil (or is itself nil) for a free shell that runs no command.
+    let commandProvider: (() -> String?)?
     /// The login shell to spawn.
     let shell: String
 
@@ -54,9 +58,9 @@ final class TerminalController: ObservableObject {
     /// vs. a normal exit (#15). Reset at the start of each `spawn()`.
     private var didProduceOutput = false
 
-    init(path: String, command: String? = nil, shell: String? = nil) {
+    init(path: String, commandProvider: (() -> String?)? = nil, shell: String? = nil) {
         self.path = (path as NSString).expandingTildeInPath
-        self.command = command
+        self.commandProvider = commandProvider
         self.shell = shell ?? ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         self.terminalView = ReadyDetectingTerminalView(frame: .zero)
         // Don't forward mouse events to the running program. Full-screen TUIs like Claude
@@ -155,8 +159,9 @@ final class TerminalController: ObservableObject {
         // Re-arm the first-output one-shot on every spawn (setting it non-nil resets the
         // view's fired flag). It both records that the shell started producing output — so a
         // later termination can be told from a spawn failure (#15) — and, when a `command` is
-        // set, sends it once the shell is ready.
-        let command = self.command
+        // set, sends it once the shell is ready. The provider is evaluated here, per spawn, so
+        // a respawn re-resolves it — e.g. picking up a now-resumable Claude session (#83).
+        let command = commandProvider?()
         terminalView.onFirstOutput = { [weak self, weak terminalView] in
             self?.didProduceOutput = true
             if let command { terminalView?.send(txt: command + "\n") }
