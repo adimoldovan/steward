@@ -207,19 +207,33 @@ private struct WorkspaceSplit<Terminals: View>: View {
                     )
                 },
                 SplitView.Pane(minThickness: 240, weight: 2) {
-                    FileViewerView(
-                        tabs: tabs,
-                        documents: documents,
-                        changeToken: watcher.changeCount,
-                        fileChanges: watcher.fileChanges,
-                        focus: focus
+                    // The middle column is split vertically: the file viewer on top, the GitHub issues
+                    // pane below (#34). Per-workspace autosave so its divider height persists like the
+                    // others (#26); the viewer gets the larger default share.
+                    SplitView(
+                        axis: .vertical,
+                        autosaveName: SplitView.viewerAutosaveName(for: workspaceID),
+                        panes: [
+                            SplitView.Pane(minThickness: 160, weight: 2) {
+                                FileViewerView(
+                                    tabs: tabs,
+                                    documents: documents,
+                                    changeToken: watcher.changeCount,
+                                    fileChanges: watcher.fileChanges,
+                                    focus: focus
+                                )
+                                // Highlight spans the whole viewer, but only the *text editor* registers
+                                // as the `.editor` pane (FileViewerView.swift). So it dims when a
+                                // terminal is active, yet only lights its own border when a text file is
+                                // focused — a QuickLook preview or empty state can be dimmed but never
+                                // becomes the active pane. Intentional: "editor pane".
+                                .paneHighlight(.editor, focus: focus)
+                            },
+                            SplitView.Pane(minThickness: 120, weight: 1) {
+                                GitHubIssuesView(root: root)
+                            },
+                        ]
                     )
-                    // Highlight spans the whole viewer column, but only the *text editor* registers
-                    // as the `.editor` pane (FileViewerView.swift). So this column dims when a
-                    // terminal is active, yet only lights its own border when a text file is focused —
-                    // a QuickLook preview or empty state can be dimmed but never becomes the active
-                    // pane. Intentional: "editor pane".
-                    .paneHighlight(.editor, focus: focus)
                 },
                 SplitView.Pane(minThickness: 360, weight: 2) {
                     terminals

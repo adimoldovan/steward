@@ -1,0 +1,181 @@
+import AppKit
+import SwiftUI
+
+/// The GitHub issues pane (#34): the bottom half of the workspace's file-viewer column, below the
+/// file viewer. Lists every open and closed issue on the repo the workspace belongs to, fetched via
+/// the `gh` CLI (`GitHubIssuesReader`). A single click on a row opens that issue on github.com.
+///
+/// Unlike the changed-files pane (#28), issues live on GitHub, not the local filesystem — so this
+/// pane does *not* refresh off the `FileSystemWatcher`. It loads once when it appears and otherwise
+/// refreshes only when the user clicks its refresh button (which advances `refreshToken`).
+struct GitHubIssuesView: View {
+    /// Workspace root. Expect an already-`~`-expanded file URL (see `Workspace.expandedPath`). `gh`
+    /// runs here and discovers the repo from its git remote.
+    let root: URL
+
+    /// The latest read. Starts as "not loaded" (tracked by `loaded`) so the first frame shows a
+    /// spinner rather than a wrong empty state.
+    @State private var result: GitHubIssuesResult = .unavailable("")
+    @State private var loaded = false
+
+    /// Bumped by the refresh button to re-run the `.task` fetch. Also part of the `.task` id, so each
+    /// click supersedes any in-flight read.
+    @State private var refreshToken = 0
+
+    /// Whether a fetch is currently running — drives the header's spinner and disables the refresh
+    /// button so a double-click can't launch overlapping reads.
+    @State private var isLoading = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            content
+        }
+        .task(id: RefreshKey(rootPath: root.path, token: refreshToken)) {
+            isLoading = true
+            // Reset the spinner on every exit, including the cancelled early-return below, so a
+            // superseded read never leaves `isLoading` stuck true.
+            defer { isLoading = false }
+            let read = await GitHubIssuesReader.read(workspaceRoot: root)
+            guard !Task.isCancelled else { return }
+            result = read
+            loaded = true
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "smallcircle.filled.circle")
+                .foregroundStyle(.secondary)
+            Text("Issues")
+                .font(.callout.weight(.semibold))
+            if case .issues(let issues) = result, !issues.isEmpty {
+                Text("\(issues.count)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if isLoading {
+                ProgressView()
+                    .controlSize(.small)
+            }
+            Button(action: refresh) {
+                Image(systemName: "arrow.clockwise")
+            }
+            .buttonStyle(.borderless)
+            .disabled(isLoading)
+            .help("Refresh issues")
+            .accessibilityLabel("Refresh issues")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(.bar)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if !loaded {
+            // The single frame(s) before the first read completes.
+            Color.clear
+        } else {
+            switch result {
+            case .issues(let issues) where issues.isEmpty:
+                ContentUnavailableView(
+                    "No Issues",
+                    systemImage: "checkmark.circle",
+                    description: Text("This repository has no issues.")
+                )
+            case .issues(let issues):
+                list(issues)
+            case .unavailable(let message):
+                ContentUnavailableView(
+                    "No GitHub Issues",
+                    systemImage: "exclamationmark.bubble",
+                    description: Text(message)
+                )
+            }
+        }
+    }
+
+    private func list(_ issues: [GitHubIssue]) -> some View {
+        List(issues) { issue in
+            GitHubIssueRow(issue: issue)
+        }
+        .listStyle(.sidebar)
+    }
+
+    /// Re-run the fetch — the refresh button's action. Advancing the token restarts the `.task`.
+    private func refresh() {
+        refreshToken += 1
+    }
+
+    /// Equatable key for `.task(id:)` so the read re-runs on a path *or* refresh-token change.
+    private struct RefreshKey: Equatable {
+        let rootPath: String
+        let token: Int
+    }
+}
+
+/// One row in the issues pane: an open/closed state dot, the issue number and title, and any labels
+/// on a dimmed second line. A single click opens the issue on github.com.
+private struct GitHubIssueRow: View {
+    let issue: GitHubIssue
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            // Green for open, purple for closed — GitHub's own state colours.
+            Image(systemName: issue.isOpen ? "smallcircle.filled.circle" : "checkmark.circle")
+                .foregroundStyle(issue.isOpen ? Color.green : Color.purple)
+                .font(.caption)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("#\(issue.number) \(issue.title)")
+                    .lineLimit(2)
+                if !issue.labels.isEmpty {
+                    // A single-line row of colour-tinted chips; a narrow pane clips the overflow
+                    // rather than wrapping (the full set is in the row's `help` tooltip).
+                    HStack(spacing: 4) {
+                        ForEach(issue.labels) { label in
+                            LabelChip(label: label)
+                        }
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { NSWorkspace.shared.open(issue.url) }
+        .help(helpText)
+        .accessibilityIdentifier("github-issue-\(issue.number)")
+    }
+
+    /// The tooltip: the issue's number and title, plus its labels when it has any — so the full label
+    /// set is reachable even when the chip row is clipped in a narrow pane.
+    private var helpText: String {
+        let heading = "#\(issue.number): \(issue.title)"
+        guard !issue.labels.isEmpty else { return heading }
+        return "\(heading)\n\(issue.labels.map(\.name).joined(separator: ", "))"
+    }
+}
+
+/// A colour-tinted chip for one issue label, tinted by the label's GitHub colour (falling back to a
+/// neutral tint when the colour is missing or malformed).
+private struct LabelChip: View {
+    let label: GitHubIssue.Label
+
+    var body: some View {
+        Text(label.name)
+            .font(.caption2)
+            .lineLimit(1)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(tint.opacity(0.22)))
+            .overlay(Capsule().strokeBorder(tint.opacity(0.5)))
+    }
+
+    private var tint: Color {
+        guard let rgb = label.rgb else { return .secondary }
+        return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+    }
+}

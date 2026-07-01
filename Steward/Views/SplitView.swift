@@ -111,11 +111,18 @@ extension SplitView {
     nonisolated static func terminalsAutosaveName(for id: Workspace.ID) -> String { "steward.terminals.\(id)" }
     /// Autosave name for the workspace's left-column file-browser split (tree / changed files, #28).
     nonisolated static func browserAutosaveName(for id: Workspace.ID) -> String { "steward.browser.\(id)" }
+    /// Autosave name for the workspace's middle-column viewer split (file viewer / GitHub issues, #34).
+    nonisolated static func viewerAutosaveName(for id: Workspace.ID) -> String { "steward.viewer.\(id)" }
 
     /// Every autosave name a single workspace persists, in one place so the views that *set* them
     /// (`WorkspaceView`) and the cleanup that *clears* them (`evictPersistedLayout`) can't drift.
     nonisolated static func persistedAutosaveNames(for id: Workspace.ID) -> [String] {
-        [columnsAutosaveName(for: id), terminalsAutosaveName(for: id), browserAutosaveName(for: id)]
+        [
+            columnsAutosaveName(for: id),
+            terminalsAutosaveName(for: id),
+            browserAutosaveName(for: id),
+            viewerAutosaveName(for: id),
+        ]
     }
 
     /// `UserDefaults` key under which AppKit autosaves an `NSSplitView`'s divider frames for the
