@@ -22,6 +22,13 @@ struct WorkspaceView: View {
     /// worktree — created for one specific issue/PR, so the repository-wide list adds nothing there.
     let showsIssuesPane: Bool
 
+    /// Whether this workspace is a git repository (#79). When false the git changed-files pane is
+    /// hidden entirely rather than shown with a "not a repository" placeholder. Supplied by
+    /// `WorkspaceListView` from its cached `GitRepositoryDetector` (the same `.git`-existence flag the
+    /// sidebar badge uses), so no `stat` runs in this view's body; a linked worktree reads as a repo.
+    /// Required (no default) so the sole caller can't silently forget the wiring and suppress the pane.
+    let isGitRepository: Bool
+
     /// Right-click action for the issues pane's "open in a new worktree" (#80), forwarded down to
     /// `GitHubIssuesView`. Supplied by `WorkspaceListView` (which owns the store/selection); nil when
     /// this workspace has no top-level git repo to branch from or the config is unparseable.
@@ -69,6 +76,7 @@ struct WorkspaceView: View {
                     expansion: files.expansion,
                     focus: paneFocus,
                     showsIssuesPane: showsIssuesPane,
+                    isGitRepository: isGitRepository,
                     onOpenIssueInWorktree: onOpenIssueInWorktree,
                     onOpenPullRequestInWorktree: onOpenPullRequestInWorktree
                 ) {
@@ -170,6 +178,10 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// issue/PR and so has no use for the repository-wide list — there the viewer takes the full column.
     let showsIssuesPane: Bool
 
+    /// Whether the workspace is a git repository (#79). Gates the git changed-files pane: when false the
+    /// left column is just the file browser, with no vertical split and no changes pane.
+    let isGitRepository: Bool
+
     /// Issues-pane "open in a new worktree" action (#80), forwarded to `GitHubIssuesView`; nil hides
     /// that context menu item.
     let onOpenIssueInWorktree: ((GitHubIssue) -> Void)?
@@ -186,6 +198,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         expansion: BrowserExpansion,
         focus: PaneFocusModel,
         showsIssuesPane: Bool,
+        isGitRepository: Bool,
         onOpenIssueInWorktree: ((GitHubIssue) -> Void)?,
         onOpenPullRequestInWorktree: ((GitHubPullRequest) -> Void)?,
         @ViewBuilder terminals: () -> Terminals
@@ -197,6 +210,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         self.expansion = expansion
         self.focus = focus
         self.showsIssuesPane = showsIssuesPane
+        self.isGitRepository = isGitRepository
         self.onOpenIssueInWorktree = onOpenIssueInWorktree
         self.onOpenPullRequestInWorktree = onOpenPullRequestInWorktree
         self.terminals = terminals()
@@ -212,35 +226,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
             autosaveName: SplitView.columnsAutosaveName(for: workspaceID),
             panes: [
                 SplitView.Pane(minThickness: 180, weight: 1) {
-                    // The left column is itself split vertically: the file tree on top, the git
-                    // changed-files pane below (#28). Per-workspace autosave so its divider height
-                    // persists like the others (#26); the tree gets the larger default share.
-                    SplitView(
-                        axis: .vertical,
-                        autosaveName: SplitView.browserAutosaveName(for: workspaceID),
-                        panes: [
-                            SplitView.Pane(minThickness: 120, weight: 2) {
-                                FileBrowserView(
-                                    root: root,
-                                    activeURL: $tabs.activeURL,
-                                    expansion: expansion,
-                                    onOpen: openInPreview,
-                                    onOpenInNewTab: { tabs.openInNewTab($0) },
-                                    hasUnsavedEdits: { hasUnsavedEdits(under: $0) },
-                                    onDeleted: { closeTabs(under: $0) },
-                                    onRenamed: { old, _ in closeTabs(under: old) },
-                                    changeToken: watcher.changeCount
-                                )
-                            },
-                            SplitView.Pane(minThickness: 100, weight: 1) {
-                                ChangedFilesView(
-                                    root: root,
-                                    onOpenDiff: openDiffInPreview,
-                                    changeToken: watcher.changeCount
-                                )
-                            },
-                        ]
-                    )
+                    leftColumn
                 },
                 SplitView.Pane(minThickness: 240, weight: 2) {
                     middleColumn
@@ -314,6 +300,47 @@ private struct WorkspaceSplit<Terminals: View>: View {
                     )
                 },
             ]
+        )
+    }
+
+    /// The left column: the file tree on top and, for a git repo, the changed-files pane below (#28),
+    /// split vertically with a per-workspace autosaved divider (#26) and the tree given the larger
+    /// default share. For a non-repo workspace the changes pane is hidden entirely (#79), so the column
+    /// is just the file browser with no inner split.
+    @ViewBuilder
+    private var leftColumn: some View {
+        if isGitRepository {
+            SplitView(
+                axis: .vertical,
+                autosaveName: SplitView.browserAutosaveName(for: workspaceID),
+                panes: [
+                    SplitView.Pane(minThickness: 120, weight: 2) { fileBrowser },
+                    SplitView.Pane(minThickness: 100, weight: 1) {
+                        ChangedFilesView(
+                            root: root,
+                            onOpenDiff: openDiffInPreview,
+                            changeToken: watcher.changeCount
+                        )
+                    },
+                ]
+            )
+        } else {
+            fileBrowser
+        }
+    }
+
+    /// The file-tree browser, shared by both left-column layouts (with or without the changes pane).
+    private var fileBrowser: some View {
+        FileBrowserView(
+            root: root,
+            activeURL: $tabs.activeURL,
+            expansion: expansion,
+            onOpen: openInPreview,
+            onOpenInNewTab: { tabs.openInNewTab($0) },
+            hasUnsavedEdits: { hasUnsavedEdits(under: $0) },
+            onDeleted: { closeTabs(under: $0) },
+            onRenamed: { old, _ in closeTabs(under: old) },
+            changeToken: watcher.changeCount
         )
     }
 

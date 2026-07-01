@@ -238,13 +238,13 @@ struct WorkspaceListView: View {
     private func sidebarRow(for item: SidebarItem) -> some View {
         switch item {
         case .workspace(let workspace):
-            let isGitRepository = gitDetector.isGitRepository[workspace.id] ?? false
+            let isRepo = isGitRepository(workspace)
             WorkspaceRow(
                 workspace: workspace,
-                isGitRepository: isGitRepository,
+                isGitRepository: isRepo,
                 // A worktree can only be added to a top-level git repo, and only while the config is
                 // mutable (otherwise `addWorktree` would no-op behind `canMutate`).
-                onAddWorktree: isGitRepository && store.canMutate
+                onAddWorktree: isRepo && store.canMutate
                     ? { createWorktree(for: workspace) } : nil,
                 isCreatingWorktree: creatingWorktreeParentIDs.contains(workspace.id)
             )
@@ -415,6 +415,10 @@ struct WorkspaceListView: View {
                 // the store's root/child classification, so a workspace surfaced as a root row (even a
                 // hand-edited orphan) still gets the pane.
                 showsIssuesPane: !store.isWorktree(workspace),
+                // Hide the git changed-files pane for a non-repo workspace (#79), reusing the sidebar's
+                // cached detection (a missing id reads as "not yet a repo" until the first refresh lands,
+                // matching the badge). A linked worktree has a `.git` file, so it reads as a repo.
+                isGitRepository: isGitRepository(workspace),
                 // Offer the issues-pane "open in a new worktree" action (#80) only when this
                 // workspace resolves to a top-level git repo we can branch from; otherwise nil hides
                 // the context menu item. The closure captures this specific workspace so the worktree
@@ -610,6 +614,13 @@ struct WorkspaceListView: View {
             .appendingPathComponent(repoURL.lastPathComponent + "-worktrees", isDirectory: true)
     }
 
+    /// Whether `workspace` is a git repository per the cached `GitRepositoryDetector`. A missing id
+    /// reads as "not (yet) a repo" until the first refresh lands — the same default the sidebar badge,
+    /// the changes pane (#79), and the worktree action all key off, so it lives in one place.
+    private func isGitRepository(_ workspace: Workspace) -> Bool {
+        gitDetector.isGitRepository[workspace.id] ?? false
+    }
+
     /// The top-level git repo a worktree is created under for `workspace`: the workspace itself when
     /// it's a top-level repo, or its parent when `workspace` is already a worktree (nesting is one
     /// level deep). Returns nil — meaning "no worktree action" — while the config is unparseable, when
@@ -626,7 +637,7 @@ struct WorkspaceListView: View {
         } else {
             parent = workspace
         }
-        guard parent.parentID == nil, gitDetector.isGitRepository[parent.id] ?? false else { return nil }
+        guard parent.parentID == nil, isGitRepository(parent) else { return nil }
         return parent
     }
 
