@@ -2,6 +2,7 @@ import Combine
 import SwiftUI
 import QuickLookUI
 import CodeEditSourceEditor
+import CodeEditTextView
 
 /// App-wide editor preferences persisted in `UserDefaults`. Centralizes the `@AppStorage` keys so
 /// the toolbar toggle (`WorkspaceListView`) and the editors that consume the setting can't drift on
@@ -480,10 +481,12 @@ private struct EditorPane: NSViewControllerRepresentable {
         private var cachedWrapLines: Bool?
 
         /// True while we're pushing text *into* the controller from `sync` (a file switch or disk
-        /// reload). `setText` synchronously fires `textViewDidChangeText`; that callback must not
-        /// write the value back into the document, because `sync` runs inside a SwiftUI view update
-        /// and mutating `@Published var text` there trips "Publishing changes from within view
-        /// updates". The value being applied already equals the document's, so skipping is correct.
+        /// reload). Guards the text-change write-back (`textViewTextDidChange`) from echoing that
+        /// value back into the document during a SwiftUI view update, where mutating `@Published var
+        /// text` trips "Publishing changes from within view updates". Belt-and-suspenders: `setText`
+        /// posts only a selection-changed notification, not `textDidChangeNotification`, so the
+        /// observer shouldn't fire on this path anyway — and the value being applied already equals
+        /// the document's, so skipping is correct even if it did.
         private var isApplyingTextToController = false
 
         /// Point the coordinator at `document` so text write-back targets it.
@@ -499,7 +502,7 @@ private struct EditorPane: NSViewControllerRepresentable {
             bind(to: document)
             isApplyingTextToController = true
             defer { isApplyingTextToController = false }
-            return TextViewController(
+            let controller = TextViewController(
                 string: document.text,
                 language: document.language,
                 configuration: configuration(isEditable: isEditable, wrapLines: wrapLines),
@@ -522,6 +525,26 @@ private struct EditorPane: NSViewControllerRepresentable {
                 foldProvider: NoFoldProvider(),
                 coordinators: [self]
             )
+            // Write text edits back into the document via the text view's change *notification*, not
+            // only the `TextViewCoordinator.textViewDidChangeText` delegate callback. That callback
+            // fires from `TextView.replaceCharacters`' `didReplaceContentsIn` delegate hop, which is
+            // **skipped whenever a TextFormation filter handles the mutation itself and returns
+            // `.discard`** (e.g. `NewlineProcessingFilter` on every Return) — so a newline that isn't
+            // followed by more typing never reached `document.text` and was lost on save. The
+            // `textDidChangeNotification` is posted unconditionally after *any* edit, filter-handled
+            // or not, so observing it captures every change. This mirrors how the stock `SourceEditor`
+            // wires its own coordinator.
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(textViewTextDidChange(_:)),
+                name: TextView.textDidChangeNotification,
+                object: controller.textView
+            )
+            return controller
+        }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self)
         }
 
         /// The editor configuration for `isEditable`/`wrapLines`, rebuilt only when one of those
@@ -561,8 +584,9 @@ private struct EditorPane: NSViewControllerRepresentable {
                     outgoing.editorState.cursorPositions = controller.cursorPositions
                     outgoing.editorState.scrollPosition = controller.scrollView.contentView.bounds.origin
                 }
-                // Repoint *before* `setText`: the text it triggers flows through
-                // `textViewDidChangeText`, which must write into the new document, not the old one.
+                // Repoint *before* `setText` so the coordinator's `document` targets the new file:
+                // subsequent real edits write back through the change-notification observer, and it
+                // must land in the new document, not the old one.
                 bind(to: newDocument)
                 controller.language = newDocument.language
                 applyText(newDocument.text, to: controller)
@@ -611,7 +635,7 @@ private struct EditorPane: NSViewControllerRepresentable {
         }
 
         /// Push `text` into the controller, marking it as a representable-driven change so the
-        /// resulting `textViewDidChangeText` doesn't echo it back into the (published) document.
+        /// write-back observer doesn't echo it back into the (published) document.
         private func applyText(_ text: String, to controller: TextViewController) {
             isApplyingTextToController = true
             controller.setText(text)
@@ -669,13 +693,16 @@ private struct EditorPane: NSViewControllerRepresentable {
             refreshHighlighting(on: controller)
         }
 
-        /// The text view's contents changed: push them into the document so `isDirty` flips and the
-        /// tab's unsaved dot lights up. Skipped while we're applying text *to* the controller (a
+        /// The text view's contents changed (from `TextView.textDidChangeNotification`, registered in
+        /// `makeController`): push them into the document so `isDirty` flips and the tab's unsaved dot
+        /// lights up. The notification — rather than the `textViewDidChangeText` delegate callback —
+        /// is the source of truth because the delegate hop is skipped for filter-handled edits (see
+        /// the note in `makeController`). Skipped while we're applying text *to* the controller (a
         /// file switch or disk reload from `sync`): that value already equals the document's, and
         /// writing the `@Published` text during `sync`'s view-update phase is undefined behavior.
-        func textViewDidChangeText(controller: TextViewController) {
-            guard !isApplyingTextToController else { return }
-            document?.text = controller.text
+        @objc private func textViewTextDidChange(_ notification: Notification) {
+            guard !isApplyingTextToController, let textView = notification.object as? TextView else { return }
+            document?.text = textView.string
         }
     }
 }
