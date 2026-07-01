@@ -102,7 +102,8 @@ struct ChangedFilesView: View {
 
     /// The header bar naming the checked-out branch (#74). Uses the app's git-branch glyph
     /// (`arrow.triangle.branch`, as in the workspace sidebar) and the `.bar` background of the
-    /// terminal-pane headers so the pane reads as a titled panel.
+    /// terminal-pane headers so the pane reads as a titled panel. When the branch is ahead of its
+    /// upstream, a trailing badge shows the count of un-pushed commits (#81).
     private func branchHeader(_ label: String) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "arrow.triangle.branch")
@@ -113,14 +114,37 @@ struct ChangedFilesView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 0)
+            if result.aheadCount > 0 {
+                unpushedBadge(result.aheadCount)
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background(.bar)
-        .help("Current branch: \(label)")
+        .help(headerHelp(label))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Current branch: \(label)")
+        .accessibilityLabel(headerHelp(label))
         .accessibilityIdentifier("changed-files-branch")
+    }
+
+    /// A pill showing how many local commits haven't been pushed to the upstream (#81): an up-arrow
+    /// glyph and the count, tinted like the "added" change badge so it reads as pending outbound work.
+    private func unpushedBadge(_ count: Int) -> some View {
+        HStack(spacing: 2) {
+            Image(systemName: "arrow.up")
+            Text("\(count)")
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(.green)
+        .accessibilityIdentifier("changed-files-unpushed")
+    }
+
+    /// The header's tooltip and accessibility label, appending the un-pushed count when the branch is
+    /// ahead so the badge's meaning is spoken/hovered, not just shown.
+    private func headerHelp(_ label: String) -> String {
+        guard result.aheadCount > 0 else { return "Current branch: \(label)" }
+        let commits = result.aheadCount == 1 ? "commit" : "commits"
+        return "Current branch: \(label) — \(result.aheadCount) un-pushed \(commits)"
     }
 
     /// The header's text, or `nil` to hide the header. A named branch shows its name; a detached HEAD

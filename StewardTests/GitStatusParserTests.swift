@@ -257,6 +257,49 @@ final class GitStatusParserTests: XCTestCase {
         XCTAssertEqual(GitStatusParser.parseBranch(porcelainZ: ""), .unknown)
     }
 
+    // MARK: - Un-pushed commit count (#81)
+
+    /// A branch ahead of its upstream reports the ahead figure as the count of un-pushed commits.
+    func testParseAheadCount() {
+        XCTAssertEqual(GitStatusParser.parseAheadCount(porcelainZ: "## main...origin/main [ahead 2]\0"), 2)
+    }
+
+    /// When both ahead and behind, only the ahead figure counts as un-pushed — the behind figure must
+    /// not be read, and a multi-digit ahead count is parsed whole.
+    func testParseAheadCountWithBehind() {
+        XCTAssertEqual(
+            GitStatusParser.parseAheadCount(porcelainZ: "## main...origin/main [ahead 12, behind 3]\0"),
+            12
+        )
+    }
+
+    /// Behind-only means nothing is un-pushed → 0 (the badge is hidden).
+    func testParseAheadCountBehindOnly() {
+        XCTAssertEqual(GitStatusParser.parseAheadCount(porcelainZ: "## main...origin/main [behind 3]\0"), 0)
+    }
+
+    /// A branch level with its upstream carries no bracket → 0.
+    func testParseAheadCountLevel() {
+        XCTAssertEqual(GitStatusParser.parseAheadCount(porcelainZ: "## main...origin/main\0"), 0)
+    }
+
+    /// A branch with no upstream has no tracking summary to read → 0 (no defined push target).
+    func testParseAheadCountNoUpstream() {
+        XCTAssertEqual(GitStatusParser.parseAheadCount(porcelainZ: "## feature\0"), 0)
+    }
+
+    /// No `--branch` header (plain `-z` status, or empty) → 0.
+    func testParseAheadCountAbsent() {
+        XCTAssertEqual(GitStatusParser.parseAheadCount(porcelainZ: " M file.swift\0"), 0)
+        XCTAssertEqual(GitStatusParser.parseAheadCount(porcelainZ: ""), 0)
+    }
+
+    /// A branch (and upstream) whose name ends in "ahead" must not fool the scan into reading the ref
+    /// instead of the count — the bracketed `[ahead ` marker is the only true match.
+    func testParseAheadCountBranchNamedAhead() {
+        XCTAssertEqual(GitStatusParser.parseAheadCount(porcelainZ: "## ahead...origin/ahead [ahead 2]\0"), 2)
+    }
+
     /// The real multi-record sample captured from `git status --porcelain=v1 -z` (a staged rename, a
     /// both-groups modification, and an untracked file) parses into the expected groups end to end.
     func testRealisticMixedOutput() {

@@ -124,6 +124,35 @@ enum GitStatusParser {
         parseBranch(porcelainZ: Data(output.utf8))
     }
 
+    /// Extract the count of un-pushed commits — how far the branch is *ahead* of its upstream (#81) —
+    /// from a `git status --porcelain=v1 -z --branch` stream.
+    ///
+    /// Git appends a tracking summary to the header only when the branch has an upstream:
+    /// `## main...origin/main [ahead 2]`, `## main...origin/main [ahead 2, behind 3]`, or
+    /// `## main...origin/main [behind 3]`. The `ahead` figure is exactly the number of local commits
+    /// not yet on the upstream. Returns `0` when there's no upstream, the branch is level or only
+    /// behind, or no `## ` header is present — every case where nothing is un-pushed (or it can't be
+    /// known), which the pane renders the same way: no badge.
+    static func parseAheadCount(porcelainZ output: Data) -> Int {
+        guard let first = output.split(separator: 0, omittingEmptySubsequences: true).first else { return 0 }
+        let text = String(decoding: first, as: UTF8.self)
+        guard text.hasPrefix("## ") else { return 0 }
+
+        // The tracking summary is bracketed, e.g. `[ahead 2, behind 3]`. Match the bracketed marker
+        // `[ahead ` — not a bare `ahead ` — and read the digits that follow. Git's `check-ref-format`
+        // forbids `[` in a ref name, so `[ahead ` only ever appears in the tracking summary; a bare
+        // `ahead ` could instead match a branch/upstream whose name ends in "ahead" (e.g.
+        // `## ahead...origin/ahead [ahead 2]`), landing on the ref rather than the count.
+        guard let aheadRange = text.range(of: "[ahead ") else { return 0 }
+        let digits = text[aheadRange.upperBound...].prefix { $0.isNumber }
+        return Int(digits) ?? 0
+    }
+
+    /// Convenience for callers (and tests) holding already-decoded text (mirrors `parse`).
+    static func parseAheadCount(porcelainZ output: String) -> Int {
+        parseAheadCount(porcelainZ: Data(output.utf8))
+    }
+
     /// Decode a path's raw bytes to a `String`, reporting whether the bytes were valid UTF-8. Invalid
     /// bytes still get a lossy rendering (U+FFFD substituted) for display, but the `false` flag marks
     /// the entry non-openable since that rendering won't resolve to the real on-disk file (#36).
