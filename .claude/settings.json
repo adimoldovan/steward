@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(xcodebuild build *)",
+      "Bash(xcodebuild test *)",
+      "Bash(xcodebuild -scheme Steward *)",
+      "Bash(xcodebuild -project Steward.xcodeproj *)",
+      "Bash(xcodegen generate*)",
+      "Bash(xcodegen)",
+      "Bash(swift *)",
+      "Bash(swiftlint *)",
+      "Bash(./package.sh *)",
+      "Bash(defaults read *)",
+      "Read(//Applications/Steward.app/**)"
+    ]
+  }
+}
