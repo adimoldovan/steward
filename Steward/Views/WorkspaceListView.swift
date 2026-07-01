@@ -49,6 +49,11 @@ struct WorkspaceListView: View {
     /// failing close together don't overwrite each other. Empty when there's nothing to show.
     @State private var worktreeErrors: [String] = []
 
+    /// Message for the external-app bridges' failure alert (#12) — e.g. the `code` CLI or iTerm2 not
+    /// being installed. Nil when there's nothing to show. A single value (not a list like the
+    /// worktree errors): these are one-shot toolbar clicks, not concurrent background operations.
+    @State private var externalAppError: String?
+
     var body: some View {
         NavigationSplitView {
             sidebar
@@ -69,17 +74,64 @@ struct WorkspaceListView: View {
                 // switch style rendered as a stray rounded pill). Its icon is the return-arrow wrap
                 // glyph (`arrow.turn.down.left`) — there is no `text.wrap` SF Symbol, and an
                 // unresolved name renders it blank. The `Label` text names it for VoiceOver.
+                // One centered (`.principal`) pill for the open workspace: the editor soft-wrap toggle
+                // (#68), then a divider, then the external-app bridges (#12) — jump the workspace folder
+                // out to VS Code, Finder, or a fresh external iTerm2. Gated on the *resolved* workspace
+                // (not just `selection != nil`) so the whole group appears and disappears as one; a
+                // selected-but-unresolved id shows nothing rather than a half-populated pill.
                 .toolbar {
-                    if selection != nil {
-                        ToolbarItemGroup(placement: .principal) {
-                            Toggle(isOn: $wrapLines) {
-                                Label("Wrap Lines", systemImage: "arrow.turn.down.left")
+                    if let workspace = selectedWorkspace {
+                        // A single centered item holding an `HStack` (not a `ToolbarItemGroup`) so the
+                        // separator renders as a *vertical* pipe: `Divider()` takes the orientation of
+                        // its container, and a horizontal `HStack` gives it the vertical rule we want —
+                        // a group lays each child out independently and renders the divider horizontal.
+                        ToolbarItem(placement: .principal) {
+                            HStack(spacing: 8) {
+                                Toggle(isOn: $wrapLines) {
+                                    Label("Wrap Lines", systemImage: "arrow.turn.down.left")
+                                }
+                                .toggleStyle(.button)
+                                .help(wrapLines ? "Disable line wrapping in the editor" : "Enable line wrapping in the editor")
+
+                                Divider().frame(height: 16)
+
+                                Button {
+                                    openInVSCode(workspace)
+                                } label: {
+                                    Label("Open in VS Code", systemImage: "chevron.left.forwardslash.chevron.right")
+                                }
+                                .help("Open this workspace folder in VS Code")
+
+                                Button {
+                                    ExternalApps.revealInFinder(rootURL(of: workspace))
+                                } label: {
+                                    Label("Reveal in Finder", systemImage: "folder")
+                                }
+                                .help("Reveal this workspace folder in Finder")
+
+                                Button {
+                                    openInITerm(workspace)
+                                } label: {
+                                    Label("Open in iTerm2", systemImage: "terminal")
+                                }
+                                .help("Open this workspace folder in a new external iTerm2 window")
                             }
-                            .toggleStyle(.button)
-                            .help(wrapLines ? "Disable line wrapping in the editor" : "Enable line wrapping in the editor")
+                            .labelStyle(.iconOnly)
                         }
                     }
                 }
+        }
+        // Surface external-app bridge failures (#12) — e.g. the `code` CLI or iTerm2 not installed.
+        .alert(
+            "Couldn't Open External App",
+            isPresented: Binding(
+                get: { externalAppError != nil },
+                set: { if !$0 { externalAppError = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) { externalAppError = nil }
+        } message: {
+            Text(externalAppError ?? "")
         }
         .onAppear {
             syncSelection()
@@ -280,9 +332,36 @@ struct WorkspaceListView: View {
 
     // MARK: - Detail
 
+    /// The currently selected workspace, or nil when nothing is selected (or the selected id no longer
+    /// resolves). Shared by `detail` and the external-app toolbar bridges (#12).
+    private var selectedWorkspace: Workspace? {
+        guard let selection else { return nil }
+        return store.workspaces.first { $0.id == selection }
+    }
+
+    /// A workspace's root as a file URL, with any leading `~` expanded — the form the external-app
+    /// bridges (#12) hand to Finder / the launch commands.
+    private func rootURL(of workspace: Workspace) -> URL {
+        URL(fileURLWithPath: workspace.expandedPath, isDirectory: true)
+    }
+
+    /// Open the workspace folder in VS Code (#12), surfacing any launch failure (e.g. the `code` CLI
+    /// missing) in the alert. Fire-and-forget from the main actor; the `await` resumes here so setting
+    /// `externalAppError` stays on the main actor.
+    private func openInVSCode(_ workspace: Workspace) {
+        let url = rootURL(of: workspace)
+        Task { externalAppError = await ExternalApps.openInVSCode(url) }
+    }
+
+    /// Open the workspace folder in a new external iTerm2 window (#12), surfacing any launch failure.
+    private func openInITerm(_ workspace: Workspace) {
+        let url = rootURL(of: workspace)
+        Task { externalAppError = await ExternalApps.openInITerm(url) }
+    }
+
     @ViewBuilder
     private var detail: some View {
-        if let id = selection, let workspace = store.workspaces.first(where: { $0.id == id }) {
+        if let workspace = selectedWorkspace {
             // `.id(workspace.id)` gives each workspace its own view identity so switching
             // selection tears the old detail down and builds the new one from scratch. That
             // forces each pane's `NSViewRepresentable.makeNSView` to run again and return the
