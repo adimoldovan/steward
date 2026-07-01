@@ -58,6 +58,12 @@ final class TerminalController: ObservableObject {
     /// vs. a normal exit (#15). Reset at the start of each `spawn()`.
     private var didProduceOutput = false
 
+    /// Lines queued by `run(_:)` while the shell wasn't ready yet, flushed in order once the shell
+    /// produces its first output. Drained when flushed so a later `run(_:)` on the live shell doesn't
+    /// re-fire them, and cleared on a spawn failure so a command can't fire against a never-started
+    /// shell on a later restart. Empty when nothing is pending (#29).
+    private var pendingCommands: [String] = []
+
     init(path: String, commandProvider: (() -> String?)? = nil, shell: String? = nil) {
         self.path = (path as NSString).expandingTildeInPath
         self.commandProvider = commandProvider
@@ -128,6 +134,48 @@ final class TerminalController: ObservableObject {
         isRunning = false
     }
 
+    /// Run `command` in this terminal from the workspace root (#29) — the action behind a custom
+    /// command button. Wrapped in a subshell `( cd '<path>' && <command> )` so the command always
+    /// runs from the workspace root even if the shell was left in a subdirectory, *without*
+    /// permanently relocating the interactive shell's own cwd — the shell pane doubles as a place the
+    /// user works by hand, so a button press shouldn't move them. The command targets whichever shell
+    /// this controller drives (the shell pane for command buttons).
+    func runInWorkspaceRoot(_ command: String) {
+        run(Self.rootedCommand(command, workspaceRoot: path))
+    }
+
+    /// Send `line` to the shell as if typed, followed by a newline so it executes. If the shell isn't
+    /// ready yet — stopped, or spawned but not past its first output — the line is queued and flushed
+    /// once the shell is ready (its first output), so a command button works even right after a
+    /// start/restart and doesn't race shell initialization (#29). Multiple queued lines are sent in
+    /// click order.
+    func run(_ line: String) {
+        // `isRunning` flips true in `spawn()` *before* the shell has produced output, so gate the
+        // direct send on `didProduceOutput` too: sending into a shell that's still initializing races
+        // its startup (the same race the auto-run `command` avoids via `onFirstOutput`). Until then,
+        // queue and let the armed first-output handler flush.
+        if isRunning && didProduceOutput {
+            terminalView.send(txt: line + "\n")
+        } else {
+            pendingCommands.append(line)
+            if !isRunning { start() }
+        }
+    }
+
+    /// Build the shell line that runs `command` from `workspaceRoot`: `( cd '<root>' && <command> )`.
+    /// The subshell keeps the `cd` from leaking into the interactive shell's cwd. Pure and static so
+    /// the quoting/wrapping is unit-testable without spawning a shell (#29).
+    static func rootedCommand(_ command: String, workspaceRoot: String) -> String {
+        "( cd \(singleQuoted(workspaceRoot)) && \(command) )"
+    }
+
+    /// Wrap `value` in single quotes for safe use as one shell word, escaping any embedded single
+    /// quote as `'\''` (close-quote, escaped quote, reopen-quote) — the standard POSIX idiom, so a
+    /// workspace path with spaces or quotes can't break out of the `cd` (#29).
+    static func singleQuoted(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
     /// Validate the path and shell, arm the first-output one-shot, and spawn the shell.
     private func spawn() {
         // A fresh spawn is under way: this is no longer an explicit-stop, and the shell hasn't
@@ -144,6 +192,9 @@ final class TerminalController: ObservableObject {
             // re-spawn (e.g. the directory was deleted at runtime) would leave `isRunning`
             // true for a process that is already dead — a "Stop" button for nothing.
             isRunning = false
+            // Drop any queued command: this shell won't produce output to flush it, so keeping it
+            // would fire it against a later, unrelated restart (#29).
+            pendingCommands.removeAll()
             return
         }
         // Pre-flight the login shell too. A bad `$SHELL` (or an absolute shell override that
@@ -152,6 +203,7 @@ final class TerminalController: ObservableObject {
         guard FileManager.default.isExecutableFile(atPath: shell) else {
             startupError = "Login shell is not executable: \(shell)"
             isRunning = false
+            pendingCommands.removeAll()
             return
         }
         startupError = nil
@@ -163,8 +215,15 @@ final class TerminalController: ObservableObject {
         // a respawn re-resolves it — e.g. picking up a now-resumable Claude session (#83).
         let command = commandProvider?()
         terminalView.onFirstOutput = { [weak self, weak terminalView] in
-            self?.didProduceOutput = true
+            guard let self else { return }
+            self.didProduceOutput = true
             if let command { terminalView?.send(txt: command + "\n") }
+            // Flush any commands queued via `run(_:)` before the shell was ready (#29), in click
+            // order and after the auto-run command so ordering matches what the user requested.
+            for pending in self.pendingCommands {
+                terminalView?.send(txt: pending + "\n")
+            }
+            self.pendingCommands.removeAll()
         }
 
         isRunning = true
@@ -197,6 +256,10 @@ extension TerminalController: LocalProcessTerminalViewDelegate {
             // always follows a prompt (output), so it stays a plain stop with no error.
             if !isStopping && !didProduceOutput {
                 startupError = "The login shell exited immediately: \(shell)"
+                // This shell died before its first output, so `onFirstOutput` will never flush the
+                // queue — drop it here too, matching the synchronous spawn-failure guards, so a line
+                // queued at startup can't fire against a later unrelated restart (#29).
+                pendingCommands.removeAll()
             }
         }
     }

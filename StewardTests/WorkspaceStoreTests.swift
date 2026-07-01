@@ -193,6 +193,63 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(reloaded, [full, sparse])
     }
 
+    // MARK: - Custom commands (#29)
+
+    /// `setCommands` replaces a workspace's commands and persists them, and the round-trip decodes
+    /// them back — the core "custom commands survive a reload" behavior. Only the targeted workspace
+    /// is touched.
+    func testSetCommandsPersistsAcrossReload() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
+        store.add(Workspace(id: "b", name: "Bravo", path: "~/b"))
+
+        let commands = [
+            WorkspaceCommand(name: "build", command: "make"),
+            WorkspaceCommand(name: "package", command: "make dist"),
+        ]
+        store.setCommands(commands, for: "a")
+
+        let reloaded = WorkspaceStore(configURL: configURL).workspaces
+        XCTAssertEqual(reloaded.first { $0.id == "a" }?.commands, commands)
+        // The other workspace is untouched — no commands leaked onto it.
+        XCTAssertNil(reloaded.first { $0.id == "b" }?.commands)
+    }
+
+    /// A config without a `commands` key decodes to nil (no buttons), and `commandList` collapses
+    /// that to an empty array — the no-migration path for hand-written/older configs.
+    func testAbsentCommandsDecodeToNil() throws {
+        try writeConfig("""
+        { "workspaces": [ { "id": "a", "name": "Alpha", "path": "~/a" } ] }
+        """)
+
+        let workspace = try XCTUnwrap(WorkspaceStore(configURL: configURL).workspaces.first)
+        XCTAssertNil(workspace.commands)
+        XCTAssertEqual(workspace.commandList, [])
+    }
+
+    /// `setCommands` for an unknown id is a no-op — it neither crashes nor rewrites the file.
+    func testSetCommandsUnknownIDIsNoOp() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
+
+        store.setCommands([WorkspaceCommand(name: "x", command: "y")], for: "missing")
+
+        XCTAssertNil(WorkspaceStore(configURL: configURL).workspaces.first?.commands)
+    }
+
+    /// `setCommands` is refused while the config is unparseable, like the other mutations: the
+    /// recoverable hand-edit on disk is never clobbered.
+    func testSetCommandsIsRefusedWhileConfigUnparseable() throws {
+        try writeConfig("{ not valid json5 [")
+        let store = WorkspaceStore(configURL: configURL)
+        XCTAssertFalse(store.canMutate)
+
+        store.setCommands([WorkspaceCommand(name: "x", command: "y")], for: "a")
+
+        // The malformed file is preserved verbatim (no save ran).
+        XCTAssertEqual(try String(contentsOf: configURL, encoding: .utf8), "{ not valid json5 [")
+    }
+
     // MARK: - Malformed-file safety
 
     /// A malformed file surfaces an error, keeps the app usable, and — critically — is

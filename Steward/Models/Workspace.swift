@@ -27,13 +27,20 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// workspace) without a format migration.
     var parentID: String?
 
+    /// The workspace's custom command buttons (#29): each a name + shell command the user can run
+    /// in the shell pane with one click, always from the workspace root. Absent in hand-written or
+    /// older configs, so it decodes to nil (no buttons) without a format migration. Read
+    /// `commandList` for the nil-collapsed array.
+    var commands: [WorkspaceCommand]?
+
     init(
         id: String = UUID().uuidString,
         name: String,
         path: String,
         claudeCommand: String? = nil,
         editor: Editor? = nil,
-        parentID: String? = nil
+        parentID: String? = nil,
+        commands: [WorkspaceCommand]? = nil
     ) {
         self.id = id
         self.name = name
@@ -41,6 +48,13 @@ struct Workspace: Identifiable, Codable, Hashable {
         self.claudeCommand = claudeCommand
         self.editor = editor
         self.parentID = parentID
+        self.commands = commands
+    }
+
+    /// The custom commands as a plain array, treating an absent block as empty (#29) — the form the
+    /// command bar iterates. Keeps every reader from re-spelling the `?? []` collapse.
+    var commandList: [WorkspaceCommand] {
+        commands ?? []
     }
 
     /// `path` with a leading `~` expanded — the form to hand to the shell/FileManager.
@@ -87,6 +101,18 @@ struct Workspace: Identifiable, Codable, Hashable {
             parentID: parentID
         )
     }
+}
+
+/// One custom command a workspace exposes as a button (#29): a display `name` and the shell
+/// `command` it runs. Stored inline in `workspaces.json` (`{ "name": "build", "command": "make" }`),
+/// so the `Codable` keys double as the file's schema. Deliberately has no `id`: it's identified by
+/// position in the workspace's array (which is all the button bar needs), keeping the hand-edited
+/// config free of synthetic ids.
+struct WorkspaceCommand: Codable, Hashable {
+    /// The button's label.
+    var name: String
+    /// The shell command run in the shell pane when the button is clicked.
+    var command: String
 }
 
 /// External editor a workspace opens in via the toolbar bridges (M4). `noEditor` (config

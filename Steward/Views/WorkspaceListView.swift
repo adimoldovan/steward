@@ -491,7 +491,14 @@ struct WorkspaceListView: View {
                     ? { openIssueInWorktree($0, on: workspace) } : nil,
                 // Same gate for the PRs-pane "open in a new worktree" (#82).
                 onOpenPullRequestInWorktree: repoParent(of: workspace) != nil
-                    ? { openPullRequestInWorktree($0, on: workspace) } : nil
+                    ? { openPullRequestInWorktree($0, on: workspace) } : nil,
+                // Persist custom-command edits (#29) for this specific workspace. Gated on
+                // `canMutate` like the other affordances: nil while the config is unparseable
+                // disables the pane's "+" and delete rather than letting the store's guard
+                // silently drop the change. The closure captures the id so a mid-edit selection
+                // change still writes to the right workspace.
+                onUpdateCommands: store.canMutate
+                    ? { store.setCommands($0, for: workspace.id) } : nil
             )
                 .id(workspace.id)
                 // The workspace name as the plain titlebar title (not inside a toolbar pill). Kept on

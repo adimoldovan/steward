@@ -41,6 +41,12 @@ struct WorkspaceView: View {
     /// `GitHubPullRequestsView`. Same supplier and nil conditions as `onOpenIssueInWorktree`.
     var onOpenPullRequestInWorktree: ((GitHubPullRequest) -> Void)?
 
+    /// Persist a new custom-command list for this workspace (#29), used by the commands pane's
+    /// add/delete. Supplied by `WorkspaceListView` (which owns the store); nil while the config is
+    /// unparseable, which disables the pane's "+" and delete. Reads the current commands off
+    /// `workspace.commandList` — the pane sends back the full replacement list.
+    var onUpdateCommands: (([WorkspaceCommand]) -> Void)?
+
     /// The resolved session for `workspace`. Held in `@State` and populated from a `.task`
     /// rather than looked up in `body`: `session(for:)` lazily *creates and spawns* the
     /// session, which is a side effect that must not run during view-body evaluation (SwiftUI
@@ -109,8 +115,10 @@ struct WorkspaceView: View {
     @ViewBuilder
     private var terminalColumn: some View {
         if let session {
-            // Per-workspace autosave so each workspace remembers its own claude/shell split height
-            // across switches and restarts (issue #26). Equal weights → an even split by default.
+            // Per-workspace autosave so each workspace remembers its own claude/commands/shell split
+            // heights across switches and restarts (issue #26). The commands bar (#29) sits between
+            // the two terminals with a small default weight so it starts as a slim strip; the two
+            // terminals keep the larger, equal shares.
             SplitView(
                 axis: .vertical,
                 autosaveName: SplitView.terminalsAutosaveName(for: workspace.id),
@@ -119,6 +127,13 @@ struct WorkspaceView: View {
                         LabeledTerminalPane(title: "claude", controller: session.claude)
                             .paneHighlight(.claude, focus: paneFocus)
                             .onAppear { paneFocus.register(session.claude.terminalView, as: .claude) }
+                    },
+                    SplitView.Pane(minThickness: 40, weight: 0.2) {
+                        WorkspaceCommandsView(
+                            commands: workspace.commandList,
+                            onRun: { session.shell.runInWorkspaceRoot($0.command) },
+                            onUpdateCommands: onUpdateCommands
+                        )
                     },
                     SplitView.Pane(minThickness: 120) {
                         LabeledTerminalPane(title: "shell", controller: session.shell)

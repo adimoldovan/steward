@@ -183,6 +183,73 @@ final class TerminalControllerTests: XCTestCase {
         XCTAssertNotEqual(layerBackground.components, [0, 0, 0, 1])
     }
 
+    // MARK: - Custom commands (#29)
+
+    /// A custom command button is wrapped in a subshell that `cd`s to the workspace root, so it always
+    /// runs from root regardless of where the shell was left — and the subshell keeps that `cd` from
+    /// leaking into the interactive shell's own cwd.
+    func testRootedCommandRunsInWorkspaceRootSubshell() {
+        let line = TerminalController.rootedCommand("make build", workspaceRoot: "/Users/me/proj")
+
+        XCTAssertEqual(line, "( cd '/Users/me/proj' && make build )")
+    }
+
+    /// The workspace root is single-quoted, so a path with spaces stays one shell word and can't
+    /// break the `cd`.
+    func testRootedCommandQuotesPathWithSpaces() {
+        let line = TerminalController.rootedCommand("ls", workspaceRoot: "/Users/me/My Project")
+
+        XCTAssertEqual(line, "( cd '/Users/me/My Project' && ls )")
+    }
+
+    /// An embedded single quote in the path is escaped with the POSIX `'\''` idiom, so even a
+    /// pathological path can't escape the quoting.
+    func testSingleQuotedEscapesEmbeddedQuote() {
+        XCTAssertEqual(TerminalController.singleQuoted("a'b"), "'a'\\''b'")
+        XCTAssertEqual(TerminalController.singleQuoted("plain"), "'plain'")
+    }
+
+    /// `run(_:)` on a stopped controller (invalid path, so nothing is running) queues the line and
+    /// attempts a start rather than dropping it. The start fails on the bad path, but the call must
+    /// not crash and must leave the controller not running — the deferred-send bookkeeping is exercised
+    /// without spawning a real shell.
+    func testRunWhileStoppedDoesNotCrash() {
+        let controller = TerminalController(path: nonexistentPath())
+        XCTAssertFalse(controller.isRunning)
+
+        controller.run("echo hi")
+
+        XCTAssertFalse(controller.isRunning)
+    }
+
+    /// `run(_:)` against a live, ready shell takes the direct-send path (`isRunning && didProduceOutput`)
+    /// and neither crashes nor disturbs the running shell. Spawns a real shell, waits for its first
+    /// output so `didProduceOutput` is set, then sends a command — covering the send path the pure
+    /// `rootedCommand` tests can't reach.
+    func testRunAgainstReadyShellSendsWithoutDisturbingIt() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let controller = TerminalController(path: dir.path)
+        controllerCleanup = controller
+        XCTAssertTrue(controller.isRunning)
+
+        // Wait for the shell to produce its first output, which flips the private `didProduceOutput`
+        // and moves `run` onto the direct-send branch. The shell emits output in several chunks, so
+        // tolerate more than one fulfilment rather than failing on over-fulfil. Note this replaces the
+        // controller's own `onOutput` forwarder (harmless here — this test doesn't assert on
+        // `onActivity`).
+        let ready = expectation(description: "shell produced first output")
+        ready.assertForOverFulfill = false
+        controller.terminalView.onOutput = { ready.fulfill() }
+        wait(for: [ready], timeout: 5)
+
+        controller.run("echo hi")
+
+        XCTAssertTrue(controller.isRunning)
+        XCTAssertNil(controller.startupError)
+    }
+
     /// Holds the one controller that spawns a real shell so a thrown assertion can't leak it.
     private var controllerCleanup: TerminalController?
 }
