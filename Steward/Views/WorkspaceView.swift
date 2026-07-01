@@ -17,16 +17,19 @@ struct WorkspaceView: View {
     /// single hardcoded workspace.
     let workspace: Workspace
 
-    /// Whether to show the GitHub issues/PRs pane below the file viewer (#78). Supplied by
-    /// `WorkspaceListView` (which owns the store): true for the main worktree, false for a linked
-    /// worktree — created for one specific issue/PR, so the repository-wide list adds nothing there.
+    /// Whether this workspace is the main worktree, and so *eligible* to show the GitHub issues/PRs pane
+    /// below the file viewer (#78). Supplied by `WorkspaceListView` (which owns the store): true for the
+    /// main worktree, false for a linked worktree — created for one specific issue/PR, so the
+    /// repository-wide list adds nothing there. The pane also requires `isGitRepository` (#84): a non-git
+    /// workspace has no remote, so it's hidden there too regardless of this flag.
     let showsIssuesPane: Bool
 
-    /// Whether this workspace is a git repository (#79). When false the git changed-files pane is
-    /// hidden entirely rather than shown with a "not a repository" placeholder. Supplied by
-    /// `WorkspaceListView` from its cached `GitRepositoryDetector` (the same `.git`-existence flag the
-    /// sidebar badge uses), so no `stat` runs in this view's body; a linked worktree reads as a repo.
-    /// Required (no default) so the sole caller can't silently forget the wiring and suppress the pane.
+    /// Whether this workspace is a git repository (#79). When false both the git changed-files pane
+    /// (#79) and the GitHub issues/PRs pane (#84) are hidden entirely rather than shown with a "not a
+    /// repository" placeholder or an empty list. Supplied by `WorkspaceListView` from its cached
+    /// `GitRepositoryDetector` (the same `.git`-existence flag the sidebar badge uses), so no `stat` runs
+    /// in this view's body; a linked worktree reads as a repo. Required (no default) so the sole caller
+    /// can't silently forget the wiring and suppress the panes.
     let isGitRepository: Bool
 
     /// Right-click action for the issues pane's "open in a new worktree" (#80), forwarded down to
@@ -173,13 +176,16 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// `FolderExpansion` to observe (#44).
     let expansion: BrowserExpansion
 
-    /// Whether to show the GitHub issues/PRs pane below the file viewer (#78). True only for the main
-    /// worktree (a top-level workspace); false for a linked worktree, which is created for one specific
-    /// issue/PR and so has no use for the repository-wide list — there the viewer takes the full column.
+    /// Whether this is the main worktree, making it eligible to show the GitHub issues/PRs pane below the
+    /// file viewer (#78). False for a linked worktree, which is created for one specific issue/PR and so
+    /// has no use for the repository-wide list. The pane also requires `isGitRepository` (#84); when
+    /// either is false the viewer takes the full column.
     let showsIssuesPane: Bool
 
-    /// Whether the workspace is a git repository (#79). Gates the git changed-files pane: when false the
-    /// left column is just the file browser, with no vertical split and no changes pane.
+    /// Whether the workspace is a git repository (#79). Gates two panes: the git changed-files pane in the
+    /// left column (#79) and the GitHub issues/PRs pane in the middle column (#84). When false the left
+    /// column is just the file browser (no changes pane) and the middle column is just the viewer (no
+    /// issues/PRs pane) — a non-git folder has neither local diffs nor a remote to list.
     let isGitRepository: Bool
 
     /// Issues-pane "open in a new worktree" action (#80), forwarded to `GitHubIssuesView`; nil hides
@@ -238,13 +244,14 @@ private struct WorkspaceSplit<Terminals: View>: View {
         )
     }
 
-    /// The middle column: the file viewer, with the GitHub issues/PRs pane below it on the main
-    /// worktree only (#78). On a linked worktree (`showsIssuesPane == false`) the viewer takes the
-    /// whole column with no bottom pane — a worktree is scoped to one issue/PR, so the repo-wide list
-    /// adds nothing there.
+    /// The middle column: the file viewer, with the GitHub issues/PRs pane below it only on the main
+    /// worktree of a git repository. It's hidden on a linked worktree (`showsIssuesPane == false`,
+    /// #78) — scoped to one issue/PR, so the repo-wide list adds nothing — and on a non-git workspace
+    /// (`isGitRepository == false`, #84), which has no remote and thus no issues/PRs to list. In either
+    /// case the viewer takes the whole column with no bottom pane.
     @ViewBuilder
     private var middleColumn: some View {
-        if showsIssuesPane {
+        if showsIssuesPane && isGitRepository {
             // Split vertically: the file viewer on top, the GitHub issues pane below (#34). Per-workspace
             // autosave so its divider height persists like the others (#26); the viewer gets the larger
             // default share.
@@ -279,7 +286,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         .paneHighlight(.editor, focus: focus)
     }
 
-    /// The bottom row of the main-worktree middle column, split side-by-side (#76): open issues on the
+    /// The bottom row of the git main-worktree middle column, split side-by-side (#76): open issues on the
     /// left, the PRs I'm involved in on the right. Horizontal axis → a vertical divider; its own
     /// per-workspace autosave so its width persists (#26).
     private var issuesAndPRsPane: some View {
