@@ -2,10 +2,29 @@ import Foundation
 
 /// The result of reading git status for a workspace: which repo (if any) it belongs to and its
 /// changed files split into the two groups (#28).
+/// The workspace's checked-out branch, read from the `git status --branch` header (#74). An enum
+/// rather than an optional name so the UI can tell a genuinely detached HEAD apart from a branch it
+/// simply couldn't read — otherwise a transient status failure would mislabel a normal branch as
+/// detached.
+enum GitBranchStatus: Equatable {
+    /// On a named branch — the common case. Also covers an unborn branch (a fresh repo before its
+    /// first commit), which still has a name.
+    case named(String)
+    /// A detached HEAD (checked out to a commit or tag): there's no current branch.
+    case detached
+    /// The branch is unknown: the workspace isn't a repository, or the status read failed. The pane
+    /// shows no branch header in this case rather than guessing.
+    case unknown
+}
+
 struct GitStatusResult: Equatable {
     /// The repository's top-level directory, or `nil` when the workspace isn't inside a git repo.
     /// Paths in `staged`/`unstaged` are relative to this, so the pane resolves files against it.
     let repositoryRoot: URL?
+
+    /// The checked-out branch (#74), read for free from the status `--branch` header. `.unknown` when
+    /// the workspace isn't a repository or the read failed; `.detached` for a detached HEAD.
+    let branch: GitBranchStatus
     let staged: [GitFileStatus]
     let unstaged: [GitFileStatus]
 
@@ -16,14 +35,14 @@ struct GitStatusResult: Equatable {
     var isEmpty: Bool { staged.isEmpty && unstaged.isEmpty }
 
     /// The result for a directory that isn't inside any git repository.
-    static let notARepository = GitStatusResult(repositoryRoot: nil, staged: [], unstaged: [])
+    static let notARepository = GitStatusResult(repositoryRoot: nil, branch: .unknown, staged: [], unstaged: [])
 }
 
 /// Runs `git` to read a workspace's status for the changed-files pane (#28).
 ///
 /// Shells out to the system `git` via `GitProcess`. Two invocations: `rev-parse --show-toplevel` to
-/// find the repo root (and detect "not a repo"), then `status --porcelain=v1 -z` parsed by
-/// `GitStatusParser`.
+/// find the repo root (and detect "not a repo"), then `status --porcelain=v1 -z --branch` parsed by
+/// `GitStatusParser` — the `--branch` header also yields the current branch (#74) in the same read.
 ///
 /// `git`'s output (notably `--show-toplevel`) is relative to the repository root, not the directory
 /// it ran in, so the reader runs from the workspace root but resolves file URLs against the repo
@@ -55,7 +74,10 @@ enum GitStatusReader {
         // FSEvents batch: a plain `git status` can rewrite `.git/index`, which the workspace watcher
         // sees, bumping the change token and re-triggering this read — a feedback loop — and it would
         // contend with a concurrent git command in the terminal pane. GUI git tools poll this way.
-        guard let status = await GitProcess.run(["--no-optional-locks", "status", "--porcelain=v1", "-z"], in: workspaceRoot),
+        // `--branch` prepends a `## <branch>...` header record so the current branch (#74) comes back
+        // in the same read — no extra git spawn on each FSEvents-driven refresh. `GitStatusParser`
+        // extracts it and skips the header when parsing the file records.
+        guard let status = await GitProcess.run(["--no-optional-locks", "status", "--porcelain=v1", "-z", "--branch"], in: workspaceRoot),
               status.status == 0 else {
             // A `status` failure has two causes. With a *discovered* root we just confirmed the repo
             // exists, so treat it as a clean repo rather than claiming it isn't one. With a *cached*
@@ -66,11 +88,12 @@ enum GitStatusReader {
             if knownRepositoryRoot != nil {
                 return await read(workspaceRoot: workspaceRoot)
             }
-            return GitStatusResult(repositoryRoot: repositoryRoot, staged: [], unstaged: [])
+            return GitStatusResult(repositoryRoot: repositoryRoot, branch: .unknown, staged: [], unstaged: [])
         }
         // Parse the raw bytes (not a pre-decoded string) so a non-UTF-8 path can be flagged
         // per-record rather than silently mangled into an unopenable one (#36).
         let parsed = GitStatusParser.parse(porcelainZ: status.stdout)
-        return GitStatusResult(repositoryRoot: repositoryRoot, staged: parsed.staged, unstaged: parsed.unstaged)
+        let branch = GitStatusParser.parseBranch(porcelainZ: status.stdout)
+        return GitStatusResult(repositoryRoot: repositoryRoot, branch: branch, staged: parsed.staged, unstaged: parsed.unstaged)
     }
 }

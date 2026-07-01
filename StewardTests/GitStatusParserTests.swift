@@ -201,6 +201,62 @@ final class GitStatusParserTests: XCTestCase {
         XCTAssertEqual(staged.first?.originalPath, "old\u{FFFD}.txt") // lossy source rendering
     }
 
+    // MARK: - Branch header (#74)
+
+    /// The `--branch` header (`## <branch>...`) is skipped by `parse` — it's not a file record and
+    /// must not become a bogus entry — while the real records around it parse normally.
+    func testBranchHeaderIsSkippedByParse() {
+        let (staged, unstaged) = GitStatusParser.parse(porcelainZ: "## main...origin/main [ahead 2]\0 M file.swift\0")
+
+        XCTAssertEqual(staged.count, 0)
+        XCTAssertEqual(unstaged.map(\.path), ["file.swift"])
+        XCTAssertEqual(unstaged.first?.kind, .modified)
+    }
+
+    /// A branch with an upstream (and ahead/behind counts): the name is everything before `...`.
+    func testParseBranchWithUpstream() {
+        XCTAssertEqual(GitStatusParser.parseBranch(porcelainZ: "## main...origin/main [ahead 2]\0"), .named("main"))
+    }
+
+    /// A branch with no upstream is the whole header remainder.
+    func testParseBranchWithoutUpstream() {
+        XCTAssertEqual(GitStatusParser.parseBranch(porcelainZ: "## feature\0"), .named("feature"))
+    }
+
+    /// Slashes are legal in branch names and must survive both the name and its upstream.
+    func testParseBranchWithSlashes() {
+        XCTAssertEqual(
+            GitStatusParser.parseBranch(porcelainZ: "## feature/foo...origin/feature/foo\0"),
+            .named("feature/foo")
+        )
+    }
+
+    /// An unborn branch (fresh repo, no commits) still names the branch HEAD points at.
+    func testParseBranchUnborn() {
+        XCTAssertEqual(GitStatusParser.parseBranch(porcelainZ: "## No commits yet on main\0"), .named("main"))
+    }
+
+    /// An unborn branch that already has an upstream (e.g. a fresh clone of an empty remote) still
+    /// resolves to just the branch name — the upstream split applies to the unborn form too.
+    func testParseBranchUnbornWithUpstream() {
+        XCTAssertEqual(
+            GitStatusParser.parseBranch(porcelainZ: "## No commits yet on main...origin/main [gone]\0"),
+            .named("main")
+        )
+    }
+
+    /// A detached head names no branch → `.detached`.
+    func testParseBranchDetached() {
+        XCTAssertEqual(GitStatusParser.parseBranch(porcelainZ: "## HEAD (no branch)\0"), .detached)
+    }
+
+    /// Output with no `--branch` header (a plain `-z` status, or empty) yields `.unknown` — distinct
+    /// from `.detached` so a read that never produced a header isn't mistaken for a detached HEAD.
+    func testParseBranchAbsentIsUnknown() {
+        XCTAssertEqual(GitStatusParser.parseBranch(porcelainZ: " M file.swift\0"), .unknown)
+        XCTAssertEqual(GitStatusParser.parseBranch(porcelainZ: ""), .unknown)
+    }
+
     /// The real multi-record sample captured from `git status --porcelain=v1 -z` (a staged rename, a
     /// both-groups modification, and an untracked file) parses into the expected groups end to end.
     func testRealisticMixedOutput() {

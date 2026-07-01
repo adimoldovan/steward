@@ -39,6 +39,12 @@ enum GitStatusParser {
         while index < tokens.count {
             let record = tokens[index]
             index += 1
+            // Skip the `--branch` header record (`## <branch>...`) if present (#74). It's not a file
+            // record; `parseBranch` reads it separately. Git status codes are never `#`, so a leading
+            // `##` unambiguously marks the header and can't collide with a real `XY` status.
+            if record.count >= 2, record[0] == UInt8(ascii: "#"), record[1] == UInt8(ascii: "#") {
+                continue
+            }
             // A valid record is at least `XY␠P`: two status chars, a separator, one path byte. The
             // `XY` codes and the separating space are always ASCII, so reading them as bytes is safe.
             guard record.count >= 4 else { continue }
@@ -78,6 +84,44 @@ enum GitStatusParser {
     /// round-trip through `Data` losslessly, so this matches the byte path exactly.
     static func parse(porcelainZ output: String) -> (staged: [GitFileStatus], unstaged: [GitFileStatus]) {
         parse(porcelainZ: Data(output.utf8))
+    }
+
+    /// Extract the current branch from a `git status --porcelain=v1 -z --branch` stream (#74).
+    ///
+    /// The `--branch` header is the first NUL-separated token, `## <info>`. Its forms:
+    /// - `## main` — a branch with no upstream.
+    /// - `## main...origin/main [ahead 2]` — a branch with an upstream (and ahead/behind counts).
+    /// - `## No commits yet on main` — an unborn branch (a fresh repo before its first commit); it too
+    ///   can carry an upstream: `## No commits yet on main...origin/main [gone]`.
+    /// - `## HEAD (no branch)` — a detached head; there's no branch to name → `.detached`.
+    ///
+    /// Returns `.unknown` when no `## ` header is present (a plain `-z` status, or empty output).
+    static func parseBranch(porcelainZ output: Data) -> GitBranchStatus {
+        // The header is the first record; split the same way `parse` does and read token 0.
+        guard let first = output.split(separator: 0, omittingEmptySubsequences: true).first else { return .unknown }
+        let text = String(decoding: first, as: UTF8.self)
+        guard text.hasPrefix("## ") else { return .unknown }
+        var info = text.dropFirst(3)
+
+        // A detached head names no branch.
+        if info == "HEAD (no branch)" { return .detached }
+
+        // An unborn branch (`No commits yet on <name>`) still has a name — the branch HEAD points at.
+        // Drop the prefix and let the shared upstream split below handle a trailing `...origin/...`.
+        let unbornPrefix = "No commits yet on "
+        if info.hasPrefix(unbornPrefix) { info = info.dropFirst(unbornPrefix.count) }
+
+        // Now `<name>` or `<name>...<upstream>[ ahead/behind]`. Git forbids consecutive dots in a ref
+        // name, so `...` only ever separates the branch from its upstream — a safe split point.
+        if let separator = info.range(of: "...") {
+            return .named(String(info[info.startIndex..<separator.lowerBound]))
+        }
+        return .named(String(info))
+    }
+
+    /// Convenience for callers (and tests) holding already-decoded text (mirrors `parse`).
+    static func parseBranch(porcelainZ output: String) -> GitBranchStatus {
+        parseBranch(porcelainZ: Data(output.utf8))
     }
 
     /// Decode a path's raw bytes to a `String`, reporting whether the bytes were valid UTF-8. Invalid

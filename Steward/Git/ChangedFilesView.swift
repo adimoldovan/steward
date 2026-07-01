@@ -34,25 +34,15 @@ struct ChangedFilesView: View {
     @State private var repositoryRoot: URL?
 
     var body: some View {
-        Group {
-            if !loaded {
-                // The single frame before the first read completes.
-                Color.clear
-            } else if !result.isRepository {
-                ContentUnavailableView(
-                    "Not a Git Repository",
-                    systemImage: "folder.badge.questionmark",
-                    description: Text("This workspace isn't inside a git repository.")
-                )
-            } else if result.isEmpty {
-                ContentUnavailableView(
-                    "No Changes",
-                    systemImage: "checkmark.circle",
-                    description: Text("The working tree is clean.")
-                )
-            } else if let repositoryRoot = result.repositoryRoot {
-                list(repositoryRoot: repositoryRoot)
+        VStack(spacing: 0) {
+            // A branch header (#74) sits above the change list whenever the branch is known — so it's
+            // shown in the clean-tree state too, and hidden for a non-repo or an unreadable status
+            // (where guessing "detached" would be wrong).
+            if loaded, let branchLabel {
+                branchHeader(branchLabel)
+                Divider()
             }
+            content
         }
         // Re-read on first appearance and whenever the watcher reports a change. Keyed on the root
         // too (belt-and-suspenders: the parent already rebuilds this view per workspace via `.id`).
@@ -79,6 +69,63 @@ struct ChangedFilesView: View {
             repositoryRoot = read.repositoryRoot
             result = read
             loaded = true
+        }
+    }
+
+    /// The pane's main area beneath the branch header: the loading frame, an empty state, or the list.
+    @ViewBuilder
+    private var content: some View {
+        if !loaded {
+            // The single frame before the first read completes.
+            Color.clear
+        } else if !result.isRepository {
+            ContentUnavailableView(
+                "Not a Git Repository",
+                systemImage: "folder.badge.questionmark",
+                description: Text("This workspace isn't inside a git repository.")
+            )
+        } else if result.isEmpty {
+            ContentUnavailableView(
+                "No Changes",
+                systemImage: "checkmark.circle",
+                description: Text("The working tree is clean.")
+            )
+        } else if let repositoryRoot = result.repositoryRoot {
+            list(repositoryRoot: repositoryRoot)
+        }
+    }
+
+    /// The header bar naming the checked-out branch (#74). Uses the app's git-branch glyph
+    /// (`arrow.triangle.branch`, as in the workspace sidebar) and the `.bar` background of the
+    /// terminal-pane headers so the pane reads as a titled panel.
+    private func branchHeader(_ label: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.triangle.branch")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(label)
+                .font(.callout.weight(.semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(.bar)
+        .help("Current branch: \(label)")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Current branch: \(label)")
+        .accessibilityIdentifier("changed-files-branch")
+    }
+
+    /// The header's text, or `nil` to hide the header. A named branch shows its name; a detached HEAD
+    /// shows "detached HEAD"; an unknown branch (non-repo or unreadable status) shows no header, so a
+    /// transient read failure never masquerades as a real state.
+    private var branchLabel: String? {
+        switch result.branch {
+        case .named(let name): return name
+        case .detached: return "detached HEAD"
+        case .unknown: return nil
         }
     }
 

@@ -191,6 +191,39 @@ final class GitStatusReaderTests: XCTestCase {
         XCTAssertTrue(result.isEmpty)
     }
 
+    /// The reader reports the checked-out branch name (#74), read from the `--branch` header of the
+    /// same `git status` call. Uses an explicit branch name so the assertion is independent of git's
+    /// configured default (`main` vs `master`).
+    func testReadsCurrentBranch() async throws {
+        try makeRepoWithBaseline()
+        try git(["checkout", "-q", "-b", "feature-x"])
+
+        let result = await GitStatusReader.read(workspaceRoot: tempDir)
+
+        XCTAssertEqual(result.branch, .named("feature-x"))
+    }
+
+    /// A detached head has no branch to name (#74): the reader reports `.detached` while the
+    /// workspace is still recognized as a repository.
+    func testDetachedHeadReportsDetached() async throws {
+        try makeRepoWithBaseline()
+        // Detach onto the commit itself; `HEAD` resolves to the SHA, leaving no current branch.
+        try git(["checkout", "-q", "--detach", "HEAD"])
+
+        let result = await GitStatusReader.read(workspaceRoot: tempDir)
+
+        XCTAssertTrue(result.isRepository)
+        XCTAssertEqual(result.branch, .detached)
+    }
+
+    /// A directory that isn't a repository reports `.unknown` (not `.detached`) — the pane must not
+    /// render a branch header there.
+    func testNonRepositoryBranchIsUnknown() async {
+        let result = await GitStatusReader.read(workspaceRoot: tempDir)
+
+        XCTAssertEqual(result.branch, .unknown)
+    }
+
     /// Run from a subdirectory of the repo, the reader still finds the repo root and reports paths
     /// relative to it — the case that justifies resolving against `rev-parse --show-toplevel` rather
     /// than the workspace root.
