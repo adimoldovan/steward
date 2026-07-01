@@ -45,6 +45,21 @@ struct FileBrowserView: View {
     /// Double click on a file row: pin it as a new tab. A no-op for directories.
     let onOpenInNewTab: (URL) -> Void
 
+    /// Whether an open editor tab under this path has unsaved edits (#73). Consulted before a rename:
+    /// renaming moves the file on disk while the edits live only in memory, so the browser refuses and
+    /// asks the user to save first rather than silently dropping them.
+    let hasUnsavedEdits: (URL) -> Bool
+
+    /// A row's context menu (#73) moved this path to the Trash. The browser has already performed the
+    /// deletion; this lets the owner close any open tab pointing at it (or, for a folder, at anything
+    /// beneath it). The watcher rebuilds the tree separately, so this is only about tab cleanup.
+    let onDeleted: (URL) -> Void
+
+    /// A row's context menu (#73) renamed the entry at the first URL to the second. Same contract as
+    /// `onDeleted`: the move is done; the owner reconciles open tabs for the old path (the renamed
+    /// file now lives at the new one, un-opened).
+    let onRenamed: (URL, URL) -> Void
+
     /// The `FileSystemWatcher`'s change counter (#11). Each advance means files changed beneath
     /// `root`, so the tree is rebuilt from disk. An opaque token rather than the changed paths:
     /// any create/delete/rename can reshape the listing, so the whole tree is refreshed rather
@@ -65,6 +80,21 @@ struct FileBrowserView: View {
     /// `@State` during an update is fine, so the row highlight updates synchronously here, and the
     /// tab-opening side effect runs from `.onChange` — after the update — where publishing is legal.
     @State private var listSelection: URL?
+
+    /// The entry a "Rename…" context-menu action is currently targeting, or `nil` when the rename
+    /// alert is dismissed. Owned once here rather than per-row so a single alert serves the whole tree.
+    @State private var pendingRename: URL?
+
+    /// The editable text bound to the rename alert's field, seeded with the entry's current name.
+    @State private var renameText = ""
+
+    /// The entry a "Move to Trash" context-menu action is confirming, or `nil` when the confirm alert
+    /// is dismissed. Deletion is destructive (even to the Trash), so it's confirmed before running.
+    @State private var pendingDelete: URL?
+
+    /// A message from a failed rename or trash operation, shown in an alert. `nil` when none is
+    /// pending. Presented separately from the two action alerts so a failure is always surfaced.
+    @State private var operationError: String?
 
     var body: some View {
         Group {
@@ -114,6 +144,65 @@ struct FileBrowserView: View {
         return !(isDirectory && !isSymbolicLink)
     }
 
+    // MARK: - Context-menu actions (#73)
+
+    /// A `Bool` presentation binding derived from an optional-state one: `true` while it holds a
+    /// value, and clearing the state when the alert dismisses. Lets the three action alerts drive off
+    /// their `URL?`/`String?` state without a parallel `Bool` for each.
+    private func presenting<Value>(_ binding: Binding<Value?>) -> Binding<Bool> {
+        Binding(get: { binding.wrappedValue != nil }, set: { if !$0 { binding.wrappedValue = nil } })
+    }
+
+    /// Open the rename alert for `url`, seeding the field with its current name so the user edits
+    /// rather than retypes.
+    private func beginRename(_ url: URL) {
+        renameText = url.lastPathComponent
+        pendingRename = url
+    }
+
+    /// Apply the rename alert's text to `url`. Refused (with a prompt to save first) when an open tab
+    /// under `url` has unsaved edits, since the rename would move the file out from under the in-memory
+    /// buffer. An unchanged name does nothing; a failure (invalid name, collision, or a filesystem
+    /// error) is surfaced; success notifies the owner so it can reconcile open tabs.
+    private func commitRename(_ url: URL) {
+        if hasUnsavedEdits(url) {
+            presentError("Save your changes to “\(url.lastPathComponent)” before renaming it.")
+            return
+        }
+        switch FileOperations.rename(url, to: renameText) {
+        case .renamed(let newURL): onRenamed(url, newURL)
+        case .unchanged: break
+        case .failed(let message): presentError(message)
+        }
+    }
+
+    /// Move `url` to the Trash (from the delete confirm alert). A failure is surfaced; success
+    /// notifies the owner so it can close any open tab for the path or its subtree.
+    private func commitDelete(_ url: URL) {
+        if let message = FileOperations.moveToTrash(url) {
+            presentError(message)
+        } else {
+            onDeleted(url)
+        }
+    }
+
+    /// Surface `message` in the error alert, deferred to the next runloop tick. The rename/delete
+    /// commits run from an alert button, which dismisses that alert this cycle; presenting a second
+    /// alert in the same cycle is swallowed by SwiftUI, so let the first finish dismissing first.
+    private func presentError(_ message: String) {
+        Task { @MainActor in operationError = message }
+    }
+
+    /// The delete confirmation's body, noting a *real* folder deletes its whole subtree. A symlink —
+    /// even to a directory — is a leaf here (matching `FileNode`), so trashing it removes only the
+    /// link and gets the plain copy.
+    private func deleteMessage(for url: URL) -> String {
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        let isRealDirectory = (values?.isDirectory ?? false) && !(values?.isSymbolicLink ?? false)
+        let scope = isRealDirectory ? " and everything inside it" : ""
+        return "“\(url.lastPathComponent)”\(scope) will be moved to the Trash. You can restore it from there."
+    }
+
     /// The file list. Top level shows the root's *children* (not a single root row), so the
     /// browser reads as "the contents of the workspace". The `ForEach` sits *directly* in the `List`
     /// so `List` flattens it into rows (a custom wrapper view would collapse into a single row);
@@ -127,11 +216,47 @@ struct FileBrowserView: View {
                     root: root,
                     expansion: expansion,
                     onSelect: { listSelection = $0 },
-                    onOpenInNewTab: onOpenInNewTab
+                    onOpenInNewTab: onOpenInNewTab,
+                    onRename: beginRename,
+                    onDelete: { pendingDelete = $0 }
                 )
             }
         }
         .listStyle(.sidebar)
+        // Rename (#73): a single text-field alert for the whole tree, targeting `pendingRename`.
+        .alert(
+            "Rename “\(pendingRename?.lastPathComponent ?? "")”",
+            isPresented: presenting($pendingRename),
+            presenting: pendingRename
+        ) { url in
+            TextField("Name", text: $renameText)
+            Button("Rename") { commitRename(url) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Enter a new name.")
+        }
+        // Delete (#73): move-to-Trash is recoverable but still confirmed, so a mis-click can't drop a
+        // file (or a whole folder's subtree) unseen.
+        .alert(
+            "Move “\(pendingDelete?.lastPathComponent ?? "")” to the Trash?",
+            isPresented: presenting($pendingDelete),
+            presenting: pendingDelete
+        ) { url in
+            Button("Move to Trash", role: .destructive) { commitDelete(url) }
+            Button("Cancel", role: .cancel) {}
+        } message: { url in
+            Text(deleteMessage(for: url))
+        }
+        // Any rename/trash failure surfaces here rather than failing silently.
+        .alert(
+            "Operation Failed",
+            isPresented: presenting($operationError),
+            presenting: operationError
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { message in
+            Text(message)
+        }
         // Open the picked file after the update pass (publishing `activeURL` is legal here).
         .onChange(of: listSelection) { _, newValue in selectionChanged(to: newValue) }
         // Keep the highlight tracking the active file when it changes from elsewhere — an in-viewer
@@ -182,6 +307,12 @@ private struct FileNodeRow: View {
     /// Double click on a file row: pin it as a new tab. The row no-ops this for directories.
     let onOpenInNewTab: (URL) -> Void
 
+    /// Context-menu "Rename…" for this row's entry (#73).
+    let onRename: (URL) -> Void
+
+    /// Context-menu "Move to Trash" for this row's entry (#73).
+    let onDelete: (URL) -> Void
+
     var body: some View {
         // A directory with at least one child becomes a `DirectoryRow` (a `DisclosureGroup`); files
         // and empty directories are plain rows (no triangle), matching how `OutlineGroup` rendered a
@@ -194,10 +325,16 @@ private struct FileNodeRow: View {
                 expansion: expansion,
                 folder: expansion.folder(for: node.url),
                 onSelect: onSelect,
-                onOpenInNewTab: onOpenInNewTab
+                onOpenInNewTab: onOpenInNewTab,
+                onRename: onRename,
+                onDelete: onDelete
             )
         } else {
-            taggedRow(node: node, root: root, onSelect: onSelect, onOpenInNewTab: onOpenInNewTab)
+            taggedRow(
+                node: node, root: root,
+                onSelect: onSelect, onOpenInNewTab: onOpenInNewTab,
+                onRename: onRename, onDelete: onDelete
+            )
         }
     }
 }
@@ -221,6 +358,8 @@ private struct DirectoryRow: View {
 
     let onSelect: (URL) -> Void
     let onOpenInNewTab: (URL) -> Void
+    let onRename: (URL) -> Void
+    let onDelete: (URL) -> Void
 
     var body: some View {
         DisclosureGroup(isExpanded: $folder.isExpanded) {
@@ -230,11 +369,17 @@ private struct DirectoryRow: View {
                     root: root,
                     expansion: expansion,
                     onSelect: onSelect,
-                    onOpenInNewTab: onOpenInNewTab
+                    onOpenInNewTab: onOpenInNewTab,
+                    onRename: onRename,
+                    onDelete: onDelete
                 )
             }
         } label: {
-            taggedRow(node: node, root: root, onSelect: onSelect, onOpenInNewTab: onOpenInNewTab)
+            taggedRow(
+                node: node, root: root,
+                onSelect: onSelect, onOpenInNewTab: onOpenInNewTab,
+                onRename: onRename, onDelete: onDelete
+            )
         }
     }
 }
@@ -247,13 +392,17 @@ private func taggedRow(
     node: FileNode,
     root: URL,
     onSelect: @escaping (URL) -> Void,
-    onOpenInNewTab: @escaping (URL) -> Void
+    onOpenInNewTab: @escaping (URL) -> Void,
+    onRename: @escaping (URL) -> Void,
+    onDelete: @escaping (URL) -> Void
 ) -> some View {
     FileRow(
         node: node,
         root: root,
         onSelect: { onSelect(node.url) },
-        onOpenInNewTab: { onOpenInNewTab(node.url) }
+        onOpenInNewTab: { onOpenInNewTab(node.url) },
+        onRename: { onRename(node.url) },
+        onDelete: { onDelete(node.url) }
     )
     .tag(node.url)
 }
@@ -276,6 +425,12 @@ private struct FileRow: View {
 
     /// Double click on the name: pin a file as a new tab. The caller no-ops this for directories.
     let onOpenInNewTab: () -> Void
+
+    /// Context-menu "Rename…" (#73): asks the browser to open its rename alert for this entry.
+    let onRename: () -> Void
+
+    /// Context-menu "Move to Trash" (#73): asks the browser to confirm and trash this entry.
+    let onDelete: () -> Void
 
     @State private var hovering = false
 
@@ -308,6 +463,15 @@ private struct FileRow: View {
             copyButton
         }
         .onHover { hovering = $0 }
+        // Right-click actions on the row (#73). Reveal-in-Finder is self-contained (no tab
+        // reconciliation), so it runs here directly; rename/delete bubble up to the browser, which
+        // owns their alerts and notifies the viewer to reconcile open tabs.
+        .contextMenu {
+            Button("Rename…", action: onRename)
+            Button("Reveal in Finder") { ExternalApps.revealInFinder(node.url) }
+            Divider()
+            Button("Move to Trash", role: .destructive, action: onDelete)
+        }
     }
 
     private var name: some View {

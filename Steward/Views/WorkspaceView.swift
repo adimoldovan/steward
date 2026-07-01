@@ -190,6 +190,9 @@ private struct WorkspaceSplit<Terminals: View>: View {
                                     expansion: expansion,
                                     onOpen: openInPreview,
                                     onOpenInNewTab: { tabs.openInNewTab($0) },
+                                    hasUnsavedEdits: { hasUnsavedEdits(under: $0) },
+                                    onDeleted: { closeTabs(under: $0) },
+                                    onRenamed: { old, _ in closeTabs(under: old) },
                                     changeToken: watcher.changeCount
                                 )
                             },
@@ -252,6 +255,38 @@ private struct WorkspaceSplit<Terminals: View>: View {
     private func cleanUp(displaced: FileTabs.Content?) {
         guard case .file(let url) = displaced, !documents.document(for: url).isDirty else { return }
         documents.forget(url)
+    }
+
+    /// Whether any open file tab beneath `path` has unsaved edits — the gate the browser checks before
+    /// renaming (#73). A rename moves the file on disk while the edits live only in the in-memory
+    /// buffer, and `FileDocument`'s URL is fixed, so re-pointing the buffer isn't straightforward;
+    /// refusing the rename until the user saves is the safe, non-destructive choice. Reads
+    /// `dirtyDocuments` (no lazy document creation) and matches a file rename (self) or a folder rename
+    /// (any dirty descendant).
+    private func hasUnsavedEdits(under path: URL) -> Bool {
+        documents.dirtyDocuments.contains { FileOperations.isSelfOrDescendant($0.url, of: path) }
+    }
+
+    /// Close any open tab whose file is `path` or lives beneath it, dropping the backing buffer — the
+    /// tab reconciliation after a context-menu delete or rename (#73). A file matches only itself; a
+    /// folder matches its whole subtree, so trashing/renaming a directory doesn't leave tabs pointing
+    /// at now-moved children. Both file and diff tabs (#37) for the path are closed. The `FileBrowser`
+    /// has already performed the filesystem change and the watcher rebuilds the tree; this only tidies
+    /// the viewer. A renamed file is intentionally *not* reopened at its new path — the user reopens it.
+    ///
+    /// Forgetting a buffer here can drop unsaved edits, but the rename path is guarded by
+    /// `hasUnsavedEdits(under:)` so it only reaches clean buffers; the delete path is an explicit,
+    /// confirmed trash, where losing the in-memory edits along with the file is expected.
+    private func closeTabs(under path: URL) {
+        // Snapshot first: `close` mutates `tabs.tabs`, so iterate a filtered copy rather than the live
+        // array.
+        let affected = tabs.tabs.filter { FileOperations.isSelfOrDescendant($0.url, of: path) }
+        for tab in affected {
+            if case .file(let fileURL) = tab.content {
+                documents.forget(fileURL)
+            }
+            tabs.close(tab.content)
+        }
     }
 }
 
