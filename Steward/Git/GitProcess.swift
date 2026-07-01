@@ -17,7 +17,11 @@ enum GitProcess {
     /// is signalled to terminate so it doesn't keep churning to completion only to have its result
     /// discarded. The continuation still resumes — with whatever the killed process produced — so the
     /// `async` call always returns; callers guard on `Task.isCancelled` to drop the stale result.
-    static func run(_ arguments: [String], in directory: URL) async -> (status: Int32, stdout: Data)? {
+    static func run(
+        _ arguments: [String],
+        in directory: URL,
+        mergingStandardError: Bool = false
+    ) async -> (status: Int32, stdout: Data)? {
         let handle = ProcessHandle()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -28,12 +32,23 @@ enum GitProcess {
                     process.currentDirectoryURL = directory
                     let output = Pipe()
                     process.standardOutput = output
-                    // Send stderr to /dev/null rather than an unread `Pipe`: only stdout is drained
-                    // below, so a git command that wrote more than the ~64KB stderr pipe buffer
-                    // (advice, warnings) would block on the write and never close stdout, deadlocking
-                    // the `readDataToEndOfFile` here. We discard stderr anyway, so the null device is
-                    // both safe and deadlock-proof.
-                    process.standardError = FileHandle.nullDevice
+                    if mergingStandardError {
+                        // Fold stderr into the same pipe as stdout so a failing command's message
+                        // (e.g. "worktree contains modified files" #55) comes back in `stdout` for
+                        // the caller to show. Sharing the one pipe keeps this deadlock-proof — the
+                        // single `readDataToEndOfFile` below drains both streams — where a second,
+                        // separately-read pipe would need concurrent draining. Only used for the
+                        // short, human-facing output of the worktree commands, not the streaming
+                        // status/diff reads.
+                        process.standardError = output
+                    } else {
+                        // Send stderr to /dev/null rather than an unread `Pipe`: only stdout is drained
+                        // below, so a git command that wrote more than the ~64KB stderr pipe buffer
+                        // (advice, warnings) would block on the write and never close stdout, deadlocking
+                        // the `readDataToEndOfFile` here. We discard stderr anyway, so the null device is
+                        // both safe and deadlock-proof.
+                        process.standardError = FileHandle.nullDevice
+                    }
                     do {
                         try process.run()
                     } catch {

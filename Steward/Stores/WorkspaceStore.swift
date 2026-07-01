@@ -112,6 +112,97 @@ final class WorkspaceStore: ObservableObject {
         return nil
     }
 
+    // MARK: - Worktrees (#55)
+
+    /// Ids of the *true* top-level workspaces — those with no `parentID`. Worktree nesting is a
+    /// single level deep (a worktree's parent is always a top-level repo), so only these ids are
+    /// valid parents. Used to classify every workspace as a root or a child without being fooled by
+    /// a hand-edited self-reference or cycle.
+    private var topLevelIDs: Set<Workspace.ID> {
+        Set(workspaces.lazy.filter { $0.parentID == nil }.map(\.id))
+    }
+
+    /// The top-level workspaces, in order — everything the sidebar renders as a root row. A
+    /// workspace is a root when it has no `parentID`, and *defensively* also when its `parentID`
+    /// doesn't point at a genuine top-level workspace (a hand-edited orphan, self-reference, or
+    /// cycle), so a dangling/looping reference surfaces the workspace at top level rather than
+    /// hiding it entirely.
+    var rootWorkspaces: [Workspace] {
+        let tops = topLevelIDs
+        return workspaces.filter { workspace in
+            guard let parentID = workspace.parentID else { return true }
+            return !tops.contains(parentID)
+        }
+    }
+
+    /// The worktrees nested under the workspace with `parentID`, in array order (the sidebar renders
+    /// these as indented sub-rows). Returns empty unless `parentID` is a genuine top-level workspace,
+    /// so a self-reference (`parentID == id`) or deeper/cyclic nesting can't pull a workspace in as
+    /// its own child — it surfaces as a root instead (see `rootWorkspaces`), and every workspace
+    /// still appears exactly once.
+    func worktrees(of parentID: Workspace.ID) -> [Workspace] {
+        guard topLevelIDs.contains(parentID) else { return [] }
+        return workspaces.filter { $0.parentID == parentID }
+    }
+
+    /// Append a worktree child and persist, returning whether it was actually inserted. The child is
+    /// inserted immediately after its parent's existing block (the parent followed by any worktrees
+    /// already under it), so the flat stored array stays grouped and the JSON reads top-down.
+    /// Returns false (no-op) if `parentID` is missing/unknown or while `canMutate` is false — the
+    /// caller checks this because the on-disk `git worktree` may already exist, so a silent drop
+    /// would orphan it.
+    @discardableResult
+    func addWorktree(_ workspace: Workspace) -> Bool {
+        guard canMutate,
+              let parentID = workspace.parentID,
+              workspaces.contains(where: { $0.id == parentID })
+        else { return false }
+        workspaces.insert(workspace, at: insertionIndexForChild(of: parentID))
+        save()
+        return true
+    }
+
+    /// Index just past the parent and any worktrees already grouped under it — where a new child is
+    /// inserted to keep the parent's block contiguous.
+    private func insertionIndexForChild(of parentID: Workspace.ID) -> Int {
+        guard let parentIndex = workspaces.firstIndex(where: { $0.id == parentID }) else {
+            return workspaces.count
+        }
+        var index = parentIndex + 1
+        while index < workspaces.count, workspaces[index].parentID == parentID {
+            index += 1
+        }
+        return index
+    }
+
+    /// Remove every workspace whose id is in `ids` and persist once. Used for the worktree delete
+    /// button (a single id) and for cascading a top-level delete to its worktree children (the
+    /// parent id plus its children's). No-op while `canMutate` is false or nothing matches.
+    func remove(ids: Set<Workspace.ID>) {
+        guard canMutate, !ids.isEmpty else { return }
+        let before = workspaces.count
+        workspaces.removeAll { ids.contains($0.id) }
+        guard workspaces.count != before else { return }
+        save()
+    }
+
+    /// Reorder the *top-level* workspaces (the sidebar's draggable rows) while keeping each one's
+    /// worktrees grouped beneath it. `source`/`destination` index into `rootWorkspaces`, matching
+    /// what SwiftUI's `onMove` reports for the root `ForEach`. The flat array is rebuilt as each
+    /// root followed by its worktrees; any workspace the one-level regroup wouldn't place (e.g. a
+    /// hand-edited deeper nesting) is appended so no row is ever dropped. No-op while `canMutate`
+    /// is false.
+    func moveRoots(fromOffsets source: IndexSet, toOffset destination: Int) {
+        guard canMutate else { return }
+        var roots = rootWorkspaces
+        roots.move(fromOffsets: source, toOffset: destination)
+        var regrouped = roots.flatMap { [$0] + worktrees(of: $0.id) }
+        let placed = Set(regrouped.map(\.id))
+        regrouped.append(contentsOf: workspaces.filter { !placed.contains($0.id) })
+        workspaces = regrouped
+        save()
+    }
+
     // MARK: - Mutations
 
     /// Whether mutations can be applied and persisted. False while the on-disk file is
@@ -133,14 +224,6 @@ final class WorkspaceStore: ObservableObject {
     func remove(id: Workspace.ID) {
         guard canMutate, let index = workspaces.firstIndex(where: { $0.id == id }) else { return }
         workspaces.remove(at: index)
-        save()
-    }
-
-    /// Remove workspaces at the given offsets and persist. Matches SwiftUI `List.onDelete`.
-    /// No-op while `canMutate` is false.
-    func remove(atOffsets offsets: IndexSet) {
-        guard canMutate else { return }
-        workspaces.remove(atOffsets: offsets)
         save()
     }
 

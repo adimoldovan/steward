@@ -1,0 +1,161 @@
+import XCTest
+@testable import Steward
+
+/// Integration tests for `GitWorktreeService` — it shells out to the real `git`, so these drive an
+/// actual temp repository (like `GitStatusReaderTests`) rather than mocking. Each test builds a repo
+/// with a commit (a worktree can't be created from an unborn branch) and exercises add/remove and the
+/// dirty-worktree refusal the UI depends on.
+final class GitWorktreeServiceTests: XCTestCase {
+    private var tempDir: URL!
+    private var repo: URL!
+
+    override func setUpWithError() throws {
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("steward-worktree-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        repo = tempDir.appendingPathComponent("repo", isDirectory: true)
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try makeRepoWithCommit()
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    // MARK: - Helpers
+
+    @discardableResult
+    private func git(_ arguments: [String], in directory: URL) throws -> Int32 {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = arguments
+        process.currentDirectoryURL = directory
+        process.standardOutput = Pipe()
+        process.standardError = Pipe()
+        try process.run()
+        process.waitUntilExit()
+        return process.terminationStatus
+    }
+
+    /// Initialize `repo` with one commit so worktrees can branch off it.
+    private func makeRepoWithCommit() throws {
+        try git(["init", "-q"], in: repo)
+        try git(["config", "user.email", "test@example.com"], in: repo)
+        try git(["config", "user.name", "Test"], in: repo)
+        // Pin the initial branch name so `existingBranchNames` has a known value regardless of the
+        // host git's `init.defaultBranch` setting.
+        try git(["checkout", "-q", "-b", "main"], in: repo)
+        try "baseline\n".write(
+            to: repo.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+        try git(["add", "-A"], in: repo)
+        try git(["commit", "-qm", "init"], in: repo)
+    }
+
+    /// The sibling worktree path `<repo>-worktrees/<name>` the app uses.
+    private func worktreeURL(named name: String) -> URL {
+        tempDir.appendingPathComponent("repo-worktrees/\(name)", isDirectory: true)
+    }
+
+    /// Assert a `Result<Void, Failure>` is `.success` — `Result<Void, _>` isn't `Equatable` (Void
+    /// isn't), so a plain `XCTAssertEqual(result, .success(()))` won't compile.
+    private func assertSuccess(
+        _ result: Result<Void, GitWorktreeService.Failure>,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        if case .failure(let failure) = result {
+            XCTFail("expected success, got failure: \(failure.message)", file: file, line: line)
+        }
+    }
+
+    // MARK: - Add
+
+    /// `addWorktree` creates the worktree directory on a new branch, from a repo whose sibling
+    /// container doesn't exist yet (the service must create it).
+    func testAddWorktreeCreatesDirectoryAndBranch() async throws {
+        let path = worktreeURL(named: "aurora")
+
+        let result = await GitWorktreeService.addWorktree(branch: "aurora", at: path, in: repo)
+
+        assertSuccess(result)
+        var isDir: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path.path, isDirectory: &isDir))
+        XCTAssertTrue(isDir.boolValue)
+        // A linked worktree stores its `.git` as a file pointer.
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: path.appendingPathComponent(".git").path))
+        let branches = await GitWorktreeService.existingBranchNames(in: repo)
+        XCTAssertTrue(branches.contains("aurora"))
+    }
+
+    /// Adding a worktree on a branch that already exists fails, and the failure carries git's own
+    /// message (proving `mergingStandardError` routes stderr back to the caller).
+    func testAddWorktreeFailsForExistingBranch() async throws {
+        try git(["branch", "taken"], in: repo)
+
+        let result = await GitWorktreeService.addWorktree(
+            branch: "taken", at: worktreeURL(named: "taken"), in: repo)
+
+        guard case .failure(let failure) = result else {
+            return XCTFail("expected failure for an existing branch")
+        }
+        XCTAssertTrue(failure.message.contains("Could not create worktree"))
+        XCTAssertFalse(failure.message.isEmpty)
+    }
+
+    // MARK: - Remove
+
+    /// A clean worktree removes successfully and its directory is gone.
+    func testRemoveWorktreeSucceedsWhenClean() async throws {
+        let path = worktreeURL(named: "cedar")
+        _ = await GitWorktreeService.addWorktree(branch: "cedar", at: path, in: repo)
+
+        let result = await GitWorktreeService.removeWorktree(at: path, in: repo)
+
+        assertSuccess(result)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
+    }
+
+    /// A worktree with uncommitted changes is refused (no `--force`), and the failure carries git's
+    /// explanation — this is the "refuse and warn if dirty" behavior the sidebar surfaces (#55). The
+    /// worktree directory stays put.
+    func testRemoveWorktreeRefusesWhenDirty() async throws {
+        let path = worktreeURL(named: "delta")
+        _ = await GitWorktreeService.addWorktree(branch: "delta", at: path, in: repo)
+        // Modify a tracked file in the worktree so git considers it dirty.
+        try "changed\n".write(
+            to: path.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+
+        let result = await GitWorktreeService.removeWorktree(at: path, in: repo)
+
+        guard case .failure(let failure) = result else {
+            return XCTFail("expected git to refuse removing a dirty worktree")
+        }
+        XCTAssertTrue(failure.message.contains("Could not remove worktree"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path.path),
+            "a refused removal must leave the worktree in place")
+    }
+
+    // MARK: - Branch names
+
+    /// `existingBranchNames` lists the repo's local branches — used to keep a generated name from
+    /// colliding with an existing branch.
+    func testExistingBranchNamesListsLocalBranches() async throws {
+        try git(["branch", "feature-x"], in: repo)
+
+        let branches = await GitWorktreeService.existingBranchNames(in: repo)
+
+        XCTAssertTrue(branches.contains("main"))
+        XCTAssertTrue(branches.contains("feature-x"))
+    }
+
+    /// A directory that isn't a git repository yields an empty set rather than an error.
+    func testExistingBranchNamesEmptyForNonRepo() async throws {
+        let plain = tempDir.appendingPathComponent("plain", isDirectory: true)
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+
+        let branches = await GitWorktreeService.existingBranchNames(in: plain)
+
+        XCTAssertTrue(branches.isEmpty)
+    }
+}

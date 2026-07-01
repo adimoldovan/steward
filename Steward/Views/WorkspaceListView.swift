@@ -36,6 +36,19 @@ struct WorkspaceListView: View {
     /// rather than read live per row (see `GitRepositoryDetector`).
     @StateObject private var gitDetector = GitRepositoryDetector()
 
+    /// Ids of git workspaces whose worktree creation is in flight (#55), so their "+" shows a spinner
+    /// and is disabled until `git worktree add` finishes — a second click can't spawn a duplicate.
+    @State private var creatingWorktreeParentIDs: Set<Workspace.ID> = []
+
+    /// Ids of worktrees whose removal is in flight (#55), disabling their delete button until
+    /// `git worktree remove` finishes.
+    @State private var removingWorktreeIDs: Set<Workspace.ID> = []
+
+    /// Worktree add/remove failure messages to show in an alert (#55) — most often git refusing to
+    /// remove a worktree with uncommitted changes. A list (not a single value) so two operations
+    /// failing close together don't overwrite each other. Empty when there's nothing to show.
+    @State private var worktreeErrors: [String] = []
+
     var body: some View {
         NavigationSplitView {
             sidebar
@@ -107,6 +120,61 @@ struct WorkspaceListView: View {
         TerminalSessionManager.shared.setIdleEvictionConfig(store.idleEviction ?? .disabled)
     }
 
+    // MARK: - Sidebar rows
+
+    /// One rendered sidebar row: a top-level workspace or one of its worktrees (#55). Flattening the
+    /// two-level tree into a single sequence of these — one row each — is what lets the sidebar use a
+    /// single `ForEach` with well-defined `onMove`/`onDelete`.
+    private enum SidebarItem: Identifiable {
+        case workspace(Workspace)
+        case worktree(Workspace)
+
+        /// The row's id is its workspace id (worktrees are `Workspace`s too), so `List` selection and
+        /// `.tag` line up with the ids the rest of the view uses.
+        var id: Workspace.ID {
+            switch self {
+            case .workspace(let workspace), .worktree(let workspace): return workspace.id
+            }
+        }
+
+        var isWorktree: Bool {
+            if case .worktree = self { return true }
+            return false
+        }
+    }
+
+    /// The flat, ordered list the sidebar renders: each top-level workspace immediately followed by
+    /// its worktrees. Rebuilt from the store on each access; cheap for the handful of workspaces this
+    /// app holds.
+    private var sidebarItems: [SidebarItem] {
+        store.rootWorkspaces.flatMap { root in
+            [.workspace(root)] + store.worktrees(of: root.id).map { SidebarItem.worktree($0) }
+        }
+    }
+
+    @ViewBuilder
+    private func sidebarRow(for item: SidebarItem) -> some View {
+        switch item {
+        case .workspace(let workspace):
+            let isGitRepository = gitDetector.isGitRepository[workspace.id] ?? false
+            WorkspaceRow(
+                workspace: workspace,
+                isGitRepository: isGitRepository,
+                // A worktree can only be added to a top-level git repo, and only while the config is
+                // mutable (otherwise `addWorktree` would no-op behind `canMutate`).
+                onAddWorktree: isGitRepository && store.canMutate
+                    ? { createWorktree(for: workspace) } : nil,
+                isCreatingWorktree: creatingWorktreeParentIDs.contains(workspace.id)
+            )
+        case .worktree(let worktree):
+            WorktreeRow(
+                worktree: worktree,
+                onDelete: store.canMutate ? { removeWorktree(worktree) } : nil,
+                isRemoving: removingWorktreeIDs.contains(worktree.id)
+            )
+        }
+    }
+
     // MARK: - Sidebar
 
     private var sidebar: some View {
@@ -114,12 +182,14 @@ struct WorkspaceListView: View {
             if let loadError = store.loadError {
                 loadErrorBanner(loadError)
             }
-            ForEach(store.workspaces) { workspace in
-                WorkspaceRow(
-                    workspace: workspace,
-                    isGitRepository: gitDetector.isGitRepository[workspace.id] ?? false
-                )
-                .tag(workspace.id)
+            // A single flat row per item — top-level workspaces each immediately followed by their
+            // git worktrees as indented sub-rows (#55). One row per `ForEach` element (never a
+            // nested `ForEach`) is what keeps `onMove`/`onDelete` well-defined: their offsets index
+            // this exact `sidebarItems` array, and the handlers translate them (worktrees aren't
+            // reorderable; deleting a worktree row routes through `git worktree remove`).
+            ForEach(sidebarItems) { item in
+                sidebarRow(for: item)
+                    .tag(item.id)
             }
             // Disabled (passed `nil`) while the config is unparseable: the store's mutations
             // would no-op behind `guard canMutate`, leaving the row to animate and spring
@@ -131,6 +201,19 @@ struct WorkspaceListView: View {
             if store.workspaces.isEmpty && store.loadError == nil {
                 emptyState
             }
+        }
+        // Surface worktree add/remove failures (e.g. git refusing to remove a dirty worktree #55).
+        // Messages accumulate so two operations failing close together don't clobber each other.
+        .alert(
+            "Worktree Error",
+            isPresented: Binding(
+                get: { !worktreeErrors.isEmpty },
+                set: { if !$0 { worktreeErrors = [] } }
+            )
+        ) {
+            Button("OK", role: .cancel) { worktreeErrors = [] }
+        } message: {
+            Text(worktreeErrors.joined(separator: "\n\n"))
         }
         .toolbar {
             ToolbarItem {
@@ -237,20 +320,121 @@ struct WorkspaceListView: View {
         return { deleteWorkspaces($0) }
     }
 
+    /// Reorder the top-level workspaces via a sidebar drag. `source`/`destination` index into
+    /// `sidebarItems` (the flat list of rows); worktree sub-rows aren't reorderable, so a drag that
+    /// touches one is ignored, and the remaining workspace offsets are translated to their ordinals
+    /// among the roots before handing them to `store.moveRoots`, which keeps each root's worktrees
+    /// grouped beneath it (#55).
     private func moveWorkspaces(from source: IndexSet, to destination: Int) {
-        store.move(fromOffsets: source, toOffset: destination)
+        let items = sidebarItems
+        guard source.allSatisfy({ $0 < items.count && !items[$0].isWorktree }) else { return }
+
+        let workspaceOffsets = items.indices.filter { !items[$0].isWorktree }
+        let ordinalByOffset = Dictionary(
+            uniqueKeysWithValues: workspaceOffsets.enumerated().map { ($1, $0) })
+        let sourceOrdinals = source.compactMap { ordinalByOffset[$0] }
+        guard sourceOrdinals.count == source.count else { return }
+        // Insertion point among the roots = how many workspace rows sit before the drop index.
+        let destinationOrdinal = workspaceOffsets.filter { $0 < destination }.count
+
+        store.moveRoots(fromOffsets: IndexSet(sourceOrdinals), toOffset: destinationOrdinal)
     }
 
-    /// Delete the workspaces at `offsets`, first reclaiming each one's persisted state (live
-    /// terminal/files sessions and split-layout keys) via `WorkspaceEvictor` — the store mutation
-    /// alone would drop the row but leave that state orphaned with no UI to reach. Ids are resolved
-    /// before the store mutates, while `offsets` are still valid; the per-workspace cleanup lives in
-    /// the testable `WorkspaceEvictor` seam rather than inline here (#53).
+    /// Delete rows at `offsets` (into `sidebarItems`). A workspace row cascades to its worktrees
+    /// (#55): the parent and its worktree children are removed together, each one's persisted state
+    /// (live terminal/files sessions and split-layout keys) reclaimed via `WorkspaceEvictor` first —
+    /// the store mutation alone would drop the rows but leave that state orphaned with no UI to reach
+    /// (#53). The git worktrees themselves are left on disk here: deleting a whole workspace
+    /// shouldn't run a destructive `git worktree remove` that could fail on (or discard) uncommitted
+    /// work. A worktree row instead routes through the same git-backed removal as its trash button
+    /// (which refuses when dirty), so the Delete key can't orphan an on-disk worktree either.
     private func deleteWorkspaces(_ offsets: IndexSet) {
-        for id in offsets.map({ store.workspaces[$0].id }) {
-            WorkspaceEvictor.evictPersistedState(for: id)
+        let items = sidebarItems
+        var idsToRemove = Set<Workspace.ID>()
+        for offset in offsets where offset < items.count {
+            switch items[offset] {
+            case .workspace(let root):
+                idsToRemove.insert(root.id)
+                for child in store.worktrees(of: root.id) { idsToRemove.insert(child.id) }
+            case .worktree(let worktree):
+                removeWorktree(worktree)
+            }
         }
-        store.remove(atOffsets: offsets)
+        guard !idsToRemove.isEmpty else { return }
+        for id in idsToRemove { WorkspaceEvictor.evictPersistedState(for: id) }
+        store.remove(ids: idsToRemove)
+    }
+
+    // MARK: - Worktrees (#55)
+
+    /// Create a git worktree under `parent` (a top-level git repo) and select it. One click, no
+    /// prompt: a random unused name is chosen (avoiding existing branches, sibling folders, and
+    /// current worktree children), then `git worktree add -b <name>` creates the branch and the
+    /// worktree at `<repo>-worktrees/<name>`. On success a nested `Workspace` is added and selected
+    /// so the user drops straight into it; on failure the git message is shown in an alert.
+    private func createWorktree(for parent: Workspace) {
+        guard !creatingWorktreeParentIDs.contains(parent.id) else { return }
+        creatingWorktreeParentIDs.insert(parent.id)
+        Task {
+            defer { creatingWorktreeParentIDs.remove(parent.id) }
+
+            let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
+            // Exclude names already taken by: existing worktree children, local branches, and any
+            // folder already sitting in the sibling container (a leftover from a prior worktree).
+            let container = repoURL.deletingLastPathComponent()
+                .appendingPathComponent(repoURL.lastPathComponent + "-worktrees", isDirectory: true)
+            var used = Set(store.worktrees(of: parent.id).map(\.name))
+            used.formUnion(await GitWorktreeService.existingBranchNames(in: repoURL))
+            used.formUnion((try? FileManager.default.contentsOfDirectory(atPath: container.path)) ?? [])
+
+            let name = WorktreeNameGenerator.generate(excluding: used)
+            let worktreeURL = container.appendingPathComponent(name, isDirectory: true)
+
+            switch await GitWorktreeService.addWorktree(branch: name, at: worktreeURL, in: repoURL) {
+            case .success:
+                let child = Workspace.forWorktree(name: name, at: worktreeURL, parentID: parent.id)
+                if store.addWorktree(child) {
+                    selection = child.id
+                } else {
+                    // The worktree now exists on disk, but the list changed during the await (the
+                    // parent was deleted, or the config became unparseable) so it couldn't be added.
+                    // Surface where it is rather than silently orphaning it and selecting a row that
+                    // isn't there.
+                    worktreeErrors.append(
+                        "Created the worktree at \(worktreeURL.path), but couldn't add it to the "
+                        + "sidebar (the workspace list changed). Remove it with:\n"
+                        + "git worktree remove \(worktreeURL.path)")
+                }
+            case .failure(let failure):
+                worktreeErrors.append(failure.message)
+            }
+        }
+    }
+
+    /// Remove a worktree via its row's delete button (#55): `git worktree remove <path>` run in the
+    /// parent repo. On success the worktree's persisted state is reclaimed (like a workspace delete)
+    /// and its entry dropped; on failure — most often git refusing because the worktree has
+    /// uncommitted changes — the message is shown and nothing is removed, so no work is lost.
+    private func removeWorktree(_ worktree: Workspace) {
+        guard !removingWorktreeIDs.contains(worktree.id),
+              let parentID = worktree.parentID,
+              let parent = store.workspaces.first(where: { $0.id == parentID })
+        else { return }
+        removingWorktreeIDs.insert(worktree.id)
+        Task {
+            defer { removingWorktreeIDs.remove(worktree.id) }
+
+            let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
+            let worktreeURL = URL(fileURLWithPath: worktree.expandedPath, isDirectory: true)
+
+            switch await GitWorktreeService.removeWorktree(at: worktreeURL, in: repoURL) {
+            case .success:
+                WorkspaceEvictor.evictPersistedState(for: worktree.id)
+                store.remove(ids: [worktree.id])
+            case .failure(let failure):
+                worktreeErrors.append(failure.message)
+            }
+        }
     }
 
     // MARK: - Selection
@@ -275,6 +459,15 @@ private struct WorkspaceRow: View {
     /// `GitRepositoryDetector`) rather than recomputed here: this row re-renders on every
     /// session change, and a filesystem `stat` per render would be wasteful.
     let isGitRepository: Bool
+
+    /// Action for the trailing "+" that adds a git worktree (#55), or nil to hide it — nil for a
+    /// non-git folder (nothing to branch from) or while the config is unparseable. When set, the
+    /// button is shown after the git badge.
+    let onAddWorktree: (() -> Void)?
+
+    /// True while this workspace's worktree creation is in flight (#55): the "+" becomes a spinner
+    /// and is disabled so a second click can't spawn a duplicate.
+    let isCreatingWorktree: Bool
 
     /// Observed so the status dot tracks `runningWorkspaceIDs` as panes start and stop. The
     /// manager is a shared singleton this row doesn't own, so `@ObservedObject` (not
@@ -303,8 +496,29 @@ private struct WorkspaceRow: View {
             if isGitRepository {
                 GitBadge()
             }
+
+            if let onAddWorktree {
+                addWorktreeButton(onAddWorktree)
+            }
         }
         .padding(.vertical, 2)
+    }
+
+    /// The trailing "+" that creates a worktree, or a spinner while one is being created (#55).
+    /// `.borderless` so a click hits only the button, not the enclosing selectable row.
+    @ViewBuilder
+    private func addWorktreeButton(_ action: @escaping () -> Void) -> some View {
+        if isCreatingWorktree {
+            ProgressView()
+                .controlSize(.small)
+        } else {
+            Button(action: action) {
+                Image(systemName: "plus")
+            }
+            .buttonStyle(.borderless)
+            .help("Create a git worktree of this repository")
+            .accessibilityLabel("Add worktree")
+        }
     }
 
     /// True while this workspace has at least one running pane (#8). Distinct from "a session is
@@ -330,6 +544,86 @@ private struct WorkspaceRow: View {
     }
 
     /// VoiceOver description matching `statusColor`: attention wins, then running/stopped.
+    private var statusLabel: String {
+        if needsAttention { return "Needs attention" }
+        return isRunning ? "Running" : "Stopped"
+    }
+}
+
+/// One indented sub-row for a git worktree (#55), shown beneath its parent workspace. Like
+/// `WorkspaceRow` it carries a running-status dot (a worktree runs its own claude/shell) and the
+/// branch name, plus a trailing delete button that removes the worktree. Selecting the row opens the
+/// worktree in the detail view — it's a full `Workspace` rooted at the worktree path.
+private struct WorktreeRow: View {
+    let worktree: Workspace
+
+    /// Action for the trailing delete button that removes this worktree (#55), or nil to disable it
+    /// while the config is unparseable.
+    let onDelete: (() -> Void)?
+
+    /// True while this worktree's removal is in flight (#55): the delete button becomes a spinner and
+    /// is disabled.
+    let isRemoving: Bool
+
+    /// Observed so the status dot tracks this worktree's own session, exactly like `WorkspaceRow`.
+    @ObservedObject private var sessions = TerminalSessionManager.shared
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(statusColor)
+                .frame(width: 8, height: 8)
+                .accessibilityLabel(statusLabel)
+
+            // A branch glyph marks the row as a worktree at a glance, next to its branch name.
+            Image(systemName: "arrow.triangle.branch")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Text(worktree.name)
+                .font(.callout)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            Spacer(minLength: 8)
+
+            deleteButton
+        }
+        .padding(.vertical, 2)
+        // Indent so the worktree reads as nested under its parent workspace.
+        .padding(.leading, 16)
+    }
+
+    /// The trailing delete button, or a spinner while removal is in flight (#55). Hidden when
+    /// `onDelete` is nil (config unparseable). `.borderless` so the click hits only the button.
+    @ViewBuilder
+    private var deleteButton: some View {
+        if isRemoving {
+            ProgressView()
+                .controlSize(.small)
+        } else if let onDelete {
+            Button(role: .destructive, action: onDelete) {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.borderless)
+            .help("Remove this worktree")
+            .accessibilityLabel("Remove worktree \(worktree.name)")
+        }
+    }
+
+    private var isRunning: Bool {
+        sessions.runningWorkspaceIDs.contains(worktree.id)
+    }
+
+    private var needsAttention: Bool {
+        sessions.attentionWorkspaceIDs.contains(worktree.id)
+    }
+
+    private var statusColor: Color {
+        if needsAttention { return .orange }
+        return isRunning ? .green : Color.secondary.opacity(0.5)
+    }
+
     private var statusLabel: String {
         if needsAttention { return "Needs attention" }
         return isRunning ? "Running" : "Stopped"

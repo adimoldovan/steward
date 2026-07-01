@@ -20,19 +20,27 @@ struct Workspace: Identifiable, Codable, Hashable {
     var claudeCommand: String?
     /// Optional external editor for the "open in…" bridges (M4).
     var editor: Editor?
+    /// The id of the workspace this one is a git worktree of, or nil for a top-level workspace
+    /// (#55). A worktree is modeled as an ordinary `Workspace` rooted at the worktree path — it
+    /// gets its own terminal/files session and git badge for free — nested under its parent in
+    /// the sidebar. Absent in hand-written/older configs, so it decodes to nil (a top-level
+    /// workspace) without a format migration.
+    var parentID: String?
 
     init(
         id: String = UUID().uuidString,
         name: String,
         path: String,
         claudeCommand: String? = nil,
-        editor: Editor? = nil
+        editor: Editor? = nil,
+        parentID: String? = nil
     ) {
         self.id = id
         self.name = name
         self.path = path
         self.claudeCommand = claudeCommand
         self.editor = editor
+        self.parentID = parentID
     }
 
     /// `path` with a leading `~` expanded — the form to hand to the shell/FileManager.
@@ -65,6 +73,18 @@ struct Workspace: Identifiable, Codable, Hashable {
         Workspace(
             name: url.lastPathComponent,
             path: (url.path as NSString).abbreviatingWithTildeInPath
+        )
+    }
+
+    /// Build the `Workspace` for a git worktree created under a parent repo (#55). The generated
+    /// branch name doubles as the workspace name and the leaf folder name; the path is stored
+    /// home-relative (`~/…`) like `forFolder`, and `parentID` links it to the repo it belongs to
+    /// so the sidebar nests it there. The id is a fresh UUID — worktrees aren't hand-authored.
+    static func forWorktree(name: String, at url: URL, parentID: String) -> Workspace {
+        Workspace(
+            name: name,
+            path: (url.path as NSString).abbreviatingWithTildeInPath,
+            parentID: parentID
         )
     }
 }

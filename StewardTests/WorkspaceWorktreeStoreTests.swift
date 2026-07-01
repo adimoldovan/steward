@@ -1,0 +1,262 @@
+import XCTest
+@testable import Steward
+
+/// Unit tests for the worktree side of `WorkspaceStore` (#55): the parent/child grouping, the
+/// worktree add/remove mutations, root reordering that keeps children grouped, and the `parentID`
+/// round-trip (including backward compatibility with configs that predate the field). Each test
+/// points the store at a throwaway file so nothing touches the real `~/.config/steward`.
+@MainActor
+final class WorkspaceWorktreeStoreTests: XCTestCase {
+    private var tempDir: URL!
+    private var configURL: URL!
+
+    override func setUp() async throws {
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("steward-worktree-store-\(UUID().uuidString)", isDirectory: true)
+        configURL = tempDir.appendingPathComponent("workspaces.json")
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    private func writeConfig(_ contents: String) throws {
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        try contents.write(to: configURL, atomically: true, encoding: .utf8)
+    }
+
+    private func worktree(id: String, of parentID: String) -> Workspace {
+        Workspace(id: id, name: id, path: "~/wt/\(id)", parentID: parentID)
+    }
+
+    // MARK: - Grouping
+
+    /// `rootWorkspaces` is the parent-less workspaces; `worktrees(of:)` is the children of a parent.
+    func testRootsAndWorktreesPartitionTheList() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.add(Workspace(id: "other", name: "Other", path: "~/other"))
+        store.addWorktree(worktree(id: "wt1", of: "repo"))
+        store.addWorktree(worktree(id: "wt2", of: "repo"))
+
+        XCTAssertEqual(store.rootWorkspaces.map(\.id), ["repo", "other"])
+        XCTAssertEqual(store.worktrees(of: "repo").map(\.id), ["wt1", "wt2"])
+        XCTAssertEqual(store.worktrees(of: "other").map(\.id), [])
+    }
+
+    /// A worktree whose parent doesn't exist (a hand-edited orphan) surfaces as a root rather than
+    /// vanishing from the sidebar.
+    func testOrphanWorktreeShowsAsRoot() throws {
+        try writeConfig("""
+        { "workspaces": [
+            { "id": "child", "name": "Child", "path": "~/child", "parentID": "ghost" }
+        ] }
+        """)
+        let store = WorkspaceStore(configURL: configURL)
+
+        XCTAssertEqual(store.rootWorkspaces.map(\.id), ["child"])
+    }
+
+    /// A workspace that points at itself (`parentID == id`, a hand-edit) surfaces as a root and is
+    /// not pulled in as its own child — so it appears exactly once and never vanishes.
+    func testSelfReferencingWorkspaceShowsAsRootOnce() throws {
+        try writeConfig("""
+        { "workspaces": [
+            { "id": "loop", "name": "Loop", "path": "~/loop", "parentID": "loop" }
+        ] }
+        """)
+        let store = WorkspaceStore(configURL: configURL)
+
+        XCTAssertEqual(store.rootWorkspaces.map(\.id), ["loop"])
+        XCTAssertEqual(store.worktrees(of: "loop").map(\.id), [], "self-ref must not be its own child")
+    }
+
+    /// A two-node cycle (a↔b, neither top-level) surfaces both as roots rather than hiding them —
+    /// only a genuine top-level workspace (nil parentID) is a valid worktree parent.
+    func testCycleSurfacesBothAsRoots() throws {
+        try writeConfig("""
+        { "workspaces": [
+            { "id": "a", "name": "A", "path": "~/a", "parentID": "b" },
+            { "id": "b", "name": "B", "path": "~/b", "parentID": "a" }
+        ] }
+        """)
+        let store = WorkspaceStore(configURL: configURL)
+
+        XCTAssertEqual(Set(store.rootWorkspaces.map(\.id)), ["a", "b"])
+        XCTAssertEqual(store.worktrees(of: "a").map(\.id), [])
+        XCTAssertEqual(store.worktrees(of: "b").map(\.id), [])
+    }
+
+    // MARK: - Add
+
+    /// A new worktree is inserted right after its parent's existing block, keeping the flat array
+    /// grouped (parent immediately followed by its worktrees) rather than appended at the end.
+    func testAddWorktreeGroupsAfterParent() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "a", name: "A", path: "~/a"))
+        store.add(Workspace(id: "b", name: "B", path: "~/b"))
+        store.addWorktree(worktree(id: "a1", of: "a"))
+        store.addWorktree(worktree(id: "a2", of: "a"))
+
+        // a, a1, a2 grouped; b after the whole block.
+        XCTAssertEqual(store.workspaces.map(\.id), ["a", "a1", "a2", "b"])
+    }
+
+    /// A worktree with an unknown parent id is not added (no dangling child created by the app).
+    func testAddWorktreeIgnoresUnknownParent() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "a", name: "A", path: "~/a"))
+
+        store.addWorktree(worktree(id: "x", of: "nope"))
+
+        XCTAssertEqual(store.workspaces.map(\.id), ["a"])
+    }
+
+    /// Adding a worktree persists — a fresh store reading the same file sees it, `parentID` intact.
+    func testAddWorktreePersists() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "wt", of: "repo"))
+
+        let reloaded = WorkspaceStore(configURL: configURL)
+        XCTAssertEqual(reloaded.worktrees(of: "repo").map(\.id), ["wt"])
+        XCTAssertEqual(reloaded.workspaces.first(where: { $0.id == "wt" })?.parentID, "repo")
+    }
+
+    // MARK: - Remove
+
+    /// `remove(ids:)` drops exactly the listed workspaces and persists.
+    func testRemoveByIdsRemovesAndPersists() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "wt1", of: "repo"))
+        store.addWorktree(worktree(id: "wt2", of: "repo"))
+
+        store.remove(ids: ["wt1"])
+
+        XCTAssertEqual(store.workspaces.map(\.id), ["repo", "wt2"])
+        XCTAssertEqual(WorkspaceStore(configURL: configURL).workspaces.map(\.id), ["repo", "wt2"])
+    }
+
+    /// Cascading a parent delete (parent id + its worktree ids, as the sidebar builds it) removes the
+    /// whole block.
+    func testRemoveByIdsCascadesParentAndChildren() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.add(Workspace(id: "other", name: "Other", path: "~/other"))
+        store.addWorktree(worktree(id: "wt1", of: "repo"))
+        store.addWorktree(worktree(id: "wt2", of: "repo"))
+
+        store.remove(ids: ["repo", "wt1", "wt2"])
+
+        XCTAssertEqual(store.workspaces.map(\.id), ["other"])
+    }
+
+    // MARK: - Move roots
+
+    /// Reordering roots keeps each root's worktrees grouped beneath it. Moving the second root to the
+    /// front carries its (empty) child set, and the first root keeps its children.
+    func testMoveRootsKeepsWorktreesGrouped() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "a", name: "A", path: "~/a"))
+        store.add(Workspace(id: "b", name: "B", path: "~/b"))
+        store.addWorktree(worktree(id: "a1", of: "a"))
+
+        // roots are [a, b]; move b (index 1) to the front.
+        store.moveRoots(fromOffsets: IndexSet(integer: 1), toOffset: 0)
+
+        XCTAssertEqual(store.workspaces.map(\.id), ["b", "a", "a1"])
+        XCTAssertEqual(store.rootWorkspaces.map(\.id), ["b", "a"])
+        XCTAssertEqual(store.worktrees(of: "a").map(\.id), ["a1"])
+    }
+
+    /// `moveRoots` persists the regrouped order.
+    func testMoveRootsPersists() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "a", name: "A", path: "~/a"))
+        store.add(Workspace(id: "b", name: "B", path: "~/b"))
+        store.addWorktree(worktree(id: "a1", of: "a"))
+        store.moveRoots(fromOffsets: IndexSet(integer: 1), toOffset: 0)
+
+        XCTAssertEqual(WorkspaceStore(configURL: configURL).workspaces.map(\.id), ["b", "a", "a1"])
+    }
+
+    /// `moveRoots` never drops a workspace the one-level regroup wouldn't place — e.g. a hand-edited
+    /// grandchild (a child of a worktree). Such a workspace surfaces as its own root, so it's carried
+    /// through the reorder rather than lost. Proven by asserting the full id set is preserved.
+    func testMoveRootsPreservesDeeperNesting() throws {
+        // a (top) → a1 (worktree of a) → deep (child of a1). `deep` isn't a child of a top-level
+        // workspace, so it's a root in its own right and must survive the reorder.
+        try writeConfig("""
+        { "workspaces": [
+            { "id": "a", "name": "A", "path": "~/a" },
+            { "id": "a1", "name": "A1", "path": "~/a1", "parentID": "a" },
+            { "id": "deep", "name": "Deep", "path": "~/deep", "parentID": "a1" },
+            { "id": "b", "name": "B", "path": "~/b" }
+        ] }
+        """)
+        let store = WorkspaceStore(configURL: configURL)
+        let before = Set(store.workspaces.map(\.id))
+
+        // Move the last root to the front; the exact order isn't the point — losslessness is.
+        let rootCount = store.rootWorkspaces.count
+        store.moveRoots(fromOffsets: IndexSet(integer: rootCount - 1), toOffset: 0)
+
+        XCTAssertEqual(Set(store.workspaces.map(\.id)), before, "no workspace may be dropped")
+        XCTAssertEqual(store.worktrees(of: "a").map(\.id), ["a1"])
+    }
+
+    // MARK: - Encoding
+
+    /// A saved top-level workspace must NOT emit `"parentID": null` — the field is absent so
+    /// hand-edited configs stay clean and older readers keep working. The synthesized
+    /// `encodeIfPresent` handles this; this locks it against a regression.
+    func testRootWorkspaceEncodesWithoutParentIDKey() throws {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "a", name: "A", path: "~/a"))
+
+        let onDisk = try String(contentsOf: configURL, encoding: .utf8)
+        XCTAssertFalse(onDisk.contains("parentID"), "top-level workspace should not encode parentID")
+    }
+
+    /// A saved worktree DOES encode its `parentID`, so the nesting round-trips.
+    func testWorktreeEncodesParentIDKey() throws {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "wt", of: "repo"))
+
+        let onDisk = try String(contentsOf: configURL, encoding: .utf8)
+        XCTAssertTrue(onDisk.contains("\"parentID\""), "worktree should encode its parentID")
+    }
+
+    // MARK: - Backward compatibility
+
+    /// A config predating `parentID` loads with every workspace a root (parentID nil) — no migration,
+    /// no error.
+    func testConfigWithoutParentIDLoadsAsRoots() throws {
+        try writeConfig("""
+        { "workspaces": [
+            { "id": "a", "name": "A", "path": "~/a" },
+            { "id": "b", "name": "B", "path": "~/b" }
+        ] }
+        """)
+        let store = WorkspaceStore(configURL: configURL)
+
+        XCTAssertNil(store.loadError)
+        XCTAssertEqual(store.rootWorkspaces.map(\.id), ["a", "b"])
+        XCTAssertNil(store.workspaces[0].parentID)
+    }
+
+    /// `forWorktree` builds a child rooted at the worktree path, home-relative, linked to its parent.
+    func testForWorktreeFactory() {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let url = home.appendingPathComponent("code/repo-worktrees/aurora", isDirectory: true)
+
+        let child = Workspace.forWorktree(name: "aurora", at: url, parentID: "repo")
+
+        XCTAssertEqual(child.name, "aurora")
+        XCTAssertEqual(child.path, "~/code/repo-worktrees/aurora")
+        XCTAssertEqual(child.parentID, "repo")
+        XCTAssertNotNil(UUID(uuidString: child.id))
+    }
+}
