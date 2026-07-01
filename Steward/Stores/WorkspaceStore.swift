@@ -135,6 +135,16 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
+    /// Whether `workspace` is a linked worktree — a genuine child of a top-level workspace — rather
+    /// than a root row (#78). Mirrors `rootWorkspaces`/`worktrees(of:)`: a workspace whose `parentID`
+    /// is missing, or dangles/cycles instead of naming a real top-level workspace, is surfaced as a
+    /// root, so it is *not* a worktree here. Used to hide the repository-wide issues/PR pane, which
+    /// only belongs on the main worktree.
+    func isWorktree(_ workspace: Workspace) -> Bool {
+        guard let parentID = workspace.parentID else { return false }
+        return topLevelIDs.contains(parentID)
+    }
+
     /// The worktrees nested under the workspace with `parentID`, in array order (the sidebar renders
     /// these as indented sub-rows). Returns empty unless `parentID` is a genuine top-level workspace,
     /// so a self-reference (`parentID == id`) or deeper/cyclic nesting can't pull a workspace in as

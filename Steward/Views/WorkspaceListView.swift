@@ -410,6 +410,11 @@ struct WorkspaceListView: View {
             // back re-attaches the same still-running `claude` (PLAN.md, session lifetime).
             WorkspaceView(
                 workspace: workspace,
+                // Show the repository-wide issues/PR pane only on the main worktree (#78); a linked
+                // worktree is scoped to one issue/PR, so the list is hidden there. `isWorktree` mirrors
+                // the store's root/child classification, so a workspace surfaced as a root row (even a
+                // hand-edited orphan) still gets the pane.
+                showsIssuesPane: !store.isWorktree(workspace),
                 // Offer the issues-pane "open in a new worktree" action (#80) only when this
                 // workspace resolves to a top-level git repo we can branch from; otherwise nil hides
                 // the context menu item. The closure captures this specific workspace so the worktree

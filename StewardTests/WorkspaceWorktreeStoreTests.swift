@@ -87,6 +87,38 @@ final class WorkspaceWorktreeStoreTests: XCTestCase {
         XCTAssertEqual(store.worktrees(of: "b").map(\.id), [])
     }
 
+    // MARK: - isWorktree (#78)
+
+    /// `isWorktree` is true only for a genuine child of a top-level workspace; a root is not a
+    /// worktree. This is what gates the issues/PR pane (shown on the main worktree only).
+    func testIsWorktreeClassifiesRootsAndChildren() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "wt", of: "repo"))
+
+        XCTAssertFalse(store.isWorktree(store.workspaces.first { $0.id == "repo" }!))
+        XCTAssertTrue(store.isWorktree(store.workspaces.first { $0.id == "wt" }!))
+    }
+
+    /// A workspace with a dangling/cyclic `parentID` surfaces as a root (see `rootWorkspaces`), so
+    /// `isWorktree` reports false for it — it keeps the issues/PR pane rather than losing it to a
+    /// hand-edited orphan reference.
+    func testIsWorktreeFalseForOrphanAndCycle() throws {
+        try writeConfig("""
+        { "workspaces": [
+            { "id": "child", "name": "Child", "path": "~/child", "parentID": "ghost" },
+            { "id": "a", "name": "A", "path": "~/a", "parentID": "b" },
+            { "id": "b", "name": "B", "path": "~/b", "parentID": "a" }
+        ] }
+        """)
+        let store = WorkspaceStore(configURL: configURL)
+
+        for id in ["child", "a", "b"] {
+            XCTAssertFalse(store.isWorktree(store.workspaces.first { $0.id == id }!),
+                           "\(id) is surfaced as a root, so it is not a worktree")
+        }
+    }
+
     // MARK: - Add
 
     /// A new worktree is inserted right after its parent's existing block, keeping the flat array

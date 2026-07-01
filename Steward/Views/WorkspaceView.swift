@@ -17,6 +17,11 @@ struct WorkspaceView: View {
     /// single hardcoded workspace.
     let workspace: Workspace
 
+    /// Whether to show the GitHub issues/PRs pane below the file viewer (#78). Supplied by
+    /// `WorkspaceListView` (which owns the store): true for the main worktree, false for a linked
+    /// worktree — created for one specific issue/PR, so the repository-wide list adds nothing there.
+    let showsIssuesPane: Bool
+
     /// Right-click action for the issues pane's "open in a new worktree" (#80), forwarded down to
     /// `GitHubIssuesView`. Supplied by `WorkspaceListView` (which owns the store/selection); nil when
     /// this workspace has no top-level git repo to branch from or the config is unparseable.
@@ -63,6 +68,7 @@ struct WorkspaceView: View {
                     documents: files.documents,
                     expansion: files.expansion,
                     focus: paneFocus,
+                    showsIssuesPane: showsIssuesPane,
                     onOpenIssueInWorktree: onOpenIssueInWorktree,
                     onOpenPullRequestInWorktree: onOpenPullRequestInWorktree
                 ) {
@@ -159,6 +165,11 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// `FolderExpansion` to observe (#44).
     let expansion: BrowserExpansion
 
+    /// Whether to show the GitHub issues/PRs pane below the file viewer (#78). True only for the main
+    /// worktree (a top-level workspace); false for a linked worktree, which is created for one specific
+    /// issue/PR and so has no use for the repository-wide list — there the viewer takes the full column.
+    let showsIssuesPane: Bool
+
     /// Issues-pane "open in a new worktree" action (#80), forwarded to `GitHubIssuesView`; nil hides
     /// that context menu item.
     let onOpenIssueInWorktree: ((GitHubIssue) -> Void)?
@@ -174,6 +185,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         documents: FileDocumentStore,
         expansion: BrowserExpansion,
         focus: PaneFocusModel,
+        showsIssuesPane: Bool,
         onOpenIssueInWorktree: ((GitHubIssue) -> Void)?,
         onOpenPullRequestInWorktree: ((GitHubPullRequest) -> Void)?,
         @ViewBuilder terminals: () -> Terminals
@@ -184,6 +196,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         self.documents = documents
         self.expansion = expansion
         self.focus = focus
+        self.showsIssuesPane = showsIssuesPane
         self.onOpenIssueInWorktree = onOpenIssueInWorktree
         self.onOpenPullRequestInWorktree = onOpenPullRequestInWorktree
         self.terminals = terminals()
@@ -230,56 +243,75 @@ private struct WorkspaceSplit<Terminals: View>: View {
                     )
                 },
                 SplitView.Pane(minThickness: 240, weight: 2) {
-                    // The middle column is split vertically: the file viewer on top, the GitHub issues
-                    // pane below (#34). Per-workspace autosave so its divider height persists like the
-                    // others (#26); the viewer gets the larger default share.
-                    SplitView(
-                        axis: .vertical,
-                        autosaveName: SplitView.viewerAutosaveName(for: workspaceID),
-                        panes: [
-                            SplitView.Pane(minThickness: 160, weight: 2) {
-                                FileViewerView(
-                                    tabs: tabs,
-                                    documents: documents,
-                                    changeToken: watcher.changeCount,
-                                    fileChanges: watcher.fileChanges,
-                                    focus: focus
-                                )
-                                // Highlight spans the whole viewer, but only the *text editor* registers
-                                // as the `.editor` pane (FileViewerView.swift). So it dims when a
-                                // terminal is active, yet only lights its own border when a text file is
-                                // focused — a QuickLook preview or empty state can be dimmed but never
-                                // becomes the active pane. Intentional: "editor pane".
-                                .paneHighlight(.editor, focus: focus)
-                            },
-                            SplitView.Pane(minThickness: 120, weight: 1) {
-                                // The bottom row is split side-by-side (#76): open issues on the left,
-                                // the PRs I'm involved in on the right. Horizontal axis → a vertical
-                                // divider; its own per-workspace autosave so its width persists (#26).
-                                SplitView(
-                                    axis: .horizontal,
-                                    autosaveName: SplitView.bottomRowAutosaveName(for: workspaceID),
-                                    panes: [
-                                        SplitView.Pane(minThickness: 120, weight: 1) {
-                                            GitHubIssuesView(
-                                                root: root,
-                                                onOpenInWorktree: onOpenIssueInWorktree
-                                            )
-                                        },
-                                        SplitView.Pane(minThickness: 120, weight: 1) {
-                                            GitHubPullRequestsView(
-                                                root: root,
-                                                onOpenInWorktree: onOpenPullRequestInWorktree
-                                            )
-                                        },
-                                    ]
-                                )
-                            },
-                        ]
-                    )
+                    middleColumn
                 },
                 SplitView.Pane(minThickness: 360, weight: 2) {
                     terminals
+                },
+            ]
+        )
+    }
+
+    /// The middle column: the file viewer, with the GitHub issues/PRs pane below it on the main
+    /// worktree only (#78). On a linked worktree (`showsIssuesPane == false`) the viewer takes the
+    /// whole column with no bottom pane — a worktree is scoped to one issue/PR, so the repo-wide list
+    /// adds nothing there.
+    @ViewBuilder
+    private var middleColumn: some View {
+        if showsIssuesPane {
+            // Split vertically: the file viewer on top, the GitHub issues pane below (#34). Per-workspace
+            // autosave so its divider height persists like the others (#26); the viewer gets the larger
+            // default share.
+            SplitView(
+                axis: .vertical,
+                autosaveName: SplitView.viewerAutosaveName(for: workspaceID),
+                panes: [
+                    SplitView.Pane(minThickness: 160, weight: 2) { fileViewer },
+                    SplitView.Pane(minThickness: 120, weight: 1) { issuesAndPRsPane },
+                ]
+            )
+        } else {
+            fileViewer
+        }
+    }
+
+    /// The file viewer with its active-pane highlight. Shared by both middle-column layouts (#78) so the
+    /// viewer behaves identically whether or not the issues pane is present.
+    ///
+    /// The highlight spans the whole viewer, but only the *text editor* registers as the `.editor` pane
+    /// (FileViewerView.swift). So it dims when a terminal is active, yet only lights its own border when a
+    /// text file is focused — a QuickLook preview or empty state can be dimmed but never becomes the
+    /// active pane. Intentional: "editor pane".
+    private var fileViewer: some View {
+        FileViewerView(
+            tabs: tabs,
+            documents: documents,
+            changeToken: watcher.changeCount,
+            fileChanges: watcher.fileChanges,
+            focus: focus
+        )
+        .paneHighlight(.editor, focus: focus)
+    }
+
+    /// The bottom row of the main-worktree middle column, split side-by-side (#76): open issues on the
+    /// left, the PRs I'm involved in on the right. Horizontal axis → a vertical divider; its own
+    /// per-workspace autosave so its width persists (#26).
+    private var issuesAndPRsPane: some View {
+        SplitView(
+            axis: .horizontal,
+            autosaveName: SplitView.bottomRowAutosaveName(for: workspaceID),
+            panes: [
+                SplitView.Pane(minThickness: 120, weight: 1) {
+                    GitHubIssuesView(
+                        root: root,
+                        onOpenInWorktree: onOpenIssueInWorktree
+                    )
+                },
+                SplitView.Pane(minThickness: 120, weight: 1) {
+                    GitHubPullRequestsView(
+                        root: root,
+                        onOpenInWorktree: onOpenPullRequestInWorktree
+                    )
                 },
             ]
         )
