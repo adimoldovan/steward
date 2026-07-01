@@ -1,10 +1,10 @@
 # Steward
 
-A native macOS command center to view and coordinate AI-assisted projects.
-
-Each **workspace** (a project path) opens into a single window with two embedded live
-terminals — one auto-running Claude Code, one a free shell — plus a file browser and file
-viewer, all rooted at the workspace path. macOS-only, personal use.
+Steward is a command center for AI-assisted projects. Each project opens as a single
+**workspace** window that brings together everything you'd otherwise juggle across separate
+apps — the AI agent's terminal, a shell, a file browser, and a code/text viewer — all rooted
+at the project path. On top of that it adds its own instruments: workspace-defined actions
+and controls that turn the window from a viewer into a control panel. macOS-only, personal use.
 
 Built with SwiftUI + [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm).
 
