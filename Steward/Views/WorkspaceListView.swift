@@ -38,6 +38,30 @@ struct WorkspaceListView: View {
                 .frame(minWidth: 220)
         } detail: {
             detail
+                // Editor action buttons for the open workspace, in their own toolbar group (its own
+                // pill) after the workspace-name title — currently just the app-wide soft-wrap toggle
+                // (#68), with more to follow, so a group keeps them clustered in one pill. Attached to
+                // the detail column, off the `.id(workspace.id)`-keyed `WorkspaceView`, so it keeps a
+                // stable identity across workspace switches instead of being rebuilt each time; shown
+                // only when a workspace is open, where the editor exists.
+                //
+                // `.principal` places it after the leading title — macOS has no "immediately after
+                // the title" slot, and `.navigation` would land *before* it. The wrap toggle is a
+                // `.button`-styled `Toggle`: a compact button that tints when active (the default
+                // switch style rendered as a stray rounded pill). Its icon is the return-arrow wrap
+                // glyph (`arrow.turn.down.left`) — there is no `text.wrap` SF Symbol, and an
+                // unresolved name renders it blank. The `Label` text names it for VoiceOver.
+                .toolbar {
+                    if selection != nil {
+                        ToolbarItemGroup(placement: .principal) {
+                            Toggle(isOn: $wrapLines) {
+                                Label("Wrap Lines", systemImage: "arrow.turn.down.left")
+                            }
+                            .toggleStyle(.button)
+                            .help(wrapLines ? "Disable line wrapping in the editor" : "Enable line wrapping in the editor")
+                        }
+                    }
+                }
         }
         .onAppear {
             syncSelection()
@@ -105,15 +129,6 @@ struct WorkspaceListView: View {
                 }
                 .help("Reload workspaces from \(store.configURL.path)")
             }
-            ToolbarItem {
-                // App-wide soft-wrap toggle for the code editor and diff view (#68). As a `Toggle`
-                // it reads as on/off to VoiceOver and renders highlighted while active; the icon
-                // (`text.wrap`) is the standard wrap glyph.
-                Toggle(isOn: $wrapLines) {
-                    Label("Wrap Lines", systemImage: "text.wrap")
-                }
-                .help(wrapLines ? "Disable line wrapping in the editor" : "Enable line wrapping in the editor")
-            }
         }
     }
 
@@ -175,7 +190,9 @@ struct WorkspaceListView: View {
             // back re-attaches the same still-running `claude` (PLAN.md, session lifetime).
             WorkspaceView(workspace: workspace)
                 .id(workspace.id)
-                // Surface the open workspace in the window title bar instead of the app name.
+                // The workspace name as the plain titlebar title (not inside a toolbar pill). Kept on
+                // the `.id`-keyed view because the title is per-workspace; setting it also overrides
+                // the app-name ("Steward Dev") the titlebar falls back to with no navigation title.
                 .navigationTitle(workspace.name)
         } else {
             ContentUnavailableView(
