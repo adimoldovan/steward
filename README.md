@@ -8,6 +8,10 @@ viewer, all rooted at the workspace path. macOS-only, personal use.
 
 Built with SwiftUI + [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm).
 
+## Known issues
+
+- **No horizontal scroll in the code editor when word-wrap is off** ([#69](https://github.com/adimoldovan/steward/issues/69)) — an unfixed one-line upstream bug in CodeEditTextView 0.12.1 keeps the text view from growing past the viewport, so long lines can't be scrolled to. Fix deferred (would need a dependency fork); see the issue for details.
+
 ## Tests
 
 The project (generated from `project.yml` via [XcodeGen](https://github.com/yonaskolb/XcodeGen)) has two test schemes:
