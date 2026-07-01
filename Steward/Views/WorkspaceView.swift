@@ -22,6 +22,10 @@ struct WorkspaceView: View {
     /// this workspace has no top-level git repo to branch from or the config is unparseable.
     var onOpenIssueInWorktree: ((GitHubIssue) -> Void)?
 
+    /// Right-click action for the PRs pane's "open in a new worktree" (#82), forwarded down to
+    /// `GitHubPullRequestsView`. Same supplier and nil conditions as `onOpenIssueInWorktree`.
+    var onOpenPullRequestInWorktree: ((GitHubPullRequest) -> Void)?
+
     /// The resolved session for `workspace`. Held in `@State` and populated from a `.task`
     /// rather than looked up in `body`: `session(for:)` lazily *creates and spawns* the
     /// session, which is a side effect that must not run during view-body evaluation (SwiftUI
@@ -59,7 +63,8 @@ struct WorkspaceView: View {
                     documents: files.documents,
                     expansion: files.expansion,
                     focus: paneFocus,
-                    onOpenIssueInWorktree: onOpenIssueInWorktree
+                    onOpenIssueInWorktree: onOpenIssueInWorktree,
+                    onOpenPullRequestInWorktree: onOpenPullRequestInWorktree
                 ) {
                     terminalColumn
                 }
@@ -158,6 +163,10 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// that context menu item.
     let onOpenIssueInWorktree: ((GitHubIssue) -> Void)?
 
+    /// PRs-pane "open in a new worktree" action (#82), forwarded to `GitHubPullRequestsView`; nil
+    /// hides that context menu item.
+    let onOpenPullRequestInWorktree: ((GitHubPullRequest) -> Void)?
+
     init(
         root: URL,
         workspaceID: String,
@@ -166,6 +175,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         expansion: BrowserExpansion,
         focus: PaneFocusModel,
         onOpenIssueInWorktree: ((GitHubIssue) -> Void)?,
+        onOpenPullRequestInWorktree: ((GitHubPullRequest) -> Void)?,
         @ViewBuilder terminals: () -> Terminals
     ) {
         self.root = root
@@ -175,6 +185,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         self.expansion = expansion
         self.focus = focus
         self.onOpenIssueInWorktree = onOpenIssueInWorktree
+        self.onOpenPullRequestInWorktree = onOpenPullRequestInWorktree
         self.terminals = terminals()
         self._watcher = StateObject(wrappedValue: FileSystemWatcher(root: root))
     }
@@ -256,7 +267,10 @@ private struct WorkspaceSplit<Terminals: View>: View {
                                             )
                                         },
                                         SplitView.Pane(minThickness: 120, weight: 1) {
-                                            GitHubPullRequestsView(root: root)
+                                            GitHubPullRequestsView(
+                                                root: root,
+                                                onOpenInWorktree: onOpenPullRequestInWorktree
+                                            )
                                         },
                                     ]
                                 )

@@ -42,12 +42,72 @@ enum GitWorktreeService {
         // On failure (e.g. an unborn HEAD in a freshly `git init`-ed repo), drop the container we
         // just made if it's still empty, so a repeatedly-failing "+" doesn't leave stray
         // `<repo>-worktrees/` dirs behind. Never touches a container that already holds worktrees.
-        if case .failure = outcome,
-           let entries = try? FileManager.default.contentsOfDirectory(atPath: container.path),
-           entries.isEmpty {
-            try? FileManager.default.removeItem(at: container)
+        if case .failure = outcome {
+            removeContainerIfEmpty(container)
         }
         return outcome
+    }
+
+    /// Create a worktree at `worktreePath` that checks out GitHub PR `number` onto a fresh local
+    /// branch `branch` (the `pr-N` name), from the repo at `repo` — the #82 pull-requests-pane action.
+    ///
+    /// Two steps, because "check out a PR" means the PR's *actual* code, not a branch off local HEAD:
+    /// first `git worktree add --detach <path>` makes the worktree at the current commit without a
+    /// branch and *without moving the main repo's checkout*, then `gh pr checkout <number> --branch
+    /// <branch>` inside that worktree fetches the PR and switches the worktree to it. `gh` is used
+    /// (like the PRs pane that lists them) rather than a bare `git fetch pull/N/head` so a PR from a
+    /// fork resolves and the local branch is set up to push back — the case a raw ref fetch wouldn't
+    /// handle. Runs `gh` in the *worktree* dir so only its HEAD moves. If the `gh` step fails, the
+    /// just-created worktree is rolled back so a half-checked-out `pr-N` folder isn't left behind.
+    ///
+    /// The caller (`WorkspaceListView`) only reaches this when no local `pr-N` branch exists yet; a
+    /// pre-existing one is *attached* via `addWorktree(newBranch: false)` instead, mirroring #80.
+    static func addPullRequestWorktree(
+        number: Int,
+        branch: String,
+        at worktreePath: URL,
+        in repo: URL
+    ) async -> Result<Void, Failure> {
+        let container = worktreePath.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+
+        // Detached so no branch is created here (`gh pr checkout --branch` makes `pr-N`) and the main
+        // repo's HEAD is untouched.
+        let addResult = await GitProcess.run(
+            ["worktree", "add", "--detach", worktreePath.path],
+            in: repo,
+            mergingStandardError: true
+        )
+        let added = outcome(addResult, context: "Could not create worktree")
+        if case .failure = added {
+            removeContainerIfEmpty(container)
+            return added
+        }
+
+        // This string is run through a shell (`GitHubCLI` uses `zsh -l -i -c`), so it's only injection-
+        // safe because both interpolations are integer-derived: `number` is an `Int`, and `branch` is
+        // `pr-<number>` (`GitHubPullRequest.worktreeName`) — neither can carry shell metacharacters. If
+        // a future caller ever threads a *string* in here (a PR head-branch name, a title), it must be
+        // quoted/escaped first.
+        let checkout = await GitHubCLI.run(
+            "gh pr checkout \(number) --branch \(branch)",
+            workingDirectory: worktreePath
+        )
+        switch checkout {
+        case .completed(let status, _, _) where status == 0:
+            return .success(())
+        case .completed(_, _, let stderr):
+            await rollBackWorktree(at: worktreePath, in: repo)
+            let detail = GitHubCLI.failureMessage(
+                stderr: stderr, fallback: "gh pr checkout exited with an error.")
+            return .failure(Failure(message: "Could not check out PR #\(number):\n\(detail)"))
+        case .launchFailed:
+            await rollBackWorktree(at: worktreePath, in: repo)
+            return .failure(Failure(message: "Could not check out PR #\(number): could not launch gh."))
+        case .timedOut:
+            await rollBackWorktree(at: worktreePath, in: repo)
+            return .failure(Failure(message: "Could not check out PR #\(number): gh timed out."))
+        }
     }
 
     /// Remove the worktree at `worktreePath` via `git worktree remove <path>` run in `repo`. No
@@ -77,6 +137,30 @@ enum GitWorktreeService {
         ), result.status == 0 else { return [] }
         let text = String(decoding: result.stdout, as: UTF8.self)
         return Set(text.split(whereSeparator: \.isNewline).map(String.init))
+    }
+
+    /// Best-effort teardown of a worktree that was just created but whose follow-up step then failed,
+    /// so a half-set-up folder (e.g. a `pr-N` worktree whose `gh pr checkout` errored) isn't left
+    /// behind. `--force` because the failed step may have left the worktree dirty or mid-checkout;
+    /// this is a rollback of something we made moments ago, not a user's populated worktree. Then
+    /// prunes the container if it's now empty, matching the `addWorktree` cleanup.
+    private static func rollBackWorktree(at worktreePath: URL, in repo: URL) async {
+        _ = await GitProcess.run(
+            ["worktree", "remove", "--force", worktreePath.path],
+            in: repo,
+            mergingStandardError: true
+        )
+        removeContainerIfEmpty(worktreePath.deletingLastPathComponent())
+    }
+
+    /// Delete `container` (`<repo>-worktrees/`) only if it holds no entries — so a failed creation
+    /// that made the container but no worktree doesn't leave a stray dir, while a container already
+    /// holding other worktrees is never touched. Shared by the create and rollback paths.
+    private static func removeContainerIfEmpty(_ container: URL) {
+        if let entries = try? FileManager.default.contentsOfDirectory(atPath: container.path),
+           entries.isEmpty {
+            try? FileManager.default.removeItem(at: container)
+        }
     }
 
     /// Map a `GitProcess` result to success/failure: a nil result is a launch failure, a non-zero

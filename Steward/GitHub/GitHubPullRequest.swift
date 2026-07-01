@@ -30,6 +30,12 @@ struct GitHubPullRequest: Identifiable, Equatable, Decodable {
 
     var id: URL { url }
 
+    /// The branch and leaf-folder name for the "open in a new worktree" action (#82): `pr-<number>`.
+    /// The number is always a positive integer, so this is lowercase ASCII with a single hyphen — a
+    /// valid git branch name *and* folder name (the same shape `GitHubIssue.worktreeName` uses for
+    /// `issue-N`). The worktree checks out the PR itself onto a local branch of this name.
+    var worktreeName: String { "pr-\(number)" }
+
     /// A PR's author. Only `login` is decoded — the id/type/url `gh` also emits aren't shown, and
     /// extra JSON keys are ignored by `Decodable`.
     struct Author: Equatable, Decodable {

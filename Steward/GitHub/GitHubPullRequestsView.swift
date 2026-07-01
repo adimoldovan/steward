@@ -14,6 +14,12 @@ struct GitHubPullRequestsView: View {
     /// runs here and discovers the repo from its git remote.
     let root: URL
 
+    /// Right-click action to create a git worktree that checks out a PR (#82), or nil to hide that
+    /// context menu item — nil when the open workspace has no top-level git repo to branch from, or
+    /// while the config is unparseable. Supplied from `WorkspaceListView` (which owns the store and
+    /// selection); defaults to nil so previews and the file-browser UI tests don't have to wire it up.
+    var onOpenInWorktree: ((GitHubPullRequest) -> Void)?
+
     /// The latest read. Starts as "not loaded" (tracked by `loaded`) so the first frame shows a
     /// spinner rather than a wrong empty state.
     @State private var result: GitHubPullRequestsResult = .unavailable("")
@@ -108,7 +114,7 @@ struct GitHubPullRequestsView: View {
 
     private func list(_ prs: [GitHubPullRequest]) -> some View {
         List(prs) { pr in
-            GitHubPullRequestRow(pullRequest: pr)
+            GitHubPullRequestRow(pullRequest: pr, onOpenInWorktree: onOpenInWorktree)
         }
         .listStyle(.sidebar)
     }
@@ -129,6 +135,9 @@ struct GitHubPullRequestsView: View {
 /// with the author and any badges (draft, review-requested). A single click opens the PR on github.com.
 private struct GitHubPullRequestRow: View {
     let pullRequest: GitHubPullRequest
+
+    /// Right-click "open in a new worktree" action (#82), or nil to omit the context menu item.
+    let onOpenInWorktree: ((GitHubPullRequest) -> Void)?
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
@@ -159,6 +168,15 @@ private struct GitHubPullRequestRow: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { NSWorkspace.shared.open(pullRequest.url) }
+        .contextMenu {
+            if let onOpenInWorktree {
+                Button {
+                    onOpenInWorktree(pullRequest)
+                } label: {
+                    Label("Open in New Worktree", systemImage: "arrow.triangle.branch")
+                }
+            }
+        }
         .help(helpText)
         .accessibilityIdentifier("github-pr-\(pullRequest.number)")
     }

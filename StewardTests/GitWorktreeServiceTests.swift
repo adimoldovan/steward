@@ -121,6 +121,30 @@ final class GitWorktreeServiceTests: XCTestCase {
         XCTAssertTrue(branches.contains("issue-80"))
     }
 
+    /// `addPullRequestWorktree`'s first step is `git worktree add --detach`; when that fails (here on
+    /// an unborn HEAD — a freshly `git init`-ed repo with no commit) the service returns `.failure`
+    /// *before* ever reaching `gh pr checkout`, and prunes the empty container it just created so a
+    /// repeatedly-failing PR action leaves no stray `<repo>-worktrees/` dir behind (#82). This covers
+    /// the git-side rollback; the `gh` step itself needs network/auth and isn't unit-testable.
+    func testAddPullRequestWorktreeFailsAndPrunesContainerOnUnbornHead() async throws {
+        let unborn = tempDir.appendingPathComponent("unborn", isDirectory: true)
+        try FileManager.default.createDirectory(at: unborn, withIntermediateDirectories: true)
+        try git(["init", "-q"], in: unborn)
+        let container = tempDir.appendingPathComponent("unborn-worktrees", isDirectory: true)
+        let path = container.appendingPathComponent("pr-7", isDirectory: true)
+
+        let result = await GitWorktreeService.addPullRequestWorktree(
+            number: 7, branch: "pr-7", at: path, in: unborn)
+
+        guard case .failure(let failure) = result else {
+            return XCTFail("expected failure creating a worktree from an unborn HEAD")
+        }
+        XCTAssertTrue(failure.message.contains("Could not create worktree"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
+        // The container the service made was empty after the failed add, so it was pruned.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: container.path))
+    }
+
     // MARK: - Remove
 
     /// A clean worktree removes successfully and its directory is gone.
