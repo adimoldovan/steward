@@ -126,6 +126,52 @@ enum GitWorktreeService {
         return outcome(result, context: "Could not remove worktree")
     }
 
+    /// Rename the branch currently named `oldName` to `newName` in `repo` via `git branch -m`. The
+    /// worktree that has the branch checked out follows the rename automatically (its `HEAD` is a
+    /// symbolic ref), so any WIP commits are preserved and the directory is untouched — this is why
+    /// #72 renames the ref rather than creating a fresh branch or moving the worktree.
+    ///
+    /// Guarded before shelling out: a `newName` that is empty (once trimmed), unchanged, or already an
+    /// existing local branch is rejected with a friendly message rather than relying on git's error.
+    /// Anything git itself rejects (an invalid ref name like `foo bar`) still comes back as a
+    /// `.failure` carrying git's own explanation.
+    static func renameBranch(
+        from oldName: String,
+        to newName: String,
+        in repo: URL
+    ) async -> Result<Void, Failure> {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return .failure(Failure(message: "The branch name can't be empty."))
+        }
+        if trimmed == oldName {
+            return .success(())
+        }
+        if await existingBranchNames(in: repo).contains(trimmed) {
+            return .failure(Failure(message: "A branch named \"\(trimmed)\" already exists."))
+        }
+        let result = await GitProcess.run(
+            ["branch", "-m", oldName, trimmed],
+            in: repo,
+            mergingStandardError: true
+        )
+        return outcome(result, context: "Could not rename branch")
+    }
+
+    /// The short name of the branch checked out in the worktree at `worktreePath`
+    /// (`git symbolic-ref --short HEAD`), or nil when there's no branch — a detached HEAD, or a
+    /// launch/parse failure. The sidebar reads this live so a renamed branch shows without any stored
+    /// state, and falls back to the directory name when it's nil (#72).
+    static func currentBranch(at worktreePath: URL) async -> String? {
+        guard let result = await GitProcess.run(
+            ["symbolic-ref", "--short", "HEAD"],
+            in: worktreePath
+        ), result.status == 0 else { return nil }
+        let name = String(decoding: result.stdout, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
+
     /// The short names of every local branch in `repo` (`refs/heads`), used to keep a generated
     /// worktree name from colliding with an existing branch (which would make `git worktree add -b`
     /// fail). A launch failure or non-repo yields an empty set — the caller just gets fewer

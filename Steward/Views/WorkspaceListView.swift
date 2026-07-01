@@ -36,6 +36,25 @@ struct WorkspaceListView: View {
     /// rather than read live per row (see `GitRepositoryDetector`).
     @StateObject private var gitDetector = GitRepositoryDetector()
 
+    /// Caches each worktree's live branch name (#72) so a worktree row can label itself by its current
+    /// branch — read from git, since a rename leaves the directory name behind — without a
+    /// `git symbolic-ref` per render. Refreshed at the same points as `gitDetector`, plus after a
+    /// rename completes.
+    @StateObject private var branchDetector = WorktreeBranchDetector()
+
+    /// The worktree whose branch the rename sheet is editing (#72), or nil when the sheet is closed.
+    /// Held alongside `renameText` (the field's live value) so the alert — attached once to the whole
+    /// list — knows which worktree to act on when confirmed.
+    @State private var renamingWorktree: Workspace?
+
+    /// The live text of the rename field (#72), seeded with the worktree's current branch when the
+    /// sheet opens.
+    @State private var renameText = ""
+
+    /// Ids of worktrees whose branch rename is in flight (#72), so the row shows a spinner and the
+    /// action is disabled until `git branch -m` finishes.
+    @State private var renamingBranchIDs: Set<Workspace.ID> = []
+
     /// Ids of git workspaces whose worktree creation is in flight (#55), so their "+" shows a spinner
     /// and is disabled until `git worktree add` finishes — a second click can't spawn a duplicate.
     @State private var creatingWorktreeParentIDs: Set<Workspace.ID> = []
@@ -164,6 +183,7 @@ struct WorkspaceListView: View {
             updateForeground()
             applyIdleEvictionConfig()
             gitDetector.refresh(store.workspaces)
+            branchDetector.refresh(store.workspaces)
             // Re-read on appear so a second window (or a relaunch) picks up a default saved elsewhere:
             // the value lives in shared UserDefaults, which SwiftUI doesn't observe. It only ever goes
             // false→true in practice, so a refresh on appear is enough to close the multi-window gap.
@@ -172,6 +192,7 @@ struct WorkspaceListView: View {
         .onChange(of: store.workspaces) {
             syncSelection()
             gitDetector.refresh(store.workspaces)
+            branchDetector.refresh(store.workspaces)
         }
         // Tell the session manager which workspace is in the foreground so it can clear that
         // workspace's attention dot and ignore bells the user can already see (#33). Re-run
@@ -183,6 +204,7 @@ struct WorkspaceListView: View {
             // (or `.git` removed) while the user was in another app. Skip while going inactive.
             if controlActiveState != .inactive {
                 gitDetector.refresh(store.workspaces)
+                branchDetector.refresh(store.workspaces)
             }
         }
         .onChange(of: store.idleEviction) { applyIdleEvictionConfig() }
@@ -249,10 +271,17 @@ struct WorkspaceListView: View {
                 isCreatingWorktree: creatingWorktreeParentIDs.contains(workspace.id)
             )
         case .worktree(let worktree):
+            let branch = branchDetector.branchByID[worktree.id]
             WorktreeRow(
                 worktree: worktree,
+                branch: branch,
                 onDelete: store.canMutate ? { removeWorktree(worktree) } : nil,
-                isRemoving: removingWorktreeIDs.contains(worktree.id)
+                isRemoving: removingWorktreeIDs.contains(worktree.id),
+                // Rename edits the branch ref, so it needs a mutable config and a resolvable branch to
+                // rename from — nil (hiding the menu item) while the config is unparseable or the
+                // branch hasn't been read yet (or is detached, where there's no branch to move).
+                onRename: store.canMutate && branch != nil ? { beginRename(worktree) } : nil,
+                isRenaming: renamingBranchIDs.contains(worktree.id)
             )
         }
     }
@@ -296,6 +325,28 @@ struct WorkspaceListView: View {
             Button("OK", role: .cancel) { worktreeErrors = [] }
         } message: {
             Text(worktreeErrors.joined(separator: "\n\n"))
+        }
+        // Rename a worktree's branch (#72). Hosted on its own zero-size background view rather than
+        // stacked as a second `.alert` on the List: two `.alert(isPresented:)` on one view can
+        // suppress each other in SwiftUI, so the error alert above and this one get separate hosts.
+        // The target is held in `renamingWorktree`; the field is seeded with the current branch when
+        // opened.
+        .background {
+            Color.clear
+                .alert(
+                    "Rename Branch",
+                    isPresented: Binding(
+                        get: { renamingWorktree != nil },
+                        set: { if !$0 { renamingWorktree = nil } }
+                    )
+                ) {
+                    TextField("Branch name", text: $renameText)
+                    Button("Cancel", role: .cancel) { renamingWorktree = nil }
+                    Button("Rename") { commitRename() }
+                        .disabled(!canCommitRename)
+                } message: {
+                    Text("Rename this worktree's git branch. The worktree folder is unchanged.")
+                }
         }
         .toolbar {
             ToolbarItem {
@@ -692,6 +743,72 @@ struct WorkspaceListView: View {
         }
     }
 
+    /// Open the rename sheet for `worktree` (#72), seeding the field with its current branch (from the
+    /// detector cache) so the user edits from the existing name rather than a blank field. Only
+    /// reached when that branch is known — `onRename` is nil otherwise — so the `worktree.name`
+    /// fallback is just belt-and-suspenders.
+    private func beginRename(_ worktree: Workspace) {
+        renameText = branchDetector.branchByID[worktree.id] ?? worktree.name
+        renamingWorktree = worktree
+    }
+
+    /// Whether the rename sheet's "Rename" button is enabled: a non-empty name that actually differs
+    /// from the current branch, and only while that branch is still known. Blocks the invalid confirms
+    /// (empty, unchanged, or a branch that went detached while the sheet was open) at the button rather
+    /// than routing them through `renameBranch` to no-op or pop an error alert. The service-side guards
+    /// stay as defense-in-depth.
+    private var canCommitRename: Bool {
+        guard let worktree = renamingWorktree,
+              let current = branchDetector.branchByID[worktree.id] else { return false }
+        let trimmed = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed != current
+    }
+
+    /// Confirm the rename sheet: rename the pending worktree's branch to the field's value, then close
+    /// the sheet. Reads the target before clearing `renamingWorktree` so the async work has it.
+    private func commitRename() {
+        guard let worktree = renamingWorktree else { return }
+        renamingWorktree = nil
+        renameWorktreeBranch(worktree, to: renameText)
+    }
+
+    /// Rename `worktree`'s branch to `newName` via `git branch -m` in the parent repo (#72). The
+    /// worktree directory is left untouched — only the branch ref moves — so the live terminals/browser
+    /// rooted at the path keep working; the sidebar picks up the new name on the branch-detector refresh
+    /// this kicks off. A git failure (e.g. an invalid or already-taken name) goes to the shared error
+    /// alert.
+    ///
+    /// The old branch name is read *live* from the worktree here, not from the detector cache: the
+    /// cache lags git (a refresh is fire-and-forget, and the spinner clears before it publishes), so
+    /// trusting it could feed a stale name to `git branch -m <stale> …` and fail spuriously — e.g. a
+    /// second rename fired before the first's refresh landed. Reading it fresh closes that race, and a
+    /// nil (the worktree went to a detached HEAD in the meantime) surfaces a clear message.
+    private func renameWorktreeBranch(_ worktree: Workspace, to newName: String) {
+        guard !renamingBranchIDs.contains(worktree.id),
+              let parentID = worktree.parentID,
+              let parent = store.workspaces.first(where: { $0.id == parentID })
+        else { return }
+        renamingBranchIDs.insert(worktree.id)
+        Task {
+            defer { renamingBranchIDs.remove(worktree.id) }
+
+            let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
+            let worktreeURL = URL(fileURLWithPath: worktree.expandedPath, isDirectory: true)
+            guard let oldName = await GitWorktreeService.currentBranch(at: worktreeURL) else {
+                worktreeErrors.append(
+                    "Couldn't rename the branch: the worktree at \(worktreeURL.path) has no "
+                    + "checked-out branch (detached HEAD).")
+                return
+            }
+            switch await GitWorktreeService.renameBranch(from: oldName, to: newName, in: repoURL) {
+            case .success:
+                branchDetector.refresh(store.workspaces)
+            case .failure(let failure):
+                worktreeErrors.append(failure.message)
+            }
+        }
+    }
+
     /// Remove a worktree via its row's delete button (#55): `git worktree remove <path>` run in the
     /// parent repo. On success the worktree's persisted state is reclaimed (like a workspace delete)
     /// and its entry dropped; on failure — most often git refusing because the worktree has
@@ -838,6 +955,11 @@ private struct WorkspaceRow: View {
 private struct WorktreeRow: View {
     let worktree: Workspace
 
+    /// The worktree's live git branch (#72), read from git by `WorktreeBranchDetector` — nil until the
+    /// first read lands, or on a detached HEAD. The row's primary label; falls back to the directory
+    /// name (`worktree.name`) when nil.
+    let branch: String?
+
     /// Action for the trailing delete button that removes this worktree (#55), or nil to disable it
     /// while the config is unparseable.
     let onDelete: (() -> Void)?
@@ -846,8 +968,21 @@ private struct WorktreeRow: View {
     /// is disabled.
     let isRemoving: Bool
 
+    /// Action opening the rename-branch sheet (#72), or nil to hide the context-menu item — nil while
+    /// the config is unparseable or the branch isn't known yet (nothing to rename from).
+    let onRename: (() -> Void)?
+
+    /// True while this worktree's branch rename is in flight (#72): the row shows a spinner and the
+    /// rename item is disabled so a second invocation can't race the first.
+    let isRenaming: Bool
+
     /// Observed so the status dot tracks this worktree's own session, exactly like `WorkspaceRow`.
     @ObservedObject private var sessions = TerminalSessionManager.shared
+
+    /// The row's primary/secondary lines — branch, plus the directory name only when it differs (#72).
+    private var labels: WorktreeLabels {
+        WorktreeLabels(branch: branch, directory: worktree.name)
+    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -861,18 +996,36 @@ private struct WorktreeRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            Text(worktree.name)
-                .font(.callout)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(labels.primary)
+                    .font(.callout)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let secondary = labels.secondary {
+                    Text(secondary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
 
             Spacer(minLength: 8)
 
-            deleteButton
+            if isRenaming {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                deleteButton
+            }
         }
         .padding(.vertical, 2)
         // Indent so the worktree reads as nested under its parent workspace.
         .padding(.leading, 16)
+        // Only attach the menu when there's an action — a bare `.contextMenu` with an empty body
+        // pops an empty menu on right-click, which is a persistent wart for a detached-HEAD worktree
+        // or an unparseable config (where `onRename` stays nil).
+        .modifier(RenameContextMenu(onRename: onRename, isRenaming: isRenaming))
     }
 
     /// The trailing delete button, or a spinner while removal is in flight (#55). Hidden when
@@ -908,6 +1061,25 @@ private struct WorktreeRow: View {
     private var statusLabel: String {
         if needsAttention { return "Needs attention" }
         return isRunning ? "Running" : "Stopped"
+    }
+}
+
+/// Attaches the worktree row's "Rename Branch…" context menu (#72) only when there's an action,
+/// leaving the row menu-less otherwise so a right-click doesn't pop an empty menu. Packaged as a
+/// `ViewModifier` to keep the conditional attach out of the row's `body`.
+private struct RenameContextMenu: ViewModifier {
+    let onRename: (() -> Void)?
+    let isRenaming: Bool
+
+    func body(content: Content) -> some View {
+        if let onRename {
+            content.contextMenu {
+                Button("Rename Branch…", action: onRename)
+                    .disabled(isRenaming)
+            }
+        } else {
+            content
+        }
     }
 }
 

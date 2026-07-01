@@ -178,6 +178,96 @@ final class GitWorktreeServiceTests: XCTestCase {
             "a refused removal must leave the worktree in place")
     }
 
+    // MARK: - Rename
+
+    /// `renameBranch` moves the branch ref and the worktree checked out on it follows — its `HEAD` is
+    /// a symbolic ref — so a WIP commit made in the worktree is preserved under the new name and the
+    /// directory is untouched. This is the core #72 guarantee.
+    func testRenameBranchMovesRefAndPreservesWorktreeCommit() async throws {
+        let path = worktreeURL(named: "happy-otter")
+        _ = await GitWorktreeService.addWorktree(branch: "happy-otter", at: path, in: repo)
+        // Make a WIP commit inside the worktree so we can prove it survives the rename.
+        try "wip\n".write(
+            to: path.appendingPathComponent("wip.txt"), atomically: true, encoding: .utf8)
+        try git(["add", "-A"], in: path)
+        try git(["commit", "-qm", "wip"], in: path)
+
+        let result = await GitWorktreeService.renameBranch(
+            from: "happy-otter", to: "fix-login-123", in: repo)
+
+        assertSuccess(result)
+        let branches = await GitWorktreeService.existingBranchNames(in: repo)
+        XCTAssertTrue(branches.contains("fix-login-123"))
+        XCTAssertFalse(branches.contains("happy-otter"))
+        // The worktree still exists at the same path and is now on the renamed branch, WIP intact.
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: path.appendingPathComponent("wip.txt").path))
+        let branch = await GitWorktreeService.currentBranch(at: path)
+        XCTAssertEqual(branch, "fix-login-123")
+    }
+
+    /// Renaming to a name already used by another branch is rejected before shelling out, with a
+    /// friendly message rather than git's raw error.
+    func testRenameBranchRejectsExistingTarget() async throws {
+        let path = worktreeURL(named: "cinder")
+        _ = await GitWorktreeService.addWorktree(branch: "cinder", at: path, in: repo)
+
+        let result = await GitWorktreeService.renameBranch(from: "cinder", to: "main", in: repo)
+
+        guard case .failure(let failure) = result else {
+            return XCTFail("expected rename to an existing branch name to fail")
+        }
+        XCTAssertTrue(failure.message.contains("already exists"))
+        // The original branch is untouched.
+        let branches = await GitWorktreeService.existingBranchNames(in: repo)
+        XCTAssertTrue(branches.contains("cinder"))
+    }
+
+    /// An empty (or whitespace-only) target name is rejected without touching git.
+    func testRenameBranchRejectsEmptyName() async throws {
+        let result = await GitWorktreeService.renameBranch(from: "cinder", to: "   ", in: repo)
+
+        guard case .failure(let failure) = result else {
+            return XCTFail("expected rename to an empty name to fail")
+        }
+        XCTAssertTrue(failure.message.contains("can't be empty"))
+    }
+
+    /// Renaming to the unchanged name is a no-op success — the sheet confirming without an edit
+    /// shouldn't error.
+    func testRenameBranchToSameNameSucceeds() async throws {
+        let path = worktreeURL(named: "cinder")
+        _ = await GitWorktreeService.addWorktree(branch: "cinder", at: path, in: repo)
+
+        let result = await GitWorktreeService.renameBranch(from: "cinder", to: "cinder", in: repo)
+
+        assertSuccess(result)
+    }
+
+    // MARK: - Current branch
+
+    /// `currentBranch` reads the branch checked out in a worktree.
+    func testCurrentBranchReadsWorktreeBranch() async throws {
+        let path = worktreeURL(named: "ember")
+        _ = await GitWorktreeService.addWorktree(branch: "ember", at: path, in: repo)
+
+        let branch = await GitWorktreeService.currentBranch(at: path)
+
+        XCTAssertEqual(branch, "ember")
+    }
+
+    /// A detached HEAD (no branch) yields nil, so the sidebar falls back to the directory name.
+    func testCurrentBranchNilWhenDetached() async throws {
+        let path = worktreeURL(named: "flint")
+        _ = await GitWorktreeService.addWorktree(branch: "flint", at: path, in: repo)
+        // Detach HEAD onto the current commit so there's no symbolic branch ref.
+        try git(["checkout", "-q", "--detach", "HEAD"], in: path)
+
+        let branch = await GitWorktreeService.currentBranch(at: path)
+
+        XCTAssertNil(branch)
+    }
+
     // MARK: - Branch names
 
     /// `existingBranchNames` lists the repo's local branches — used to keep a generated name from
