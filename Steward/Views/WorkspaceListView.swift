@@ -54,6 +54,12 @@ struct WorkspaceListView: View {
     /// worktree errors): these are one-shot toolbar clicks, not concurrent background operations.
     @State private var externalAppError: String?
 
+    /// Whether a global default layout has been saved (#77), gating the "reset layout to default"
+    /// toolbar button. Mirrored into `@State` because it's backed by `UserDefaults` (which SwiftUI
+    /// doesn't observe): seeded when this view's storage is created, refreshed in `.onAppear` (so a
+    /// second window picks up a default saved elsewhere), and flipped true the moment a default is saved.
+    @State private var hasLayoutDefault = WorkspaceLayoutStore.hasDefault()
+
     var body: some View {
         NavigationSplitView {
             sidebar
@@ -115,6 +121,26 @@ struct WorkspaceListView: View {
                                     Label("Open in iTerm2", systemImage: "terminal")
                                 }
                                 .help("Open this workspace folder in a new external iTerm2 window")
+
+                                Divider().frame(height: 16)
+
+                                // Layout defaults (#77): capture this workspace's pane arrangement as
+                                // the global default (also inherited by new workspaces), or reset this
+                                // workspace back to it. Reset is disabled until a default exists.
+                                Button {
+                                    saveLayoutAsDefault(workspace)
+                                } label: {
+                                    Label("Save Layout as Default", systemImage: "square.and.arrow.down")
+                                }
+                                .help("Save this workspace's pane layout as the default for all workspaces")
+
+                                Button {
+                                    WorkspaceLayoutStore.applyDefault(to: workspace.id)
+                                } label: {
+                                    Label("Reset Layout to Default", systemImage: "arrow.counterclockwise")
+                                }
+                                .disabled(!hasLayoutDefault)
+                                .help("Reset this workspace's pane layout to the saved default")
                             }
                             .labelStyle(.iconOnly)
                         }
@@ -138,6 +164,10 @@ struct WorkspaceListView: View {
             updateForeground()
             applyIdleEvictionConfig()
             gitDetector.refresh(store.workspaces)
+            // Re-read on appear so a second window (or a relaunch) picks up a default saved elsewhere:
+            // the value lives in shared UserDefaults, which SwiftUI doesn't observe. It only ever goes
+            // false→true in practice, so a refresh on appear is enough to close the multi-window gap.
+            hasLayoutDefault = WorkspaceLayoutStore.hasDefault()
         }
         .onChange(of: store.workspaces) {
             syncSelection()
@@ -357,6 +387,15 @@ struct WorkspaceListView: View {
     private func openInITerm(_ workspace: Workspace) {
         let url = rootURL(of: workspace)
         Task { externalAppError = await ExternalApps.openInITerm(url) }
+    }
+
+    /// Save `workspace`'s current pane layout as the global default (#77) and enable the reset button.
+    /// `saveDefault` reports whether it captured anything (it can't before the splits have a size), so
+    /// the button doesn't falsely light up "reset" when nothing was stored.
+    private func saveLayoutAsDefault(_ workspace: Workspace) {
+        if WorkspaceLayoutStore.saveDefault(for: workspace.id) {
+            hasLayoutDefault = true
+        }
     }
 
     @ViewBuilder

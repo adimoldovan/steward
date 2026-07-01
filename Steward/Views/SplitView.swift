@@ -102,17 +102,50 @@ struct SplitView: NSViewControllerRepresentable {
     }
 }
 
+// MARK: - Layout slots
+
+/// The four persisted splits a workspace owns. The raw value is the middle component of the
+/// autosave name (`steward.<slot>.<id>`) and doubles as the key under which a *global* default
+/// layout is stored per slot (#77), so the two can't drift.
+enum LayoutSlot: String, CaseIterable {
+    /// The top-level column split (browser / viewer / terminals).
+    case columns
+    /// The claude/shell terminal split.
+    case terminals
+    /// The left-column file-browser split (tree / changed files, #28).
+    case browser
+    /// The middle-column viewer split (file viewer / GitHub issues, #34).
+    case viewer
+
+    /// Recover the slot from a split's autosave name (`steward.<slot>.<id>`). Workspace ids are
+    /// free-form slugs that may contain dots, but slot names never do and always sit right after the
+    /// `steward.` prefix, so the second dot-separated component identifies the slot unambiguously.
+    init?(autosaveName: String) {
+        let parts = autosaveName.split(separator: ".")
+        guard parts.count >= 3, parts[0] == "steward", let slot = LayoutSlot(rawValue: String(parts[1])) else {
+            return nil
+        }
+        self = slot
+    }
+}
+
 // MARK: - Per-workspace persistence
 
 extension SplitView {
+    /// Autosave name for `slot` in the given workspace: `steward.<slot>.<id>`. The single builder the
+    /// per-slot helpers below and `LayoutSlot(autosaveName:)` agree on.
+    nonisolated static func autosaveName(_ slot: LayoutSlot, for id: Workspace.ID) -> String {
+        "steward.\(slot.rawValue).\(id)"
+    }
+
     /// Autosave name for the workspace's top-level column split (browser / viewer / terminals).
-    nonisolated static func columnsAutosaveName(for id: Workspace.ID) -> String { "steward.columns.\(id)" }
+    nonisolated static func columnsAutosaveName(for id: Workspace.ID) -> String { autosaveName(.columns, for: id) }
     /// Autosave name for the workspace's claude/shell terminal split.
-    nonisolated static func terminalsAutosaveName(for id: Workspace.ID) -> String { "steward.terminals.\(id)" }
+    nonisolated static func terminalsAutosaveName(for id: Workspace.ID) -> String { autosaveName(.terminals, for: id) }
     /// Autosave name for the workspace's left-column file-browser split (tree / changed files, #28).
-    nonisolated static func browserAutosaveName(for id: Workspace.ID) -> String { "steward.browser.\(id)" }
+    nonisolated static func browserAutosaveName(for id: Workspace.ID) -> String { autosaveName(.browser, for: id) }
     /// Autosave name for the workspace's middle-column viewer split (file viewer / GitHub issues, #34).
-    nonisolated static func viewerAutosaveName(for id: Workspace.ID) -> String { "steward.viewer.\(id)" }
+    nonisolated static func viewerAutosaveName(for id: Workspace.ID) -> String { autosaveName(.viewer, for: id) }
 
     /// Every autosave name a single workspace persists, in one place so the views that *set* them
     /// (`WorkspaceView`) and the cleanup that *clears* them (`evictPersistedLayout`) can't drift.
@@ -167,6 +200,19 @@ final class SplitViewController: NSSplitViewController {
     var weights: [CGFloat] = []
     private var didApplyDefaultLayout = false
 
+    /// Weak registry of the live controllers, so the toolbar's save/reset-layout actions (#77) can
+    /// reach the currently displayed workspace's splits by autosave name and read or set their divider
+    /// positions in place. Weak so a torn-down controller drops out on its own — no manual unregister.
+    private static let liveControllers = NSHashTable<SplitViewController>.weakObjects()
+    private var didRegister = false
+
+    /// The live controller currently autosaving as `name`, or nil if none is displayed. During a
+    /// workspace switch two controllers can briefly share a name (see `dismantleNSViewController`);
+    /// either has equivalent frames, so returning the first is fine.
+    static func liveController(forAutosaveName name: String) -> SplitViewController? {
+        liveControllers.allObjects.first { $0.splitView.autosaveName == name }
+    }
+
     /// Prefix of the seed-flag key for the split autosaved as `name`; the full key appends the pane
     /// count (`...<name>.<count>`). Single source of truth shared by the seeding logic above and the
     /// per-workspace cleanup in `SplitView.evictPersistedLayout` so they can't disagree on the shape.
@@ -176,7 +222,54 @@ final class SplitViewController: NSSplitViewController {
 
     override func viewDidLayout() {
         super.viewDidLayout()
+        if !didRegister {
+            Self.liveControllers.add(self)
+            didRegister = true
+        }
         applyDefaultLayoutIfNeeded()
+    }
+
+    /// The split's extent along its layout axis, or 0 before it has a real size.
+    private var axisTotal: CGFloat {
+        splitView.isVertical ? splitView.bounds.width : splitView.bounds.height
+    }
+
+    /// Current divider positions along the layout axis, computed from the arranged subview extents.
+    /// Uses the same coordinate convention as `SplitLayout.defaultPositions` (cumulative pane extents
+    /// plus the dividers preceding each), so a captured layout re-applies exactly.
+    func currentDividerPositions() -> [CGFloat] {
+        let subviews = splitView.arrangedSubviews
+        guard subviews.count > 1 else { return [] }
+        let isVertical = splitView.isVertical
+        let thickness = splitView.dividerThickness
+        var positions: [CGFloat] = []
+        var paneExtent: CGFloat = 0
+        for index in 0..<(subviews.count - 1) {
+            let frame = subviews[index].frame
+            paneExtent += isVertical ? frame.width : frame.height
+            positions.append(paneExtent + thickness * CGFloat(index))
+        }
+        return positions
+    }
+
+    /// Current divider positions as fractions of the split's extent (#77), or empty before it has a
+    /// real size. Ratios (not absolute points) so a saved default transfers across window sizes.
+    func currentDividerRatios() -> [CGFloat] {
+        let total = axisTotal
+        guard total > 0 else { return [] }
+        return SplitLayout.ratios(fromPositions: currentDividerPositions(), total: total)
+    }
+
+    /// Place the dividers at the given fractions of the split's current extent (#77) — the toolbar's
+    /// "reset layout to default" applied in place. `setPosition` persists via `autosaveName`, so the
+    /// reset also survives the next launch. A no-op before the split has a real size or when the ratio
+    /// count doesn't match the divider count (a stale default from a differently-shaped split).
+    func applyDividerRatios(_ ratios: [CGFloat]) {
+        let total = axisTotal
+        guard total > 0, ratios.count == splitView.arrangedSubviews.count - 1 else { return }
+        for (index, position) in SplitLayout.positions(fromRatios: ratios, total: total).enumerated() {
+            splitView.setPosition(position, ofDividerAt: index)
+        }
     }
 
     private func applyDefaultLayoutIfNeeded() {
@@ -201,7 +294,10 @@ final class SplitViewController: NSSplitViewController {
             return
         }
 
-        let positions = SplitLayout.defaultPositions(
+        // Prefer the user's saved global default for this slot (#77), falling back to the built-in
+        // weighted layout when none is saved (or a stale default no longer matches the divider count).
+        // This is what makes a saved default apply to brand-new workspaces too, not just existing ones.
+        let positions = savedDefaultPositions(total: total) ?? SplitLayout.defaultPositions(
             total: total,
             weights: weights,
             dividerThickness: splitView.dividerThickness
@@ -214,6 +310,19 @@ final class SplitViewController: NSSplitViewController {
         }
         UserDefaults.standard.set(true, forKey: seededKey)
         didApplyDefaultLayout = true
+    }
+
+    /// Divider positions from the user's saved global default for this split's slot (#77), scaled to
+    /// `total`, or nil when no default is saved, the autosave name has no recognizable slot, or the
+    /// saved ratio count doesn't match this split's divider count (a default captured from a
+    /// differently-shaped split). Nil sends the caller to the built-in weighted layout.
+    private func savedDefaultPositions(total: CGFloat) -> [CGFloat]? {
+        guard let name = splitView.autosaveName,
+              let slot = LayoutSlot(autosaveName: name),
+              let ratios = WorkspaceLayoutStore.defaultRatios(for: slot),
+              ratios.count == weights.count - 1
+        else { return nil }
+        return SplitLayout.positions(fromRatios: ratios, total: total)
     }
 }
 
@@ -243,5 +352,18 @@ enum SplitLayout {
             positions.append(paneSpan + dividerThickness * CGFloat(index))
         }
         return positions
+    }
+
+    /// Divider positions expressed as fractions of `total` (#77) — the form a saved default layout is
+    /// stored in, so it survives window-size changes. Empty when `total` is non-positive.
+    static func ratios(fromPositions positions: [CGFloat], total: CGFloat) -> [CGFloat] {
+        guard total > 0 else { return [] }
+        return positions.map { $0 / total }
+    }
+
+    /// The inverse of `ratios(fromPositions:total:)`: absolute divider positions for a split of extent
+    /// `total`, used both to re-apply a saved default and to seed a new workspace from it (#77).
+    static func positions(fromRatios ratios: [CGFloat], total: CGFloat) -> [CGFloat] {
+        ratios.map { $0 * total }
     }
 }
