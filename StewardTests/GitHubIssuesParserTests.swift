@@ -99,6 +99,12 @@ final class GitHubIssuesParserTests: XCTestCase {
         XCTAssertEqual(GitHubIssuesReader.jsonSlice(of: data), data)
     }
 
+    /// The list command fetches only open issues (#75), so closed issues never reach the pane. Guards
+    /// against a regression that flips the filter back to `--state all`.
+    func testCommandFetchesOnlyOpenIssues() {
+        XCTAssertTrue(GitHubIssuesReader.command.contains("--state open"))
+    }
+
     /// `failureMessage` surfaces `gh`'s first readable stderr line for the empty state.
     func testFailureMessageUsesFirstStderrLine() {
         let stderr = "\n  none of the git remotes configured for this repository point to a known GitHub host\n"

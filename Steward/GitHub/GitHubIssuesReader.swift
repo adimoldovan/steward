@@ -4,7 +4,7 @@ import Foundation
 /// the pane has none to show (not a GitHub repo, `gh` missing/unauthenticated, a network failure).
 enum GitHubIssuesResult: Equatable {
     /// The issues `gh` returned, newest first as `gh` orders them. May be empty for a repo with no
-    /// open-or-closed issues — the pane shows a "no issues" state, distinct from `.unavailable`.
+    /// open issues — the pane shows a "no issues" state, distinct from `.unavailable`.
     case issues([GitHubIssue])
     /// Issues couldn't be listed; the string is a short explanation for the empty state (e.g. the
     /// repo isn't on GitHub, or `gh` isn't installed). Never the raw multi-line CLI dump.
@@ -21,12 +21,12 @@ enum GitHubIssuesResult: Equatable {
 /// otherwise inherits only a minimal `PATH` that excludes Homebrew's `/opt/homebrew/bin`.
 ///
 /// `gh` runs with the workspace as its working directory, so it discovers the repo itself — no remote
-/// URL parsing here. `--state all` lists open and closed issues; `--limit` caps the fetch.
+/// URL parsing here. `--state open` lists only open issues (#75); `--limit` caps the fetch.
 enum GitHubIssuesReader {
     /// The `gh` subcommand run to list issues. `--json` makes `gh` emit the machine-readable array
     /// `GitHubIssuesParser` decodes; without it `gh` prints a human table instead.
     static let command =
-        "gh issue list --json number,title,state,url,labels --state all --limit 200"
+        "gh issue list --json number,title,state,url,labels --state open --limit 200"
 
     /// How long to wait for `gh` before giving up. `gh` makes a network round-trip, so this is
     /// generous; it only trips on a genuinely stuck call, not a merely slow one.

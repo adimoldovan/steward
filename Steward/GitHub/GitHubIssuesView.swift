@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 /// The GitHub issues pane (#34): the bottom half of the workspace's file-viewer column, below the
-/// file viewer. Lists every open and closed issue on the repo the workspace belongs to, fetched via
-/// the `gh` CLI (`GitHubIssuesReader`). A single click on a row opens that issue on github.com.
+/// file viewer. Lists the open issues on the repo the workspace belongs to (#75), fetched via the
+/// `gh` CLI (`GitHubIssuesReader`). A single click on a row opens that issue on github.com.
 ///
 /// Unlike the changed-files pane (#28), issues live on GitHub, not the local filesystem — so this
 /// pane does *not* refresh off the `FileSystemWatcher`. It loads once when it appears and otherwise
@@ -82,9 +82,9 @@ struct GitHubIssuesView: View {
             switch result {
             case .issues(let issues) where issues.isEmpty:
                 ContentUnavailableView(
-                    "No Issues",
+                    "No Open Issues",
                     systemImage: "checkmark.circle",
-                    description: Text("This repository has no issues.")
+                    description: Text("This repository has no open issues.")
                 )
             case .issues(let issues):
                 list(issues)
@@ -117,14 +117,16 @@ struct GitHubIssuesView: View {
     }
 }
 
-/// One row in the issues pane: an open/closed state dot, the issue number and title, and any labels
-/// on a dimmed second line. A single click opens the issue on github.com.
+/// One row in the issues pane: a state dot, the issue number and title, and any labels on a dimmed
+/// second line. A single click opens the issue on github.com.
 private struct GitHubIssueRow: View {
     let issue: GitHubIssue
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
-            // Green for open, purple for closed — GitHub's own state colours.
+            // The pane fetches only open issues (#75), so this is green in practice; the closed
+            // rendering (purple checkmark) is a defensive fallback should a closed issue ever reach
+            // here. Both use GitHub's own state colours.
             Image(systemName: issue.isOpen ? "smallcircle.filled.circle" : "checkmark.circle")
                 .foregroundStyle(issue.isOpen ? Color.green : Color.purple)
                 .font(.caption)
