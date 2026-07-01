@@ -154,6 +154,15 @@ final class FileTabs: ObservableObject {
         active = content
     }
 
+    /// Double click on a tab: pin `content`'s tab as permanent (#71). Promotes the reusable preview
+    /// tab to a pinned one in place and activates it — the tab-bar counterpart to double-clicking a
+    /// browser row. A no-op if no such tab is open; already-pinned tabs just get activated.
+    func pin(_ content: Content) {
+        guard let index = tabs.firstIndex(where: { $0.content == content }) else { return }
+        tabs[index].isPreview = false
+        active = content
+    }
+
     /// Double click: pin `url` as a permanent tab. If it's already open as the preview tab, promote
     /// it in place; if already pinned, just activate it; otherwise append a new pinned tab.
     func openInNewTab(_ url: URL) {

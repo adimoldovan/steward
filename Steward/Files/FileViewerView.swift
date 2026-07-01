@@ -278,6 +278,7 @@ private struct FileTabBar: View {
                 document: documents.document(for: url),
                 isActive: isActive,
                 onSelect: { tabs.activate(tab.content) },
+                onPin: { tabs.pin(tab.content) },
                 onClose: { closer.requestClose(url) }
             )
         case .diff:
@@ -285,6 +286,7 @@ private struct FileTabBar: View {
                 tab: tab,
                 isActive: isActive,
                 onSelect: { tabs.activate(tab.content) },
+                onPin: { tabs.pin(tab.content) },
                 // A diff tab holds no buffer; closing it must not drop a file tab's buffer for the
                 // same path, so nothing is forgotten here.
                 onClose: { tabs.close(tab.content) }
@@ -301,6 +303,7 @@ private struct FileTabChip: View {
     @ObservedObject var document: FileDocument
     let isActive: Bool
     let onSelect: () -> Void
+    let onPin: () -> Void
     let onClose: () -> Void
 
     @State private var hovering = false
@@ -336,7 +339,11 @@ private struct FileTabChip: View {
         .frame(maxHeight: .infinity)
         .background(isActive ? Color.accentColor.opacity(0.18) : Color.clear)
         .contentShape(Rectangle())
-        .onTapGesture(perform: onSelect)
+        // Single click activates the tab; a double click pins it (#71) — the same count-1/count-2
+        // split the browser row uses. Simultaneous gestures so the single tap isn't swallowed while
+        // the double tap is recognized.
+        .simultaneousGesture(TapGesture(count: 1).onEnded { onSelect() })
+        .simultaneousGesture(TapGesture(count: 2).onEnded { onPin() })
         .onHover { hovering = $0 }
         .accessibilityIdentifier("file-tab-\(tab.url.lastPathComponent)")
     }
@@ -349,6 +356,7 @@ private struct DiffTabChip: View {
     let tab: FileTabs.Tab
     let isActive: Bool
     let onSelect: () -> Void
+    let onPin: () -> Void
     let onClose: () -> Void
 
     @State private var hovering = false
@@ -379,7 +387,9 @@ private struct DiffTabChip: View {
         .frame(maxHeight: .infinity)
         .background(isActive ? Color.accentColor.opacity(0.18) : Color.clear)
         .contentShape(Rectangle())
-        .onTapGesture(perform: onSelect)
+        // Single click activates, double click pins (#71) — matching `FileTabChip` and the browser row.
+        .simultaneousGesture(TapGesture(count: 1).onEnded { onSelect() })
+        .simultaneousGesture(TapGesture(count: 2).onEnded { onPin() })
         .onHover { hovering = $0 }
         .accessibilityIdentifier("diff-tab-\(tab.content.title)")
     }

@@ -130,6 +130,68 @@ final class FileTabsTests: XCTestCase {
         XCTAssertEqual(tabs.activeURL, a)
     }
 
+    // MARK: - Double-clicking a tab pins it (#71)
+
+    /// Double-clicking a preview tab promotes it to pinned in place and keeps it active — no new tab.
+    func testPinPromotesPreviewInPlace() {
+        let tabs = FileTabs()
+        tabs.open(a)
+        tabs.pin(.file(a))
+
+        XCTAssertEqual(tabs.tabs.map(\.url), [a])
+        XCTAssertFalse(tabs.tabs[0].isPreview, "the preview tab is pinned in place")
+        XCTAssertEqual(tabs.activeURL, a)
+    }
+
+    /// Pinning an already-pinned tab is a harmless no-op that just activates it.
+    func testPinAlreadyPinnedActivatesIt() {
+        let tabs = FileTabs()
+        tabs.openInNewTab(a)
+        tabs.openInNewTab(b)
+        tabs.pin(.file(a))
+
+        XCTAssertEqual(tabs.tabs.map(\.isPreview), [false, false])
+        XCTAssertEqual(tabs.activeURL, a, "pinning a pinned tab re-activates it")
+    }
+
+    /// Pinning a tab that isn't open does nothing — no tab is created, the selection is unchanged.
+    func testPinUnknownContentIsNoOp() {
+        let tabs = FileTabs()
+        tabs.open(a)
+        tabs.pin(.file(b))
+
+        XCTAssertEqual(tabs.tabs.map(\.url), [a], "no tab was created for the unopened file")
+        XCTAssertTrue(tabs.tabs[0].isPreview, "the untouched preview stays a preview")
+        XCTAssertEqual(tabs.activeURL, a, "the selection is unchanged")
+    }
+
+    /// Pinning a preview *diff* tab pins it too — the tab bar's double-click works for diffs, not
+    /// just files.
+    func testPinPromotesPreviewDiff() {
+        let tabs = FileTabs()
+        let source = diff("a.txt", staged: false)
+        tabs.openDiff(source)
+        tabs.pin(.diff(source))
+
+        XCTAssertEqual(tabs.tabs.map(\.content), [.diff(source)])
+        XCTAssertFalse(tabs.tabs[0].isPreview, "the preview diff is pinned in place")
+        XCTAssertEqual(tabs.active, .diff(source))
+    }
+
+    /// After pinning the preview tab, a single click on another file opens a *separate* preview —
+    /// the pin survives, exactly as when a browser double-click pins.
+    func testSingleClickAfterTabPinKeepsPinnedTab() {
+        let tabs = FileTabs()
+        tabs.open(a)
+        tabs.pin(.file(a))
+        tabs.open(b)
+
+        XCTAssertEqual(tabs.tabs.map(\.url), [a, b])
+        XCTAssertFalse(tabs.tabs[0].isPreview)
+        XCTAssertTrue(tabs.tabs[1].isPreview)
+        XCTAssertEqual(tabs.activeURL, b)
+    }
+
     /// Once a file is pinned, a single click on another file opens a *separate* preview tab — it
     /// must not clobber the pinned tab.
     func testSingleClickAfterPinKeepsPinnedTab() {
