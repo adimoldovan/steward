@@ -31,7 +31,12 @@ struct GitHubPullRequestsView: View {
         VStack(spacing: 0) {
             header
             Divider()
+            // Force the body region to fill the space beneath the header so the header stays pinned at
+            // the top. The pane host (`SplitView`, `sizingOptions = []`) gives the root its full bounds,
+            // but the empty `ContentUnavailableView` doesn't stretch on its own, so without this the
+            // whole stack shrinks to fit and the header floats off the top.
             content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .task(id: RefreshKey(rootPath: root.path, token: refreshToken)) {
             isLoading = true

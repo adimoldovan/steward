@@ -42,7 +42,12 @@ struct ChangedFilesView: View {
                 branchHeader(branchLabel)
                 Divider()
             }
+            // Force the body region to fill the space beneath the branch header so the header stays
+            // pinned at the top. The pane host (`SplitView`, `sizingOptions = []`) gives the root its
+            // full bounds, but the empty `ContentUnavailableView` doesn't stretch on its own, so without
+            // this the whole stack shrinks to fit and the header floats.
             content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         // Re-read on first appearance and whenever the watcher reports a change. Keyed on the root
         // too (belt-and-suspenders: the parent already rebuilds this view per workspace via `.id`).
