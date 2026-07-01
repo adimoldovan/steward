@@ -15,20 +15,26 @@ enum GitWorktreeService {
         let message: String
     }
 
-    /// Create a new worktree at `worktreePath` on a freshly created branch `branch`, from the repo at
-    /// `repo`. Runs `git worktree add -b <branch> <path>`; the `-b` makes a new branch, so `branch`
-    /// must not already exist (the caller picks an unused name). The sibling container directory
-    /// (`<repo>-worktrees/`) is created first — git makes the leaf worktree directory itself but not
-    /// necessarily its missing parent.
+    /// Create a worktree at `worktreePath` on branch `branch`, from the repo at `repo`. When
+    /// `newBranch` is true (the default) it runs `git worktree add -b <branch> <path>`, making a fresh
+    /// branch — so `branch` must not already exist (the caller picks an unused name). When false it
+    /// runs `git worktree add <path> <branch>`, *attaching* the worktree to an already-existing branch
+    /// — the #80 case where the `issue-N` branch outlived a prior worktree that was removed (or was
+    /// created outside Steward). The sibling container directory (`<repo>-worktrees/`) is created first
+    /// — git makes the leaf worktree directory itself but not necessarily its missing parent.
     static func addWorktree(
         branch: String,
         at worktreePath: URL,
-        in repo: URL
+        in repo: URL,
+        newBranch: Bool = true
     ) async -> Result<Void, Failure> {
         let container = worktreePath.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        let arguments = newBranch
+            ? ["worktree", "add", "-b", branch, worktreePath.path]
+            : ["worktree", "add", worktreePath.path, branch]
         let result = await GitProcess.run(
-            ["worktree", "add", "-b", branch, worktreePath.path],
+            arguments,
             in: repo,
             mergingStandardError: true
         )

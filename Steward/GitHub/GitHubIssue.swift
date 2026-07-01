@@ -23,6 +23,12 @@ struct GitHubIssue: Identifiable, Equatable, Decodable {
     /// case-insensitively so a future lower-cased payload still reads correctly.
     var isOpen: Bool { state.caseInsensitiveCompare("open") == .orderedSame }
 
+    /// The branch and leaf-folder name for the "open in a new worktree" action (#80): `issue-<number>`.
+    /// The number is always a positive integer, so this is lowercase ASCII with a single hyphen — a
+    /// valid git branch name *and* folder name, usable verbatim as both `-b <branch>` and the
+    /// worktree's directory (the shape `WorktreeNameGenerator` also guarantees for its random names).
+    var worktreeName: String { "issue-\(number)" }
+
     /// A label on an issue. Only `name` and `color` are decoded — the id and description `gh` also
     /// emits aren't shown, and extra JSON keys are ignored by `Decodable`.
     struct Label: Identifiable, Equatable, Decodable {

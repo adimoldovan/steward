@@ -408,7 +408,15 @@ struct WorkspaceListView: View {
             // the (empty) `updateNSView` and keep showing the previous workspace's terminal.
             // The old workspace's terminals stay alive in `TerminalSessionManager`, so coming
             // back re-attaches the same still-running `claude` (PLAN.md, session lifetime).
-            WorkspaceView(workspace: workspace)
+            WorkspaceView(
+                workspace: workspace,
+                // Offer the issues-pane "open in a new worktree" action (#80) only when this
+                // workspace resolves to a top-level git repo we can branch from; otherwise nil hides
+                // the context menu item. The closure captures this specific workspace so the worktree
+                // is created under the right repo even if the selection changes mid-creation.
+                onOpenIssueInWorktree: repoParent(of: workspace) != nil
+                    ? { openIssueInWorktree($0, on: workspace) } : nil
+            )
                 .id(workspace.id)
                 // The workspace name as the plain titlebar title (not inside a toolbar pill). Kept on
                 // the `.id`-keyed view because the title is per-workspace; setting it also overrides
@@ -491,41 +499,117 @@ struct WorkspaceListView: View {
     /// worktree at `<repo>-worktrees/<name>`. On success a nested `Workspace` is added and selected
     /// so the user drops straight into it; on failure the git message is shown in an alert.
     private func createWorktree(for parent: Workspace) {
-        guard !creatingWorktreeParentIDs.contains(parent.id) else { return }
-        creatingWorktreeParentIDs.insert(parent.id)
-        Task {
-            defer { creatingWorktreeParentIDs.remove(parent.id) }
-
+        runWorktreeCreation(for: parent) {
             let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
+            let container = worktreeContainer(for: repoURL)
             // Exclude names already taken by: existing worktree children, local branches, and any
             // folder already sitting in the sibling container (a leftover from a prior worktree).
-            let container = repoURL.deletingLastPathComponent()
-                .appendingPathComponent(repoURL.lastPathComponent + "-worktrees", isDirectory: true)
             var used = Set(store.worktrees(of: parent.id).map(\.name))
             used.formUnion(await GitWorktreeService.existingBranchNames(in: repoURL))
             used.formUnion((try? FileManager.default.contentsOfDirectory(atPath: container.path)) ?? [])
 
             let name = WorktreeNameGenerator.generate(excluding: used)
-            let worktreeURL = container.appendingPathComponent(name, isDirectory: true)
+            // The name is chosen to be unused, so this always creates a fresh branch.
+            await addWorktree(
+                named: name, for: parent, repoURL: repoURL, container: container, newBranch: true)
+        }
+    }
 
-            switch await GitWorktreeService.addWorktree(branch: name, at: worktreeURL, in: repoURL) {
-            case .success:
-                let child = Workspace.forWorktree(name: name, at: worktreeURL, parentID: parent.id)
-                if store.addWorktree(child) {
-                    selection = child.id
-                } else {
-                    // The worktree now exists on disk, but the list changed during the await (the
-                    // parent was deleted, or the config became unparseable) so it couldn't be added.
-                    // Surface where it is rather than silently orphaning it and selecting a row that
-                    // isn't there.
-                    worktreeErrors.append(
-                        "Created the worktree at \(worktreeURL.path), but couldn't add it to the "
-                        + "sidebar (the workspace list changed). Remove it with:\n"
-                        + "git worktree remove \(worktreeURL.path)")
-                }
-            case .failure(let failure):
-                worktreeErrors.append(failure.message)
+    /// Create a worktree named after an issue (#80) — the issues-pane context menu action. The branch
+    /// and folder are `issue-<number>` (see `GitHubIssue.worktreeName`). `workspace` is whichever
+    /// workspace's issues are shown; the worktree is created under its top-level repo (`repoParent`),
+    /// so right-clicking from an already-nested worktree still branches off the parent repo.
+    ///
+    /// The `issue-N` name is fixed (unlike the random "+"), so it can already be taken. Handled in
+    /// order: an existing worktree child for it is simply selected; an existing *branch* with no
+    /// worktree — a prior worktree removed but its branch left behind (`git worktree remove` doesn't
+    /// delete the branch), or a branch made outside Steward — is *attached* (`git worktree add` with
+    /// no `-b`) rather than erroring on a duplicate branch; otherwise a fresh branch and worktree are
+    /// created like the "+".
+    private func openIssueInWorktree(_ issue: GitHubIssue, on workspace: Workspace) {
+        guard let parent = repoParent(of: workspace) else { return }
+        let name = issue.worktreeName
+
+        if let existing = store.worktrees(of: parent.id).first(where: { $0.name == name }) {
+            selection = existing.id
+            return
+        }
+
+        runWorktreeCreation(for: parent) {
+            let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
+            // Reuse the branch when it already exists (attach, no `-b`); create it otherwise.
+            let branchExists = await GitWorktreeService.existingBranchNames(in: repoURL).contains(name)
+            await addWorktree(
+                named: name, for: parent, repoURL: repoURL,
+                container: worktreeContainer(for: repoURL), newBranch: !branchExists)
+        }
+    }
+
+    /// Run a worktree-creation `body` under `parent`'s spinner gate (#55): a no-op if a creation is
+    /// already in flight for this repo — so a double click, or two quick issue right-clicks, can't
+    /// spawn duplicates — otherwise mark it in flight, run `body`, and clear the gate when it
+    /// finishes. Shared by the random "+" (`createWorktree`) and the issue action
+    /// (`openIssueInWorktree`), which differ only in how they pick the worktree name.
+    private func runWorktreeCreation(for parent: Workspace, _ body: @escaping () async -> Void) {
+        guard !creatingWorktreeParentIDs.contains(parent.id) else { return }
+        creatingWorktreeParentIDs.insert(parent.id)
+        Task {
+            defer { creatingWorktreeParentIDs.remove(parent.id) }
+            await body()
+        }
+    }
+
+    /// The sibling worktree container for a repo: `<repo>-worktrees/`, where each worktree lives in a
+    /// `<name>` leaf. Shared by the random-name "+" and the issue context menu (#80).
+    private func worktreeContainer(for repoURL: URL) -> URL {
+        repoURL.deletingLastPathComponent()
+            .appendingPathComponent(repoURL.lastPathComponent + "-worktrees", isDirectory: true)
+    }
+
+    /// The top-level git repo a worktree is created under for `workspace`: the workspace itself when
+    /// it's a top-level repo, or its parent when `workspace` is already a worktree (nesting is one
+    /// level deep). Returns nil — meaning "no worktree action" — while the config is unparseable, when
+    /// the resolved parent isn't a git repository, or when it isn't a genuine top-level workspace (a
+    /// missing/orphaned parent, or a hand-edited deeper nesting — a worktree can't host a worktree).
+    /// Read-only (safe to call from `body`): it only consults the store and the cached git-repo
+    /// detection.
+    private func repoParent(of workspace: Workspace) -> Workspace? {
+        guard store.canMutate else { return nil }
+        let parent: Workspace
+        if let parentID = workspace.parentID {
+            guard let resolved = store.workspaces.first(where: { $0.id == parentID }) else { return nil }
+            parent = resolved
+        } else {
+            parent = workspace
+        }
+        guard parent.parentID == nil, gitDetector.isGitRepository[parent.id] ?? false else { return nil }
+        return parent
+    }
+
+    /// Shared worktree-creation tail (#55, #80): `git worktree add` — creating branch `name` when
+    /// `newBranch`, else attaching the already-existing branch of that name — at `<container>/<name>`
+    /// in `repoURL`, then insert the nested `Workspace` and select it. On a git failure the message
+    /// goes to the error alert; if the worktree lands on disk but the list changed during the await so
+    /// it can't be added, the user is told where it is and how to remove it rather than silently
+    /// orphaning it. Callers own the `creatingWorktreeParentIDs` spinner gate (see `runWorktreeCreation`).
+    private func addWorktree(
+        named name: String, for parent: Workspace, repoURL: URL, container: URL, newBranch: Bool
+    ) async {
+        let worktreeURL = container.appendingPathComponent(name, isDirectory: true)
+        switch await GitWorktreeService.addWorktree(
+            branch: name, at: worktreeURL, in: repoURL, newBranch: newBranch) {
+        case .success:
+            let child = Workspace.forWorktree(name: name, at: worktreeURL, parentID: parent.id)
+            if store.addWorktree(child) {
+                selection = child.id
+            } else {
+                worktreeErrors.append(
+                    "Created the worktree at \(worktreeURL.path), but couldn't add it to the "
+                    + "sidebar (the workspace list changed). Remove it with:\n"
+                    + "git worktree remove \(worktreeURL.path)")
             }
+        case .failure(let failure):
+            worktreeErrors.append(failure.message)
         }
     }
 

@@ -13,6 +13,12 @@ struct GitHubIssuesView: View {
     /// runs here and discovers the repo from its git remote.
     let root: URL
 
+    /// Right-click action to create a git worktree for an issue (#80), or nil to hide that context
+    /// menu item — nil when the open workspace has no top-level git repo to branch from, or while the
+    /// config is unparseable. Supplied from `WorkspaceListView` (which owns the store and selection);
+    /// defaults to nil so previews and the file-browser UI tests don't have to wire it up.
+    var onOpenInWorktree: ((GitHubIssue) -> Void)?
+
     /// The latest read. Starts as "not loaded" (tracked by `loaded`) so the first frame shows a
     /// spinner rather than a wrong empty state.
     @State private var result: GitHubIssuesResult = .unavailable("")
@@ -105,7 +111,7 @@ struct GitHubIssuesView: View {
 
     private func list(_ issues: [GitHubIssue]) -> some View {
         List(issues) { issue in
-            GitHubIssueRow(issue: issue)
+            GitHubIssueRow(issue: issue, onOpenInWorktree: onOpenInWorktree)
         }
         .listStyle(.sidebar)
     }
@@ -126,6 +132,9 @@ struct GitHubIssuesView: View {
 /// second line. A single click opens the issue on github.com.
 private struct GitHubIssueRow: View {
     let issue: GitHubIssue
+
+    /// Right-click "open in a new worktree" action (#80), or nil to omit the context menu item.
+    let onOpenInWorktree: ((GitHubIssue) -> Void)?
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
@@ -153,6 +162,15 @@ private struct GitHubIssueRow: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { NSWorkspace.shared.open(issue.url) }
+        .contextMenu {
+            if let onOpenInWorktree {
+                Button {
+                    onOpenInWorktree(issue)
+                } label: {
+                    Label("Open in New Worktree", systemImage: "arrow.triangle.branch")
+                }
+            }
+        }
         .help(helpText)
         .accessibilityIdentifier("github-issue-\(issue.number)")
     }

@@ -17,6 +17,11 @@ struct WorkspaceView: View {
     /// single hardcoded workspace.
     let workspace: Workspace
 
+    /// Right-click action for the issues pane's "open in a new worktree" (#80), forwarded down to
+    /// `GitHubIssuesView`. Supplied by `WorkspaceListView` (which owns the store/selection); nil when
+    /// this workspace has no top-level git repo to branch from or the config is unparseable.
+    var onOpenIssueInWorktree: ((GitHubIssue) -> Void)?
+
     /// The resolved session for `workspace`. Held in `@State` and populated from a `.task`
     /// rather than looked up in `body`: `session(for:)` lazily *creates and spawns* the
     /// session, which is a side effect that must not run during view-body evaluation (SwiftUI
@@ -53,7 +58,8 @@ struct WorkspaceView: View {
                     tabs: files.tabs,
                     documents: files.documents,
                     expansion: files.expansion,
-                    focus: paneFocus
+                    focus: paneFocus,
+                    onOpenIssueInWorktree: onOpenIssueInWorktree
                 ) {
                     terminalColumn
                 }
@@ -148,6 +154,10 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// `FolderExpansion` to observe (#44).
     let expansion: BrowserExpansion
 
+    /// Issues-pane "open in a new worktree" action (#80), forwarded to `GitHubIssuesView`; nil hides
+    /// that context menu item.
+    let onOpenIssueInWorktree: ((GitHubIssue) -> Void)?
+
     init(
         root: URL,
         workspaceID: String,
@@ -155,6 +165,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         documents: FileDocumentStore,
         expansion: BrowserExpansion,
         focus: PaneFocusModel,
+        onOpenIssueInWorktree: ((GitHubIssue) -> Void)?,
         @ViewBuilder terminals: () -> Terminals
     ) {
         self.root = root
@@ -163,6 +174,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         self.documents = documents
         self.expansion = expansion
         self.focus = focus
+        self.onOpenIssueInWorktree = onOpenIssueInWorktree
         self.terminals = terminals()
         self._watcher = StateObject(wrappedValue: FileSystemWatcher(root: root))
     }
@@ -238,7 +250,10 @@ private struct WorkspaceSplit<Terminals: View>: View {
                                     autosaveName: SplitView.bottomRowAutosaveName(for: workspaceID),
                                     panes: [
                                         SplitView.Pane(minThickness: 120, weight: 1) {
-                                            GitHubIssuesView(root: root)
+                                            GitHubIssuesView(
+                                                root: root,
+                                                onOpenInWorktree: onOpenIssueInWorktree
+                                            )
                                         },
                                         SplitView.Pane(minThickness: 120, weight: 1) {
                                             GitHubPullRequestsView(root: root)

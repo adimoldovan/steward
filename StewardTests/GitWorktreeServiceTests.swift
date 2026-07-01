@@ -103,6 +103,24 @@ final class GitWorktreeServiceTests: XCTestCase {
         XCTAssertFalse(failure.message.isEmpty)
     }
 
+    /// With `newBranch: false`, adding *attaches* the worktree to an already-existing branch instead
+    /// of creating one — the #80 recreate case, where a fixed `issue-N` branch outlived a prior
+    /// worktree (`git worktree remove` leaves the branch), so it's reused rather than failing on a
+    /// duplicate branch.
+    func testAddWorktreeAttachesExistingBranch() async throws {
+        try git(["branch", "issue-80"], in: repo)
+        let path = worktreeURL(named: "issue-80")
+
+        let result = await GitWorktreeService.addWorktree(
+            branch: "issue-80", at: path, in: repo, newBranch: false)
+
+        assertSuccess(result)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path.path))
+        // No *new* branch was made — the pre-existing one was checked out into the worktree.
+        let branches = await GitWorktreeService.existingBranchNames(in: repo)
+        XCTAssertTrue(branches.contains("issue-80"))
+    }
+
     // MARK: - Remove
 
     /// A clean worktree removes successfully and its directory is gone.
