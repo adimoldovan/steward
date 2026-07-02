@@ -67,14 +67,11 @@ struct FileViewerView: View {
             previewContent
         }
         .background {
-            // Cmd-S saves the active file. A zero-size button rather than an app-level command so
-            // the shortcut lives with the editor that owns the buffer; `.keyboardShortcut` still
-            // registers it window-wide while this view is on screen.
-            Button("Save", action: saveActiveDocument)
-                .keyboardShortcut("s", modifiers: .command)
-                .frame(width: 0, height: 0)
-                .opacity(0)
-                .accessibilityHidden(true)
+            // Cmd-S saves the active file, but only while the *editor* pane holds focus (#24). A
+            // zero-size button rather than an app-level command so the shortcut lives with the editor
+            // that owns the buffer; the focus gate lives in `EditorSaveShortcut` so Cmd-S in a
+            // terminal pane reaches its pty instead of always saving the editor file window-wide.
+            EditorSaveShortcut(focus: focus, save: saveActiveDocument)
         }
         .onReceive(fileChanges) { changedPaths in
             // Refresh every clean cached buffer that changed on disk (the active editor and any
@@ -179,6 +176,36 @@ struct FileViewerView: View {
         // A symlink to a directory still counts as a leaf here, matching `FileNode.init`'s
         // `isDirectory && !isSymlink` rule.
         return (isDirectory && !isSymbolicLink) ? .folder(selection) : .file(selection)
+    }
+}
+
+/// The editor's hidden Cmd-S, scoped to when the editor pane actually holds keyboard focus (#24).
+///
+/// A zero-size, transparent button carries the key equivalent — the same pattern the workspace
+/// command shortcuts use — but it's `.disabled` unless `focus.active == .editor`. A disabled SwiftUI
+/// button doesn't fire its key equivalent, and AppKit's `performKeyEquivalent` returns false for a
+/// disabled item, so when a terminal pane is focused Cmd-S falls through the responder chain to its
+/// pty instead of saving the editor's active file window-wide (the pre-#24 behavior).
+///
+/// Extracted from `FileViewerView` so it can `@ObservedObject` the focus model without re-rendering
+/// the whole viewer on every focus change — the viewer deliberately holds `focus` as a plain `let`.
+///
+/// The gate rides on `PaneFocusModel` being current. That model recomputes on left-mouse-down and
+/// key-window changes only (see its `start()` boundary note): fine today, since focus moves no other
+/// way. But this shortcut now guards a *data-losing* action, so if pane-cycling or a focus-restoring
+/// shortcut is ever added, whatever moves focus must call `recompute()` — otherwise a stale `.editor`
+/// would let Cmd-S save while a terminal actually holds focus, reintroducing #24.
+private struct EditorSaveShortcut: View {
+    @ObservedObject var focus: PaneFocusModel
+    let save: () -> Void
+
+    var body: some View {
+        Button("Save", action: save)
+            .keyboardShortcut("s", modifiers: .command)
+            .disabled(focus.active != .editor)
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .accessibilityHidden(true)
     }
 }
 
