@@ -1,11 +1,5 @@
-import AppKit
-import CodeEditLanguages
-// `@preconcurrency`: CodeEditSourceEditor is built in Swift 5 language mode, so `HighlightProviding`'s
-// `@MainActor` completion closures aren't `Sendable` there, whereas a Swift 6 witness makes them so —
-// a mismatch that fails the conformance. The import attribute treats the module as pre-concurrency,
-// reconciling the two. The protocol's work is all main-thread (it reads the text view), so this is sound.
-@preconcurrency import CodeEditSourceEditor
-import CodeEditTextView
+import Foundation
+import CodeEditSourceEditor
 
 /// A markdown element to color, with the editor capture slot it borrows for that color (#52).
 ///
@@ -43,46 +37,19 @@ enum MarkdownElement: Equatable {
     }
 }
 
-/// Colors a markdown file for the editor (#52), standing in for the tree-sitter highlighter's markdown
-/// output (which is dropped wholesale — see `MarkdownElement`). Paired with the default
-/// `TreeSitterClient` in `EditorPane` rather than replacing it: tree-sitter emits no usable captures
-/// for markdown's *own* structure, so this provider fills that gap, while tree-sitter's fenced
-/// **code-block injections** keep highlighting embedded code in its own language. This provider stays
-/// out of fenced blocks (`inFence` below) so it never fights that injected coloring.
+/// The markdown-structure classification behind `MarkdownCompositeHighlightProvider` (#52): the pure,
+/// `TextView`-free scan that finds headings, block quotes, list markers, inline code, and link URLs and
+/// maps each onto an editor capture slot (see `MarkdownElement`). Tree-sitter emits no usable captures
+/// for markdown's *own* structure — CodeEditLanguages' bundled markdown grammar uses capture names
+/// `CaptureName.fromString` doesn't recognise — so the composite fills that gap by calling these static
+/// functions and merging their spans with tree-sitter's (which still highlights fenced code blocks in
+/// their own language). This scan stays out of fenced blocks (`FenceTracker` below) so it never fights
+/// that injected coloring.
 ///
-/// The one editor `TextViewController` is shared across all open files (the #21 reuse), so its
-/// provider list is fixed for every language — this provider therefore **self-gates**: `setUp` records
-/// whether the current file is markdown, and it emits nothing for anything else. A file switch
-/// re-invokes `setUp` with the new language, flipping the gate.
-@MainActor
-final class MarkdownHighlightProvider: HighlightProviding {
-    /// Whether the active file is markdown. Set from `setUp`'s `codeLanguage`; when false every query
-    /// returns no highlights so non-markdown files (sharing this provider via the reused controller)
-    /// are left to the tree-sitter highlighter alone.
-    private var isMarkdown = false
-
-    func setUp(textView: TextView, codeLanguage: CodeLanguage) {
-        isMarkdown = codeLanguage.id == .markdown
-    }
-
-    /// A markdown edit can change block state for everything after it (typing ```` ``` ```` opens a
-    /// fence that re-colors the rest of the file), so invalidate from the *edited line* to the end of
-    /// the document — see `invalidationRange(forEditAt:in:)` for why both ends matter. Only the
-    /// *visible* slice is actually re-queried (the editor intersects invalid ranges with the visible
-    /// set), so this stays cheap even on a long file. A no-op when not markdown.
-    func applyEdit(
-        textView: TextView,
-        range: NSRange,
-        delta: Int,
-        completion: @escaping @MainActor (Result<IndexSet, Error>) -> Void
-    ) {
-        guard isMarkdown else {
-            completion(.success(IndexSet()))
-            return
-        }
-        completion(.success(IndexSet(integersIn: Self.invalidationRange(forEditAt: range.location, in: textView.string as NSString))))
-    }
-
+/// A namespace of pure functions rather than a `HighlightProviding` instance: #70 collapsed markdown
+/// coloring into the single composite provider (two providers crash CodeEditSourceEditor 0.15.2), and
+/// `MarkdownCompositeHighlightProvider` reaches this logic directly through the static functions below.
+enum MarkdownHighlightProvider {
     /// The range to invalidate after an edit at `location` — from the start of that line to the end of
     /// the document. Two reasons for the two ends: a fence opened/closed by the edit re-colors
     /// everything *after* it (the tail), and an inline span (code, list marker, link) whose start sits
@@ -95,20 +62,6 @@ final class MarkdownHighlightProvider: HighlightProviding {
         let safeLocation = min(max(0, location), string.length)
         let lineStart = string.lineRange(for: NSRange(location: safeLocation, length: 0)).location
         return NSRange(location: lineStart, length: string.length - lineStart)
-    }
-
-    func queryHighlightsFor(
-        textView: TextView,
-        range: NSRange,
-        completion: @escaping @MainActor (Result<[HighlightRange], Error>) -> Void
-    ) {
-        guard isMarkdown else {
-            completion(.success([]))
-            return
-        }
-        let highlights = Self.coloredRanges(in: textView.string as NSString, for: range)
-            .map { HighlightRange(range: $0.range, capture: $0.element.capture) }
-        completion(.success(highlights))
     }
 
     /// The colored (range, element) pairs to apply within `range` of the full markdown `text`.

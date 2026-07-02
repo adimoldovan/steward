@@ -1,6 +1,5 @@
 import XCTest
 import CodeEditSourceEditor
-import CodeEditTextView
 @testable import Steward
 
 /// Unit tests for `MarkdownHighlightProvider`'s pure classification (#52) — the line/inline scanning
@@ -195,6 +194,19 @@ final class MarkdownHighlightProviderTests: XCTestCase {
         XCTAssertTrue(MarkdownHighlightProvider.isHeading("#\tTabbed"))
     }
 
+    // MARK: - HighlightRange mapping
+
+    func testColoredRangesMapToTheirCaptureSlots() {
+        // The composite maps each `MarkdownElement` onto its borrowed capture; verify the mapping the
+        // production merge relies on. (Formerly checked via the provider's instance query, removed in #70
+        // when markdown coloring folded into `MarkdownCompositeHighlightProvider`.)
+        XCTAssertEqual(MarkdownElement.heading.capture, .keyword)
+        XCTAssertEqual(MarkdownElement.listMarker.capture, .keyword)
+        XCTAssertEqual(MarkdownElement.linkURL.capture, .keyword)
+        XCTAssertEqual(MarkdownElement.blockQuote.capture, .comment)
+        XCTAssertEqual(MarkdownElement.inlineCode.capture, .string)
+    }
+
     // MARK: - Overlap contract (W2)
 
     func testLinkDestinationContainingCodeSpanDoesNotOverlap() {
@@ -245,20 +257,4 @@ final class MarkdownHighlightProviderTests: XCTestCase {
         XCTAssertEqual(invalid, NSRange(location: 0, length: text.length), "an EOF/over-length edit clamps safely")
     }
 
-    // MARK: - Language gate
-
-    @MainActor
-    func testNonMarkdownFileGetsNoHighlights() {
-        // The provider is shared across all files via the one reused controller, so it must emit
-        // nothing until `setUp` reports a markdown language. Default state (never set up) is
-        // non-markdown, so even a markdown-looking buffer yields no highlights. (The non-markdown
-        // branch calls completion synchronously, so the captured value is ready by the assertion.)
-        let provider = MarkdownHighlightProvider()
-        let textView = TextView(string: "# Heading")
-        var captured: [HighlightRange] = []
-        provider.queryHighlightsFor(textView: textView, range: NSRange(location: 0, length: 9)) { result in
-            captured = (try? result.get()) ?? []
-        }
-        XCTAssertTrue(captured.isEmpty, "non-markdown files get no markdown highlights (gate defaults closed)")
-    }
 }
