@@ -70,8 +70,8 @@ final class FileNode: @MainActor Identifiable {
     /// `.DS_Store` — so it never hides a directory a developer actually wrote. Other dotfiles
     /// (`.gitignore`, `.github`, `.env`) stay visible on purpose; this is a developer tool.
     // `nonisolated`: a plain `Sendable` constant, so off-main callers (the command palette's
-    // `WorkspaceFileEnumerator`, #87) can reuse the exact same ignore set without hopping to the
-    // main actor.
+    // `WorkspaceFileEnumerator`, #87) can reuse it as the *base* of a wider, palette-only ignore
+    // set without hopping to the main actor.
     nonisolated static let defaultIgnoredNames: Set<String> = [
         ".git", ".svn", ".hg",
         ".DS_Store",

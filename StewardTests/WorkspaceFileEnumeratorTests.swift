@@ -70,6 +70,29 @@ final class WorkspaceFileEnumeratorTests: XCTestCase {
         XCTAssertEqual(paths(matches), ["keep.swift"])
     }
 
+    /// The palette prunes generated build/tooling output (`dist`, `build`, `vendor`, `coverage`,
+    /// `.next`, …) so the file budget stays on real source — a wider set than the browser hides. See
+    /// `WorkspaceFileEnumerator.defaultIgnoredNames`.
+    func testSkipsBuildOutputDirectories() async throws {
+        try makeFile("src/app.swift")
+        try makeFile("dist/bundle.js")
+        try makeFile("build/artifact.o")
+        try makeFile("out/index.html")
+        try makeFile("coverage/report.xml")
+        try makeFile("vendor/lib/autoload.php")
+        try makeFile("web/.next/cache.bin")
+
+        let matches = await WorkspaceFileEnumerator.matches(under: tempDir)
+        XCTAssertEqual(paths(matches), ["src/app.swift"])
+    }
+
+    /// The palette's default ignore set is a strict superset of the browser's, so anything the
+    /// browser hides the palette hides too — the extra names only *add* pruning, never remove it.
+    func testDefaultIgnoreSetIsSupersetOfBrowsers() {
+        XCTAssertTrue(
+            FileNode.defaultIgnoredNames.isSubset(of: WorkspaceFileEnumerator.defaultIgnoredNames))
+    }
+
     /// An ignored *file* name (`.DS_Store`) is dropped at every depth — the ignore set applies to
     /// files too, not just directories, matching the browser's `FileNode`.
     func testSkipsIgnoredFiles() async throws {

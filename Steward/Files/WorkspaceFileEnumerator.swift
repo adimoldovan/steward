@@ -5,12 +5,15 @@ import Foundation
 /// browser's disclosure triangles — this walks the *whole* tree once so the palette can match a
 /// query against every file, then filters the cached result in memory as the user types.
 ///
-/// It reuses `FileNode.defaultIgnoredNames` and the same enumerator options so the palette hides
-/// exactly what the browser hides — ignored *names* (VCS metadata, dependency/build caches,
-/// `.DS_Store`) are dropped whether they're a directory (skipped whole, never descended into) or a
-/// file, and package/bundle directories (`.xcodeproj`, `.xcassets`) are descended into just like the
-/// browser. Directories themselves aren't returned: the palette *opens* a result, and opening a
-/// folder is meaningless here.
+/// It uses `defaultIgnoredNames` — the browser's `FileNode.defaultIgnoredNames` plus generated
+/// build/tooling output (`dist`, `build`, `.next`, …) the browser deliberately keeps visible.
+/// The palette can prune more aggressively than the browser because it's a convenience search, not
+/// the authoritative navigator: hiding a `build/` here just means "⌘K won't jump to it," and the
+/// browser still shows it. Pruning that output also keeps the file budget (`limit`) spent on real
+/// source rather than generated files. Ignored *names* are dropped whether they're a directory
+/// (skipped whole, never descended into) or a file, with the same enumerator options as the browser
+/// so package/bundle directories (`.xcodeproj`, `.xcassets`) are descended into. Directories
+/// themselves aren't returned: the palette *opens* a result, and opening a folder is meaningless here.
 ///
 /// The walk is synchronous disk I/O, so it runs on a detached background task rather than the main
 /// actor (the browser's `FileNode` accepts main-thread `readdir` only because it lists one folder at
@@ -19,18 +22,34 @@ import Foundation
 /// `maxEntriesScanned` backstop bound it: a huge or deep tree searches the first `limit` files rather
 /// than spending unbounded time. The palette is a convenience over a bounded set, not an index.
 enum WorkspaceFileEnumerator {
-    /// The most files a single enumeration returns (#87). A generous ceiling for a personal project
-    /// tree; hitting it means the palette searches the first `limit` files in enumeration order
-    /// rather than blocking on a runaway walk. `WorkspaceFileEnumerator` is a convenience, so a cap
-    /// beats an unbounded scan.
-    static let defaultLimit = 5000
+    /// The most files a single enumeration returns (#87). Sized to hold a large monorepo's source
+    /// (WooCommerce and the like run well past the old 5000, which silently truncated the walk so
+    /// files in later-enumerated directories could never match); at ~50k lightweight URLs the cache
+    /// is a few MB. Hitting it still means the palette searches the first `limit` files in
+    /// enumeration order rather than blocking on a runaway walk — a convenience over a bounded set,
+    /// so a cap beats an unbounded scan — but the ceiling is now high enough that realistic trees
+    /// aren't truncated; `maxEntriesScanned` is the practical backstop.
+    static let defaultLimit = 50_000
 
     /// Hard backstop on total entries *visited* (files + directories), independent of `limit`. `limit`
     /// alone bounds only files, so a tree that is mostly empty directories (deep `node_modules`-style
     /// fan-out that slips the ignore set) could still walk indefinitely; this caps the walk regardless.
-    /// Set far above `defaultLimit` so it never truncates a realistic project — it only stops a
-    /// pathological tree.
+    /// Set well above the entry count of a realistic project (a 50k-file tree visits far fewer than
+    /// this once directories are counted) so it never truncates one — it only stops a pathological tree.
     static let maxEntriesScanned = 200_000
+
+    /// The palette's ignore set: everything the browser hides (`FileNode.defaultIgnoredNames`) plus
+    /// generated build/tooling output the browser keeps visible. These bare names (`build`, `out`,
+    /// `coverage`, `dist`) can collide with directories a developer actually wrote, which is why they
+    /// live here and *not* in the browser's set — the palette is a convenience search, so over-hiding
+    /// a folder only costs a ⌘K jump (the browser still shows it), whereas hiding it from the browser
+    /// would drop it from the authoritative navigator with no un-ignore affordance. #92 will replace
+    /// this hardcoded list with `.gitignore`-aware pruning, which adapts per project instead of guessing.
+    static let defaultIgnoredNames: Set<String> = FileNode.defaultIgnoredNames.union([
+        "vendor",
+        "dist", "build", "out", "coverage",
+        ".next", ".nuxt", ".turbo", ".parcel-cache",
+    ])
 
     /// The palette's file matches under `root`: every file (not directory), skipping `ignoredNames`,
     /// each paired with its `root`-relative display path. Enumeration *and* the relative-path mapping
@@ -38,7 +57,7 @@ enum WorkspaceFileEnumerator {
     /// `enumerate`'s rules below.
     static func matches(
         under root: URL,
-        ignoredNames: Set<String> = FileNode.defaultIgnoredNames,
+        ignoredNames: Set<String> = defaultIgnoredNames,
         limit: Int = defaultLimit
     ) async -> [PaletteFileMatch] {
         await Task.detached(priority: .userInitiated) {
