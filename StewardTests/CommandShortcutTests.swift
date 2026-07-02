@@ -1,0 +1,169 @@
+import SwiftUI
+import XCTest
+@testable import Steward
+
+/// Unit tests for `CommandShortcut` — the pure parser behind assignable command shortcuts (#90). No
+/// view involved: these pin the token parsing, the ⌘-required and ⌘K-reserved guards, invalid-string
+/// rejection (must be ignored, never crash), and the menu-style display formatting.
+final class CommandShortcutTests: XCTestCase {
+
+    // MARK: - Valid parsing
+
+    func testParsesCommandPlusLetter() {
+        let shortcut = CommandShortcut(parsing: "cmd+b")
+        XCTAssertEqual(shortcut?.character, "b")
+        XCTAssertEqual(shortcut?.modifiers, .command)
+    }
+
+    func testParsesCommandShiftLetter() {
+        let shortcut = CommandShortcut(parsing: "cmd+shift+b")
+        XCTAssertEqual(shortcut?.character, "b")
+        XCTAssertEqual(shortcut?.modifiers, [.command, .shift])
+    }
+
+    func testParsesAllModifiers() {
+        let shortcut = CommandShortcut(parsing: "ctrl+opt+shift+cmd+b")
+        XCTAssertEqual(shortcut?.character, "b")
+        XCTAssertEqual(shortcut?.modifiers, [.control, .option, .shift, .command])
+    }
+
+    /// Long modifier names and the `alt`/`option` aliases are all accepted.
+    func testAcceptsModifierAliases() {
+        XCTAssertEqual(CommandShortcut(parsing: "command+b")?.modifiers, .command)
+        XCTAssertEqual(CommandShortcut(parsing: "cmd+option+b")?.modifiers, [.command, .option])
+        XCTAssertEqual(CommandShortcut(parsing: "cmd+alt+b")?.modifiers, [.command, .option])
+        XCTAssertEqual(CommandShortcut(parsing: "cmd+control+b")?.modifiers, [.command, .control])
+    }
+
+    /// The mac modifier symbols work as tokens too (e.g. from a paste), joined by `+`.
+    func testAcceptsSymbolTokens() {
+        let shortcut = CommandShortcut(parsing: "⌘+⇧+b")
+        XCTAssertEqual(shortcut?.character, "b")
+        XCTAssertEqual(shortcut?.modifiers, [.command, .shift])
+    }
+
+    /// Parsing is case-insensitive and the key is normalized to lowercase (⇧ carries the case).
+    func testIsCaseInsensitiveAndLowercasesKey() {
+        XCTAssertEqual(CommandShortcut(parsing: "CMD+SHIFT+B")?.character, "b")
+        XCTAssertEqual(CommandShortcut(parsing: "Cmd+B")?.character, "b")
+    }
+
+    /// Whitespace around tokens is ignored.
+    func testIgnoresSurroundingWhitespace() {
+        let shortcut = CommandShortcut(parsing: "  cmd + shift + b  ")
+        XCTAssertEqual(shortcut?.character, "b")
+        XCTAssertEqual(shortcut?.modifiers, [.command, .shift])
+    }
+
+    /// Digits and punctuation are valid single-character keys.
+    func testAcceptsDigitAndPunctuationKeys() {
+        XCTAssertEqual(CommandShortcut(parsing: "cmd+1")?.character, "1")
+        XCTAssertEqual(CommandShortcut(parsing: "cmd+/")?.character, "/")
+    }
+
+    // MARK: - Guards: ⌘ required, ⌘K reserved
+
+    /// A shortcut with no Command modifier is rejected (bare key, shift-only, ctrl-only, opt-only).
+    func testRejectsShortcutsWithoutCommand() {
+        XCTAssertNil(CommandShortcut(parsing: "b"))
+        XCTAssertNil(CommandShortcut(parsing: "shift+b"))
+        XCTAssertNil(CommandShortcut(parsing: "ctrl+b"))
+        XCTAssertNil(CommandShortcut(parsing: "opt+b"))
+    }
+
+    /// ⌘K is reserved for the command palette and must not be assignable.
+    func testRejectsReservedCommandK() {
+        XCTAssertNil(CommandShortcut(parsing: "cmd+k"))
+        XCTAssertNil(CommandShortcut(parsing: "CMD+K"))
+    }
+
+    /// The other bare-⌘ system/app shortcuts (copy/paste/save/close/quit/… and Preferences `,`) are
+    /// reserved too, so a command can't silently shadow them.
+    func testRejectsBareCommandSystemShortcuts() {
+        for key in ["a", "c", "f", "h", "m", "n", "o", "p", "q", "s", "t", "v", "w", "x", "z", ","] {
+            XCTAssertNil(CommandShortcut(parsing: "cmd+\(key)"), "cmd+\(key) should be reserved")
+        }
+    }
+
+    /// A bare-⌘ letter that isn't reserved is accepted.
+    func testAllowsUnreservedBareCommandLetter() {
+        XCTAssertEqual(CommandShortcut(parsing: "cmd+b")?.character, "b")
+        XCTAssertEqual(CommandShortcut(parsing: "cmd+g")?.character, "g")
+    }
+
+    /// Only the *bare* ⌘ form is reserved — adding any other modifier (⌘⇧K, ⌥⌘C, …) escapes the
+    /// reservation, exactly like the app's own ⌘K/⌘S live at bare ⌘.
+    func testAllowsReservedKeysWithExtraModifiers() {
+        XCTAssertEqual(CommandShortcut(parsing: "cmd+shift+k")?.modifiers, [.command, .shift])
+        XCTAssertEqual(CommandShortcut(parsing: "cmd+opt+c")?.modifiers, [.command, .option])
+        XCTAssertEqual(CommandShortcut(parsing: "ctrl+cmd+w")?.character, "w")
+    }
+
+    // MARK: - Invalid strings are ignored, not crashes
+
+    func testRejectsEmptyAndWhitespace() {
+        XCTAssertNil(CommandShortcut(parsing: ""))
+        XCTAssertNil(CommandShortcut(parsing: "   "))
+    }
+
+    /// A modifier with no key, or two keys, is malformed.
+    func testRejectsMissingOrMultipleKeys() {
+        XCTAssertNil(CommandShortcut(parsing: "cmd"))
+        XCTAssertNil(CommandShortcut(parsing: "cmd+shift"))
+        XCTAssertNil(CommandShortcut(parsing: "cmd+a+b"))
+    }
+
+    /// A repeated modifier is malformed rather than silently collapsed.
+    func testRejectsRepeatedModifier() {
+        XCTAssertNil(CommandShortcut(parsing: "cmd+cmd+b"))
+    }
+
+    /// An unknown multi-character token (a misspelled modifier or unsupported special key) is invalid.
+    func testRejectsUnknownToken() {
+        XCTAssertNil(CommandShortcut(parsing: "cmd+foo+b"))
+        XCTAssertNil(CommandShortcut(parsing: "meta+b"))
+        XCTAssertNil(CommandShortcut(parsing: "cmd+esc"))
+    }
+
+    /// Empty tokens from stray, leading, trailing, or doubled `+` are rejected.
+    func testRejectsEmptyTokensFromStrayPlus() {
+        XCTAssertNil(CommandShortcut(parsing: "cmd+b+"))
+        XCTAssertNil(CommandShortcut(parsing: "+cmd+b"))
+        XCTAssertNil(CommandShortcut(parsing: "cmd++b"))
+    }
+
+    // MARK: - Display
+
+    func testDisplayUsesMacModifierOrder() {
+        XCTAssertEqual(CommandShortcut(parsing: "cmd+b")?.display, "⌘B")
+        XCTAssertEqual(CommandShortcut(parsing: "cmd+shift+b")?.display, "⇧⌘B")
+        XCTAssertEqual(CommandShortcut(parsing: "ctrl+opt+shift+cmd+b")?.display, "⌃⌥⇧⌘B")
+    }
+
+    /// The display key is uppercased regardless of the input case.
+    func testDisplayUppercasesKey() {
+        XCTAssertEqual(CommandShortcut(parsing: "cmd+B")?.display, "⌘B")
+    }
+
+    // MARK: - Key equivalent
+
+    /// The SwiftUI `keyEquivalent` carries the lowercased key character — ⇧ is kept in `modifiers`, so
+    /// an uppercase input doesn't leak into the key equivalent as an implicit shift.
+    func testKeyEquivalentUsesLowercasedCharacter() {
+        XCTAssertEqual(CommandShortcut(parsing: "cmd+B")?.keyEquivalent.character, "b")
+        XCTAssertEqual(CommandShortcut(parsing: "cmd+shift+g")?.keyEquivalent.character, "g")
+    }
+
+    // MARK: - WorkspaceCommand bridge
+
+    func testParsedShortcutOnWorkspaceCommand() {
+        let withShortcut = WorkspaceCommand(name: "build", command: "make", shortcut: "cmd+b")
+        XCTAssertEqual(withShortcut.parsedShortcut?.character, "b")
+
+        let noShortcut = WorkspaceCommand(name: "build", command: "make")
+        XCTAssertNil(noShortcut.parsedShortcut)
+
+        let invalid = WorkspaceCommand(name: "build", command: "make", shortcut: "nonsense")
+        XCTAssertNil(invalid.parsedShortcut)
+    }
+}

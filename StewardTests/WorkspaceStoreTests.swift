@@ -227,6 +227,36 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(workspace.commandList, [])
     }
 
+    /// A command's optional `shortcut` (#90) round-trips through save/reload, and a command without one
+    /// keeps `shortcut` nil — the field is persisted alongside name/command without a format migration.
+    func testCommandShortcutPersistsAcrossReload() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
+
+        let commands = [
+            WorkspaceCommand(name: "build", command: "make", shortcut: "cmd+b"),
+            WorkspaceCommand(name: "test", command: "swift test"),
+        ]
+        store.setCommands(commands, for: "a")
+
+        let reloaded = WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "a" }?.commands
+        XCTAssertEqual(reloaded?.first?.shortcut, "cmd+b")
+        XCTAssertNil(reloaded?.last?.shortcut)
+    }
+
+    /// A command with no `shortcut` key decodes to nil (no shortcut) — the no-migration path for
+    /// hand-written/older configs that predate the field.
+    func testAbsentCommandShortcutDecodesToNil() throws {
+        try writeConfig("""
+        { "workspaces": [ { "id": "a", "name": "Alpha", "path": "~/a",
+          "commands": [ { "name": "build", "command": "make" } ] } ] }
+        """)
+
+        let workspace = try XCTUnwrap(WorkspaceStore(configURL: configURL).workspaces.first)
+        XCTAssertNil(workspace.commandList.first?.shortcut)
+        XCTAssertNil(workspace.commandList.first?.parsedShortcut)
+    }
+
     /// `setCommands` for an unknown id is a no-op — it neither crashes nor rewrites the file.
     func testSetCommandsUnknownIDIsNoOp() {
         let store = WorkspaceStore(configURL: configURL)

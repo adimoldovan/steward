@@ -49,7 +49,7 @@ struct WorkspaceCommandsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(.bar)
         .sheet(isPresented: $isAdding) {
-            AddCommandSheet { command in
+            AddCommandSheet(existingShortcuts: existingShortcutDisplays) { command in
                 onUpdateCommands?(commands + [command])
             }
         }
@@ -64,7 +64,7 @@ struct WorkspaceCommandsView: View {
             Text(command.name)
                 .lineLimit(1)
         }
-        .help(command.command)
+        .help(helpText(for: command))
         .contextMenu {
             if let onUpdateCommands {
                 Button("Delete", role: .destructive) {
@@ -74,6 +74,20 @@ struct WorkspaceCommandsView: View {
                 }
             }
         }
+    }
+
+    /// The display strings of shortcuts already assigned to this workspace's commands (#90), so the add
+    /// sheet can reject a duplicate that would render identically but only fire one command. Keyed by
+    /// the canonical `display` so `cmd+b` and `CMD+B` count as the same shortcut.
+    private var existingShortcutDisplays: Set<String> {
+        Set(commands.compactMap { $0.parsedShortcut?.display })
+    }
+
+    /// The button's tooltip: the shell command it runs, plus its keyboard shortcut (#90) in parentheses
+    /// when one is assigned — e.g. `make build (⇧⌘B)`.
+    private func helpText(for command: WorkspaceCommand) -> String {
+        guard let shortcut = command.parsedShortcut else { return command.command }
+        return "\(command.command) (\(shortcut.display))"
     }
 
     /// The always-present trailing "+", disabled while the config is unparseable (`onUpdateCommands`
@@ -95,12 +109,17 @@ struct WorkspaceCommandsView: View {
 /// fields have non-whitespace content, and the values are trimmed before being handed back so a
 /// stray space can't produce a blank-labelled button or a no-op command.
 private struct AddCommandSheet: View {
+    /// The display strings of shortcuts already taken by other commands in this workspace (#90), used
+    /// to reject a duplicate that would render identically but only ever fire one command.
+    let existingShortcuts: Set<String>
+
     /// Called with the finished command when the user confirms. The parent appends and persists it.
     let onAdd: (WorkspaceCommand) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var command = ""
+    @State private var shortcut = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -112,8 +131,18 @@ private struct AddCommandSheet: View {
                     .help("The button label, e.g. build")
                 TextField("Command", text: $command)
                     .help("The shell command to run in the shell pane, e.g. make build")
+                TextField("Shortcut (optional)", text: $shortcut)
+                    .help("A keyboard shortcut to run this command, e.g. cmd+shift+b. Must include ⌘.")
             }
             .textFieldStyle(.roundedBorder)
+
+            // Inline hint when a shortcut was typed but can't be used, so a bad value is caught here
+            // (Add stays disabled) rather than silently dropped on save or shadowing another command (#90).
+            if let message = shortcutErrorMessage {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
 
             HStack {
                 Spacer()
@@ -134,17 +163,62 @@ private struct AddCommandSheet: View {
          command.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// Enabled only when both fields have real content — a blank name or command is never a useful
-    /// button.
+    /// The trimmed shortcut string, or "" when the field is blank (no shortcut).
+    private var trimmedShortcut: String {
+        shortcut.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The state of the shortcut field, so `canAdd` and the inline hint agree on one classification.
+    private enum ShortcutState {
+        /// Blank field — the shortcut is optional, so this is fine.
+        case empty
+        /// A parseable, not-already-taken combo.
+        case valid(CommandShortcut)
+        /// Non-empty but not a valid combo (no ⌘, reserved, malformed, …).
+        case invalid
+        /// A valid combo already assigned to another command in this workspace.
+        case duplicate
+    }
+
+    /// Classify `trimmedShortcut` once. A blank field is `.empty`; otherwise it must parse *and* not
+    /// collide with an existing command's shortcut display to be `.valid`.
+    private var shortcutState: ShortcutState {
+        guard !trimmedShortcut.isEmpty else { return .empty }
+        guard let parsed = CommandShortcut(parsing: trimmedShortcut) else { return .invalid }
+        return existingShortcuts.contains(parsed.display) ? .duplicate : .valid(parsed)
+    }
+
+    /// The inline hint for a shortcut that can't be used, or nil for a blank or usable one.
+    private var shortcutErrorMessage: String? {
+        switch shortcutState {
+        case .empty, .valid:
+            return nil
+        case .invalid:
+            return "Not a valid shortcut. Use ⌘ plus keys, e.g. cmd+shift+b (⌘K is reserved)."
+        case .duplicate:
+            return "That shortcut is already used by another command."
+        }
+    }
+
+    /// Enabled only when both required fields have real content and any shortcut typed is usable — a
+    /// blank name or command is never a useful button, and a bad or duplicate shortcut would either be
+    /// dropped on save or shadow another command.
     private var canAdd: Bool {
-        !trimmed.name.isEmpty && !trimmed.command.isEmpty
+        guard !trimmed.name.isEmpty, !trimmed.command.isEmpty else { return false }
+        switch shortcutState {
+        case .empty, .valid: return true
+        case .invalid, .duplicate: return false
+        }
     }
 
     /// Hand the trimmed command back and close. Guarded by `canAdd` so the keyboard `defaultAction`
-    /// can't confirm an empty command.
+    /// can't confirm an empty command or an invalid shortcut. A blank shortcut is stored as nil.
     private func commit() {
         guard canAdd else { return }
-        onAdd(WorkspaceCommand(name: trimmed.name, command: trimmed.command))
+        onAdd(WorkspaceCommand(
+            name: trimmed.name,
+            command: trimmed.command,
+            shortcut: trimmedShortcut.isEmpty ? nil : trimmedShortcut))
         dismiss()
     }
 }

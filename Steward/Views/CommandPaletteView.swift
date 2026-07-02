@@ -257,6 +257,14 @@ struct CommandPaletteView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
+                // The assigned keyboard shortcut (#90), on the trailing edge like a menu item's key
+                // equivalent. Shown only when the command has a valid parsed shortcut.
+                if let shortcut = command.parsedShortcut {
+                    Spacer(minLength: 8)
+                    Text(shortcut.display)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
         case .file(let file):
             HStack(spacing: 8) {

@@ -97,6 +97,12 @@ struct WorkspaceView: View {
                 Color.clear
             }
         }
+        // Register each command's keyboard shortcut (#90) as a hidden, zero-size button so pressing
+        // the key runs the command in the shell pane *without* opening the palette. Placed in a
+        // background overlay so it's in the responder chain but takes no layout space. Only the
+        // selected workspace's `WorkspaceView` is in the hierarchy (the detail is `.id`-keyed by
+        // workspace), so these can't clash across workspaces.
+        .background(shortcutButtons)
         .onAppear { paneFocus.start() }
         .onDisappear { paneFocus.stop() }
         .task(id: workspace.id) {
@@ -151,6 +157,29 @@ struct WorkspaceView: View {
             )
         } else {
             Color.clear
+        }
+    }
+
+    /// Hidden buttons that bind each command's keyboard shortcut (#90) to running it in the shell
+    /// pane. Only commands with a *valid* parsed shortcut get a button; an invalid string is ignored.
+    /// A no-op until the shell session resolves (so a shortcut pressed before `.task` runs, or under
+    /// UI testing where shells aren't spawned, does nothing rather than crashing). Two commands sharing
+    /// a shortcut is left to the user — SwiftUI dispatches the key to one of the matching buttons.
+    @ViewBuilder
+    private var shortcutButtons: some View {
+        ForEach(Array(workspace.commandList.enumerated()), id: \.offset) { _, command in
+            if let shortcut = command.parsedShortcut {
+                // Zero-size, transparent (not `.hidden()`) so the button stays a live control that
+                // registers its key equivalent window-wide — the same pattern the editor's ⌘-S button
+                // uses (FileViewerView). A non-empty label reliably materializes the backing control.
+                Button(command.name) {
+                    session?.shell.runInWorkspaceRoot(command.command)
+                }
+                .keyboardShortcut(shortcut.keyEquivalent, modifiers: shortcut.modifiers)
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+            }
         }
     }
 

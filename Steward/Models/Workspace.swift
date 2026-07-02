@@ -123,6 +123,18 @@ struct WorkspaceCommand: Codable, Hashable {
     var name: String
     /// The shell command run in the shell pane when the button is clicked.
     var command: String
+    /// Optional keyboard shortcut that runs the command in the shell pane without opening the palette
+    /// (#90), stored as a hand-editable token string like `"cmd+shift+b"` (see `CommandShortcut`).
+    /// Absent in hand-written or older configs, so it decodes to nil (no shortcut) without a format
+    /// migration; an unparseable string is ignored, not an error. Read `parsedShortcut` for the
+    /// resolved key equivalent + modifiers.
+    var shortcut: String?
+
+    init(name: String, command: String, shortcut: String? = nil) {
+        self.name = name
+        self.command = command
+        self.shortcut = shortcut
+    }
 }
 
 /// External editor a workspace opens in via the toolbar bridges (M4). `noEditor` (config
