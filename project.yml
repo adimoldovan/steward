@@ -14,6 +14,9 @@ packages:
   CodeEditLanguages:
     url: https://github.com/CodeEditApp/CodeEditLanguages
     exactVersion: 0.1.20
+  MarkdownUI:
+    url: https://github.com/gonzalezreal/swift-markdown-ui
+    exactVersion: 2.4.1
 
 targets:
   Steward:
@@ -25,6 +28,7 @@ targets:
       - package: SwiftTerm
       - package: CodeEditSourceEditor
       - package: CodeEditLanguages
+      - package: MarkdownUI
     settings:
       base:
         CODE_SIGN_ENTITLEMENTS: Steward/Steward.entitlements

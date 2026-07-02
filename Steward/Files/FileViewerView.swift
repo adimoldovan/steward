@@ -13,6 +13,14 @@ enum EditorPreferences {
     /// The default for `wrapLinesKey` before the user first toggles it. Centralized alongside the key
     /// so the toolbar control and both editors can't disagree on the unset value.
     static let wrapLinesDefault = false
+
+    /// Whether markdown files show the rendered preview beside the editor (#42). App-wide (like
+    /// `wrapLinesKey`), off by default: the tab-bar toggle flips it, and the viewer splits a markdown
+    /// file's editor in two while it's on.
+    static let markdownPreviewKey = "editorMarkdownPreview"
+    /// The default for `markdownPreviewKey` before the user first toggles it. Centralized alongside the
+    /// key so the tab-bar toggle and the viewer can't disagree on the unset value.
+    static let markdownPreviewDefault = false
 }
 
 /// The file editor/preview pane (PLAN.md "Architecture": a column of the detail view). Text
@@ -57,6 +65,10 @@ struct FileViewerView: View {
     /// to reload. Driven from `.onReceive` (not coalesced), so no qualifying batch is missed even
     /// if several land before SwiftUI renders.
     @State private var reloadToken = 0
+
+    /// App-wide markdown-preview toggle (#42), read from the shared `@AppStorage` key the tab-bar toggle
+    /// writes. When on, a markdown file's editor splits to show the rendered preview beside the source.
+    @AppStorage(EditorPreferences.markdownPreviewKey) private var markdownPreview = EditorPreferences.markdownPreviewDefault
 
     var body: some View {
         VStack(spacing: 0) {
@@ -117,7 +129,12 @@ struct FileViewerView: View {
     private var fileContent: some View {
         switch Self.previewState(for: tabs.activeURL) {
         case .file(let url):
-            FilePreviewPane(document: documents.document(for: url), focus: focus, reloadToken: reloadToken)
+            FilePreviewPane(
+                document: documents.document(for: url),
+                focus: focus,
+                reloadToken: reloadToken,
+                previewEnabled: markdownPreview
+            )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .folder(let url):
             emptyState(
@@ -220,13 +237,48 @@ private struct FilePreviewPane: View {
     let focus: PaneFocusModel
     let reloadToken: Int
 
+    /// Whether the app-wide markdown-preview toggle (#42) is on. Only splits the view for a *markdown*
+    /// document; other files ignore it and show the editor alone.
+    let previewEnabled: Bool
+
     var body: some View {
         switch document.loadState {
         case .loading, .text:
-            EditorPane(document: document, focus: focus, isEditable: document.isText)
+            editorOrSplit
                 .onDisappear { focus.unregister(.editor) }
         case .nonText:
             QuickLookPreview(url: document.url, reloadToken: reloadToken)
+        }
+    }
+
+    /// The editor, with the rendered markdown preview beside it when the toggle is on for a markdown
+    /// file (#42).
+    ///
+    /// The editor is *always* the first child of this `HStack`, for every file and regardless of the
+    /// preview state; only the trailing preview is added or removed. That keeps the editor's SwiftUI
+    /// identity — and so its reused `TextViewController` (#21/#25) — completely stable across both file
+    /// switches **and** preview toggles: adding/removing the second child never re-makes the first. So
+    /// toggling the preview preserves the caret and scroll position (the controller is never torn down),
+    /// and the reuse win holds for the common file↔file path. A single-child `HStack` (preview off, or a
+    /// non-markdown file) lays the editor out full-width, identical to showing it bare.
+    ///
+    /// A plain `HStack` (not `HSplitView`) is deliberate: its child-identity semantics are rock-solid, so
+    /// the reuse invariant can't hinge on `HSplitView`'s less-defined handling of a changing child count.
+    /// The trade-off is a fixed even split rather than a draggable divider — acceptable for this preview.
+    private var editorOrSplit: some View {
+        let showsPreview = MarkdownPreview.showsPreview(
+            isMarkdown: MarkdownPreview.isMarkdown(document.language), previewEnabled: previewEnabled
+        )
+        return HStack(spacing: 0) {
+            // The minimap is hidden while the preview is open (#42): the rendered preview is the
+            // overview, so the minimap would just eat the source column's width beside it.
+            EditorPane(document: document, focus: focus, isEditable: document.isText, showMinimap: !showsPreview)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if showsPreview {
+                Divider()
+                MarkdownPreviewPane(document: document)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
     }
 }
@@ -251,6 +303,10 @@ private struct FileTabBar: View {
     /// workspace they're never re-pointed, and a workspace switch changes identity (above).
     @StateObject private var closer: FileTabCloser
 
+    /// App-wide markdown-preview toggle (#42), shared with the viewer via the same `@AppStorage` key.
+    /// The trailing toggle button below writes it; `FilePreviewPane` reads it to split the editor.
+    @AppStorage(EditorPreferences.markdownPreviewKey) private var markdownPreview = EditorPreferences.markdownPreviewDefault
+
     init(tabs: FileTabs, documents: FileDocumentStore) {
         self._tabs = ObservedObject(wrappedValue: tabs)
         self.documents = documents
@@ -258,12 +314,29 @@ private struct FileTabBar: View {
     }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) {
-                ForEach(Array(tabs.tabs.enumerated()), id: \.element.id) { index, tab in
-                    if index > 0 { Divider() }
-                    chip(for: tab)
+        HStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(Array(tabs.tabs.enumerated()), id: \.element.id) { index, tab in
+                        if index > 0 { Divider() }
+                        chip(for: tab)
+                    }
                 }
+            }
+            // The markdown-preview toggle (#42), pinned to the trailing edge and shown only when the
+            // active tab is a markdown file — it's meaningless for other files, so it stays out of the
+            // way until it applies. `.button`-styled like the toolbar's wrap toggle: a compact button
+            // that tints while active.
+            if activeIsMarkdown {
+                Divider().frame(height: 16)
+                Toggle(isOn: $markdownPreview) {
+                    Label("Preview Markdown", systemImage: markdownPreview ? "eye.fill" : "eye")
+                }
+                .toggleStyle(.button)
+                .labelStyle(.iconOnly)
+                .padding(.horizontal, 8)
+                .help(markdownPreview ? "Hide the rendered markdown preview" : "Show the rendered markdown preview")
+                .accessibilityIdentifier("markdown-preview-toggle")
             }
         }
         .frame(height: 30)
@@ -291,6 +364,13 @@ private struct FileTabBar: View {
     private var saveChangesTitle: String {
         let name = closer.pendingClose?.url.lastPathComponent ?? "this file"
         return "Do you want to save the changes you made to \(name)?"
+    }
+
+    /// Whether the active tab is a markdown file (#42) — gates the trailing preview toggle. A diff tab
+    /// (or no tab) reads as `nil` from `activeURL`, so the toggle is hidden there.
+    private var activeIsMarkdown: Bool {
+        guard let url = tabs.activeURL else { return false }
+        return MarkdownPreview.isMarkdown(url: url)
     }
 
     /// A file tab shows a dirty dot driven by its `FileDocument`; a diff tab (#37) is read-only with
@@ -465,6 +545,12 @@ private struct EditorPane: NSViewControllerRepresentable {
     /// read-only so a keystroke can't be silently overwritten when the off-main read lands.
     let isEditable: Bool
 
+    /// Whether the editor shows its minimap. Hidden while the markdown preview split is open (#42) — the
+    /// rendered preview already gives a document overview, and the minimap would waste the source
+    /// column's width beside it. Applied as a configuration change, which CodeEditSourceEditor honors in
+    /// place (`minimapView.isHidden`), so toggling it never rebuilds the controller.
+    let showMinimap: Bool
+
     /// App-wide soft-wrap setting (#68), read straight from the shared `@AppStorage` key rather than
     /// drilled down from the toolbar. Flipping the toggle changes this UserDefaults value, SwiftUI
     /// re-evaluates this representable, and `updateNSViewController` reconciles the live controller's
@@ -475,7 +561,7 @@ private struct EditorPane: NSViewControllerRepresentable {
 
     func makeNSViewController(context: Context) -> TextViewController {
         let controller = context.coordinator.makeController(
-            for: document, isEditable: isEditable, wrapLines: wrapLines
+            for: document, isEditable: isEditable, wrapLines: wrapLines, showMinimap: showMinimap
         )
         // Register the controller's root view: the text view that actually becomes first responder
         // is a descendant, so `PaneFocusModel.recompute` walks up to this and resolves `.editor`.
@@ -495,7 +581,8 @@ private struct EditorPane: NSViewControllerRepresentable {
 
     func updateNSViewController(_ controller: TextViewController, context: Context) {
         context.coordinator.sync(
-            controller: controller, document: document, isEditable: isEditable, wrapLines: wrapLines
+            controller: controller, document: document,
+            isEditable: isEditable, wrapLines: wrapLines, showMinimap: showMinimap
         )
     }
 
@@ -526,6 +613,7 @@ private struct EditorPane: NSViewControllerRepresentable {
         private var cachedConfiguration: SourceEditorConfiguration?
         private var cachedIsEditable: Bool?
         private var cachedWrapLines: Bool?
+        private var cachedShowMinimap: Bool?
 
         /// True while we're pushing text *into* the controller from `sync` (a file switch or disk
         /// reload). Guards the text-change write-back (`textViewTextDidChange`) from echoing that
@@ -545,14 +633,16 @@ private struct EditorPane: NSViewControllerRepresentable {
         /// Build the single `TextViewController` for `document`, installing this coordinator. The
         /// guard suppresses any text-change echo the controller's construction might emit, since
         /// `makeNSViewController` runs inside a SwiftUI view update where publishing is illegal.
-        func makeController(for document: FileDocument, isEditable: Bool, wrapLines: Bool) -> TextViewController {
+        func makeController(
+            for document: FileDocument, isEditable: Bool, wrapLines: Bool, showMinimap: Bool
+        ) -> TextViewController {
             bind(to: document)
             isApplyingTextToController = true
             defer { isApplyingTextToController = false }
             let controller = TextViewController(
                 string: document.text,
                 language: document.language,
-                configuration: configuration(isEditable: isEditable, wrapLines: wrapLines),
+                configuration: configuration(isEditable: isEditable, wrapLines: wrapLines, showMinimap: showMinimap),
                 cursorPositions: document.editorState.cursorPositions ?? [],
                 // A **single** highlight provider, deliberately. CodeEditSourceEditor 0.15.2 traps with a
                 // second provider (during `setText` a re-entrant query hits a per-provider `RangeStore`
@@ -593,8 +683,9 @@ private struct EditorPane: NSViewControllerRepresentable {
         /// toolbar toggle changes `appearance.wrapLines` (#68), both of which `sync`'s diff then
         /// applies. Folding is disabled (`showFoldingRibbon: false` plus the `NoFoldProvider`) to
         /// sidestep the `LineFoldCalculator` crash (#25).
-        func configuration(isEditable: Bool, wrapLines: Bool) -> SourceEditorConfiguration {
-            if let cachedConfiguration, cachedIsEditable == isEditable, cachedWrapLines == wrapLines {
+        func configuration(isEditable: Bool, wrapLines: Bool, showMinimap: Bool) -> SourceEditorConfiguration {
+            if let cachedConfiguration, cachedIsEditable == isEditable, cachedWrapLines == wrapLines,
+               cachedShowMinimap == showMinimap {
                 return cachedConfiguration
             }
             let configuration = SourceEditorConfiguration(
@@ -607,16 +698,23 @@ private struct EditorPane: NSViewControllerRepresentable {
                 // Breathing room around the code so the first line isn't jammed against the tab-bar
                 // divider and the text isn't flush to the gutter / right edge.
                 layout: .init(additionalTextInsets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)),
-                peripherals: .init(showFoldingRibbon: false)
+                // Minimap hidden while the markdown preview is open (#42); folding disabled always
+                // (`showFoldingRibbon: false` plus the `NoFoldProvider`) to sidestep the
+                // `LineFoldCalculator` crash (#25).
+                peripherals: .init(showMinimap: showMinimap, showFoldingRibbon: false)
             )
             cachedConfiguration = configuration
             cachedIsEditable = isEditable
             cachedWrapLines = wrapLines
+            cachedShowMinimap = showMinimap
             return configuration
         }
 
         /// Reconcile the live controller with the document SwiftUI now wants shown.
-        func sync(controller: TextViewController, document newDocument: FileDocument, isEditable: Bool, wrapLines: Bool) {
+        func sync(
+            controller: TextViewController, document newDocument: FileDocument,
+            isEditable: Bool, wrapLines: Bool, showMinimap: Bool
+        ) {
             if boundURL != newDocument.url {
                 // Switching files. Stash the outgoing file's cursor/scroll so returning to it
                 // restores where you were, then load the incoming file into the same controller.
@@ -647,9 +745,11 @@ private struct EditorPane: NSViewControllerRepresentable {
                 refreshHighlighting(on: controller)
             }
 
-            // Editability and wrap changes arrive as a new configuration; the diff avoids restyle
-            // churn and flips read-only→editable when the load lands or soft-wrap when toggled (#68).
-            let configuration = configuration(isEditable: isEditable, wrapLines: wrapLines)
+            // Editability, wrap, and minimap changes arrive as a new configuration; the diff avoids
+            // restyle churn and flips read-only→editable when the load lands (#25), soft-wrap when
+            // toggled (#68), or the minimap off/on with the markdown preview (#42) — each applied in
+            // place by CodeEditSourceEditor, no rebuild.
+            let configuration = configuration(isEditable: isEditable, wrapLines: wrapLines, showMinimap: showMinimap)
             if controller.configuration != configuration {
                 controller.configuration = configuration
             }
