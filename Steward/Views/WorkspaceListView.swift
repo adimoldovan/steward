@@ -118,6 +118,24 @@ struct WorkspaceListView: View {
                         // a group lays each child out independently and renders the divider horizontal.
                         ToolbarItem(placement: .principal) {
                             HStack(spacing: 8) {
+                                // The command palette (#87), leading the centered toolbar group and set
+                                // off by a divider so it reads as its own cluster. It shares this
+                                // `.principal` item rather than getting its own `ToolbarItem` because
+                                // `.principal` is the one detail placement that renders here (`.navigation`
+                                // and a second `.toolbar` on the `.id`-keyed `WorkspaceView` both drop
+                                // silently). It reaches the workspace's shell and file tabs through the
+                                // shared session managers. The `.labelStyle(.iconOnly)` below doesn't
+                                // touch its raw `Image`+`Text` search box (that modifier only restyles
+                                // `Label`s), so the placeholder text stays visible.
+                                CommandPaletteView(
+                                    commands: workspace.commandList,
+                                    root: rootURL(of: workspace),
+                                    onRun: { runInShell($0, for: workspace) },
+                                    onOpenFile: { openAndPinFile($0, for: workspace) }
+                                )
+
+                                Divider().frame(height: 16)
+
                                 Toggle(isOn: $wrapLines) {
                                     Label("Wrap Lines", systemImage: "arrow.turn.down.left")
                                 }
@@ -451,6 +469,21 @@ struct WorkspaceListView: View {
     private func openInITerm(_ workspace: Workspace) {
         let url = rootURL(of: workspace)
         Task { externalAppError = await ExternalApps.openInITerm(url) }
+    }
+
+    /// Run a palette-selected command (#87) in `workspace`'s shell pane, from the workspace root —
+    /// the same effect as clicking it in the commands bar. Reaches the shell through the shared
+    /// `TerminalSessionManager` (which returns the already-spawned session for the open workspace),
+    /// so the palette doesn't need the session threaded down from `WorkspaceView`.
+    private func runInShell(_ command: WorkspaceCommand, for workspace: Workspace) {
+        TerminalSessionManager.shared.session(for: workspace).shell.runInWorkspaceRoot(command.command)
+    }
+
+    /// Open and pin a palette-selected file (#87) in `workspace`'s file viewer — the same pin path as
+    /// the browser's double-click. Goes through the shared `WorkspaceFilesManager`, whose session is
+    /// the very `FileTabs` the open viewer observes, so the new tab appears immediately.
+    private func openAndPinFile(_ url: URL, for workspace: Workspace) {
+        WorkspaceFilesManager.shared.session(for: workspace.id).tabs.openInNewTab(url)
     }
 
     /// Save `workspace`'s current pane layout as the global default (#77) and enable the reset button.
