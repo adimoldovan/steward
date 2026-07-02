@@ -21,17 +21,45 @@ struct SplitView: NSViewControllerRepresentable {
     struct Pane {
         /// Smallest width (horizontal) / height (vertical), in points, the pane can be dragged to.
         let minThickness: CGFloat
+        /// Largest width (horizontal) / height (vertical), in points, the pane can be dragged to, or
+        /// nil for no upper bound (the default — the pane grows with the split). Setting it equal to
+        /// `minThickness` *pins* the pane to a fixed thickness: it never resizes with the split or a
+        /// drag, so a content-height-driven strip (the custom-commands bar, #85) stays a constant
+        /// slim band while its neighbours take all the flex. Enforced by `NSSplitViewItem.maximumThickness`.
+        let maxThickness: CGFloat?
         /// Relative share of the available space used for the *first* layout only — before the user
         /// has dragged anything and `autosaveName` has nothing stored. Equal weights split evenly;
-        /// `[1, 2, 2]` gives the second and third panes equal, double the first.
+        /// `[1, 2, 2]` gives the second and third panes equal, double the first. Ignored for a pinned
+        /// pane (`maxThickness == minThickness`), whose thickness AppKit clamps regardless.
         let weight: CGFloat
         /// The pane's SwiftUI content, hosted in an `NSHostingController`.
         let content: AnyView
 
-        init(minThickness: CGFloat, weight: CGFloat = 1, @ViewBuilder content: () -> some View) {
+        init(
+            minThickness: CGFloat,
+            maxThickness: CGFloat? = nil,
+            weight: CGFloat = 1,
+            @ViewBuilder content: () -> some View
+        ) {
+            // A max below the min is a caller mistake: it would set `maximumThickness < minimumThickness`
+            // (undefined AppKit layout) while `pinnedThickness` reads nil (treated as flexible), an
+            // inconsistent state. Fail fast rather than lay out unpredictably.
+            precondition(
+                maxThickness.map { $0 >= minThickness } ?? true,
+                "SplitView.Pane maxThickness (\(maxThickness.map(String.init(describing:)) ?? "nil")) "
+                    + "must be >= minThickness (\(minThickness))")
             self.minThickness = minThickness
+            self.maxThickness = maxThickness
             self.weight = weight
             self.content = AnyView(content())
+        }
+
+        /// The pane's fixed thickness when it's *pinned* (`maxThickness == minThickness`, #85), else
+        /// nil for a flexible pane. Drives the fixed-aware default layout so a pinned strip reserves
+        /// its exact size and the flexible panes split what's left — distinct from a mere upper cap
+        /// (`maxThickness > minThickness`), which still flexes below the cap and so reads as nil here.
+        var pinnedThickness: CGFloat? {
+            maxThickness == minThickness ? minThickness : nil
         }
     }
 
@@ -46,6 +74,7 @@ struct SplitView: NSViewControllerRepresentable {
     func makeNSViewController(context: Context) -> SplitViewController {
         let controller = SplitViewController()
         controller.weights = panes.map(\.weight)
+        controller.fixedThicknesses = panes.map(\.pinnedThickness)
         controller.splitView.isVertical = axis == .horizontal // vertical dividers run a horizontal layout
         controller.splitView.dividerStyle = .thin
         controller.splitView.autosaveName = autosaveName
@@ -65,6 +94,11 @@ struct SplitView: NSViewControllerRepresentable {
             context.coordinator.hostingControllers.append(hosting)
             let item = NSSplitViewItem(viewController: hosting)
             item.minimumThickness = pane.minThickness
+            // A pane may cap its thickness (#85); min == max pins it to a fixed size so it never
+            // resizes with the split. Left at AppKit's default (no maximum) when unset.
+            if let maxThickness = pane.maxThickness {
+                item.maximumThickness = maxThickness
+            }
             item.canCollapse = false
             controller.addSplitViewItem(item)
         }
@@ -203,6 +237,10 @@ extension SplitView {
 /// later launch) the autosaved positions win and the default is skipped.
 final class SplitViewController: NSSplitViewController {
     var weights: [CGFloat] = []
+    /// Per-pane pinned thickness (#85): the fixed extent of a pinned pane, or nil where it flexes.
+    /// Same order/count as `weights`. Feeds the built-in default layout so a pinned strip reserves
+    /// its exact size instead of taking a weighted share and being clamped. Defaults to all-flexible.
+    var fixedThicknesses: [CGFloat?] = []
     private var didApplyDefaultLayout = false
 
     /// Weak registry of the live controllers, so the toolbar's save/reset-layout actions (#77) can
@@ -302,9 +340,18 @@ final class SplitViewController: NSSplitViewController {
         // Prefer the user's saved global default for this slot (#77), falling back to the built-in
         // weighted layout when none is saved (or a stale default no longer matches the divider count).
         // This is what makes a saved default apply to brand-new workspaces too, not just existing ones.
+        //
+        // Only the built-in fallback is pinned-pane aware (it reserves a fixed pane's thickness, #85);
+        // the saved-default branch places dividers straight from stored ratios. A pinned pane stays
+        // slim on *that* path too, but via `NSSplitViewItem.maximumThickness` re-clamping the divider
+        // after `setPosition` — not this geometry. So a stale default that wants the commands bar tall
+        // still gets clamped to its cap; the two terminals may just come out slightly unequal there.
         let positions = savedDefaultPositions(total: total) ?? SplitLayout.defaultPositions(
             total: total,
             weights: weights,
+            fixedThicknesses: fixedThicknesses.count == weights.count
+                ? fixedThicknesses
+                : Array(repeating: nil, count: weights.count),
             dividerThickness: splitView.dividerThickness
         )
         // Not enough room to place dividers yet — don't latch; a later, larger layout pass retries.
@@ -336,25 +383,58 @@ final class SplitViewController: NSSplitViewController {
 enum SplitLayout {
     /// Divider coordinates that split `total` between panes in proportion to `weights`, accounting
     /// for the space the dividers themselves occupy. Returns one coordinate per divider
-    /// (`weights.count - 1` of them).
+    /// (`weights.count - 1` of them). All panes are flexible — a convenience overload of the
+    /// fixed-aware variant below with no pinned panes.
     static func defaultPositions(total: CGFloat, weights: [CGFloat], dividerThickness: CGFloat) -> [CGFloat] {
-        guard weights.count > 1 else { return [] }
-        // Every pane needs a positive share; a zero or negative weight is malformed input that would
-        // otherwise yield zero-width or out-of-order panes.
-        guard weights.allSatisfy({ $0 > 0 }) else { return [] }
-        let totalWeight = weights.reduce(0, +)
+        defaultPositions(
+            total: total,
+            weights: weights,
+            fixedThicknesses: Array(repeating: nil, count: weights.count),
+            dividerThickness: dividerThickness
+        )
+    }
 
-        let usable = total - dividerThickness * CGFloat(weights.count - 1)
-        // No room left for the panes once the dividers are accounted for — return nothing so the
-        // caller leaves AppKit's own layout in place rather than placing decreasing/negative dividers.
+    /// Divider coordinates for a split where some panes are *pinned* to a fixed thickness (#85) and
+    /// the rest share the remaining space by `weight`. `fixedThicknesses[i]` is the pinned extent of
+    /// pane `i`, or nil when it flexes. Pinned panes reserve their exact thickness up front so a fixed
+    /// strip (the commands bar) doesn't distort the flexible panes' shares — the two terminals stay
+    /// equal around a pinned bar rather than the bar stealing a weighted third and then being clamped.
+    /// Returns one coordinate per divider, or `[]` when the input is malformed or there's no room.
+    static func defaultPositions(
+        total: CGFloat,
+        weights: [CGFloat],
+        fixedThicknesses: [CGFloat?],
+        dividerThickness: CGFloat
+    ) -> [CGFloat] {
+        guard weights.count > 1, fixedThicknesses.count == weights.count else { return [] }
+        // A flexible pane needs a positive weight; a zero or negative one is malformed input that
+        // would otherwise yield zero-width or out-of-order panes. A pinned pane's weight is unused.
+        let flexibleIndices = weights.indices.filter { fixedThicknesses[$0] == nil }
+        guard flexibleIndices.allSatisfy({ weights[$0] > 0 }) else { return [] }
+        // Pinned thicknesses must be non-negative and there must be at least one flexible pane to
+        // absorb the remainder — an all-pinned split has no well-defined weighted layout.
+        let reserved = fixedThicknesses.compactMap { $0 }
+        guard reserved.allSatisfy({ $0 >= 0 }), !flexibleIndices.isEmpty else { return [] }
+        let totalFlexWeight = flexibleIndices.reduce(CGFloat(0)) { $0 + weights[$1] }
+        guard totalFlexWeight > 0 else { return [] }
+
+        let usable = total
+            - dividerThickness * CGFloat(weights.count - 1)
+            - reserved.reduce(0, +)
+        // No room left for the flexible panes once dividers and pinned strips are accounted for —
+        // return nothing so the caller leaves AppKit's own layout in place rather than placing
+        // decreasing/negative dividers.
         guard usable > 0 else { return [] }
 
+        // Walk the panes accumulating each one's extent (a pinned thickness, or a weighted share of
+        // `usable`), emitting a divider coordinate after every pane but the last.
         var positions: [CGFloat] = []
-        var cumulativeWeight: CGFloat = 0
+        var paneExtent: CGFloat = 0
         for index in 0..<(weights.count - 1) {
-            cumulativeWeight += weights[index]
-            let paneSpan = usable * (cumulativeWeight / totalWeight)
-            positions.append(paneSpan + dividerThickness * CGFloat(index))
+            paneExtent += fixedThicknesses[index] ?? usable * (weights[index] / totalFlexWeight)
+            // Divider `index` sits after pane `index`, so `index` dividers precede it — the same
+            // cumulative-extent convention as `SplitViewController.currentDividerPositions()`.
+            positions.append(paneExtent + dividerThickness * CGFloat(index))
         }
         return positions
     }

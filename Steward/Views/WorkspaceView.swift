@@ -110,15 +110,22 @@ struct WorkspaceView: View {
         }
     }
 
+    /// Fixed height of the pinned custom-commands bar (#85), in points. Sized to comfortably fit the
+    /// single row of command buttons plus the bar's vertical padding, so nothing clips; the bar is
+    /// pinned to exactly this (min == max thickness) rather than sharing the vertical flex.
+    private let commandsBarHeight: CGFloat = 44
+
     /// The two terminal panes, once the session has been resolved. Shows nothing for the
     /// single frame before `.task` runs on first appearance.
     @ViewBuilder
     private var terminalColumn: some View {
         if let session {
-            // Per-workspace autosave so each workspace remembers its own claude/commands/shell split
-            // heights across switches and restarts (issue #26). The commands bar (#29) sits between
-            // the two terminals with a small default weight so it starts as a slim strip; the two
-            // terminals keep the larger, equal shares.
+            // Per-workspace autosave so each workspace remembers its own claude/shell split heights
+            // across switches and restarts (issue #26). The commands bar (#29) sits between the two
+            // terminals, *pinned* to a fixed height (min == max, #85) so it's always a slim strip —
+            // it's a single row of buttons with no reason to be resizable, and pinning stops it from
+            // seeding tall on a fresh worktree (where a stale/absent saved default would otherwise let
+            // it take a third of the column). The two terminals keep all the flex, equal by default.
             SplitView(
                 axis: .vertical,
                 autosaveName: SplitView.terminalsAutosaveName(for: workspace.id),
@@ -128,7 +135,7 @@ struct WorkspaceView: View {
                             .paneHighlight(.claude, focus: paneFocus)
                             .onAppear { paneFocus.register(session.claude.terminalView, as: .claude) }
                     },
-                    SplitView.Pane(minThickness: 40, weight: 0.2) {
+                    SplitView.Pane(minThickness: commandsBarHeight, maxThickness: commandsBarHeight) {
                         WorkspaceCommandsView(
                             commands: workspace.commandList,
                             onRun: { session.shell.runInWorkspaceRoot($0.command) },
