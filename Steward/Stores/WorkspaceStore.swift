@@ -311,6 +311,17 @@ final class WorkspaceStore: ObservableObject {
         save()
     }
 
+    /// Set the GitHub issues/PR pane toggles (#94) of the workspace with `id` and persist. Used by the
+    /// per-workspace settings sheet. No-op if the id isn't present, or while `canMutate` is false (the
+    /// unparseable-config guard the other mutations share). Both values are written together — the sheet
+    /// edits them as a pair — so a single settings change persists once.
+    func setGitHubPanes(issuesEnabled: Bool, pullRequestsEnabled: Bool, for id: Workspace.ID) {
+        guard canMutate, let index = workspaces.firstIndex(where: { $0.id == id }) else { return }
+        workspaces[index].issuesEnabled = issuesEnabled
+        workspaces[index].pullRequestsEnabled = pullRequestsEnabled
+        save()
+    }
+
     /// Reorder workspaces and persist. Matches SwiftUI `List.onMove`. No-op while
     /// `canMutate` is false.
     func move(fromOffsets source: IndexSet, toOffset destination: Int) {

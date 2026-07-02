@@ -90,6 +90,11 @@ struct WorkspaceListView: View {
     /// lists every archived worktree with unarchive / permanent-delete actions.
     @State private var showingArchive = false
 
+    /// The workspace whose per-workspace settings sheet (#94) is open, or nil when closed. Opened from a
+    /// top-level workspace row's right-click "Workspace Settings…" menu; drives a `.sheet(item:)` so it
+    /// survives the row re-rendering underneath it.
+    @State private var settingsWorkspace: Workspace?
+
     /// Worktree add/remove failure messages to show in an alert (#55) — most often git refusing to
     /// remove a worktree with uncommitted changes. A list (not a single value) so two operations
     /// failing close together don't overwrite each other. Empty when there's nothing to show.
@@ -322,7 +327,11 @@ struct WorkspaceListView: View {
                 // mutable (otherwise `addWorktree` would no-op behind `canMutate`).
                 onAddWorktree: isRepo && store.canMutate
                     ? { createWorktree(for: workspace) } : nil,
-                isCreatingWorktree: creatingWorktreeParentIDs.contains(workspace.id)
+                isCreatingWorktree: creatingWorktreeParentIDs.contains(workspace.id),
+                // Right-click "Workspace Settings…" (#94), or nil (no menu) while the config is
+                // unparseable — `setGitHubPanes` would no-op behind `canMutate`, so offering the sheet
+                // would silently discard the change.
+                onOpenSettings: store.canMutate ? { settingsWorkspace = workspace } : nil
             )
         case .worktree(let worktree):
             let branch = branchDetector.branchByID[worktree.id]
@@ -437,6 +446,17 @@ struct WorkspaceListView: View {
                 deletingIDs: removingWorktreeIDs,
                 onDelete: { permanentlyDeleteWorktree($0, force: false) }
             )
+        }
+        // The per-workspace settings sheet (#94): the GitHub issues/PR toggles for the right-clicked
+        // workspace. Edits are committed together on Done through `store.setGitHubPanes`, which reloads
+        // the detail (the store publishes a new workspace value) so the panes react immediately.
+        .sheet(item: $settingsWorkspace) { workspace in
+            WorkspaceSettingsView(workspace: workspace) { issuesEnabled, pullRequestsEnabled in
+                store.setGitHubPanes(
+                    issuesEnabled: issuesEnabled,
+                    pullRequestsEnabled: pullRequestsEnabled,
+                    for: workspace.id)
+            }
         }
         // Confirm before archiving a *dirty* worktree (#89): archiving keeps it on disk now, but the
         // 1-week auto-purge force-removes it, discarding the uncommitted work — so warn first. Hosted
@@ -590,6 +610,11 @@ struct WorkspaceListView: View {
                 // cached detection (a missing id reads as "not yet a repo" until the first refresh lands,
                 // matching the badge). A linked worktree has a `.git` file, so it reads as a repo.
                 isGitRepository: isGitRepository(workspace),
+                // Per-workspace GitHub pane toggles (#94) from the settings sheet, defaulting to on for a
+                // workspace that never touched them. Both off hides the bottom pane; one off shows both
+                // panes with a "turned off" message on the disabled side.
+                showsIssues: workspace.showsIssues,
+                showsPullRequests: workspace.showsPullRequests,
                 // Offer the issues-pane "open in a new worktree" action (#80) only when this
                 // workspace resolves to a top-level git repo we can branch from; otherwise nil hides
                 // the context menu item. The closure captures this specific workspace so the worktree
@@ -1109,6 +1134,11 @@ private struct WorkspaceRow: View {
     /// and is disabled so a second click can't spawn a duplicate.
     let isCreatingWorktree: Bool
 
+    /// Right-click "Workspace Settings…" action (#94) opening the per-workspace settings sheet, or nil to
+    /// omit the menu — nil while the config is unparseable. When nil no context menu is attached at all,
+    /// so a right-click doesn't pop an empty menu.
+    let onOpenSettings: (() -> Void)?
+
     /// Observed so the status dot tracks `runningWorkspaceIDs` as panes start and stop. The
     /// manager is a shared singleton this row doesn't own, so `@ObservedObject` (not
     /// `@StateObject`) is correct.
@@ -1142,6 +1172,9 @@ private struct WorkspaceRow: View {
             }
         }
         .padding(.vertical, 2)
+        // Only attach the menu when there's an action, so an unparseable config (`onOpenSettings` nil)
+        // doesn't pop an empty menu on right-click — matching the worktree row's rename-menu handling.
+        .modifier(WorkspaceSettingsContextMenu(onOpenSettings: onOpenSettings))
     }
 
     /// The trailing "+" that creates a worktree, or a spinner while one is being created (#55).
@@ -1320,6 +1353,24 @@ private struct RenameContextMenu: ViewModifier {
             content.contextMenu {
                 Button("Rename Branch…", action: onRename)
                     .disabled(isRenaming)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// Attaches a top-level workspace row's "Workspace Settings…" context menu (#94) only when there's an
+/// action, leaving the row menu-less otherwise so a right-click doesn't pop an empty menu. Packaged as
+/// a `ViewModifier` to keep the conditional attach out of the row's `body`, mirroring
+/// `RenameContextMenu`.
+private struct WorkspaceSettingsContextMenu: ViewModifier {
+    let onOpenSettings: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let onOpenSettings {
+            content.contextMenu {
+                Button("Workspace Settings…", action: onOpenSettings)
             }
         } else {
             content

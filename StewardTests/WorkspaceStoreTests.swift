@@ -280,6 +280,69 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: configURL, encoding: .utf8), "{ not valid json5 [")
     }
 
+    // MARK: - GitHub pane toggles (#94)
+
+    /// `setGitHubPanes` persists the issues/PR toggles for the targeted workspace and they round-trip
+    /// through a reload; the other workspace is untouched.
+    func testSetGitHubPanesPersistsAcrossReload() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
+        store.add(Workspace(id: "b", name: "Bravo", path: "~/b"))
+
+        store.setGitHubPanes(issuesEnabled: false, pullRequestsEnabled: true, for: "a")
+
+        let reloaded = WorkspaceStore(configURL: configURL).workspaces
+        let a = reloaded.first { $0.id == "a" }
+        XCTAssertEqual(a?.issuesEnabled, false)
+        XCTAssertEqual(a?.pullRequestsEnabled, true)
+        XCTAssertEqual(a?.showsIssues, false)
+        XCTAssertEqual(a?.showsPullRequests, true)
+        // The other workspace keeps its defaults (nil → on).
+        let b = reloaded.first { $0.id == "b" }
+        XCTAssertNil(b?.issuesEnabled)
+        XCTAssertNil(b?.pullRequestsEnabled)
+        XCTAssertEqual(b?.showsIssues, true)
+        XCTAssertEqual(b?.showsPullRequests, true)
+    }
+
+    /// A config without the toggle keys decodes to nil, which `showsIssues`/`showsPullRequests` collapse
+    /// to on — the no-migration path for hand-written/older configs that predate the fields.
+    func testAbsentGitHubTogglesDecodeToOn() throws {
+        try writeConfig("""
+        { "workspaces": [ { "id": "a", "name": "Alpha", "path": "~/a" } ] }
+        """)
+
+        let workspace = try XCTUnwrap(WorkspaceStore(configURL: configURL).workspaces.first)
+        XCTAssertNil(workspace.issuesEnabled)
+        XCTAssertNil(workspace.pullRequestsEnabled)
+        XCTAssertTrue(workspace.showsIssues)
+        XCTAssertTrue(workspace.showsPullRequests)
+    }
+
+    /// `setGitHubPanes` for an unknown id is a no-op — it neither crashes nor rewrites the file.
+    func testSetGitHubPanesUnknownIDIsNoOp() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
+
+        store.setGitHubPanes(issuesEnabled: false, pullRequestsEnabled: false, for: "missing")
+
+        let a = WorkspaceStore(configURL: configURL).workspaces.first
+        XCTAssertNil(a?.issuesEnabled)
+        XCTAssertNil(a?.pullRequestsEnabled)
+    }
+
+    /// `setGitHubPanes` is refused while the config is unparseable, like the other mutations: the
+    /// recoverable hand-edit on disk is never clobbered.
+    func testSetGitHubPanesIsRefusedWhileConfigUnparseable() throws {
+        try writeConfig("{ not valid json5 [")
+        let store = WorkspaceStore(configURL: configURL)
+        XCTAssertFalse(store.canMutate)
+
+        store.setGitHubPanes(issuesEnabled: false, pullRequestsEnabled: false, for: "a")
+
+        XCTAssertEqual(try String(contentsOf: configURL, encoding: .utf8), "{ not valid json5 [")
+    }
+
     // MARK: - Malformed-file safety
 
     /// A malformed file surfaces an error, keeps the app usable, and — critically — is

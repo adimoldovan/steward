@@ -33,6 +33,18 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// `commandList` for the nil-collapsed array.
     var commands: [WorkspaceCommand]?
 
+    /// Whether the GitHub *issues* pane fetches and shows issues for this workspace (#94). Toggled from
+    /// the per-workspace settings sheet. Absent in hand-written/older configs, so it decodes to nil,
+    /// which reads as *on* — read `showsIssues` for the nil-collapsed value. Off means the pane isn't
+    /// fetched at all: when both this and `pullRequestsEnabled` are off the whole GitHub pane is hidden;
+    /// when only one is off both panes still show side by side, the off one displaying a "turned off"
+    /// message instead of a list.
+    var issuesEnabled: Bool?
+
+    /// Whether the GitHub *pull-requests* pane fetches and shows PRs for this workspace (#94). Same
+    /// semantics, defaulting, and interaction with `issuesEnabled` as above — read `showsPullRequests`.
+    var pullRequestsEnabled: Bool?
+
     /// When this worktree was archived (#89), or nil when it's active. Archiving is an app-only soft
     /// delete: the worktree leaves the sidebar and moves to the archive modal, but nothing changes on
     /// disk (`git worktree remove` runs only on a later permanent delete). The timestamp doubles as
@@ -49,6 +61,8 @@ struct Workspace: Identifiable, Codable, Hashable {
         editor: Editor? = nil,
         parentID: String? = nil,
         commands: [WorkspaceCommand]? = nil,
+        issuesEnabled: Bool? = nil,
+        pullRequestsEnabled: Bool? = nil,
         archivedAt: Date? = nil
     ) {
         self.id = id
@@ -58,6 +72,8 @@ struct Workspace: Identifiable, Codable, Hashable {
         self.editor = editor
         self.parentID = parentID
         self.commands = commands
+        self.issuesEnabled = issuesEnabled
+        self.pullRequestsEnabled = pullRequestsEnabled
         self.archivedAt = archivedAt
     }
 
@@ -70,6 +86,16 @@ struct Workspace: Identifiable, Codable, Hashable {
     var commandList: [WorkspaceCommand] {
         commands ?? []
     }
+
+    /// Whether the GitHub issues pane should fetch and show for this workspace (#94), collapsing the
+    /// optional `issuesEnabled` to a plain Bool: an absent value (hand-written/older config, or a
+    /// workspace that never touched the setting) reads as *on*. Keeps every reader from re-spelling the
+    /// `?? true` default.
+    var showsIssues: Bool { issuesEnabled ?? true }
+
+    /// Whether the GitHub pull-requests pane should fetch and show for this workspace (#94). Same
+    /// nil-collapses-to-on default as `showsIssues`.
+    var showsPullRequests: Bool { pullRequestsEnabled ?? true }
 
     /// `path` with a leading `~` expanded — the form to hand to the shell/FileManager.
     /// PLAN.md, "Edge cases": expand `~` before any use.

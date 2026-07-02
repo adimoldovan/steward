@@ -32,6 +32,16 @@ struct WorkspaceView: View {
     /// can't silently forget the wiring and suppress the panes.
     let isGitRepository: Bool
 
+    /// Whether this workspace's GitHub *issues* pane is turned on (#94), from its per-workspace settings.
+    /// When both this and `showsPullRequests` are off the whole bottom GitHub pane is hidden; when only
+    /// one is off both panes still render side by side, the off one showing a "turned off" message.
+    /// Supplied by `WorkspaceListView` from the workspace's `showsIssues` (defaulting to on).
+    let showsIssues: Bool
+
+    /// Whether this workspace's GitHub *pull-requests* pane is turned on (#94). Same source and pairing
+    /// semantics as `showsIssues`.
+    let showsPullRequests: Bool
+
     /// Right-click action for the issues pane's "open in a new worktree" (#80), forwarded down to
     /// `GitHubIssuesView`. Supplied by `WorkspaceListView` (which owns the store/selection); nil when
     /// this workspace has no top-level git repo to branch from or the config is unparseable.
@@ -86,6 +96,8 @@ struct WorkspaceView: View {
                     focus: paneFocus,
                     showsIssuesPane: showsIssuesPane,
                     isGitRepository: isGitRepository,
+                    showsIssues: showsIssues,
+                    showsPullRequests: showsPullRequests,
                     onOpenIssueInWorktree: onOpenIssueInWorktree,
                     onOpenPullRequestInWorktree: onOpenPullRequestInWorktree
                 ) {
@@ -239,6 +251,15 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// issues/PRs pane) — a non-git folder has neither local diffs nor a remote to list.
     let isGitRepository: Bool
 
+    /// Whether the GitHub *issues* pane is turned on for this workspace (#94). Gates the bottom pane's
+    /// presence together with `showsPullRequests` (both off → no bottom pane) and, when the pane is
+    /// shown, whether the issues side fetches or displays a "turned off" message.
+    let showsIssues: Bool
+
+    /// Whether the GitHub *pull-requests* pane is turned on for this workspace (#94). Pairs with
+    /// `showsIssues` exactly as above.
+    let showsPullRequests: Bool
+
     /// Issues-pane "open in a new worktree" action (#80), forwarded to `GitHubIssuesView`; nil hides
     /// that context menu item.
     let onOpenIssueInWorktree: ((GitHubIssue) -> Void)?
@@ -256,6 +277,8 @@ private struct WorkspaceSplit<Terminals: View>: View {
         focus: PaneFocusModel,
         showsIssuesPane: Bool,
         isGitRepository: Bool,
+        showsIssues: Bool,
+        showsPullRequests: Bool,
         onOpenIssueInWorktree: ((GitHubIssue) -> Void)?,
         onOpenPullRequestInWorktree: ((GitHubPullRequest) -> Void)?,
         @ViewBuilder terminals: () -> Terminals
@@ -268,6 +291,8 @@ private struct WorkspaceSplit<Terminals: View>: View {
         self.focus = focus
         self.showsIssuesPane = showsIssuesPane
         self.isGitRepository = isGitRepository
+        self.showsIssues = showsIssues
+        self.showsPullRequests = showsPullRequests
         self.onOpenIssueInWorktree = onOpenIssueInWorktree
         self.onOpenPullRequestInWorktree = onOpenPullRequestInWorktree
         self.terminals = terminals()
@@ -298,11 +323,13 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// The middle column: the file viewer, with the GitHub issues/PRs pane below it only on the main
     /// worktree of a git repository. It's hidden on a linked worktree (`showsIssuesPane == false`,
     /// #78) — scoped to one issue/PR, so the repo-wide list adds nothing — and on a non-git workspace
-    /// (`isGitRepository == false`, #84), which has no remote and thus no issues/PRs to list. In either
-    /// case the viewer takes the whole column with no bottom pane.
+    /// (`isGitRepository == false`, #84), which has no remote and thus no issues/PRs to list. It's also
+    /// hidden when *both* per-workspace toggles are off (#94) — nothing to show. When only one is off the
+    /// pane stays, the off side showing a "turned off" message (handled inside the GitHub views). In any
+    /// hidden case the viewer takes the whole column with no bottom pane.
     @ViewBuilder
     private var middleColumn: some View {
-        if showsIssuesPane && isGitRepository {
+        if showsIssuesPane && isGitRepository && (showsIssues || showsPullRequests) {
             // Split vertically: the file viewer on top, the GitHub issues pane below (#34). Per-workspace
             // autosave so its divider height persists like the others (#26); the viewer gets the larger
             // default share.
@@ -348,12 +375,14 @@ private struct WorkspaceSplit<Terminals: View>: View {
                 SplitView.Pane(minThickness: 120, weight: 1) {
                     GitHubIssuesView(
                         root: root,
+                        enabled: showsIssues,
                         onOpenInWorktree: onOpenIssueInWorktree
                     )
                 },
                 SplitView.Pane(minThickness: 120, weight: 1) {
                     GitHubPullRequestsView(
                         root: root,
+                        enabled: showsPullRequests,
                         onOpenInWorktree: onOpenPullRequestInWorktree
                     )
                 },
