@@ -235,4 +235,90 @@ final class FileNodeTests: XCTestCase {
         let node = try XCTUnwrap((rootNode.children ?? []).first { $0.name == "a.txt" })
         XCTAssertEqual(node.id, node.url)
     }
+
+    // MARK: - Reveal path (#91)
+
+    /// A nested file's reveal path is every ancestor directory, outermost-first — the folders the
+    /// browser expands to bring the row into view when its tab is focused.
+    func testDirectoriesToRevealListsAncestorsOutermostFirst() throws {
+        try makeFile("src/app/main.swift")
+        let target = tempDir.appendingPathComponent("src/app/main.swift")
+
+        let directories = rootNode.directoriesToReveal(target)
+
+        XCTAssertEqual(directories.map(\.lastPathComponent), ["src", "app"])
+    }
+
+    /// Each returned URL is the *node's own* URL (a listed directory carries no trailing slash), not a
+    /// reconstructed parent — that identity is what `BrowserExpansion` keys its per-folder state on.
+    func testDirectoriesToRevealReturnsNodeURLs() throws {
+        try makeFile("src/app/main.swift")
+        let target = tempDir.appendingPathComponent("src/app/main.swift")
+        let src = try XCTUnwrap((rootNode.children ?? []).first { $0.name == "src" })
+        let app = try XCTUnwrap((src.children ?? []).first { $0.name == "app" })
+
+        let directories = rootNode.directoriesToReveal(target)
+
+        XCTAssertEqual(directories, [src.url, app.url])
+    }
+
+    /// A file directly under the root has no ancestors to expand — its row is always shown.
+    func testDirectoriesToRevealIsEmptyForTopLevelFile() throws {
+        try makeFile("readme.md")
+        let target = tempDir.appendingPathComponent("readme.md")
+
+        XCTAssertTrue(rootNode.directoriesToReveal(target).isEmpty)
+    }
+
+    /// A target that isn't in the tree yields no directories rather than a partial or crashing walk.
+    func testDirectoriesToRevealIsEmptyForMissingTarget() throws {
+        try makeFile("src/main.swift")
+        let target = tempDir.appendingPathComponent("other/ghost.swift")
+
+        XCTAssertTrue(rootNode.directoriesToReveal(target).isEmpty)
+    }
+
+    /// The walk descends the full chain and stops at the file's parent, returning every directory
+    /// above it — a deep nesting still yields each level, outermost-first.
+    func testDirectoriesToRevealWalksTheFullChain() throws {
+        try makeFile("a/b/c/deep.txt")
+        let target = tempDir.appendingPathComponent("a/b/c/deep.txt")
+
+        XCTAssertEqual(
+            rootNode.directoriesToReveal(target).map(\.lastPathComponent),
+            ["a", "b", "c"]
+        )
+    }
+
+    /// A sibling whose name is a prefix of the target's ancestor isn't mistaken for it: `src` must
+    /// not match a target under `src-lib`. This locks in the `hasPrefix(childPath + "/")` boundary —
+    /// without the trailing slash, `src` would swallow `src-lib`.
+    func testDirectoriesToRevealDoesNotMatchSiblingWithSharedPrefix() throws {
+        try makeFile("src/keep.swift")
+        try makeFile("src-lib/app/main.swift")
+        let target = tempDir.appendingPathComponent("src-lib/app/main.swift")
+
+        XCTAssertEqual(
+            rootNode.directoriesToReveal(target).map(\.lastPathComponent),
+            ["src-lib", "app"],
+            "the prefix sibling `src` must not appear on `src-lib`'s reveal path"
+        )
+    }
+
+    /// A target *under* a symlinked directory isn't reachable: symlinks are leaves (never descended
+    /// into, the cycle guard), so the walk finds no node on the path and returns no directories —
+    /// there is no expandable tree to reveal it through.
+    func testDirectoriesToRevealReturnsEmptyForTargetBeneathSymlink() throws {
+        try makeDir("real/nested")
+        try makeFile("real/nested/file.txt")
+        let link = tempDir.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(
+            at: link, withDestinationURL: tempDir.appendingPathComponent("real"))
+
+        // A path that goes *through* the symlink (`link/nested/file.txt`) can't be revealed via tree
+        // expansion, since `link` is a leaf node.
+        let target = link.appendingPathComponent("nested/file.txt")
+
+        XCTAssertTrue(rootNode.directoriesToReveal(target).isEmpty)
+    }
 }

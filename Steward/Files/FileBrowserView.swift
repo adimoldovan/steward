@@ -96,6 +96,11 @@ struct FileBrowserView: View {
     /// pending. Presented separately from the two action alerts so a failure is always surfaced.
     @State private var operationError: String?
 
+    /// Whether the launch-restore reveal has already run for this mount (#91). Set on the first
+    /// `onAppear` so a later reappearance doesn't re-reveal the active file; reset only when the view
+    /// is rebuilt (a workspace switch), which is exactly when a fresh reveal is wanted.
+    @State private var didInitialReveal = false
+
     var body: some View {
         Group {
             if let rootNode {
@@ -130,6 +135,36 @@ struct FileBrowserView: View {
     private func selectionChanged(to newValue: URL?) {
         guard let newValue, newValue != activeURL, Self.isOpenable(newValue) else { return }
         onOpen(newValue)
+    }
+
+    /// Expand the active file's ancestor folders and scroll its row into view (#91), so focusing a
+    /// pinned file view — a tab-bar click, a command-palette open, or the launch-restore of the
+    /// active tab (#38) — reveals it in the tree rather than leaving the highlight on a collapsed,
+    /// off-screen row. A no-op when no file is active (nothing selected, or a diff tab, whose
+    /// `activeURL` reads nil) or before the tree has loaded.
+    private func revealActiveFile(using proxy: ScrollViewProxy) {
+        guard let rootNode, let target = activeURL else { return }
+        for directory in rootNode.directoriesToReveal(target) {
+            expansion.folder(for: directory).isExpanded = true
+        }
+        scrollIntoView(target, using: proxy, retriesRemaining: 3)
+    }
+
+    /// Scroll the tree so `target`'s row is visible. Deferred to a later runloop turn because the
+    /// ancestor expansion in `revealActiveFile` realizes that row on the *next* update — scrolling
+    /// synchronously would target a row not yet in the list. Retried a few times so a deep ancestor
+    /// chain whose rows realize across more than one pass still lands: `scrollTo` to an absent id is
+    /// a harmless no-op, to a visible one it does nothing (no recentering with the default anchor),
+    /// so the extra attempts neither jump an already-shown row nor fight the user. `self` is a value
+    /// type, so the `Task` closes over a cheap copy (no lifetime to extend); if a workspace switch
+    /// discards this view mid-defer, the captured `proxy` just points at a gone list and `scrollTo`
+    /// no-ops.
+    private func scrollIntoView(_ target: URL, using proxy: ScrollViewProxy, retriesRemaining: Int) {
+        Task { @MainActor in
+            proxy.scrollTo(target)
+            guard retriesRemaining > 0 else { return }
+            scrollIntoView(target, using: proxy, retriesRemaining: retriesRemaining - 1)
+        }
     }
 
     /// Whether selecting `url` should open it in the viewer. False only for a *real* directory;
@@ -209,65 +244,86 @@ struct FileBrowserView: View {
     /// each `FileNodeRow` then recurses through `children`, lazily loading each directory as it's
     /// expanded and driving expansion off `expansion`.
     private func tree(of rootNode: FileNode) -> some View {
-        List(selection: $listSelection) {
-            ForEach(rootNode.children ?? []) { node in
-                FileNodeRow(
-                    node: node,
-                    root: root,
-                    expansion: expansion,
-                    onSelect: { listSelection = $0 },
-                    onOpenInNewTab: onOpenInNewTab,
-                    onRename: beginRename,
-                    onDelete: { pendingDelete = $0 }
-                )
+        // Wrapped in a `ScrollViewReader` so focusing a file view can scroll its row into view (#91);
+        // the proxy reaches every modifier below, including the `activeURL`/appear reveal triggers.
+        ScrollViewReader { proxy in
+            List(selection: $listSelection) {
+                ForEach(rootNode.children ?? []) { node in
+                    FileNodeRow(
+                        node: node,
+                        root: root,
+                        expansion: expansion,
+                        onSelect: { listSelection = $0 },
+                        onOpenInNewTab: onOpenInNewTab,
+                        onRename: beginRename,
+                        onDelete: { pendingDelete = $0 }
+                    )
+                }
             }
-        }
-        .listStyle(.sidebar)
-        // Rename (#73): a single text-field alert for the whole tree, targeting `pendingRename`.
-        .alert(
-            "Rename “\(pendingRename?.lastPathComponent ?? "")”",
-            isPresented: presenting($pendingRename),
-            presenting: pendingRename
-        ) { url in
-            TextField("Name", text: $renameText)
-            Button("Rename") { commitRename(url) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Enter a new name.")
-        }
-        // Delete (#73): move-to-Trash is recoverable but still confirmed, so a mis-click can't drop a
-        // file (or a whole folder's subtree) unseen.
-        .alert(
-            "Move “\(pendingDelete?.lastPathComponent ?? "")” to the Trash?",
-            isPresented: presenting($pendingDelete),
-            presenting: pendingDelete
-        ) { url in
-            Button("Move to Trash", role: .destructive) { commitDelete(url) }
-            Button("Cancel", role: .cancel) {}
-        } message: { url in
-            Text(deleteMessage(for: url))
-        }
-        // Any rename/trash failure surfaces here rather than failing silently.
-        .alert(
-            "Operation Failed",
-            isPresented: presenting($operationError),
-            presenting: operationError
-        ) { _ in
-            Button("OK", role: .cancel) {}
-        } message: { message in
-            Text(message)
-        }
-        // Open the picked file after the update pass (publishing `activeURL` is legal here).
-        .onChange(of: listSelection) { _, newValue in selectionChanged(to: newValue) }
-        // Keep the highlight tracking the active file when it changes from elsewhere — an in-viewer
-        // tab switch or close. The `!=` guard makes this a no-op echo when they already agree.
-        .onChange(of: activeURL) { _, newValue in
-            if listSelection != newValue { listSelection = newValue }
-        }
-        .onAppear { listSelection = activeURL }
-        .overlay {
-            if (rootNode.children ?? []).isEmpty {
-                ContentUnavailableView("Empty Folder", systemImage: "folder")
+            .listStyle(.sidebar)
+            // Rename (#73): a single text-field alert for the whole tree, targeting `pendingRename`.
+            .alert(
+                "Rename “\(pendingRename?.lastPathComponent ?? "")”",
+                isPresented: presenting($pendingRename),
+                presenting: pendingRename
+            ) { url in
+                TextField("Name", text: $renameText)
+                Button("Rename") { commitRename(url) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("Enter a new name.")
+            }
+            // Delete (#73): move-to-Trash is recoverable but still confirmed, so a mis-click can't drop
+            // a file (or a whole folder's subtree) unseen.
+            .alert(
+                "Move “\(pendingDelete?.lastPathComponent ?? "")” to the Trash?",
+                isPresented: presenting($pendingDelete),
+                presenting: pendingDelete
+            ) { url in
+                Button("Move to Trash", role: .destructive) { commitDelete(url) }
+                Button("Cancel", role: .cancel) {}
+            } message: { url in
+                Text(deleteMessage(for: url))
+            }
+            // Any rename/trash failure surfaces here rather than failing silently.
+            .alert(
+                "Operation Failed",
+                isPresented: presenting($operationError),
+                presenting: operationError
+            ) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { message in
+                Text(message)
+            }
+            // Open the picked file after the update pass (publishing `activeURL` is legal here).
+            .onChange(of: listSelection) { _, newValue in selectionChanged(to: newValue) }
+            // Keep the highlight tracking the active file when it changes from elsewhere — an in-viewer
+            // tab switch, a command-palette open, or a close. The `!=` guard makes this a no-op echo
+            // when they already agree, so the browser's *own* row click (which set `listSelection`
+            // first) doesn't re-reveal and recenter a row the user just clicked; only an outside change
+            // does.
+            .onChange(of: activeURL) { _, newValue in
+                guard listSelection != newValue else { return }
+                listSelection = newValue
+                revealActiveFile(using: proxy)
+            }
+            .onAppear {
+                listSelection = activeURL
+                // Reveal the restored active file *once* per mount (#91): `onChange(of: activeURL)`
+                // won't fire for a value already set when the browser first mounts (launch restore,
+                // #38). Gated so a later reappearance — a split hiding/showing this column, say —
+                // doesn't re-expand a folder the user has since collapsed or re-yank the scroll. A
+                // workspace switch rebuilds this view (`.id(workspaceRootURL)` upstream), resetting the
+                // flag, so the new workspace's active file is revealed too.
+                if !didInitialReveal {
+                    didInitialReveal = true
+                    revealActiveFile(using: proxy)
+                }
+            }
+            .overlay {
+                if (rootNode.children ?? []).isEmpty {
+                    ContentUnavailableView("Empty Folder", systemImage: "folder")
+                }
             }
         }
     }

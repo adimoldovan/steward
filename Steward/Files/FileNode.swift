@@ -125,6 +125,39 @@ final class FileNode: @MainActor Identifiable {
             .sorted(by: ordered)
     }
 
+    /// The directories that must be expanded to reveal `target` in the tree rooted at this node,
+    /// outermost-first (#91). Walks the (lazily-loaded) node tree matching by path and returns each
+    /// matched directory's **own** `url` — the exact identity `BrowserExpansion` keys its per-folder
+    /// state on. Reconstructing an ancestor URL wouldn't do: a listed directory URL carries no
+    /// trailing slash, but `deletingLastPathComponent()` adds one, so the two compare unequal and the
+    /// wrong (never-realized) folder state would be toggled.
+    ///
+    /// Returns `[]` when `target` is a direct child of this node (nothing to expand) or isn't found
+    /// beneath it. Descending reads each ancestor directory's contents once — the same disk work
+    /// expanding those folders by hand would do — and stops at the target's parent.
+    func directoriesToReveal(_ target: URL) -> [URL] {
+        let targetPath = target.standardizedFileURL.path
+        var ancestors: [URL] = []
+        var node = self
+        while let children = node.children {
+            // The child on the path to `target`: either the target itself (done) or the directory
+            // that contains it (expand it and descend). Comparing `.path` (not the URLs) sidesteps
+            // the trailing-slash mismatch above and normalizes `.`/`..` segments.
+            guard let next = children.first(where: { child in
+                let childPath = child.url.standardizedFileURL.path
+                return childPath == targetPath || (child.isDirectory && targetPath.hasPrefix(childPath + "/"))
+            }) else {
+                break  // no node on the path — `target` isn't in this tree
+            }
+            if next.url.standardizedFileURL.path == targetPath {
+                break  // reached the target; its ancestors are all collected
+            }
+            ancestors.append(next.url)
+            node = next
+        }
+        return ancestors
+    }
+
     /// Sort order for a directory listing: directories before files, then by name using a
     /// localized, case- and number-aware comparison (so `file2` sorts before `file10` and
     /// `Apps` next to `apps`) — the ordering a Finder/sidebar user expects.
