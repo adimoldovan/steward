@@ -24,7 +24,13 @@ echo "==> Regenerating Xcode project"
 xcodegen generate
 
 echo "==> Building Steward (Release)"
-xcodebuild \
+# DISABLE_SWIFTLINT: the CodeEdit dependencies bundle lukepistrol's SwiftLint
+# build-tool plugin, which registers a prebuild command whose declared
+# outputFilesDirectory ("Output") Xcode never finds, so the command is reported
+# as failed ("The folder \"Output\" doesn't exist.") and can fail the build.
+# These runs only lint the third-party sources, so skip them via the plugin's
+# own off-switch.
+DISABLE_SWIFTLINT=1 xcodebuild \
   -project Steward.xcodeproj \
   -scheme Steward \
   -configuration Release \
