@@ -452,7 +452,17 @@ private struct EditorPane: NSViewControllerRepresentable {
         )
         // Register the controller's root view: the text view that actually becomes first responder
         // is a descendant, so `PaneFocusModel.recompute` walks up to this and resolves `.editor`.
+        // Touching `controller.view` here also forces `loadView()`, so `scrollView` below is realized.
         focus.register(controller.view, as: .editor)
+        // Clip the scroll view to its bounds. CodeEditSourceEditor mounts the line-number gutter as a
+        // *floating* subview of the scroll view, sized to the full document height and pinned at a
+        // slightly-negative top (`origin.y = textView.origin.y - contentInsets.top`). Since macOS 14
+        // `NSView.clipsToBounds` defaults to **false**, so nothing clips that gutter frame against the
+        // scroll view, and its line numbers paint upward past the top edge — over the file-tab bar
+        // stacked directly above the editor (#88). The gutter clips *itself*, but that doesn't bound
+        // its position within the scroll view; clipping the scroll view does. Set after `loadView()`,
+        // since `scrollView` is an implicitly-unwrapped optional the controller only builds there.
+        controller.scrollView.clipsToBounds = true
         return controller
     }
 
@@ -921,13 +931,19 @@ private struct DiffTextView: NSViewControllerRepresentable {
     @AppStorage(EditorPreferences.wrapLinesKey) private var wrapLines = EditorPreferences.wrapLinesDefault
 
     func makeNSViewController(context: Context) -> TextViewController {
-        TextViewController(
+        let controller = TextViewController(
             string: text,
             language: .default,
             configuration: configuration,
             cursorPositions: [],
             highlightProviders: [DiffHighlightProvider()]
         )
+        // Clip the scroll view so the floating line-number gutter can't paint over the tab bar above
+        // the editor — same macOS-14 `clipsToBounds` default as `EditorPane` (#88). `loadViewIfNeeded`
+        // realizes `scrollView`, which the controller only builds in `loadView()`.
+        controller.loadViewIfNeeded()
+        controller.scrollView.clipsToBounds = true
+        return controller
     }
 
     func updateNSViewController(_ controller: TextViewController, context: Context) {
