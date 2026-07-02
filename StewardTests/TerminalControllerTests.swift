@@ -183,6 +183,52 @@ final class TerminalControllerTests: XCTestCase {
         XCTAssertNotEqual(layerBackground.components, [0, 0, 0, 1])
     }
 
+    // MARK: - Copy on select (#93)
+
+    /// Run `body` with a private, throwaway pasteboard so the tests never touch — or depend on —
+    /// the shared system clipboard. `withUniqueName()` mints a guaranteed-unique board; it is
+    /// released afterwards so the run doesn't accumulate entries in the pasteboard server.
+    private func withScratchPasteboard(_ body: (NSPasteboard) -> Void) {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        body(pasteboard)
+    }
+
+    /// A non-empty selection is written to the pasteboard, so selecting terminal text copies it
+    /// automatically without an explicit Copy (#93).
+    func testCopySelectionWritesNonEmptySelection() {
+        withScratchPasteboard { pasteboard in
+            XCTAssertTrue(ReadyDetectingTerminalView.copySelection("hello world", to: pasteboard))
+
+            XCTAssertEqual(pasteboard.string(forType: .string), "hello world")
+        }
+    }
+
+    /// A nil selection (SwiftTerm returns nil when the selection isn't active) is a no-op: it
+    /// must not clear or overwrite the clipboard, so deselecting never wipes what was copied.
+    func testCopySelectionIgnoresNilSelection() {
+        withScratchPasteboard { pasteboard in
+            pasteboard.clearContents()
+            pasteboard.setString("previously copied", forType: .string)
+
+            XCTAssertFalse(ReadyDetectingTerminalView.copySelection(nil, to: pasteboard))
+
+            XCTAssertEqual(pasteboard.string(forType: .string), "previously copied")
+        }
+    }
+
+    /// An empty-string selection is likewise a no-op and leaves the existing clipboard intact.
+    func testCopySelectionIgnoresEmptySelection() {
+        withScratchPasteboard { pasteboard in
+            pasteboard.clearContents()
+            pasteboard.setString("previously copied", forType: .string)
+
+            XCTAssertFalse(ReadyDetectingTerminalView.copySelection("", to: pasteboard))
+
+            XCTAssertEqual(pasteboard.string(forType: .string), "previously copied")
+        }
+    }
+
     // MARK: - Custom commands (#29)
 
     /// A custom command button is wrapped in a subshell that `cd`s to the workspace root, so it always

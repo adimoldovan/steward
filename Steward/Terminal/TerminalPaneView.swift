@@ -319,6 +319,32 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
         onBell?()
     }
 
+    // MARK: - Copy on select (#93)
+
+    /// SwiftTerm calls this (via the `TerminalDelegate` conformance the Mac view already
+    /// implements) every time the selection changes — a drag start, each extension while
+    /// dragging, and on clear. There is no separate "selection finalized" callback, so the
+    /// clipboard is kept in sync continuously as the selection grows; that's the standard
+    /// copy-on-select behavior (iTerm2, xterm). `super` runs SwiftTerm's own redraw first.
+    override func selectionChanged(source: Terminal) {
+        super.selectionChanged(source: source)
+        // `getSelection()` returns nil when the selection isn't active, so a cleared
+        // selection lands on the no-op branch below and leaves the clipboard untouched.
+        Self.copySelection(getSelection(), to: .general)
+    }
+
+    /// Write `selection` to `pasteboard`, but only when it is a non-empty selection: a nil or
+    /// empty selection is a no-op so *deselecting* never wipes what the user last copied.
+    /// Returns whether it wrote — pure and pasteboard-injectable so the copy-on-select decision
+    /// is unit-testable against a scratch pasteboard without a live terminal (#93).
+    @discardableResult
+    static func copySelection(_ selection: String?, to pasteboard: NSPasteboard) -> Bool {
+        guard let selection, !selection.isEmpty else { return false }
+        pasteboard.clearContents()
+        pasteboard.setString(selection, forType: .string)
+        return true
+    }
+
     // MARK: - App-matched background (#43)
 
     /// Point SwiftTerm's foreground/background at the app's text colors (`textColor` /
