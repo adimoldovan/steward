@@ -329,7 +329,7 @@ struct WorkspaceListView: View {
                     ? { createWorktree(for: workspace) } : nil,
                 isCreatingWorktree: creatingWorktreeParentIDs.contains(workspace.id),
                 // Right-click "Workspace Settings…" (#94), or nil (no menu) while the config is
-                // unparseable — `setGitHubPanes` would no-op behind `canMutate`, so offering the sheet
+                // unparseable — `setIssueSettings` would no-op behind `canMutate`, so offering the sheet
                 // would silently discard the change.
                 onOpenSettings: store.canMutate ? { settingsWorkspace = workspace } : nil
             )
@@ -447,14 +447,17 @@ struct WorkspaceListView: View {
                 onDelete: { permanentlyDeleteWorktree($0, force: false) }
             )
         }
-        // The per-workspace settings sheet (#94): the GitHub issues/PR toggles for the right-clicked
-        // workspace. Edits are committed together on Done through `store.setGitHubPanes`, which reloads
-        // the detail (the store publishes a new workspace value) so the panes react immediately.
+        // The per-workspace settings sheet (#94, #95): the issues/PR toggles, issue source, and Fizzy
+        // board id for the right-clicked workspace. Edits are committed together on Done through
+        // `store.setIssueSettings`, which reloads the detail (the store publishes a new workspace value)
+        // so the panes react immediately.
         .sheet(item: $settingsWorkspace) { workspace in
-            WorkspaceSettingsView(workspace: workspace) { issuesEnabled, pullRequestsEnabled in
-                store.setGitHubPanes(
+            WorkspaceSettingsView(workspace: workspace) { issuesEnabled, pullRequestsEnabled, issueSource, fizzyBoardID in
+                store.setIssueSettings(
                     issuesEnabled: issuesEnabled,
                     pullRequestsEnabled: pullRequestsEnabled,
+                    issueSource: issueSource,
+                    fizzyBoardID: fizzyBoardID,
                     for: workspace.id)
             }
         }
@@ -615,6 +618,11 @@ struct WorkspaceListView: View {
                 // panes with a "turned off" message on the disabled side.
                 showsIssues: workspace.showsIssues,
                 showsPullRequests: workspace.showsPullRequests,
+                // Which service backs the issues pane and, for Fizzy, which board (#95). Defaults to
+                // GitHub for a workspace that never chose a source; `fizzyBoard` is nil-collapsed so the
+                // Fizzy pane can prompt to configure a board when it's blank.
+                issueSource: workspace.resolvedIssueSource,
+                fizzyBoardID: workspace.fizzyBoard,
                 // Offer the issues-pane "open in a new worktree" action (#80) only when this
                 // workspace resolves to a top-level git repo we can branch from; otherwise nil hides
                 // the context menu item. The closure captures this specific workspace so the worktree

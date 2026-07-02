@@ -42,6 +42,16 @@ struct WorkspaceView: View {
     /// semantics as `showsIssues`.
     let showsPullRequests: Bool
 
+    /// Which service backs the issues pane (#95): GitHub issues or a Fizzy board. Supplied by
+    /// `WorkspaceListView` from the workspace's `resolvedIssueSource` (defaulting to GitHub). Only the
+    /// issues pane switches; the PRs pane stays GitHub.
+    let issueSource: IssueSource
+
+    /// The Fizzy board id when `issueSource` is `.fizzy` (#95), already trimmed/empty-collapsed
+    /// (`Workspace.fizzyBoard`), or nil when none is set. Ignored for the GitHub source; nil makes the
+    /// Fizzy pane prompt to configure a board.
+    let fizzyBoardID: String?
+
     /// Right-click action for the issues pane's "open in a new worktree" (#80), forwarded down to
     /// `GitHubIssuesView`. Supplied by `WorkspaceListView` (which owns the store/selection); nil when
     /// this workspace has no top-level git repo to branch from or the config is unparseable.
@@ -98,6 +108,8 @@ struct WorkspaceView: View {
                     isGitRepository: isGitRepository,
                     showsIssues: showsIssues,
                     showsPullRequests: showsPullRequests,
+                    issueSource: issueSource,
+                    fizzyBoardID: fizzyBoardID,
                     onOpenIssueInWorktree: onOpenIssueInWorktree,
                     onOpenPullRequestInWorktree: onOpenPullRequestInWorktree
                 ) {
@@ -260,8 +272,16 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// `showsIssues` exactly as above.
     let showsPullRequests: Bool
 
+    /// Which service backs the issues pane (#95): GitHub issues or a Fizzy board. Selects which view
+    /// fills the bottom-left issues slot; the PRs slot stays GitHub.
+    let issueSource: IssueSource
+
+    /// The Fizzy board id when `issueSource` is `.fizzy` (#95), or nil when none is set (the Fizzy pane
+    /// then prompts to configure one). Ignored for the GitHub source.
+    let fizzyBoardID: String?
+
     /// Issues-pane "open in a new worktree" action (#80), forwarded to `GitHubIssuesView`; nil hides
-    /// that context menu item.
+    /// that context menu item. Unused by the Fizzy cards pane (no worktree action for cards yet, #95).
     let onOpenIssueInWorktree: ((GitHubIssue) -> Void)?
 
     /// PRs-pane "open in a new worktree" action (#82), forwarded to `GitHubPullRequestsView`; nil
@@ -279,6 +299,8 @@ private struct WorkspaceSplit<Terminals: View>: View {
         isGitRepository: Bool,
         showsIssues: Bool,
         showsPullRequests: Bool,
+        issueSource: IssueSource,
+        fizzyBoardID: String?,
         onOpenIssueInWorktree: ((GitHubIssue) -> Void)?,
         onOpenPullRequestInWorktree: ((GitHubPullRequest) -> Void)?,
         @ViewBuilder terminals: () -> Terminals
@@ -293,6 +315,8 @@ private struct WorkspaceSplit<Terminals: View>: View {
         self.isGitRepository = isGitRepository
         self.showsIssues = showsIssues
         self.showsPullRequests = showsPullRequests
+        self.issueSource = issueSource
+        self.fizzyBoardID = fizzyBoardID
         self.onOpenIssueInWorktree = onOpenIssueInWorktree
         self.onOpenPullRequestInWorktree = onOpenPullRequestInWorktree
         self.terminals = terminals()
@@ -364,20 +388,18 @@ private struct WorkspaceSplit<Terminals: View>: View {
         .paneHighlight(.editor, focus: focus)
     }
 
-    /// The bottom row of the git main-worktree middle column, split side-by-side (#76): open issues on the
-    /// left, the PRs I'm involved in on the right. Horizontal axis → a vertical divider; its own
-    /// per-workspace autosave so its width persists (#26).
+    /// The bottom row of the git main-worktree middle column, split side-by-side (#76): the issues pane
+    /// on the left, the PRs I'm involved in on the right. Horizontal axis → a vertical divider; its own
+    /// per-workspace autosave so its width persists (#26). The left pane is either the GitHub issues list
+    /// or a Fizzy board's cards depending on the workspace's `issueSource` (#95); the right pane is always
+    /// GitHub pull requests.
     private var issuesAndPRsPane: some View {
         SplitView(
             axis: .horizontal,
             autosaveName: SplitView.bottomRowAutosaveName(for: workspaceID),
             panes: [
                 SplitView.Pane(minThickness: 120, weight: 1) {
-                    GitHubIssuesView(
-                        root: root,
-                        enabled: showsIssues,
-                        onOpenInWorktree: onOpenIssueInWorktree
-                    )
+                    issuesPane
                 },
                 SplitView.Pane(minThickness: 120, weight: 1) {
                     GitHubPullRequestsView(
@@ -388,6 +410,27 @@ private struct WorkspaceSplit<Terminals: View>: View {
                 },
             ]
         )
+    }
+
+    /// The left pane of the bottom row: GitHub issues or a Fizzy board's cards, selected by the
+    /// workspace's issue source (#95). The `showsIssues` toggle gates both the same way (#94) — off shows
+    /// a "turned off" message rather than fetching.
+    @ViewBuilder
+    private var issuesPane: some View {
+        switch issueSource {
+        case .github:
+            GitHubIssuesView(
+                root: root,
+                enabled: showsIssues,
+                onOpenInWorktree: onOpenIssueInWorktree
+            )
+        case .fizzy:
+            FizzyCardsView(
+                root: root,
+                boardID: fizzyBoardID,
+                enabled: showsIssues
+            )
+        }
     }
 
     /// The left column: the file tree on top and, for a git repo, the changed-files pane below (#28),

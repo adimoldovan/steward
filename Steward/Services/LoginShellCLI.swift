@@ -1,49 +1,53 @@
 import Foundation
 
-/// Runs the `gh` CLI on the user's behalf, shared by the GitHub readers (issues #34, PRs #76).
+/// Runs a command-line tool on the user's behalf through a **login interactive** shell, shared by the
+/// GitHub readers (issues #34, PRs #76), the worktree PR checkout (#82), and the Fizzy cards reader
+/// (#95).
 ///
-/// The app isn't sandboxed, so — like the git helpers shelling to `/usr/bin/git` — it runs `gh`
-/// rather than reimplementing the GitHub REST API: `gh` already knows the repo (it reads the git
-/// remote in the working directory), carries the user's auth (so private repos work), and paginates.
-/// It's run through a **login interactive** shell (`-l -i -c`) so `gh` resolves on the user's `PATH`,
-/// the same reason and mechanism `ExternalApps` launches `code` that way — a GUI-launched macOS app
-/// otherwise inherits only a minimal `PATH` that excludes Homebrew's `/opt/homebrew/bin`.
+/// The app isn't sandboxed, so — like the git helpers shelling to `/usr/bin/git` — it runs the real
+/// CLIs (`gh`, `git`, `fizzy`) rather than reimplementing their APIs: each tool already knows the repo
+/// or account, carries the user's auth (so private repos and Fizzy accounts work), and paginates. The
+/// command runs through a **login interactive** shell (`-l -i -c`) so the tool resolves on the user's
+/// `PATH`, the same reason and mechanism `ExternalApps` launches `code` that way — a GUI-launched macOS
+/// app otherwise inherits only a minimal `PATH` that excludes Homebrew's `/opt/homebrew/bin`.
 ///
-/// The command runs with the workspace as its working directory, so `gh` discovers the repo itself —
-/// no remote URL parsing here.
-enum GitHubCLI {
-    /// The result of running `gh`, before it's turned into a reader's own result type. Separated so a
-    /// reader can tell a launch failure ("is gh installed?") apart from a timeout ("gh didn't respond")
-    /// — collapsing both to one signal is what produced a misleading message before.
+/// The command runs with the workspace as its working directory, so a repo-aware tool (`gh`) discovers
+/// the repo itself — no remote URL parsing here. Nothing in this type is GitHub-specific; it's a plain
+/// login-shell runner (formerly `GitHubCLI`, generalized in #95).
+enum LoginShellCLI {
+    /// The result of running the shell command, before it's turned into a reader's own result type.
+    /// Separated so a reader can tell a launch failure ("is the tool installed?") apart from a timeout
+    /// ("the tool didn't respond") — collapsing both to one signal is what produced a misleading
+    /// message before.
     enum Run: Equatable {
         case completed(status: Int32, stdout: Data, stderr: String)
         /// The shell itself couldn't be launched.
         case launchFailed
-        /// `gh` was still running when `timeout` elapsed and was signalled to stop.
+        /// The command was still running when `timeout` elapsed and was signalled to stop.
         case timedOut
     }
 
-    /// How long to wait for `gh` before giving up. `gh` makes a network round-trip, so this is
-    /// generous; it only trips on a genuinely stuck call, not a merely slow one. Exposed so a reader's
-    /// timeout message can name the same figure.
+    /// How long to wait for the command before giving up. The CLIs make a network round-trip, so this
+    /// is generous; it only trips on a genuinely stuck call, not a merely slow one. Exposed so a
+    /// reader's timeout message can name the same figure.
     static let timeout: TimeInterval = 30
 
     /// How long to keep waiting for the output pipes *after* the shell has exited. They normally close
-    /// at once (the shell's `-c` command finished), so this only backstops an orphaned `gh` that
+    /// at once (the shell's `-c` command finished), so this only backstops an orphaned child that
     /// outlived the shell holding a pipe open — better a missing detail than a stuck `Task`. Mirrors
     /// `ExternalApps`'s `stderrGrace`.
     private static let drainGrace: TimeInterval = 2
 
-    /// Run `command` through a login-interactive shell in `workingDirectory`. Runs `gh` off the main
-    /// thread and resumes on the caller's actor, so the result can drive UI directly.
+    /// Run `command` through a login-interactive shell in `workingDirectory`. Runs off the main thread
+    /// and resumes on the caller's actor, so the result can drive UI directly.
     static func run(_ command: String, workingDirectory: URL) async -> Run {
         let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         return await runShell(shell: shell, command: command, workingDirectory: workingDirectory)
     }
 
-    /// Turn `gh`'s stderr (on a non-zero exit) into a one-line empty-state message. `gh` writes a
-    /// readable first line for the common failures — not a GitHub repo, not authenticated, no network
-    /// — so the first non-empty line is used; a silent failure falls back to the caller's message.
+    /// Turn a CLI's stderr (on a non-zero exit) into a one-line empty-state message. The tools write a
+    /// readable first line for the common failures — not a GitHub repo, not authenticated, no network —
+    /// so the first non-empty line is used; a silent failure falls back to the caller's message.
     static func failureMessage(stderr: String, fallback: String) -> String {
         let firstLine = stderr
             .split(whereSeparator: \.isNewline)
@@ -52,7 +56,7 @@ enum GitHubCLI {
         return firstLine ?? fallback
     }
 
-    /// Extract the JSON array from `gh`'s stdout. `gh`'s `--json` output is the array alone, but a
+    /// Extract the JSON array from a tool's stdout. `gh`'s `--json` output is the array alone, but a
     /// login-interactive shell can prepend rc-file noise on stdout, so this slices from the first `[`
     /// to the last `]`. Returns the input unchanged when no bracket pair is found, letting the parser
     /// fail (and the caller show the parse-error state).
@@ -70,6 +74,20 @@ enum GitHubCLI {
         return data.subdata(in: open..<(close + 1))
     }
 
+    /// Extract the JSON object from a tool's stdout — the `{`…`}` counterpart to `jsonSlice`, for CLIs
+    /// (like `fizzy`) that wrap their payload in an object (`{"success":…,"data":[…]}`) rather than
+    /// emitting a bare array. Slices from the first `{` to the last `}`; returns the input unchanged
+    /// when no brace pair is found, so the parser fails and the caller shows the parse-error state. Same
+    /// fallback-only role and narrow leading-noise limitation as `jsonSlice`.
+    static func jsonObjectSlice(of data: Data) -> Data {
+        guard let open = data.firstIndex(of: UInt8(ascii: "{")),
+              let close = data.lastIndex(of: UInt8(ascii: "}")),
+              open <= close else {
+            return data
+        }
+        return data.subdata(in: open..<(close + 1))
+    }
+
     // MARK: - Process
 
     /// Run `command` through a login-interactive shell in `workingDirectory`, returning its exit
@@ -78,9 +96,9 @@ enum GitHubCLI {
     ///
     /// Cancellation-aware like `GitProcess`: if the awaiting `Task` is cancelled (the pane disappears,
     /// the workspace switches, or a refresh supersedes this read), the shell is signalled to stop so
-    /// an abandoned `gh` network call doesn't keep running. The stream drains are bounded by
-    /// `drainGrace` (as in `ExternalApps`) so a `gh` that outlives the shell holding a pipe open can't
-    /// deadlock the continuation — on the grace timeout we resume with whatever was collected.
+    /// an abandoned network call doesn't keep running. The stream drains are bounded by `drainGrace`
+    /// (as in `ExternalApps`) so a child that outlives the shell holding a pipe open can't deadlock the
+    /// continuation — on the grace timeout we resume with whatever was collected.
     private static func runShell(
         shell: String,
         command: String,
@@ -153,10 +171,10 @@ enum GitHubCLI {
                         continuation.resume(returning: .timedOut)
                         return
                     }
-                    // The shell exited, so its `-c` command (`gh`) has too and the pipes normally EOF at
-                    // once; wait only the short grace. If an orphaned `gh` still holds a pipe, proceed
-                    // with whatever was collected rather than blocking the continuation forever — the
-                    // hang `ExternalApps` is designed around.
+                    // The shell exited, so its `-c` command has too and the pipes normally EOF at once;
+                    // wait only the short grace. If an orphaned child still holds a pipe, proceed with
+                    // whatever was collected rather than blocking the continuation forever — the hang
+                    // `ExternalApps` is designed around.
                     let stdout = outDrained.wait(timeout: .now() + drainGrace) == .success ? outBox.get() : Data()
                     let stderr = errDrained.wait(timeout: .now() + drainGrace) == .success
                         ? String(decoding: errBox.get(), as: UTF8.self)

@@ -45,6 +45,21 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// semantics, defaulting, and interaction with `issuesEnabled` as above — read `showsPullRequests`.
     var pullRequestsEnabled: Bool?
 
+    /// Which service backs the *issues* pane for this workspace (#95): GitHub issues (the default) or a
+    /// Fizzy board. Absent in hand-written/older configs, so it decodes to nil, which reads as GitHub —
+    /// read `resolvedIssueSource` for the nil-collapsed value. Only the issues pane switches; the
+    /// pull-requests pane stays GitHub-only regardless. When `.fizzy`, the pane lists the cards on the
+    /// board named by `fizzyBoardID` instead of the repo's GitHub issues. Still gated by `issuesEnabled`
+    /// (off hides/turns off the pane whatever the source).
+    var issueSource: IssueSource?
+
+    /// The Fizzy board whose cards fill the issues pane when `issueSource` is `.fizzy` (#95) — the long
+    /// board id slug (e.g. `03g8w4j236qfpaqrgv1esriwt`), as `fizzy board list` reports it and the
+    /// settings sheet captures it. Ignored while the source is GitHub. Absent/empty means "no board
+    /// configured": the Fizzy pane then shows a prompt to set one rather than shelling out. Read
+    /// `fizzyBoard` for the trimmed, empty-collapsed value.
+    var fizzyBoardID: String?
+
     /// When this worktree was archived (#89), or nil when it's active. Archiving is an app-only soft
     /// delete: the worktree leaves the sidebar and moves to the archive modal, but nothing changes on
     /// disk (`git worktree remove` runs only on a later permanent delete). The timestamp doubles as
@@ -63,6 +78,8 @@ struct Workspace: Identifiable, Codable, Hashable {
         commands: [WorkspaceCommand]? = nil,
         issuesEnabled: Bool? = nil,
         pullRequestsEnabled: Bool? = nil,
+        issueSource: IssueSource? = nil,
+        fizzyBoardID: String? = nil,
         archivedAt: Date? = nil
     ) {
         self.id = id
@@ -74,6 +91,8 @@ struct Workspace: Identifiable, Codable, Hashable {
         self.commands = commands
         self.issuesEnabled = issuesEnabled
         self.pullRequestsEnabled = pullRequestsEnabled
+        self.issueSource = issueSource
+        self.fizzyBoardID = fizzyBoardID
         self.archivedAt = archivedAt
     }
 
@@ -96,6 +115,19 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// Whether the GitHub pull-requests pane should fetch and show for this workspace (#94). Same
     /// nil-collapses-to-on default as `showsIssues`.
     var showsPullRequests: Bool { pullRequestsEnabled ?? true }
+
+    /// The service backing the issues pane (#95), collapsing the optional `issueSource` to a concrete
+    /// value: an absent source (hand-written/older config, or a workspace that never touched the
+    /// setting) reads as `.github`. Keeps every reader from re-spelling the `?? .github` default.
+    var resolvedIssueSource: IssueSource { issueSource ?? .github }
+
+    /// The configured Fizzy board id (#95), trimmed of surrounding whitespace and collapsed to nil when
+    /// blank — so a board field left empty or holding only spaces reads the same as "no board set". The
+    /// Fizzy issues pane keys its "configure a board" prompt off this being nil.
+    var fizzyBoard: String? {
+        let trimmed = fizzyBoardID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (trimmed?.isEmpty ?? true) ? nil : trimmed
+    }
 
     /// `path` with a leading `~` expanded — the form to hand to the shell/FileManager.
     /// PLAN.md, "Edge cases": expand `~` before any use.
@@ -174,6 +206,25 @@ struct WorkspaceCommand: Codable, Hashable {
         self.name = name
         self.command = command
         self.shortcut = shortcut
+    }
+}
+
+/// Which service backs a workspace's issues pane (#95). `github` (the default) lists the repo's own
+/// GitHub issues via `gh`; `fizzy` lists the cards on the workspace's configured Fizzy board
+/// (`Workspace.fizzyBoardID`) via the `fizzy` CLI. The raw values are the lowercase config tokens
+/// (`"github"` / `"fizzy"`), so the hand-edited `workspaces.json` reads naturally; `CaseIterable` feeds
+/// the settings-sheet picker.
+enum IssueSource: String, Codable, CaseIterable {
+    case github
+    case fizzy
+
+    /// Human label for the settings picker — the raw values are lowercase config tokens, which read
+    /// wrong as UI text ("github"). Kept here so the model owns the display name.
+    var displayName: String {
+        switch self {
+        case .github: return "GitHub"
+        case .fizzy: return "Fizzy"
+        }
     }
 }
 

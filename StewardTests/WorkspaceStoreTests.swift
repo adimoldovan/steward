@@ -280,16 +280,18 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: configURL, encoding: .utf8), "{ not valid json5 [")
     }
 
-    // MARK: - GitHub pane toggles (#94)
+    // MARK: - Issue/PR pane settings (#94, #95)
 
-    /// `setGitHubPanes` persists the issues/PR toggles for the targeted workspace and they round-trip
+    /// `setIssueSettings` persists the issues/PR toggles for the targeted workspace and they round-trip
     /// through a reload; the other workspace is untouched.
-    func testSetGitHubPanesPersistsAcrossReload() {
+    func testSetIssueSettingsPersistsAcrossReload() {
         let store = WorkspaceStore(configURL: configURL)
         store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
         store.add(Workspace(id: "b", name: "Bravo", path: "~/b"))
 
-        store.setGitHubPanes(issuesEnabled: false, pullRequestsEnabled: true, for: "a")
+        store.setIssueSettings(
+            issuesEnabled: false, pullRequestsEnabled: true,
+            issueSource: .github, fizzyBoardID: "", for: "a")
 
         let reloaded = WorkspaceStore(configURL: configURL).workspaces
         let a = reloaded.first { $0.id == "a" }
@@ -305,9 +307,26 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(b?.showsPullRequests, true)
     }
 
-    /// A config without the toggle keys decodes to nil, which `showsIssues`/`showsPullRequests` collapse
-    /// to on — the no-migration path for hand-written/older configs that predate the fields.
-    func testAbsentGitHubTogglesDecodeToOn() throws {
+    /// `setIssueSettings` persists the Fizzy source and board id (#95), and they round-trip through a
+    /// reload into `resolvedIssueSource` / `fizzyBoard`.
+    func testSetIssueSettingsPersistsFizzySourceAndBoard() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
+
+        store.setIssueSettings(
+            issuesEnabled: true, pullRequestsEnabled: true,
+            issueSource: .fizzy, fizzyBoardID: "board-123", for: "a")
+
+        let a = WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "a" }
+        XCTAssertEqual(a?.issueSource, .fizzy)
+        XCTAssertEqual(a?.resolvedIssueSource, .fizzy)
+        XCTAssertEqual(a?.fizzyBoardID, "board-123")
+        XCTAssertEqual(a?.fizzyBoard, "board-123")
+    }
+
+    /// A config without the toggle/source keys decodes to nil, which the accessors collapse to their
+    /// defaults (panes on, source GitHub) — the no-migration path for hand-written/older configs.
+    func testAbsentIssueSettingsDecodeToDefaults() throws {
         try writeConfig("""
         { "workspaces": [ { "id": "a", "name": "Alpha", "path": "~/a" } ] }
         """)
@@ -315,30 +334,39 @@ final class WorkspaceStoreTests: XCTestCase {
         let workspace = try XCTUnwrap(WorkspaceStore(configURL: configURL).workspaces.first)
         XCTAssertNil(workspace.issuesEnabled)
         XCTAssertNil(workspace.pullRequestsEnabled)
+        XCTAssertNil(workspace.issueSource)
+        XCTAssertNil(workspace.fizzyBoardID)
         XCTAssertTrue(workspace.showsIssues)
         XCTAssertTrue(workspace.showsPullRequests)
+        XCTAssertEqual(workspace.resolvedIssueSource, .github)
+        XCTAssertNil(workspace.fizzyBoard)
     }
 
-    /// `setGitHubPanes` for an unknown id is a no-op — it neither crashes nor rewrites the file.
-    func testSetGitHubPanesUnknownIDIsNoOp() {
+    /// `setIssueSettings` for an unknown id is a no-op — it neither crashes nor rewrites the file.
+    func testSetIssueSettingsUnknownIDIsNoOp() {
         let store = WorkspaceStore(configURL: configURL)
         store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
 
-        store.setGitHubPanes(issuesEnabled: false, pullRequestsEnabled: false, for: "missing")
+        store.setIssueSettings(
+            issuesEnabled: false, pullRequestsEnabled: false,
+            issueSource: .fizzy, fizzyBoardID: "x", for: "missing")
 
         let a = WorkspaceStore(configURL: configURL).workspaces.first
         XCTAssertNil(a?.issuesEnabled)
         XCTAssertNil(a?.pullRequestsEnabled)
+        XCTAssertNil(a?.issueSource)
     }
 
-    /// `setGitHubPanes` is refused while the config is unparseable, like the other mutations: the
+    /// `setIssueSettings` is refused while the config is unparseable, like the other mutations: the
     /// recoverable hand-edit on disk is never clobbered.
-    func testSetGitHubPanesIsRefusedWhileConfigUnparseable() throws {
+    func testSetIssueSettingsIsRefusedWhileConfigUnparseable() throws {
         try writeConfig("{ not valid json5 [")
         let store = WorkspaceStore(configURL: configURL)
         XCTAssertFalse(store.canMutate)
 
-        store.setGitHubPanes(issuesEnabled: false, pullRequestsEnabled: false, for: "a")
+        store.setIssueSettings(
+            issuesEnabled: false, pullRequestsEnabled: false,
+            issueSource: .fizzy, fizzyBoardID: "x", for: "a")
 
         XCTAssertEqual(try String(contentsOf: configURL, encoding: .utf8), "{ not valid json5 [")
     }

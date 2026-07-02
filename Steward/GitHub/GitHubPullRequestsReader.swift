@@ -12,7 +12,7 @@ enum GitHubPullRequestsResult: Equatable {
 }
 
 /// Loads the workspace repo's pull requests I'm involved in by shelling out to `gh` (#76) via
-/// `GitHubCLI`, the shared runner used by the issues reader.
+/// `LoginShellCLI`, the shared runner used by the issues reader.
 ///
 /// The issue's four categories — created by me, assigned to me, mentioned, asked to review — map onto
 /// two `gh pr list` searches scoped to the workspace's own repo (`gh` auto-detects it from the git
@@ -102,22 +102,22 @@ enum GitHubPullRequestsReader {
         _ command: String,
         workspaceRoot: URL
     ) async -> Fetch {
-        switch await GitHubCLI.run(command, workingDirectory: workspaceRoot) {
+        switch await LoginShellCLI.run(command, workingDirectory: workspaceRoot) {
         case .launchFailed:
             return .failure("Couldn't run gh. Is the GitHub CLI installed?")
         case .timedOut:
-            return .failure("gh didn't respond within \(Int(GitHubCLI.timeout)) seconds.")
+            return .failure("gh didn't respond within \(Int(LoginShellCLI.timeout)) seconds.")
         case .completed(let status, let stdout, let stderr):
             guard status == 0 else {
-                return .failure(GitHubCLI.failureMessage(
+                return .failure(LoginShellCLI.failureMessage(
                     stderr: stderr,
                     fallback: "No pull requests available for this workspace."
                 ))
             }
             // Raw stdout first (the clean case), then a bracket-slice fallback for a login-interactive
-            // shell that prepends rc-file chatter on stdout (see `GitHubCLI.jsonSlice`).
+            // shell that prepends rc-file chatter on stdout (see `LoginShellCLI.jsonSlice`).
             guard let prs = GitHubPullRequestsParser.parse(stdout)
-                    ?? GitHubPullRequestsParser.parse(GitHubCLI.jsonSlice(of: stdout)) else {
+                    ?? GitHubPullRequestsParser.parse(LoginShellCLI.jsonSlice(of: stdout)) else {
                 return .failure("Couldn't read the pull requests gh returned.")
             }
             return .success(prs)

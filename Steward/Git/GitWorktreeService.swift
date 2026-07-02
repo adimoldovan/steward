@@ -51,7 +51,7 @@ enum GitWorktreeService {
     /// The `gh pr checkout` command that switches a detached worktree to PR `number`'s own head
     /// branch. Deliberately carries no `--branch`, so `gh` names the local branch after the PR's head
     /// ref — the PR's *actual* branch — rather than a synthetic `pr-N` (#82: the folder is `pr-N`, but
-    /// the branch is the PR's). Run through a shell (`GitHubCLI` uses `zsh -l -i -c`), so injection
+    /// the branch is the PR's). Run through a shell (`LoginShellCLI` uses `zsh -l -i -c`), so injection
     /// safety matters: only `number` (an `Int`) is interpolated, and an integer can't carry shell
     /// metacharacters. Keep it that way — never interpolate a string (a branch name, a title) here
     /// without quoting/escaping it first.
@@ -94,7 +94,7 @@ enum GitWorktreeService {
             return added
         }
 
-        let checkout = await GitHubCLI.run(
+        let checkout = await LoginShellCLI.run(
             pullRequestCheckoutCommand(number: number),
             workingDirectory: worktreePath
         )
@@ -103,7 +103,7 @@ enum GitWorktreeService {
             return .success(())
         case .completed(_, _, let stderr):
             await rollBackWorktree(at: worktreePath, in: repo)
-            let detail = GitHubCLI.failureMessage(
+            let detail = LoginShellCLI.failureMessage(
                 stderr: stderr, fallback: "gh pr checkout exited with an error.")
             return .failure(Failure(message: "Could not check out PR #\(number):\n\(detail)"))
         case .launchFailed:

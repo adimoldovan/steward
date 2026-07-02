@@ -26,4 +26,25 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(mixed.showsIssues)
         XCTAssertTrue(mixed.showsPullRequests)
     }
+
+    /// The issue source (#95) defaults to GitHub when absent (nil), and otherwise reflects the stored
+    /// value — the default a hand-written/older config (no `issueSource` key) relies on.
+    func testIssueSourceDefaultsToGitHubWhenAbsent() {
+        let untouched = Workspace(id: "a", name: "Alpha", path: "~/a")
+        XCTAssertNil(untouched.issueSource)
+        XCTAssertEqual(untouched.resolvedIssueSource, .github)
+
+        let fizzy = Workspace(id: "b", name: "Bravo", path: "~/b", issueSource: .fizzy)
+        XCTAssertEqual(fizzy.resolvedIssueSource, .fizzy)
+    }
+
+    /// `fizzyBoard` trims surrounding whitespace and collapses a blank/absent value to nil, so the Fizzy
+    /// pane's "configure a board" prompt keys off a single accessor rather than re-checking empty/nil.
+    func testFizzyBoardTrimsAndCollapsesBlank() {
+        XCTAssertNil(Workspace(id: "a", name: "Alpha", path: "~/a").fizzyBoard)
+        XCTAssertNil(Workspace(id: "b", name: "Bravo", path: "~/b", fizzyBoardID: "   ").fizzyBoard)
+        XCTAssertEqual(
+            Workspace(id: "c", name: "Charlie", path: "~/c", fizzyBoardID: "  board-1 ").fizzyBoard,
+            "board-1")
+    }
 }
