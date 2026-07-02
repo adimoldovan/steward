@@ -33,6 +33,14 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// `commandList` for the nil-collapsed array.
     var commands: [WorkspaceCommand]?
 
+    /// When this worktree was archived (#89), or nil when it's active. Archiving is an app-only soft
+    /// delete: the worktree leaves the sidebar and moves to the archive modal, but nothing changes on
+    /// disk (`git worktree remove` runs only on a later permanent delete). The timestamp doubles as
+    /// the retention clock — an archived worktree is permanently deleted a week after this date. Only
+    /// ever set on a worktree (a workspace with a `parentID`); nil for top-level workspaces. Absent in
+    /// hand-written/older configs, so it decodes to nil (active) without a format migration.
+    var archivedAt: Date?
+
     init(
         id: String = UUID().uuidString,
         name: String,
@@ -40,7 +48,8 @@ struct Workspace: Identifiable, Codable, Hashable {
         claudeCommand: String? = nil,
         editor: Editor? = nil,
         parentID: String? = nil,
-        commands: [WorkspaceCommand]? = nil
+        commands: [WorkspaceCommand]? = nil,
+        archivedAt: Date? = nil
     ) {
         self.id = id
         self.name = name
@@ -49,7 +58,12 @@ struct Workspace: Identifiable, Codable, Hashable {
         self.editor = editor
         self.parentID = parentID
         self.commands = commands
+        self.archivedAt = archivedAt
     }
+
+    /// Whether this worktree is archived (#89) — has an `archivedAt` timestamp. Archived worktrees are
+    /// hidden from the sidebar (see `WorkspaceStore.worktrees(of:)`) and shown in the archive modal.
+    var isArchived: Bool { archivedAt != nil }
 
     /// The custom commands as a plain array, treating an absent block as empty (#29) — the form the
     /// command bar iterates. Keeps every reader from re-spelling the `?? []` collapse.

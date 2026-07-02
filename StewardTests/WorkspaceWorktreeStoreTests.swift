@@ -238,6 +238,116 @@ final class WorkspaceWorktreeStoreTests: XCTestCase {
         XCTAssertEqual(store.worktrees(of: "a").map(\.id), ["a1"])
     }
 
+    // MARK: - Archive (#89)
+
+    /// Archiving a worktree stamps `archivedAt`, drops it from `worktrees(of:)` (leaves the sidebar),
+    /// and surfaces it in `archivedWorktrees` — while it still lives in `workspaces` so unarchive can
+    /// restore it. Persists across a reload.
+    func testArchiveHidesFromSidebarAndListsInArchive() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "wt1", of: "repo"))
+        store.addWorktree(worktree(id: "wt2", of: "repo"))
+
+        store.archive(id: "wt1", at: Date(timeIntervalSince1970: 1000))
+
+        XCTAssertEqual(store.worktrees(of: "repo").map(\.id), ["wt2"], "archived worktree leaves sidebar")
+        XCTAssertEqual(store.archivedWorktrees.map(\.id), ["wt1"])
+        XCTAssertTrue(store.workspaces.contains { $0.id == "wt1" }, "still in the flat list for restore")
+
+        let reloaded = WorkspaceStore(configURL: configURL)
+        XCTAssertEqual(reloaded.archivedWorktrees.map(\.id), ["wt1"], "archive persists")
+        XCTAssertEqual(reloaded.worktrees(of: "repo").map(\.id), ["wt2"])
+    }
+
+    /// Unarchiving clears `archivedAt`, returning the worktree to the sidebar and out of the archive.
+    func testUnarchiveRestoresToSidebar() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "wt", of: "repo"))
+        store.archive(id: "wt")
+
+        store.unarchive(id: "wt")
+
+        XCTAssertEqual(store.archivedWorktrees.map(\.id), [])
+        XCTAssertEqual(store.worktrees(of: "repo").map(\.id), ["wt"])
+        XCTAssertNil(store.workspaces.first { $0.id == "wt" }?.archivedAt)
+    }
+
+    /// Archiving an already-archived worktree is a no-op — the original `archivedAt` (the retention
+    /// clock) isn't reset by a second archive.
+    func testArchiveIsIdempotentAndKeepsOriginalTimestamp() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "wt", of: "repo"))
+        let first = Date(timeIntervalSince1970: 1000)
+        store.archive(id: "wt", at: first)
+
+        store.archive(id: "wt", at: Date(timeIntervalSince1970: 9999))
+
+        XCTAssertEqual(store.workspaces.first { $0.id == "wt" }?.archivedAt, first)
+    }
+
+    /// `expiredArchivedIDs` returns exactly the archived worktrees at or past the retention window,
+    /// and never an active one. Active worktrees and archives inside the window are excluded.
+    func testExpiredArchivedIDsRespectsRetentionCutoff() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "fresh", of: "repo"))
+        store.addWorktree(worktree(id: "old", of: "repo"))
+        store.addWorktree(worktree(id: "active", of: "repo"))
+
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        store.archive(id: "fresh", at: now.addingTimeInterval(-WorkspaceStore.archiveRetention / 2))
+        store.archive(id: "old", at: now.addingTimeInterval(-WorkspaceStore.archiveRetention))
+
+        XCTAssertEqual(store.expiredArchivedIDs(now: now), ["old"])
+    }
+
+    /// A worktree exactly at the retention boundary counts as expired (`>=`), and one a moment short
+    /// does not.
+    func testExpiredArchivedIDsBoundary() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "wt", of: "repo"))
+        let archivedAt = Date(timeIntervalSince1970: 0)
+        store.archive(id: "wt", at: archivedAt)
+
+        let exactly = archivedAt.addingTimeInterval(WorkspaceStore.archiveRetention)
+        XCTAssertEqual(store.expiredArchivedIDs(now: exactly), ["wt"], "boundary is expired")
+        XCTAssertEqual(
+            store.expiredArchivedIDs(now: exactly.addingTimeInterval(-1)), [],
+            "a second before the boundary is not expired")
+    }
+
+    /// `allWorktrees(of:)` includes archived children (unlike `worktrees(of:)`), so a parent delete
+    /// can cascade over them and not strand an archived worktree with an unresolvable parent.
+    func testAllWorktreesIncludesArchived() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "active", of: "repo"))
+        store.addWorktree(worktree(id: "archived", of: "repo"))
+        store.archive(id: "archived")
+
+        XCTAssertEqual(store.worktrees(of: "repo").map(\.id), ["active"])
+        XCTAssertEqual(Set(store.allWorktrees(of: "repo").map(\.id)), ["active", "archived"])
+    }
+
+    /// A saved archived worktree encodes `archivedAt`; an active one does not emit the key, keeping
+    /// hand-edited configs clean and older readers working.
+    func testArchivedAtEncodesOnlyWhenArchived() throws {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "wt", of: "repo"))
+
+        var onDisk = try String(contentsOf: configURL, encoding: .utf8)
+        XCTAssertFalse(onDisk.contains("archivedAt"), "active worktree should not encode archivedAt")
+
+        store.archive(id: "wt")
+        onDisk = try String(contentsOf: configURL, encoding: .utf8)
+        XCTAssertTrue(onDisk.contains("archivedAt"), "archived worktree encodes archivedAt")
+    }
+
     // MARK: - Encoding
 
     /// A saved top-level workspace must NOT emit `"parentID": null` — the field is absent so

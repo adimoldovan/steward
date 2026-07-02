@@ -145,14 +145,78 @@ final class WorkspaceStore: ObservableObject {
         return topLevelIDs.contains(parentID)
     }
 
-    /// The worktrees nested under the workspace with `parentID`, in array order (the sidebar renders
-    /// these as indented sub-rows). Returns empty unless `parentID` is a genuine top-level workspace,
-    /// so a self-reference (`parentID == id`) or deeper/cyclic nesting can't pull a workspace in as
-    /// its own child — it surfaces as a root instead (see `rootWorkspaces`), and every workspace
-    /// still appears exactly once.
+    /// The *active* worktrees nested under the workspace with `parentID`, in array order (the sidebar
+    /// renders these as indented sub-rows). Returns empty unless `parentID` is a genuine top-level
+    /// workspace, so a self-reference (`parentID == id`) or deeper/cyclic nesting can't pull a
+    /// workspace in as its own child — it surfaces as a root instead (see `rootWorkspaces`), and every
+    /// workspace still appears exactly once. Archived worktrees (#89) are excluded here — they leave
+    /// the sidebar for the archive modal (`archivedWorktrees`) — while still living in `workspaces` so
+    /// unarchive can restore them.
     func worktrees(of parentID: Workspace.ID) -> [Workspace] {
         guard topLevelIDs.contains(parentID) else { return [] }
+        return workspaces.filter { $0.parentID == parentID && !$0.isArchived }
+    }
+
+    /// Every worktree nested under `parentID`, *including archived ones* (#89) — the form the sidebar
+    /// uses when cascading a top-level delete, so an archived child's entry and persisted state are
+    /// reclaimed with its parent rather than stranded with a `parentID` that no longer resolves (which
+    /// would leak its state and leave it un-deletable from the archive modal). Same top-level-parent
+    /// guard as `worktrees(of:)`; the only difference is it doesn't drop archived children.
+    func allWorktrees(of parentID: Workspace.ID) -> [Workspace] {
+        guard topLevelIDs.contains(parentID) else { return [] }
         return workspaces.filter { $0.parentID == parentID }
+    }
+
+    // MARK: - Archive (#89)
+
+    /// Every archived worktree, in array order — what the archive modal lists. Archiving is an
+    /// app-only soft delete: the entry stays in `workspaces` (so unarchive restores it and its
+    /// persisted session state) but is hidden from the sidebar via `worktrees(of:)`. Not scoped to a
+    /// parent: the modal shows the whole archive across all repos.
+    var archivedWorktrees: [Workspace] {
+        workspaces.filter(\.isArchived)
+    }
+
+    /// Archive the worktree with `id` (#89): stamp `archivedAt` with `date` (now by default) so it
+    /// leaves the sidebar for the archive modal and the retention clock starts. No-op if the id isn't
+    /// present, is already archived, or while `canMutate` is false. The `date` parameter is injectable
+    /// so tests can pin the archival time. Touches nothing on disk — the worktree is removed with
+    /// `git worktree remove` only on a later permanent delete.
+    func archive(id: Workspace.ID, at date: Date = Date()) {
+        guard canMutate, let index = workspaces.firstIndex(where: { $0.id == id }),
+              !workspaces[index].isArchived else { return }
+        workspaces[index].archivedAt = date
+        save()
+    }
+
+    /// Unarchive the worktree with `id` (#89): clear `archivedAt` so it returns to the sidebar under
+    /// its parent. No-op if the id isn't present, isn't archived, or while `canMutate` is false.
+    func unarchive(id: Workspace.ID) {
+        guard canMutate, let index = workspaces.firstIndex(where: { $0.id == id }),
+              workspaces[index].isArchived else { return }
+        workspaces[index].archivedAt = nil
+        save()
+    }
+
+    /// Retention window before an archived worktree (#89) is permanently deleted: one week.
+    static let archiveRetention: TimeInterval = 7 * 24 * 60 * 60
+
+    /// Ids of archived worktrees whose retention window has elapsed by `now` — the set the auto-purge
+    /// permanently deletes (`git worktree remove` + drop). Pure and injectable (`now`, `retention`) so
+    /// the expiry cutoff is unit-testable without the disk-touching removal around it. An archived
+    /// worktree expires once `now` is at least `retention` past its `archivedAt`.
+    func expiredArchivedIDs(
+        now: Date = Date(),
+        retention: TimeInterval = WorkspaceStore.archiveRetention
+    ) -> Set<Workspace.ID> {
+        Set(
+            archivedWorktrees
+                .filter { workspace in
+                    guard let archivedAt = workspace.archivedAt else { return false }
+                    return now.timeIntervalSince(archivedAt) >= retention
+                }
+                .map(\.id)
+        )
     }
 
     /// Append a worktree child and persist, returning whether it was actually inserted. The child is

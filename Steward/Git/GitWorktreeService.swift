@@ -115,20 +115,45 @@ enum GitWorktreeService {
         }
     }
 
-    /// Remove the worktree at `worktreePath` via `git worktree remove <path>` run in `repo`. No
-    /// `--force`, so git refuses when the worktree has uncommitted or untracked changes; that refusal
-    /// comes back as a `.failure` carrying git's explanation, which the sidebar shows so the user can
-    /// decide what to do rather than silently losing work.
+    /// Remove the worktree at `worktreePath` via `git worktree remove <path>` run in `repo`. By
+    /// default (`force: false`) there's no `--force`, so git refuses when the worktree has uncommitted
+    /// or untracked changes; that refusal comes back as a `.failure` carrying git's explanation, which
+    /// the sidebar shows so the user can decide what to do rather than silently losing work. Pass
+    /// `force: true` for the archive auto-purge (#89): a worktree archived over a week ago is being
+    /// disposed of deliberately, so `--force` discards any uncommitted changes rather than letting a
+    /// dirty tree linger in the archive forever.
     static func removeWorktree(
         at worktreePath: URL,
-        in repo: URL
+        in repo: URL,
+        force: Bool = false
     ) async -> Result<Void, Failure> {
+        let arguments = force
+            ? ["worktree", "remove", "--force", worktreePath.path]
+            : ["worktree", "remove", worktreePath.path]
         let result = await GitProcess.run(
-            ["worktree", "remove", worktreePath.path],
+            arguments,
             in: repo,
             mergingStandardError: true
         )
         return outcome(result, context: "Could not remove worktree")
+    }
+
+    /// Whether the worktree at `worktreePath` has uncommitted work — any staged, unstaged, or
+    /// untracked change (`git status --porcelain` prints at least one line). Used to warn before
+    /// archiving (#89): archiving loses nothing *now*, but the archived worktree is force-removed a
+    /// week later, so a dirty tree means uncommitted work will eventually be discarded — worth a
+    /// confirmation. `--no-optional-locks` so the check can't rewrite `.git/index` and wake the
+    /// workspace's FSEvents watcher. A launch/read failure returns false (treat as clean): the worst
+    /// case is skipping the warning, and the real force-delete is still a week away and visible in the
+    /// archive modal — never a silent immediate data loss.
+    static func hasUncommittedChanges(at worktreePath: URL) async -> Bool {
+        guard let result = await GitProcess.run(
+            ["--no-optional-locks", "status", "--porcelain"],
+            in: worktreePath
+        ), result.status == 0 else { return false }
+        let output = String(decoding: result.stdout, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return !output.isEmpty
     }
 
     /// Rename the branch currently named `oldName` to `newName` in `repo` via `git branch -m`. The

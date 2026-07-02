@@ -69,6 +69,27 @@ struct WorkspaceListView: View {
     /// `git worktree remove` finishes.
     @State private var removingWorktreeIDs: Set<Workspace.ID> = []
 
+    /// Ids of worktrees whose archive is in flight (#89) — while the "is it dirty?" git check runs
+    /// before the actual archive — so the row's archive button shows a spinner and can't double-fire.
+    @State private var archivingWorktreeIDs: Set<Workspace.ID> = []
+
+    /// The dirty worktree whose archive confirmation is currently shown (#89), or nil when none is up.
+    /// Archiving a worktree with uncommitted changes needs a prompt because it starts a 1-week clock
+    /// that force-removes it, discarding that work. Split from `queuedDirtyArchives` so the alert is
+    /// driven by a single optional with an *idempotent* dismissal (`= nil`) — matching the sibling
+    /// alerts — instead of a fragile non-idempotent `removeFirst()`.
+    @State private var confirmingDirtyArchive: Workspace?
+
+    /// Dirty worktrees waiting behind `confirmingDirtyArchive` for their own confirmation (#89). Two
+    /// dirty worktrees archived with near-simultaneous clicks (before either alert renders) both land
+    /// here, and each is presented in turn — so neither is silently dropped. The next is promoted on
+    /// the runloop tick after the current alert dismisses (see `advanceDirtyArchiveQueue`).
+    @State private var queuedDirtyArchives: [Workspace] = []
+
+    /// Whether the archive modal (#89) is open. Opened from the sidebar toolbar's archivebox button;
+    /// lists every archived worktree with unarchive / permanent-delete actions.
+    @State private var showingArchive = false
+
     /// Worktree add/remove failure messages to show in an alert (#55) — most often git refusing to
     /// remove a worktree with uncommitted changes. A list (not a single value) so two operations
     /// failing close together don't overwrite each other. Empty when there's nothing to show.
@@ -206,6 +227,7 @@ struct WorkspaceListView: View {
             syncSelection()
             updateForeground()
             applyIdleEvictionConfig()
+            purgeExpiredArchives()
             gitDetector.refresh(store.workspaces)
             branchDetector.refresh(store.workspaces)
             branchWatcher.sync(watchedRepoGitDirs)
@@ -234,6 +256,7 @@ struct WorkspaceListView: View {
             // Returning to the app re-checks git status: a folder may have been `git init`-ed
             // (or `.git` removed) while the user was in another app. Skip while going inactive.
             if controlActiveState != .inactive {
+                purgeExpiredArchives()
                 gitDetector.refresh(store.workspaces)
                 branchDetector.refresh(store.workspaces)
             }
@@ -306,8 +329,11 @@ struct WorkspaceListView: View {
             WorktreeRow(
                 worktree: worktree,
                 branch: branch,
-                onDelete: store.canMutate ? { removeWorktree(worktree) } : nil,
-                isRemoving: removingWorktreeIDs.contains(worktree.id),
+                // The row archives (#89) rather than deleting: a soft, recoverable, app-only move to the
+                // archive modal. Permanent `git worktree remove` happens only from that modal or the
+                // 1-week auto-purge. Nil (button disabled) while the config is unparseable.
+                onArchive: store.canMutate ? { archiveWorktree(worktree) } : nil,
+                isArchiving: archivingWorktreeIDs.contains(worktree.id),
                 // Rename edits the branch ref, so it needs a mutable config and a resolvable branch to
                 // rename from — nil (hiding the menu item) while the config is unparseable or the
                 // branch hasn't been read yet (or is detached, where there's no branch to move).
@@ -390,11 +416,57 @@ struct WorkspaceListView: View {
                 .help("Add a workspace by choosing a folder")
             }
             ToolbarItem {
+                Button {
+                    showingArchive = true
+                } label: {
+                    Label("Archived Worktrees", systemImage: "archivebox")
+                }
+                .help("Show archived worktrees")
+            }
+            ToolbarItem {
                 Button(action: store.load) {
                     Label("Reload", systemImage: "arrow.clockwise")
                 }
                 .help("Reload workspaces from \(store.configURL.path)")
             }
+        }
+        // The archive modal (#89): every archived worktree with unarchive / permanent-delete actions.
+        .sheet(isPresented: $showingArchive) {
+            ArchivedWorktreesView(
+                store: store,
+                deletingIDs: removingWorktreeIDs,
+                onDelete: { permanentlyDeleteWorktree($0, force: false) }
+            )
+        }
+        // Confirm before archiving a *dirty* worktree (#89): archiving keeps it on disk now, but the
+        // 1-week auto-purge force-removes it, discarding the uncommitted work — so warn first. Hosted
+        // on its own zero-size background layer, matching the rename alert, to avoid two
+        // `.alert(isPresented:)` on one view suppressing each other.
+        .background {
+            Color.clear
+                .alert(
+                    "Archive worktree with uncommitted changes?",
+                    // Driven by a single optional with an idempotent dismissal: SwiftUI writes `false`
+                    // through this binding on a button tap *and* the button clears `confirmingDirtyArchive`
+                    // — both set it to nil, so the duplication is harmless (unlike a `removeFirst()`).
+                    // Escape maps to the `.cancel` button, which advances the queue too.
+                    isPresented: Binding(
+                        get: { confirmingDirtyArchive != nil },
+                        set: { if !$0 { advanceDirtyArchiveQueue() } }
+                    ),
+                    presenting: confirmingDirtyArchive
+                ) { worktree in
+                    Button("Cancel", role: .cancel) { advanceDirtyArchiveQueue() }
+                    Button("Archive", role: .destructive) {
+                        commitArchive(worktree)
+                        advanceDirtyArchiveQueue()
+                    }
+                } message: { worktree in
+                    Text(
+                        "\"\(worktree.name)\" has uncommitted changes. It stays on disk while archived, "
+                        + "but archived worktrees are permanently deleted after 1 week — discarding "
+                        + "those changes. Commit first if you want to keep them.")
+                }
         }
     }
 
@@ -445,10 +517,12 @@ struct WorkspaceListView: View {
     // MARK: - Detail
 
     /// The currently selected workspace, or nil when nothing is selected (or the selected id no longer
-    /// resolves). Shared by `detail` and the external-app toolbar bridges (#12).
+    /// resolves). Shared by `detail` and the external-app toolbar bridges (#12). An archived worktree
+    /// (#89) is treated as unresolved: it has no sidebar row, so the detail must not keep displaying it
+    /// (which would also re-request and respawn the session `commitArchive` just evicted).
     private var selectedWorkspace: Workspace? {
         guard let selection else { return nil }
-        return store.workspaces.first { $0.id == selection }
+        return store.workspaces.first { $0.id == selection && !$0.isArchived }
     }
 
     /// A workspace's root as a file URL, with any leading `~` expanded — the form the external-app
@@ -588,8 +662,8 @@ struct WorkspaceListView: View {
     /// the store mutation alone would drop the rows but leave that state orphaned with no UI to reach
     /// (#53). The git worktrees themselves are left on disk here: deleting a whole workspace
     /// shouldn't run a destructive `git worktree remove` that could fail on (or discard) uncommitted
-    /// work. A worktree row instead routes through the same git-backed removal as its trash button
-    /// (which refuses when dirty), so the Delete key can't orphan an on-disk worktree either.
+    /// work. A worktree row instead *archives* (#89) — the same soft, recoverable move as its archive
+    /// button — so the Delete key never runs an irreversible `git worktree remove` either.
     private func deleteWorkspaces(_ offsets: IndexSet) {
         let items = sidebarItems
         var idsToRemove = Set<Workspace.ID>()
@@ -597,9 +671,13 @@ struct WorkspaceListView: View {
             switch items[offset] {
             case .workspace(let root):
                 idsToRemove.insert(root.id)
-                for child in store.worktrees(of: root.id) { idsToRemove.insert(child.id) }
+                // Cascade over *all* children including archived (#89): an archived worktree stays in
+                // the store, so if it isn't reclaimed here it's stranded with a parentID that no longer
+                // resolves — its state leaked and its archive-modal Delete/purge dead (both need the
+                // parent).
+                for child in store.allWorktrees(of: root.id) { idsToRemove.insert(child.id) }
             case .worktree(let worktree):
-                removeWorktree(worktree)
+                archiveWorktree(worktree)
             }
         }
         guard !idsToRemove.isEmpty else { return }
@@ -877,15 +955,82 @@ struct WorkspaceListView: View {
         }
     }
 
-    /// Remove a worktree via its row's delete button (#55): `git worktree remove <path>` run in the
-    /// parent repo. On success the worktree's persisted state is reclaimed (like a workspace delete)
-    /// and its entry dropped; on failure — most often git refusing because the worktree has
-    /// uncommitted changes — the message is shown and nothing is removed, so no work is lost.
-    private func removeWorktree(_ worktree: Workspace) {
-        guard !removingWorktreeIDs.contains(worktree.id),
-              let parentID = worktree.parentID,
+    // MARK: - Archive (#89)
+
+    /// Archive a worktree from its sidebar row (#89): a soft, app-only, recoverable move to the
+    /// archive modal — nothing is removed from disk. First checks whether the worktree is dirty; if it
+    /// has uncommitted work, defer to a confirmation (`pendingDirtyArchive`) since archiving starts the
+    /// 1-week clock that eventually force-discards those changes. A clean worktree archives straight
+    /// away. The `archivingWorktreeIDs` gate spins the row's button and blocks a double-click while the
+    /// dirty check runs.
+    private func archiveWorktree(_ worktree: Workspace) {
+        guard !archivingWorktreeIDs.contains(worktree.id) else { return }
+        archivingWorktreeIDs.insert(worktree.id)
+        Task {
+            defer { archivingWorktreeIDs.remove(worktree.id) }
+            let worktreeURL = URL(fileURLWithPath: worktree.expandedPath, isDirectory: true)
+            if await GitWorktreeService.hasUncommittedChanges(at: worktreeURL) {
+                // Skip if this worktree is already the shown or a queued confirmation — the row stays
+                // visible while its prompt waits behind another's, and a second click shouldn't stack a
+                // duplicate prompt for the same worktree.
+                guard confirmingDirtyArchive?.id != worktree.id,
+                      !queuedDirtyArchives.contains(where: { $0.id == worktree.id }) else { return }
+                queuedDirtyArchives.append(worktree)
+                presentNextDirtyArchiveIfIdle()
+            } else {
+                commitArchive(worktree)
+            }
+        }
+    }
+
+    /// Perform the archive (#89): stamp the store entry archived and stop its live terminal/shell
+    /// session so no process keeps running invisibly. Persisted session state (scrollback, the Claude
+    /// resume id, pane layout) is deliberately *kept* — only the running session is torn down — so
+    /// unarchive drops the user back where they left off. Shared by the clean path and the dirty
+    /// confirmation.
+    private func commitArchive(_ worktree: Workspace) {
+        store.archive(id: worktree.id)
+        TerminalSessionManager.shared.evict(worktree.id)
+    }
+
+    /// Promote the next queued dirty-archive (#89) into the shown confirmation, if no prompt is
+    /// currently up and one is waiting. Called when a worktree is first enqueued and (via a runloop
+    /// tick) after each prompt is answered.
+    private func presentNextDirtyArchiveIfIdle() {
+        guard confirmingDirtyArchive == nil, !queuedDirtyArchives.isEmpty else { return }
+        confirmingDirtyArchive = queuedDirtyArchives.removeFirst()
+    }
+
+    /// Dismiss the current dirty-archive confirmation (#89) and present the next queued one. Clearing
+    /// `confirmingDirtyArchive` is idempotent, so it's safe that both the button action and the alert's
+    /// dismissal binding call this. Promotion of the next item is deferred to the following runloop
+    /// tick via `Task { @MainActor }` so the current alert's dismissal fully commits first — presenting
+    /// a fresh alert inside the same dismissal transaction can be silently dropped by SwiftUI.
+    private func advanceDirtyArchiveQueue() {
+        confirmingDirtyArchive = nil
+        Task { @MainActor in presentNextDirtyArchiveIfIdle() }
+    }
+
+    /// Permanently delete an archived worktree (#89): `git worktree remove <path>` in the parent repo,
+    /// then reclaim its persisted state and drop the entry. `force` is false for the modal's Delete
+    /// button — git refuses a dirty worktree and the message is surfaced, so nothing is lost by
+    /// accident — and true for the auto-purge, where a worktree archived over a week ago is disposed of
+    /// even if dirty. `suppressError` is set by the auto-purge so a deterministically-failing target
+    /// (e.g. the parent repo moved) doesn't pop the error alert on every foreground; the interactive
+    /// Delete leaves it false so the user still sees why a delete didn't happen. The `removingWorktreeIDs`
+    /// gate blocks a double-click and spins the modal row.
+    private func permanentlyDeleteWorktree(_ worktree: Workspace, force: Bool, suppressError: Bool = false) {
+        guard !removingWorktreeIDs.contains(worktree.id) else { return }
+        // No resolvable parent repo to run `git worktree remove` in (only reachable via a hand-edited
+        // orphan, since the app cascades archived children on a parent delete). There's nothing to
+        // remove on disk against, so just drop the app entry — otherwise the modal's Delete would
+        // silently do nothing and the purge would retry it every foreground forever.
+        guard let parentID = worktree.parentID,
               let parent = store.workspaces.first(where: { $0.id == parentID })
-        else { return }
+        else {
+            dropArchivedEntry(worktree.id)
+            return
+        }
         removingWorktreeIDs.insert(worktree.id)
         Task {
             defer { removingWorktreeIDs.remove(worktree.id) }
@@ -893,26 +1038,55 @@ struct WorkspaceListView: View {
             let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
             let worktreeURL = URL(fileURLWithPath: worktree.expandedPath, isDirectory: true)
 
-            switch await GitWorktreeService.removeWorktree(at: worktreeURL, in: repoURL) {
+            switch await GitWorktreeService.removeWorktree(at: worktreeURL, in: repoURL, force: force) {
             case .success:
-                WorkspaceEvictor.evictPersistedState(for: worktree.id)
-                store.remove(ids: [worktree.id])
+                dropArchivedEntry(worktree.id)
             case .failure(let failure):
-                worktreeErrors.append(failure.message)
+                // If the worktree directory is already gone (removed outside Steward), git errors but
+                // there's nothing left to remove — drop the app entry anyway so a stale archive can't
+                // wedge the purge (or a dead Delete button) forever. Otherwise surface the message,
+                // unless the auto-purge asked us to stay quiet.
+                if !FileManager.default.fileExists(atPath: worktreeURL.path) {
+                    dropArchivedEntry(worktree.id)
+                } else if !suppressError {
+                    worktreeErrors.append(failure.message)
+                }
             }
+        }
+    }
+
+    /// Reclaim an archived worktree's persisted state and drop its entry (#89) — the shared tail of a
+    /// successful permanent delete and of the "already gone from disk" cleanup.
+    private func dropArchivedEntry(_ id: Workspace.ID) {
+        WorkspaceEvictor.evictPersistedState(for: id)
+        store.remove(ids: [id])
+    }
+
+    /// Permanently delete every archived worktree past its 1-week retention (#89). Run on appear and on
+    /// return to the foreground (the app can stay open for days, so a launch-only check would miss
+    /// windows crossing while it runs). Uses `--force` (`force: true`): the user archived these over a
+    /// week ago, so they're disposed of even if dirty rather than lingering forever. `suppressError` so
+    /// a target that keeps failing doesn't re-alert on every foreground. Each still routes through
+    /// `permanentlyDeleteWorktree`'s in-flight gate, so an already-running delete isn't duplicated.
+    private func purgeExpiredArchives() {
+        for id in store.expiredArchivedIDs() {
+            guard let worktree = store.workspaces.first(where: { $0.id == id }) else { continue }
+            permanentlyDeleteWorktree(worktree, force: true, suppressError: true)
         }
     }
 
     // MARK: - Selection
 
-    /// Keep `selection` pointing at a workspace that still exists: default to the first on
-    /// first appearance, and recover when the selected workspace is removed or the list is
-    /// reloaded. Leaves a valid selection untouched (so a reorder doesn't jump the user away).
+    /// Keep `selection` pointing at a *visible* workspace: default to the first on first appearance,
+    /// and recover when the selected workspace is removed, the list is reloaded, or the selected
+    /// worktree is archived (#89) — an archived worktree has no sidebar row, so it's not a valid
+    /// selection even though it's still in `store.workspaces`. Leaves a valid selection untouched (so a
+    /// reorder doesn't jump the user away).
     private func syncSelection() {
-        if let selection, store.workspaces.contains(where: { $0.id == selection }) {
+        if let selection, store.workspaces.contains(where: { $0.id == selection && !$0.isArchived }) {
             return
         }
-        selection = store.workspaces.first?.id
+        selection = store.workspaces.first { !$0.isArchived }?.id
     }
 }
 
@@ -1018,8 +1192,9 @@ private struct WorkspaceRow: View {
 
 /// One indented sub-row for a git worktree (#55), shown beneath its parent workspace. Like
 /// `WorkspaceRow` it carries a running-status dot (a worktree runs its own claude/shell) and the
-/// branch name, plus a trailing delete button that removes the worktree. Selecting the row opens the
-/// worktree in the detail view — it's a full `Workspace` rooted at the worktree path.
+/// branch name, plus a trailing archive button that moves the worktree to the archive (#89).
+/// Selecting the row opens the worktree in the detail view — it's a full `Workspace` rooted at the
+/// worktree path.
 private struct WorktreeRow: View {
     let worktree: Workspace
 
@@ -1028,13 +1203,13 @@ private struct WorktreeRow: View {
     /// name (`worktree.name`) when nil.
     let branch: String?
 
-    /// Action for the trailing delete button that removes this worktree (#55), or nil to disable it
-    /// while the config is unparseable.
-    let onDelete: (() -> Void)?
+    /// Action for the trailing archive button (#89) that soft-deletes this worktree into the archive,
+    /// or nil to disable it while the config is unparseable.
+    let onArchive: (() -> Void)?
 
-    /// True while this worktree's removal is in flight (#55): the delete button becomes a spinner and
-    /// is disabled.
-    let isRemoving: Bool
+    /// True while this worktree's archive is in flight (#89) — the dirty-check before archiving — so
+    /// the archive button becomes a spinner and is disabled.
+    let isArchiving: Bool
 
     /// Action opening the rename-branch sheet (#72), or nil to hide the context-menu item — nil while
     /// the config is unparseable or the branch isn't known yet (nothing to rename from).
@@ -1084,7 +1259,7 @@ private struct WorktreeRow: View {
                 ProgressView()
                     .controlSize(.small)
             } else {
-                deleteButton
+                archiveButton
             }
         }
         .padding(.vertical, 2)
@@ -1096,20 +1271,21 @@ private struct WorktreeRow: View {
         .modifier(RenameContextMenu(onRename: onRename, isRenaming: isRenaming))
     }
 
-    /// The trailing delete button, or a spinner while removal is in flight (#55). Hidden when
-    /// `onDelete` is nil (config unparseable). `.borderless` so the click hits only the button.
+    /// The trailing archive button (#89), or a spinner while the dirty-check runs. Hidden when
+    /// `onArchive` is nil (config unparseable). Not `.destructive` — archiving is recoverable — so it
+    /// reads as an ordinary action, not a delete. `.borderless` so the click hits only the button.
     @ViewBuilder
-    private var deleteButton: some View {
-        if isRemoving {
+    private var archiveButton: some View {
+        if isArchiving {
             ProgressView()
                 .controlSize(.small)
-        } else if let onDelete {
-            Button(role: .destructive, action: onDelete) {
-                Image(systemName: "trash")
+        } else if let onArchive {
+            Button(action: onArchive) {
+                Image(systemName: "archivebox")
             }
             .buttonStyle(.borderless)
-            .help("Remove this worktree")
-            .accessibilityLabel("Remove worktree \(worktree.name)")
+            .help("Archive this worktree")
+            .accessibilityLabel("Archive worktree \(worktree.name)")
         }
     }
 
