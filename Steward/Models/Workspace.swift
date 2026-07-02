@@ -94,11 +94,21 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// branch name doubles as the workspace name and the leaf folder name; the path is stored
     /// home-relative (`~/…`) like `forFolder`, and `parentID` links it to the repo it belongs to
     /// so the sidebar nests it there. The id is a fresh UUID — worktrees aren't hand-authored.
-    static func forWorktree(name: String, at url: URL, parentID: String) -> Workspace {
+    ///
+    /// The parent's custom commands (#29) are snapshotted into the new worktree (#86) so it starts
+    /// with the same command buttons — a worktree of a repo almost always wants the same build/test
+    /// shortcuts. It's a one-time copy: the worktree then owns its list and edits it independently,
+    /// matching the per-workspace command model. Whatever the parent has is copied verbatim: `nil`
+    /// (never had commands) stays `nil`, and a present-but-empty `[]` (added then all deleted, per
+    /// `WorkspaceStore.setCommands`) copies as `[]` — both decode back to no buttons.
+    static func forWorktree(
+        name: String, at url: URL, parentID: String, commands: [WorkspaceCommand]? = nil
+    ) -> Workspace {
         Workspace(
             name: name,
             path: (url.path as NSString).abbreviatingWithTildeInPath,
-            parentID: parentID
+            parentID: parentID,
+            commands: commands
         )
     }
 }

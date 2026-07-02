@@ -763,7 +763,8 @@ struct WorkspaceListView: View {
     ) {
         switch result {
         case .success:
-            let child = Workspace.forWorktree(name: name, at: worktreeURL, parentID: parent.id)
+            let child = Workspace.forWorktree(
+                name: name, at: worktreeURL, parentID: parent.id, commands: parent.commands)
             if store.addWorktree(child) {
                 selection = child.id
             } else {

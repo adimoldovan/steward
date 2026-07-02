@@ -290,5 +290,28 @@ final class WorkspaceWorktreeStoreTests: XCTestCase {
         XCTAssertEqual(child.path, "~/code/repo-worktrees/aurora")
         XCTAssertEqual(child.parentID, "repo")
         XCTAssertNotNil(UUID(uuidString: child.id))
+        // No commands passed → stays nil so the stored config keeps no empty `commands` key (#86).
+        XCTAssertNil(child.commands)
+    }
+
+    /// `forWorktree` snapshots the parent's custom commands into the new worktree (#86) so it starts
+    /// with the same command buttons. It's a copy, not a shared reference: editing the worktree's
+    /// list must not mutate the parent's.
+    func testForWorktreeInheritsParentCommands() {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let url = home.appendingPathComponent("code/repo-worktrees/aurora", isDirectory: true)
+        let parentCommands = [
+            WorkspaceCommand(name: "build", command: "make"),
+            WorkspaceCommand(name: "test", command: "make test"),
+        ]
+
+        var child = Workspace.forWorktree(
+            name: "aurora", at: url, parentID: "repo", commands: parentCommands)
+
+        XCTAssertEqual(child.commands, parentCommands)
+
+        // The copy is independent: mutating the worktree's list leaves the source array untouched.
+        child.commands?.append(WorkspaceCommand(name: "lint", command: "make lint"))
+        XCTAssertEqual(parentCommands.count, 2)
     }
 }
