@@ -288,6 +288,43 @@ final class WorkspaceWorktreeStoreTests: XCTestCase {
         XCTAssertEqual(store.workspaces.first { $0.id == "wt" }?.archivedAt, first)
     }
 
+    /// `archivedWorktrees` is ordered by `archivedAt` descending — most recently archived first —
+    /// regardless of the order the worktrees were added or archived in (#67).
+    func testArchivedWorktreesSortedByArchivedAtDescending() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "wt1", of: "repo"))
+        store.addWorktree(worktree(id: "wt2", of: "repo"))
+        store.addWorktree(worktree(id: "wt3", of: "repo"))
+
+        // Archive out of chronological order to prove the sort, not insertion order, decides.
+        store.archive(id: "wt1", at: Date(timeIntervalSince1970: 2000))
+        store.archive(id: "wt2", at: Date(timeIntervalSince1970: 1000))
+        store.archive(id: "wt3", at: Date(timeIntervalSince1970: 3000))
+
+        XCTAssertEqual(store.archivedWorktrees.map(\.id), ["wt3", "wt1", "wt2"])
+
+        let reloaded = WorkspaceStore(configURL: configURL)
+        XCTAssertEqual(
+            reloaded.archivedWorktrees.map(\.id), ["wt3", "wt1", "wt2"],
+            "order survives a reload")
+    }
+
+    /// Worktrees archived at the exact same instant keep their insertion order — the sort is stable,
+    /// so equal `archivedAt` never reshuffles or drops entries (#67).
+    func testArchivedWorktreesTieBreakIsStableByInsertionOrder() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "wt1", of: "repo"))
+        store.addWorktree(worktree(id: "wt2", of: "repo"))
+        let sameInstant = Date(timeIntervalSince1970: 1000)
+
+        store.archive(id: "wt1", at: sameInstant)
+        store.archive(id: "wt2", at: sameInstant)
+
+        XCTAssertEqual(store.archivedWorktrees.map(\.id), ["wt1", "wt2"])
+    }
+
     /// `expiredArchivedIDs` returns exactly the archived worktrees at or past the retention window,
     /// and never an active one. Active worktrees and archives inside the window are excluded.
     func testExpiredArchivedIDsRespectsRetentionCutoff() {
