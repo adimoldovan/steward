@@ -30,6 +30,12 @@ struct GitStatusResult: Equatable {
     /// the same `--branch` header. `0` when the branch is level, has no upstream, or is only behind —
     /// every case where the pane shows no un-pushed count.
     let aheadCount: Int
+
+    /// The number of pullable commits — how far the branch is *behind* its upstream (#65), read from
+    /// the same `--branch` header. `0` when the branch is level, has no upstream, or is only ahead.
+    /// Only reflects remote commits recorded by a prior `git fetch` (run in the terminal/agent); a
+    /// plain `git status` doesn't reach the network, so this stays `0` until something fetches.
+    let behindCount: Int
     let staged: [GitFileStatus]
     let unstaged: [GitFileStatus]
 
@@ -40,7 +46,7 @@ struct GitStatusResult: Equatable {
     var isEmpty: Bool { staged.isEmpty && unstaged.isEmpty }
 
     /// The result for a directory that isn't inside any git repository.
-    static let notARepository = GitStatusResult(repositoryRoot: nil, branch: .unknown, aheadCount: 0, staged: [], unstaged: [])
+    static let notARepository = GitStatusResult(repositoryRoot: nil, branch: .unknown, aheadCount: 0, behindCount: 0, staged: [], unstaged: [])
 }
 
 /// Runs `git` to read a workspace's status for the changed-files pane (#28).
@@ -93,13 +99,14 @@ enum GitStatusReader {
             if knownRepositoryRoot != nil {
                 return await read(workspaceRoot: workspaceRoot)
             }
-            return GitStatusResult(repositoryRoot: repositoryRoot, branch: .unknown, aheadCount: 0, staged: [], unstaged: [])
+            return GitStatusResult(repositoryRoot: repositoryRoot, branch: .unknown, aheadCount: 0, behindCount: 0, staged: [], unstaged: [])
         }
         // Parse the raw bytes (not a pre-decoded string) so a non-UTF-8 path can be flagged
         // per-record rather than silently mangled into an unopenable one (#36).
         let parsed = GitStatusParser.parse(porcelainZ: status.stdout)
         let branch = GitStatusParser.parseBranch(porcelainZ: status.stdout)
         let aheadCount = GitStatusParser.parseAheadCount(porcelainZ: status.stdout)
-        return GitStatusResult(repositoryRoot: repositoryRoot, branch: branch, aheadCount: aheadCount, staged: parsed.staged, unstaged: parsed.unstaged)
+        let behindCount = GitStatusParser.parseBehindCount(porcelainZ: status.stdout)
+        return GitStatusResult(repositoryRoot: repositoryRoot, branch: branch, aheadCount: aheadCount, behindCount: behindCount, staged: parsed.staged, unstaged: parsed.unstaged)
     }
 }

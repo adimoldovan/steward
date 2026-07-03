@@ -300,6 +300,59 @@ final class GitStatusParserTests: XCTestCase {
         XCTAssertEqual(GitStatusParser.parseAheadCount(porcelainZ: "## ahead...origin/ahead [ahead 2]\0"), 2)
     }
 
+    // MARK: - Pullable commit count (#65)
+
+    /// A branch behind its upstream reports the behind figure as the count of pullable commits.
+    func testParseBehindCount() {
+        XCTAssertEqual(GitStatusParser.parseBehindCount(porcelainZ: "## main...origin/main [behind 3]\0"), 3)
+    }
+
+    /// When both ahead and behind, the behind figure — in the summary's second position — is the
+    /// pullable count, and a multi-digit behind count is parsed whole.
+    func testParseBehindCountWithAhead() {
+        XCTAssertEqual(
+            GitStatusParser.parseBehindCount(porcelainZ: "## main...origin/main [ahead 2, behind 15]\0"),
+            15
+        )
+    }
+
+    /// Ahead-only means nothing to pull → 0 (the badge is hidden).
+    func testParseBehindCountAheadOnly() {
+        XCTAssertEqual(GitStatusParser.parseBehindCount(porcelainZ: "## main...origin/main [ahead 2]\0"), 0)
+    }
+
+    /// A branch level with its upstream carries no bracket → 0.
+    func testParseBehindCountLevel() {
+        XCTAssertEqual(GitStatusParser.parseBehindCount(porcelainZ: "## main...origin/main\0"), 0)
+    }
+
+    /// A branch with no upstream has no tracking summary to read → 0 (no defined pull source).
+    func testParseBehindCountNoUpstream() {
+        XCTAssertEqual(GitStatusParser.parseBehindCount(porcelainZ: "## feature\0"), 0)
+    }
+
+    /// No `--branch` header (plain `-z` status, or empty) → 0.
+    func testParseBehindCountAbsent() {
+        XCTAssertEqual(GitStatusParser.parseBehindCount(porcelainZ: " M file.swift\0"), 0)
+        XCTAssertEqual(GitStatusParser.parseBehindCount(porcelainZ: ""), 0)
+    }
+
+    /// A branch (and upstream) whose name ends in "behind" must not fool the scan into reading the ref
+    /// instead of the count — anchoring on the summary's opening `[` skips past the ref's "behind".
+    func testParseBehindCountBranchNamedBehind() {
+        XCTAssertEqual(GitStatusParser.parseBehindCount(porcelainZ: "## behind...origin/behind [behind 3]\0"), 3)
+    }
+
+    /// The hardest case for the bracket anchor: a ref named "behind" that is *both* ahead and behind,
+    /// so a naive `behind ` scan would match the ref's `origin/behind ` before the real count. Isolating
+    /// at `[` skips the ref and reads the summary's second-position figure.
+    func testParseBehindCountBranchNamedBehindWithAhead() {
+        XCTAssertEqual(
+            GitStatusParser.parseBehindCount(porcelainZ: "## behind...origin/behind [ahead 2, behind 3]\0"),
+            3
+        )
+    }
+
     /// The real multi-record sample captured from `git status --porcelain=v1 -z` (a staged rename, a
     /// both-groups modification, and an untracked file) parses into the expected groups end to end.
     func testRealisticMixedOutput() {

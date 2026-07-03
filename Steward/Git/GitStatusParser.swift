@@ -153,6 +153,39 @@ enum GitStatusParser {
         parseAheadCount(porcelainZ: Data(output.utf8))
     }
 
+    /// Extract the count of pullable commits — how far the branch is *behind* its upstream (#65) —
+    /// from a `git status --porcelain=v1 -z --branch` stream.
+    ///
+    /// The `behind` figure sits in the same bracketed tracking summary as `ahead`, but in either
+    /// position: `## main...origin/main [behind 3]` (behind only) or
+    /// `## main...origin/main [ahead 2, behind 3]` (both). So the scan first isolates the summary at
+    /// the opening `[` — git's `check-ref-format` forbids `[` in a ref name, so the first `[` only ever
+    /// opens the tracking summary — then reads the digits after `behind ` inside it. Anchoring on the
+    /// bracket keeps an upstream whose name ends in "behind" (e.g. `## a...origin/behind [behind 3]`)
+    /// from being mistaken for the count. Returns `0` when there's no upstream, the branch is level or
+    /// only ahead, or no `## ` header is present — every case with nothing to pull (or where it can't
+    /// be known), which the pane renders the same way: no badge.
+    ///
+    /// Note git only reports `[behind N]` once the remote-tracking ref knows it's behind, which needs
+    /// a prior `git fetch`; `git status` alone won't discover new remote commits. The pane reflects
+    /// whatever the last fetch (run in the terminal/agent) recorded.
+    static func parseBehindCount(porcelainZ output: Data) -> Int {
+        guard let first = output.split(separator: 0, omittingEmptySubsequences: true).first else { return 0 }
+        let text = String(decoding: first, as: UTF8.self)
+        guard text.hasPrefix("## ") else { return 0 }
+
+        guard let summaryStart = text.range(of: "[") else { return 0 }
+        let summary = text[summaryStart.lowerBound...]
+        guard let behindRange = summary.range(of: "behind ") else { return 0 }
+        let digits = summary[behindRange.upperBound...].prefix { $0.isNumber }
+        return Int(digits) ?? 0
+    }
+
+    /// Convenience for callers (and tests) holding already-decoded text (mirrors `parse`).
+    static func parseBehindCount(porcelainZ output: String) -> Int {
+        parseBehindCount(porcelainZ: Data(output.utf8))
+    }
+
     /// Decode a path's raw bytes to a `String`, reporting whether the bytes were valid UTF-8. Invalid
     /// bytes still get a lossy rendering (U+FFFD substituted) for display, but the `false` flag marks
     /// the entry non-openable since that rendering won't resolve to the real on-disk file (#36).

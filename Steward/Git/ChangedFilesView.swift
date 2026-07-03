@@ -103,7 +103,8 @@ struct ChangedFilesView: View {
     /// The header bar naming the checked-out branch (#74). Uses the app's git-branch glyph
     /// (`arrow.triangle.branch`, as in the workspace sidebar) and the `.bar` background of the
     /// terminal-pane headers so the pane reads as a titled panel. When the branch is ahead of its
-    /// upstream, a trailing badge shows the count of un-pushed commits (#81).
+    /// upstream, a trailing badge shows the count of un-pushed commits (#81); when it's behind, a
+    /// second badge shows the count of commits available to pull (#65).
     private func branchHeader(_ label: String) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "arrow.triangle.branch")
@@ -116,6 +117,9 @@ struct ChangedFilesView: View {
             Spacer(minLength: 0)
             if result.aheadCount > 0 {
                 unpushedBadge(result.aheadCount)
+            }
+            if result.behindCount > 0 {
+                unpulledBadge(result.behindCount)
             }
         }
         .padding(.horizontal, 10)
@@ -139,12 +143,33 @@ struct ChangedFilesView: View {
         .accessibilityIdentifier("changed-files-unpushed")
     }
 
-    /// The header's tooltip and accessibility label, appending the un-pushed count when the branch is
-    /// ahead so the badge's meaning is spoken/hovered, not just shown.
+    /// A pill showing how many upstream commits can be pulled into the branch (#65): a down-arrow glyph
+    /// and the count, tinted blue so it reads as pending inbound work — distinct from the green
+    /// un-pushed (outbound) badge beside it.
+    private func unpulledBadge(_ count: Int) -> some View {
+        HStack(spacing: 2) {
+            Image(systemName: "arrow.down")
+            Text("\(count)")
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(.blue)
+        .accessibilityIdentifier("changed-files-unpulled")
+    }
+
+    /// The header's tooltip and accessibility label, appending the un-pushed and/or pullable counts so
+    /// each badge's meaning is spoken/hovered, not just shown. Reads as e.g. "Current branch: main —
+    /// 2 un-pushed commits, 3 to pull" when both apply.
     private func headerHelp(_ label: String) -> String {
-        guard result.aheadCount > 0 else { return "Current branch: \(label)" }
-        let commits = result.aheadCount == 1 ? "commit" : "commits"
-        return "Current branch: \(label) — \(result.aheadCount) un-pushed \(commits)"
+        var parts: [String] = []
+        if result.aheadCount > 0 {
+            let commits = result.aheadCount == 1 ? "commit" : "commits"
+            parts.append("\(result.aheadCount) un-pushed \(commits)")
+        }
+        if result.behindCount > 0 {
+            parts.append("\(result.behindCount) to pull")
+        }
+        guard !parts.isEmpty else { return "Current branch: \(label)" }
+        return "Current branch: \(label) — \(parts.joined(separator: ", "))"
     }
 
     /// The header's text, or `nil` to hide the header. A named branch shows its name; a detached HEAD
