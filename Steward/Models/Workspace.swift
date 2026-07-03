@@ -37,8 +37,7 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// the per-workspace settings sheet. Absent in hand-written/older configs, so it decodes to nil,
     /// which reads as *on* — read `showsIssues` for the nil-collapsed value. Off means the pane isn't
     /// fetched at all: when both this and `pullRequestsEnabled` are off the whole GitHub pane is hidden;
-    /// when only one is off both panes still show side by side, the off one displaying a "turned off"
-    /// message instead of a list.
+    /// when only one is off the on pane fills the whole bottom row and the off one is hidden outright (#66).
     var issuesEnabled: Bool?
 
     /// Whether the GitHub *pull-requests* pane fetches and shows PRs for this workspace (#94). Same
@@ -50,7 +49,7 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// read `resolvedIssueSource` for the nil-collapsed value. Only the issues pane switches; the
     /// pull-requests pane stays GitHub-only regardless. When `.fizzy`, the pane lists the cards on the
     /// board named by `fizzyBoardID` instead of the repo's GitHub issues. Still gated by `issuesEnabled`
-    /// (off hides/turns off the pane whatever the source).
+    /// (off hides the pane whatever the source).
     var issueSource: IssueSource?
 
     /// The Fizzy board whose cards fill the issues pane when `issueSource` is `.fizzy` (#95) — the long

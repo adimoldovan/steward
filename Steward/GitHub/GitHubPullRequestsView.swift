@@ -14,12 +14,6 @@ struct GitHubPullRequestsView: View {
     /// runs here and discovers the repo from its git remote.
     let root: URL
 
-    /// Whether the pull-requests pane is turned on for this workspace (#94). When false the pane doesn't
-    /// fetch *at all* (the `.task` early-returns) and shows a "turned off" message instead of a list,
-    /// with the refresh button hidden. Defaults to on so previews, tests, and existing call sites are
-    /// unaffected. Part of the fetch `.task` id, so turning the pane back on triggers a fresh read.
-    var enabled: Bool = true
-
     /// Right-click action to create a git worktree that checks out a PR (#82), or nil to hide that
     /// context menu item — nil when the open workspace has no top-level git repo to branch from, or
     /// while the config is unparseable. Supplied from `WorkspaceListView` (which owns the store and
@@ -50,10 +44,7 @@ struct GitHubPullRequestsView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .task(id: RefreshKey(rootPath: root.path, token: refreshToken, enabled: enabled)) {
-            // Turned off (#94): fetch nothing at all. The `enabled` flag is part of the id, so flipping
-            // the pane back on re-runs this and fetches.
-            guard enabled else { return }
+        .task(id: RefreshKey(rootPath: root.path, token: refreshToken)) {
             isLoading = true
             // Reset the spinner on every exit, including the cancelled early-return below, so a
             // superseded read never leaves `isLoading` stuck true.
@@ -71,27 +62,23 @@ struct GitHubPullRequestsView: View {
                 .foregroundStyle(.secondary)
             Text("Pull Requests")
                 .font(.callout.weight(.semibold))
-            if enabled, case .pullRequests(let prs) = result, !prs.isEmpty {
+            if case .pullRequests(let prs) = result, !prs.isEmpty {
                 Text("\(prs.count)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            // Nothing to load or refresh while the pane is turned off (#94), so hide the spinner and
-            // refresh button entirely.
-            if enabled {
-                if isLoading {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-                Button(action: refresh) {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .buttonStyle(.borderless)
-                .disabled(isLoading)
-                .help("Refresh pull requests")
-                .accessibilityLabel("Refresh pull requests")
+            if isLoading {
+                ProgressView()
+                    .controlSize(.small)
             }
+            Button(action: refresh) {
+                Image(systemName: "arrow.clockwise")
+            }
+            .buttonStyle(.borderless)
+            .disabled(isLoading)
+            .help("Refresh pull requests")
+            .accessibilityLabel("Refresh pull requests")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
@@ -100,15 +87,7 @@ struct GitHubPullRequestsView: View {
 
     @ViewBuilder
     private var content: some View {
-        if !enabled {
-            // Turned off for this workspace (#94): a message explaining the pane is off rather than a
-            // list or a spinner. Shown beside an on Issues pane when only PRs are disabled.
-            ContentUnavailableView(
-                "Pull Requests Off",
-                systemImage: "arrow.triangle.branch",
-                description: Text("Pull requests are turned off for this workspace. Turn them back on in the workspace settings.")
-            )
-        } else if !loaded {
+        if !loaded {
             // The single frame(s) before the first read completes.
             Color.clear
         } else {
@@ -145,12 +124,10 @@ struct GitHubPullRequestsView: View {
         refreshToken += 1
     }
 
-    /// Equatable key for `.task(id:)` so the read re-runs on a path, refresh-token, *or* enabled change
-    /// (#94) — flipping the pane back on refetches.
+    /// Equatable key for `.task(id:)` so the read re-runs on a path or refresh-token change.
     private struct RefreshKey: Equatable {
         let rootPath: String
         let token: Int
-        let enabled: Bool
     }
 }
 

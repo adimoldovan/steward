@@ -15,11 +15,6 @@ struct IssuesView: View {
     /// the workspace's `IssueSource` (`.github(root:)` / `.fizzy(root:boardID:)`).
     let source: Source
 
-    /// Whether the pane is turned on for this workspace (#94). When false it fetches nothing (the `.task`
-    /// early-returns) and shows the source's "turned off" message with the refresh button hidden.
-    /// Defaults to on so previews and tests aren't affected.
-    var enabled: Bool = true
-
     /// Right-click "open in a new worktree" action (#80, #96), or nil to hide that context-menu item —
     /// nil when the workspace has no top-level git repo to branch from, or while the config is
     /// unparseable. Supplied from `WorkspaceListView`; defaults to nil so previews and the file-browser
@@ -39,10 +34,11 @@ struct IssuesView: View {
     /// button so a double-click can't launch overlapping reads.
     @State private var isLoading = false
 
-    /// Whether the pane should fetch: on, and configured (a `fetch` present — GitHub always, Fizzy only
-    /// with a board id set). Both the `.task` gate and the header's spinner/refresh visibility key off
-    /// this, so an off pane or an unconfigured board shows a message with no dead refresh button.
-    private var canFetch: Bool { enabled && source.fetch != nil }
+    /// Whether the pane should fetch: configured, i.e. a `fetch` is present — GitHub always, Fizzy only
+    /// with a board id set. Both the `.task` gate and the header's spinner/refresh visibility key off this,
+    /// so an unconfigured board shows a message with no dead refresh button. (The pane is only built at all
+    /// when its workspace toggle is on, #66/#94, so "turned off" never reaches this view.)
+    private var canFetch: Bool { source.fetch != nil }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -53,10 +49,10 @@ struct IssuesView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .task(id: RefreshKey(identity: source.identity, token: refreshToken, enabled: enabled)) {
-            // Turned off (#94) or not configured (#95, Fizzy with no board): fetch nothing. Both are part
-            // of the id, so flipping the pane on or entering a board id re-runs this and fetches.
-            guard enabled, let fetch = source.fetch else { return }
+        .task(id: RefreshKey(identity: source.identity, token: refreshToken)) {
+            // Not configured (#95, Fizzy with no board): fetch nothing. The identity is part of the id, so
+            // entering a board id re-runs this and fetches.
+            guard let fetch = source.fetch else { return }
             isLoading = true
             // Reset the spinner on every exit, including the cancelled early-return below, so a
             // superseded read never leaves `isLoading` stuck true.
@@ -80,8 +76,8 @@ struct IssuesView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            // Nothing to load or refresh while the pane is off or unconfigured, so hide the spinner and
-            // refresh button entirely.
+            // Nothing to load or refresh while the source is unconfigured (Fizzy with no board), so hide
+            // the spinner and refresh button entirely.
             if canFetch {
                 if isLoading {
                     ProgressView()
@@ -103,10 +99,7 @@ struct IssuesView: View {
 
     @ViewBuilder
     private var content: some View {
-        if !enabled {
-            // Turned off for this workspace (#94): explain the pane is off rather than a list or spinner.
-            emptyState(source.offState)
-        } else if let unconfigured = source.unconfiguredState, source.fetch == nil {
+        if let unconfigured = source.unconfiguredState, source.fetch == nil {
             // Configured source but nothing to point at (Fizzy with no board id, #95): prompt to
             // configure one rather than fetching.
             emptyState(unconfigured)
@@ -154,12 +147,11 @@ struct IssuesView: View {
     }
 
     /// Equatable key for `.task(id:)` so the read re-runs on a source-identity (root path, board id, or
-    /// which service — all baked into `Source.identity`), refresh-token, *or* enabled change. Editing the
-    /// board, switching source, or flipping the pane back on all refetch.
+    /// which service — all baked into `Source.identity`) or refresh-token change. Editing the board or
+    /// switching source refetches.
     private struct RefreshKey: Equatable {
         let identity: String
         let token: Int
-        let enabled: Bool
     }
 }
 

@@ -11,14 +11,12 @@ extension IssuesView {
         /// Header title (the pane's name) — "Issues" / "Cards". Also lower-cased for the refresh
         /// button's tooltip via `refreshNoun`.
         let title: String
-        /// Header icon, reused for the "turned off" state's symbol.
+        /// Header icon.
         let symbol: String
         /// Accessibility-identifier prefix for a row (`github-issue` / `fizzy-card`), suffixed with the
         /// issue number — preserved from the pre-unification views so any UI test keying off them still
         /// finds the rows.
         let accessibilityPrefix: String
-        /// The "turned off for this workspace" state (#94).
-        let offState: EmptyState
         /// The "nothing open" state — a successful fetch that returned no items.
         let emptyState: EmptyState
         /// Title for the `.unavailable` state; its message is the reason the failed fetch carries.
@@ -29,6 +27,8 @@ extension IssuesView {
         /// source (GitHub). When non-nil *and* `fetch` is nil, the pane shows this prompt instead of
         /// fetching.
         let unconfiguredState: EmptyState?
+        // (No "turned off" state: an off pane is hidden by `issuesAndPRsPane` (#66/#94), so this view
+        // never has to render one.)
         /// Contributes to the view's `.task(id:)` so editing the board id, switching source, or a
         /// different workspace root refetches. Encodes the root path and (for Fizzy) the board id.
         let identity: String
@@ -56,11 +56,6 @@ extension IssuesView.Source {
             title: "Issues",
             symbol: "smallcircle.filled.circle",
             accessibilityPrefix: "github-issue",
-            offState: EmptyState(
-                title: "Issues Off",
-                symbol: "smallcircle.filled.circle",
-                message: "Issues are turned off for this workspace. Turn them back on in the workspace settings."
-            ),
             emptyState: EmptyState(
                 title: "No Open Issues",
                 symbol: "checkmark.circle",
@@ -88,11 +83,6 @@ extension IssuesView.Source {
             title: "Cards",
             symbol: "rectangle.stack",
             accessibilityPrefix: "fizzy-card",
-            offState: EmptyState(
-                title: "Cards Off",
-                symbol: "rectangle.stack",
-                message: "The issues pane is turned off for this workspace. Turn it back on in the workspace settings."
-            ),
             emptyState: EmptyState(
                 title: "No Open Cards",
                 symbol: "checkmark.circle",

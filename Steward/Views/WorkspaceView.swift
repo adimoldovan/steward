@@ -34,7 +34,7 @@ struct WorkspaceView: View {
 
     /// Whether this workspace's GitHub *issues* pane is turned on (#94), from its per-workspace settings.
     /// When both this and `showsPullRequests` are off the whole bottom GitHub pane is hidden; when only
-    /// one is off both panes still render side by side, the off one showing a "turned off" message.
+    /// one is off, that pane fills the whole bottom row and the off one is hidden outright (#66).
     /// Supplied by `WorkspaceListView` from the workspace's `showsIssues` (defaulting to on).
     let showsIssues: Bool
 
@@ -265,8 +265,8 @@ private struct WorkspaceSplit<Terminals: View>: View {
     let isGitRepository: Bool
 
     /// Whether the GitHub *issues* pane is turned on for this workspace (#94). Gates the bottom pane's
-    /// presence together with `showsPullRequests` (both off → no bottom pane) and, when the pane is
-    /// shown, whether the issues side fetches or displays a "turned off" message.
+    /// presence together with `showsPullRequests` (both off → no bottom pane) and, when only one is on,
+    /// which single pane fills the row (#66) — the off side is hidden rather than shown a message.
     let showsIssues: Bool
 
     /// Whether the GitHub *pull-requests* pane is turned on for this workspace (#94). Pairs with
@@ -351,8 +351,8 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// #78) — scoped to one issue/PR, so the repo-wide list adds nothing — and on a non-git workspace
     /// (`isGitRepository == false`, #84), which has no remote and thus no issues/PRs to list. It's also
     /// hidden when *both* per-workspace toggles are off (#94) — nothing to show. When only one is off the
-    /// pane stays, the off side showing a "turned off" message (handled inside the GitHub views). In any
-    /// hidden case the viewer takes the whole column with no bottom pane.
+    /// pane stays but shows just the on side full-width, the off side hidden outright (#66, handled in
+    /// `issuesAndPRsPane`). In any hidden case the viewer takes the whole column with no bottom pane.
     @ViewBuilder
     private var middleColumn: some View {
         if showsIssuesPane && isGitRepository && (showsIssues || showsPullRequests) {
@@ -390,35 +390,52 @@ private struct WorkspaceSplit<Terminals: View>: View {
         .paneHighlight(.editor, focus: focus)
     }
 
-    /// The bottom row of the git main-worktree middle column, split side-by-side (#76): the issues pane
-    /// on the left, the PRs I'm involved in on the right. Horizontal axis → a vertical divider; its own
-    /// per-workspace autosave so its width persists (#26). The left pane is either the GitHub issues list
-    /// or a Fizzy board's cards depending on the workspace's `issueSource` (#95); the right pane is always
-    /// GitHub pull requests.
+    /// The bottom row of the git main-worktree middle column (#76): the issues pane on the left, the PRs
+    /// I'm involved in on the right. When *both* panes are on they're split side-by-side — horizontal axis
+    /// → a vertical divider, with its own per-workspace autosave so its width persists (#26). When only one
+    /// is on (#66) the split is dropped and that pane fills the whole row; the off pane is hidden outright
+    /// rather than shown with a "turned off" message. `middleColumn` only reaches this when at least one is
+    /// on, so the "neither" case can't occur here.
+    ///
+    /// The left pane is either the GitHub issues list or a Fizzy board's cards depending on the workspace's
+    /// `issueSource` (#95); the right pane is always GitHub pull requests.
+    @ViewBuilder
     private var issuesAndPRsPane: some View {
-        SplitView(
-            axis: .horizontal,
-            autosaveName: SplitView.bottomRowAutosaveName(for: workspaceID),
-            panes: [
-                SplitView.Pane(minThickness: 120, weight: 1) {
-                    issuesPane
-                },
-                SplitView.Pane(minThickness: 120, weight: 1) {
-                    GitHubPullRequestsView(
-                        root: root,
-                        enabled: showsPullRequests,
-                        onOpenInWorktree: onOpenPullRequestInWorktree
-                    )
-                },
-            ]
+        if showsIssues && showsPullRequests {
+            SplitView(
+                axis: .horizontal,
+                autosaveName: SplitView.bottomRowAutosaveName(for: workspaceID),
+                panes: [
+                    SplitView.Pane(minThickness: 120, weight: 1) {
+                        issuesPane
+                    },
+                    SplitView.Pane(minThickness: 120, weight: 1) {
+                        pullRequestsPane
+                    },
+                ]
+            )
+        } else if showsIssues {
+            issuesPane
+        } else {
+            pullRequestsPane
+        }
+    }
+
+    /// The right pane of the bottom row (#76): the GitHub pull requests I'm involved in on the workspace's
+    /// repo. Always GitHub, whatever the issue source (#95). Only built when `showsPullRequests` is on, so
+    /// it never has to render a "turned off" state itself.
+    private var pullRequestsPane: some View {
+        GitHubPullRequestsView(
+            root: root,
+            onOpenInWorktree: onOpenPullRequestInWorktree
         )
     }
 
     /// The left pane of the bottom row: the unified issues pane (#96), backed by GitHub issues or a Fizzy
     /// board's cards depending on the workspace's issue source (#95). Both flow through the one
     /// `IssuesView` as `Issue`s — same list, same "open in a new worktree" context menu — with the source
-    /// selecting presentation and fetch. The `showsIssues` toggle gates both the same way (#94): off shows
-    /// a "turned off" message rather than fetching.
+    /// selecting presentation and fetch. Only built when `showsIssues` is on (#66, #94); when off the pane
+    /// is hidden by `issuesAndPRsPane` rather than shown with a "turned off" message.
     private var issuesPane: some View {
         let source = issuesViewSource
         // Key the pane on the source identity so editing the issue source or Fizzy board id *in place*
@@ -429,7 +446,6 @@ private struct WorkspaceSplit<Terminals: View>: View {
         // reset the pre-unification two-type `@ViewBuilder` switch got for free.
         return IssuesView(
             source: source,
-            enabled: showsIssues,
             onOpenInWorktree: onOpenIssueInWorktree
         )
         .id(source.identity)

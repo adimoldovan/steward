@@ -614,8 +614,8 @@ struct WorkspaceListView: View {
                 // matching the badge). A linked worktree has a `.git` file, so it reads as a repo.
                 isGitRepository: isGitRepository(workspace),
                 // Per-workspace GitHub pane toggles (#94) from the settings sheet, defaulting to on for a
-                // workspace that never touched them. Both off hides the bottom pane; one off shows both
-                // panes with a "turned off" message on the disabled side.
+                // workspace that never touched them. Both off hides the bottom pane; one off lets the on
+                // pane fill the whole row and hides the off one outright (#66).
                 showsIssues: workspace.showsIssues,
                 showsPullRequests: workspace.showsPullRequests,
                 // Which service backs the issues pane and, for Fizzy, which board (#95). Defaults to
