@@ -270,9 +270,7 @@ private struct FilePreviewPane: View {
             isMarkdown: MarkdownPreview.isMarkdown(document.language), previewEnabled: previewEnabled
         )
         return HStack(spacing: 0) {
-            // The minimap is hidden while the preview is open (#42): the rendered preview is the
-            // overview, so the minimap would just eat the source column's width beside it.
-            EditorPane(document: document, focus: focus, isEditable: document.isText, showMinimap: !showsPreview)
+            EditorPane(document: document, focus: focus, isEditable: document.isText)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if showsPreview {
                 Divider()
@@ -545,12 +543,6 @@ private struct EditorPane: NSViewControllerRepresentable {
     /// read-only so a keystroke can't be silently overwritten when the off-main read lands.
     let isEditable: Bool
 
-    /// Whether the editor shows its minimap. Hidden while the markdown preview split is open (#42) — the
-    /// rendered preview already gives a document overview, and the minimap would waste the source
-    /// column's width beside it. Applied as a configuration change, which CodeEditSourceEditor honors in
-    /// place (`minimapView.isHidden`), so toggling it never rebuilds the controller.
-    let showMinimap: Bool
-
     /// App-wide soft-wrap setting (#68), read straight from the shared `@AppStorage` key rather than
     /// drilled down from the toolbar. Flipping the toggle changes this UserDefaults value, SwiftUI
     /// re-evaluates this representable, and `updateNSViewController` reconciles the live controller's
@@ -561,7 +553,7 @@ private struct EditorPane: NSViewControllerRepresentable {
 
     func makeNSViewController(context: Context) -> TextViewController {
         let controller = context.coordinator.makeController(
-            for: document, isEditable: isEditable, wrapLines: wrapLines, showMinimap: showMinimap
+            for: document, isEditable: isEditable, wrapLines: wrapLines
         )
         // Register the controller's root view: the text view that actually becomes first responder
         // is a descendant, so `PaneFocusModel.recompute` walks up to this and resolves `.editor`.
@@ -582,7 +574,7 @@ private struct EditorPane: NSViewControllerRepresentable {
     func updateNSViewController(_ controller: TextViewController, context: Context) {
         context.coordinator.sync(
             controller: controller, document: document,
-            isEditable: isEditable, wrapLines: wrapLines, showMinimap: showMinimap
+            isEditable: isEditable, wrapLines: wrapLines
         )
     }
 
@@ -613,7 +605,6 @@ private struct EditorPane: NSViewControllerRepresentable {
         private var cachedConfiguration: SourceEditorConfiguration?
         private var cachedIsEditable: Bool?
         private var cachedWrapLines: Bool?
-        private var cachedShowMinimap: Bool?
 
         /// True while we're pushing text *into* the controller from `sync` (a file switch or disk
         /// reload). Guards the text-change write-back (`textViewTextDidChange`) from echoing that
@@ -634,7 +625,7 @@ private struct EditorPane: NSViewControllerRepresentable {
         /// guard suppresses any text-change echo the controller's construction might emit, since
         /// `makeNSViewController` runs inside a SwiftUI view update where publishing is illegal.
         func makeController(
-            for document: FileDocument, isEditable: Bool, wrapLines: Bool, showMinimap: Bool
+            for document: FileDocument, isEditable: Bool, wrapLines: Bool
         ) -> TextViewController {
             bind(to: document)
             isApplyingTextToController = true
@@ -642,7 +633,7 @@ private struct EditorPane: NSViewControllerRepresentable {
             let controller = TextViewController(
                 string: document.text,
                 language: document.language,
-                configuration: configuration(isEditable: isEditable, wrapLines: wrapLines, showMinimap: showMinimap),
+                configuration: configuration(isEditable: isEditable, wrapLines: wrapLines),
                 cursorPositions: document.editorState.cursorPositions ?? [],
                 // A **single** highlight provider, deliberately. CodeEditSourceEditor 0.15.2 traps with a
                 // second provider (during `setText` a re-entrant query hits a per-provider `RangeStore`
@@ -683,9 +674,8 @@ private struct EditorPane: NSViewControllerRepresentable {
         /// toolbar toggle changes `appearance.wrapLines` (#68), both of which `sync`'s diff then
         /// applies. Folding is disabled (`showFoldingRibbon: false` plus the `NoFoldProvider`) to
         /// sidestep the `LineFoldCalculator` crash (#25).
-        func configuration(isEditable: Bool, wrapLines: Bool, showMinimap: Bool) -> SourceEditorConfiguration {
-            if let cachedConfiguration, cachedIsEditable == isEditable, cachedWrapLines == wrapLines,
-               cachedShowMinimap == showMinimap {
+        func configuration(isEditable: Bool, wrapLines: Bool) -> SourceEditorConfiguration {
+            if let cachedConfiguration, cachedIsEditable == isEditable, cachedWrapLines == wrapLines {
                 return cachedConfiguration
             }
             let configuration = SourceEditorConfiguration(
@@ -698,22 +688,25 @@ private struct EditorPane: NSViewControllerRepresentable {
                 // Breathing room around the code so the first line isn't jammed against the tab-bar
                 // divider and the text isn't flush to the gutter / right edge.
                 layout: .init(additionalTextInsets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)),
-                // Minimap hidden while the markdown preview is open (#42); folding disabled always
+                // Minimap disabled entirely (Fizzy f-68). In CodeEditSourceEditor 0.15.2 it
+                // intermittently rendered blank while still reserving its trailing width, so the file
+                // text hid underneath it — a notification-timing gap in the package's minimap layout,
+                // aggravated by this pane reusing a single controller across file switches. Turning it
+                // off removes the failure mode outright. Folding is likewise disabled
                 // (`showFoldingRibbon: false` plus the `NoFoldProvider`) to sidestep the
                 // `LineFoldCalculator` crash (#25).
-                peripherals: .init(showMinimap: showMinimap, showFoldingRibbon: false)
+                peripherals: .init(showMinimap: false, showFoldingRibbon: false)
             )
             cachedConfiguration = configuration
             cachedIsEditable = isEditable
             cachedWrapLines = wrapLines
-            cachedShowMinimap = showMinimap
             return configuration
         }
 
         /// Reconcile the live controller with the document SwiftUI now wants shown.
         func sync(
             controller: TextViewController, document newDocument: FileDocument,
-            isEditable: Bool, wrapLines: Bool, showMinimap: Bool
+            isEditable: Bool, wrapLines: Bool
         ) {
             if boundURL != newDocument.url {
                 // Switching files. Stash the outgoing file's cursor/scroll so returning to it
@@ -745,11 +738,10 @@ private struct EditorPane: NSViewControllerRepresentable {
                 refreshHighlighting(on: controller)
             }
 
-            // Editability, wrap, and minimap changes arrive as a new configuration; the diff avoids
-            // restyle churn and flips read-only→editable when the load lands (#25), soft-wrap when
-            // toggled (#68), or the minimap off/on with the markdown preview (#42) — each applied in
-            // place by CodeEditSourceEditor, no rebuild.
-            let configuration = configuration(isEditable: isEditable, wrapLines: wrapLines, showMinimap: showMinimap)
+            // Editability and wrap changes arrive as a new configuration; the diff avoids restyle
+            // churn and flips read-only→editable when the load lands (#25) or soft-wrap when toggled
+            // (#68) — each applied in place by CodeEditSourceEditor, no rebuild.
+            let configuration = configuration(isEditable: isEditable, wrapLines: wrapLines)
             if controller.configuration != configuration {
                 controller.configuration = configuration
             }
@@ -794,8 +786,8 @@ private struct EditorPane: NSViewControllerRepresentable {
         ///
         /// We replay that missing signal by posting the clip view's bounds-changed notification — the
         /// very one a small scroll sends — without actually moving. This intentionally re-fires the
-        /// *whole* scroll signal (the gutter/minimap also observe it), not just a highlighter poke;
-        /// with a zero-delta origin that's a harmless no-op for those, and the highlighter is the only
+        /// *whole* scroll signal (the gutter also observes it), not just a highlighter poke; with a
+        /// zero-delta origin that's a harmless no-op for it, and the highlighter is the only
         /// observer that matters here. (Like the rest of `EditorPane`, this couples us to the
         /// controller's internals — there's no public "re-highlight the visible range" API to call.)
         /// The provider then recomputes the visible range and queries it; because that query waits
