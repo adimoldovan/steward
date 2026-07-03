@@ -19,7 +19,7 @@ enum GitWorktreeService {
     /// `newBranch` is true (the default) it runs `git worktree add -b <branch> <path>`, making a fresh
     /// branch — so `branch` must not already exist (the caller picks an unused name). When false it
     /// runs `git worktree add <path> <branch>`, *attaching* the worktree to an already-existing branch
-    /// — the #80 case where the `issue-N` branch outlived a prior worktree that was removed (or was
+    /// — the #80 case where the `issue-gh-N` branch outlived a prior worktree that was removed (or was
     /// created outside Steward). The sibling container directory (`<repo>-worktrees/`) is created first
     /// — git makes the leaf worktree directory itself but not necessarily its missing parent.
     static func addWorktree(

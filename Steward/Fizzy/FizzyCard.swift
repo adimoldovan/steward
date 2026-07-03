@@ -22,9 +22,10 @@ struct FizzyCard: Identifiable, Equatable, Decodable {
     var id: Int { number }
 
     /// Lift into the source-agnostic `Issue` (#96) so a card behaves like any other issue in the pane and
-    /// the "open in a new worktree" action. The worktree name is `card-<number>` — the parallel to
-    /// GitHub's `issue-N` and PRs' `pr-N`. Fizzy cards carry no labels, so `labels` is empty; `isOpen` is
-    /// `!closed` (the reader already filters closed cards out).
+    /// the "open in a new worktree" action. The worktree name is `card-fz-<number>` — the parallel to
+    /// GitHub's `issue-gh-N` and PRs' `pr-N`, with the `fz` token labelling the source (#f-70) so the
+    /// branch reads as a Fizzy card at a glance in the sidebar and in git. Fizzy cards carry no labels, so
+    /// `labels` is empty; `isOpen` is `!closed` (the reader already filters closed cards out).
     func toIssue() -> Issue {
         Issue(
             number: number,
@@ -32,7 +33,7 @@ struct FizzyCard: Identifiable, Equatable, Decodable {
             isOpen: !closed,
             url: url,
             labels: [],
-            worktreeName: "card-\(number)"
+            worktreeName: "card-fz-\(number)"
         )
     }
 }

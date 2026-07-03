@@ -744,7 +744,7 @@ struct WorkspaceListView: View {
 
     /// Create a worktree named after an issue (#80, #96) — the issues-pane context menu action, shared by
     /// GitHub issues and Fizzy cards since both are `Issue`s. The branch and folder are the issue's
-    /// `worktreeName` (`issue-<number>` for GitHub, `card-<number>` for Fizzy). `workspace` is whichever
+    /// `worktreeName` (`issue-gh-<number>` for GitHub, `card-fz-<number>` for Fizzy). `workspace` is whichever
     /// workspace's issues are shown; the worktree is created under its top-level repo (`repoParent`), so
     /// right-clicking from an already-nested worktree still branches off the parent repo.
     ///

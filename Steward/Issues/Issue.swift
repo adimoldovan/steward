@@ -19,9 +19,10 @@ struct Issue: Identifiable, Equatable {
     /// Any labels on the issue, shown as colour-tinted chips. Empty for a source without labels (Fizzy
     /// cards, #95) — the row then renders just the title line.
     let labels: [Label]
-    /// The branch and leaf-folder name for the "open in a new worktree" action (#80, #96): `issue-<n>`
-    /// for GitHub, `card-<n>` for Fizzy. The number is always a positive integer, so this is lowercase
-    /// ASCII with a single hyphen — a valid git branch *and* folder name, usable verbatim as both
+    /// The branch and leaf-folder name for the "open in a new worktree" action (#80, #96): `issue-gh-<n>`
+    /// for GitHub, `card-fz-<n>` for Fizzy — the middle token marks the source (#f-70). The number is
+    /// always a positive integer, so this is lowercase ASCII with single hyphens — a valid git branch
+    /// *and* folder name, usable verbatim as both
     /// `-b <branch>` and the worktree directory (the shape `WorktreeNameGenerator` also guarantees).
     let worktreeName: String
 

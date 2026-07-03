@@ -16,10 +16,11 @@ final class GitHubIssueTests: XCTestCase {
     }
 
     /// The mapped `Issue`'s worktree name for the "open in a new worktree" action (#80) is
-    /// `issue-<number>` — the branch and leaf-folder name created for the issue.
+    /// `issue-gh-<number>` — the branch and leaf-folder name created for the issue, with the `gh` token
+    /// marking the source (#f-70).
     func testToIssueWorktreeNameIsIssueNumber() {
-        XCTAssertEqual(issue(number: 80).toIssue().worktreeName, "issue-80")
-        XCTAssertEqual(issue(number: 1).toIssue().worktreeName, "issue-1")
+        XCTAssertEqual(issue(number: 80).toIssue().worktreeName, "issue-gh-80")
+        XCTAssertEqual(issue(number: 1).toIssue().worktreeName, "issue-gh-1")
     }
 
     /// `toIssue()` carries the number, url, and labels through and derives `isOpen` from the `gh` state
