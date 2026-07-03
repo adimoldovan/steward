@@ -33,6 +33,27 @@ struct ChangedFilesView: View {
     /// workspace isn't a repository, so a later `git init` is still picked up by a full read.
     @State private var repositoryRoot: URL?
 
+    /// The file awaiting a discard confirmation (#64). Set when the user picks "Discard Changes…" from
+    /// a row's context menu; drives the confirmation alert. Discard is destructive (and, for an
+    /// untracked or newly-added file, an irreversible delete), so it's confirmed rather than run on
+    /// the click, unlike the reversible stage/unstage.
+    @State private var pendingDiscard: PendingDiscard?
+
+    /// The message from a failed stage/unstage/discard (#64), surfaced in an alert rather than failing
+    /// silently — mirroring the file browser's operation-error alert.
+    @State private var actionError: String?
+
+    /// Bumped after a successful stage/unstage/discard to force an immediate status re-read (#64). The
+    /// FSEvents watcher already re-reads when `.git/index` or the working tree changes, but that misses
+    /// the case where the repository's `.git` sits above the watched workspace subtree, so a nudge here
+    /// keeps the pane in sync regardless of where the repo root is.
+    @State private var actionRefresh = 0
+
+    /// The still-running git action, if any (#64). Each new action chains behind it so writes run one
+    /// at a time — two run concurrently would contend for `.git/index.lock` and fail the loser with a
+    /// spurious lock error.
+    @State private var actionChain: Task<Void, Never>?
+
     var body: some View {
         VStack(spacing: 0) {
             // A branch header (#74) sits above the change list whenever the branch is known — so it's
@@ -48,10 +69,33 @@ struct ChangedFilesView: View {
             // this the whole stack shrinks to fit and the header floats.
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Host the action alerts (#64) on the always-present body rather than the `List`, which
+                // is torn down the moment the tree goes clean (e.g. a commit in the terminal) — that
+                // would abruptly dismiss an open confirm/error alert if it hung off the list.
+                .alert(
+                    "Discard changes to “\(pendingDiscard?.status.displayName ?? "")”?",
+                    isPresented: presenting($pendingDiscard),
+                    presenting: pendingDiscard
+                ) { pending in
+                    Button("Discard", role: .destructive) { confirmDiscard(pending) }
+                    Button("Cancel", role: .cancel) {}
+                } message: { pending in
+                    Text(discardMessage(for: pending))
+                }
+                // Any stage/unstage/discard failure surfaces here rather than failing silently.
+                .alert(
+                    "Operation Failed",
+                    isPresented: presenting($actionError),
+                    presenting: actionError
+                ) { _ in
+                    Button("OK", role: .cancel) {}
+                } message: { message in
+                    Text(message)
+                }
         }
         // Re-read on first appearance and whenever the watcher reports a change. Keyed on the root
         // too (belt-and-suspenders: the parent already rebuilds this view per workspace via `.id`).
-        .task(id: RefreshKey(rootPath: root.path, token: changeToken)) {
+        .task(id: RefreshKey(rootPath: root.path, token: changeToken, action: actionRefresh)) {
             // Debounce on top of the FSEvents window (#35): a burst of change tokens (a terminal git
             // op or a bulk write churning `.git/`) cancels this task and restarts it per token, so
             // the sleep only completes once the tree goes quiet — collapsing the burst into one read.
@@ -190,14 +234,20 @@ struct ChangedFilesView: View {
             if !result.staged.isEmpty {
                 Section("Staged") {
                     ForEach(result.staged) { status in
-                        ChangedFileRow(status: status, staged: true, repositoryRoot: repositoryRoot, onOpenDiff: onOpenDiff)
+                        ChangedFileRow(
+                            status: status, staged: true, repositoryRoot: repositoryRoot,
+                            onOpenDiff: onOpenDiff,
+                            onAction: { handle($0, on: status, staged: true) })
                     }
                 }
             }
             if !result.unstaged.isEmpty {
                 Section("Unstaged") {
                     ForEach(result.unstaged) { status in
-                        ChangedFileRow(status: status, staged: false, repositoryRoot: repositoryRoot, onOpenDiff: onOpenDiff)
+                        ChangedFileRow(
+                            status: status, staged: false, repositoryRoot: repositoryRoot,
+                            onOpenDiff: onOpenDiff,
+                            onAction: { handle($0, on: status, staged: false) })
                     }
                 }
             }
@@ -205,11 +255,93 @@ struct ChangedFilesView: View {
         .listStyle(.sidebar)
     }
 
-    /// Equatable key for `.task(id:)` so the read re-runs on a path *or* token change.
+    /// Equatable key for `.task(id:)` so the read re-runs on a path change, a watcher token change, or
+    /// a local action refresh (#64).
     private struct RefreshKey: Equatable {
         let rootPath: String
         let token: Int
+        let action: Int
     }
+
+    // MARK: - Context-menu actions (#64)
+
+    /// A `Bool` presentation binding derived from an optional-state one — `true` while it holds a
+    /// value, clearing the state on dismiss. Lets the confirm/error alerts drive off their optional
+    /// state without a parallel `Bool` (mirrors the file browser's helper of the same name).
+    private func presenting<Value>(_ binding: Binding<Value?>) -> Binding<Bool> {
+        Binding(get: { binding.wrappedValue != nil }, set: { if !$0 { binding.wrappedValue = nil } })
+    }
+
+    /// Route a row's context-menu action: stage and unstage are reversible, so they run immediately;
+    /// discard is destructive, so it opens the confirmation alert instead of acting now.
+    private func handle(_ action: ChangedFileAction, on status: GitFileStatus, staged: Bool) {
+        switch action {
+        case .stage:
+            perform { await GitStageService.stage(path: status.path, in: $0) }
+        case .unstage:
+            perform { await GitStageService.unstage(path: status.path, in: $0) }
+        case .discard:
+            pendingDiscard = PendingDiscard(status: status, staged: staged)
+        }
+    }
+
+    /// Run the confirmed discard for `pending`.
+    private func confirmDiscard(_ pending: PendingDiscard) {
+        perform { await GitStageService.discard(pending.status, staged: pending.staged, in: $0) }
+    }
+
+    /// Run a git action against the repository root, then either force a status re-read (success) or
+    /// surface git's message (failure). A no-op if the root isn't known yet — actions only originate
+    /// from rows, which exist only once a status read has found the root.
+    private func perform(_ operation: @escaping (URL) async -> Result<Void, GitStageService.Failure>) {
+        guard let repositoryRoot = result.repositoryRoot else { return }
+        // Chain behind any in-flight action so git writes run sequentially, not concurrently: two at
+        // once would race for `.git/index.lock` and fail the loser with a spurious lock error. The
+        // pane's own status read can't collide — it runs with `--no-optional-locks` (`GitStatusReader`).
+        let previous = actionChain
+        actionChain = Task { @MainActor in
+            await previous?.value
+            switch await operation(repositoryRoot) {
+            case .success:
+                actionRefresh += 1
+            case .failure(let failure):
+                actionError = failure.message
+            }
+        }
+    }
+
+    /// The confirmation alert's body, spelling out what discard does for this file — an irreversible
+    /// delete for an untracked or newly-staged file, otherwise a loss of the uncommitted edits.
+    private func discardMessage(for pending: PendingDiscard) -> String {
+        let name = pending.status.displayName
+        if pending.status.kind == .untracked {
+            return "“\(name)” is untracked. Discarding permanently deletes it. This can't be undone."
+        }
+        if pending.staged && pending.status.kind == .added {
+            return "“\(name)” is a new file. Discarding unstages and permanently deletes it. This can't be undone."
+        }
+        if pending.staged {
+            // A staged discard restores the file to HEAD (`restore --staged --worktree`), so it drops
+            // both the staged change and any unstaged working-tree edits to the same file — spell that
+            // out, since the file may also have a separate unstaged half the user isn't looking at.
+            return "This restores “\(name)” to the last commit, discarding both its staged and unstaged changes. This can't be undone."
+        }
+        return "This reverts your uncommitted changes to “\(name)”. This can't be undone."
+    }
+}
+
+/// A row's context-menu action (#64): the reversible stage/unstage, or the destructive discard.
+private enum ChangedFileAction {
+    case stage
+    case unstage
+    case discard
+}
+
+/// The file targeted by a pending discard confirmation (#64): its status and which group (staged /
+/// unstaged) it was listed under, together selecting the discard command in `GitStageService`.
+private struct PendingDiscard: Equatable {
+    let status: GitFileStatus
+    let staged: Bool
 }
 
 /// One row in the changed-files pane: a colored status glyph, the file name, and its directory in
@@ -222,6 +354,10 @@ private struct ChangedFileRow: View {
     let staged: Bool
     let repositoryRoot: URL
     let onOpenDiff: (DiffSource) -> Void
+
+    /// Run a context-menu action (#64) for this row — the parent resolves it against this row's
+    /// `status` and group.
+    let onAction: (ChangedFileAction) -> Void
 
     var body: some View {
         HStack(spacing: 6) {
@@ -252,6 +388,12 @@ private struct ChangedFileRow: View {
         }
         .help(helpText)
         .accessibilityIdentifier("changed-file-\(staged ? "staged" : "unstaged")-\(status.path)")
+        // Stage/unstage and discard (#64). Suppressed for a non-UTF-8 path (`pathIsValid == false`,
+        // #36): `status.path` is then a lossy rendering that wouldn't round-trip back to the real
+        // on-disk file, so a git command built from it could target the wrong path — better to offer
+        // no action than a wrong one. Packaged as a `ViewModifier` so the empty-menu case attaches
+        // nothing rather than popping a blank menu (see `RenameContextMenu`).
+        .modifier(ChangedFileContextMenu(staged: staged, enabled: status.pathIsValid, onAction: onAction))
     }
 
     /// A fixed-width letter badge (M, A, D, R, C, T, ?, !) tinted by change kind — the compact,
@@ -300,5 +442,33 @@ private struct ChangedFileRow: View {
             return "\(original) → \(status.path)"
         }
         return status.path
+    }
+}
+
+/// Attaches a changed-file row's stage/unstage/discard context menu (#64), and only when `enabled`
+/// (a valid, addressable path) — leaving the row menu-less otherwise so a right-click doesn't pop an
+/// empty menu. The menu's actions depend on the row's group: an unstaged row can be **staged**, a
+/// staged one **unstaged**, and either can have its changes **discarded**. Packaged as a
+/// `ViewModifier` to keep the conditional attach out of the row's `body`, mirroring
+/// `RenameContextMenu` in the workspace list.
+private struct ChangedFileContextMenu: ViewModifier {
+    let staged: Bool
+    let enabled: Bool
+    let onAction: (ChangedFileAction) -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.contextMenu {
+                if staged {
+                    Button("Unstage") { onAction(.unstage) }
+                } else {
+                    Button("Stage") { onAction(.stage) }
+                }
+                Divider()
+                Button("Discard Changes…", role: .destructive) { onAction(.discard) }
+            }
+        } else {
+            content
+        }
     }
 }
