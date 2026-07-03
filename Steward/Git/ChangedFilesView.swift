@@ -392,7 +392,7 @@ private struct ChangedFileRow: View {
         // #36): `status.path` is then a lossy rendering that wouldn't round-trip back to the real
         // on-disk file, so a git command built from it could target the wrong path — better to offer
         // no action than a wrong one. Packaged as a `ViewModifier` so the empty-menu case attaches
-        // nothing rather than popping a blank menu (see `RenameContextMenu`).
+        // nothing rather than popping a blank menu (see `ChangedFileContextMenu`).
         .modifier(ChangedFileContextMenu(staged: staged, enabled: status.pathIsValid, onAction: onAction))
     }
 
@@ -449,8 +449,9 @@ private struct ChangedFileRow: View {
 /// (a valid, addressable path) — leaving the row menu-less otherwise so a right-click doesn't pop an
 /// empty menu. The menu's actions depend on the row's group: an unstaged row can be **staged**, a
 /// staged one **unstaged**, and either can have its changes **discarded**. Packaged as a
-/// `ViewModifier` to keep the conditional attach out of the row's `body`, mirroring
-/// `RenameContextMenu` in the workspace list.
+/// `ViewModifier` to keep the conditional attach out of the row's `body`: a non-UTF-8 path yields no
+/// actions at all, so the menu is genuinely empty there (unlike the workspace-list rows, whose menus
+/// always carry "Send to Idle").
 private struct ChangedFileContextMenu: ViewModifier {
     let staged: Bool
     let enabled: Bool

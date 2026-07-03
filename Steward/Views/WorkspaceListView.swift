@@ -1180,9 +1180,24 @@ private struct WorkspaceRow: View {
             }
         }
         .padding(.vertical, 2)
-        // Only attach the menu when there's an action, so an unparseable config (`onOpenSettings` nil)
-        // doesn't pop an empty menu on right-click — matching the worktree row's rename-menu handling.
-        .modifier(WorkspaceSettingsContextMenu(onOpenSettings: onOpenSettings))
+        // Always-present "Send to Idle" (f-72) means the menu is never empty, so it's attached
+        // unconditionally; "Workspace Settings…" (#94) is added below a divider only when its action
+        // exists (nil while the config is unparseable — offering it would silently discard the edit).
+        .contextMenu {
+            Button("Send to Idle", action: sendToIdle)
+                .disabled(!isRunning)
+            if let onOpenSettings {
+                Divider()
+                Button("Workspace Settings…", action: onOpenSettings)
+            }
+        }
+    }
+
+    /// Reclaim this workspace's running session on demand (f-72) — stop its panes, freeing their
+    /// processes, while the session stays cached (scrollback preserved). Disabled in the menu when
+    /// the workspace isn't running, since there's nothing to reclaim.
+    private func sendToIdle() {
+        sessions.sendToIdle(workspace.id)
     }
 
     /// The trailing "+" that creates a worktree, or a spinner while one is being created (#55).
@@ -1306,10 +1321,25 @@ private struct WorktreeRow: View {
         .padding(.vertical, 2)
         // Indent so the worktree reads as nested under its parent workspace.
         .padding(.leading, 16)
-        // Only attach the menu when there's an action — a bare `.contextMenu` with an empty body
-        // pops an empty menu on right-click, which is a persistent wart for a detached-HEAD worktree
-        // or an unparseable config (where `onRename` stays nil).
-        .modifier(RenameContextMenu(onRename: onRename, isRenaming: isRenaming))
+        // Always-present "Send to Idle" (f-72) means the menu is never empty, so it's attached
+        // unconditionally; "Rename Branch…" (#72) is added below a divider only when its action exists
+        // (nil for a detached-HEAD worktree or an unparseable config, where there's nothing to rename).
+        .contextMenu {
+            Button("Send to Idle", action: sendToIdle)
+                .disabled(!isRunning)
+            if let onRename {
+                Divider()
+                Button("Rename Branch…", action: onRename)
+                    .disabled(isRenaming)
+            }
+        }
+    }
+
+    /// Reclaim this worktree's running session on demand (f-72) — stop its panes, freeing their
+    /// processes, while the session stays cached (scrollback preserved). Disabled in the menu when
+    /// the worktree isn't running, since there's nothing to reclaim.
+    private func sendToIdle() {
+        sessions.sendToIdle(worktree.id)
     }
 
     /// The trailing archive button (#89), or a spinner while the dirty-check runs. Hidden when
@@ -1346,43 +1376,6 @@ private struct WorktreeRow: View {
     private var statusLabel: String {
         if needsAttention { return "Needs attention" }
         return isRunning ? "Running" : "Stopped"
-    }
-}
-
-/// Attaches the worktree row's "Rename Branch…" context menu (#72) only when there's an action,
-/// leaving the row menu-less otherwise so a right-click doesn't pop an empty menu. Packaged as a
-/// `ViewModifier` to keep the conditional attach out of the row's `body`.
-private struct RenameContextMenu: ViewModifier {
-    let onRename: (() -> Void)?
-    let isRenaming: Bool
-
-    func body(content: Content) -> some View {
-        if let onRename {
-            content.contextMenu {
-                Button("Rename Branch…", action: onRename)
-                    .disabled(isRenaming)
-            }
-        } else {
-            content
-        }
-    }
-}
-
-/// Attaches a top-level workspace row's "Workspace Settings…" context menu (#94) only when there's an
-/// action, leaving the row menu-less otherwise so a right-click doesn't pop an empty menu. Packaged as
-/// a `ViewModifier` to keep the conditional attach out of the row's `body`, mirroring
-/// `RenameContextMenu`.
-private struct WorkspaceSettingsContextMenu: ViewModifier {
-    let onOpenSettings: (() -> Void)?
-
-    func body(content: Content) -> some View {
-        if let onOpenSettings {
-            content.contextMenu {
-                Button("Workspace Settings…", action: onOpenSettings)
-            }
-        } else {
-            content
-        }
     }
 }
 

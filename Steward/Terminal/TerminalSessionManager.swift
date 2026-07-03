@@ -231,6 +231,17 @@ final class TerminalSessionManager: ObservableObject {
         }
     }
 
+    /// Manually reclaim one workspace's running session on demand (f-72): stop both panes,
+    /// releasing their `claude`/shell processes and ptys, while leaving the session cached so
+    /// scrollback is preserved and reselecting the workspace can restart it. This is the same
+    /// teardown the idle sweep performs per session (`evaluateIdleSessions`) — but user-invoked
+    /// from the sidebar context menu, so it is *not* gated on the idle-eviction policy being
+    /// enabled, and it can idle the foreground workspace the sweep exempts. A no-op when the
+    /// workspace has no cached session; `stop()` itself is a no-op on an already-stopped pane.
+    func sendToIdle(_ id: Workspace.ID) {
+        sessions[id]?.stop()
+    }
+
     /// Whether `id`'s session has crossed both idle thresholds: out of foreground for
     /// `foregroundIdleMinutes` AND output-quiet for `outputQuietMinutes`. The current
     /// foreground workspace is never idle. Missing timestamps read as "not idle" (safe).

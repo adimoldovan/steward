@@ -515,6 +515,77 @@ final class TerminalSessionManagerTests: XCTestCase {
         XCTAssertTrue(manager.runningWorkspaceIDs.contains("keep"))
     }
 
+    // MARK: - Send to idle (f-72)
+
+    /// `sendToIdle` stops a running session's processes (out of `runningWorkspaceIDs`) while leaving
+    /// the session cached (scrollback intact) — the manual counterpart of the idle sweep. Crucially it
+    /// works with the policy left *disabled* (never enabled here): it's an explicit user override, not
+    /// gated on idle eviction being on. Spawns a real shell in a temp dir.
+    func testSendToIdleStopsRunningSessionAndKeepsItCached() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("steward-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer {
+            managerCleanup?.evict("manual")
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        let manager = TerminalSessionManager()
+        managerCleanup = manager
+        // Policy left disabled on purpose — sendToIdle must not depend on it.
+        let session = manager.session(for: Workspace(id: "manual", name: "manual", path: dir.path))
+        XCTAssertTrue(session.isRunning)
+        XCTAssertTrue(manager.runningWorkspaceIDs.contains("manual"))
+
+        manager.sendToIdle("manual")
+
+        XCTAssertFalse(session.isRunning)
+        XCTAssertFalse(manager.runningWorkspaceIDs.contains("manual"))
+        // Stop-only, like the sweep: the session stays cached, ready to restart with scrollback intact.
+        XCTAssertTrue(manager.openWorkspaceIDs.contains("manual"))
+        XCTAssertTrue(manager.hasSession(for: "manual"))
+
+        // Idempotent: a second call on the already-stopped-but-cached session is a harmless no-op —
+        // it neither errors nor evicts the session (it must stay cached).
+        manager.sendToIdle("manual")
+        XCTAssertFalse(session.isRunning)
+        XCTAssertTrue(manager.hasSession(for: "manual"))
+    }
+
+    /// `sendToIdle` even idles the *foreground* workspace the auto-sweep exempts — a manual override is
+    /// an explicit choice, so it reclaims the current selection's processes rather than skipping it.
+    func testSendToIdleStopsForegroundWorkspace() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("steward-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer {
+            managerCleanup?.evict("fg")
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        let manager = TerminalSessionManager()
+        managerCleanup = manager
+        let session = manager.session(for: Workspace(id: "fg", name: "fg", path: dir.path))
+        manager.setForeground("fg")
+        XCTAssertTrue(session.isRunning)
+
+        manager.sendToIdle("fg")
+
+        XCTAssertFalse(session.isRunning)
+        XCTAssertFalse(manager.runningWorkspaceIDs.contains("fg"))
+    }
+
+    /// `sendToIdle` for a workspace with no cached session is a safe no-op: it neither crashes nor
+    /// forces a session into existence (mirroring `hasSession`'s lazy-creation guarantee).
+    func testSendToIdleWithNoSessionIsNoOp() {
+        let manager = TerminalSessionManager()
+
+        XCTAssertFalse(manager.hasSession(for: "ghost"))
+        manager.sendToIdle("ghost")
+        XCTAssertFalse(manager.hasSession(for: "ghost"))
+        XCTAssertTrue(manager.openWorkspaceIDs.isEmpty)
+    }
+
     /// Holds the one manager whose session spawns real shells so the `defer`ed cleanup can tear
     /// it down even if the test exits early — guarding against leaking the child processes.
     private var managerCleanup: TerminalSessionManager?
