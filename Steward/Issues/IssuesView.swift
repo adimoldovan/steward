@@ -34,6 +34,11 @@ struct IssuesView: View {
     /// button so a double-click can't launch overlapping reads.
     @State private var isLoading = false
 
+    /// The resolved "open in browser" URL for the header link (#63), or nil while it's still resolving
+    /// or when the source has none (no git origin remote, Fizzy with no board). Resolved once per source
+    /// identity, separate from the issue fetch, so the link appears even when the list is empty.
+    @State private var browseURL: URL?
+
     /// Whether the pane should fetch: configured, i.e. a `fetch` is present — GitHub always, Fizzy only
     /// with a board id set. Both the `.task` gate and the header's spinner/refresh visibility key off this,
     /// so an unconfigured board shows a message with no dead refresh button. (The pane is only built at all
@@ -62,6 +67,16 @@ struct IssuesView: View {
             result = read
             loaded = true
         }
+        // Resolve the header's browse URL separately from the fetch (keyed on identity, not the refresh
+        // token), so it's resolved once per source and a refresh click doesn't re-run the CLI for it.
+        .task(id: source.identity) {
+            let url = await source.browseURL?()
+            // The CLI runners resume even after cancellation (see the fetch task above), so guard against
+            // a superseded resolve — an in-place source change (e.g. editing the Fizzy board id) — writing
+            // the old source's URL over the new one's.
+            guard !Task.isCancelled else { return }
+            browseURL = url
+        }
     }
 
     private var header: some View {
@@ -76,6 +91,18 @@ struct IssuesView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            // Convenience link to the source in a browser (#63): the repo's issues page / the Fizzy
+            // board. Shown once resolved, left of the refresh button; absent when there's nothing to link.
+            if let browseURL {
+                Button {
+                    NSWorkspace.shared.open(browseURL)
+                } label: {
+                    Image(systemName: "arrow.up.forward.app")
+                }
+                .buttonStyle(.borderless)
+                .help(source.browseHelp)
+                .accessibilityLabel(source.browseHelp)
+            }
             // Nothing to load or refresh while the source is unconfigured (Fizzy with no board), so hide
             // the spinner and refresh button entirely.
             if canFetch {

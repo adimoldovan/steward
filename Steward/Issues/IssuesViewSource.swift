@@ -36,6 +36,17 @@ extension IssuesView {
         /// configured (Fizzy with no board) — then the view shows `unconfiguredState` and fetches nothing.
         let fetch: (() async -> IssuesResult)?
 
+        /// Resolves the pane's "open in browser" URL for the header's convenience link (#63) — the repo's
+        /// issues page for GitHub, the board's page for Fizzy — or nil when there's nothing to link (no
+        /// git origin remote, or Fizzy with no board configured). Async because both come from a CLI;
+        /// resolved once per source identity, independent of the issue fetch so the link shows even when
+        /// the list is empty.
+        let browseURL: (() async -> URL?)?
+
+        /// Tooltip / accessibility label for the header's browse link ("Open issues on GitHub" / "Open
+        /// board in Fizzy").
+        let browseHelp: String
+
         /// Lower-cased pane name for the refresh button's tooltip ("Refresh issues" / "Refresh cards").
         var refreshNoun: String { title.lowercased() }
 
@@ -65,7 +76,11 @@ extension IssuesView.Source {
             unavailableSymbol: "exclamationmark.bubble",
             unconfiguredState: nil,
             identity: "github:\(root.path)",
-            fetch: { await GitHubIssuesReader.read(workspaceRoot: root) }
+            fetch: { await GitHubIssuesReader.read(workspaceRoot: root) },
+            browseURL: {
+                await GitHubRemoteURL.repoURL(workspaceRoot: root)?.appendingPathComponent("issues")
+            },
+            browseHelp: "Open issues on GitHub"
         )
     }
 
@@ -98,7 +113,12 @@ extension IssuesView.Source {
             identity: "fizzy:\(root.path):\(boardID ?? "")",
             fetch: boardID.map { id in
                 { await FizzyCardsReader.read(boardID: id, workspaceRoot: root) }
-            }
+            },
+            // Nil (no link) when unconfigured — same board id that gates `fetch` gates the board link.
+            browseURL: boardID.map { id in
+                { await FizzyBoardURL.read(boardID: id, workspaceRoot: root) }
+            },
+            browseHelp: "Open board in Fizzy"
         )
     }
 }

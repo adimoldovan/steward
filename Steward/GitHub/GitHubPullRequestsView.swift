@@ -33,6 +33,11 @@ struct GitHubPullRequestsView: View {
     /// button so a double-click can't launch overlapping reads.
     @State private var isLoading = false
 
+    /// The resolved repo pull-requests URL for the header's "open in browser" link (#63), or nil while
+    /// it's still resolving or when there's no git origin remote to derive it from. Resolved separately
+    /// from the PR fetch, so the link appears even when the pane lists no PRs.
+    @State private var browseURL: URL?
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -54,6 +59,15 @@ struct GitHubPullRequestsView: View {
             result = read
             loaded = true
         }
+        // Resolve the header's browse URL separately from the fetch (keyed on the path, not the refresh
+        // token), so a refresh click doesn't re-run the git call for it.
+        .task(id: root.path) {
+            let url = await GitHubRemoteURL.repoURL(workspaceRoot: root)?.appendingPathComponent("pulls")
+            // Guard a superseded resolve, mirroring the fetch task — the git runner resumes even after
+            // cancellation, so a stale write could otherwise clobber the current URL.
+            guard !Task.isCancelled else { return }
+            browseURL = url
+        }
     }
 
     private var header: some View {
@@ -68,6 +82,18 @@ struct GitHubPullRequestsView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            // Convenience link to the repo's pull-requests page in a browser (#63), left of the refresh
+            // button. Shown once resolved; absent when there's no origin remote to derive it from.
+            if let browseURL {
+                Button {
+                    NSWorkspace.shared.open(browseURL)
+                } label: {
+                    Image(systemName: "arrow.up.forward.app")
+                }
+                .buttonStyle(.borderless)
+                .help("Open pull requests on GitHub")
+                .accessibilityLabel("Open pull requests on GitHub")
+            }
             if isLoading {
                 ProgressView()
                     .controlSize(.small)
