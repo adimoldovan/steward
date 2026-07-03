@@ -742,18 +742,18 @@ struct WorkspaceListView: View {
         }
     }
 
-    /// Create a worktree named after an issue (#80) — the issues-pane context menu action. The branch
-    /// and folder are `issue-<number>` (see `GitHubIssue.worktreeName`). `workspace` is whichever
-    /// workspace's issues are shown; the worktree is created under its top-level repo (`repoParent`),
-    /// so right-clicking from an already-nested worktree still branches off the parent repo.
+    /// Create a worktree named after an issue (#80, #96) — the issues-pane context menu action, shared by
+    /// GitHub issues and Fizzy cards since both are `Issue`s. The branch and folder are the issue's
+    /// `worktreeName` (`issue-<number>` for GitHub, `card-<number>` for Fizzy). `workspace` is whichever
+    /// workspace's issues are shown; the worktree is created under its top-level repo (`repoParent`), so
+    /// right-clicking from an already-nested worktree still branches off the parent repo.
     ///
-    /// The `issue-N` name is fixed (unlike the random "+"), so it can already be taken. Handled in
-    /// order: an existing worktree child for it is simply selected; an existing *branch* with no
-    /// worktree — a prior worktree removed but its branch left behind (`git worktree remove` doesn't
-    /// delete the branch), or a branch made outside Steward — is *attached* (`git worktree add` with
-    /// no `-b`) rather than erroring on a duplicate branch; otherwise a fresh branch and worktree are
-    /// created like the "+".
-    private func openIssueInWorktree(_ issue: GitHubIssue, on workspace: Workspace) {
+    /// The name is fixed (unlike the random "+"), so it can already be taken. Handled in order: an
+    /// existing worktree child for it is simply selected; an existing *branch* with no worktree — a prior
+    /// worktree removed but its branch left behind (`git worktree remove` doesn't delete the branch), or a
+    /// branch made outside Steward — is *attached* (`git worktree add` with no `-b`) rather than erroring
+    /// on a duplicate branch; otherwise a fresh branch and worktree are created like the "+".
+    private func openIssueInWorktree(_ issue: Issue, on workspace: Workspace) {
         guard let parent = repoParent(of: workspace) else { return }
         let name = issue.worktreeName
 

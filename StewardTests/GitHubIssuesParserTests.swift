@@ -51,7 +51,7 @@ final class GitHubIssuesParserTests: XCTestCase {
 
     /// A label's hex colour parses into 0...1 RGB components for tinting its chip.
     func testLabelRGBParsesHex() {
-        let label = GitHubIssue.Label(name: "bug", color: "ff8000")
+        let label = Issue.Label(name: "bug", color: "ff8000")
         let rgb = label.rgb
 
         XCTAssertEqual(rgb?.red ?? -1, 1.0, accuracy: 0.001)
@@ -61,9 +61,9 @@ final class GitHubIssuesParserTests: XCTestCase {
 
     /// A missing or malformed colour yields `nil` so the chip falls back to a neutral tint.
     func testLabelRGBIsNilForBadColor() {
-        XCTAssertNil(GitHubIssue.Label(name: "x", color: "").rgb)
-        XCTAssertNil(GitHubIssue.Label(name: "x", color: "fff").rgb)
-        XCTAssertNil(GitHubIssue.Label(name: "x", color: "zzzzzz").rgb)
+        XCTAssertNil(Issue.Label(name: "x", color: "").rgb)
+        XCTAssertNil(Issue.Label(name: "x", color: "fff").rgb)
+        XCTAssertNil(Issue.Label(name: "x", color: "zzzzzz").rgb)
     }
 
     /// Malformed / non-JSON output returns `nil` so the caller shows a parse-error state rather than

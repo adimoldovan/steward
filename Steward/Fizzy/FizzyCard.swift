@@ -20,4 +20,19 @@ struct FizzyCard: Identifiable, Equatable, Decodable {
     let url: URL
 
     var id: Int { number }
+
+    /// Lift into the source-agnostic `Issue` (#96) so a card behaves like any other issue in the pane and
+    /// the "open in a new worktree" action. The worktree name is `card-<number>` — the parallel to
+    /// GitHub's `issue-N` and PRs' `pr-N`. Fizzy cards carry no labels, so `labels` is empty; `isOpen` is
+    /// `!closed` (the reader already filters closed cards out).
+    func toIssue() -> Issue {
+        Issue(
+            number: number,
+            title: title,
+            isOpen: !closed,
+            url: url,
+            labels: [],
+            worktreeName: "card-\(number)"
+        )
+    }
 }

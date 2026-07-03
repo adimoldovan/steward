@@ -52,10 +52,11 @@ struct WorkspaceView: View {
     /// Fizzy pane prompt to configure a board.
     let fizzyBoardID: String?
 
-    /// Right-click action for the issues pane's "open in a new worktree" (#80), forwarded down to
-    /// `GitHubIssuesView`. Supplied by `WorkspaceListView` (which owns the store/selection); nil when
-    /// this workspace has no top-level git repo to branch from or the config is unparseable.
-    var onOpenIssueInWorktree: ((GitHubIssue) -> Void)?
+    /// Right-click action for the issues pane's "open in a new worktree" (#80, #96), forwarded down to
+    /// `IssuesView` — the same action for GitHub issues and Fizzy cards, since both are `Issue`s.
+    /// Supplied by `WorkspaceListView` (which owns the store/selection); nil when this workspace has no
+    /// top-level git repo to branch from or the config is unparseable.
+    var onOpenIssueInWorktree: ((Issue) -> Void)?
 
     /// Right-click action for the PRs pane's "open in a new worktree" (#82), forwarded down to
     /// `GitHubPullRequestsView`. Same supplier and nil conditions as `onOpenIssueInWorktree`.
@@ -280,9 +281,10 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// then prompts to configure one). Ignored for the GitHub source.
     let fizzyBoardID: String?
 
-    /// Issues-pane "open in a new worktree" action (#80), forwarded to `GitHubIssuesView`; nil hides
-    /// that context menu item. Unused by the Fizzy cards pane (no worktree action for cards yet, #95).
-    let onOpenIssueInWorktree: ((GitHubIssue) -> Void)?
+    /// Issues-pane "open in a new worktree" action (#80, #96), forwarded to `IssuesView`; nil hides that
+    /// context menu item. Shared by both sources — a Fizzy card opens in a worktree just like a GitHub
+    /// issue (#96).
+    let onOpenIssueInWorktree: ((Issue) -> Void)?
 
     /// PRs-pane "open in a new worktree" action (#82), forwarded to `GitHubPullRequestsView`; nil
     /// hides that context menu item.
@@ -301,7 +303,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         showsPullRequests: Bool,
         issueSource: IssueSource,
         fizzyBoardID: String?,
-        onOpenIssueInWorktree: ((GitHubIssue) -> Void)?,
+        onOpenIssueInWorktree: ((Issue) -> Void)?,
         onOpenPullRequestInWorktree: ((GitHubPullRequest) -> Void)?,
         @ViewBuilder terminals: () -> Terminals
     ) {
@@ -412,24 +414,33 @@ private struct WorkspaceSplit<Terminals: View>: View {
         )
     }
 
-    /// The left pane of the bottom row: GitHub issues or a Fizzy board's cards, selected by the
-    /// workspace's issue source (#95). The `showsIssues` toggle gates both the same way (#94) — off shows
+    /// The left pane of the bottom row: the unified issues pane (#96), backed by GitHub issues or a Fizzy
+    /// board's cards depending on the workspace's issue source (#95). Both flow through the one
+    /// `IssuesView` as `Issue`s — same list, same "open in a new worktree" context menu — with the source
+    /// selecting presentation and fetch. The `showsIssues` toggle gates both the same way (#94): off shows
     /// a "turned off" message rather than fetching.
-    @ViewBuilder
     private var issuesPane: some View {
+        let source = issuesViewSource
+        // Key the pane on the source identity so editing the issue source or Fizzy board id *in place*
+        // (the settings sheet publishes a new workspace value without changing `workspace.id`, so the
+        // `.id(workspace.id)`-keyed `WorkspaceView` isn't rebuilt) tears down the pane and its `@State`
+        // and starts fresh — otherwise the previous source's already-loaded `result` would render under
+        // the new source's presentation (wrong rows/header) until the refetch lands. This restores the
+        // reset the pre-unification two-type `@ViewBuilder` switch got for free.
+        return IssuesView(
+            source: source,
+            enabled: showsIssues,
+            onOpenInWorktree: onOpenIssueInWorktree
+        )
+        .id(source.identity)
+    }
+
+    /// The `IssuesView.Source` for this workspace's issue source (#96): GitHub for `.github`, the Fizzy
+    /// board (which may be unconfigured when `fizzyBoardID` is nil) for `.fizzy`.
+    private var issuesViewSource: IssuesView.Source {
         switch issueSource {
-        case .github:
-            GitHubIssuesView(
-                root: root,
-                enabled: showsIssues,
-                onOpenInWorktree: onOpenIssueInWorktree
-            )
-        case .fizzy:
-            FizzyCardsView(
-                root: root,
-                boardID: fizzyBoardID,
-                enabled: showsIssues
-            )
+        case .github: .github(root: root)
+        case .fizzy: .fizzy(root: root, boardID: fizzyBoardID)
         }
     }
 

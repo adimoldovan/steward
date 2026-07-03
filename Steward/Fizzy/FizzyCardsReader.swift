@@ -1,17 +1,5 @@
 import Foundation
 
-/// The outcome of loading a workspace's Fizzy board cards (#95): the cards, or a human-readable reason
-/// the pane has none to show (`fizzy` missing, not authenticated, an unknown board id, a network
-/// failure). Mirrors `GitHubIssuesResult`.
-enum FizzyCardsResult: Equatable {
-    /// The open cards on the board, newest first as `fizzy` orders them. May be empty for a board with
-    /// no open cards — the pane shows a "no cards" state, distinct from `.unavailable`.
-    case cards([FizzyCard])
-    /// Cards couldn't be listed; the string is a short explanation for the empty state (e.g. `fizzy`
-    /// isn't installed, or the board id is unknown). Never a raw multi-line CLI dump.
-    case unavailable(String)
-}
-
 /// Loads a workspace's Fizzy board cards by shelling out to the `fizzy` CLI (#95) via `LoginShellCLI`,
 /// the same login-interactive-shell runner the GitHub readers use.
 ///
@@ -34,8 +22,9 @@ enum FizzyCardsReader {
     /// List the open cards on `boardID`. Runs `fizzy` off the main thread (from `workspaceRoot`, so a
     /// per-project `.fizzy.yaml` account context is honoured — the explicit `--board` still wins) and
     /// resumes on the caller's actor, so the result can drive UI directly. The caller only invokes this
-    /// with a non-empty board id (the "no board configured" prompt is handled in the view).
-    static func read(boardID: String, workspaceRoot: URL) async -> FizzyCardsResult {
+    /// with a non-empty board id (the "no board configured" prompt is handled in the view). The open
+    /// cards are mapped to the source-agnostic `Issue` (#96).
+    static func read(boardID: String, workspaceRoot: URL) async -> IssuesResult {
         switch await LoginShellCLI.run(command(boardID: boardID), workingDirectory: workspaceRoot) {
         case .launchFailed:
             return .unavailable("Couldn't run fizzy. Is the Fizzy CLI installed?")
@@ -59,7 +48,7 @@ enum FizzyCardsReader {
             case .apiError(let message):
                 return .unavailable(message)
             case .cards(let cards):
-                return .cards(openCards(cards))
+                return .issues(openCards(cards).map { $0.toIssue() })
             }
         }
     }

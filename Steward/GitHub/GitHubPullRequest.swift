@@ -32,7 +32,7 @@ struct GitHubPullRequest: Identifiable, Equatable, Decodable {
 
     /// The leaf-folder name for the "open in a new worktree" action (#82): `pr-<number>`. The number
     /// is always a positive integer, so this is lowercase ASCII with a single hyphen — a valid folder
-    /// name (the same shape `GitHubIssue.worktreeName` uses for `issue-N`). This names the worktree
+    /// name (the same shape `Issue.worktreeName` uses for `issue-N`/`card-N`). This names the worktree
     /// *folder* only; the branch checked out inside it is the PR's own head branch, not `pr-N`.
     var worktreeName: String { "pr-\(number)" }
 
