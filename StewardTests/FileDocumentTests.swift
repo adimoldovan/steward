@@ -195,6 +195,46 @@ final class FileDocumentTests: XCTestCase {
         XCTAssertEqual(FileDocument.detectLanguage(for: URL(fileURLWithPath: "/tmp/notes.zzz")).id, .plainText)
     }
 
+    // MARK: - Per-file markdown preview (Fizzy f-69)
+
+    /// The markdown-preview flag starts off — the toggle is opt-in per file, never inherited from a
+    /// shared app-wide default (the f-69 regression).
+    func testMarkdownPreviewDefaultsOff() async throws {
+        let url = try write("# Title", to: "readme.md")
+        let doc = FileDocument(url: url)
+        await doc.settle()
+
+        XCTAssertFalse(doc.isMarkdownPreviewEnabled)
+    }
+
+    /// The flag is **per document**: enabling preview on one file leaves every other file untouched.
+    /// This is the core of f-69 — turning preview on for one markdown file must not switch it on for
+    /// the rest. Two documents from one store stand in for two open tabs (and, since each workspace
+    /// owns its own store, for two workspaces just as well).
+    func testMarkdownPreviewIsIndependentPerFile() async throws {
+        let store = FileDocumentStore()
+        let one = store.document(for: try write("# One", to: "one.md"))
+        let two = store.document(for: try write("# Two", to: "two.md"))
+
+        one.isMarkdownPreviewEnabled = true
+
+        XCTAssertTrue(one.isMarkdownPreviewEnabled)
+        XCTAssertFalse(two.isMarkdownPreviewEnabled, "enabling preview on one file must not affect another")
+    }
+
+    /// The flag doesn't outlive the tab: `forget` drops the document, so reopening the file starts a
+    /// fresh document with preview off again. f-69 is a complaint about the preview being *too* sticky,
+    /// so a clean reset on close is the intended behavior, not a bug.
+    func testMarkdownPreviewResetsAfterForget() async throws {
+        let url = try write("# Title", to: "readme.md")
+        let store = FileDocumentStore()
+
+        store.document(for: url).isMarkdownPreviewEnabled = true
+        store.forget(url)
+
+        XCTAssertFalse(store.document(for: url).isMarkdownPreviewEnabled, "a reopened file starts with preview off")
+    }
+
     /// The store returns the same document instance per URL, so a tab keeps one live buffer.
     func testStoreCachesOneDocumentPerURL() async throws {
         let url = try write("x", to: "a.txt")

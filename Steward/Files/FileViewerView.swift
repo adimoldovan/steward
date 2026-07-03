@@ -14,13 +14,9 @@ enum EditorPreferences {
     /// so the toolbar control and both editors can't disagree on the unset value.
     static let wrapLinesDefault = false
 
-    /// Whether markdown files show the rendered preview beside the editor (#42). App-wide (like
-    /// `wrapLinesKey`), off by default: the tab-bar toggle flips it, and the viewer splits a markdown
-    /// file's editor in two while it's on.
-    static let markdownPreviewKey = "editorMarkdownPreview"
-    /// The default for `markdownPreviewKey` before the user first toggles it. Centralized alongside the
-    /// key so the tab-bar toggle and the viewer can't disagree on the unset value.
-    static let markdownPreviewDefault = false
+    // Note: the markdown-preview toggle (#42) is deliberately *not* here — unlike soft-wrap it's
+    // **per file**, held on each `FileDocument.isMarkdownPreviewEnabled`, so it never leaks across
+    // files or workspaces (Fizzy f-69).
 }
 
 /// The file editor/preview pane (PLAN.md "Architecture": a column of the detail view). Text
@@ -65,10 +61,6 @@ struct FileViewerView: View {
     /// to reload. Driven from `.onReceive` (not coalesced), so no qualifying batch is missed even
     /// if several land before SwiftUI renders.
     @State private var reloadToken = 0
-
-    /// App-wide markdown-preview toggle (#42), read from the shared `@AppStorage` key the tab-bar toggle
-    /// writes. When on, a markdown file's editor splits to show the rendered preview beside the source.
-    @AppStorage(EditorPreferences.markdownPreviewKey) private var markdownPreview = EditorPreferences.markdownPreviewDefault
 
     var body: some View {
         VStack(spacing: 0) {
@@ -132,8 +124,7 @@ struct FileViewerView: View {
             FilePreviewPane(
                 document: documents.document(for: url),
                 focus: focus,
-                reloadToken: reloadToken,
-                previewEnabled: markdownPreview
+                reloadToken: reloadToken
             )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .folder(let url):
@@ -237,10 +228,6 @@ private struct FilePreviewPane: View {
     let focus: PaneFocusModel
     let reloadToken: Int
 
-    /// Whether the app-wide markdown-preview toggle (#42) is on. Only splits the view for a *markdown*
-    /// document; other files ignore it and show the editor alone.
-    let previewEnabled: Bool
-
     var body: some View {
         switch document.loadState {
         case .loading, .text:
@@ -267,7 +254,8 @@ private struct FilePreviewPane: View {
     /// The trade-off is a fixed even split rather than a draggable divider — acceptable for this preview.
     private var editorOrSplit: some View {
         let showsPreview = MarkdownPreview.showsPreview(
-            isMarkdown: MarkdownPreview.isMarkdown(document.language), previewEnabled: previewEnabled
+            isMarkdown: MarkdownPreview.isMarkdown(document.language),
+            previewEnabled: document.isMarkdownPreviewEnabled
         )
         return HStack(spacing: 0) {
             EditorPane(document: document, focus: focus, isEditable: document.isText)
@@ -301,10 +289,6 @@ private struct FileTabBar: View {
     /// workspace they're never re-pointed, and a workspace switch changes identity (above).
     @StateObject private var closer: FileTabCloser
 
-    /// App-wide markdown-preview toggle (#42), shared with the viewer via the same `@AppStorage` key.
-    /// The trailing toggle button below writes it; `FilePreviewPane` reads it to split the editor.
-    @AppStorage(EditorPreferences.markdownPreviewKey) private var markdownPreview = EditorPreferences.markdownPreviewDefault
-
     init(tabs: FileTabs, documents: FileDocumentStore) {
         self._tabs = ObservedObject(wrappedValue: tabs)
         self.documents = documents
@@ -323,18 +307,12 @@ private struct FileTabBar: View {
             }
             // The markdown-preview toggle (#42), pinned to the trailing edge and shown only when the
             // active tab is a markdown file — it's meaningless for other files, so it stays out of the
-            // way until it applies. `.button`-styled like the toolbar's wrap toggle: a compact button
-            // that tints while active.
-            if activeIsMarkdown {
+            // way until it applies. It binds to *that file's* `FileDocument.isMarkdownPreviewEnabled`
+            // (Fizzy f-69), so the toggle reflects and controls only the active file's preview, never a
+            // shared app-wide flag.
+            if let url = activeMarkdownURL {
                 Divider().frame(height: 16)
-                Toggle(isOn: $markdownPreview) {
-                    Label("Preview Markdown", systemImage: markdownPreview ? "eye.fill" : "eye")
-                }
-                .toggleStyle(.button)
-                .labelStyle(.iconOnly)
-                .padding(.horizontal, 8)
-                .help(markdownPreview ? "Hide the rendered markdown preview" : "Show the rendered markdown preview")
-                .accessibilityIdentifier("markdown-preview-toggle")
+                MarkdownPreviewToggle(document: documents.document(for: url))
             }
         }
         .frame(height: 30)
@@ -364,11 +342,12 @@ private struct FileTabBar: View {
         return "Do you want to save the changes you made to \(name)?"
     }
 
-    /// Whether the active tab is a markdown file (#42) — gates the trailing preview toggle. A diff tab
-    /// (or no tab) reads as `nil` from `activeURL`, so the toggle is hidden there.
-    private var activeIsMarkdown: Bool {
-        guard let url = tabs.activeURL else { return false }
-        return MarkdownPreview.isMarkdown(url: url)
+    /// The active tab's URL when it's a markdown file (#42) — gates the trailing preview toggle and
+    /// names the `FileDocument` it binds to. A diff tab (or no tab) reads as `nil` from `activeURL`,
+    /// so the toggle is hidden there.
+    private var activeMarkdownURL: URL? {
+        guard let url = tabs.activeURL, MarkdownPreview.isMarkdown(url: url) else { return nil }
+        return url
     }
 
     /// A file tab shows a dirty dot driven by its `FileDocument`; a diff tab (#37) is read-only with
@@ -397,6 +376,34 @@ private struct FileTabBar: View {
                 onClose: { tabs.close(tab.content) }
             )
         }
+    }
+}
+
+/// The trailing "Preview Markdown" toggle in `FileTabBar` (#42), bound to one file's preview state.
+///
+/// `@ObservedObject`s the active markdown file's `FileDocument` so the toggle drives (and reflects)
+/// **that file's** `isMarkdownPreviewEnabled` — the per-file state that replaced the old app-wide
+/// `@AppStorage` flag (Fizzy f-69). Extracted into its own view precisely so the tab bar doesn't have
+/// to observe the document itself: switching the active tab hands this view a different document, and
+/// the toggle re-reads the new file's state. `.button`-styled like the toolbar's wrap toggle — a
+/// compact button that tints while active.
+private struct MarkdownPreviewToggle: View {
+    @ObservedObject var document: FileDocument
+
+    var body: some View {
+        Toggle(isOn: $document.isMarkdownPreviewEnabled) {
+            Label(
+                "Preview Markdown",
+                systemImage: document.isMarkdownPreviewEnabled ? "eye.fill" : "eye"
+            )
+        }
+        .toggleStyle(.button)
+        .labelStyle(.iconOnly)
+        .padding(.horizontal, 8)
+        .help(document.isMarkdownPreviewEnabled
+              ? "Hide the rendered markdown preview"
+              : "Show the rendered markdown preview")
+        .accessibilityIdentifier("markdown-preview-toggle")
     }
 }
 

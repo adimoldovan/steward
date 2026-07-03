@@ -37,6 +37,15 @@ final class FileDocument: ObservableObject, Identifiable {
     /// update — publishing there trips "Publishing changes from within view updates".
     var editorState = SourceEditorState()
 
+    /// Whether the rendered markdown preview is shown beside this file's editor (#42, Fizzy f-69).
+    /// **Per file**, not app-wide: the tab-bar toggle writes it and `FilePreviewPane` reads it, so
+    /// turning preview on for one markdown file leaves every other file — and every other workspace,
+    /// since each owns its own `FileDocumentStore` — untouched. `@Published` so both the toggle and
+    /// the split react live. Meaningful only for markdown files; it stays `false` and unread for
+    /// everything else. Resets when the tab closes (the document is `forget`-ten), which is fine —
+    /// the whole point of f-69 is that this state must not be sticky.
+    @Published var isMarkdownPreviewEnabled = false
+
     /// The single in-flight load/reload. A new load cancels the prior one, so a watcher storm
     /// hitting one file converges to the latest read's result (#25). Cancellation is *result-level*:
     /// it discards a superseded read's value via the `Task.isCancelled` guard, not the synchronous
