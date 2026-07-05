@@ -1345,6 +1345,10 @@ private struct WorktreeRow: View {
     /// The trailing archive button (#89), or a spinner while the dirty-check runs. Hidden when
     /// `onArchive` is nil (config unparseable). Not `.destructive` — archiving is recoverable — so it
     /// reads as an ordinary action, not a delete. `.borderless` so the click hits only the button.
+    ///
+    /// The tooltip spells out the 1-week auto-purge (f-95): a clean worktree archives with no prompt
+    /// (only a *dirty* one gets the confirmation), so without this the retention clock is invisible
+    /// until the archive modal — a surprise if the worktree is silently deleted a week later.
     @ViewBuilder
     private var archiveButton: some View {
         if isArchiving {
@@ -1355,7 +1359,7 @@ private struct WorktreeRow: View {
                 Image(systemName: "archivebox")
             }
             .buttonStyle(.borderless)
-            .help("Archive this worktree")
+            .help("Archive this worktree. Archived worktrees are permanently deleted after 1 week.")
             .accessibilityLabel("Archive worktree \(worktree.name)")
         }
     }
