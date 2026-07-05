@@ -137,22 +137,37 @@ final class DiffHighlightProvider: HighlightProviding {
         for range: NSRange
     ) -> [(range: NSRange, role: DiffLineRole)] {
         let queryEnd = range.upperBound
+        let textLength = text.length
         var results: [(range: NSRange, role: DiffLineRole)] = []
         var classifier = DiffLineClassifier()
-        text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .byLines) {
-            substring, substringRange, _, stop in
-            // Lines are enumerated in order, so once one starts at/after the query's end no later
-            // line can intersect it — stop. (A line starting exactly at `queryEnd` is outside the
-            // half-open query and would clip to empty anyway.)
-            if substringRange.location >= queryEnd {
-                stop.pointee = true
-                return
-            }
-            guard let substring else { return }
-            let role = classifier.classify(substring)
-            guard role.capture != nil else { return }
-            let clipped = NSIntersectionRange(substringRange, range)
-            guard clipped.length > 0 else { return }
+
+        // Split on "\n" alone, because git delimits diff lines by newline only. `.byLines` would also
+        // break on CR, VT, form-feed, NEL and U+2028/U+2029 (#96): a source file's form-feed page
+        // break inside a hunk line would split that line, and a tail like `diff bar` would then match
+        // the `diff ` header prefix and flip the classifier out of the hunk, miscoloring every line
+        // until the next `@@`. Scanning newline-to-newline keeps the line model matched to git's.
+        var lineStart = 0
+        while lineStart < textLength {
+            // Lines are scanned in order, so once one starts at/after the query's end no later line
+            // can intersect it — stop. (A line starting exactly at `queryEnd` is outside the half-open
+            // query and would clip to empty anyway.)
+            if lineStart >= queryEnd { break }
+
+            let newline = text.range(
+                of: "\n",
+                options: .literal,
+                range: NSRange(location: lineStart, length: textLength - lineStart)
+            )
+            let hasNewline = newline.location != NSNotFound
+            let contentEnd = hasNewline ? newline.location : textLength
+            let lineRange = NSRange(location: lineStart, length: contentEnd - lineStart)
+            // Advance past this line's newline (or to the end) before any `continue` below.
+            lineStart = hasNewline ? newline.location + 1 : textLength
+
+            let role = classifier.classify(text.substring(with: lineRange))
+            guard role.capture != nil else { continue }
+            let clipped = NSIntersectionRange(lineRange, range)
+            guard clipped.length > 0 else { continue }
             results.append((clipped, role))
         }
         return results

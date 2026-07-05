@@ -164,4 +164,33 @@ final class DiffHighlightProviderTests: XCTestCase {
         XCTAssertEqual(addition.range.location, addedStart)
         XCTAssertEqual(addition.range.upperBound, queryEnd, "addition clipped to the query end")
     }
+
+    func testColoredRangesSplitsOnNewlineOnlyNotOtherUnicodeBreaks() {
+        // #96: git delimits diff lines by "\n" alone. `.byLines` would also break on CR, VT,
+        // form-feed, NEL and U+2028/U+2029; any of those *inside* a hunk line would split it, and a
+        // tail matching the `diff ` prefix would flip the classifier out of the hunk and miscolor the
+        // rest. Each embedded separator must stay part of its one deletion line, leaving the following
+        // `+added line` correctly colored as an addition.
+        for separator in ["\u{000C}", "\r", "\u{000B}", "\u{0085}", "\u{2028}", "\u{2029}"] {
+            let scalar = separator.unicodeScalars.first!
+            let line = "-foo\(separator)diff bar"
+            let text = "@@ -1,2 +1,2 @@\n\(line)\n+added line" as NSString
+            let result = DiffHighlightProvider.coloredRanges(
+                in: text, for: NSRange(location: 0, length: text.length)
+            )
+
+            XCTAssertFalse(
+                result.contains { $0.role == .fileHeader },
+                "U+\(String(format: "%04X", scalar.value)) must not split the line into a header"
+            )
+            XCTAssertEqual(
+                result.first { $0.role == .deletion }?.range, text.range(of: line),
+                "U+\(String(format: "%04X", scalar.value)): the whole line stays one deletion"
+            )
+            XCTAssertTrue(
+                result.contains { $0.role == .addition },
+                "U+\(String(format: "%04X", scalar.value)): the following +added line stays an addition"
+            )
+        }
+    }
 }
