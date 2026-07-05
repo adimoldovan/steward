@@ -451,7 +451,7 @@ private struct ChangedFileRow: View {
 /// staged one **unstaged**, and either can have its changes **discarded**. Packaged as a
 /// `ViewModifier` to keep the conditional attach out of the row's `body`: a non-UTF-8 path yields no
 /// actions at all, so the menu is genuinely empty there (unlike the workspace-list rows, whose menus
-/// always carry "Send to Idle").
+/// always carry "Set to Idle").
 private struct ChangedFileContextMenu: ViewModifier {
     let staged: Bool
     let enabled: Bool

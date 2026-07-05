@@ -1180,11 +1180,11 @@ private struct WorkspaceRow: View {
             }
         }
         .padding(.vertical, 2)
-        // Always-present "Send to Idle" (f-72) means the menu is never empty, so it's attached
+        // Always-present "Set to Idle" (f-72) means the menu is never empty, so it's attached
         // unconditionally; "Workspace Settings…" (#94) is added below a divider only when its action
         // exists (nil while the config is unparseable — offering it would silently discard the edit).
         .contextMenu {
-            Button("Send to Idle", action: sendToIdle)
+            Button("Set to Idle", action: sendToIdle)
                 .disabled(!isRunning)
             if let onOpenSettings {
                 Divider()
@@ -1321,11 +1321,11 @@ private struct WorktreeRow: View {
         .padding(.vertical, 2)
         // Indent so the worktree reads as nested under its parent workspace.
         .padding(.leading, 16)
-        // Always-present "Send to Idle" (f-72) means the menu is never empty, so it's attached
+        // Always-present "Set to Idle" (f-72) means the menu is never empty, so it's attached
         // unconditionally; "Rename Branch…" (#72) is added below a divider only when its action exists
         // (nil for a detached-HEAD worktree or an unparseable config, where there's nothing to rename).
         .contextMenu {
-            Button("Send to Idle", action: sendToIdle)
+            Button("Set to Idle", action: sendToIdle)
                 .disabled(!isRunning)
             if let onRename {
                 Divider()
