@@ -452,10 +452,10 @@ struct WorkspaceListView: View {
         // `store.setIssueSettings`, which reloads the detail (the store publishes a new workspace value)
         // so the panes react immediately.
         .sheet(item: $settingsWorkspace) { workspace in
-            WorkspaceSettingsView(workspace: workspace) { issuesEnabled, pullRequestsEnabled, issueSource, fizzyBoardID in
+            WorkspaceSettingsView(workspace: workspace) { issuesEnabled, pullRequestsFilter, issueSource, fizzyBoardID in
                 store.setIssueSettings(
                     issuesEnabled: issuesEnabled,
-                    pullRequestsEnabled: pullRequestsEnabled,
+                    pullRequestsFilter: pullRequestsFilter,
                     issueSource: issueSource,
                     fizzyBoardID: fizzyBoardID,
                     for: workspace.id)
@@ -617,7 +617,7 @@ struct WorkspaceListView: View {
                 // workspace that never touched them. Both off hides the bottom pane; one off lets the on
                 // pane fill the whole row and hides the off one outright (#66).
                 showsIssues: workspace.showsIssues,
-                showsPullRequests: workspace.showsPullRequests,
+                pullRequestsFilter: workspace.resolvedPullRequestsFilter,
                 // Which service backs the issues pane and, for Fizzy, which board (#95). Defaults to
                 // GitHub for a workspace that never chose a source; `fizzyBoard` is nil-collapsed so the
                 // Fizzy pane can prompt to configure a board when it's blank.

@@ -282,29 +282,51 @@ final class WorkspaceStoreTests: XCTestCase {
 
     // MARK: - Issue/PR pane settings (#94, #95)
 
-    /// `setIssueSettings` persists the issues/PR toggles for the targeted workspace and they round-trip
-    /// through a reload; the other workspace is untouched.
+    /// `setIssueSettings` persists the issues toggle and PR filter for the targeted workspace and they
+    /// round-trip through a reload; the other workspace is untouched.
     func testSetIssueSettingsPersistsAcrossReload() {
         let store = WorkspaceStore(configURL: configURL)
         store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
         store.add(Workspace(id: "b", name: "Bravo", path: "~/b"))
 
         store.setIssueSettings(
-            issuesEnabled: false, pullRequestsEnabled: true,
+            issuesEnabled: false, pullRequestsFilter: .all,
             issueSource: .github, fizzyBoardID: "", for: "a")
 
         let reloaded = WorkspaceStore(configURL: configURL).workspaces
         let a = reloaded.first { $0.id == "a" }
         XCTAssertEqual(a?.issuesEnabled, false)
-        XCTAssertEqual(a?.pullRequestsEnabled, true)
+        XCTAssertEqual(a?.pullRequestsFilter, .all)
         XCTAssertEqual(a?.showsIssues, false)
-        XCTAssertEqual(a?.showsPullRequests, true)
-        // The other workspace keeps its defaults (nil → on).
+        XCTAssertEqual(a?.resolvedPullRequestsFilter, .all)
+        XCTAssertTrue(a?.showsPullRequests ?? false)
+        // The other workspace keeps its defaults (nil → issues on, PRs mine).
         let b = reloaded.first { $0.id == "b" }
         XCTAssertNil(b?.issuesEnabled)
-        XCTAssertNil(b?.pullRequestsEnabled)
+        XCTAssertNil(b?.pullRequestsFilter)
         XCTAssertEqual(b?.showsIssues, true)
-        XCTAssertEqual(b?.showsPullRequests, true)
+        XCTAssertEqual(b?.resolvedPullRequestsFilter, .mine)
+    }
+
+    /// Saving settings clears any legacy `pullRequestsEnabled` key (#99) so the new `pullRequestsFilter`
+    /// is the sole authority and no stale bool lingers to contradict it in the hand-edited config.
+    func testSetIssueSettingsClearsLegacyPullRequestsEnabled() throws {
+        // A config written before the filter existed, with the pane explicitly turned off via the old key.
+        try writeConfig("""
+        { "workspaces": [ { "id": "a", "name": "Alpha", "path": "~/a", "pullRequestsEnabled": false } ] }
+        """)
+        let store = WorkspaceStore(configURL: configURL)
+        XCTAssertEqual(store.workspaces.first?.pullRequestsEnabled, false)
+        XCTAssertEqual(store.workspaces.first?.resolvedPullRequestsFilter, .noPullRequests)
+
+        store.setIssueSettings(
+            issuesEnabled: true, pullRequestsFilter: .mine,
+            issueSource: .github, fizzyBoardID: "", for: "a")
+
+        let a = WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "a" }
+        XCTAssertNil(a?.pullRequestsEnabled)
+        XCTAssertEqual(a?.pullRequestsFilter, .mine)
+        XCTAssertEqual(a?.resolvedPullRequestsFilter, .mine)
     }
 
     /// `setIssueSettings` persists the Fizzy source and board id (#95), and they round-trip through a
@@ -314,7 +336,7 @@ final class WorkspaceStoreTests: XCTestCase {
         store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
 
         store.setIssueSettings(
-            issuesEnabled: true, pullRequestsEnabled: true,
+            issuesEnabled: true, pullRequestsFilter: .mine,
             issueSource: .fizzy, fizzyBoardID: "board-123", for: "a")
 
         let a = WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "a" }
@@ -322,6 +344,27 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(a?.resolvedIssueSource, .fizzy)
         XCTAssertEqual(a?.fizzyBoardID, "board-123")
         XCTAssertEqual(a?.fizzyBoard, "board-123")
+    }
+
+    /// The hand-editable `pullRequestsFilter` tokens are exactly `all` / `mine` / `none` (#99) — the
+    /// contract the card promises for `workspaces.json`. Pins the raw-value decode so a rename can't
+    /// silently break a hand-written config (the in-memory round-trip test only proves encode↔decode
+    /// symmetry, not the literal on-disk spelling).
+    func testPullRequestsFilterTokensDecodeFromConfig() throws {
+        try writeConfig("""
+        { "workspaces": [
+          { "id": "a", "name": "Alpha", "path": "~/a", "pullRequestsFilter": "all" },
+          { "id": "b", "name": "Bravo", "path": "~/b", "pullRequestsFilter": "mine" },
+          { "id": "c", "name": "Charlie", "path": "~/c", "pullRequestsFilter": "none" }
+        ] }
+        """)
+
+        let byID = Dictionary(
+            uniqueKeysWithValues: WorkspaceStore(configURL: configURL).workspaces.map { ($0.id, $0) })
+        XCTAssertEqual(byID["a"]?.pullRequestsFilter, .all)
+        XCTAssertEqual(byID["b"]?.pullRequestsFilter, .mine)
+        XCTAssertEqual(byID["c"]?.pullRequestsFilter, .noPullRequests)
+        XCTAssertFalse(byID["c"]?.showsPullRequests ?? true)
     }
 
     /// A config without the toggle/source keys decodes to nil, which the accessors collapse to their
@@ -334,10 +377,12 @@ final class WorkspaceStoreTests: XCTestCase {
         let workspace = try XCTUnwrap(WorkspaceStore(configURL: configURL).workspaces.first)
         XCTAssertNil(workspace.issuesEnabled)
         XCTAssertNil(workspace.pullRequestsEnabled)
+        XCTAssertNil(workspace.pullRequestsFilter)
         XCTAssertNil(workspace.issueSource)
         XCTAssertNil(workspace.fizzyBoardID)
         XCTAssertTrue(workspace.showsIssues)
         XCTAssertTrue(workspace.showsPullRequests)
+        XCTAssertEqual(workspace.resolvedPullRequestsFilter, .mine)
         XCTAssertEqual(workspace.resolvedIssueSource, .github)
         XCTAssertNil(workspace.fizzyBoard)
     }
@@ -348,12 +393,12 @@ final class WorkspaceStoreTests: XCTestCase {
         store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
 
         store.setIssueSettings(
-            issuesEnabled: false, pullRequestsEnabled: false,
+            issuesEnabled: false, pullRequestsFilter: .noPullRequests,
             issueSource: .fizzy, fizzyBoardID: "x", for: "missing")
 
         let a = WorkspaceStore(configURL: configURL).workspaces.first
         XCTAssertNil(a?.issuesEnabled)
-        XCTAssertNil(a?.pullRequestsEnabled)
+        XCTAssertNil(a?.pullRequestsFilter)
         XCTAssertNil(a?.issueSource)
     }
 
@@ -365,7 +410,7 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertFalse(store.canMutate)
 
         store.setIssueSettings(
-            issuesEnabled: false, pullRequestsEnabled: false,
+            issuesEnabled: false, pullRequestsFilter: .noPullRequests,
             issueSource: .fizzy, fizzyBoardID: "x", for: "a")
 
         XCTAssertEqual(try String(contentsOf: configURL, encoding: .utf8), "{ not valid json5 [")

@@ -3,36 +3,47 @@ import Foundation
 /// The outcome of loading the workspace repo's pull requests (#76): the PRs, or a human-readable
 /// reason the pane has none to show (not a GitHub repo, `gh` missing/unauthenticated, a failure).
 enum GitHubPullRequestsResult: Equatable {
-    /// The PRs to show, newest-updated first. May be empty when I'm not involved in any open PR on
-    /// this repo — the pane shows a "no pull requests" state, distinct from `.unavailable`.
+    /// The PRs to show, newest-updated first. May be empty when the filter matches nothing — no PRs I'm
+    /// involved in (`.mine`), or no open PRs on the repo at all (`.all`) — the pane shows a "no pull
+    /// requests" state, distinct from `.unavailable`.
     case pullRequests([GitHubPullRequest])
     /// PRs couldn't be listed; the string is a short explanation for the empty state (e.g. the repo
     /// isn't on GitHub, or `gh` isn't installed). Never the raw multi-line CLI dump.
     case unavailable(String)
 }
 
-/// Loads the workspace repo's pull requests I'm involved in by shelling out to `gh` (#76) via
-/// `LoginShellCLI`, the shared runner used by the issues reader.
+/// Loads the workspace repo's pull requests by shelling out to `gh` (#76) via `LoginShellCLI`, the
+/// shared runner used by the issues reader.
 ///
-/// The issue's four categories — created by me, assigned to me, mentioned, asked to review — map onto
-/// two `gh pr list` searches scoped to the workspace's own repo (`gh` auto-detects it from the git
-/// remote in the working directory):
-/// - `involves:@me` covers author, assignee, mentions, and commenter (the first three categories);
-/// - `review-requested:@me` covers "asked to review", which `involves` does *not* include.
+/// A read runs two `gh pr list` searches scoped to the workspace's own repo (`gh` auto-detects it from
+/// the git remote in the working directory):
+/// - the *primary* query, selected by the `PullRequestFilter` (#99): the whole open-PR list in `.all`
+///   mode (no search), or `involves:@me` in `.mine` mode — which covers author, assignee, mentions, and
+///   commenter (created/assigned/mentioned categories);
+/// - `review-requested:@me`, run in both modes, covering "asked to review" — which `involves` does
+///   *not* include, and which tags the "Review" badge on whichever PRs need my review.
 ///
 /// A PR can match both, so the results are unioned and deduped by URL (see `merge`). The
-/// review-requested query is best-effort: if only *it* fails, the involved list is still shown (just
+/// review-requested query is best-effort: if only *it* fails, the primary list is still shown (just
 /// without review badges) rather than blanking the whole pane.
 enum GitHubPullRequestsReader {
     /// The `gh` fields both searches request. `--json` makes `gh` emit the machine-readable array
     /// `GitHubPullRequestsParser` decodes; without it `gh` prints a human table instead.
     static let jsonFields = "number,title,url,author,isDraft,updatedAt"
 
-    /// PRs on this repo I'm involved in: author, assignee, mentioned, or commenter.
+    /// PRs on this repo I'm involved in: author, assignee, mentioned, or commenter. The primary query in
+    /// `.mine` mode (#99).
     static let involvedCommand =
         "gh pr list --state open --search \"involves:@me\" --json \(jsonFields) --limit 100"
 
-    /// PRs on this repo I've been asked to review — the category `involves:@me` misses.
+    /// Every open PR on this repo, unfiltered — the primary query in `.all` mode (#99). Same fields and
+    /// limit as `involvedCommand`, just without the `involves:@me` search that scopes it to me.
+    static let allCommand =
+        "gh pr list --state open --json \(jsonFields) --limit 100"
+
+    /// PRs on this repo I've been asked to review — the category `involves:@me` misses. Run in both
+    /// filter modes so the "Review" badge stays accurate (#99): in `.all` its PRs are already in the
+    /// primary list, so it only tags them; in `.mine` it also contributes review-only rows.
     static let reviewRequestedCommand =
         "gh pr list --state open --search \"review-requested:@me\" --json \(jsonFields) --limit 100"
 
@@ -43,25 +54,27 @@ enum GitHubPullRequestsReader {
         case failure(String)
     }
 
-    /// List the PRs for the repo `workspaceRoot` belongs to. Runs `gh` off the main thread and
-    /// resumes on the caller's actor, so the result can drive UI directly.
-    static func read(workspaceRoot: URL) async -> GitHubPullRequestsResult {
+    /// List the PRs for the repo `workspaceRoot` belongs to, scoped by `filter` (#99): `.all` lists every
+    /// open PR, `.mine` only the ones I'm involved in. (`.noPullRequests` never reaches here — the pane
+    /// isn't built when the filter is none — but it's treated as `.mine` defensively.) Runs `gh` off the
+    /// main thread and resumes on the caller's actor, so the result can drive UI directly.
+    static func read(workspaceRoot: URL, filter: PullRequestFilter) async -> GitHubPullRequestsResult {
         // Run both searches concurrently: they're independent, so a stuck call can't serialize two
         // 30s timeouts, and the happy path pays one round-trip's latency rather than two. On the
         // early return below, structured concurrency cancels the still-running review fetch.
-        async let involvedFetch = fetch(involvedCommand, workspaceRoot: workspaceRoot)
+        async let primaryFetch = fetch(primaryCommand(for: filter), workspaceRoot: workspaceRoot)
         async let reviewFetch = fetch(reviewRequestedCommand, workspaceRoot: workspaceRoot)
 
-        // The involved query is the primary one: its failure (no repo, no gh, not authenticated) is
+        // The primary query drives the pane: its failure (no repo, no gh, not authenticated) is
         // what the empty state should explain.
-        let involvedPRs: [GitHubPullRequest]
-        switch await involvedFetch {
-        case .success(let prs): involvedPRs = prs
+        let primaryPRs: [GitHubPullRequest]
+        switch await primaryFetch {
+        case .success(let prs): primaryPRs = prs
         case .failure(let message): return .unavailable(message)
         }
 
         // Best-effort: a failure here (rate limit, transient error) drops review badges but still
-        // shows the involved PRs rather than blanking the pane.
+        // shows the primary PRs rather than blanking the pane.
         let reviewPRs: [GitHubPullRequest]
         if case .success(let prs) = await reviewFetch {
             reviewPRs = prs
@@ -69,21 +82,30 @@ enum GitHubPullRequestsReader {
             reviewPRs = []
         }
 
-        return .pullRequests(merge(involved: involvedPRs, reviewRequested: reviewPRs))
+        return .pullRequests(merge(primary: primaryPRs, reviewRequested: reviewPRs))
+    }
+
+    /// The primary `gh pr list` command for `filter` (#99): the whole open-PR list in `.all` mode, or the
+    /// involvement-scoped one for `.mine`. `.noPullRequests` never reaches `read` (the pane isn't built
+    /// when the filter is none), so it falls to the involved query defensively. Pure, so it's unit-testable
+    /// without shelling out to `gh`.
+    static func primaryCommand(for filter: PullRequestFilter) -> String {
+        filter == .all ? allCommand : involvedCommand
     }
 
     /// Union the two query results, deduped by URL, tag each PR whether I've been asked to review it,
     /// and order newest-updated first. Pure (no `gh`, no view) so it's unit-testable directly.
     ///
-    /// A review-requested PR that I'm *not* otherwise involved in still belongs in the list, so both
-    /// inputs contribute rows; the dedup keeps a PR appearing in both from showing twice.
+    /// `primary` is the filter-selected list (every open PR in `.all`, or the ones I'm involved in for
+    /// `.mine`); `reviewRequested` adds any review-only PRs and tags the badge. Both inputs contribute
+    /// rows; the dedup keeps a PR appearing in both from showing twice.
     static func merge(
-        involved: [GitHubPullRequest],
+        primary: [GitHubPullRequest],
         reviewRequested: [GitHubPullRequest]
     ) -> [GitHubPullRequest] {
         let reviewURLs = Set(reviewRequested.map(\.url))
         var byURL: [URL: GitHubPullRequest] = [:]
-        for var pr in involved + reviewRequested {
+        for var pr in primary + reviewRequested {
             guard byURL[pr.url] == nil else { continue }
             pr.reviewRequested = reviewURLs.contains(pr.url)
             byURL[pr.url] = pr

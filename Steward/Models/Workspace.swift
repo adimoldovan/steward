@@ -36,13 +36,25 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// Whether the GitHub *issues* pane fetches and shows issues for this workspace (#94). Toggled from
     /// the per-workspace settings sheet. Absent in hand-written/older configs, so it decodes to nil,
     /// which reads as *on* — read `showsIssues` for the nil-collapsed value. Off means the pane isn't
-    /// fetched at all: when both this and `pullRequestsEnabled` are off the whole GitHub pane is hidden;
-    /// when only one is off the on pane fills the whole bottom row and the off one is hidden outright (#66).
+    /// fetched at all: when this is off *and* `showsPullRequests` is off (the PR filter is None) the whole
+    /// GitHub pane is hidden; when only one is off the on pane fills the whole bottom row and the off one
+    /// is hidden outright (#66).
     var issuesEnabled: Bool?
 
-    /// Whether the GitHub *pull-requests* pane fetches and shows PRs for this workspace (#94). Same
-    /// semantics, defaulting, and interaction with `issuesEnabled` as above — read `showsPullRequests`.
+    /// Legacy on/off flag for the GitHub *pull-requests* pane (#94), superseded by the 3-way
+    /// `pullRequestsFilter` (#99). Kept only so a config written before the filter existed still
+    /// decodes: `false` (pane off) maps to `.noPullRequests` and everything else to `.mine` — see
+    /// `resolvedPullRequestsFilter`. Never written anymore (`setIssueSettings` clears it on any save),
+    /// and `pullRequestsFilter`, when present, takes precedence.
     var pullRequestsEnabled: Bool?
+
+    /// How the GitHub *pull-requests* pane filters what it fetches for this workspace (#99): `all`
+    /// (every open PR on the repo), `mine` (only PRs I'm involved in — author/assignee/mentioned/
+    /// review-requested, the noise-cutting default), or `noPullRequests` (the pane is hidden and
+    /// nothing is fetched, like the old off state). Toggled from the per-workspace settings sheet.
+    /// Absent in hand-written/older configs, so it decodes to nil — read `resolvedPullRequestsFilter`,
+    /// which falls back to the legacy `pullRequestsEnabled` bool before defaulting to `.mine`.
+    var pullRequestsFilter: PullRequestFilter?
 
     /// Which service backs the *issues* pane for this workspace (#95): GitHub issues (the default) or a
     /// Fizzy board. Absent in hand-written/older configs, so it decodes to nil, which reads as GitHub —
@@ -77,6 +89,7 @@ struct Workspace: Identifiable, Codable, Hashable {
         commands: [WorkspaceCommand]? = nil,
         issuesEnabled: Bool? = nil,
         pullRequestsEnabled: Bool? = nil,
+        pullRequestsFilter: PullRequestFilter? = nil,
         issueSource: IssueSource? = nil,
         fizzyBoardID: String? = nil,
         archivedAt: Date? = nil
@@ -90,6 +103,7 @@ struct Workspace: Identifiable, Codable, Hashable {
         self.commands = commands
         self.issuesEnabled = issuesEnabled
         self.pullRequestsEnabled = pullRequestsEnabled
+        self.pullRequestsFilter = pullRequestsFilter
         self.issueSource = issueSource
         self.fizzyBoardID = fizzyBoardID
         self.archivedAt = archivedAt
@@ -111,9 +125,20 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// `?? true` default.
     var showsIssues: Bool { issuesEnabled ?? true }
 
-    /// Whether the GitHub pull-requests pane should fetch and show for this workspace (#94). Same
-    /// nil-collapses-to-on default as `showsIssues`.
-    var showsPullRequests: Bool { pullRequestsEnabled ?? true }
+    /// Whether the GitHub pull-requests pane should fetch and show for this workspace — true unless the
+    /// filter resolves to `.noPullRequests` (#99). Layout code reads this to gate the pane's presence;
+    /// the pane itself reads `resolvedPullRequestsFilter` to know whether to fetch all or only mine.
+    var showsPullRequests: Bool { resolvedPullRequestsFilter != .noPullRequests }
+
+    /// The pull-requests filter (#99), collapsing the optional `pullRequestsFilter` to a concrete value.
+    /// When set it wins outright. When absent it falls back to the legacy `pullRequestsEnabled` bool
+    /// (#94), which predates the filter: `false` (pane explicitly turned off) maps to `.noPullRequests`,
+    /// and true/absent to `.mine` — the involvement-filtered list that was the only "on" behavior. So an
+    /// untouched workspace, and any config written before this setting existed, reads as `.mine`.
+    var resolvedPullRequestsFilter: PullRequestFilter {
+        if let pullRequestsFilter { return pullRequestsFilter }
+        return pullRequestsEnabled == false ? .noPullRequests : .mine
+    }
 
     /// The service backing the issues pane (#95), collapsing the optional `issueSource` to a concrete
     /// value: an absent source (hand-written/older config, or a workspace that never touched the
@@ -223,6 +248,33 @@ enum IssueSource: String, Codable, CaseIterable {
         switch self {
         case .github: return "GitHub"
         case .fizzy: return "Fizzy"
+        }
+    }
+}
+
+/// How a workspace's pull-requests pane filters what it fetches (#99): `all` lists every open PR on the
+/// repo; `mine` lists only the PRs I'm involved in (author/assignee/mentioned/review-requested), the
+/// default that keeps busy repos from flooding the pane; `noPullRequests` (config value `"none"`) hides
+/// the pane and skips the fetch entirely. The raw values are the lowercase config tokens
+/// (`"all"`/`"mine"`/`"none"`), so the hand-edited `workspaces.json` reads naturally; `CaseIterable`
+/// feeds the settings-sheet picker.
+///
+/// The disabled case is `noPullRequests`, not `none`, on purpose — the same trap `Editor.noEditor`
+/// documents: `pullRequestsFilter` is `PullRequestFilter?`, and a case named `none` would make
+/// `pullRequestsFilter == .none` resolve to `Optional.none` (nil) rather than this case. The raw value
+/// stays `"none"` so the config token matches the card's `all | mine | none`.
+enum PullRequestFilter: String, Codable, CaseIterable {
+    case all
+    case mine
+    case noPullRequests = "none"
+
+    /// Human label for the settings picker — the raw values are lowercase config tokens, which read
+    /// wrong as UI text. Kept here so the model owns the display name.
+    var displayName: String {
+        switch self {
+        case .all: return "All"
+        case .mine: return "Mine"
+        case .noPullRequests: return "None"
         }
     }
 }

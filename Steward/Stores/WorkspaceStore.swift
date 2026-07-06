@@ -322,16 +322,21 @@ final class WorkspaceStore: ObservableObject {
     /// `issueSource`/`fizzyBoardID` (#95) pick which service backs the issues pane and, for Fizzy, which
     /// board. The board id is stored as the sheet passed it (already trimmed there); an empty string is
     /// kept as-is and reads back as "no board" via `Workspace.fizzyBoard`.
+    ///
+    /// `pullRequestsFilter` (#99) replaces the old on/off bool. Saving also clears the legacy
+    /// `pullRequestsEnabled` key so it can't linger and contradict the filter — the filter is now the
+    /// sole authority, and dropping the stale key keeps the hand-edited config clean.
     func setIssueSettings(
         issuesEnabled: Bool,
-        pullRequestsEnabled: Bool,
+        pullRequestsFilter: PullRequestFilter,
         issueSource: IssueSource,
         fizzyBoardID: String,
         for id: Workspace.ID
     ) {
         guard canMutate, let index = workspaces.firstIndex(where: { $0.id == id }) else { return }
         workspaces[index].issuesEnabled = issuesEnabled
-        workspaces[index].pullRequestsEnabled = pullRequestsEnabled
+        workspaces[index].pullRequestsFilter = pullRequestsFilter
+        workspaces[index].pullRequestsEnabled = nil
         workspaces[index].issueSource = issueSource
         workspaces[index].fizzyBoardID = fizzyBoardID
         save()

@@ -38,9 +38,11 @@ struct WorkspaceView: View {
     /// Supplied by `WorkspaceListView` from the workspace's `showsIssues` (defaulting to on).
     let showsIssues: Bool
 
-    /// Whether this workspace's GitHub *pull-requests* pane is turned on (#94). Same source and pairing
-    /// semantics as `showsIssues`.
-    let showsPullRequests: Bool
+    /// How this workspace's GitHub *pull-requests* pane filters what it fetches (#99): all, mine, or
+    /// none. Supplied by `WorkspaceListView` from the workspace's `resolvedPullRequestsFilter`
+    /// (defaulting to `.mine`). `.noPullRequests` is the old "off" — it pairs with `showsIssues` to gate
+    /// the bottom pane exactly as the old on/off bool did (both off/none → no pane).
+    let pullRequestsFilter: PullRequestFilter
 
     /// Which service backs the issues pane (#95): GitHub issues or a Fizzy board. Supplied by
     /// `WorkspaceListView` from the workspace's `resolvedIssueSource` (defaulting to GitHub). Only the
@@ -108,7 +110,7 @@ struct WorkspaceView: View {
                     showsIssuesPane: showsIssuesPane,
                     isGitRepository: isGitRepository,
                     showsIssues: showsIssues,
-                    showsPullRequests: showsPullRequests,
+                    pullRequestsFilter: pullRequestsFilter,
                     issueSource: issueSource,
                     fizzyBoardID: fizzyBoardID,
                     onOpenIssueInWorktree: onOpenIssueInWorktree,
@@ -269,9 +271,14 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// which single pane fills the row (#66) — the off side is hidden rather than shown a message.
     let showsIssues: Bool
 
-    /// Whether the GitHub *pull-requests* pane is turned on for this workspace (#94). Pairs with
-    /// `showsIssues` exactly as above.
-    let showsPullRequests: Bool
+    /// How the GitHub *pull-requests* pane filters what it fetches (#99): all, mine, or none. `.noPullRequests`
+    /// is the old "off" and pairs with `showsIssues` (via `showsPullRequests`) to gate the bottom pane's
+    /// presence; the pane itself takes the filter to decide whether to list all or only my PRs.
+    let pullRequestsFilter: PullRequestFilter
+
+    /// Whether the pull-requests pane shows at all (#99) — false only when the filter is `.noPullRequests`.
+    /// Keeps the layout gating below reading the same as it did with the old on/off bool.
+    private var showsPullRequests: Bool { pullRequestsFilter != .noPullRequests }
 
     /// Which service backs the issues pane (#95): GitHub issues or a Fizzy board. Selects which view
     /// fills the bottom-left issues slot; the PRs slot stays GitHub.
@@ -300,7 +307,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         showsIssuesPane: Bool,
         isGitRepository: Bool,
         showsIssues: Bool,
-        showsPullRequests: Bool,
+        pullRequestsFilter: PullRequestFilter,
         issueSource: IssueSource,
         fizzyBoardID: String?,
         onOpenIssueInWorktree: ((Issue) -> Void)?,
@@ -316,7 +323,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         self.showsIssuesPane = showsIssuesPane
         self.isGitRepository = isGitRepository
         self.showsIssues = showsIssues
-        self.showsPullRequests = showsPullRequests
+        self.pullRequestsFilter = pullRequestsFilter
         self.issueSource = issueSource
         self.fizzyBoardID = fizzyBoardID
         self.onOpenIssueInWorktree = onOpenIssueInWorktree
@@ -427,6 +434,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
     private var pullRequestsPane: some View {
         GitHubPullRequestsView(
             root: root,
+            filter: pullRequestsFilter,
             onOpenInWorktree: onOpenPullRequestInWorktree
         )
     }

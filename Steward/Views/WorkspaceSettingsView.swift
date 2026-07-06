@@ -16,17 +16,20 @@ struct WorkspaceSettingsView: View {
     /// captures the workspace id so a change writes to the right entry. Called only on Done.
     let onSave: (
         _ issuesEnabled: Bool,
-        _ pullRequestsEnabled: Bool,
+        _ pullRequestsFilter: PullRequestFilter,
         _ issueSource: IssueSource,
         _ fizzyBoardID: String
     ) -> Void
 
     @Environment(\.dismiss) private var dismiss
 
-    /// Live toggle values, seeded from the workspace's nil-collapsed defaults (`showsIssues` /
-    /// `showsPullRequests`, both defaulting to on for an untouched workspace).
+    /// Live issues-toggle value, seeded from the workspace's nil-collapsed default (`showsIssues`,
+    /// defaulting to on for an untouched workspace).
     @State private var issuesEnabled: Bool
-    @State private var pullRequestsEnabled: Bool
+
+    /// Live pull-requests filter (#99), seeded from `resolvedPullRequestsFilter` (`.mine` for an
+    /// untouched workspace). `.noPullRequests` is the picker's "None" — the old off state.
+    @State private var pullRequestsFilter: PullRequestFilter
 
     /// The issue source (#95), seeded from `resolvedIssueSource` (GitHub for an untouched workspace).
     @State private var issueSource: IssueSource
@@ -40,7 +43,7 @@ struct WorkspaceSettingsView: View {
         workspace: Workspace,
         onSave: @escaping (
             _ issuesEnabled: Bool,
-            _ pullRequestsEnabled: Bool,
+            _ pullRequestsFilter: PullRequestFilter,
             _ issueSource: IssueSource,
             _ fizzyBoardID: String
         ) -> Void
@@ -48,7 +51,7 @@ struct WorkspaceSettingsView: View {
         self.workspace = workspace
         self.onSave = onSave
         _issuesEnabled = State(initialValue: workspace.showsIssues)
-        _pullRequestsEnabled = State(initialValue: workspace.showsPullRequests)
+        _pullRequestsFilter = State(initialValue: workspace.resolvedPullRequestsFilter)
         _issueSource = State(initialValue: workspace.resolvedIssueSource)
         _fizzyBoardID = State(initialValue: workspace.fizzyBoardID ?? "")
     }
@@ -77,7 +80,15 @@ struct WorkspaceSettingsView: View {
                         TextField("Board ID", text: $fizzyBoardID, prompt: Text("Fizzy board ID"))
                             .disabled(!issuesEnabled)
                     }
-                    Toggle("Pull Requests", isOn: $pullRequestsEnabled)
+                    // A 3-way filter (#99) rather than a plain on/off: "Mine" (the default) shows only PRs
+                    // I'm involved in, "All" every open PR on the repo, "None" hides the pane and skips
+                    // the fetch. A segmented picker mirrors the issue Source control above.
+                    Picker("Pull Requests", selection: $pullRequestsFilter) {
+                        ForEach(PullRequestFilter.allCases, id: \.self) { filter in
+                            Text(filter.displayName).tag(filter)
+                        }
+                    }
+                    .pickerStyle(.segmented)
                 } header: {
                     Text("Issues & Pull Requests")
                 } footer: {
@@ -96,7 +107,7 @@ struct WorkspaceSettingsView: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Done") {
-                    onSave(issuesEnabled, pullRequestsEnabled, issueSource, trimmedBoardID)
+                    onSave(issuesEnabled, pullRequestsFilter, issueSource, trimmedBoardID)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -115,7 +126,7 @@ struct WorkspaceSettingsView: View {
     /// The footer copy, tailored to the chosen source so the Fizzy-specific note (needs a board id) only
     /// appears when it applies.
     private var footerText: String {
-        let base = "Off stops fetching. With both off the pane is hidden; with one off both panes still show, the off one displaying a turned-off message."
+        let base = "Pull Requests filters the PR pane: Mine shows only PRs you're involved in, All shows every open PR, None hides the pane. Turning Issues off or Pull Requests to None stops that fetch; with both hidden the whole pane disappears."
         switch issueSource {
         case .github:
             return "The issues pane lists this repo's GitHub issues. \(base)"

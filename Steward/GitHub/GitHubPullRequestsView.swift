@@ -2,9 +2,10 @@ import AppKit
 import SwiftUI
 
 /// The GitHub pull-requests pane (#76): the right half of the workspace's bottom row, beside the
-/// issues pane. Lists the open PRs on the workspace's repo that I'm involved in — created by me,
-/// assigned to me, mentioned, or asked to review — fetched via the `gh` CLI
-/// (`GitHubPullRequestsReader`). A single click on a row opens that PR on github.com.
+/// issues pane. Lists the workspace repo's open PRs — either all of them or only the ones I'm involved
+/// in (created by me, assigned, mentioned, or asked to review), per the workspace's `filter` (#99) —
+/// fetched via the `gh` CLI (`GitHubPullRequestsReader`). A single click on a row opens that PR on
+/// github.com.
 ///
 /// Like the issues pane (#34), PRs live on GitHub, not the local filesystem — so this pane does *not*
 /// refresh off the `FileSystemWatcher`. It loads once when it appears and otherwise refreshes only
@@ -13,6 +14,11 @@ struct GitHubPullRequestsView: View {
     /// Workspace root. Expect an already-`~`-expanded file URL (see `Workspace.expandedPath`). `gh`
     /// runs here and discovers the repo from its git remote.
     let root: URL
+
+    /// Which PRs to list (#99): `.all` (every open PR on the repo) or `.mine` (only ones I'm involved
+    /// in). Passed to the reader to pick the query and to the empty state to word it correctly. Never
+    /// `.noPullRequests` — this view isn't built when the filter is none.
+    let filter: PullRequestFilter
 
     /// Right-click action to create a git worktree that checks out a PR (#82), or nil to hide that
     /// context menu item — nil when the open workspace has no top-level git repo to branch from, or
@@ -49,12 +55,12 @@ struct GitHubPullRequestsView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .task(id: RefreshKey(rootPath: root.path, token: refreshToken)) {
+        .task(id: RefreshKey(rootPath: root.path, filter: filter, token: refreshToken)) {
             isLoading = true
             // Reset the spinner on every exit, including the cancelled early-return below, so a
             // superseded read never leaves `isLoading` stuck true.
             defer { isLoading = false }
-            let read = await GitHubPullRequestsReader.read(workspaceRoot: root)
+            let read = await GitHubPullRequestsReader.read(workspaceRoot: root, filter: filter)
             guard !Task.isCancelled else { return }
             result = read
             loaded = true
@@ -122,7 +128,7 @@ struct GitHubPullRequestsView: View {
                 ContentUnavailableView(
                     "No Pull Requests",
                     systemImage: "checkmark.circle",
-                    description: Text("You're not involved in any open pull requests on this repository.")
+                    description: Text(emptyDescription)
                 )
             case .pullRequests(let prs):
                 list(prs)
@@ -138,6 +144,17 @@ struct GitHubPullRequestsView: View {
         }
     }
 
+    /// The genuine-empty state's copy, worded for the active filter (#99): "involved in" reads wrong when
+    /// the pane is listing *all* PRs, so `.all` gets a repo-wide phrasing instead.
+    private var emptyDescription: String {
+        switch filter {
+        case .all:
+            return "This repository has no open pull requests."
+        case .mine, .noPullRequests:
+            return "You're not involved in any open pull requests on this repository."
+        }
+    }
+
     private func list(_ prs: [GitHubPullRequest]) -> some View {
         List(prs) { pr in
             GitHubPullRequestRow(pullRequest: pr, onOpenInWorktree: onOpenInWorktree)
@@ -150,9 +167,12 @@ struct GitHubPullRequestsView: View {
         refreshToken += 1
     }
 
-    /// Equatable key for `.task(id:)` so the read re-runs on a path or refresh-token change.
+    /// Equatable key for `.task(id:)` so the read re-runs on a path, filter, or refresh-token change. The
+    /// filter is part of it because the settings sheet can flip All↔Mine in place (#99) without rebuilding
+    /// this view — without it the pane would keep showing the previous filter's PRs until a manual refresh.
     private struct RefreshKey: Equatable {
         let rootPath: String
+        let filter: PullRequestFilter
         let token: Int
     }
 }

@@ -68,7 +68,7 @@ final class GitHubPullRequestsParserTests: XCTestCase {
     /// category `involves:@me` misses, so it must come from the second query.
     func testMergeIncludesReviewOnlyPR() {
         let merged = GitHubPullRequestsReader.merge(
-            involved: [],
+            primary: [],
             reviewRequested: [pr(5, updated: "2026-01-01T00:00:00Z")]
         )
 
@@ -80,7 +80,7 @@ final class GitHubPullRequestsParserTests: XCTestCase {
     func testMergeDedupsPRInBothQueries() {
         let url = "https://example.com/9"
         let merged = GitHubPullRequestsReader.merge(
-            involved: [pr(9, updated: "2026-01-01T00:00:00Z", url: url)],
+            primary: [pr(9, updated: "2026-01-01T00:00:00Z", url: url)],
             reviewRequested: [pr(9, updated: "2026-01-01T00:00:00Z", url: url)]
         )
 
@@ -91,7 +91,7 @@ final class GitHubPullRequestsParserTests: XCTestCase {
     /// An involved-only PR isn't tagged `reviewRequested`.
     func testMergeLeavesInvolvedOnlyPRUntagged() {
         let merged = GitHubPullRequestsReader.merge(
-            involved: [pr(3, updated: "2026-01-01T00:00:00Z")],
+            primary: [pr(3, updated: "2026-01-01T00:00:00Z")],
             reviewRequested: []
         )
 
@@ -102,7 +102,7 @@ final class GitHubPullRequestsParserTests: XCTestCase {
     /// The union is ordered newest-updated first, across both inputs.
     func testMergeSortsNewestUpdatedFirst() {
         let merged = GitHubPullRequestsReader.merge(
-            involved: [
+            primary: [
                 pr(1, updated: "2026-01-01T00:00:00Z"),
                 pr(2, updated: "2026-03-01T00:00:00Z"),
             ],
@@ -117,7 +117,7 @@ final class GitHubPullRequestsParserTests: XCTestCase {
     func testMergeBreaksEqualTimestampTiesDeterministically() {
         let same = "2026-01-01T00:00:00Z"
         let merged = GitHubPullRequestsReader.merge(
-            involved: [pr(1, updated: same), pr(3, updated: same), pr(2, updated: same)],
+            primary: [pr(1, updated: same), pr(3, updated: same), pr(2, updated: same)],
             reviewRequested: []
         )
 
@@ -133,5 +133,25 @@ final class GitHubPullRequestsParserTests: XCTestCase {
         XCTAssertTrue(GitHubPullRequestsReader.involvedCommand.contains("--state open"))
         XCTAssertTrue(GitHubPullRequestsReader.involvedCommand.contains("involves:@me"))
         XCTAssertTrue(GitHubPullRequestsReader.reviewRequestedCommand.contains("review-requested:@me"))
+    }
+
+    /// The `.all` command (#99) lists the repo's open PRs unfiltered: same repo-scoped `gh pr list` as
+    /// the involved query, but *without* the `involves:@me` search that would scope it to me.
+    func testAllCommandIsUnfilteredOpenList() {
+        XCTAssertTrue(GitHubPullRequestsReader.allCommand.contains("gh pr list"))
+        XCTAssertTrue(GitHubPullRequestsReader.allCommand.contains("--state open"))
+        XCTAssertFalse(GitHubPullRequestsReader.allCommand.contains("--search"))
+        XCTAssertFalse(GitHubPullRequestsReader.allCommand.contains("involves:@me"))
+    }
+
+    /// `primaryCommand(for:)` selects the query per filter (#99): the unfiltered whole-repo list for
+    /// `.all`, the involvement-scoped one for `.mine`, and — defensively, since it never reaches `read` —
+    /// the involved query for `.noPullRequests`.
+    func testPrimaryCommandSelectionPerFilter() {
+        XCTAssertEqual(GitHubPullRequestsReader.primaryCommand(for: .all), GitHubPullRequestsReader.allCommand)
+        XCTAssertEqual(GitHubPullRequestsReader.primaryCommand(for: .mine), GitHubPullRequestsReader.involvedCommand)
+        XCTAssertEqual(
+            GitHubPullRequestsReader.primaryCommand(for: .noPullRequests),
+            GitHubPullRequestsReader.involvedCommand)
     }
 }

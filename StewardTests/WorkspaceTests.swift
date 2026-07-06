@@ -4,27 +4,52 @@ import XCTest
 /// Unit tests for `Workspace`'s pure computed accessors — the nil-collapsing defaults that the rest
 /// of the app reads instead of re-spelling `?? true` / `?? []`.
 final class WorkspaceTests: XCTestCase {
-    /// The GitHub pane toggles (#94) default to *on* when absent (nil), and otherwise reflect the stored
-    /// value. `showsIssues`/`showsPullRequests` are what gate the panes, so this pins the default that a
-    /// hand-written/older config relies on (no `issuesEnabled`/`pullRequestsEnabled` key → pane shown).
-    func testGitHubPaneTogglesDefaultToOnWhenAbsent() {
+    /// The issues toggle (#94) defaults to *on* when absent (nil), and otherwise reflects the stored
+    /// value. `showsIssues` is what gates the issues pane, so this pins the default a hand-written/older
+    /// config (no `issuesEnabled` key) relies on.
+    func testIssuesToggleDefaultsToOnWhenAbsent() {
         let untouched = Workspace(id: "a", name: "Alpha", path: "~/a")
         XCTAssertNil(untouched.issuesEnabled)
-        XCTAssertNil(untouched.pullRequestsEnabled)
         XCTAssertTrue(untouched.showsIssues)
+
+        let off = Workspace(id: "b", name: "Bravo", path: "~/b", issuesEnabled: false)
+        XCTAssertFalse(off.showsIssues)
+    }
+
+    /// The PR filter (#99) defaults to `.mine` when absent, reflects a stored filter when set, and — for
+    /// configs written before the filter existed — falls back to the legacy `pullRequestsEnabled` bool
+    /// (`false` → none, else → mine). `showsPullRequests` tracks it: on unless the filter is none.
+    func testPullRequestsFilterResolutionAndLegacyFallback() {
+        let untouched = Workspace(id: "a", name: "Alpha", path: "~/a")
+        XCTAssertNil(untouched.pullRequestsFilter)
+        XCTAssertNil(untouched.pullRequestsEnabled)
+        XCTAssertEqual(untouched.resolvedPullRequestsFilter, .mine)
         XCTAssertTrue(untouched.showsPullRequests)
 
-        let off = Workspace(
-            id: "b", name: "Bravo", path: "~/b",
-            issuesEnabled: false, pullRequestsEnabled: false)
-        XCTAssertFalse(off.showsIssues)
-        XCTAssertFalse(off.showsPullRequests)
+        // A stored filter wins outright.
+        let all = Workspace(id: "b", name: "Bravo", path: "~/b", pullRequestsFilter: .all)
+        XCTAssertEqual(all.resolvedPullRequestsFilter, .all)
+        XCTAssertTrue(all.showsPullRequests)
 
-        let mixed = Workspace(
-            id: "c", name: "Charlie", path: "~/c",
-            issuesEnabled: false, pullRequestsEnabled: true)
-        XCTAssertFalse(mixed.showsIssues)
-        XCTAssertTrue(mixed.showsPullRequests)
+        let none = Workspace(id: "c", name: "Charlie", path: "~/c", pullRequestsFilter: .noPullRequests)
+        XCTAssertEqual(none.resolvedPullRequestsFilter, .noPullRequests)
+        XCTAssertFalse(none.showsPullRequests)
+
+        // Legacy configs (no `pullRequestsFilter` key) map the old on/off bool onto the filter.
+        let legacyOff = Workspace(id: "d", name: "Delta", path: "~/d", pullRequestsEnabled: false)
+        XCTAssertEqual(legacyOff.resolvedPullRequestsFilter, .noPullRequests)
+        XCTAssertFalse(legacyOff.showsPullRequests)
+
+        let legacyOn = Workspace(id: "e", name: "Echo", path: "~/e", pullRequestsEnabled: true)
+        XCTAssertEqual(legacyOn.resolvedPullRequestsFilter, .mine)
+        XCTAssertTrue(legacyOn.showsPullRequests)
+
+        // When both keys are present the new filter takes precedence over the stale legacy bool.
+        let bothSet = Workspace(
+            id: "f", name: "Foxtrot", path: "~/f",
+            pullRequestsEnabled: true, pullRequestsFilter: .noPullRequests)
+        XCTAssertEqual(bothSet.resolvedPullRequestsFilter, .noPullRequests)
+        XCTAssertFalse(bothSet.showsPullRequests)
     }
 
     /// The issue source (#95) defaults to GitHub when absent (nil), and otherwise reflects the stored
