@@ -108,14 +108,103 @@ final class SaveChangesGuardTests: XCTestCase {
         XCTAssertTrue(doomed.isDirty, "a failed save leaves the buffer dirty so edits survive")
     }
 
-    /// `saveAll` returns the URLs whose writes failed — empty when every save succeeds.
+    /// `saveAll` reports the URLs whose writes failed — empty when every save succeeds — and never
+    /// flags a cancel when no conflict arose.
     func testSaveAllReturnsFailedURLs() async throws {
         let good = try await dirtyDocument("x", edited: "x+", name: "good.txt")
-        XCTAssertTrue(SaveChangesGuard.saveAll([good]).isEmpty)
+        let okResult = SaveChangesGuard.saveAll([good])
+        XCTAssertTrue(okResult.failed.isEmpty)
+        XCTAssertFalse(okResult.cancelled)
 
         let bad = try await dirtyDocument("y", edited: "y+", name: "bad.txt")
         try FileManager.default.removeItem(at: tempDir)
-        XCTAssertEqual(SaveChangesGuard.saveAll([bad]), [bad.url])
+        XCTAssertEqual(SaveChangesGuard.saveAll([bad]).failed, [bad.url])
+    }
+
+    // MARK: - External-edit conflict on quit (Fizzy f-87)
+
+    /// A dirty buffer whose file changed on disk since load raises a conflict on "Save All"; choosing
+    /// **Cancel** vetoes the quit and writes nothing — the external edit survives, and so do the buffer's
+    /// edits.
+    func testSaveAllConflictCancelVetoesAndPreservesBoth() async throws {
+        let doc = try await dirtyDocument("v1", edited: "my edits", name: "conflict.txt")
+        try "agent edit".write(to: doc.url, atomically: true, encoding: .utf8)   // external change
+
+        var resolved = false
+        let reply = SaveChangesGuard.confirmTermination(
+            dirtyDocuments: [doc],
+            present: { _ in .saveAll },
+            resolveConflict: { _ in resolved = true; return .cancel }
+        )
+
+        XCTAssertTrue(resolved, "the conflict must be surfaced, not silently overwritten")
+        XCTAssertEqual(reply, .terminateCancel)
+        XCTAssertEqual(try String(contentsOf: doc.url, encoding: .utf8), "agent edit", "Cancel writes nothing")
+        XCTAssertTrue(doc.isDirty)
+    }
+
+    /// Resolving a quit-save conflict with **Overwrite** force-writes the buffer over the external
+    /// change and lets the quit proceed.
+    func testSaveAllConflictOverwriteWritesAndTerminates() async throws {
+        let doc = try await dirtyDocument("v1", edited: "my edits", name: "conflict.txt")
+        try "agent edit".write(to: doc.url, atomically: true, encoding: .utf8)
+
+        let reply = SaveChangesGuard.confirmTermination(
+            dirtyDocuments: [doc],
+            present: { _ in .saveAll },
+            resolveConflict: { _ in .overwrite }
+        )
+
+        XCTAssertEqual(reply, .terminateNow)
+        XCTAssertEqual(try String(contentsOf: doc.url, encoding: .utf8), "my edits", "Overwrite wins")
+        XCTAssertFalse(doc.isDirty)
+    }
+
+    /// Resolving with **Keep Disk Version** drops the buffer's edits (the external change stays on
+    /// disk) and stops that file from blocking the quit.
+    func testSaveAllConflictKeepDiskLeavesFileAndTerminates() async throws {
+        let doc = try await dirtyDocument("v1", edited: "my edits", name: "conflict.txt")
+        try "agent edit".write(to: doc.url, atomically: true, encoding: .utf8)
+
+        let reply = SaveChangesGuard.confirmTermination(
+            dirtyDocuments: [doc],
+            present: { _ in .saveAll },
+            resolveConflict: { _ in .keepDisk }
+        )
+
+        XCTAssertEqual(reply, .terminateNow)
+        XCTAssertEqual(try String(contentsOf: doc.url, encoding: .utf8), "agent edit", "the disk version is kept")
+        XCTAssertTrue(doc.isDirty, "keepDisk doesn't rewrite the buffer, so it stays dirty in memory")
+    }
+
+    /// A write that fails before a *later* file's conflict-cancel is still reported — the cancel vetoes
+    /// the quit but doesn't swallow the earlier failure.
+    func testSaveAllReportsFailureEvenWhenALaterConflictIsCancelled() async throws {
+        // `doomed` lives in a subdirectory we delete, so its write throws; `conflicted` lives in tempDir
+        // and is changed on disk, so it reaches the conflict branch after `doomed` has already failed.
+        let subdir = tempDir.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: subdir, withIntermediateDirectories: true)
+        let doomedURL = subdir.appendingPathComponent("doomed.txt")
+        try "d1".write(to: doomedURL, atomically: true, encoding: .utf8)
+        let doomed = FileDocument(url: doomedURL)
+        await doomed.settle()
+        doomed.text = "d2"
+
+        let conflicted = try await dirtyDocument("v1", edited: "my edits", name: "conflict.txt")
+        try "agent edit".write(to: conflicted.url, atomically: true, encoding: .utf8)
+
+        try FileManager.default.removeItem(at: subdir)   // doomed's write will now throw
+
+        var reported: [URL]?
+        let reply = SaveChangesGuard.confirmTermination(
+            dirtyDocuments: [doomed, conflicted],
+            present: { _ in .saveAll },
+            resolveConflict: { _ in .cancel },
+            onSaveFailure: { reported = $0 }
+        )
+
+        XCTAssertEqual(reply, .terminateCancel)
+        XCTAssertEqual(reported, [doomedURL], "the earlier write failure is reported despite the cancel")
     }
 
     /// The alert wording adapts to the dirty-file count: a single file is named (mirroring #23),

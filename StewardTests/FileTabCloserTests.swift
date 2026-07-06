@@ -130,4 +130,64 @@ final class FileTabCloserTests: XCTestCase {
         XCTAssertFalse(tabIsOpen(url), "the tab is discarded")
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "a", "Don't Save never writes")
     }
+
+    // MARK: - External-edit conflict on close (Fizzy f-87)
+
+    /// "Save" on a dirty tab whose file changed on disk since load routes to the conflict alert
+    /// instead of clobbering it: the tab stays open, nothing is written, and the buffer that hit the
+    /// conflict becomes `pendingSaveConflict`.
+    func testSaveAndCloseConflictRoutesToConflictAlert() async throws {
+        let (url, document) = try await dirtyOpenTab("shared.swift", contents: "v1", edited: "my edits")
+        try "agent edit".write(to: url, atomically: true, encoding: .utf8)   // external change
+
+        await closer.saveAndClose(document)
+
+        XCTAssertTrue(closer.pendingSaveConflict === document, "the conflicting buffer awaits resolution")
+        XCTAssertNil(closer.pendingClose, "the close alert is dismissed as the conflict alert takes over")
+        XCTAssertTrue(tabIsOpen(url), "the tab stays open until the conflict is resolved")
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "agent edit", "nothing was written")
+    }
+
+    /// The conflict alert's "Overwrite" force-writes the buffer over the external change and closes.
+    func testOverwriteAndCloseWritesBufferAndCloses() async throws {
+        let (url, document) = try await dirtyOpenTab("shared.swift", contents: "v1", edited: "my edits")
+        try "agent edit".write(to: url, atomically: true, encoding: .utf8)
+        await closer.saveAndClose(document)
+        XCTAssertNotNil(closer.pendingSaveConflict)
+
+        await closer.overwriteAndClose(document)
+
+        XCTAssertNil(closer.pendingSaveConflict, "the conflict alert clears")
+        XCTAssertFalse(tabIsOpen(url), "the tab closes after the forced write")
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "my edits", "the buffer overwrote the disk")
+    }
+
+    /// The conflict alert's "Keep Disk Version" closes the tab without writing, dropping the buffer's
+    /// edits and leaving the external change on disk.
+    func testDiscardChangesAndCloseKeepsDiskVersion() async throws {
+        let (url, document) = try await dirtyOpenTab("shared.swift", contents: "v1", edited: "my edits")
+        try "agent edit".write(to: url, atomically: true, encoding: .utf8)
+        await closer.saveAndClose(document)
+        XCTAssertNotNil(closer.pendingSaveConflict)
+
+        closer.discardChangesAndClose(document)
+
+        XCTAssertNil(closer.pendingSaveConflict)
+        XCTAssertFalse(tabIsOpen(url), "the tab closes")
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "agent edit", "the disk version is kept")
+    }
+
+    /// The conflict alert's "Cancel" keeps the tab open with its buffer intact and clears the alert.
+    func testCancelSaveConflictKeepsTabOpen() async throws {
+        let (url, document) = try await dirtyOpenTab("shared.swift", contents: "v1", edited: "my edits")
+        try "agent edit".write(to: url, atomically: true, encoding: .utf8)
+        await closer.saveAndClose(document)
+        XCTAssertNotNil(closer.pendingSaveConflict)
+
+        closer.cancelSaveConflict()
+
+        XCTAssertNil(closer.pendingSaveConflict)
+        XCTAssertTrue(tabIsOpen(url), "Cancel keeps the tab open")
+        XCTAssertTrue(document.isDirty, "the buffer's edits are untouched")
+    }
 }

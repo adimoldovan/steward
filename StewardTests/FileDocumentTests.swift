@@ -93,6 +93,152 @@ final class FileDocumentTests: XCTestCase {
         XCTAssertEqual(doc.text, "a and b", "the unsaved edits remain in the buffer")
     }
 
+    // MARK: - External-edit conflict on save (Fizzy f-87)
+
+    /// Saving a dirty buffer whose file changed on disk since load reports `.conflict` and writes
+    /// nothing — the external edit isn't silently clobbered. This is the reverse of the reload guard:
+    /// `reloadFromDisk` protects the buffer from disk; `save` now protects disk from the buffer.
+    func testSaveDetectsExternalChangeAndDoesNotClobber() async throws {
+        let url = try write("v1", to: "shared.swift")
+        let doc = FileDocument(url: url)
+        await doc.settle()
+
+        doc.text = "my edits"                                          // dirty buffer
+        try "agent edit".write(to: url, atomically: true, encoding: .utf8)  // external change
+
+        let outcome = try await doc.save()
+
+        XCTAssertEqual(outcome, .conflict)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "agent edit", "the external edit survives")
+        XCTAssertTrue(doc.isDirty, "the buffer keeps its edits — nothing was written")
+    }
+
+    /// `save(force: true)` overrides the conflict guard: it writes the buffer over the external change
+    /// (what the user chooses via the conflict alert's "Overwrite").
+    func testForcedSaveOverwritesExternalChange() async throws {
+        let url = try write("v1", to: "shared.swift")
+        let doc = FileDocument(url: url)
+        await doc.settle()
+
+        doc.text = "my edits"
+        try "agent edit".write(to: url, atomically: true, encoding: .utf8)
+
+        let outcome = try await doc.save(force: true)
+
+        XCTAssertEqual(outcome, .written)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "my edits")
+        XCTAssertFalse(doc.isDirty)
+    }
+
+    /// The normal case: no external change since load, so a save writes and reports `.written`.
+    func testSaveWithNoExternalChangeWrites() async throws {
+        let url = try write("v1", to: "notes.md")
+        let doc = FileDocument(url: url)
+        await doc.settle()
+
+        doc.text = "v1 plus mine"
+        let outcome = try await doc.save()
+
+        XCTAssertEqual(outcome, .written)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "v1 plus mine")
+        XCTAssertFalse(doc.isDirty)
+    }
+
+    /// An external write that happens to equal what we're about to save is **not** a conflict — the
+    /// write would reproduce the on-disk bytes, so there's nothing to lose and no prompt is warranted.
+    func testSaveIsNotAConflictWhenDiskMatchesBuffer() async throws {
+        let url = try write("v1", to: "shared.swift")
+        let doc = FileDocument(url: url)
+        await doc.settle()
+
+        doc.text = "converged"
+        try "converged".write(to: url, atomically: true, encoding: .utf8)  // disk == buffer
+
+        let outcome = try await doc.save()
+
+        XCTAssertEqual(outcome, .written, "writing identical bytes loses nothing, so it's no conflict")
+        XCTAssertFalse(doc.isDirty)
+    }
+
+    /// A file deleted out from under a dirty buffer is not a conflict — the save recreates it with the
+    /// buffer's edits (there's no external *text* to lose).
+    func testSaveRecreatesDeletedFileWithoutConflict() async throws {
+        let url = try write("v1", to: "shared.swift")
+        let doc = FileDocument(url: url)
+        await doc.settle()
+
+        doc.text = "my edits"
+        try FileManager.default.removeItem(at: url)
+
+        let outcome = try await doc.save()
+
+        XCTAssertEqual(outcome, .written)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "my edits", "the file is recreated")
+        XCTAssertFalse(doc.isDirty)
+    }
+
+    /// The synchronous quit-save path enforces the same conflict guard as the async `save()`.
+    func testSynchronousSaveDetectsExternalChange() async throws {
+        let url = try write("v1", to: "shared.swift")
+        let doc = FileDocument(url: url)
+        await doc.settle()
+
+        doc.text = "my edits"
+        try "agent edit".write(to: url, atomically: true, encoding: .utf8)
+
+        XCTAssertEqual(try doc.saveSynchronously(), .conflict)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "agent edit")
+        XCTAssertTrue(doc.isDirty)
+
+        XCTAssertEqual(try doc.saveSynchronously(force: true), .written)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "my edits")
+    }
+
+    /// After a normal save, a *further* external edit is again detected on the next save — the baseline
+    /// advances to what was written, so the guard keeps working across successive saves.
+    func testConflictBaselineAdvancesAfterSave() async throws {
+        let url = try write("v1", to: "shared.swift")
+        let doc = FileDocument(url: url)
+        await doc.settle()
+
+        doc.text = "v2"
+        let firstOutcome = try await doc.save()          // baseline now "v2"
+        XCTAssertEqual(firstOutcome, .written)
+
+        doc.text = "v3"
+        try "agent edit".write(to: url, atomically: true, encoding: .utf8)
+        let secondOutcome = try await doc.save()
+        XCTAssertEqual(secondOutcome, .conflict, "a change after the last save is still caught")
+    }
+
+    /// `discardEditsAndReloadFromDisk` drops the buffer's unsaved edits and loads the on-disk version —
+    /// the conflict alert's "Reload from Disk" / "Keep Disk Version". Unlike `reloadFromDisk` it does
+    /// **not** honor the dirty guard.
+    func testDiscardEditsAndReloadTakesDiskVersion() async throws {
+        let url = try write("v1", to: "shared.swift")
+        let doc = FileDocument(url: url)
+        await doc.settle()
+
+        doc.text = "my edits"
+        try "agent edit".write(to: url, atomically: true, encoding: .utf8)
+        XCTAssertTrue(doc.isDirty)
+
+        doc.discardEditsAndReloadFromDisk()
+        await doc.settle()
+
+        XCTAssertEqual(doc.text, "agent edit", "the on-disk version replaces the buffer's edits")
+        XCTAssertFalse(doc.isDirty)
+    }
+
+    /// The pure conflict rule, exercised directly: a divergent disk is a conflict; a disk equal to the
+    /// baseline or to the pending write isn't; and unreadable disk (`nil`) never is.
+    func testIsConflictDecisionTable() {
+        XCTAssertTrue(FileDocument.isConflict(onDisk: "agent", baseline: "v1", pending: "mine"))
+        XCTAssertFalse(FileDocument.isConflict(onDisk: "v1", baseline: "v1", pending: "mine"), "disk == baseline")
+        XCTAssertFalse(FileDocument.isConflict(onDisk: "mine", baseline: "v1", pending: "mine"), "disk == pending")
+        XCTAssertFalse(FileDocument.isConflict(onDisk: nil, baseline: "v1", pending: "mine"), "unreadable disk")
+    }
+
     /// A file with a NUL byte is treated as binary, not editable text (the viewer uses QuickLook).
     func testBinaryFileIsNotText() async throws {
         let url = tempDir.appendingPathComponent("blob.bin")

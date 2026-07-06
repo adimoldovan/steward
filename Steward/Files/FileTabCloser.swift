@@ -27,6 +27,13 @@ final class FileTabCloser: ObservableObject {
     /// contents.
     @Published var pendingClose: FileDocument?
 
+    /// The dirty file's document whose save-on-close hit an external-edit conflict (Fizzy f-87),
+    /// awaiting the conflict alert. `nil` when no such alert is up. Set when the close's `save()`
+    /// reports `.conflict` — the file changed on disk under the buffer — so the user resolves it
+    /// (overwrite / keep the disk version / cancel) rather than silently clobbering the external
+    /// change. Held as the live `FileDocument` for the same reason as `pendingClose`.
+    @Published var pendingSaveConflict: FileDocument?
+
     init(tabs: FileTabs, documents: FileDocumentStore) {
         self.tabs = tabs
         self.documents = documents
@@ -54,18 +61,51 @@ final class FileTabCloser: ObservableObject {
         do {
             // `save()` writes off the main actor (#25); `close` runs only after a successful `await`,
             // back on the main actor — same control flow as a synchronous save without blocking it.
-            try await document.save()
-            close(document.url)
+            switch try await document.save() {
+            case .written:
+                close(document.url)
+            case .conflict:
+                // The file changed on disk under the unsaved buffer (Fizzy f-87). Don't clobber it and
+                // don't close — route to the conflict alert so the user picks overwrite / keep the disk
+                // version / cancel.
+                pendingSaveConflict = document
+            }
         } catch {
             // Keep the tab open on save failure — closing now would lose the unsaved edits.
         }
     }
 
+    /// Overwrite the external on-disk change with the buffer, then close — the conflict alert's
+    /// "Overwrite". Like `saveAndClose`, a failed write keeps the tab open so the edits survive.
+    func overwriteAndClose(_ document: FileDocument) async {
+        pendingSaveConflict = nil
+        do {
+            try await document.save(force: true)
+            close(document.url)
+        } catch {
+            // Keep the tab open on write failure — the unsaved edits aren't lost.
+        }
+    }
+
+    /// Discard the buffer's edits — keeping the on-disk version — and close, the conflict alert's
+    /// "Keep Disk Version". `close` forgets the document, so the unsaved edits are dropped; the disk
+    /// file (with its external change) is left untouched.
+    func discardChangesAndClose(_ document: FileDocument) {
+        close(document.url)
+    }
+
+    /// Dismiss the conflict alert and keep the tab open — the conflict alert's "Cancel".
+    func cancelSaveConflict() {
+        pendingSaveConflict = nil
+    }
+
     /// Remove the file tab and drop its buffer — the unconditional close used once the dirty buffer
-    /// is dealt with (saved, explicitly discarded, or never dirty). Also clears any pending alert so
-    /// the model's state stays consistent (e.g. the alert's "Don't Save" closes through here).
+    /// is dealt with (saved, explicitly discarded, or never dirty). Also clears any pending alert
+    /// (close or save-conflict) so the model's state stays consistent (e.g. the alert's "Don't Save"
+    /// closes through here).
     func close(_ url: URL) {
         pendingClose = nil
+        pendingSaveConflict = nil
         tabs.close(.file(url))
         documents.forget(url)
     }

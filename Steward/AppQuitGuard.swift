@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SaveChangesGuard.confirmTermination(
             dirtyDocuments: WorkspaceFilesManager.shared.dirtyDocuments,
             present: SaveChangesGuard.presentQuitAlert,
+            resolveConflict: SaveChangesGuard.presentQuitConflictAlert,
             onSaveFailure: SaveChangesGuard.presentSaveFailureAlert
         )
     }
@@ -35,6 +36,29 @@ enum SaveChangesGuard {
         case cancel
     }
 
+    /// What the user picked in a per-file save-conflict alert during a quit save — the file changed on
+    /// disk under its unsaved buffer (Fizzy f-87).
+    enum ConflictChoice {
+        /// Write the buffer over the external change.
+        case overwrite
+        /// Keep the on-disk version and let the quit proceed for this file. The in-memory buffer isn't
+        /// rewritten (a synchronous quit can't run the async disk-reload), so it stays dirty — moot once
+        /// the process exits, and left for the user to reconcile only if a *later* file's conflict
+        /// cancels the quit.
+        case keepDisk
+        /// Stop and veto the quit, leaving everything as-is.
+        case cancel
+    }
+
+    /// The upshot of trying to save every dirty buffer on quit.
+    struct SaveAllResult: Equatable {
+        /// URLs whose writes errored (the atomic write threw). Empty ⇒ none failed.
+        var failed: [URL]
+        /// The user hit **Cancel** in a conflict prompt (Fizzy f-87), vetoing the quit. `failed` may
+        /// still hold writes that errored before the cancel — the caller reports those regardless.
+        var cancelled: Bool
+    }
+
     /// Decide whether the app may terminate, given the buffers with unsaved edits and a way to ask
     /// the user. No dirty buffers ⇒ quit immediately (no prompt). Otherwise:
     ///   - **Discard** ⇒ quit, dropping the edits the user explicitly chose to lose.
@@ -43,10 +67,14 @@ enum SaveChangesGuard {
     ///     app open so those edits aren't lost (mirroring #23's failed-save behavior) and report the
     ///     failures via `onSaveFailure`.
     ///
-    /// `present` and `onSaveFailure` are injected so this whole flow can be tested headlessly.
+    /// `present`, `resolveConflict`, and `onSaveFailure` are injected so this whole flow can be tested
+    /// headlessly. A conflict the user cancels (Fizzy f-87) vetoes the quit just like a failed save,
+    /// but silently — the file is intentionally left for the user to reconcile, not reported as an
+    /// error.
     static func confirmTermination(
         dirtyDocuments: [FileDocument],
         present: ([FileDocument]) -> Choice,
+        resolveConflict: (FileDocument) -> ConflictChoice = { _ in .cancel },
         onSaveFailure: ([URL]) -> Void = { _ in }
     ) -> NSApplication.TerminateReply {
         guard !dirtyDocuments.isEmpty else { return .terminateNow }
@@ -56,28 +84,56 @@ enum SaveChangesGuard {
         case .cancel:
             return .terminateCancel
         case .saveAll:
-            let failed = saveAll(dirtyDocuments)
-            guard failed.isEmpty else {
-                onSaveFailure(failed)
-                return .terminateCancel
-            }
-            return .terminateNow
+            let result = saveAll(dirtyDocuments, resolveConflict: resolveConflict)
+            // Report any write failures — even when a later conflict-cancel also vetoes the quit — so an
+            // earlier failed save isn't swallowed by the cancel. A cancelled conflict on its own has no
+            // failure to report (its file is intentionally left dirty for the user to reconcile).
+            if !result.failed.isEmpty { onSaveFailure(result.failed) }
+            return (result.cancelled || !result.failed.isEmpty) ? .terminateCancel : .terminateNow
         }
     }
 
-    /// Attempt to save each document, returning the URLs whose writes failed (empty ⇒ all saved).
+    /// Attempt to save each document, resolving any external-edit conflict (Fizzy f-87) through
+    /// `resolveConflict`. Returns which writes failed and whether the user cancelled the quit.
+    ///
     /// Uses the synchronous `saveSynchronously()` because `applicationShouldTerminate` can't await. A
-    /// failed save leaves its buffer dirty (the write only clears the flag on success), so the edits
-    /// survive for another attempt.
-    static func saveAll(_ documents: [FileDocument]) -> [URL] {
-        documents.compactMap { document in
+    /// failed save (or a cancelled conflict) leaves its buffer dirty — the write only clears the flag
+    /// on success — so the edits survive for another attempt. Per document:
+    ///   - `.written` ⇒ saved, nothing to track.
+    ///   - `.conflict` ⇒ the file changed on disk; ask `resolveConflict`:
+    ///       - **overwrite** ⇒ force-write; a failed force-write is recorded in `failed`.
+    ///       - **keepDisk** ⇒ leave the on-disk version as-is and stop blocking the quit on this file.
+    ///         The buffer isn't rewritten (a synchronous quit can't run the async disk-reload), so it
+    ///         stays dirty in memory — moot once the process exits, and left for the user only if a
+    ///         later file's cancel vetoes the quit.
+    ///       - **cancel** ⇒ stop and veto the quit (`cancelled = true`).
+    ///   - a thrown write ⇒ recorded in `failed`.
+    static func saveAll(
+        _ documents: [FileDocument],
+        resolveConflict: (FileDocument) -> ConflictChoice = { _ in .cancel }
+    ) -> SaveAllResult {
+        var failed: [URL] = []
+        for document in documents {
             do {
-                try document.saveSynchronously()
-                return nil
+                switch try document.saveSynchronously() {
+                case .written:
+                    continue
+                case .conflict:
+                    switch resolveConflict(document) {
+                    case .overwrite:
+                        do { try document.saveSynchronously(force: true) }
+                        catch { failed.append(document.url) }
+                    case .keepDisk:
+                        continue
+                    case .cancel:
+                        return SaveAllResult(failed: failed, cancelled: true)
+                    }
+                }
             } catch {
-                return document.url
+                failed.append(document.url)
             }
         }
+        return SaveAllResult(failed: failed, cancelled: false)
     }
 
     // MARK: - Alert presentation
@@ -104,6 +160,31 @@ enum SaveChangesGuard {
         switch alert.runModal() {
         case .alertFirstButtonReturn: return .saveAll
         case .alertThirdButtonReturn: return .discard
+        default: return .cancel
+        }
+    }
+
+    /// Show the native conflict alert for one file that changed on disk during a quit save (Fizzy
+    /// f-87) and map the clicked button to a `ConflictChoice`. Run modally, like `presentQuitAlert`.
+    /// `fileprivate` for the same reason: it's the AppKit UI shell, tested only through the pure
+    /// `saveAll`/`confirmTermination` helpers above.
+    fileprivate static func presentQuitConflictAlert(for document: FileDocument) -> ConflictChoice {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        let name = document.url.lastPathComponent
+        alert.messageText = "“\(name)” changed on disk."
+        alert.informativeText = "Its contents changed since you started editing. Overwrite it with "
+            + "your version, or keep the version on disk and discard your edits?"
+        // Order matters: the first button is the default (Return) and the last we add is leftmost.
+        alert.addButton(withTitle: "Overwrite")
+        alert.addButton(withTitle: "Cancel")
+        let keepDisk = alert.addButton(withTitle: "Keep Disk Version")
+        // Tag "Keep Disk Version" as destructive — it drops the buffer's unsaved edits.
+        keepDisk.hasDestructiveAction = true
+
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .overwrite
+        case .alertThirdButtonReturn: return .keepDisk
         default: return .cancel
         }
     }

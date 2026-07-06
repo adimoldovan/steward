@@ -62,6 +62,12 @@ struct FileViewerView: View {
     /// if several land before SwiftUI renders.
     @State private var reloadToken = 0
 
+    /// The document whose Cmd-S hit an external-edit conflict (Fizzy f-87), driving the save-conflict
+    /// alert. `nil` when no conflict is pending. Set when `save()` reports `.conflict` — the file
+    /// changed on disk under the unsaved buffer — so the user resolves it (overwrite / reload / cancel)
+    /// instead of silently clobbering the external change.
+    @State private var saveConflict: FileDocument?
+
     var body: some View {
         VStack(spacing: 0) {
             if !tabs.tabs.isEmpty {
@@ -87,16 +93,51 @@ struct FileViewerView: View {
                   changedPaths.contains(active.resolvingSymlinksInPath().path) else { return }
             reloadToken += 1
         }
+        // The file changed on disk under your unsaved edits and you hit Cmd-S (Fizzy f-87). Rather
+        // than silently overwrite that external change, ask what to do. "Overwrite" writes your buffer
+        // over it; "Reload from Disk" throws your edits away for the on-disk version; "Cancel" leaves
+        // both as they are (the dirty dot stays lit).
+        .alert(
+            saveConflictTitle,
+            isPresented: Binding(
+                get: { saveConflict != nil },
+                set: { if !$0 { saveConflict = nil } }
+            ),
+            presenting: saveConflict
+        ) { document in
+            Button("Overwrite") { Task { try? await document.save(force: true) } }
+            Button("Reload from Disk", role: .destructive) { document.discardEditsAndReloadFromDisk() }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Its contents changed since you started editing. Overwriting replaces those changes "
+                + "with your version; reloading discards your edits and loads the version on disk.")
+        }
+    }
+
+    /// The save-conflict alert title, naming the file that changed under the buffer.
+    private var saveConflictTitle: String {
+        let name = saveConflict?.url.lastPathComponent ?? "this file"
+        return "“\(name)” changed on disk"
     }
 
     /// Save the active tab's buffer, if it's an editable file. A diff tab is read-only and has no
     /// buffer, so Cmd-S is a no-op there — guarding on `.file` also avoids lazily creating (and
-    /// writing back) a `FileDocument` for a diff's underlying path, which no tab tracks. Failures are
-    /// surfaced via the dirty dot staying lit rather than an alert (a follow-up could add reporting).
+    /// writing back) a `FileDocument` for a diff's underlying path, which no tab tracks. A write
+    /// failure is surfaced via the dirty dot staying lit rather than an alert (a follow-up could add
+    /// reporting); a `.conflict` (the file changed on disk, Fizzy f-87) raises the resolution alert
+    /// instead of clobbering the external change.
     private func saveActiveDocument() {
         guard case .file(let url) = tabs.active else { return }
         let document = documents.document(for: url)
-        Task { try? await document.save() }
+        // Only a dirty buffer has anything to write; skip a clean one so Cmd-S on an unedited file is a
+        // true no-op and can't raise a spurious conflict alert (Fizzy f-87) for a change the user never
+        // made — a clean buffer already auto-reloads external edits via the watcher.
+        guard document.isDirty else { return }
+        Task {
+            if (try? await document.save()) == .conflict {
+                saveConflict = document
+            }
+        }
     }
 
     @ViewBuilder
@@ -334,12 +375,37 @@ private struct FileTabBar: View {
         } message: { _ in
             Text("Your changes will be lost if you don’t save them.")
         }
+        // A dirty tab's "Save" found the file changed on disk (Fizzy f-87) — resolve the conflict
+        // rather than clobber it. "Overwrite" writes the buffer over the external change and closes;
+        // "Keep Disk Version" drops the buffer's edits and closes, leaving the on-disk file; "Cancel"
+        // keeps the tab open.
+        .alert(
+            saveConflictTitle,
+            isPresented: Binding(
+                get: { closer.pendingSaveConflict != nil },
+                set: { if !$0 { closer.cancelSaveConflict() } }
+            ),
+            presenting: closer.pendingSaveConflict
+        ) { document in
+            Button("Overwrite") { Task { await closer.overwriteAndClose(document) } }
+            Button("Keep Disk Version", role: .destructive) { closer.discardChangesAndClose(document) }
+            Button("Cancel", role: .cancel) { closer.cancelSaveConflict() }
+        } message: { _ in
+            Text("Its contents changed since you started editing. Overwriting replaces those changes "
+                + "with your version; keeping the disk version discards your edits.")
+        }
     }
 
     /// The save-changes alert title, naming the file whose close is pending.
     private var saveChangesTitle: String {
         let name = closer.pendingClose?.url.lastPathComponent ?? "this file"
         return "Do you want to save the changes you made to \(name)?"
+    }
+
+    /// The save-conflict alert title (Fizzy f-87), naming the file that changed under the buffer.
+    private var saveConflictTitle: String {
+        let name = closer.pendingSaveConflict?.url.lastPathComponent ?? "this file"
+        return "“\(name)” changed on disk"
     }
 
     /// The active tab's URL when it's a markdown file (#42) — gates the trailing preview toggle and
