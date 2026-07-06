@@ -74,7 +74,8 @@ final class MarkdownCompositeHighlightProvider: HighlightProviding {
     /// caret-adjacent common case. If the newer edit sits *after* this line, the span between the two
     /// stays stale until a later edit or scroll refreshes it; and a non-cancellation tree-sitter failure
     /// (tree-sitter itself is then broken) has no such compensating retry. Both are acceptable given how
-    /// marginal the async-cancel path is (it only fires for long edits/long documents).
+    /// marginal the async-cancel path is (it only fires on tree-sitter's async path — long edits, large
+    /// documents, or an edit made while the executor is already busy).
     func applyEdit(
         textView: TextView,
         range: NSRange,
@@ -88,7 +89,25 @@ final class MarkdownCompositeHighlightProvider: HighlightProviding {
         treeSitter.applyEdit(textView: textView, range: range, delta: delta) { result in
             switch result {
             case .success(let treeSitterInvalidation):
-                completion(.success(treeSitterInvalidation.union(markdownInvalidation)))
+                // CodeEditSourceEditor 0.15.2's `TreeSitterClient.applyEdit` forwards its *async
+                // success* on the tree-sitter executor thread, omitting the main-thread hop every
+                // other completion path in that type uses (its cancel path and all of
+                // `queryHighlightsFor` wrap in `DispatchQueue.dispatchMainIfNot`). Calling the
+                // `@MainActor` `completion` off-main is a hard SIGTRAP on the Swift 6 runtime
+                // (`swift_task_isCurrentExecutor` → `dispatch_assert_queue`). It fires whenever the
+                // edit takes tree-sitter's async path — a long edit, a large document, or any edit
+                // made while the executor is already busy (a concurrent edit/query in flight makes the
+                // synchronous attempt fail over to async) — which is what the crash hit. Land it on
+                // main ourselves. `IndexSet` is `Sendable`, so the union crosses the hop cleanly; the
+                // failure case below always arrives on main — upstream's cancel path hops there itself,
+                // and its only other failure (`invalidEdit`) is delivered synchronously from our own
+                // main-actor call — so its non-`Sendable` `Error` never crosses a thread boundary.
+                let invalidation = treeSitterInvalidation.union(markdownInvalidation)
+                if Thread.isMainThread {
+                    completion(.success(invalidation))
+                } else {
+                    DispatchQueue.main.async { completion(.success(invalidation)) }
+                }
             case .failure(let error):
                 completion(.failure(error))
             }
