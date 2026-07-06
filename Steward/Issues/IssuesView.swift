@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// The workspace's issues pane (#34, #95, #96): a single view that lists the open issues from whatever
@@ -95,7 +94,7 @@ struct IssuesView: View {
             // board. Shown once resolved, left of the refresh button; absent when there's nothing to link.
             if let browseURL {
                 Button {
-                    NSWorkspace.shared.open(browseURL)
+                    ExternalApps.openWebURL(browseURL)
                 } label: {
                     Image(systemName: "arrow.up.forward.app")
                 }
@@ -219,7 +218,7 @@ private struct IssueRow: View {
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
-        .onTapGesture { NSWorkspace.shared.open(issue.url) }
+        .onTapGesture { ExternalApps.openWebURL(issue.url) }
         .contextMenu {
             if let onOpenInWorktree {
                 Button {

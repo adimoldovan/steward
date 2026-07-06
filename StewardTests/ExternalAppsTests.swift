@@ -75,4 +75,37 @@ final class ExternalAppsTests: XCTestCase {
 
         XCTAssertEqual(message, "Couldn't open iTerm2: exit code 2")
     }
+
+    // MARK: - openWebURL allow-list (f-89)
+
+    /// An `https` URL — every real GitHub PR/issue and Fizzy link — is openable.
+    func testIsOpenableWebURLAllowsHTTPS() {
+        XCTAssertTrue(ExternalApps.isOpenableWebURL(URL(string: "https://github.com/a/b/pull/1")!))
+    }
+
+    /// `http` is allowed too, per the card — still a browser link, just not TLS.
+    func testIsOpenableWebURLAllowsHTTP() {
+        XCTAssertTrue(ExternalApps.isOpenableWebURL(URL(string: "http://example.com")!))
+    }
+
+    /// The scheme match is case-insensitive (`HTTPS` is the same scheme as `https`).
+    func testIsOpenableWebURLAllowsUppercaseScheme() {
+        XCTAssertTrue(ExternalApps.isOpenableWebURL(URL(string: "HTTPS://github.com")!))
+    }
+
+    /// A `file://` URL is rejected — this is the case the guard exists for (opening a local file).
+    func testIsOpenableWebURLRejectsFileScheme() {
+        XCTAssertFalse(ExternalApps.isOpenableWebURL(URL(string: "file:///etc/passwd")!))
+    }
+
+    /// A custom app scheme is rejected — it would hand off to a scheme handler instead of a browser.
+    func testIsOpenableWebURLRejectsCustomScheme() {
+        XCTAssertFalse(ExternalApps.isOpenableWebURL(URL(string: "steward://do-something")!))
+        XCTAssertFalse(ExternalApps.isOpenableWebURL(URL(string: "mailto:x@example.com")!))
+    }
+
+    /// A scheme-less (relative) URL has no scheme to trust, so it's rejected.
+    func testIsOpenableWebURLRejectsSchemelessURL() {
+        XCTAssertFalse(ExternalApps.isOpenableWebURL(URL(string: "github.com/a/b")!))
+    }
 }

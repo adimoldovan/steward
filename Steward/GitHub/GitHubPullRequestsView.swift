@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// The GitHub pull-requests pane (#76): the right half of the workspace's bottom row, beside the
@@ -92,7 +91,7 @@ struct GitHubPullRequestsView: View {
             // button. Shown once resolved; absent when there's no origin remote to derive it from.
             if let browseURL {
                 Button {
-                    NSWorkspace.shared.open(browseURL)
+                    ExternalApps.openWebURL(browseURL)
                 } label: {
                     Image(systemName: "arrow.up.forward.app")
                 }
@@ -213,7 +212,7 @@ private struct GitHubPullRequestRow: View {
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
-        .onTapGesture { NSWorkspace.shared.open(pullRequest.url) }
+        .onTapGesture { ExternalApps.openWebURL(pullRequest.url) }
         .contextMenu {
             if let onOpenInWorktree {
                 Button {

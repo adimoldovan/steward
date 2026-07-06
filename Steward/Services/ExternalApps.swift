@@ -39,7 +39,32 @@ enum ExternalApps {
         NSWorkspace.shared.activateFileViewerSelecting([directory])
     }
 
+    /// Open a *web* URL (a GitHub PR/issue page, a Fizzy board) in the user's default browser, but only
+    /// after `isOpenableWebURL` clears its scheme (f-89). The URLs come decoded straight from CLI JSON;
+    /// they're service-minted https in practice, so this is defense-in-depth: a `file:///…` or
+    /// custom-scheme value would otherwise have `NSWorkspace.shared.open` open a file / hand off to a
+    /// scheme handler instead of a browser. A rejected URL is silently ignored — there's no sensible UI
+    /// for "this link looks unsafe", and it can't legitimately happen. `@MainActor` because it touches
+    /// AppKit.
+    @MainActor
+    static func openWebURL(_ url: URL) {
+        guard isOpenableWebURL(url) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     // MARK: - Pure command builders
+
+    /// Whether `url` is safe to hand to `openWebURL` — true only for `http`/`https`, which is every
+    /// legitimate browser link the app surfaces. Everything else (`file`, `mailto`, custom app schemes,
+    /// or a scheme-less URL) is rejected. The scheme is lowercased first: URL schemes are
+    /// case-insensitive per RFC 3986, and Foundation preserves whatever case the source used. Pure so
+    /// the allow-list is unit-testable without touching AppKit.
+    static func isOpenableWebURL(_ url: URL) -> Bool {
+        switch url.scheme?.lowercased() {
+        case "https", "http": return true
+        default: return false
+        }
+    }
 
     /// The command that opens `directory` in VS Code. Run through a **login interactive** shell
     /// (`-l -i`) rather than invoking `code` directly: a GUI-launched macOS app inherits only a
