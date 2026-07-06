@@ -73,6 +73,34 @@ final class GitHubIssuesParserTests: XCTestCase {
         XCTAssertNil(GitHubIssuesParser.parse(""))
     }
 
+    /// One malformed element (here a bad `url`) is dropped, not fatal: the rest of the list still
+    /// decodes so the pane keeps every good issue instead of collapsing to "Unavailable" (#f-90).
+    func testOneBadElementIsSkipped() {
+        let json = """
+        [
+          {"number": 1, "title": "good", "state": "OPEN", "url": "https://example.com/1", "labels": []},
+          {"number": 2, "title": "bad url", "state": "OPEN", "url": "", "labels": []},
+          {"number": 3, "title": "also good", "state": "CLOSED", "url": "https://example.com/3", "labels": []}
+        ]
+        """
+
+        let issues = GitHubIssuesParser.parse(json)
+
+        XCTAssertEqual(issues?.map(\.number), [1, 3])
+    }
+
+    /// A missing required key drops just that element, mirroring `FizzyCardsParser`'s per-card leniency.
+    func testElementMissingRequiredKeyIsSkipped() {
+        let json = """
+        [
+          {"title": "no number", "state": "OPEN", "url": "https://example.com/x", "labels": []},
+          {"number": 7, "title": "ok", "state": "OPEN", "url": "https://example.com/7", "labels": []}
+        ]
+        """
+
+        XCTAssertEqual(GitHubIssuesParser.parse(json)?.map(\.number), [7])
+    }
+
     /// `isOpen` is case-insensitive, so a lower-cased state (a future `gh` change) still reads right.
     func testIsOpenIsCaseInsensitive() {
         let json = """

@@ -22,13 +22,13 @@ enum FizzyCardsParser {
     /// The `fizzy` response envelope. Only the fields the pane needs are declared; the rich
     /// `breadcrumbs`/`meta`/`summary` keys `fizzy` also emits are ignored by `Decodable`.
     ///
-    /// A hand-written `init(from:)` (rather than the synthesized one) so `data` decodes *leniently* —
-    /// a single card missing a required key is dropped instead of failing the whole array. Unlike the
-    /// GitHub reader, which pins its field set with `gh --json number,title,…`, `fizzy card list` has no
-    /// field selection, so the pane can't guarantee every card carries every key it reads; without this,
-    /// one odd card would collapse the entire board to a parse-error state. `success` stays *required*
-    /// so genuinely non-envelope output (a JSON object without it) still fails to `nil` — the "malformed
-    /// output" contract `parse` relies on.
+    /// A hand-written `init(from:)` (rather than the synthesized one) so `data` decodes *leniently* via
+    /// the shared `Lenient` wrapper — a single card missing a required key is dropped instead of failing
+    /// the whole array. Unlike the GitHub reader, which pins its field set with `gh --json number,title,…`,
+    /// `fizzy card list` has no field selection, so the pane can't guarantee every card carries every key
+    /// it reads; without this, one odd card would collapse the entire board to a parse-error state.
+    /// `success` stays *required* so genuinely non-envelope output (a JSON object without it) still fails
+    /// to `nil` — the "malformed output" contract `parse` relies on.
     private struct Envelope: Decodable {
         let success: Bool
         /// The successfully-decoded cards (malformed elements already dropped); empty on an error
@@ -44,23 +44,13 @@ enum FizzyCardsParser {
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             success = try container.decode(Bool.self, forKey: .success)
-            let lenient = try container.decodeIfPresent([LenientCard].self, forKey: .data) ?? []
-            cards = lenient.compactMap(\.card)
+            let lenient = try container.decodeIfPresent([Lenient<FizzyCard>].self, forKey: .data) ?? []
+            cards = lenient.decodedValues(of: "card")
             errorMessage = try container.decodeIfPresent(APIError.self, forKey: .error)?.message
         }
 
         struct APIError: Decodable {
             let message: String?
-        }
-    }
-
-    /// A card that decodes to `nil` instead of throwing when it's malformed (a missing required key, a
-    /// bad `url`), so decoding the `data` array skips the bad element rather than failing the whole list.
-    private struct LenientCard: Decodable {
-        let card: FizzyCard?
-
-        init(from decoder: Decoder) throws {
-            card = try? FizzyCard(from: decoder)
         }
     }
 

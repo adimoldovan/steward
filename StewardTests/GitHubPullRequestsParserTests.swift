@@ -47,6 +47,39 @@ final class GitHubPullRequestsParserTests: XCTestCase {
         XCTAssertNil(prs?.first?.author)
     }
 
+    /// One malformed element (here a bad `url`) is dropped, not fatal: the rest of the list still
+    /// decodes so the pane keeps every good PR instead of collapsing to "Unavailable" (#f-90).
+    func testOneBadElementIsSkipped() {
+        let json = """
+        [
+          {"number": 1, "title": "good", "url": "https://example.com/1",
+           "author": {"login": "me"}, "isDraft": false, "updatedAt": "2026-01-01T00:00:00Z"},
+          {"number": 2, "title": "bad url", "url": "",
+           "author": {"login": "me"}, "isDraft": false, "updatedAt": "2026-01-01T00:00:00Z"},
+          {"number": 3, "title": "also good", "url": "https://example.com/3",
+           "author": {"login": "me"}, "isDraft": false, "updatedAt": "2026-01-01T00:00:00Z"}
+        ]
+        """
+
+        let prs = GitHubPullRequestsParser.parse(json)
+
+        XCTAssertEqual(prs?.map(\.number), [1, 3])
+    }
+
+    /// A missing required key drops just that element, mirroring `FizzyCardsParser`'s per-card leniency.
+    func testElementMissingRequiredKeyIsSkipped() {
+        let json = """
+        [
+          {"title": "no number", "url": "https://example.com/x",
+           "author": {"login": "me"}, "isDraft": false, "updatedAt": "2026-01-01T00:00:00Z"},
+          {"number": 7, "title": "ok", "url": "https://example.com/7",
+           "author": {"login": "me"}, "isDraft": false, "updatedAt": "2026-01-01T00:00:00Z"}
+        ]
+        """
+
+        XCTAssertEqual(GitHubPullRequestsParser.parse(json)?.map(\.number), [7])
+    }
+
     /// Malformed / non-JSON output returns `nil` so the caller shows a parse-error state rather than
     /// silently rendering an empty list.
     func testMalformedReturnsNil() {

@@ -10,8 +10,15 @@ import Foundation
 enum GitHubIssuesParser {
     /// Parse `gh`'s JSON array. Returns the decoded issues, or `nil` if the bytes weren't the expected
     /// JSON (so the caller can distinguish a genuine empty list, `[]` → `[]`, from malformed output).
+    ///
+    /// Decoding is *lenient per element* (via `Lenient`, shared with the PR and Fizzy parsers): a single
+    /// issue that fails to decode is dropped rather than collapsing the whole pane to a parse-error.
+    /// `gh --json number,title,…` pins the field set, so this is unlikely — but one odd element shouldn't
+    /// erase every issue. A non-array top level (`"not json"`, `""`) still fails to `nil`, keeping the
+    /// "malformed output" contract the caller relies on.
     static func parse(_ output: Data) -> [GitHubIssue]? {
-        try? JSONDecoder().decode([GitHubIssue].self, from: output)
+        guard let lenient = try? JSONDecoder().decode([Lenient<GitHubIssue>].self, from: output) else { return nil }
+        return lenient.decodedValues(of: "issue")
     }
 
     /// Convenience for callers (and tests) holding the output as text.
