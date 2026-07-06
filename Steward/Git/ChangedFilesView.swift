@@ -82,15 +82,24 @@ struct ChangedFilesView: View {
                 } message: { pending in
                     Text(discardMessage(for: pending))
                 }
-                // Any stage/unstage/discard failure surfaces here rather than failing silently.
-                .alert(
-                    "Operation Failed",
-                    isPresented: presenting($actionError),
-                    presenting: actionError
-                ) { _ in
-                    Button("OK", role: .cancel) {}
-                } message: { message in
-                    Text(message)
+                // Any stage/unstage/discard failure surfaces here rather than failing silently. Hosted
+                // on its own zero-size background view rather than stacked as a second `.alert` on the
+                // same host: two `.alert(isPresented:)` on one view can suppress each other in SwiftUI,
+                // so the discard-confirm alert above and this error alert get separate hosts (mirrors
+                // the sidebar pattern in `WorkspaceListView`). It's usually fine here — a discard
+                // dismisses its confirm before any failure sets `actionError` — but a discard failure
+                // coinciding with a pending confirm could otherwise silently drop one alert.
+                .background {
+                    Color.clear
+                        .alert(
+                            "Operation Failed",
+                            isPresented: presenting($actionError),
+                            presenting: actionError
+                        ) { _ in
+                            Button("OK", role: .cancel) {}
+                        } message: { message in
+                            Text(message)
+                        }
                 }
         }
         // Re-read on first appearance and whenever the watcher reports a change. Keyed on the root
