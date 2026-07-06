@@ -374,6 +374,13 @@ struct WorkspaceListView: View {
             .onMove(perform: moveAction)
             .onDelete(perform: deleteAction)
         }
+        // Kill the List's built-in type-select (#100): with no terminal/editor focused, a bare
+        // letter or number key would otherwise jump the selection to a workspace whose name starts
+        // with it. Swallow exactly those keys; ⌘/⌃ shortcuts and navigation keys fall through.
+        .onKeyPress(phases: .down) { keyPress in
+            SidebarTypeSelect.shouldSwallow(characters: keyPress.characters, modifiers: keyPress.modifiers)
+                ? .handled : .ignored
+        }
         .overlay {
             if store.workspaces.isEmpty && store.loadError == nil {
                 emptyState
