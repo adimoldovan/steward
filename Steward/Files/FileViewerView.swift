@@ -263,7 +263,8 @@ private struct EditorSaveShortcut: View {
 /// across switches, which is the #21 reuse win — and the loading editor is read-only
 /// (`isEditable: document.isText` is false until content lands) so nothing can be typed into a
 /// not-yet-loaded buffer and clobbered when the read applies. A non-text document falls back to
-/// QuickLook, which renders images/PDFs/binaries natively.
+/// QuickLook, which renders images/PDFs/binaries natively. A document over the size cap (Fizzy f-86)
+/// is never decoded — it shows a "too large" notice rather than the editor or QuickLook.
 private struct FilePreviewPane: View {
     @ObservedObject var document: FileDocument
     let focus: PaneFocusModel
@@ -276,6 +277,8 @@ private struct FilePreviewPane: View {
                 .onDisappear { focus.unregister(.editor) }
         case .nonText:
             QuickLookPreview(url: document.url, reloadToken: reloadToken)
+        case .tooLarge(let byteCount):
+            FileTooLargeNotice(url: document.url, byteCount: byteCount)
         }
     }
 
@@ -307,6 +310,33 @@ private struct FilePreviewPane: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+    }
+}
+
+/// Shown in place of the editor when a file is over `FileDocument.maxEditableByteCount` (Fizzy f-86).
+/// The file is deliberately never decoded — opening a multi-GB text file in the editor risks an OOM —
+/// so this reports the size against the cap and offers Reveal in Finder to hand it off to a tool built
+/// for large files, rather than trying to render it here (QuickLook would itself be a heavy preview).
+private struct FileTooLargeNotice: View {
+    let url: URL
+    let byteCount: Int
+
+    private static func formatted(_ bytes: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("File Too Large", systemImage: "doc.badge.ellipsis")
+        } description: {
+            Text("\(url.lastPathComponent) is \(Self.formatted(byteCount)), over the "
+                 + "\(Self.formatted(FileDocument.maxEditableByteCount)) editor limit, so it isn't "
+                 + "opened here to avoid running out of memory.")
+        } actions: {
+            Button("Reveal in Finder") { ExternalApps.revealInFinder(url) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.background)
     }
 }
 

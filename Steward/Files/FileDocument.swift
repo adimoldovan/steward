@@ -19,10 +19,25 @@ final class FileDocument: ObservableObject, Identifiable {
     let language: CodeLanguage
 
     /// Where the file's content stands. Starts `.loading` because the read now happens off the
-    /// main actor (#25); it flips to `.text` (editable) or `.nonText` (binary/unreadable — the
-    /// viewer shows QuickLook) once the read lands on main.
-    enum LoadState: Equatable { case loading, text, nonText }
+    /// main actor (#25); it flips to `.text` (editable), `.nonText` (binary/unreadable — the viewer
+    /// shows QuickLook), or `.tooLarge` (over `maxEditableByteCount` — the viewer shows a notice
+    /// rather than decode it, Fizzy f-86) once the read lands on main.
+    enum LoadState: Equatable {
+        case loading, text, nonText
+        /// The file exceeds `maxEditableByteCount`, so it's never decoded (Fizzy f-86): the viewer
+        /// shows a "file too large" notice instead of the editor or QuickLook. Carries the measured
+        /// size so the notice can report it against the cap.
+        case tooLarge(byteCount: Int)
+    }
     @Published private(set) var loadState: LoadState = .loading
+
+    /// Files at or below this many bytes may be opened in the editor; larger ones resolve `.tooLarge`
+    /// (Fizzy f-86). Decoding a file into a Swift `String` roughly doubles its bytes in memory (UTF-16)
+    /// on top of the mmap, and tree-sitter highlighting is costly well before that — so an uncapped open
+    /// of a multi-GB log / JSON / SQL dump risks an OOM. 100 MB is roomy for real source and config while
+    /// still refusing the pathological cases. Read by the viewer to show the cap in the notice, and
+    /// `nonisolated` so the off-main `readResult` (also `nonisolated`) can compare against it.
+    nonisolated static let maxEditableByteCount = 100 * 1024 * 1024
 
     /// The live buffer the editor reads and writes. Two-way bound into `SourceEditor`. Empty until
     /// the off-main load completes.
@@ -76,14 +91,17 @@ final class FileDocument: ObservableObject, Identifiable {
         loadTask?.cancel()
         let url = self.url
         loadTask = Task { [weak self] in
-            let result = await Self.loadText(at: url)
+            let result = await Self.loadResult(at: url)
             guard !Task.isCancelled, let self else { return }
-            if let result {
-                self.text = result
-                self.savedText = result
+            switch result {
+            case .text(let content):
+                self.text = content
+                self.savedText = content
                 self.loadState = .text
-            } else {
+            case .notText:
                 self.loadState = .nonText
+            case .tooLarge(let byteCount):
+                self.loadState = .tooLarge(byteCount: byteCount)
             }
         }
     }
@@ -99,7 +117,7 @@ final class FileDocument: ObservableObject, Identifiable {
         loadTask?.cancel()
         let url = self.url
         loadTask = Task { [weak self] in
-            let result = await Self.loadText(at: url)
+            let result = (await Self.loadResult(at: url)).textValue
             guard !Task.isCancelled, let self else { return }
             guard self.isText, !self.isDirty, let result else { return }
             self.text = result
@@ -132,7 +150,7 @@ final class FileDocument: ObservableObject, Identifiable {
     @discardableResult
     func save(force: Bool = false) async throws -> SaveOutcome {
         guard isText else { return .written }
-        // Snapshot the buffer *and* the baseline before the `loadText` suspension. Swift evaluates
+        // Snapshot the buffer *and* the baseline before the `loadResult` suspension. Swift evaluates
         // `isConflict`'s arguments left-to-right, so reading `savedText` inline — after the awaited
         // first argument — would sample it *post*-suspension: a concurrent `reloadFromDisk` completing
         // on the main actor during the await (allowed while the buffer is clean) could advance
@@ -141,7 +159,7 @@ final class FileDocument: ObservableObject, Identifiable {
         // comparison to one consistent pre-await view.
         let snapshot = text
         let baseline = savedText
-        if !force, Self.isConflict(onDisk: await Self.loadText(at: url), baseline: baseline, pending: snapshot) {
+        if !force, Self.isConflict(onDisk: (await Self.loadResult(at: url)).textValue, baseline: baseline, pending: snapshot) {
             return .conflict
         }
         try await Self.write(snapshot, to: url)
@@ -172,9 +190,12 @@ final class FileDocument: ObservableObject, Identifiable {
     /// Whether writing would clobber an external edit (Fizzy f-87): the disk holds text we didn't put
     /// there (`onDisk != baseline`, i.e. it changed since we last loaded/saved) *and* our write wouldn't
     /// reproduce it (`onDisk != pending`, so we'd actually lose it — writing identical bytes loses
-    /// nothing). A file we can't read back as text (`onDisk == nil` — deleted, or replaced by a binary)
-    /// is **not** a conflict: the write recreates it, clobbering no text we could have shown. Pure and
-    /// `static` so the decision is unit-tested directly, without staging a file on disk.
+    /// nothing). A file we can't read back as text (`onDisk == nil` — deleted, replaced by a binary, or
+    /// grown past `maxEditableByteCount` since we loaded it, Fizzy f-86) is **not** a conflict: the write
+    /// recreates it, clobbering no text we could have shown. The over-cap case is the one soft spot — the
+    /// write would truncate a now-huge file without a prompt — but comparing against it would mean reading
+    /// the multi-GB file back, the very OOM f-86 avoids; it's a rare, accepted edge. Pure and `static` so
+    /// the decision is unit-tested directly, without staging a file on disk.
     static func isConflict(onDisk: String?, baseline: String, pending: String) -> Bool {
         guard let onDisk else { return false }
         return onDisk != baseline && onDisk != pending
@@ -191,7 +212,7 @@ final class FileDocument: ObservableObject, Identifiable {
         loadTask?.cancel()
         let url = self.url
         loadTask = Task { [weak self] in
-            let result = await Self.loadText(at: url)
+            let result = (await Self.loadResult(at: url)).textValue
             guard !Task.isCancelled, let self, let result else { return }
             self.text = result
             self.savedText = result
@@ -229,28 +250,76 @@ final class FileDocument: ObservableObject, Identifiable {
         return detected
     }
 
-    /// Read `url` as UTF-8 text **off the main actor**, or `nil` if it isn't text. `nonisolated async`
-    /// so it runs on the cooperative thread pool, not the main actor that awaits it (SE-0338). The
-    /// synchronous read blocks one pool thread for its duration — an accepted tradeoff at this app's
-    /// scale (a handful of open tabs). Delegates to `readTextSync` for the actual decode/binary check
-    /// so the async load and the synchronous conflict/quit reads can't drift on how "is this text?" is
-    /// decided.
-    private nonisolated static func loadText(at url: URL) async -> String? {
-        readTextSync(at: url)
+    /// How a file classified when read: editable text, non-text (binary/unreadable), or too large to
+    /// open (Fizzy f-86). The `.text` payload is the decoded buffer.
+    private enum ReadResult: Equatable {
+        case text(String)
+        case notText
+        case tooLarge(byteCount: Int)
+
+        /// The decoded text, or `nil` for the non-text and too-large cases. The projection the
+        /// `String?`-based paths (sync conflict read, reload, save conflict) consume — they treat a
+        /// too-large file the same as an unreadable one: nothing to compare against or load.
+        var textValue: String? {
+            if case .text(let text) = self { return text }
+            return nil
+        }
     }
 
-    /// The synchronous core of `loadText`: read `url` as UTF-8 text, or `nil` if it isn't text. A NUL
-    /// byte in the leading bytes marks it binary (the cheap, reliable heuristic editors use); otherwise
-    /// it must decode as UTF-8 — non-UTF-8 text falls through to QuickLook rather than risk a lossy
-    /// decode. Called directly (blocking the caller) only on paths that must not suspend: the
-    /// synchronous quit save and its conflict pre-check (Fizzy f-87); everywhere else awaits `loadText`.
+    /// Classify `url` **off the main actor**, so the read runs on the cooperative thread pool rather
+    /// than the main actor that awaits it (SE-0338). The synchronous read blocks one pool thread for
+    /// its duration — an accepted tradeoff at this app's scale (a handful of open tabs). Delegates to
+    /// `readResult` so the async load and the synchronous conflict/quit reads can't drift on how a file
+    /// is classified.
+    private nonisolated static func loadResult(at url: URL) async -> ReadResult {
+        readResult(at: url)
+    }
+
+    /// The synchronous `String?` projection of `readResult`: the decoded text, or `nil` for anything not
+    /// editable (binary, non-UTF-8, unreadable, or over the size cap). Called directly (blocking the
+    /// caller) only on paths that must not suspend: the synchronous quit save and its conflict pre-check
+    /// (Fizzy f-87); everywhere else awaits `loadResult`.
     private nonisolated static func readTextSync(at url: URL) -> String? {
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-        if data.prefix(8192).contains(0) { return nil }
-        return String(data: data, encoding: .utf8)
+        readResult(at: url).textValue
     }
 
-    /// Write `text` to `url` as UTF-8 **off the main actor** (same SE-0338 reasoning as `loadText`).
+    /// Classify `url`: editable UTF-8 `.text`, `.notText` (binary/non-UTF-8/unreadable), or `.tooLarge`
+    /// when it exceeds `maxEditableByteCount` (Fizzy f-86). The size is stat-ed *before* the file is
+    /// mapped or decoded, so a multi-GB file is rejected without ever materializing it into a `String`
+    /// (which would roughly double its bytes in memory and risk an OOM). A NUL byte in the leading bytes
+    /// marks it binary (the cheap, reliable heuristic editors use); otherwise it must decode as UTF-8 —
+    /// non-UTF-8 text falls through to QuickLook rather than risk a lossy decode.
+    private nonisolated static func readResult(at url: URL) -> ReadResult {
+        if let byteCount = fileByteCount(at: url), byteCount > maxEditableByteCount {
+            return .tooLarge(byteCount: byteCount)
+        }
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return .notText }
+        // Last-resort backstop for a file that grew past the cap *after* `fileByteCount` sized it. It
+        // does NOT rescue the case where the size probe returned `nil`: `.mappedIfSafe` only maps when
+        // mapping is safe and otherwise reads the whole file into memory, so on an unmappable over-cap
+        // file the OOM would already have happened above. `fileByteCount` is the real guard — this only
+        // trims the narrow grew-since-stat race, catching the mapped file before the decode doubles it.
+        if data.count > maxEditableByteCount { return .tooLarge(byteCount: data.count) }
+        if data.prefix(8192).contains(0) { return .notText }
+        guard let text = String(data: data, encoding: .utf8) else { return .notText }
+        return .text(text)
+    }
+
+    /// `url`'s size in bytes *without reading its contents*, so `readResult` can reject an over-cap file
+    /// before mapping/decoding it (Fizzy f-86). Tries the cheap resource-value `stat` first; if that key
+    /// isn't reported (some network/removable volumes) it falls back to seeking a read handle to the end
+    /// — still no bytes read. `nil` only when both fail (e.g. a directory, which neither sizes nor opens
+    /// for reading), leaving the classification to the read below.
+    private nonisolated static func fileByteCount(at url: URL) -> Int? {
+        if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+            return size
+        }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        return (try? handle.seekToEnd()).map(Int.init)
+    }
+
+    /// Write `text` to `url` as UTF-8 **off the main actor** (same SE-0338 reasoning as `loadResult`).
     private nonisolated static func write(_ text: String, to url: URL) async throws {
         try text.write(to: url, atomically: true, encoding: .utf8)
     }

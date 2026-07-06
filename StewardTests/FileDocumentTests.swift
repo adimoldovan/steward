@@ -264,6 +264,27 @@ final class FileDocumentTests: XCTestCase {
         XCTAssertFalse(doc.isDirty)
     }
 
+    /// A file over the size cap resolves `.tooLarge` and is never decoded — the guard against opening a
+    /// multi-GB file straight into a Swift `String` and OOMing (Fizzy f-86). Uses a *sparse* file: a
+    /// truncate extends the logical size past the cap without occupying disk, so the stat check trips
+    /// cheaply. That the sparse bytes are all NUL also pins the precedence: the size check runs *before*
+    /// the binary/NUL scan, so this is `.tooLarge`, not `.nonText`. It's not editable and never dirty.
+    func testFileOverSizeCapIsTooLarge() async throws {
+        let url = tempDir.appendingPathComponent("huge.log")
+        let overCap = FileDocument.maxEditableByteCount + 1
+        XCTAssertTrue(FileManager.default.createFile(atPath: url.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: UInt64(overCap))
+        try handle.close()
+
+        let doc = FileDocument(url: url)
+        await doc.settle()
+
+        XCTAssertEqual(doc.loadState, .tooLarge(byteCount: overCap))
+        XCTAssertFalse(doc.isText)
+        XCTAssertFalse(doc.isDirty, "too-large files are never dirty")
+    }
+
     /// A clean buffer reloads to pick up an external change on disk.
     func testReloadWhenCleanPicksUpExternalChange() async throws {
         let url = try write("v1", to: "config.yml")
