@@ -174,8 +174,9 @@ private struct AddCommandSheet: View {
         case empty
         /// A parseable, not-already-taken combo.
         case valid(CommandShortcut)
-        /// Non-empty but not a valid combo (no ⌘, reserved, malformed, …).
-        case invalid
+        /// Non-empty but not a valid combo, with the reason so the hint can be specific (a reserved
+        /// key needs a different fix than a missing ⌘ or a typo).
+        case invalid(CommandShortcut.ParseFailure)
         /// A valid combo already assigned to another command in this workspace.
         case duplicate
     }
@@ -184,17 +185,27 @@ private struct AddCommandSheet: View {
     /// collide with an existing command's shortcut display to be `.valid`.
     private var shortcutState: ShortcutState {
         guard !trimmedShortcut.isEmpty else { return .empty }
-        guard let parsed = CommandShortcut(parsing: trimmedShortcut) else { return .invalid }
-        return existingShortcuts.contains(parsed.display) ? .duplicate : .valid(parsed)
+        switch CommandShortcut.parse(trimmedShortcut) {
+        case .failure(let reason):
+            return .invalid(reason)
+        case .success(let parsed):
+            return existingShortcuts.contains(parsed.display) ? .duplicate : .valid(parsed)
+        }
     }
 
-    /// The inline hint for a shortcut that can't be used, or nil for a blank or usable one.
+    /// The inline hint for a shortcut that can't be used, or nil for a blank or usable one. Each
+    /// invalid reason gets its own message — the old catch-all named only ⌘K, so a user typing a
+    /// reserved combo like cmd+s assumed they'd mistyped (#94).
     private var shortcutErrorMessage: String? {
         switch shortcutState {
         case .empty, .valid:
             return nil
-        case .invalid:
-            return "Not a valid shortcut. Use ⌘ plus keys, e.g. cmd+shift+b (⌘K is reserved)."
+        case .invalid(.reservedKey):
+            return "That key is reserved by the system or app. Add another modifier, e.g. cmd+shift+s."
+        case .invalid(.missingCommand):
+            return "A shortcut must include ⌘, e.g. cmd+shift+b."
+        case .invalid(.malformed):
+            return "Not a valid shortcut. Use ⌘ plus one key, e.g. cmd+shift+b."
         case .duplicate:
             return "That shortcut is already used by another command."
         }

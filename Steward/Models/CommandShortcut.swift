@@ -4,9 +4,10 @@ import SwiftUI
 /// to hand to SwiftUI's `.keyboardShortcut(_:modifiers:)`.
 ///
 /// The stored form in `workspaces.json` is a hand-editable token string joined by `+`, e.g.
-/// `"cmd+shift+b"`. `init(parsing:)` is the sole entry point and is deliberately total: any string it
-/// can't turn into a *valid* shortcut yields `nil` (the command simply has no shortcut) rather than
-/// throwing — a stray or half-typed value in a hand-edited config must never crash the app.
+/// `"cmd+shift+b"`. Parsing is deliberately total: any string that can't become a *valid* shortcut is
+/// rejected rather than crashing — a stray or half-typed value in a hand-edited config must never trap.
+/// `init(parsing:)` is the reason-less entry point (invalid → `nil`, i.e. no shortcut); `parse(_:)`
+/// returns the specific `ParseFailure` so a UI can explain what to fix.
 ///
 /// ### What counts as valid
 /// - `+`-separated tokens, whitespace around each ignored, case-insensitive.
@@ -16,10 +17,11 @@ import SwiftUI
 /// - The modifiers **must include ⌘ (Command)**. A cmd-based combo is dispatched as an app key
 ///   equivalent, so it fires reliably even while a terminal pane holds focus, and it can't clobber
 ///   plain typing or a terminal's own ⌃-sequences the way a bare or ctrl-only key would.
-/// - **⌘K is reserved** for the command palette and is rejected.
+/// - **Bare-⌘ reserved keys are rejected**: a plain ⌘ combo whose key macOS or the app already owns
+///   (copy/paste, save, the ⌘K palette, … — see `bareCommandReservedKeys`) needs another modifier.
 ///
-/// Anything else — no key, two keys, an unknown token, a missing ⌘, or the reserved ⌘K — is invalid
-/// and parses to `nil`.
+/// Anything else — no key, two keys, an unknown token, a missing ⌘, or a reserved bare-⌘ key — is
+/// invalid and parses to `nil`.
 struct CommandShortcut: Equatable {
     /// The key character, lowercased. `keyEquivalent` builds the SwiftUI value from it; ⇧ is carried
     /// in `modifiers`, so the character itself is always the unshifted form.
@@ -45,15 +47,41 @@ struct CommandShortcut: Equatable {
         return result
     }
 
+    /// Why a raw string couldn't be turned into a valid shortcut. Lets a UI caller give a targeted
+    /// hint — a reserved key needs a different fix (add a modifier) than a missing ⌘ or a typo (#94).
+    enum ParseFailure: Error, Equatable {
+        /// Not a recognizable combo: no key, two keys, a repeated/unknown token, or a stray `+`.
+        case malformed
+        /// A well-formed combo that's missing the required ⌘.
+        case missingCommand
+        /// A well-formed bare-⌘ combo whose key is reserved by macOS or the app (see
+        /// `bareCommandReservedKeys`) — it needs another modifier to be usable.
+        case reservedKey
+    }
+
+    private init(character: Character, modifiers: EventModifiers) {
+        self.character = character
+        self.modifiers = modifiers
+    }
+
     /// Parse a hand-written shortcut string (e.g. `"cmd+shift+b"`) per the rules above. Returns nil for
-    /// any string that isn't a valid shortcut, so an unparseable config value is silently ignored.
+    /// any string that isn't a valid shortcut, so an unparseable config value is silently ignored. This
+    /// is the total, reason-less wrapper (used where the reason doesn't matter, e.g. `parsedShortcut`);
+    /// `parse(_:)` reports *why* it failed.
     init?(parsing raw: String) {
+        guard case let .success(shortcut) = Self.parse(raw) else { return nil }
+        self = shortcut
+    }
+
+    /// Parse a hand-written shortcut string, reporting the specific reason on failure so a UI can
+    /// explain what to fix. Never crashes on a stray or half-typed value (its "never crash" contract).
+    static func parse(_ raw: String) -> Result<CommandShortcut, ParseFailure> {
         let tokens = raw
             .split(separator: "+", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespaces) }
 
         // A trailing/leading `+` or a doubled `++` leaves an empty token — reject rather than guess.
-        guard !tokens.isEmpty, !tokens.contains(where: \.isEmpty) else { return nil }
+        guard !tokens.isEmpty, !tokens.contains(where: \.isEmpty) else { return .failure(.malformed) }
 
         var modifiers: EventModifiers = []
         var key: Character?
@@ -61,33 +89,34 @@ struct CommandShortcut: Equatable {
         for token in tokens {
             if let modifier = Self.modifier(for: token.lowercased()) {
                 // A repeated modifier (`cmd+cmd+b`) is a malformed shortcut, not a no-op.
-                guard !modifiers.contains(modifier) else { return nil }
+                guard !modifiers.contains(modifier) else { return .failure(.malformed) }
                 modifiers.insert(modifier)
             } else if token.count == 1, let char = token.lowercased().first {
                 // More than one key token (`cmd+a+b`) is ambiguous — reject. `token.count == 1`
                 // guarantees a single grapheme; taking `.first` of its lowercased form (rather than
                 // `Character(_: String)`, which traps on a non-single-grapheme string) keeps the
                 // parser total per its "never crash" contract.
-                guard key == nil else { return nil }
+                guard key == nil else { return .failure(.malformed) }
                 key = char
             } else {
                 // Unknown multi-character token (a misspelled modifier, a special key name we don't
                 // support): invalid.
-                return nil
+                return .failure(.malformed)
             }
         }
 
-        guard let key else { return nil }
+        guard let key else { return .failure(.malformed) }
         // A cmd-based combo is required (see the type doc).
-        guard modifiers.contains(.command) else { return nil }
+        guard modifiers.contains(.command) else { return .failure(.missingCommand) }
         // Reject the bare-⌘ shortcuts macOS and the app already own, so a command can't silently
         // shadow copy/paste, save, close/quit, or the ⌘K palette. Only the *exact* ⌘+key is reserved:
         // adding any other modifier (⌘⇧K, ⌥⌘C, …) escapes the reservation, matching how the app's own
         // ⌘K and ⌘S live at bare ⌘. See `bareCommandReservedKeys`.
-        guard !(modifiers == .command && Self.bareCommandReservedKeys.contains(key)) else { return nil }
+        guard !(modifiers == .command && Self.bareCommandReservedKeys.contains(key)) else {
+            return .failure(.reservedKey)
+        }
 
-        self.character = key
-        self.modifiers = modifiers
+        return .success(CommandShortcut(character: key, modifiers: modifiers))
     }
 
     /// Keys reserved at bare ⌘ (no other modifier) because macOS or the app already binds them, and

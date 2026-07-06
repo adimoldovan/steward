@@ -154,6 +154,39 @@ final class CommandShortcutTests: XCTestCase {
         XCTAssertEqual(CommandShortcut(parsing: "cmd+shift+g")?.keyEquivalent.character, "g")
     }
 
+    // MARK: - Parse failure reasons
+
+    /// A well-formed combo missing ⌘ reports `.missingCommand`, not a generic `.malformed` — the UI
+    /// hint depends on telling these apart (#94).
+    func testParseReportsMissingCommand() {
+        XCTAssertEqual(CommandShortcut.parse("b"), .failure(.missingCommand))
+        XCTAssertEqual(CommandShortcut.parse("shift+b"), .failure(.missingCommand))
+        XCTAssertEqual(CommandShortcut.parse("ctrl+opt+b"), .failure(.missingCommand))
+    }
+
+    /// Every bare-⌘ reserved key reports `.reservedKey`, so the hint can say "reserved" rather than
+    /// naming only ⌘K (#94).
+    func testParseReportsReservedKey() {
+        for key in ["a", "c", "f", "h", "k", "m", "n", "o", "p", "q", "s", "t", "v", "w", "x", "z", ","] {
+            XCTAssertEqual(CommandShortcut.parse("cmd+\(key)"), .failure(.reservedKey),
+                           "cmd+\(key) should report .reservedKey")
+        }
+    }
+
+    /// Structural problems — no key, two keys, unknown or repeated tokens, stray `+` — report
+    /// `.malformed`.
+    func testParseReportsMalformed() {
+        for raw in ["", "   ", "cmd", "cmd+shift", "cmd+a+b", "cmd+cmd+b", "cmd+foo+b", "cmd+b+"] {
+            XCTAssertEqual(CommandShortcut.parse(raw), .failure(.malformed),
+                           "\"\(raw)\" should report .malformed")
+        }
+    }
+
+    /// A reserved key with an extra modifier parses successfully (the reservation is bare-⌘ only).
+    func testParseSucceedsForValidCombo() {
+        XCTAssertEqual(CommandShortcut.parse("cmd+shift+s"), .success(CommandShortcut(parsing: "cmd+shift+s")!))
+    }
+
     // MARK: - WorkspaceCommand bridge
 
     func testParsedShortcutOnWorkspaceCommand() {
