@@ -389,22 +389,29 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
     // otherwise passes it through so SwiftTerm's native scrollback still works.
     //
     // The monitor is application-global, so it is installed once (not per view) and torn
-    // down when the last terminal leaves its window — `scrollMonitorClients` ref-counts
-    // the live registrants.
+    // down when the last terminal leaves its window — `sharedMonitorClients` ref-counts
+    // the live registrants. That same lifecycle also drives the key-down monitor used for
+    // Shift+Return (see the shared-monitor state and `handleShiftReturn` below); both
+    // monitors install and tear down together.
 
     /// Points of precise (trackpad) scroll that make up one discrete wheel notch.
     /// Trackpads emit many small pixel-deltas; a mouse wheel emits coarse line-deltas
     /// (one line per notch). 16pt ≈ a typical text line, giving comparable feel to both.
     private static let trackpadPointsPerNotch: CGFloat = 16
 
-    /// The one scroll-wheel monitor shared by all terminals; nil when none are in a window.
+    /// The scroll-wheel and key-down monitors shared by all terminals; nil when none are in a
+    /// window. The key monitor lets Shift+Return insert a newline in the focused terminal
+    /// (see `handleShiftReturn`), mirroring Option+Return — SwiftTerm's `keyDown` is `public`,
+    /// not `open`, so it can't be overridden from here; a shared local monitor is the same
+    /// escape hatch already used for scroll. Both share the lifecycle below.
     private static var sharedScrollMonitor: Any?
-    /// Number of terminal views currently registered with the shared monitor.
-    private static var scrollMonitorClients = 0
+    private static var sharedKeyMonitor: Any?
+    /// Number of terminal views currently registered with the shared monitors.
+    private static var sharedMonitorClients = 0
 
-    /// Whether *this* instance is currently counted in `scrollMonitorClients`. Guards
+    /// Whether *this* instance is currently counted in `sharedMonitorClients`. Guards
     /// against `viewDidMoveToWindow` double-registering or double-releasing.
-    private var registeredWithScrollMonitor = false
+    private var registeredWithSharedMonitors = false
     /// Accumulates fractional trackpad scroll deltas across events so a slow,
     /// fine-grained swipe still adds up to whole wheel "notches".
     private var scrollWheelAccumulator: CGFloat = 0
@@ -412,9 +419,9 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil {
-            unregisterFromScrollMonitor()
+            unregisterFromSharedMonitors()
         } else {
-            registerWithScrollMonitor()
+            registerWithSharedMonitors()
         }
     }
 
@@ -422,56 +429,120 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
         // Belt-and-suspenders: the view can't normally deallocate while in a window (its
         // superview retains it), so `viewDidMoveToWindow(nil)` has already run — but keep
         // the ref-count honest if a future ownership model deallocates it some other way.
-        if registeredWithScrollMonitor {
-            registeredWithScrollMonitor = false
-            ReadyDetectingTerminalView.scrollMonitorClients -= 1
-            if ReadyDetectingTerminalView.scrollMonitorClients == 0,
-               let monitor = ReadyDetectingTerminalView.sharedScrollMonitor {
-                NSEvent.removeMonitor(monitor)
-                ReadyDetectingTerminalView.sharedScrollMonitor = nil
+        if registeredWithSharedMonitors {
+            registeredWithSharedMonitors = false
+            ReadyDetectingTerminalView.sharedMonitorClients -= 1
+            if ReadyDetectingTerminalView.sharedMonitorClients == 0 {
+                ReadyDetectingTerminalView.removeSharedMonitors()
             }
         }
     }
 
-    private func registerWithScrollMonitor() {
-        guard !registeredWithScrollMonitor else { return }
-        installSharedScrollMonitorIfNeeded()
-        // Only count this client once the shared monitor is confirmed installed, so a
-        // failed install (a nil token) can't leave clients counted with no live monitor —
-        // which would let a later registrant install a second, orphaning the first.
-        guard Self.sharedScrollMonitor != nil else { return }
-        registeredWithScrollMonitor = true
-        Self.scrollMonitorClients += 1
+    private func registerWithSharedMonitors() {
+        guard !registeredWithSharedMonitors else { return }
+        installSharedMonitorsIfNeeded()
+        // Only count this client once both monitors are confirmed installed, so a failed
+        // install (a nil token) can't leave clients counted with no live monitor — which
+        // would let a later registrant install a second, orphaning the first. If only one
+        // of the two installed, roll the partial install back to an all-nil state: with the
+        // count staying 0, nothing would ever tear a lone monitor down otherwise.
+        guard Self.sharedScrollMonitor != nil, Self.sharedKeyMonitor != nil else {
+            Self.removeSharedMonitors()
+            return
+        }
+        registeredWithSharedMonitors = true
+        Self.sharedMonitorClients += 1
     }
 
-    private func installSharedScrollMonitorIfNeeded() {
-        guard Self.sharedScrollMonitor == nil else { return }
-        Self.sharedScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            // `NSEvent` isn't `Sendable`, so pull every value we need out here; nothing
-            // event-derived crosses the main-actor hop. Local monitors are delivered on
-            // the main thread, so `assumeIsolated` is sound.
-            let precise = event.hasPreciseScrollingDeltas
-            let delta = precise ? event.scrollingDeltaY : event.deltaY
-            let modifiers = event.modifierFlags
-            let location = event.locationInWindow
-            let windowNumber = event.windowNumber
-            let handled = MainActor.assumeIsolated {
-                ReadyDetectingTerminalView.routeScroll(
-                    deltaY: delta, precise: precise, modifiers: modifiers,
-                    locationInWindow: location, windowNumber: windowNumber)
+    private func installSharedMonitorsIfNeeded() {
+        if Self.sharedScrollMonitor == nil {
+            Self.sharedScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+                // `NSEvent` isn't `Sendable`, so pull every value we need out here; nothing
+                // event-derived crosses the main-actor hop. Local monitors are delivered on
+                // the main thread, so `assumeIsolated` is sound.
+                let precise = event.hasPreciseScrollingDeltas
+                let delta = precise ? event.scrollingDeltaY : event.deltaY
+                let modifiers = event.modifierFlags
+                let location = event.locationInWindow
+                let windowNumber = event.windowNumber
+                let handled = MainActor.assumeIsolated {
+                    ReadyDetectingTerminalView.routeScroll(
+                        deltaY: delta, precise: precise, modifiers: modifiers,
+                        locationInWindow: location, windowNumber: windowNumber)
+                }
+                return handled ? nil : event
             }
-            return handled ? nil : event
+        }
+        if Self.sharedKeyMonitor == nil {
+            Self.sharedKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                // Pull primitives out before the hop for the same `Sendable` reason as above.
+                let keyCode = event.keyCode
+                let modifiers = event.modifierFlags
+                let handled = MainActor.assumeIsolated {
+                    ReadyDetectingTerminalView.handleShiftReturn(keyCode: keyCode, modifiers: modifiers)
+                }
+                return handled ? nil : event
+            }
         }
     }
 
-    private func unregisterFromScrollMonitor() {
-        guard registeredWithScrollMonitor else { return }
-        registeredWithScrollMonitor = false
-        Self.scrollMonitorClients -= 1
-        if Self.scrollMonitorClients == 0, let monitor = Self.sharedScrollMonitor {
+    private func unregisterFromSharedMonitors() {
+        guard registeredWithSharedMonitors else { return }
+        registeredWithSharedMonitors = false
+        Self.sharedMonitorClients -= 1
+        if Self.sharedMonitorClients == 0 {
+            Self.removeSharedMonitors()
+        }
+    }
+
+    private static func removeSharedMonitors() {
+        if let monitor = sharedScrollMonitor {
             NSEvent.removeMonitor(monitor)
-            Self.sharedScrollMonitor = nil
+            sharedScrollMonitor = nil
         }
+        if let monitor = sharedKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            sharedKeyMonitor = nil
+        }
+    }
+
+    // MARK: - Shift+Return → insert newline (mirror Option+Return)
+
+    /// If `keyCode`/`modifiers` describe a plain Shift+Return while one of our terminals holds
+    /// first responder, insert a newline in it and report handled so the event is swallowed.
+    /// Sends `ESC` then `CR` — the exact bytes SwiftTerm sends for Option+Return (its meta
+    /// handling: `send(cmdEsc); send(txt: "\r")`), which Claude Code reads as "add a line
+    /// without submitting". Any other key, or any other focused view (editor, search field),
+    /// is left untouched.
+    @MainActor
+    static func handleShiftReturn(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard isShiftReturn(keyCode: keyCode, modifiers: modifiers) else { return false }
+        guard let terminal = NSApp.keyWindow?.firstResponder as? ReadyDetectingTerminalView else {
+            return false
+        }
+        // The monitor runs ahead of `interpretKeyEvents`/`NSTextInputContext`, so during an
+        // active IME composition Return commits (or cancels) the marked text — don't swallow
+        // it then. This guard is forward-looking: SwiftTerm 1.13's `hasMarkedText()` is a stub
+        // that always returns false, so it's inert today and activates for free if SwiftTerm
+        // implements it. The practical exposure is already tiny — only *Shift*+Return reaches
+        // here, and normal IME commit is plain Return, which `isShiftReturn` passes through.
+        guard !terminal.hasMarkedText() else { return false }
+        terminal.send(EscapeSequences.cmdEsc)
+        terminal.send(txt: "\r")
+        return true
+    }
+
+    /// Whether `keyCode`+`modifiers` is a plain Shift+Return (or Shift+keypad-Enter) — the combo
+    /// that inserts a newline. Requires Shift and *no* Command/Control/Option: Option+Return is
+    /// already a newline via SwiftTerm's meta handling, so we neither double-handle it nor steal
+    /// the other combinations. Pure so the key-combo decision is unit-testable without a live
+    /// event or first responder.
+    static func isShiftReturn(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
+        // Return is keyCode 36; keypad Enter is 76. Both are the "enter" the user means.
+        guard keyCode == 36 || keyCode == 76 else { return false }
+        let flags = modifiers.intersection(.deviceIndependentFlagsMask)
+        return flags.contains(.shift)
+            && !flags.contains(.command) && !flags.contains(.control) && !flags.contains(.option)
     }
 
     /// Routes a scroll event to the terminal under the pointer. Returns true if that

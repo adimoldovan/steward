@@ -229,6 +229,40 @@ final class TerminalControllerTests: XCTestCase {
         }
     }
 
+    // MARK: - Shift+Return inserts a newline
+
+    /// Shift+Return (keyCode 36) and Shift+keypad-Enter (76) are the combos that insert a
+    /// newline in the terminal, mirroring Option+Return.
+    func testShiftReturnRecognizesReturnAndKeypadEnter() {
+        XCTAssertTrue(ReadyDetectingTerminalView.isShiftReturn(keyCode: 36, modifiers: [.shift]))
+        XCTAssertTrue(ReadyDetectingTerminalView.isShiftReturn(keyCode: 76, modifiers: [.shift]))
+    }
+
+    /// Caps lock (or any other non-conflicting flag) riding along with Shift still counts —
+    /// the check requires Shift, not *only* Shift.
+    func testShiftReturnAllowsExtraNonConflictingFlags() {
+        XCTAssertTrue(ReadyDetectingTerminalView.isShiftReturn(keyCode: 36, modifiers: [.shift, .capsLock]))
+    }
+
+    /// Return without Shift is a plain submit, not a newline insert — left for SwiftTerm.
+    func testShiftReturnRejectsReturnWithoutShift() {
+        XCTAssertFalse(ReadyDetectingTerminalView.isShiftReturn(keyCode: 36, modifiers: []))
+    }
+
+    /// Command/Control/Option alongside Shift are other bindings we must not steal — Option+Return
+    /// in particular is already a newline via SwiftTerm's meta handling, so we'd double-handle it.
+    func testShiftReturnRejectsConflictingModifiers() {
+        XCTAssertFalse(ReadyDetectingTerminalView.isShiftReturn(keyCode: 36, modifiers: [.shift, .command]))
+        XCTAssertFalse(ReadyDetectingTerminalView.isShiftReturn(keyCode: 36, modifiers: [.shift, .control]))
+        XCTAssertFalse(ReadyDetectingTerminalView.isShiftReturn(keyCode: 36, modifiers: [.shift, .option]))
+    }
+
+    /// A non-Return key with Shift held is not our concern.
+    func testShiftReturnRejectsNonReturnKey() {
+        // keyCode 0 == "a".
+        XCTAssertFalse(ReadyDetectingTerminalView.isShiftReturn(keyCode: 0, modifiers: [.shift]))
+    }
+
     // MARK: - Custom commands (#29)
 
     /// A custom command button is wrapped in a subshell that `cd`s to the workspace root, so it always
