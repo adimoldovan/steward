@@ -282,16 +282,16 @@ final class WorkspaceStoreTests: XCTestCase {
 
     // MARK: - Issue/PR pane settings (#94, #95)
 
-    /// `setIssueSettings` persists the issues toggle and PR filter for the targeted workspace and they
+    /// `setWorkspaceSettings` persists the issues toggle and PR filter for the targeted workspace and they
     /// round-trip through a reload; the other workspace is untouched.
     func testSetIssueSettingsPersistsAcrossReload() {
         let store = WorkspaceStore(configURL: configURL)
         store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
         store.add(Workspace(id: "b", name: "Bravo", path: "~/b"))
 
-        store.setIssueSettings(
+        store.setWorkspaceSettings(
             issuesEnabled: false, pullRequestsFilter: .all,
-            issueSource: .github, fizzyBoardID: "", for: "a")
+            issueSource: .github, fizzyBoardID: "", ghCommand: nil, for: "a")
 
         let reloaded = WorkspaceStore(configURL: configURL).workspaces
         let a = reloaded.first { $0.id == "a" }
@@ -319,9 +319,9 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(store.workspaces.first?.pullRequestsEnabled, false)
         XCTAssertEqual(store.workspaces.first?.resolvedPullRequestsFilter, .noPullRequests)
 
-        store.setIssueSettings(
+        store.setWorkspaceSettings(
             issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .github, fizzyBoardID: "", for: "a")
+            issueSource: .github, fizzyBoardID: "", ghCommand: nil, for: "a")
 
         let a = WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "a" }
         XCTAssertNil(a?.pullRequestsEnabled)
@@ -329,21 +329,44 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(a?.resolvedPullRequestsFilter, .mine)
     }
 
-    /// `setIssueSettings` persists the Fizzy source and board id (#95), and they round-trip through a
+    /// `setWorkspaceSettings` persists the Fizzy source and board id (#95), and they round-trip through a
     /// reload into `resolvedIssueSource` / `fizzyBoard`.
     func testSetIssueSettingsPersistsFizzySourceAndBoard() {
         let store = WorkspaceStore(configURL: configURL)
         store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
 
-        store.setIssueSettings(
+        store.setWorkspaceSettings(
             issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .fizzy, fizzyBoardID: "board-123", for: "a")
+            issueSource: .fizzy, fizzyBoardID: "board-123", ghCommand: nil, for: "a")
 
         let a = WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "a" }
         XCTAssertEqual(a?.issueSource, .fizzy)
         XCTAssertEqual(a?.resolvedIssueSource, .fizzy)
         XCTAssertEqual(a?.fizzyBoardID, "board-123")
         XCTAssertEqual(a?.fizzyBoard, "board-123")
+    }
+
+    /// `setWorkspaceSettings` persists a per-workspace gh override (#gh-alias) and it round-trips through a
+    /// reload into `resolvedGhCommand`; a nil (blank field) drops the key and reads back as the default `gh`.
+    func testSetWorkspaceSettingsPersistsGhCommand() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
+        store.add(Workspace(id: "b", name: "Bravo", path: "~/b"))
+
+        store.setWorkspaceSettings(
+            issuesEnabled: true, pullRequestsFilter: .mine,
+            issueSource: .github, fizzyBoardID: "", ghCommand: "ghe", for: "a")
+        store.setWorkspaceSettings(
+            issuesEnabled: true, pullRequestsFilter: .mine,
+            issueSource: .github, fizzyBoardID: "", ghCommand: nil, for: "b")
+
+        let reloaded = WorkspaceStore(configURL: configURL).workspaces
+        let a = reloaded.first { $0.id == "a" }
+        XCTAssertEqual(a?.ghCommand, "ghe")
+        XCTAssertEqual(a?.resolvedGhCommand, "ghe")
+        let b = reloaded.first { $0.id == "b" }
+        XCTAssertNil(b?.ghCommand)
+        XCTAssertEqual(b?.resolvedGhCommand, "gh")
     }
 
     /// The hand-editable `pullRequestsFilter` tokens are exactly `all` / `mine` / `none` (#99) — the
@@ -387,14 +410,14 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertNil(workspace.fizzyBoard)
     }
 
-    /// `setIssueSettings` for an unknown id is a no-op — it neither crashes nor rewrites the file.
+    /// `setWorkspaceSettings` for an unknown id is a no-op — it neither crashes nor rewrites the file.
     func testSetIssueSettingsUnknownIDIsNoOp() {
         let store = WorkspaceStore(configURL: configURL)
         store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
 
-        store.setIssueSettings(
+        store.setWorkspaceSettings(
             issuesEnabled: false, pullRequestsFilter: .noPullRequests,
-            issueSource: .fizzy, fizzyBoardID: "x", for: "missing")
+            issueSource: .fizzy, fizzyBoardID: "x", ghCommand: "ghe", for: "missing")
 
         let a = WorkspaceStore(configURL: configURL).workspaces.first
         XCTAssertNil(a?.issuesEnabled)
@@ -402,16 +425,16 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertNil(a?.issueSource)
     }
 
-    /// `setIssueSettings` is refused while the config is unparseable, like the other mutations: the
+    /// `setWorkspaceSettings` is refused while the config is unparseable, like the other mutations: the
     /// recoverable hand-edit on disk is never clobbered.
     func testSetIssueSettingsIsRefusedWhileConfigUnparseable() throws {
         try writeConfig("{ not valid json5 [")
         let store = WorkspaceStore(configURL: configURL)
         XCTAssertFalse(store.canMutate)
 
-        store.setIssueSettings(
+        store.setWorkspaceSettings(
             issuesEnabled: false, pullRequestsFilter: .noPullRequests,
-            issueSource: .fizzy, fizzyBoardID: "x", for: "a")
+            issueSource: .fizzy, fizzyBoardID: "x", ghCommand: "ghe", for: "a")
 
         XCTAssertEqual(try String(contentsOf: configURL, encoding: .utf8), "{ not valid json5 [")
     }

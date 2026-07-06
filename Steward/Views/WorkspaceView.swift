@@ -113,6 +113,7 @@ struct WorkspaceView: View {
                     pullRequestsFilter: pullRequestsFilter,
                     issueSource: issueSource,
                     fizzyBoardID: fizzyBoardID,
+                    gh: workspace.resolvedGhCommand,
                     onOpenIssueInWorktree: onOpenIssueInWorktree,
                     onOpenPullRequestInWorktree: onOpenPullRequestInWorktree
                 ) {
@@ -288,6 +289,11 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// then prompts to configure one). Ignored for the GitHub source.
     let fizzyBoardID: String?
 
+    /// The CLI run in place of `gh` for this workspace's GitHub panes (#34, #76) — the workspace's
+    /// `resolvedGhCommand`, `gh` unless overridden (e.g. `ghe` for enterprise). Forwarded to the issues
+    /// and pull-requests panes; the Fizzy issues source ignores it.
+    let gh: String
+
     /// Issues-pane "open in a new worktree" action (#80, #96), forwarded to `IssuesView`; nil hides that
     /// context menu item. Shared by both sources — a Fizzy card opens in a worktree just like a GitHub
     /// issue (#96).
@@ -310,6 +316,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         pullRequestsFilter: PullRequestFilter,
         issueSource: IssueSource,
         fizzyBoardID: String?,
+        gh: String,
         onOpenIssueInWorktree: ((Issue) -> Void)?,
         onOpenPullRequestInWorktree: ((GitHubPullRequest) -> Void)?,
         @ViewBuilder terminals: () -> Terminals
@@ -326,6 +333,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         self.pullRequestsFilter = pullRequestsFilter
         self.issueSource = issueSource
         self.fizzyBoardID = fizzyBoardID
+        self.gh = gh
         self.onOpenIssueInWorktree = onOpenIssueInWorktree
         self.onOpenPullRequestInWorktree = onOpenPullRequestInWorktree
         self.terminals = terminals()
@@ -435,6 +443,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         GitHubPullRequestsView(
             root: root,
             filter: pullRequestsFilter,
+            gh: gh,
             onOpenInWorktree: onOpenPullRequestInWorktree
         )
     }
@@ -463,7 +472,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// board (which may be unconfigured when `fizzyBoardID` is nil) for `.fizzy`.
     private var issuesViewSource: IssuesView.Source {
         switch issueSource {
-        case .github: .github(root: root)
+        case .github: .github(root: root, gh: gh)
         case .fizzy: .fizzy(root: root, boardID: fizzyBoardID)
         }
     }

@@ -314,7 +314,7 @@ final class WorkspaceStore: ObservableObject {
         save()
     }
 
-    /// Set the issues/PR pane settings (#94, #95) of the workspace with `id` and persist. Used by the
+    /// Set the per-workspace settings-sheet fields of the workspace with `id` and persist. Used by the
     /// per-workspace settings sheet. No-op if the id isn't present, or while `canMutate` is false (the
     /// unparseable-config guard the other mutations share). All values are written together — the sheet
     /// edits them as a group — so a single settings change persists once.
@@ -326,11 +326,16 @@ final class WorkspaceStore: ObservableObject {
     /// `pullRequestsFilter` (#99) replaces the old on/off bool. Saving also clears the legacy
     /// `pullRequestsEnabled` key so it can't linger and contradict the filter — the filter is now the
     /// sole authority, and dropping the stale key keeps the hand-edited config clean.
-    func setIssueSettings(
+    ///
+    /// `ghCommand` is the CLI run in place of `gh` for this workspace's GitHub operations (e.g. `ghe` for
+    /// an enterprise instance); the sheet passes it already trimmed, nil-collapsed when blank, so an
+    /// emptied field drops the key rather than storing `""`.
+    func setWorkspaceSettings(
         issuesEnabled: Bool,
         pullRequestsFilter: PullRequestFilter,
         issueSource: IssueSource,
         fizzyBoardID: String,
+        ghCommand: String?,
         for id: Workspace.ID
     ) {
         guard canMutate, let index = workspaces.firstIndex(where: { $0.id == id }) else { return }
@@ -339,6 +344,7 @@ final class WorkspaceStore: ObservableObject {
         workspaces[index].pullRequestsEnabled = nil
         workspaces[index].issueSource = issueSource
         workspaces[index].fizzyBoardID = fizzyBoardID
+        workspaces[index].ghCommand = ghCommand
         save()
     }
 

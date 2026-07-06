@@ -162,29 +162,42 @@ final class GitHubPullRequestsParserTests: XCTestCase {
     /// The searches are repo-scoped (`gh pr list`, no `--repo`) and cover the issue's four categories:
     /// `involves:@me` for created/assigned/mentioned/commented, `review-requested:@me` for asked-to-review.
     func testCommandsScopeAndCoverTheCategories() {
-        XCTAssertTrue(GitHubPullRequestsReader.involvedCommand.contains("gh pr list"))
-        XCTAssertTrue(GitHubPullRequestsReader.involvedCommand.contains("--state open"))
-        XCTAssertTrue(GitHubPullRequestsReader.involvedCommand.contains("involves:@me"))
-        XCTAssertTrue(GitHubPullRequestsReader.reviewRequestedCommand.contains("review-requested:@me"))
+        XCTAssertTrue(GitHubPullRequestsReader.involvedCommand(gh: "gh").contains("gh pr list"))
+        XCTAssertTrue(GitHubPullRequestsReader.involvedCommand(gh: "gh").contains("--state open"))
+        XCTAssertTrue(GitHubPullRequestsReader.involvedCommand(gh: "gh").contains("involves:@me"))
+        XCTAssertTrue(GitHubPullRequestsReader.reviewRequestedCommand(gh: "gh").contains("review-requested:@me"))
     }
 
     /// The `.all` command (#99) lists the repo's open PRs unfiltered: same repo-scoped `gh pr list` as
     /// the involved query, but *without* the `involves:@me` search that would scope it to me.
     func testAllCommandIsUnfilteredOpenList() {
-        XCTAssertTrue(GitHubPullRequestsReader.allCommand.contains("gh pr list"))
-        XCTAssertTrue(GitHubPullRequestsReader.allCommand.contains("--state open"))
-        XCTAssertFalse(GitHubPullRequestsReader.allCommand.contains("--search"))
-        XCTAssertFalse(GitHubPullRequestsReader.allCommand.contains("involves:@me"))
+        XCTAssertTrue(GitHubPullRequestsReader.allCommand(gh: "gh").contains("gh pr list"))
+        XCTAssertTrue(GitHubPullRequestsReader.allCommand(gh: "gh").contains("--state open"))
+        XCTAssertFalse(GitHubPullRequestsReader.allCommand(gh: "gh").contains("--search"))
+        XCTAssertFalse(GitHubPullRequestsReader.allCommand(gh: "gh").contains("involves:@me"))
     }
 
-    /// `primaryCommand(for:)` selects the query per filter (#99): the unfiltered whole-repo list for
+    /// `primaryCommand(for:gh:)` selects the query per filter (#99): the unfiltered whole-repo list for
     /// `.all`, the involvement-scoped one for `.mine`, and — defensively, since it never reaches `read` —
     /// the involved query for `.noPullRequests`.
     func testPrimaryCommandSelectionPerFilter() {
-        XCTAssertEqual(GitHubPullRequestsReader.primaryCommand(for: .all), GitHubPullRequestsReader.allCommand)
-        XCTAssertEqual(GitHubPullRequestsReader.primaryCommand(for: .mine), GitHubPullRequestsReader.involvedCommand)
         XCTAssertEqual(
-            GitHubPullRequestsReader.primaryCommand(for: .noPullRequests),
-            GitHubPullRequestsReader.involvedCommand)
+            GitHubPullRequestsReader.primaryCommand(for: .all, gh: "gh"),
+            GitHubPullRequestsReader.allCommand(gh: "gh"))
+        XCTAssertEqual(
+            GitHubPullRequestsReader.primaryCommand(for: .mine, gh: "gh"),
+            GitHubPullRequestsReader.involvedCommand(gh: "gh"))
+        XCTAssertEqual(
+            GitHubPullRequestsReader.primaryCommand(for: .noPullRequests, gh: "gh"),
+            GitHubPullRequestsReader.involvedCommand(gh: "gh"))
+    }
+
+    /// A per-workspace gh override (e.g. `ghe` for enterprise) leads every query — it replaces the `gh`
+    /// prefix rather than being appended — so the workspace's aliased CLI, not the default `gh`, runs.
+    func testCommandsUseTheGivenGhOverride() {
+        XCTAssertTrue(GitHubPullRequestsReader.involvedCommand(gh: "ghe").hasPrefix("ghe pr list"))
+        XCTAssertTrue(GitHubPullRequestsReader.allCommand(gh: "ghe").hasPrefix("ghe pr list"))
+        XCTAssertTrue(GitHubPullRequestsReader.reviewRequestedCommand(gh: "ghe").hasPrefix("ghe pr list"))
+        XCTAssertFalse(GitHubPullRequestsReader.allCommand(gh: "ghe").contains("gh pr list"))
     }
 }

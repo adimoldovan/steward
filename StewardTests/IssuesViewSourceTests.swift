@@ -11,13 +11,20 @@ final class IssuesViewSourceTests: XCTestCase {
     /// GitHub is always configured: `fetch` is present and there's no "configure a board" prompt. It
     /// always offers a browse link (its repo URL comes from the git remote), labelled for GitHub.
     func testGitHubIsAlwaysConfigured() {
-        let source = IssuesView.Source.github(root: root)
+        let source = IssuesView.Source.github(root: root, gh: "gh")
         XCTAssertNotNil(source.fetch)
         XCTAssertNil(source.unconfiguredState)
-        XCTAssertEqual(source.identity, "github:/tmp/steward-test")
+        XCTAssertEqual(source.identity, "github:/tmp/steward-test:gh")
         XCTAssertEqual(source.accessibilityPrefix, "github-issue")
         XCTAssertNotNil(source.browseURL)
         XCTAssertEqual(source.browseHelp, "Open issues on GitHub")
+    }
+
+    /// The gh override (e.g. `ghe` for enterprise) is part of the GitHub source's `identity`, so editing
+    /// it in settings tears down the pane's `@State` and refetches through the new CLI.
+    func testGitHubIdentityIncludesGhOverride() {
+        let source = IssuesView.Source.github(root: root, gh: "ghe")
+        XCTAssertEqual(source.identity, "github:/tmp/steward-test:ghe")
     }
 
     /// Fizzy with a board id set is configured: `fetch` is present, and the board id is part of the

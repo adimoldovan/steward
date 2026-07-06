@@ -72,4 +72,33 @@ final class WorkspaceTests: XCTestCase {
             Workspace(id: "c", name: "Charlie", path: "~/c", fizzyBoardID: "  board-1 ").fizzyBoard,
             "board-1")
     }
+
+    /// `resolvedGhCommand` defaults to `gh` when the override is absent, blank, or whitespace-only (so an
+    /// emptied field can't produce a leading-command-less ` issue list`), trims a set value, and otherwise
+    /// uses it verbatim — the per-workspace `ghe`-for-enterprise override the GitHub readers run.
+    func testResolvedGhCommandDefaultsAndTrims() {
+        XCTAssertEqual(Workspace(id: "a", name: "Alpha", path: "~/a").resolvedGhCommand, "gh")
+        XCTAssertEqual(
+            Workspace(id: "b", name: "Bravo", path: "~/b", ghCommand: "   ").resolvedGhCommand, "gh")
+        XCTAssertEqual(
+            Workspace(id: "c", name: "Charlie", path: "~/c", ghCommand: "ghe").resolvedGhCommand, "ghe")
+        XCTAssertEqual(
+            Workspace(id: "d", name: "Delta", path: "~/d", ghCommand: "  ghe ").resolvedGhCommand, "ghe")
+    }
+
+    /// The `ghCommand` key decodes from a hand-written config and is nil when absent (the no-migration
+    /// path), so an older `workspaces.json` reads back as the default `gh` via `resolvedGhCommand`.
+    func testGhCommandRoundTripsThroughCodable() throws {
+        let json = Data("""
+        { "id": "a", "name": "Alpha", "path": "~/a", "ghCommand": "ghe" }
+        """.utf8)
+        let decoded = try JSONDecoder().decode(Workspace.self, from: json)
+        XCTAssertEqual(decoded.ghCommand, "ghe")
+        XCTAssertEqual(decoded.resolvedGhCommand, "ghe")
+
+        let absent = try JSONDecoder().decode(
+            Workspace.self, from: Data(#"{ "id": "b", "name": "Bravo", "path": "~/b" }"#.utf8))
+        XCTAssertNil(absent.ghCommand)
+        XCTAssertEqual(absent.resolvedGhCommand, "gh")
+    }
 }

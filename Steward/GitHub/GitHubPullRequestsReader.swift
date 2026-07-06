@@ -27,25 +27,28 @@ enum GitHubPullRequestsResult: Equatable {
 /// review-requested query is best-effort: if only *it* fails, the primary list is still shown (just
 /// without review badges) rather than blanking the whole pane.
 enum GitHubPullRequestsReader {
-    /// The `gh` fields both searches request. `--json` makes `gh` emit the machine-readable array
+    /// The fields both searches request. `--json` makes `gh` emit the machine-readable array
     /// `GitHubPullRequestsParser` decodes; without it `gh` prints a human table instead.
     static let jsonFields = "number,title,url,author,isDraft,updatedAt"
 
     /// PRs on this repo I'm involved in: author, assignee, mentioned, or commenter. The primary query in
-    /// `.mine` mode (#99).
-    static let involvedCommand =
-        "gh pr list --state open --search \"involves:@me\" --json \(jsonFields) --limit 100"
+    /// `.mine` mode (#99). `gh` is the per-workspace `resolvedGhCommand` (e.g. `ghe` for enterprise).
+    static func involvedCommand(gh: String) -> String {
+        "\(gh) pr list --state open --search \"involves:@me\" --json \(jsonFields) --limit 100"
+    }
 
     /// Every open PR on this repo, unfiltered — the primary query in `.all` mode (#99). Same fields and
     /// limit as `involvedCommand`, just without the `involves:@me` search that scopes it to me.
-    static let allCommand =
-        "gh pr list --state open --json \(jsonFields) --limit 100"
+    static func allCommand(gh: String) -> String {
+        "\(gh) pr list --state open --json \(jsonFields) --limit 100"
+    }
 
     /// PRs on this repo I've been asked to review — the category `involves:@me` misses. Run in both
     /// filter modes so the "Review" badge stays accurate (#99): in `.all` its PRs are already in the
     /// primary list, so it only tags them; in `.mine` it also contributes review-only rows.
-    static let reviewRequestedCommand =
-        "gh pr list --state open --search \"review-requested:@me\" --json \(jsonFields) --limit 100"
+    static func reviewRequestedCommand(gh: String) -> String {
+        "\(gh) pr list --state open --search \"review-requested:@me\" --json \(jsonFields) --limit 100"
+    }
 
     /// One search's outcome: its PRs, or a one-line reason for the empty state. (A plain enum rather
     /// than `Result`, whose `Failure` must be an `Error` — here the failure is just a message.)
@@ -58,12 +61,14 @@ enum GitHubPullRequestsReader {
     /// open PR, `.mine` only the ones I'm involved in. (`.noPullRequests` never reaches here — the pane
     /// isn't built when the filter is none — but it's treated as `.mine` defensively.) Runs `gh` off the
     /// main thread and resumes on the caller's actor, so the result can drive UI directly.
-    static func read(workspaceRoot: URL, filter: PullRequestFilter) async -> GitHubPullRequestsResult {
+    static func read(
+        workspaceRoot: URL, filter: PullRequestFilter, gh: String
+    ) async -> GitHubPullRequestsResult {
         // Run both searches concurrently: they're independent, so a stuck call can't serialize two
         // 30s timeouts, and the happy path pays one round-trip's latency rather than two. On the
         // early return below, structured concurrency cancels the still-running review fetch.
-        async let primaryFetch = fetch(primaryCommand(for: filter), workspaceRoot: workspaceRoot)
-        async let reviewFetch = fetch(reviewRequestedCommand, workspaceRoot: workspaceRoot)
+        async let primaryFetch = fetch(primaryCommand(for: filter, gh: gh), workspaceRoot: workspaceRoot)
+        async let reviewFetch = fetch(reviewRequestedCommand(gh: gh), workspaceRoot: workspaceRoot)
 
         // The primary query drives the pane: its failure (no repo, no gh, not authenticated) is
         // what the empty state should explain.
@@ -89,8 +94,8 @@ enum GitHubPullRequestsReader {
     /// involvement-scoped one for `.mine`. `.noPullRequests` never reaches `read` (the pane isn't built
     /// when the filter is none), so it falls to the involved query defensively. Pure, so it's unit-testable
     /// without shelling out to `gh`.
-    static func primaryCommand(for filter: PullRequestFilter) -> String {
-        filter == .all ? allCommand : involvedCommand
+    static func primaryCommand(for filter: PullRequestFilter, gh: String) -> String {
+        filter == .all ? allCommand(gh: gh) : involvedCommand(gh: gh)
     }
 
     /// Union the two query results, deduped by URL, tag each PR whether I've been asked to review it,

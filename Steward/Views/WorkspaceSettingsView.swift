@@ -18,7 +18,8 @@ struct WorkspaceSettingsView: View {
         _ issuesEnabled: Bool,
         _ pullRequestsFilter: PullRequestFilter,
         _ issueSource: IssueSource,
-        _ fizzyBoardID: String
+        _ fizzyBoardID: String,
+        _ ghCommand: String?
     ) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -39,13 +40,18 @@ struct WorkspaceSettingsView: View {
     /// until Done.
     @State private var fizzyBoardID: String
 
+    /// The gh-command field: the CLI run in place of `gh` for this workspace (e.g. `ghe` for an
+    /// enterprise instance). Seeded from the stored value; empty means "use the default `gh`".
+    @State private var ghCommand: String
+
     init(
         workspace: Workspace,
         onSave: @escaping (
             _ issuesEnabled: Bool,
             _ pullRequestsFilter: PullRequestFilter,
             _ issueSource: IssueSource,
-            _ fizzyBoardID: String
+            _ fizzyBoardID: String,
+            _ ghCommand: String?
         ) -> Void
     ) {
         self.workspace = workspace
@@ -54,6 +60,7 @@ struct WorkspaceSettingsView: View {
         _pullRequestsFilter = State(initialValue: workspace.resolvedPullRequestsFilter)
         _issueSource = State(initialValue: workspace.resolvedIssueSource)
         _fizzyBoardID = State(initialValue: workspace.fizzyBoardID ?? "")
+        _ghCommand = State(initialValue: workspace.ghCommand ?? "")
     }
 
     var body: some View {
@@ -97,6 +104,17 @@ struct WorkspaceSettingsView: View {
                     // A grouped-form footer already renders caption-sized and secondary, so no styling.
                     Text(footerText)
                 }
+
+                // A separate section, not nested under the Issues toggle: the gh command drives the PRs
+                // pane and PR checkout too — which run even when the issue *source* is Fizzy — so it isn't
+                // scoped to the issues controls above.
+                Section {
+                    TextField("gh command", text: $ghCommand, prompt: Text("gh"))
+                } header: {
+                    Text("GitHub CLI")
+                } footer: {
+                    Text("Command run for this workspace's GitHub issues, pull requests, and PR checkout. Leave blank for the default gh; set an alias like ghe to reach an enterprise GitHub instance.")
+                }
             }
             .formStyle(.grouped)
 
@@ -107,7 +125,7 @@ struct WorkspaceSettingsView: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Done") {
-                    onSave(issuesEnabled, pullRequestsFilter, issueSource, trimmedBoardID)
+                    onSave(issuesEnabled, pullRequestsFilter, issueSource, trimmedBoardID, trimmedGhCommand)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -121,6 +139,13 @@ struct WorkspaceSettingsView: View {
     /// around a pasted id doesn't defeat the reader or the "no board configured" check.
     private var trimmedBoardID: String {
         fizzyBoardID.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The gh command trimmed and collapsed to nil when blank — so an emptied field drops the
+    /// `ghCommand` key (reverting to the default `gh`) rather than persisting `""` or a stray space.
+    private var trimmedGhCommand: String? {
+        let trimmed = ghCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     /// The footer copy, tailored to the chosen source so the Fizzy-specific note (needs a board id) only

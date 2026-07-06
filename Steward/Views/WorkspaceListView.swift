@@ -349,7 +349,7 @@ struct WorkspaceListView: View {
                     ? { createWorktree(for: workspace) } : nil,
                 isCreatingWorktree: creatingWorktreeParentIDs.contains(workspace.id),
                 // Right-click "Workspace Settings…" (#94), or nil (no menu) while the config is
-                // unparseable — `setIssueSettings` would no-op behind `canMutate`, so offering the sheet
+                // unparseable — `setWorkspaceSettings` would no-op behind `canMutate`, so offering the sheet
                 // would silently discard the change.
                 onOpenSettings: store.canMutate ? { settingsWorkspace = workspace } : nil
             )
@@ -474,17 +474,18 @@ struct WorkspaceListView: View {
                 onDelete: { permanentlyDeleteWorktree($0, force: false) }
             )
         }
-        // The per-workspace settings sheet (#94, #95): the issues/PR toggles, issue source, and Fizzy
-        // board id for the right-clicked workspace. Edits are committed together on Done through
-        // `store.setIssueSettings`, which reloads the detail (the store publishes a new workspace value)
-        // so the panes react immediately.
+        // The per-workspace settings sheet (#94, #95): the issues/PR toggles, issue source, Fizzy board
+        // id, and gh-command override for the right-clicked workspace. Edits are committed together on
+        // Done through `store.setWorkspaceSettings`, which reloads the detail (the store publishes a new
+        // workspace value) so the panes react immediately.
         .sheet(item: $settingsWorkspace) { workspace in
-            WorkspaceSettingsView(workspace: workspace) { issuesEnabled, pullRequestsFilter, issueSource, fizzyBoardID in
-                store.setIssueSettings(
+            WorkspaceSettingsView(workspace: workspace) { issuesEnabled, pullRequestsFilter, issueSource, fizzyBoardID, ghCommand in
+                store.setWorkspaceSettings(
                     issuesEnabled: issuesEnabled,
                     pullRequestsFilter: pullRequestsFilter,
                     issueSource: issueSource,
                     fizzyBoardID: fizzyBoardID,
+                    ghCommand: ghCommand,
                     for: workspace.id)
             }
         }
@@ -919,7 +920,7 @@ struct WorkspaceListView: View {
     ) async {
         let worktreeURL = container.appendingPathComponent(name, isDirectory: true)
         let result = await GitWorktreeService.addPullRequestWorktree(
-            number: number, at: worktreeURL, in: repoURL)
+            number: number, at: worktreeURL, in: repoURL, gh: parent.resolvedGhCommand)
         insertWorktree(result, named: name, for: parent, at: worktreeURL)
     }
 
@@ -935,7 +936,8 @@ struct WorkspaceListView: View {
         switch result {
         case .success:
             let child = Workspace.forWorktree(
-                name: name, at: worktreeURL, parentID: parent.id, commands: parent.commands)
+                name: name, at: worktreeURL, parentID: parent.id,
+                commands: parent.commands, ghCommand: parent.ghCommand)
             if store.addWorktree(child) {
                 selection = child.id
             } else {

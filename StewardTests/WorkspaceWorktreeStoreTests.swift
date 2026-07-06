@@ -439,6 +439,26 @@ final class WorkspaceWorktreeStoreTests: XCTestCase {
         XCTAssertNotNil(UUID(uuidString: child.id))
         // No commands passed → stays nil so the stored config keeps no empty `commands` key (#86).
         XCTAssertNil(child.commands)
+        // No gh override passed → stays nil (reads back as the default `gh`).
+        XCTAssertNil(child.ghCommand)
+        XCTAssertEqual(child.resolvedGhCommand, "gh")
+    }
+
+    /// `forWorktree` snapshots the parent's `ghCommand` into the new worktree: a worktree points at the
+    /// same repo/remote, so an enterprise repo's worktree needs the same `gh` alias or its GitHub panes
+    /// can't reach the instance. A nil parent override stays nil (defaults to `gh`).
+    func testForWorktreeInheritsParentGhCommand() {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let url = home.appendingPathComponent("code/repo-worktrees/aurora", isDirectory: true)
+
+        let inherited = Workspace.forWorktree(
+            name: "aurora", at: url, parentID: "repo", ghCommand: "ghe")
+        XCTAssertEqual(inherited.ghCommand, "ghe")
+        XCTAssertEqual(inherited.resolvedGhCommand, "ghe")
+
+        let noOverride = Workspace.forWorktree(
+            name: "aurora", at: url, parentID: "repo", ghCommand: nil)
+        XCTAssertNil(noOverride.ghCommand)
     }
 
     /// `forWorktree` snapshots the parent's custom commands into the new worktree (#86) so it starts

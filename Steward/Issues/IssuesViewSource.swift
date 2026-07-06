@@ -61,8 +61,10 @@ extension IssuesView {
 
 extension IssuesView.Source {
     /// GitHub issues (#34) for the repo `root` belongs to. Always configured — the repo is discovered
-    /// from its git remote — so `fetch` is always present and `unconfiguredState` is nil.
-    static func github(root: URL) -> Self {
+    /// from its git remote — so `fetch` is always present and `unconfiguredState` is nil. `gh` is the
+    /// workspace's `resolvedGhCommand` (e.g. `ghe` for an enterprise instance); it's part of `identity`
+    /// so changing it in settings refetches.
+    static func github(root: URL, gh: String) -> Self {
         IssuesView.Source(
             title: "Issues",
             symbol: "smallcircle.filled.circle",
@@ -75,8 +77,8 @@ extension IssuesView.Source {
             unavailableTitle: "No GitHub Issues",
             unavailableSymbol: "exclamationmark.bubble",
             unconfiguredState: nil,
-            identity: "github:\(root.path)",
-            fetch: { await GitHubIssuesReader.read(workspaceRoot: root) },
+            identity: "github:\(root.path):\(gh)",
+            fetch: { await GitHubIssuesReader.read(workspaceRoot: root, gh: gh) },
             browseURL: {
                 await GitHubRemoteURL.repoURL(workspaceRoot: root)?.appendingPathComponent("issues")
             },

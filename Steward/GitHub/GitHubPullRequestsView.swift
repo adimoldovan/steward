@@ -19,6 +19,10 @@ struct GitHubPullRequestsView: View {
     /// `.noPullRequests` — this view isn't built when the filter is none.
     let filter: PullRequestFilter
 
+    /// The CLI run in place of `gh` for this workspace — the `resolvedGhCommand` (e.g. `ghe` for an
+    /// enterprise instance). Part of the fetch's `RefreshKey`, so editing it in settings refetches.
+    let gh: String
+
     /// Right-click action to create a git worktree that checks out a PR (#82), or nil to hide that
     /// context menu item — nil when the open workspace has no top-level git repo to branch from, or
     /// while the config is unparseable. Supplied from `WorkspaceListView` (which owns the store and
@@ -54,12 +58,12 @@ struct GitHubPullRequestsView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .task(id: RefreshKey(rootPath: root.path, filter: filter, token: refreshToken)) {
+        .task(id: RefreshKey(rootPath: root.path, filter: filter, gh: gh, token: refreshToken)) {
             isLoading = true
             // Reset the spinner on every exit, including the cancelled early-return below, so a
             // superseded read never leaves `isLoading` stuck true.
             defer { isLoading = false }
-            let read = await GitHubPullRequestsReader.read(workspaceRoot: root, filter: filter)
+            let read = await GitHubPullRequestsReader.read(workspaceRoot: root, filter: filter, gh: gh)
             guard !Task.isCancelled else { return }
             result = read
             loaded = true
@@ -172,6 +176,7 @@ struct GitHubPullRequestsView: View {
     private struct RefreshKey: Equatable {
         let rootPath: String
         let filter: PullRequestFilter
+        let gh: String
         let token: Int
     }
 }

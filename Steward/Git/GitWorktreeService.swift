@@ -52,11 +52,13 @@ enum GitWorktreeService {
     /// branch. Deliberately carries no `--branch`, so `gh` names the local branch after the PR's head
     /// ref — the PR's *actual* branch — rather than a synthetic `pr-N` (#82: the folder is `pr-N`, but
     /// the branch is the PR's). Run through a shell (`LoginShellCLI` uses `zsh -l -i -c`), so injection
-    /// safety matters: only `number` (an `Int`) is interpolated, and an integer can't carry shell
-    /// metacharacters. Keep it that way — never interpolate a string (a branch name, a title) here
-    /// without quoting/escaping it first.
-    static func pullRequestCheckoutCommand(number: Int) -> String {
-        "gh pr checkout \(number)"
+    /// safety matters: `number` (an `Int`) can't carry shell metacharacters, and `gh` — the workspace's
+    /// `resolvedGhCommand` — is a trusted command token the user authored in their own config,
+    /// interpolated *unquoted by design* so a shell alias like `ghe` resolves (quoting would break it),
+    /// the same trust level as `claudeCommand`. Keep the `number` integer-only — never interpolate a
+    /// *user-data* string (a branch name, a title) here without quoting/escaping it first.
+    static func pullRequestCheckoutCommand(number: Int, gh: String) -> String {
+        "\(gh) pr checkout \(number)"
     }
 
     /// Create a worktree at `worktreePath` (the `pr-N` folder) that checks out GitHub PR `number` from
@@ -76,7 +78,8 @@ enum GitWorktreeService {
     static func addPullRequestWorktree(
         number: Int,
         at worktreePath: URL,
-        in repo: URL
+        in repo: URL,
+        gh: String
     ) async -> Result<Void, Failure> {
         let container = worktreePath.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
@@ -95,7 +98,7 @@ enum GitWorktreeService {
         }
 
         let checkout = await LoginShellCLI.run(
-            pullRequestCheckoutCommand(number: number),
+            pullRequestCheckoutCommand(number: number, gh: gh),
             workingDirectory: worktreePath
         )
         switch checkout {

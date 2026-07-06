@@ -134,7 +134,7 @@ final class GitWorktreeServiceTests: XCTestCase {
         let path = container.appendingPathComponent("pr-7", isDirectory: true)
 
         let result = await GitWorktreeService.addPullRequestWorktree(
-            number: 7, at: path, in: unborn)
+            number: 7, at: path, in: unborn, gh: "gh")
 
         guard case .failure(let failure) = result else {
             return XCTFail("expected failure creating a worktree from an unborn HEAD")
@@ -149,9 +149,17 @@ final class GitWorktreeServiceTests: XCTestCase {
     /// own head ref — the PR's actual branch — rather than a synthetic `pr-N` (#82 fix). Only the
     /// integer `number` is interpolated, which is what keeps the shelled-out string injection-safe.
     func testPullRequestCheckoutCommandUsesPRsOwnBranch() {
-        let command = GitWorktreeService.pullRequestCheckoutCommand(number: 7)
+        let command = GitWorktreeService.pullRequestCheckoutCommand(number: 7, gh: "gh")
         XCTAssertEqual(command, "gh pr checkout 7")
         XCTAssertFalse(command.contains("--branch"))
+    }
+
+    /// A per-workspace gh override (e.g. `ghe` for enterprise) leads the checkout command, so the PR is
+    /// fetched through the workspace's aliased CLI rather than the default `gh`.
+    func testPullRequestCheckoutCommandUsesGhOverride() {
+        XCTAssertEqual(
+            GitWorktreeService.pullRequestCheckoutCommand(number: 7, gh: "ghe"),
+            "ghe pr checkout 7")
     }
 
     // MARK: - Remove

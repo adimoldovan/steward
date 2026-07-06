@@ -6,16 +6,19 @@ import Foundation
 /// running `gh` through a login-interactive shell, cancellation, output draining — lives in
 /// `LoginShellCLI`, shared with the pull-requests reader (#76) and the Fizzy cards reader (#95).
 enum GitHubIssuesReader {
-    /// The `gh` subcommand run to list issues. `--json` makes `gh` emit the machine-readable array
-    /// `GitHubIssuesParser` decodes; without it `gh` prints a human table instead.
-    static let command =
-        "gh issue list --json number,title,state,url,labels --state open --limit 200"
+    /// The subcommand run to list issues, built on `gh` (the per-workspace `resolvedGhCommand`, e.g.
+    /// `ghe` for an enterprise instance). `--json` makes it emit the machine-readable array
+    /// `GitHubIssuesParser` decodes; without it it prints a human table instead. Pure, so it's
+    /// unit-testable without shelling out.
+    static func command(gh: String) -> String {
+        "\(gh) issue list --json number,title,state,url,labels --state open --limit 200"
+    }
 
     /// List the issues for the repo `workspaceRoot` belongs to, mapped to the source-agnostic `Issue`
-    /// (#96). Runs `gh` off the main thread and resumes on the caller's actor, so the result can drive
-    /// UI directly.
-    static func read(workspaceRoot: URL) async -> IssuesResult {
-        switch await LoginShellCLI.run(command, workingDirectory: workspaceRoot) {
+    /// (#96). `gh` is the workspace's `resolvedGhCommand`. Runs off the main thread and resumes on the
+    /// caller's actor, so the result can drive UI directly.
+    static func read(workspaceRoot: URL, gh: String) async -> IssuesResult {
+        switch await LoginShellCLI.run(command(gh: gh), workingDirectory: workspaceRoot) {
         case .launchFailed:
             return .unavailable("Couldn't run gh. Is the GitHub CLI installed?")
         case .timedOut:

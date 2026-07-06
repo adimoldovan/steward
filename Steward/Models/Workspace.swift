@@ -18,6 +18,14 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// Optional override for the command launched in the claude pane (defaults to
     /// `claude` at the call site). May be an absolute path if `claude` isn't on PATH.
     var claudeCommand: String?
+    /// Optional override for the CLI run in place of `gh` for this workspace's GitHub operations —
+    /// issues (#34), pull requests (#76), and PR checkout (#82). Defaults to `gh`; set it to an alias
+    /// like `ghe` for a repo on an enterprise GitHub instance the plain `gh` can't reach. Interpreted
+    /// by the login-interactive shell `LoginShellCLI` runs, so a shell alias/function resolves — the
+    /// same trust level as `claudeCommand` and `WorkspaceCommand.command` (free-form shell strings the
+    /// user authors in their own config). Absent in older/hand-written configs → decodes to nil → reads
+    /// as `gh`; read `resolvedGhCommand` for the nil/blank-collapsed value.
+    var ghCommand: String?
     /// Optional external editor for the "open in…" bridges (M4).
     var editor: Editor?
     /// The id of the workspace this one is a git worktree of, or nil for a top-level workspace
@@ -44,7 +52,7 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// Legacy on/off flag for the GitHub *pull-requests* pane (#94), superseded by the 3-way
     /// `pullRequestsFilter` (#99). Kept only so a config written before the filter existed still
     /// decodes: `false` (pane off) maps to `.noPullRequests` and everything else to `.mine` — see
-    /// `resolvedPullRequestsFilter`. Never written anymore (`setIssueSettings` clears it on any save),
+    /// `resolvedPullRequestsFilter`. Never written anymore (`setWorkspaceSettings` clears it on any save),
     /// and `pullRequestsFilter`, when present, takes precedence.
     var pullRequestsEnabled: Bool?
 
@@ -84,6 +92,7 @@ struct Workspace: Identifiable, Codable, Hashable {
         name: String,
         path: String,
         claudeCommand: String? = nil,
+        ghCommand: String? = nil,
         editor: Editor? = nil,
         parentID: String? = nil,
         commands: [WorkspaceCommand]? = nil,
@@ -98,6 +107,7 @@ struct Workspace: Identifiable, Codable, Hashable {
         self.name = name
         self.path = path
         self.claudeCommand = claudeCommand
+        self.ghCommand = ghCommand
         self.editor = editor
         self.parentID = parentID
         self.commands = commands
@@ -117,6 +127,16 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// command bar iterates. Keeps every reader from re-spelling the `?? []` collapse.
     var commandList: [WorkspaceCommand] {
         commands ?? []
+    }
+
+    /// The CLI to run in place of `gh` for this workspace's GitHub operations, collapsing the optional
+    /// `ghCommand` to a concrete command: trimmed of surrounding whitespace, and falling back to `gh`
+    /// when unset or blank — so a field left empty (or holding only spaces) can't produce a malformed
+    /// ` issue list` with no leading command. Keeps every reader from re-spelling the `?? "gh"` default.
+    var resolvedGhCommand: String {
+        guard let trimmed = ghCommand?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return "gh" }
+        return trimmed
     }
 
     /// Whether the GitHub issues pane should fetch and show for this workspace (#94), collapsing the
@@ -197,12 +217,19 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// matching the per-workspace command model. Whatever the parent has is copied verbatim: `nil`
     /// (never had commands) stays `nil`, and a present-but-empty `[]` (added then all deleted, per
     /// `WorkspaceStore.setCommands`) copies as `[]` — both decode back to no buttons.
+    ///
+    /// The parent's `ghCommand` is snapshotted for the same reason, and more sharply: a worktree points
+    /// at the *same* repo and remote as its parent, so an enterprise repo's worktree needs the same `gh`
+    /// alias (e.g. `ghe`) or its GitHub issues/PRs panes can't reach the instance at all. Copied verbatim
+    /// (nil stays nil → the default `gh`); the worktree then owns and can edit it like any other setting.
     static func forWorktree(
-        name: String, at url: URL, parentID: String, commands: [WorkspaceCommand]? = nil
+        name: String, at url: URL, parentID: String,
+        commands: [WorkspaceCommand]? = nil, ghCommand: String? = nil
     ) -> Workspace {
         Workspace(
             name: name,
             path: (url.path as NSString).abbreviatingWithTildeInPath,
+            ghCommand: ghCommand,
             parentID: parentID,
             commands: commands
         )

@@ -130,7 +130,14 @@ final class GitHubIssuesParserTests: XCTestCase {
     /// The list command fetches only open issues (#75), so closed issues never reach the pane. Guards
     /// against a regression that flips the filter back to `--state all`.
     func testCommandFetchesOnlyOpenIssues() {
-        XCTAssertTrue(GitHubIssuesReader.command.contains("--state open"))
+        XCTAssertTrue(GitHubIssuesReader.command(gh: "gh").contains("--state open"))
+    }
+
+    /// A per-workspace gh override (e.g. `ghe` for enterprise) leads the list command — it replaces the
+    /// `gh` prefix rather than being appended — so the workspace's aliased CLI runs.
+    func testCommandUsesTheGivenGhOverride() {
+        XCTAssertTrue(GitHubIssuesReader.command(gh: "ghe").hasPrefix("ghe issue list"))
+        XCTAssertFalse(GitHubIssuesReader.command(gh: "ghe").contains("gh issue list"))
     }
 
     /// `failureMessage` surfaces `gh`'s first readable stderr line for the empty state.
