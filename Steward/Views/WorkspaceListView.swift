@@ -16,6 +16,20 @@ struct WorkspaceListView: View {
     /// list changes (see `syncSelection`).
     @State private var selection: Workspace.ID?
 
+    /// Whether the sidebar is filtered to only *active* workspaces (f-102): those with a running pane
+    /// or a pending "needs attention" bell, plus any top-level workspace one of whose worktrees is
+    /// active, plus the current selection (so the workspace being viewed is never hidden — see
+    /// `sidebarItems`). Session-only (`@State`, not persisted): nothing is running right after launch, so
+    /// a remembered "active-only" would open onto a near-empty sidebar — every launch starts showing all.
+    /// Toggled from the sidebar toolbar's filter button.
+    @State private var showActiveOnly = false
+
+    /// Observed so the active-only filter (f-102) re-evaluates live as panes start/stop and bells fire —
+    /// `sidebarItems` reads this manager's `runningWorkspaceIDs`/`attentionWorkspaceIDs`. The rows already
+    /// observe it for their status dots; the list observes it too so filtered rows appear and disappear
+    /// as their activity changes. A shared singleton this view doesn't own, so `@ObservedObject`.
+    @ObservedObject private var sessions = TerminalSessionManager.shared
+
     /// App-wide code-editor soft-wrap toggle (#68). Backed by the shared `@AppStorage` key the
     /// editors read (`EditorPreferences.wrapLinesKey`), so the toolbar control and every editor
     /// stay in sync through `UserDefaults` without threading the value down the view tree.
@@ -329,9 +343,33 @@ struct WorkspaceListView: View {
     /// The flat, ordered list the sidebar renders: each top-level workspace immediately followed by
     /// its worktrees. Rebuilt from the store on each access; cheap for the handful of workspaces this
     /// app holds.
+    ///
+    /// Runs through `ActiveWorkspaceFilter` so the "active only" toggle (f-102) and the unfiltered
+    /// default share one code path: off passes an always-true predicate (every root, all worktrees);
+    /// on passes `active = running ∪ needs-attention`, keeping a root whose worktree is active and, under
+    /// it, only the active worktrees. `onMove`/`onDelete` offsets index this exact array — the handlers
+    /// recompute it — so filtering the rendered list and the handler list from one property keeps them
+    /// in lockstep (reordering is separately disabled while filtered; see `moveAction`).
+    ///
+    /// The current `selection` counts as active while filtering so the workspace the user is looking at
+    /// never drops out from under them: toggling the filter on with an inactive workspace selected keeps
+    /// its row (so `List` can't null the selection and collapse the detail), and clicking an
+    /// attention-only workspace — whose selection *clears* its attention — keeps its row instead of
+    /// vanishing under the click.
     private var sidebarItems: [SidebarItem] {
-        store.rootWorkspaces.flatMap { root in
-            [.workspace(root)] + store.worktrees(of: root.id).map { SidebarItem.worktree($0) }
+        let isActive: (Workspace.ID) -> Bool
+        if showActiveOnly {
+            let active = sessions.runningWorkspaceIDs.union(sessions.attentionWorkspaceIDs)
+            isActive = { active.contains($0) || $0 == selection }
+        } else {
+            isActive = { _ in true }
+        }
+        return ActiveWorkspaceFilter.visible(
+            roots: store.rootWorkspaces,
+            worktrees: { store.worktrees(of: $0) },
+            isActive: isActive
+        ).flatMap { entry in
+            [SidebarItem.workspace(entry.root)] + entry.worktrees.map(SidebarItem.worktree)
         }
     }
 
@@ -402,8 +440,14 @@ struct WorkspaceListView: View {
                 ? .handled : .ignored
         }
         .overlay {
-            if store.workspaces.isEmpty && store.loadError == nil {
-                emptyState
+            if store.loadError == nil {
+                if store.workspaces.isEmpty {
+                    emptyState
+                } else if showActiveOnly && sidebarItems.isEmpty {
+                    // The filter is on but nothing is active (f-102): show why the sidebar is blank rather
+                    // than an empty list, and point at the toggle. Distinct from the no-workspaces state.
+                    noActiveState
+                }
             }
         }
         // Surface worktree add/remove failures (e.g. git refusing to remove a dirty worktree #55).
@@ -458,6 +502,24 @@ struct WorkspaceListView: View {
                     Label("Archived Worktrees", systemImage: "archivebox")
                 }
                 .help("Show archived worktrees")
+            }
+            ToolbarItem {
+                // Toggle the active-only sidebar filter (f-102). A filled funnel + accent tint while on,
+                // an empty funnel while off, so the state reads at a glance. `.isSelected` conveys the
+                // on/off state to VoiceOver.
+                Button {
+                    showActiveOnly.toggle()
+                } label: {
+                    Label(
+                        "Show Only Active Workspaces",
+                        systemImage: showActiveOnly ? "line.3.horizontal.decrease.circle.fill"
+                            : "line.3.horizontal.decrease.circle")
+                }
+                .foregroundStyle(showActiveOnly ? Color.accentColor : Color.primary)
+                .accessibilityAddTraits(showActiveOnly ? .isSelected : [])
+                .help(showActiveOnly
+                    ? "Showing only active workspaces — click to show all"
+                    : "Show only active workspaces (running or needing attention)")
             }
             ToolbarItem {
                 Button(action: store.load) {
@@ -562,6 +624,17 @@ struct WorkspaceListView: View {
             Label("No Workspaces", systemImage: "square.stack.3d.up.slash")
         } description: {
             Text("Click + to choose a folder, or edit \(store.configURL.path) and Reload.")
+        }
+    }
+
+    /// Shown when the active-only filter (f-102) is on but no workspace is currently active, so the
+    /// sidebar would otherwise be blank. Names the filter as the reason and points back at the toolbar
+    /// toggle rather than leaving the user staring at an empty list.
+    private var noActiveState: some View {
+        ContentUnavailableView {
+            Label("No Active Workspaces", systemImage: "line.3.horizontal.decrease.circle")
+        } description: {
+            Text("No workspace is running or needs attention. Turn off the filter to show all.")
         }
     }
 
@@ -688,7 +761,11 @@ struct WorkspaceListView: View {
     /// affordance entirely (see the `List` for why). Built as closure literals (not method
     /// references in a ternary, which the type-checker can't coerce into the optional).
     private var moveAction: ((IndexSet, Int) -> Void)? {
-        guard store.canMutate else { return nil }
+        // Also disabled while the active-only filter hides rows (f-102): a drag's offsets index the
+        // filtered list, but `store.moveRoots` reorders the *full* root list — with roots missing, the
+        // translated ordinals wouldn't line up and a reorder could scramble the persisted order. Show-all
+        // is the only state where a drag is unambiguous.
+        guard store.canMutate, !showActiveOnly else { return nil }
         return { moveWorkspaces(from: $0, to: $1) }
     }
 
