@@ -126,14 +126,15 @@ struct WorkspaceListView: View {
                 // only when a workspace is open, where the editor exists.
                 //
                 // `.principal` places it after the leading title — macOS has no "immediately after
-                // the title" slot, and `.navigation` would land *before* it. The wrap toggle is a
-                // `.button`-styled `Toggle`: a compact button that tints when active (the default
-                // switch style rendered as a stray rounded pill). Its icon is the return-arrow wrap
-                // glyph (`arrow.turn.down.left`) — there is no `text.wrap` SF Symbol, and an
-                // unresolved name renders it blank. The `Label` text names it for VoiceOver.
-                // One centered (`.principal`) pill for the open workspace: the editor soft-wrap toggle
-                // (#68), then a divider, then the external-app bridges (#12) — jump the workspace folder
-                // out to VS Code, Finder, or a fresh external iTerm2. Gated on the *resolved* workspace
+                // the title" slot, and `.navigation` would land *before* it. The wrap control's icon is
+                // the return-arrow wrap glyph (`arrow.turn.down.left`) — there is no `text.wrap` SF
+                // Symbol, and an unresolved name renders it blank. The `Label` text names it for
+                // VoiceOver. (See the wrap `Button` below for why it's a plain icon button, not a
+                // `.button`-styled `Toggle` — #101.)
+                // One centered (`.principal`) pill for the open workspace: the command palette (#87),
+                // then the editor soft-wrap toggle button (#68), then the external-app bridges (#12) —
+                // jump the workspace folder out to VS Code, Finder, or a fresh external iTerm2 — and the
+                // layout defaults (#77), each cluster set off by a divider. Gated on the *resolved* workspace
                 // (not just `selection != nil`) so the whole group appears and disappears as one; a
                 // selected-but-unresolved id shows nothing rather than a half-populated pill.
                 .toolbar {
@@ -162,10 +163,20 @@ struct WorkspaceListView: View {
 
                                 Divider().frame(height: 16)
 
-                                Toggle(isOn: $wrapLines) {
+                                // Soft-wrap toggle (#68). A plain icon `Button` — matching the
+                                // external-app bridges beside it — rather than a `.toggleStyle(.button)`
+                                // Toggle, whose on-state draws an accent-filled prominent capsule that
+                                // balloons past the toolbar's height and dwarfs the sibling icons (#101).
+                                // Active state instead reads as an accent *tint* on the glyph, staying
+                                // the same size as the rest of the row. `.isSelected` keeps the on/off
+                                // state that the Toggle used to convey to VoiceOver.
+                                Button {
+                                    wrapLines.toggle()
+                                } label: {
                                     Label("Wrap Lines", systemImage: "arrow.turn.down.left")
                                 }
-                                .toggleStyle(.button)
+                                .foregroundStyle(wrapLines ? Color.accentColor : Color.primary)
+                                .accessibilityAddTraits(wrapLines ? .isSelected : [])
                                 .help(wrapLines ? "Disable line wrapping in the editor" : "Enable line wrapping in the editor")
 
                                 Divider().frame(height: 16)
@@ -212,6 +223,15 @@ struct WorkspaceListView: View {
                                 .help("Reset this workspace's pane layout to the saved default")
                             }
                             .labelStyle(.iconOnly)
+                            // Flat icon buttons (#101): the default toolbar button style draws a
+                            // prominent glass hover/press capsule per button under macOS Tahoe, which
+                            // balloons on hover and clashes with the flat row. `.plain` keeps them flat
+                            // and monochrome, so the only tinted glyph is the active wrap toggle. The
+                            // palette sets its own `.plain` internally, so it's unaffected.
+                            .buttonStyle(.plain)
+                            // Breathing room inside the OS toolbar capsule so neither the search box's
+                            // border (leading) nor the last icon (trailing) butts against its edge (#101).
+                            .padding(.horizontal, 10)
                         }
                     }
                 }
