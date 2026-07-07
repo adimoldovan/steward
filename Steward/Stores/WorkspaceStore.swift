@@ -305,9 +305,10 @@ final class WorkspaceStore: ObservableObject {
     }
 
     /// Replace the custom commands (#29) of the workspace with `id` and persist. Used by the
-    /// command pane's add/delete affordances. No-op if the id isn't present, or while `canMutate`
-    /// is false (the unparseable-config guard the other mutations share). Storing an empty array
-    /// keeps the `commands` key present-but-empty; that's harmless and decodes back to no buttons.
+    /// settings sheet's command management (f-105), committed alongside the other settings on Done.
+    /// No-op if the id isn't present, or while `canMutate` is false (the unparseable-config guard the
+    /// other mutations share). Storing an empty array keeps the `commands` key present-but-empty;
+    /// that's harmless and decodes back to no buttons.
     func setCommands(_ commands: [WorkspaceCommand], for id: Workspace.ID) {
         guard canMutate, let index = workspaces.firstIndex(where: { $0.id == id }) else { return }
         workspaces[index].commands = commands

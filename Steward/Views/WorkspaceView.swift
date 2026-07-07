@@ -64,11 +64,10 @@ struct WorkspaceView: View {
     /// `GitHubPullRequestsView`. Same supplier and nil conditions as `onOpenIssueInWorktree`.
     var onOpenPullRequestInWorktree: ((GitHubPullRequest) -> Void)?
 
-    /// Persist a new custom-command list for this workspace (#29), used by the commands pane's
-    /// add/delete. Supplied by `WorkspaceListView` (which owns the store); nil while the config is
-    /// unparseable, which disables the pane's "+" and delete. Reads the current commands off
-    /// `workspace.commandList` — the pane sends back the full replacement list.
-    var onUpdateCommands: (([WorkspaceCommand]) -> Void)?
+    /// Open this workspace's settings sheet, where commands are managed (f-105) — forwarded to the
+    /// commands pane's "+". Supplied by `WorkspaceListView` (which owns the sheet); nil while the config
+    /// is unparseable, which disables the pane's "+".
+    var onOpenSettings: (() -> Void)?
 
     /// The resolved session for `workspace`. Held in `@State` and populated from a `.task`
     /// rather than looked up in `body`: `session(for:)` lazily *creates and spawns* the
@@ -173,7 +172,7 @@ struct WorkspaceView: View {
                         WorkspaceCommandsView(
                             commands: workspace.commandList,
                             onRun: { session.shell.runInWorkspaceRoot($0.command) },
-                            onUpdateCommands: onUpdateCommands
+                            onOpenSettings: onOpenSettings
                         )
                     },
                     SplitView.Pane(minThickness: 120) {

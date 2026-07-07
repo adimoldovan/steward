@@ -199,4 +199,48 @@ final class CommandShortcutTests: XCTestCase {
         let invalid = WorkspaceCommand(name: "build", command: "make", shortcut: "nonsense")
         XCTAssertNil(invalid.parsedShortcut)
     }
+
+    // MARK: - shortcutDisplays(excluding:) — the command editor's duplicate-shortcut guard (f-105)
+
+    /// A nil exclusion (the add case) keeps every command's shortcut display, and commands without a
+    /// parseable shortcut contribute nothing.
+    func testShortcutDisplaysExcludingNilKeepsAll() {
+        let commands = [
+            WorkspaceCommand(name: "build", command: "make", shortcut: "cmd+b"),
+            WorkspaceCommand(name: "test", command: "make test", shortcut: "cmd+shift+t"),
+            WorkspaceCommand(name: "run", command: "make run"),           // no shortcut
+            WorkspaceCommand(name: "lint", command: "swiftlint", shortcut: "nonsense") // invalid
+        ]
+        XCTAssertEqual(commands.shortcutDisplays(), ["⌘B", "⇧⌘T"])
+        XCTAssertEqual(commands.shortcutDisplays(excluding: nil), ["⌘B", "⇧⌘T"])
+    }
+
+    /// Excluding an index drops that command's own shortcut — so editing it doesn't flag its unchanged
+    /// shortcut as a duplicate against itself.
+    func testShortcutDisplaysExcludesEditedCommand() {
+        let commands = [
+            WorkspaceCommand(name: "build", command: "make", shortcut: "cmd+b"),
+            WorkspaceCommand(name: "test", command: "make test", shortcut: "cmd+shift+t")
+        ]
+        XCTAssertEqual(commands.shortcutDisplays(excluding: 0), ["⇧⌘T"])
+        XCTAssertEqual(commands.shortcutDisplays(excluding: 1), ["⌘B"])
+    }
+
+    /// Displays are canonical, so shortcuts that render identically (`cmd+b` vs `CMD+B`) collapse to a
+    /// single entry — which is exactly what makes them collide in the editor's guard.
+    func testShortcutDisplaysAreCanonical() {
+        let commands = [
+            WorkspaceCommand(name: "a", command: "a", shortcut: "cmd+b"),
+            WorkspaceCommand(name: "b", command: "b", shortcut: "CMD+B")
+        ]
+        XCTAssertEqual(commands.shortcutDisplays(), ["⌘B"])
+    }
+
+    /// An out-of-range exclusion index (never equal to any offset) excludes nothing — a defensive
+    /// property so a stale index can't accidentally drop a real shortcut.
+    func testShortcutDisplaysOutOfRangeExclusionKeepsAll() {
+        let commands = [WorkspaceCommand(name: "build", command: "make", shortcut: "cmd+b")]
+        XCTAssertEqual(commands.shortcutDisplays(excluding: 5), ["⌘B"])
+        XCTAssertEqual(commands.shortcutDisplays(excluding: -1), ["⌘B"])
+    }
 }

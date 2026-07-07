@@ -537,11 +537,12 @@ struct WorkspaceListView: View {
             )
         }
         // The per-workspace settings sheet (#94, #95): the issues/PR toggles, issue source, Fizzy board
-        // id, and gh-command override for the right-clicked workspace. Edits are committed together on
-        // Done through `store.setWorkspaceSettings`, which reloads the detail (the store publishes a new
-        // workspace value) so the panes react immediately.
+        // id, gh-command override, and the custom commands (f-105) for the right-clicked workspace (or
+        // the workspace whose commands "+" was clicked). Edits are committed together on Done: the
+        // settings fields through `store.setWorkspaceSettings` and the commands through `store.setCommands`
+        // — two focused writes that the store publishes, so the detail's panes react immediately.
         .sheet(item: $settingsWorkspace) { workspace in
-            WorkspaceSettingsView(workspace: workspace) { issuesEnabled, pullRequestsFilter, issueSource, fizzyBoardID, ghCommand in
+            WorkspaceSettingsView(workspace: workspace) { issuesEnabled, pullRequestsFilter, issueSource, fizzyBoardID, ghCommand, commands in
                 store.setWorkspaceSettings(
                     issuesEnabled: issuesEnabled,
                     pullRequestsFilter: pullRequestsFilter,
@@ -549,6 +550,11 @@ struct WorkspaceListView: View {
                     fizzyBoardID: fizzyBoardID,
                     ghCommand: ghCommand,
                     for: workspace.id)
+                // Only rewrite commands when they actually changed, so a settings-only Done doesn't
+                // trigger a second file write and detail re-publish for an untouched command list.
+                if commands != workspace.commandList {
+                    store.setCommands(commands, for: workspace.id)
+                }
             }
         }
         // Confirm before archiving a *dirty* worktree (#89): archiving keeps it on disk now, but the
@@ -733,13 +739,12 @@ struct WorkspaceListView: View {
                 // Same gate for the PRs-pane "open in a new worktree" (#82).
                 onOpenPullRequestInWorktree: repoParent(of: workspace) != nil
                     ? { openPullRequestInWorktree($0, on: workspace) } : nil,
-                // Persist custom-command edits (#29) for this specific workspace. Gated on
-                // `canMutate` like the other affordances: nil while the config is unparseable
-                // disables the pane's "+" and delete rather than letting the store's guard
-                // silently drop the change. The closure captures the id so a mid-edit selection
-                // change still writes to the right workspace.
-                onUpdateCommands: store.canMutate
-                    ? { store.setCommands($0, for: workspace.id) } : nil
+                // Open this workspace's settings sheet from the commands pane's "+" (f-105), where
+                // commands are managed. Gated on `canMutate` like the row's "Workspace Settings…"
+                // menu: nil while the config is unparseable disables the pane's "+" rather than
+                // opening a sheet whose edits the store's guard would drop.
+                onOpenSettings: store.canMutate
+                    ? { settingsWorkspace = workspace } : nil
             )
                 .id(workspace.id)
                 // The workspace name as the plain titlebar title (not inside a toolbar pill). Kept on

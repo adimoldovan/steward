@@ -149,3 +149,18 @@ extension WorkspaceCommand {
         shortcut.flatMap(CommandShortcut.init(parsing:))
     }
 }
+
+extension Array where Element == WorkspaceCommand {
+    /// The canonical display strings of the commands' keyboard shortcuts (#90), used by the command
+    /// editor (f-105) to reject a shortcut that would render identically to another command's but only
+    /// ever fire one of them. Keyed by `display`, so `cmd+b` and `CMD+B` collapse to one entry.
+    ///
+    /// `excluding` drops the command at that index — the one being edited — so its own unchanged
+    /// shortcut isn't flagged as a duplicate against itself. A nil (or out-of-range) index excludes
+    /// none, which is what the add case wants. Commands without a parseable shortcut contribute nothing.
+    func shortcutDisplays(excluding index: Int? = nil) -> Set<String> {
+        Set(enumerated().compactMap { offset, command in
+            offset == index ? nil : command.parsedShortcut?.display
+        })
+    }
+}
