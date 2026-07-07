@@ -386,6 +386,53 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
         applyAppColors()
     }
 
+    // MARK: - Suppress spurious resizes during re-parenting (f-110)
+
+    /// The most recent frame size that `setFrameSize` declined to forward because the view was
+    /// detached (or the size was degenerate). Applied once, on the next window attach, so a size
+    /// SwiftUI computed *while re-parenting* is never lost — it's the definitive post-switch/cold-
+    /// launch size, and without replaying it here the terminal could stay stuck at its old size if
+    /// SwiftUI's layout, having already "assigned" it, doesn't reassign the same value post-attach.
+    /// nil once forwarded or once there's nothing pending.
+    private var pendingFrameSize: NSSize?
+
+    /// Gate SwiftTerm's resize path against the transient, meaningless frames AppKit hands this
+    /// view while it is re-parented across a workspace switch.
+    ///
+    /// SwiftUI keys the detail view by workspace id, so switching workspaces tears down and
+    /// rebuilds `WorkspaceView` while this terminal `NSView` is retained and moved out of one view
+    /// hierarchy and into the next. During that move AppKit sizes the view to throwaway values —
+    /// zero-height while detached, then whatever the fresh split hands it — before it settles.
+    /// SwiftTerm's `setFrameSize` turns *every* such value into `terminal.resize`, which pushes a
+    /// new pty window size (`TIOCSWINSZ`) and so SIGWINCHes the child. A shell prompt or TUI that
+    /// redraws on SIGWINCH can answer with `ESC[3J` (erase-including-scrollback), which SwiftTerm
+    /// faithfully honors by trimming the buffer down to the visible viewport — the "scrollback is
+    /// lost on switch" bug. Plain shells don't emit `ESC[3J`, which is why it only bites *sometimes*
+    /// (it depends on what's running in the pane); the claude pane is immune (alternate buffer, no
+    /// scrollback). The terminal's size only matters while it is on screen, so drop these transient
+    /// sizes here and replay the last dropped one on the next attach (see `pendingFrameSize` /
+    /// `viewDidMoveToWindow`). A same-size switch thus causes *no* resize at all — the ideal — while
+    /// the on-screen degenerate case (a 1-row frame while attached) can't arise: both terminal panes
+    /// carry a `minThickness` in `WorkspaceView`, so an attached pane is never sized to one row.
+    override func setFrameSize(_ newSize: NSSize) {
+        guard Self.shouldForwardResize(hasWindow: window != nil, size: newSize) else {
+            // Remember only a usable size to replay on attach; a degenerate one carries no
+            // information and would just resize the terminal to garbage.
+            if newSize.width > 0, newSize.height > 0 { pendingFrameSize = newSize }
+            return
+        }
+        pendingFrameSize = nil
+        super.setFrameSize(newSize)
+    }
+
+    /// Whether a frame-size change should reach SwiftTerm's resize path (and thus SIGWINCH the
+    /// child). False for the transient sizes seen mid re-parent: detached from any window, or a
+    /// non-positive dimension handed during a layout pass. Pure so the decision is unit-testable
+    /// without a live window (f-110).
+    static func shouldForwardResize(hasWindow: Bool, size: NSSize) -> Bool {
+        hasWindow && size.width > 0 && size.height > 0
+    }
+
     // MARK: - Scroll-wheel forwarding for mouse-tracking programs
     //
     // SwiftTerm's `scrollWheel` only ever scrolls its *local* buffer and never reports
@@ -436,6 +483,15 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
             unregisterFromSharedMonitors()
         } else {
             registerWithSharedMonitors()
+            // Apply a size that arrived while detached (f-110). `setFrameSize` dropped it to avoid
+            // SIGWINCHing the child mid-switch; replay it now that the view is on screen so the
+            // terminal lands at its real size rather than staying stuck at the pre-switch one. A
+            // no-op when nothing was dropped, or when the dropped size already matches (SwiftTerm's
+            // resize early-returns on an unchanged cols/rows), so a same-size switch stays SIGWINCH-free.
+            if let pending = pendingFrameSize {
+                pendingFrameSize = nil
+                super.setFrameSize(pending)
+            }
             // Honor a pending focus request now that a window exists (f-107, cold-launch path).
             // One-shot: clear both before firing so a later detach/reattach doesn't silently steal
             // focus back, then notify so the owner can settle the active-pane highlight.
