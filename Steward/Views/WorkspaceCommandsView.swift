@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The custom-commands pane (#29): a compact bar of one-click command buttons with an always-present
@@ -47,8 +48,9 @@ struct WorkspaceCommandsView: View {
         .background(.bar)
     }
 
-    /// One command button. Running is its only action; add/edit/delete moved to the settings sheet
-    /// (f-105), so there's no bar-local context menu.
+    /// One command button. Clicking runs the command; add/edit/delete moved to the settings sheet
+    /// (f-105). A right-click context menu offers "Copy command", which puts the shell command text
+    /// (not the button label) on the pasteboard so it can be pasted into a terminal or config.
     private func commandButton(_ command: WorkspaceCommand) -> some View {
         Button {
             onRun(command)
@@ -57,6 +59,25 @@ struct WorkspaceCommandsView: View {
                 .lineLimit(1)
         }
         .help(helpText(for: command))
+        .contextMenu {
+            Button("Copy command") { copyCommand(command) }
+        }
+    }
+
+    /// The "Copy command" context-menu action: write the command's shell text to the general
+    /// pasteboard. Delegates to `writeCommand(_:to:)` so the copy mechanism can be unit-tested against
+    /// a scratch pasteboard (mirroring `TerminalPaneView.copySelection`).
+    private func copyCommand(_ command: WorkspaceCommand) {
+        Self.writeCommand(command, to: .general)
+    }
+
+    /// Write a command's shell text to `pasteboard`, clear-then-set. Copies `command.command` (the
+    /// runnable text), not `command.name` (the label) — the invariant worth locking down in a test.
+    /// Static and pasteboard-injectable so tests can pass a throwaway board instead of the shared
+    /// system clipboard.
+    static func writeCommand(_ command: WorkspaceCommand, to pasteboard: NSPasteboard) {
+        pasteboard.clearContents()
+        pasteboard.setString(command.command, forType: .string)
     }
 
     /// The button's tooltip: the shell command it runs, plus its keyboard shortcut (#90) in parentheses
