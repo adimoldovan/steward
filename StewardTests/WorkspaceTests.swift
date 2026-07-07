@@ -16,6 +16,21 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(off.showsIssues)
     }
 
+    /// The auto-pull toggle (f-103) defaults to *on* when absent (nil), and otherwise reflects the
+    /// stored value. `autoPullsOnActivate` is what gates the on-activate pull, so this pins the default
+    /// a hand-written/older config (no `autoPullOnActivate` key) relies on.
+    func testAutoPullDefaultsToOnWhenAbsent() {
+        let untouched = Workspace(id: "a", name: "Alpha", path: "~/a")
+        XCTAssertNil(untouched.autoPullOnActivate)
+        XCTAssertTrue(untouched.autoPullsOnActivate)
+
+        let off = Workspace(id: "b", name: "Bravo", path: "~/b", autoPullOnActivate: false)
+        XCTAssertFalse(off.autoPullsOnActivate)
+
+        let on = Workspace(id: "c", name: "Charlie", path: "~/c", autoPullOnActivate: true)
+        XCTAssertTrue(on.autoPullsOnActivate)
+    }
+
     /// The PR filter (#99) defaults to `.mine` when absent, reflects a stored filter when set, and — for
     /// configs written before the filter existed — falls back to the legacy `pullRequestsEnabled` bool
     /// (`false` → none, else → mine). `showsPullRequests` tracks it: on unless the filter is none.

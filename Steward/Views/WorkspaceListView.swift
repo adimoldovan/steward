@@ -62,6 +62,11 @@ struct WorkspaceListView: View {
     /// `changeCount` drives `branchDetector.refresh` below.
     @StateObject private var branchWatcher = WorktreeBranchWatcher()
 
+    /// Fast-forward-pulls a workspace's branch from origin when it becomes active (f-103). Driven from
+    /// the same `onAppear`/selection/foreground hooks that refresh git status; it throttles and runs the
+    /// pull off-main itself, so calling `activate` on every tick is cheap.
+    @StateObject private var autoPull = AutoPullCoordinator()
+
     /// The worktree whose branch the rename sheet is editing (#72), or nil when the sheet is closed.
     /// Held alongside `renameText` (the field's live value) so the alert — attached once to the whole
     /// list — knows which worktree to act on when confirmed.
@@ -270,6 +275,10 @@ struct WorkspaceListView: View {
             gitDetector.refresh(store.workspaces)
             branchDetector.refresh(store.workspaces)
             branchWatcher.sync(watchedRepoGitDirs)
+            // A successful auto-pull moves HEAD; nudge the branch labels/badges without waiting for the
+            // `.git` watcher to tick. Set here (not at init) so it captures the current detector.
+            autoPull.onDidPull = { branchDetector.refresh(store.workspaces) }
+            if controlActiveState != .inactive { autoPull.activate(selectedWorkspace) }
             // Re-read on appear so a second window (or a relaunch) picks up a default saved elsewhere:
             // the value lives in shared UserDefaults, which SwiftUI doesn't observe. It only ever goes
             // false→true in practice, so a refresh on appear is enough to close the multi-window gap.
@@ -289,7 +298,12 @@ struct WorkspaceListView: View {
         // Tell the session manager which workspace is in the foreground so it can clear that
         // workspace's attention dot and ignore bells the user can already see (#33). Re-run
         // when the selection changes or the app moves between active and inactive.
-        .onChange(of: selection) { updateForeground() }
+        .onChange(of: selection) {
+            updateForeground()
+            // Selecting a workspace makes it active — auto-pull it (f-103), but only while the app is
+            // frontmost, matching the "foreground workspace" notion `updateForeground` computes.
+            if controlActiveState != .inactive { autoPull.activate(selectedWorkspace) }
+        }
         .onChange(of: controlActiveState) {
             updateForeground()
             // Returning to the app re-checks git status: a folder may have been `git init`-ed
@@ -298,6 +312,7 @@ struct WorkspaceListView: View {
                 purgeExpiredArchives()
                 gitDetector.refresh(store.workspaces)
                 branchDetector.refresh(store.workspaces)
+                autoPull.activate(selectedWorkspace)
             }
         }
         .onChange(of: store.idleEviction) { applyIdleEvictionConfig() }
@@ -542,13 +557,14 @@ struct WorkspaceListView: View {
         // settings fields through `store.setWorkspaceSettings` and the commands through `store.setCommands`
         // — two focused writes that the store publishes, so the detail's panes react immediately.
         .sheet(item: $settingsWorkspace) { workspace in
-            WorkspaceSettingsView(workspace: workspace) { issuesEnabled, pullRequestsFilter, issueSource, fizzyBoardID, ghCommand, commands in
+            WorkspaceSettingsView(workspace: workspace) { issuesEnabled, pullRequestsFilter, issueSource, fizzyBoardID, ghCommand, autoPullOnActivate, commands in
                 store.setWorkspaceSettings(
                     issuesEnabled: issuesEnabled,
                     pullRequestsFilter: pullRequestsFilter,
                     issueSource: issueSource,
                     fizzyBoardID: fizzyBoardID,
                     ghCommand: ghCommand,
+                    autoPullOnActivate: autoPullOnActivate,
                     for: workspace.id)
                 // Only rewrite commands when they actually changed, so a settings-only Done doesn't
                 // trigger a second file write and detail re-publish for an untouched command list.

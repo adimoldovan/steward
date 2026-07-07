@@ -17,10 +17,16 @@ enum GitProcess {
     /// is signalled to terminate so it doesn't keep churning to completion only to have its result
     /// discarded. The continuation still resumes — with whatever the killed process produced — so the
     /// `async` call always returns; callers guard on `Task.isCancelled` to drop the stale result.
+    ///
+    /// `environment`, when non-nil, is layered *onto* the inherited process environment (so PATH and
+    /// the like survive) rather than replacing it. The auto-pull (#f-103) uses it to force
+    /// non-interactive git — a network `git pull` that needs credentials must fail fast instead of
+    /// blocking on a passphrase/askpass prompt the app can never answer.
     static func run(
         _ arguments: [String],
         in directory: URL,
-        mergingStandardError: Bool = false
+        mergingStandardError: Bool = false,
+        environment: [String: String]? = nil
     ) async -> (status: Int32, stdout: Data)? {
         let handle = ProcessHandle()
         return await withTaskCancellationHandler {
@@ -30,6 +36,10 @@ enum GitProcess {
                     process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
                     process.arguments = arguments
                     process.currentDirectoryURL = directory
+                    if let environment {
+                        process.environment = ProcessInfo.processInfo.environment.merging(
+                            environment) { _, new in new }
+                    }
                     let output = Pipe()
                     process.standardOutput = output
                     if mergingStandardError {

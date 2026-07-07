@@ -331,12 +331,16 @@ final class WorkspaceStore: ObservableObject {
     /// `ghCommand` is the CLI run in place of `gh` for this workspace's GitHub operations (e.g. `ghe` for
     /// an enterprise instance); the sheet passes it already trimmed, nil-collapsed when blank, so an
     /// emptied field drops the key rather than storing `""`.
+    ///
+    /// `autoPullOnActivate` (f-103) is whether this workspace fast-forward-pulls from origin when it
+    /// becomes active; stored as a plain bool from the sheet's toggle.
     func setWorkspaceSettings(
         issuesEnabled: Bool,
         pullRequestsFilter: PullRequestFilter,
         issueSource: IssueSource,
         fizzyBoardID: String,
         ghCommand: String?,
+        autoPullOnActivate: Bool,
         for id: Workspace.ID
     ) {
         guard canMutate, let index = workspaces.firstIndex(where: { $0.id == id }) else { return }
@@ -346,6 +350,7 @@ final class WorkspaceStore: ObservableObject {
         workspaces[index].issueSource = issueSource
         workspaces[index].fizzyBoardID = fizzyBoardID
         workspaces[index].ghCommand = ghCommand
+        workspaces[index].autoPullOnActivate = autoPullOnActivate
         save()
     }
 

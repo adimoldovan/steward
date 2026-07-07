@@ -291,7 +291,7 @@ final class WorkspaceStoreTests: XCTestCase {
 
         store.setWorkspaceSettings(
             issuesEnabled: false, pullRequestsFilter: .all,
-            issueSource: .github, fizzyBoardID: "", ghCommand: nil, for: "a")
+            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true, for: "a")
 
         let reloaded = WorkspaceStore(configURL: configURL).workspaces
         let a = reloaded.first { $0.id == "a" }
@@ -321,7 +321,7 @@ final class WorkspaceStoreTests: XCTestCase {
 
         store.setWorkspaceSettings(
             issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .github, fizzyBoardID: "", ghCommand: nil, for: "a")
+            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true, for: "a")
 
         let a = WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "a" }
         XCTAssertNil(a?.pullRequestsEnabled)
@@ -337,7 +337,7 @@ final class WorkspaceStoreTests: XCTestCase {
 
         store.setWorkspaceSettings(
             issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .fizzy, fizzyBoardID: "board-123", ghCommand: nil, for: "a")
+            issueSource: .fizzy, fizzyBoardID: "board-123", ghCommand: nil, autoPullOnActivate: true, for: "a")
 
         let a = WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "a" }
         XCTAssertEqual(a?.issueSource, .fizzy)
@@ -355,10 +355,10 @@ final class WorkspaceStoreTests: XCTestCase {
 
         store.setWorkspaceSettings(
             issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .github, fizzyBoardID: "", ghCommand: "ghe", for: "a")
+            issueSource: .github, fizzyBoardID: "", ghCommand: "ghe", autoPullOnActivate: true, for: "a")
         store.setWorkspaceSettings(
             issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .github, fizzyBoardID: "", ghCommand: nil, for: "b")
+            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true, for: "b")
 
         let reloaded = WorkspaceStore(configURL: configURL).workspaces
         let a = reloaded.first { $0.id == "a" }
@@ -408,6 +408,29 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(workspace.resolvedPullRequestsFilter, .mine)
         XCTAssertEqual(workspace.resolvedIssueSource, .github)
         XCTAssertNil(workspace.fizzyBoard)
+        XCTAssertNil(workspace.autoPullOnActivate)
+        XCTAssertTrue(workspace.autoPullsOnActivate)
+    }
+
+    /// `setWorkspaceSettings` persists the auto-pull toggle (f-103) for the targeted workspace and it
+    /// round-trips through a reload; the other workspace keeps its default (nil → on).
+    func testSetWorkspaceSettingsPersistsAutoPull() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
+        store.add(Workspace(id: "b", name: "Bravo", path: "~/b"))
+
+        store.setWorkspaceSettings(
+            issuesEnabled: true, pullRequestsFilter: .mine,
+            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: false, for: "a")
+
+        let reloaded = WorkspaceStore(configURL: configURL).workspaces
+        let a = reloaded.first { $0.id == "a" }
+        XCTAssertEqual(a?.autoPullOnActivate, false)
+        XCTAssertFalse(a?.autoPullsOnActivate ?? true)
+        // The untouched workspace keeps its default (nil → on).
+        let b = reloaded.first { $0.id == "b" }
+        XCTAssertNil(b?.autoPullOnActivate)
+        XCTAssertTrue(b?.autoPullsOnActivate ?? false)
     }
 
     /// `setWorkspaceSettings` for an unknown id is a no-op — it neither crashes nor rewrites the file.
@@ -417,7 +440,7 @@ final class WorkspaceStoreTests: XCTestCase {
 
         store.setWorkspaceSettings(
             issuesEnabled: false, pullRequestsFilter: .noPullRequests,
-            issueSource: .fizzy, fizzyBoardID: "x", ghCommand: "ghe", for: "missing")
+            issueSource: .fizzy, fizzyBoardID: "x", ghCommand: "ghe", autoPullOnActivate: true, for: "missing")
 
         let a = WorkspaceStore(configURL: configURL).workspaces.first
         XCTAssertNil(a?.issuesEnabled)
@@ -434,7 +457,7 @@ final class WorkspaceStoreTests: XCTestCase {
 
         store.setWorkspaceSettings(
             issuesEnabled: false, pullRequestsFilter: .noPullRequests,
-            issueSource: .fizzy, fizzyBoardID: "x", ghCommand: "ghe", for: "a")
+            issueSource: .fizzy, fizzyBoardID: "x", ghCommand: "ghe", autoPullOnActivate: true, for: "a")
 
         XCTAssertEqual(try String(contentsOf: configURL, encoding: .utf8), "{ not valid json5 [")
     }

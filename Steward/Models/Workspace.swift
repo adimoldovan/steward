@@ -87,6 +87,14 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// hand-written/older configs, so it decodes to nil (active) without a format migration.
     var archivedAt: Date?
 
+    /// Whether this workspace fast-forward-pulls its current branch from origin when it becomes the
+    /// active workspace (f-103) — the app returning to the foreground, or the user selecting this
+    /// workspace. Toggled from the per-workspace settings sheet. Absent in hand-written/older configs,
+    /// so it decodes to nil, which reads as *on* — read `autoPullsOnActivate` for the nil-collapsed
+    /// value. Only a branch that has a configured upstream is pulled, and only with `--ff-only`, so it
+    /// never merges or touches a diverged/detached tree; failures are silent (see `GitPullService`).
+    var autoPullOnActivate: Bool?
+
     init(
         id: String = UUID().uuidString,
         name: String,
@@ -101,7 +109,8 @@ struct Workspace: Identifiable, Codable, Hashable {
         pullRequestsFilter: PullRequestFilter? = nil,
         issueSource: IssueSource? = nil,
         fizzyBoardID: String? = nil,
-        archivedAt: Date? = nil
+        archivedAt: Date? = nil,
+        autoPullOnActivate: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -117,6 +126,7 @@ struct Workspace: Identifiable, Codable, Hashable {
         self.issueSource = issueSource
         self.fizzyBoardID = fizzyBoardID
         self.archivedAt = archivedAt
+        self.autoPullOnActivate = autoPullOnActivate
     }
 
     /// Whether this worktree is archived (#89) — has an `archivedAt` timestamp. Archived worktrees are
@@ -144,6 +154,12 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// workspace that never touched the setting) reads as *on*. Keeps every reader from re-spelling the
     /// `?? true` default.
     var showsIssues: Bool { issuesEnabled ?? true }
+
+    /// Whether this workspace auto-pulls from origin when it becomes active (f-103), collapsing the
+    /// optional `autoPullOnActivate` to a plain Bool: an absent value (hand-written/older config, or a
+    /// workspace that never touched the setting) reads as *on*. Keeps every reader from re-spelling the
+    /// `?? true` default.
+    var autoPullsOnActivate: Bool { autoPullOnActivate ?? true }
 
     /// Whether the GitHub pull-requests pane should fetch and show for this workspace — true unless the
     /// filter resolves to `.noPullRequests` (#99). Layout code reads this to gate the pane's presence;

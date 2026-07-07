@@ -23,6 +23,7 @@ struct WorkspaceSettingsView: View {
         _ issueSource: IssueSource,
         _ fizzyBoardID: String,
         _ ghCommand: String?,
+        _ autoPullOnActivate: Bool,
         _ commands: [WorkspaceCommand]
     ) -> Void
 
@@ -48,6 +49,10 @@ struct WorkspaceSettingsView: View {
     /// enterprise instance). Seeded from the stored value; empty means "use the default `gh`".
     @State private var ghCommand: String
 
+    /// Live auto-pull toggle (f-103), seeded from `autoPullsOnActivate` (on for an untouched
+    /// workspace). When on, the workspace fast-forward-pulls its branch from origin on activation.
+    @State private var autoPullOnActivate: Bool
+
     /// The workspace's custom commands (f-105), seeded from `commandList` and edited in place by the
     /// Commands section's add/edit/delete. Like the other fields, changes stay local until Done, so
     /// Cancel discards them. Commands are keyed by position (no id), matching how the bar renders them.
@@ -65,6 +70,7 @@ struct WorkspaceSettingsView: View {
             _ issueSource: IssueSource,
             _ fizzyBoardID: String,
             _ ghCommand: String?,
+            _ autoPullOnActivate: Bool,
             _ commands: [WorkspaceCommand]
         ) -> Void
     ) {
@@ -75,6 +81,7 @@ struct WorkspaceSettingsView: View {
         _issueSource = State(initialValue: workspace.resolvedIssueSource)
         _fizzyBoardID = State(initialValue: workspace.fizzyBoardID ?? "")
         _ghCommand = State(initialValue: workspace.ghCommand ?? "")
+        _autoPullOnActivate = State(initialValue: workspace.autoPullsOnActivate)
         _commands = State(initialValue: workspace.commandList)
     }
 
@@ -131,6 +138,16 @@ struct WorkspaceSettingsView: View {
                     Text("Command run for this workspace's GitHub issues, pull requests, and PR checkout. Leave blank for the default gh; set an alias like ghe to reach an enterprise GitHub instance.")
                 }
 
+                // Auto-pull (f-103): its own section, not scoped to the GitHub/issues controls — it acts
+                // on the local git repo regardless of the issue source or PR settings.
+                Section {
+                    Toggle("Auto-pull from origin on activate", isOn: $autoPullOnActivate)
+                } header: {
+                    Text("Git")
+                } footer: {
+                    Text("When this workspace becomes active, fast-forward its current branch from origin if that branch tracks an upstream. Only ever fast-forwards (never merges) and does nothing on a diverged or untracked branch; failures are silent.")
+                }
+
                 // The commands the bar shows between the two terminals (f-105). This is the one place to
                 // add/edit/remove them — the bar's "+" opens this sheet — so a mistyped command no longer
                 // needs a hand-edit of the JSON.
@@ -163,7 +180,7 @@ struct WorkspaceSettingsView: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Done") {
-                    onSave(issuesEnabled, pullRequestsFilter, issueSource, trimmedBoardID, trimmedGhCommand, commands)
+                    onSave(issuesEnabled, pullRequestsFilter, issueSource, trimmedBoardID, trimmedGhCommand, autoPullOnActivate, commands)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
