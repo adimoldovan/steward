@@ -500,24 +500,10 @@ struct WorkspaceListView: View {
                     Text("Rename this worktree's git branch. The worktree folder is unchanged.")
                 }
         }
+        // Only the active-only filter stays in the sidebar toolbar (card-#109); Add Workspace,
+        // Archived Worktrees, and Reload moved to the menu bar (see `WorkspaceMenuCommands`), driven
+        // through the `.focusedSceneValue` published below.
         .toolbar {
-            ToolbarItem {
-                Button(action: addWorkspace) {
-                    Label("Add Workspace", systemImage: "plus")
-                }
-                // Disabled while the config is unparseable: `store.add` would no-op behind
-                // `guard canMutate`, so offering the picker would silently discard the choice.
-                .disabled(!store.canMutate)
-                .help("Add a workspace by choosing a folder")
-            }
-            ToolbarItem {
-                Button {
-                    showingArchive = true
-                } label: {
-                    Label("Archived Worktrees", systemImage: "archivebox")
-                }
-                .help("Show archived worktrees")
-            }
             ToolbarItem {
                 // Toggle the active-only sidebar filter (f-102). A filled funnel + accent tint while on,
                 // an empty funnel while off, so the state reads at a glance. `.isSelected` conveys the
@@ -536,13 +522,17 @@ struct WorkspaceListView: View {
                     ? "Showing only active workspaces — click to show all"
                     : "Show only active workspaces (running or needing attention)")
             }
-            ToolbarItem {
-                Button(action: store.load) {
-                    Label("Reload", systemImage: "arrow.clockwise")
-                }
-                .help("Reload workspaces from \(store.configURL.path)")
-            }
         }
+        // Publish the workspace-management actions to the menu bar (card-#109). `canAdd` mirrors the
+        // old ＋ button's `store.canMutate` gate; the archive action opens the same sheet the toolbar
+        // button did. Scene-scoped so the key window's actions back the menu regardless of which
+        // subview holds keyboard focus.
+        .focusedSceneValue(\.workspaceMenuActions, WorkspaceMenuActions(
+            canAdd: store.canMutate,
+            addWorkspace: addWorkspace,
+            showArchived: { showingArchive = true },
+            reload: store.load
+        ))
         // The archive modal (#89): every archived worktree with unarchive / permanent-delete actions.
         .sheet(isPresented: $showingArchive) {
             ArchivedWorktreesView(
@@ -639,13 +629,14 @@ struct WorkspaceListView: View {
             .listRowSeparator(.hidden)
     }
 
-    /// First-run / no-workspaces guidance. Either use the toolbar "+" to pick a folder, or
-    /// hand-edit the JSON5 config (then Reload / relaunch to pick it up).
+    /// First-run / no-workspaces guidance. Either use File ▸ Add Workspace to pick a folder, or
+    /// hand-edit the JSON5 config (then File ▸ Reload Workspaces / relaunch to pick it up) — both
+    /// moved to the menu bar in card-#109.
     private var emptyState: some View {
         ContentUnavailableView {
             Label("No Workspaces", systemImage: "square.stack.3d.up.slash")
         } description: {
-            Text("Click + to choose a folder, or edit \(store.configURL.path) and Reload.")
+            Text("Choose File ▸ Add Workspace to pick a folder, or edit \(store.configURL.path) and reload it from the File menu.")
         }
     }
 

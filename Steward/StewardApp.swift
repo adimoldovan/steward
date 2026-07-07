@@ -16,6 +16,11 @@ struct StewardApp: App {
             WorkspaceListView(store: store)
                 .frame(minWidth: 900, minHeight: 520)
         }
+        // The workspace-management menu items (card-#109), moved off the sidebar toolbar. Their
+        // actions are reached through the focused `WorkspaceListView`'s `WorkspaceMenuActions`.
+        .commands {
+            WorkspaceMenuCommands()
+        }
     }
 
     /// The workspace config location. Overridable via the `STEWARD_CONFIG_PATH` environment
