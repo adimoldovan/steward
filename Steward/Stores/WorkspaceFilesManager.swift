@@ -58,6 +58,15 @@ final class WorkspaceFilesManager {
         sessions.values.flatMap(\.documents.dirtyDocuments)
     }
 
+    /// Every open buffer with unsaved edits belonging to any of `ids` — `dirtyDocuments` scoped to a
+    /// subset of workspaces. The workspace-delete guard (f-82) reads this to decide whether deleting
+    /// the selected workspace (and its worktree children, whose ids are included) would silently
+    /// discard work. Only sessions already created hold buffers, so a workspace never opened this run
+    /// contributes none.
+    func dirtyDocuments(in ids: Set<Workspace.ID>) -> [FileDocument] {
+        ids.compactMap { sessions[$0] }.flatMap(\.documents.dirtyDocuments)
+    }
+
     /// Forget the workspace's files session and drop its persisted open files — called when the
     /// workspace is deleted, so a later workspace reusing the id doesn't inherit stale tabs.
     func evict(_ id: Workspace.ID) {

@@ -125,6 +125,86 @@ final class WorkspaceEvictorTests: XCTestCase {
         assertSplitLayoutEvicted(for: "a")
     }
 
+    // MARK: - confirmAndEvict (f-82)
+
+    /// A workspace with a real file so an editable buffer can be opened and dirtied — the scoped
+    /// dirty-document set `confirmAndEvict` hands the prompt.
+    private func makeWorkspaceWithDirtyBuffer(
+        id: String, in files: WorkspaceFilesManager
+    ) async throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("steward-evictor-\(id)-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("file.txt")
+        try "v1".write(to: url, atomically: true, encoding: .utf8)
+        let doc = files.session(for: id).documents.document(for: url)
+        await doc.settle()   // the read is off-main (#25) — settle before editing so it goes dirty
+        doc.text = "edited"
+        XCTAssertTrue(doc.isDirty)
+        return url
+    }
+
+    /// When the prompt cancels, nothing is evicted and `false` is returned — the fix for f-82: a Cancel
+    /// on the unsaved-changes alert leaves the actual dirty buffer (and the whole session) intact so no
+    /// edit is lost. Driven end-to-end with a real dirty buffer, since preserving that edit is the whole
+    /// point of the guard.
+    func testConfirmAndEvictAbortLeavesEverythingIntact() async throws {
+        let terminals = TerminalSessionManager()
+        let files = WorkspaceFilesManager(defaults: defaults)
+        _ = terminals.session(for: makeWorkspace(id: "a"))
+        let fileURL = try await makeWorkspaceWithDirtyBuffer(id: "a", in: files)
+        seedSplitLayout(for: "a")
+
+        let proceed = WorkspaceEvictor.confirmAndEvict(
+            ids: ["a"], terminals: terminals, files: files, defaults: defaults, confirm: { _ in false })
+
+        XCTAssertFalse(proceed, "a cancelled prompt must report the delete should not proceed")
+        XCTAssertTrue(terminals.hasSession(for: "a"), "terminal session survives an aborted delete")
+        XCTAssertTrue(files.hasSession(for: "a"), "files session survives an aborted delete")
+        XCTAssertTrue(files.session(for: "a").documents.document(for: fileURL).isDirty,
+                      "the unsaved edit is preserved — the guard's core promise")
+        assertSplitLayoutSurvives(for: "a")
+    }
+
+    /// When the prompt proceeds, every workspace in the set is evicted and `true` is returned — the
+    /// guard gates the eviction but doesn't otherwise change the delete's effect.
+    func testConfirmAndEvictProceedEvictsWholeSet() {
+        let terminals = TerminalSessionManager()
+        let files = WorkspaceFilesManager(defaults: defaults)
+        _ = terminals.session(for: makeWorkspace(id: "root"))
+        _ = terminals.session(for: makeWorkspace(id: "child"))
+        defaults.set(Data([9]), forKey: WorkspaceFilesSession.defaultsKey(for: "root"))
+        defaults.set(Data([9]), forKey: WorkspaceFilesSession.defaultsKey(for: "child"))
+
+        let proceed = WorkspaceEvictor.confirmAndEvict(
+            ids: ["root", "child"], terminals: terminals, files: files, defaults: defaults,
+            confirm: { _ in true })
+
+        XCTAssertTrue(proceed)
+        XCTAssertFalse(terminals.hasSession(for: "root"), "root terminal session evicted")
+        XCTAssertFalse(terminals.hasSession(for: "child"), "child terminal session evicted")
+        XCTAssertNil(defaults.object(forKey: WorkspaceFilesSession.defaultsKey(for: "root")))
+        XCTAssertNil(defaults.object(forKey: WorkspaceFilesSession.defaultsKey(for: "child")))
+    }
+
+    /// The prompt is handed exactly the dirty buffers of the workspaces being evicted — scoped to the
+    /// set, so a dirty buffer in a workspace *outside* the delete is never surfaced (or lost).
+    func testConfirmAndEvictScopesDirtyDocumentsToTheSet() async throws {
+        let files = WorkspaceFilesManager(defaults: defaults)
+        let goneURL = try await makeWorkspaceWithDirtyBuffer(id: "gone", in: files)
+        _ = try await makeWorkspaceWithDirtyBuffer(id: "keep", in: files)   // dirty, but not in the set
+
+        var presented: [URL]?
+        let proceed = WorkspaceEvictor.confirmAndEvict(
+            ids: ["gone"], terminals: TerminalSessionManager(), files: files, defaults: defaults,
+            confirm: { docs in presented = docs.map(\.url); return true })
+
+        XCTAssertTrue(proceed)
+        XCTAssertEqual(presented, [goneURL], "only the deleted subtree's dirty buffer is offered to the prompt")
+        XCTAssertFalse(files.hasSession(for: "gone"), "the deleted workspace's session is evicted")
+        XCTAssertTrue(files.hasSession(for: "keep"), "a sibling outside the delete is untouched")
+    }
+
     /// Eviction is scoped to the named workspace — a sibling's state of every kind survives, so
     /// deleting one row never disturbs another's terminal session, open files, or split layout.
     func testEvictionIsScopedToTheNamedWorkspace() {

@@ -840,7 +840,11 @@ struct WorkspaceListView: View {
             }
         }
         guard !idsToRemove.isEmpty else { return }
-        for id in idsToRemove { WorkspaceEvictor.evictPersistedState(for: id) }
+        // Confirm-then-evict the subtree (root + its worktree children). Deleting evicts each files
+        // session, dropping every open editor buffer, so — like quit (#47) and dirty-tab-close (#23) —
+        // the discard is confirmed first (f-82). A Cancel / failed-save aborts before anything is
+        // evicted, and returns false so the rows stay in the store.
+        guard WorkspaceEvictor.confirmAndEvict(ids: idsToRemove) else { return }
         store.remove(ids: idsToRemove)
     }
 

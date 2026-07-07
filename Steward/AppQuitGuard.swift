@@ -59,37 +59,48 @@ enum SaveChangesGuard {
         var cancelled: Bool
     }
 
-    /// Decide whether the app may terminate, given the buffers with unsaved edits and a way to ask
-    /// the user. No dirty buffers ⇒ quit immediately (no prompt). Otherwise:
-    ///   - **Discard** ⇒ quit, dropping the edits the user explicitly chose to lose.
-    ///   - **Cancel** ⇒ stay open.
-    ///   - **Save All** ⇒ write every buffer; if all succeed, quit; if any write *fails*, keep the
-    ///     app open so those edits aren't lost (mirroring #23's failed-save behavior) and report the
-    ///     failures via `onSaveFailure`.
-    ///
-    /// `present`, `resolveConflict`, and `onSaveFailure` are injected so this whole flow can be tested
-    /// headlessly. A conflict the user cancels (Fizzy f-87) vetoes the quit just like a failed save,
-    /// but silently — the file is intentionally left for the user to reconcile, not reported as an
-    /// error.
+    /// Decide whether the app may terminate, given the buffers with unsaved edits and a way to ask the
+    /// user. A thin quit-flavored wrapper over `confirmDiscarding` (which owns the Discard/Cancel/Save
+    /// All logic): proceed ⇒ `.terminateNow`, abort ⇒ `.terminateCancel`.
     static func confirmTermination(
         dirtyDocuments: [FileDocument],
         present: ([FileDocument]) -> Choice,
         resolveConflict: (FileDocument) -> ConflictChoice = { _ in .cancel },
         onSaveFailure: ([URL]) -> Void = { _ in }
     ) -> NSApplication.TerminateReply {
-        guard !dirtyDocuments.isEmpty else { return .terminateNow }
+        confirmDiscarding(
+            dirtyDocuments: dirtyDocuments, present: present,
+            resolveConflict: resolveConflict, onSaveFailure: onSaveFailure
+        ) ? .terminateNow : .terminateCancel
+    }
+
+    /// The save-changes decision, factored out of `confirmTermination` so it can also gate deleting a
+    /// workspace (f-82) — the other path that would silently discard open buffers. Given the dirty
+    /// buffers a destructive action would drop and a way to ask the user, returns whether the action
+    /// may **proceed**. No dirty buffers ⇒ proceed without asking. Otherwise:
+    ///   - **Discard** ⇒ proceed, dropping the edits the user chose to lose.
+    ///   - **Cancel** ⇒ don't proceed.
+    ///   - **Save All** ⇒ write every buffer; proceed only if all succeed. A cancelled conflict (Fizzy
+    ///     f-87) or any failed write aborts, so those edits aren't lost; failures are reported via
+    ///     `onSaveFailure` (even alongside a conflict-cancel, so an earlier failed save isn't swallowed).
+    ///
+    /// `present`, `resolveConflict`, and `onSaveFailure` are injected so the flow tests headlessly.
+    static func confirmDiscarding(
+        dirtyDocuments: [FileDocument],
+        present: ([FileDocument]) -> Choice,
+        resolveConflict: (FileDocument) -> ConflictChoice = { _ in .cancel },
+        onSaveFailure: ([URL]) -> Void = { _ in }
+    ) -> Bool {
+        guard !dirtyDocuments.isEmpty else { return true }
         switch present(dirtyDocuments) {
         case .discard:
-            return .terminateNow
+            return true
         case .cancel:
-            return .terminateCancel
+            return false
         case .saveAll:
             let result = saveAll(dirtyDocuments, resolveConflict: resolveConflict)
-            // Report any write failures — even when a later conflict-cancel also vetoes the quit — so an
-            // earlier failed save isn't swallowed by the cancel. A cancelled conflict on its own has no
-            // failure to report (its file is intentionally left dirty for the user to reconcile).
             if !result.failed.isEmpty { onSaveFailure(result.failed) }
-            return (result.cancelled || !result.failed.isEmpty) ? .terminateCancel : .terminateNow
+            return !(result.cancelled || !result.failed.isEmpty)
         }
     }
 

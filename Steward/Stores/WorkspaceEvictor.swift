@@ -7,6 +7,33 @@ import Foundation
 /// only reachable through the sidebar's delete-row interaction, so a regression that dropped or
 /// reordered one of these calls would otherwise slip straight past the unit tests (#53).
 enum WorkspaceEvictor {
+    /// Confirm-then-evict for the whole set of workspaces a delete removes (f-82). Deleting evicts
+    /// each workspace's files session, dropping every open editor buffer — so, like quit (#47) and
+    /// dirty-tab-close (#23), the discard is confirmed *before* any eviction. `confirm` is handed the
+    /// dirty buffers scoped to exactly `ids` (root + its worktree children — the same set that gets
+    /// evicted) and returns whether the delete may proceed; on abort (Cancel / failed-save) nothing is
+    /// evicted and `false` is returned, so the caller leaves the store rows in place.
+    ///
+    /// The guard-before-evict ordering *is* the fix, and the delete path is only reachable through the
+    /// sidebar row — so it lives in this tested seam alongside `evictPersistedState` rather than inline,
+    /// where it would slip past the unit tests (the #53 rationale, now covering f-82 too). The
+    /// collaborators and `confirm` are injectable so tests drive throwaway managers and a stub prompt;
+    /// production defaults to the shared managers and the real `WorkspaceDeletionGuard` alert.
+    @MainActor
+    static func confirmAndEvict(
+        ids: Set<Workspace.ID>,
+        terminals: TerminalSessionManager = .shared,
+        files: WorkspaceFilesManager = .shared,
+        defaults: UserDefaults = .standard,
+        confirm: @MainActor ([FileDocument]) -> Bool = { WorkspaceDeletionGuard.confirm(dirtyDocuments: $0) }
+    ) -> Bool {
+        guard confirm(files.dirtyDocuments(in: ids)) else { return false }
+        for id in ids {
+            evictPersistedState(for: id, terminals: terminals, files: files, defaults: defaults)
+        }
+        return true
+    }
+
     /// Reclaim every piece of persisted state workspace `id` leaves behind. The collaborators are
     /// injectable so tests can drive throwaway managers and a throwaway `UserDefaults` suite instead
     /// of the process-wide singletons; production calls with the shared instances and `.standard`.

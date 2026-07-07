@@ -171,6 +171,28 @@ final class WorkspaceFilesManagerTests: XCTestCase {
         XCTAssertEqual(Set(manager.dirtyDocuments.map(\.url)), [fileA, fileB])
     }
 
+    /// `dirtyDocuments(in:)` scopes the unsaved buffers to a set of workspace ids — the input the
+    /// workspace-delete guard (f-82) reads to confirm before evicting a subtree. A dirty buffer in a
+    /// workspace outside the set is excluded; ids with no session (never opened) contribute nothing.
+    func testDirtyDocumentsInScopesToIDs() async {
+        let manager = WorkspaceFilesManager(defaults: defaults)
+
+        let docA = manager.session(for: "ws1").documents.document(for: fileA)
+        await docA.settle()
+        docA.text = "edited A"
+        let docB = manager.session(for: "ws2").documents.document(for: fileB)
+        await docB.settle()
+        docB.text = "edited B"
+
+        // Only ws1 is in scope: ws2's dirty buffer must not be reported.
+        XCTAssertEqual(manager.dirtyDocuments(in: ["ws1"]).map(\.url), [fileA])
+        // Both in scope ⇒ both surface; a never-opened id in the set adds nothing and doesn't create a session.
+        XCTAssertEqual(Set(manager.dirtyDocuments(in: ["ws1", "ws2", "ws3"]).map(\.url)), [fileA, fileB])
+        XCTAssertFalse(manager.hasSession(for: "ws3"), "querying scope must not force a session")
+        // Empty scope ⇒ nothing, even with dirty buffers live elsewhere.
+        XCTAssertTrue(manager.dirtyDocuments(in: []).isEmpty)
+    }
+
     /// With persistence disabled (nil defaults, as under UI testing), open files are neither saved
     /// nor restored — a fresh manager starts clean even if files were opened.
     func testNilDefaultsDisablesPersistence() {
