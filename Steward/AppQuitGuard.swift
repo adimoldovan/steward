@@ -12,12 +12,25 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        SaveChangesGuard.confirmTermination(
+        let reply = SaveChangesGuard.confirmTermination(
             dirtyDocuments: WorkspaceFilesManager.shared.dirtyDocuments,
             present: SaveChangesGuard.presentQuitAlert,
             resolveConflict: SaveChangesGuard.presentQuitConflictAlert,
             onSaveFailure: SaveChangesGuard.presentSaveFailureAlert
         )
+        // A vetoed quit clears any pending restart (card-#115): if the user hit Restart then cancelled
+        // the Save-changes prompt, the app stays open and a later plain quit must not relaunch it.
+        if reply == .terminateCancel {
+            AppRelauncher.relaunchPending = false
+        }
+        return reply
+    }
+
+    /// AppKit calls this only once termination is approved, right before the process exits — the point
+    /// at which it's safe to spawn the restart relauncher (card-#115). A plain quit leaves
+    /// `relaunchPending` false, so this no-ops.
+    func applicationWillTerminate(_ notification: Notification) {
+        AppRelauncher.performRelaunchIfPending()
     }
 }
 

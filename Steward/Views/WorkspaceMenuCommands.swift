@@ -53,6 +53,11 @@ struct WorkspaceMenuCommands: Commands {
                 .disabled(actions?.canAdd != true)
             Button("Reload Workspaces") { actions?.reload() }
                 .disabled(actions == nil)
+            Divider()
+            // Restart Steward (card-#115). App-global, not workspace-scoped, so it never disables —
+            // it routes through the normal quit path, keeping the unsaved-edits guard (#47) in force.
+            // No key equivalent, for the same reason the items above have none.
+            Button("Restart Steward") { AppRelauncher.requestRestart() }
         }
         CommandGroup(after: .sidebar) {
             Button("Show Archived Worktrees") { actions?.showArchived() }
