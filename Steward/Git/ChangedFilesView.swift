@@ -54,6 +54,13 @@ struct ChangedFilesView: View {
     /// spurious lock error.
     @State private var actionChain: Task<Void, Never>?
 
+    /// Whether the Staged / Unstaged groups are expanded (#112). Session-local: a group collapsed here
+    /// stays collapsed while the workspace is open (this view is stable per workspace; only the inner
+    /// `List` is rebuilt as the tree changes), but resets to expanded on app restart. Both default to
+    /// expanded so the change set is visible without a click.
+    @State private var stagedExpanded = true
+    @State private var unstagedExpanded = true
+
     var body: some View {
         VStack(spacing: 0) {
             // A branch header (#74) sits above the change list whenever the branch is known — so it's
@@ -237,11 +244,13 @@ struct ChangedFilesView: View {
     }
 
     /// The two-section list. A section is shown only when it has entries, so a fully-staged or
-    /// fully-unstaged change set doesn't leave an empty header behind.
+    /// fully-unstaged change set doesn't leave an empty header behind. Each section is collapsible
+    /// (#112) via its own disclosure triangle and carries a `.badge` with its file count, so the
+    /// counts stay visible even when a group is collapsed.
     private func list(repositoryRoot: URL) -> some View {
         List {
             if !result.staged.isEmpty {
-                Section("Staged") {
+                Section("Staged", isExpanded: $stagedExpanded) {
                     ForEach(result.staged) { status in
                         ChangedFileRow(
                             status: status, staged: true, repositoryRoot: repositoryRoot,
@@ -249,9 +258,10 @@ struct ChangedFilesView: View {
                             onAction: { handle($0, on: status, staged: true) })
                     }
                 }
+                .badge(result.staged.count)
             }
             if !result.unstaged.isEmpty {
-                Section("Unstaged") {
+                Section("Unstaged", isExpanded: $unstagedExpanded) {
                     ForEach(result.unstaged) { status in
                         ChangedFileRow(
                             status: status, staged: false, repositoryRoot: repositoryRoot,
@@ -259,6 +269,7 @@ struct ChangedFilesView: View {
                             onAction: { handle($0, on: status, staged: false) })
                     }
                 }
+                .badge(result.unstaged.count)
             }
         }
         .listStyle(.sidebar)
