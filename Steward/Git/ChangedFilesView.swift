@@ -3,7 +3,8 @@ import SwiftUI
 /// The git changed-files pane (#28): the bottom half of the workspace's left column, below the file
 /// browser. Lists everything `git status` reports as changed under the workspace, split into two
 /// sections — **Staged** and **Unstaged** — mirroring git's own grouping. A single click on a row
-/// opens that file in the viewer's preview tab via `onOpen`, the same gesture the file browser uses.
+/// opens that file's **diff** in the viewer's preview tab via `onOpenDiff`; a right-click "Open
+/// Source" (#111) opens the file itself via `onOpenSource`, the same gesture the file browser uses.
 ///
 /// Refreshes off the same `FileSystemWatcher` token the browser rebuilds on (`changeToken`). Since
 /// the watcher observes the whole workspace subtree — including `.git/` — staging or unstaging in a
@@ -17,6 +18,12 @@ struct ChangedFilesView: View {
     /// staged diff for a staged row, the working-tree diff for an unstaged one. A no-op for entries
     /// that aren't openable (deleted files, untracked directories) — those rows don't fire it.
     let onOpenDiff: (DiffSource) -> Void
+
+    /// Right-click "Open Source" on a row (#111): open that file itself — the working-tree source, not
+    /// its diff — in the viewer's preview tab, the file browser's single-click gesture. Offered only for
+    /// openable rows (`GitFileStatus.isOpenable`), so a deleted file or untracked-directory entry never
+    /// fires it.
+    let onOpenSource: (URL) -> Void
 
     /// The `FileSystemWatcher`'s change counter (#11). Each advance re-reads `git status`, so the
     /// pane tracks edits, creations, deletions, and index changes (staging) as they happen.
@@ -292,10 +299,17 @@ struct ChangedFilesView: View {
         Binding(get: { binding.wrappedValue != nil }, set: { if !$0 { binding.wrappedValue = nil } })
     }
 
-    /// Route a row's context-menu action: stage and unstage are reversible, so they run immediately;
-    /// discard is destructive, so it opens the confirmation alert instead of acting now.
+    /// Route a row's context-menu action: "Open Source" opens the file in the viewer; stage and
+    /// unstage are reversible, so they run immediately; discard is destructive, so it opens the
+    /// confirmation alert instead of acting now.
     private func handle(_ action: ChangedFileAction, on status: GitFileStatus, staged: Bool) {
         switch action {
+        case .openSource:
+            // Resolve the repo-root-relative path to an absolute URL, the same way a row's diff open
+            // does. A no-op if the root isn't known yet — the menu item only exists once a status read
+            // has found it.
+            guard let repositoryRoot = result.repositoryRoot else { return }
+            onOpenSource(status.url(under: repositoryRoot))
         case .stage:
             perform { await GitStageService.stage(path: status.path, in: $0) }
         case .unstage:
@@ -350,8 +364,10 @@ struct ChangedFilesView: View {
     }
 }
 
-/// A row's context-menu action (#64): the reversible stage/unstage, or the destructive discard.
+/// A row's context-menu action: opening the file's source (#111), the reversible stage/unstage, or
+/// the destructive discard (#64).
 private enum ChangedFileAction {
+    case openSource
     case stage
     case unstage
     case discard
@@ -413,7 +429,8 @@ private struct ChangedFileRow: View {
         // on-disk file, so a git command built from it could target the wrong path — better to offer
         // no action than a wrong one. Packaged as a `ViewModifier` so the empty-menu case attaches
         // nothing rather than popping a blank menu (see `ChangedFileContextMenu`).
-        .modifier(ChangedFileContextMenu(staged: staged, enabled: status.pathIsValid, onAction: onAction))
+        .modifier(ChangedFileContextMenu(
+            staged: staged, enabled: status.pathIsValid, openable: status.isOpenable, onAction: onAction))
     }
 
     /// A fixed-width letter badge (M, A, D, R, C, T, ?, !) tinted by change kind — the compact,
@@ -465,21 +482,27 @@ private struct ChangedFileRow: View {
     }
 }
 
-/// Attaches a changed-file row's stage/unstage/discard context menu (#64), and only when `enabled`
-/// (a valid, addressable path) — leaving the row menu-less otherwise so a right-click doesn't pop an
-/// empty menu. The menu's actions depend on the row's group: an unstaged row can be **staged**, a
-/// staged one **unstaged**, and either can have its changes **discarded**. Packaged as a
-/// `ViewModifier` to keep the conditional attach out of the row's `body`: a non-UTF-8 path yields no
-/// actions at all, so the menu is genuinely empty there (unlike the workspace-list rows, whose menus
-/// always carry "Set to Idle").
+/// Attaches a changed-file row's context menu — "Open Source" (#111), stage/unstage, and discard
+/// (#64) — and only when `enabled` (a valid, addressable path), leaving the row menu-less otherwise so
+/// a right-click doesn't pop an empty menu. The menu's actions depend on the row's group: an unstaged
+/// row can be **staged**, a staged one **unstaged**, and either can have its changes **discarded**.
+/// "Open Source" is shown only for an `openable` row (not a deleted file or untracked directory), so
+/// it never offers to open a path with nothing to open. Packaged as a `ViewModifier` to keep the
+/// conditional attach out of the row's `body`: a non-UTF-8 path yields no actions at all, so the menu
+/// is genuinely empty there (unlike the workspace-list rows, whose menus always carry "Set to Idle").
 private struct ChangedFileContextMenu: ViewModifier {
     let staged: Bool
     let enabled: Bool
+    let openable: Bool
     let onAction: (ChangedFileAction) -> Void
 
     func body(content: Content) -> some View {
         if enabled {
             content.contextMenu {
+                if openable {
+                    Button("Open Source") { onAction(.openSource) }
+                    Divider()
+                }
                 if staged {
                     Button("Unstage") { onAction(.unstage) }
                 } else {

@@ -525,6 +525,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
                         ChangedFilesView(
                             root: root,
                             onOpenDiff: openDiffInPreview,
+                            onOpenSource: openInPreview,
                             changeToken: watcher.changeCount
                         )
                     },
