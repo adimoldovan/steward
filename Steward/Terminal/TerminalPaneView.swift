@@ -386,7 +386,7 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
         applyAppColors()
     }
 
-    // MARK: - Suppress spurious resizes during re-parenting (f-110)
+    // MARK: - Suppress spurious resizes during re-parenting (f-110) and coalesce the switch burst (f-114)
 
     /// The most recent frame size that `setFrameSize` declined to forward because the view was
     /// detached (or the size was degenerate). Applied once, on the next window attach, so a size
@@ -396,32 +396,90 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
     /// nil once forwarded or once there's nothing pending.
     private var pendingFrameSize: NSSize?
 
-    /// Gate SwiftTerm's resize path against the transient, meaningless frames AppKit hands this
+    /// The latest attached, real size awaiting a coalesced apply (f-114); nil when none is pending.
+    /// Overwritten by every frame in a burst so only the *final* one is ever forwarded.
+    private var coalescedFrameSize: NSSize?
+    /// True while a coalesced apply is already queued on the main runloop, so a burst of frames
+    /// schedules exactly one apply (of the latest size) rather than one resize per frame.
+    private var coalescedResizeScheduled = false
+
+    /// Gate — and coalesce — SwiftTerm's resize path against the transient frames AppKit hands this
     /// view while it is re-parented across a workspace switch.
     ///
     /// SwiftUI keys the detail view by workspace id, so switching workspaces tears down and
     /// rebuilds `WorkspaceView` while this terminal `NSView` is retained and moved out of one view
     /// hierarchy and into the next. During that move AppKit sizes the view to throwaway values —
-    /// zero-height while detached, then whatever the fresh split hands it — before it settles.
-    /// SwiftTerm's `setFrameSize` turns *every* such value into `terminal.resize`, which pushes a
-    /// new pty window size (`TIOCSWINSZ`) and so SIGWINCHes the child. A shell prompt or TUI that
-    /// redraws on SIGWINCH can answer with `ESC[3J` (erase-including-scrollback), which SwiftTerm
-    /// faithfully honors by trimming the buffer down to the visible viewport — the "scrollback is
-    /// lost on switch" bug. Plain shells don't emit `ESC[3J`, which is why it only bites *sometimes*
-    /// (it depends on what's running in the pane); the claude pane is immune (alternate buffer, no
-    /// scrollback). The terminal's size only matters while it is on screen, so drop these transient
-    /// sizes here and replay the last dropped one on the next attach (see `pendingFrameSize` /
-    /// `viewDidMoveToWindow`). A same-size switch thus causes *no* resize at all — the ideal — while
-    /// the on-screen degenerate case (a 1-row frame while attached) can't arise: both terminal panes
-    /// carry a `minThickness` in `WorkspaceView`, so an attached pane is never sized to one row.
+    /// zero-height while detached, then a *burst* of transient sizes as the old split tears down and
+    /// the new one restores its autosaved dividers — before it settles. SwiftTerm's `setFrameSize`
+    /// turns *every* such value into `terminal.resize`, which pushes a new pty window size
+    /// (`TIOCSWINSZ`) and so SIGWINCHes the child. Two distinct symptoms follow:
+    ///
+    /// - **Scrollback loss (f-110).** A shell/TUI that redraws on SIGWINCH can answer with `ESC[3J`
+    ///   (erase-including-scrollback), which SwiftTerm honors by trimming the buffer to the viewport.
+    ///   The *detached* frames are the worst offenders; dropping them (below) and replaying the last
+    ///   on attach fixes it. Plain shells don't emit `ESC[3J`, so it only bit *sometimes*.
+    /// - **Garbled alternate-buffer output (f-114).** The claude pane runs an alternate-buffer TUI
+    ///   whose differential renderer repaints on SIGWINCH. The *attached* frames of the burst each
+    ///   forward a resize, so the child is SIGWINCHed many times in quick succession; its final
+    ///   repaint races an intermediate size and lands on a corrupted partial frame. f-110's assumption
+    ///   that "the claude pane is immune" held only for the detached frames — the attached burst still
+    ///   reached it.
+    ///
+    /// So: decide the detached/degenerate transients synchronously (drop, and stash a usable one to
+    /// replay on attach), and *coalesce* the attached burst onto the next runloop turn so the child is
+    /// resized once, at the settled size — or not at all when the churn nets back to the current size.
+    /// A live user drag (window/divider resize) bypasses coalescing so it tracks the pointer with no
+    /// lag; there is no re-parent burst then, just steady per-frame sizing.
     override func setFrameSize(_ newSize: NSSize) {
+        // Detached from any window, or a degenerate dimension handed mid-layout: decided
+        // synchronously (f-110) so an attach in the *same* runloop turn still replays the last size.
         guard Self.shouldForwardResize(hasWindow: window != nil, size: newSize) else {
             // Remember only a usable size to replay on attach; a degenerate one carries no
             // information and would just resize the terminal to garbage.
             if newSize.width > 0, newSize.height > 0 { pendingFrameSize = newSize }
             return
         }
+        // Live user resize: apply immediately for a lag-free drag (no re-parent burst to coalesce).
+        if inLiveResize {
+            forwardResize(newSize)
+            return
+        }
+        // Otherwise coalesce the switch burst (f-114): remember the latest size and, if not already
+        // queued, apply exactly one resize on the next runloop turn.
+        coalescedFrameSize = newSize
+        guard !coalescedResizeScheduled else { return }
+        coalescedResizeScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.coalescedResizeScheduled = false
+            guard let size = self.coalescedFrameSize else { return }
+            self.coalescedFrameSize = nil
+            // Defensive re-check: in practice a detach nils `coalescedFrameSize` (via
+            // `viewDidMoveToWindow`), so a detached view has already returned above and this guard
+            // always passes — `size` is non-nil (hence attached) and was stored positive. The else is
+            // kept only to stay correct if the detach-time disarm is ever removed: stash as the
+            // replay-pending size rather than forward a resize to an off-screen view.
+            guard Self.shouldForwardResize(hasWindow: self.window != nil, size: size) else {
+                if size.width > 0, size.height > 0 { self.pendingFrameSize = size }
+                return
+            }
+            self.forwardResize(size)
+        }
+    }
+
+    /// Forward a settled size to SwiftTerm's resize path (`super.setFrameSize` → `terminal.resize` →
+    /// pty `TIOCSWINSZ` → one SIGWINCH), clearing any replay-pending size since the view is now at its
+    /// real on-screen size. SwiftTerm's own `resize` early-returns when the cols/rows are unchanged,
+    /// so a same-size forward stays SIGWINCH-free.
+    ///
+    /// Also disarms any queued coalesced apply (`coalescedFrameSize = nil`): this size is newer and
+    /// authoritative, so an older in-flight `coalescedFrameSize` must not fire afterwards and strand
+    /// the terminal at a stale size. The queued block early-returns on the nil (its `scheduled` flag is
+    /// still cleared when it runs). Every synchronous apply — the `inLiveResize` fast path and the
+    /// `viewDidMoveToWindow` attach replay — routes through here, so all of them disarm.
+    private func forwardResize(_ newSize: NSSize) {
         pendingFrameSize = nil
+        coalescedFrameSize = nil
         super.setFrameSize(newSize)
     }
 
@@ -481,6 +539,10 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
         super.viewDidMoveToWindow()
         if window == nil {
             unregisterFromSharedMonitors()
+            // Disarm any queued coalesced apply (f-114): it holds a size for the layout we're leaving,
+            // so on the next attach the replay of `pendingFrameSize` is authoritative, not this stale
+            // size. The queued block early-returns on the nil.
+            coalescedFrameSize = nil
         } else {
             registerWithSharedMonitors()
             // Apply a size that arrived while detached (f-110). `setFrameSize` dropped it to avoid
@@ -488,9 +550,14 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
             // terminal lands at its real size rather than staying stuck at the pre-switch one. A
             // no-op when nothing was dropped, or when the dropped size already matches (SwiftTerm's
             // resize early-returns on an unchanged cols/rows), so a same-size switch stays SIGWINCH-free.
+            // Applied directly (not coalesced): it's a single deliberate resize, and any attached
+            // layout burst that follows is coalesced by `setFrameSize` into one more apply of the
+            // settled size (f-114) — so the child sees at most this replay plus one coalesced resize,
+            // never the burst that would garble an alternate-buffer TUI. Routed through `forwardResize`
+            // so it also disarms any coalesced apply left armed from before the switch, which would
+            // otherwise fire next turn and strand the terminal back at the pre-switch size.
             if let pending = pendingFrameSize {
-                pendingFrameSize = nil
-                super.setFrameSize(pending)
+                forwardResize(pending)
             }
             // Honor a pending focus request now that a window exists (f-107, cold-launch path).
             // One-shot: clear both before firing so a later detach/reattach doesn't silently steal
