@@ -140,7 +140,7 @@ final class FileSystemWatcherTests: XCTestCase {
     }
 
     /// `changeCount` strictly increases across distinct batches, so a SwiftUI `onChange(of:)`
-    /// keyed on it fires for every change — the token the browser rebuilds on.
+    /// keyed on it fires for every change — the token the git panes and viewer ride.
     func testChangeCountAdvancesPerBatch() throws {
         let watcher = FileSystemWatcher(root: tempDir)
         XCTAssertEqual(watcher.changeCount, 0, "Starts at zero before any change")
@@ -151,5 +151,239 @@ final class FileSystemWatcherTests: XCTestCase {
 
         let countAfterFirst = watcher.changeCount
         XCTAssertGreaterThan(countAfterFirst, 0, "Advances on the first batch")
+    }
+
+    // MARK: - Tree-relevance filtering (Fizzy f-85)
+
+    /// A write to a *listed* file both advances `changeCount` (git panes / viewer) and
+    /// `treeChangeCount` (the browser rebuild) — the tree-scoped token tracks visible changes.
+    func testListedFileAdvancesTreeChangeCount() throws {
+        let watcher = FileSystemWatcher(root: tempDir)
+        XCTAssertEqual(watcher.treeChangeCount, 0, "Starts at zero before any change")
+
+        let changed = expectChange(from: watcher, description: "listed file reported") { paths in
+            self.saw("visible.txt", in: paths)
+        }
+        try "hi".write(to: tempDir.appendingPathComponent("visible.txt"), atomically: true, encoding: .utf8)
+        wait(for: [changed], timeout: 5)
+
+        XCTAssertGreaterThan(watcher.treeChangeCount, 0, "A listed change rebuilds the tree")
+    }
+
+    /// A write confined to an ignored dir (`.git/`) still advances `changeCount` — the git panes
+    /// must refresh on staging/committing — but leaves `treeChangeCount` at zero, so the browser
+    /// skips its main-thread tree rebuild for churn it never shows. This is the crux of f-85.
+    func testIgnoredDirChurnDoesNotAdvanceTreeChangeCount() throws {
+        let gitDir = tempDir.appendingPathComponent(".git", isDirectory: true)
+        try FileManager.default.createDirectory(at: gitDir, withIntermediateDirectories: true)
+
+        let watcher = FileSystemWatcher(root: tempDir)
+
+        // Wait on `changeCount` (which advances for *every* batch, ignored or not) to know the
+        // batch was delivered, then assert `treeChangeCount` stayed put. `expectChange` fulfills off
+        // `fileChanges`, which likewise fires for the ignored batch, so this doesn't race.
+        let delivered = expectChange(from: watcher, description: "git churn reported") { paths in
+            self.saw(".git/index", in: paths)
+        }
+        try "x".write(to: gitDir.appendingPathComponent("index"), atomically: true, encoding: .utf8)
+        wait(for: [delivered], timeout: 5)
+
+        XCTAssertGreaterThan(watcher.changeCount, 0, "Git panes still see .git/ writes")
+        XCTAssertEqual(watcher.treeChangeCount, 0, "The tree isn't rebuilt for ignored-dir churn")
+    }
+
+    /// *Deleting* a file under an ignored dir must also leave `treeChangeCount` untouched. This is
+    /// the case the `/private` normalization exists for: a deleted leaf's reported path keeps the
+    /// `/private` prefix (unlike the resolved, `/var`-form root), so without normalization the
+    /// prefix check would misclassify it as a listed change and rebuild the tree. The file is
+    /// created *before* the watcher starts, so only the delete is observed.
+    ///
+    /// This only *exercises* the normalization when the temp dir resolves under `/private/var` (the
+    /// macOS default); if a future CI points `TMPDIR` elsewhere the assertion stays correct but no
+    /// longer hits that branch. `testPrivatePrefixMismatchStillMatchesIgnoredDir` covers the branch
+    /// deterministically regardless of temp-dir layout, so this test is the realistic-path backstop.
+    func testIgnoredDirDeletionDoesNotAdvanceTreeChangeCount() throws {
+        let gitDir = tempDir.appendingPathComponent(".git", isDirectory: true)
+        try FileManager.default.createDirectory(at: gitDir, withIntermediateDirectories: true)
+        let index = gitDir.appendingPathComponent("index")
+        try "x".write(to: index, atomically: true, encoding: .utf8)
+
+        let watcher = FileSystemWatcher(root: tempDir)
+
+        let deleted = expectChange(from: watcher, description: "git deletion reported") { paths in
+            self.saw(".git/index", in: paths)
+        }
+        try FileManager.default.removeItem(at: index)
+        wait(for: [deleted], timeout: 5)
+
+        XCTAssertGreaterThan(watcher.changeCount, 0, "Git panes still see the .git/ deletion")
+        XCTAssertEqual(watcher.treeChangeCount, 0, "A deletion under .git/ still doesn't rebuild the tree")
+    }
+
+    // Note: there's deliberately no integration test asserting that a `.git/objects/` write produces
+    // *zero* signal. FSEvents can coalesce a deep write into ancestor-directory notifications (the
+    // watched root, `.git`) that don't name the object path, so the pre-filter is a best-effort
+    // reduction, not a guarantee of silence — the same limitation VS Code's glob `files.watcherExclude`
+    // has. The deterministic pure tests below cover the classification (`isHighChurnGitInternal`)
+    // exactly; the `ingest` wiring is a plain filter over it.
+
+    // MARK: - Pure tree-relevance logic
+
+    private let root = "/Users/dev/project"
+    private let ignored = FileNode.defaultIgnoredNames
+
+    func testBatchAffectsTreeForListedPath() {
+        let paths: Set<String> = ["\(root)/Sources/main.swift"]
+        XCTAssertTrue(FileSystemWatcher.batchAffectsTree(paths, root: root, ignoredNames: ignored))
+    }
+
+    func testBatchIgnoredWhenAllPathsUnderIgnoredDirs() {
+        let paths: Set<String> = [
+            "\(root)/.git/index",
+            "\(root)/node_modules/pkg/dist/index.js",
+            "\(root)/.build/debug/x.o",
+        ]
+        XCTAssertFalse(FileSystemWatcher.batchAffectsTree(paths, root: root, ignoredNames: ignored))
+    }
+
+    func testBatchAffectsTreeWhenAnyPathIsListed() {
+        // A mixed batch (git churn plus one real edit) must still rebuild the tree.
+        let paths: Set<String> = ["\(root)/.git/index", "\(root)/README.md"]
+        XCTAssertTrue(FileSystemWatcher.batchAffectsTree(paths, root: root, ignoredNames: ignored))
+    }
+
+    func testIgnoredDirNestedDeepIsStillIgnored() {
+        XCTAssertTrue(FileSystemWatcher.isUnderIgnoredDirectory(
+            "\(root)/a/b/node_modules/c/d.js", root: root, ignoredNames: ignored
+        ))
+    }
+
+    func testIgnoredDirectoryNodeItselfIsIgnored() {
+        // A batch reporting the ignored dir node itself (e.g. `.git` created/removed) is ignored
+        // too — the tree doesn't list it either.
+        XCTAssertTrue(FileSystemWatcher.isUnderIgnoredDirectory(
+            "\(root)/.git", root: root, ignoredNames: ignored
+        ))
+    }
+
+    func testEmptyBatchDoesNotAffectTree() {
+        XCTAssertFalse(FileSystemWatcher.batchAffectsTree([], root: root, ignoredNames: ignored))
+    }
+
+    // MARK: - High-churn git-internal pre-filter
+
+    func testGitObjectAndSubtreeCacheAreHighChurn() {
+        XCTAssertTrue(FileSystemWatcher.isHighChurnGitInternal("\(root)/.git/objects/ab/cdef", root: root))
+        XCTAssertTrue(FileSystemWatcher.isHighChurnGitInternal("\(root)/.git/subtree-cache/x", root: root))
+    }
+
+    func testGitIndexHeadRefsAreNotHighChurn() {
+        // The files the git panes actually need must survive the pre-filter.
+        XCTAssertFalse(FileSystemWatcher.isHighChurnGitInternal("\(root)/.git/index", root: root))
+        XCTAssertFalse(FileSystemWatcher.isHighChurnGitInternal("\(root)/.git/HEAD", root: root))
+        XCTAssertFalse(FileSystemWatcher.isHighChurnGitInternal("\(root)/.git/refs/heads/main", root: root))
+    }
+
+    func testGitDirItselfIsNotHighChurn() {
+        // `.git` as a leaf (e.g. a worktree's `.git` file) has no churn subdir after it.
+        XCTAssertFalse(FileSystemWatcher.isHighChurnGitInternal("\(root)/.git", root: root))
+    }
+
+    func testObjectsOutsideDotGitIsNotHighChurn() {
+        // A real `objects/` dir not under `.git` is ordinary project content.
+        XCTAssertFalse(FileSystemWatcher.isHighChurnGitInternal("\(root)/src/objects/model.swift", root: root))
+    }
+
+    func testNestedRepoObjectsAreHighChurn() {
+        XCTAssertTrue(FileSystemWatcher.isHighChurnGitInternal("\(root)/sub/.git/objects/ab/cd", root: root))
+    }
+
+    func testSubmoduleObjectsAreNotDroppedByHighChurnFilter() {
+        // A submodule's object store lives at `.git/modules/<name>/objects/`. The filter keys off the
+        // first `.git` (→ `modules`), so — like VS Code's `.git/objects/**` glob — it does not drop
+        // submodule object churn. Safe (it only ever under-drops); documented on the helper.
+        XCTAssertFalse(FileSystemWatcher.isHighChurnGitInternal(
+            "\(root)/.git/modules/dep/objects/ab/cd", root: root
+        ))
+    }
+
+    func testHighChurnHonorsPrivatePrefix() {
+        XCTAssertTrue(FileSystemWatcher.isHighChurnGitInternal(
+            "/private/var/f/project/.git/objects/ab/cd", root: "/var/f/project"
+        ))
+    }
+
+    /// The pre-filter is *narrower* than the tree-ignored set: an ordinary `.git/` write (index)
+    /// isn't high-churn (git panes need it) but still isn't tree-relevant (the tree hides `.git`).
+    func testGitIndexIsTreeIgnoredButNotHighChurn() {
+        XCTAssertFalse(FileSystemWatcher.isHighChurnGitInternal("\(root)/.git/index", root: root))
+        XCTAssertFalse(FileSystemWatcher.batchAffectsTree(["\(root)/.git/index"], root: root, ignoredNames: ignored))
+    }
+
+    /// Pins the `ingest` wiring seam: a batch of only object-store paths resolves to the empty set,
+    /// so `ingest` early-returns and bumps no signal at all.
+    func testSurvivingPathsDropsAllObjectStoreChurn() {
+        let objectsOnly = ["\(root)/.git/objects/ab/cd", "\(root)/.git/subtree-cache/x"]
+        XCTAssertTrue(FileSystemWatcher.survivingPaths(from: objectsOnly, root: root).isEmpty)
+    }
+
+    /// The complement: object-store paths are dropped while the correlated `.git/index` and any
+    /// listed file survive, so the batch still drives `changeCount` and the tree.
+    func testSurvivingPathsKeepsIndexAndListedPaths() {
+        let mixed = ["\(root)/.git/objects/ab/cd", "\(root)/.git/index", "\(root)/README.md"]
+        let survivors = FileSystemWatcher.survivingPaths(from: mixed, root: root)
+        XCTAssertFalse(survivors.contains { $0.hasSuffix("/.git/objects/ab/cd") })
+        XCTAssertTrue(survivors.contains { $0.hasSuffix("/.git/index") })
+        XCTAssertTrue(survivors.contains { $0.hasSuffix("/README.md") })
+    }
+
+    /// The `/private`⇄`/var` normalization matches an ignored-dir path against a root even when the
+    /// two landed on opposite sides of macOS's `/private` symlink aliasing (the deleted-leaf case).
+    /// Verified in both directions so neither operand's prefix is privileged.
+    func testPrivatePrefixMismatchStillMatchesIgnoredDir() {
+        // Event path kept `/private` (deleted leaf), root resolved to `/var`.
+        XCTAssertTrue(FileSystemWatcher.isUnderIgnoredDirectory(
+            "/private/var/f/project/.git/index", root: "/var/f/project", ignoredNames: ignored
+        ))
+        // And the reverse.
+        XCTAssertTrue(FileSystemWatcher.isUnderIgnoredDirectory(
+            "/var/f/project/.git/index", root: "/private/var/f/project", ignoredNames: ignored
+        ))
+        // A *listed* path across the same aliasing still reads as affecting the tree.
+        XCTAssertTrue(FileSystemWatcher.batchAffectsTree(
+            ["/private/var/f/project/Sources/main.swift"], root: "/var/f/project", ignoredNames: ignored
+        ))
+    }
+
+    func testRootAncestorNamedLikeIgnoredDirDoesNotFalseDrop() {
+        // The root itself living under a `target/` (an ignored *name*) must not suppress rebuilds:
+        // only components *beneath* the root are considered.
+        let nestedRoot = "/Users/dev/target/project"
+        XCTAssertFalse(FileSystemWatcher.isUnderIgnoredDirectory(
+            "\(nestedRoot)/Sources/main.swift", root: nestedRoot, ignoredNames: ignored
+        ))
+        XCTAssertTrue(FileSystemWatcher.batchAffectsTree(
+            ["\(nestedRoot)/Sources/main.swift"], root: nestedRoot, ignoredNames: ignored
+        ))
+    }
+
+    func testPathOutsideRootCountsAsListed() {
+        // A path FSEvents shouldn't deliver (outside the root) is treated as not-ignored, so it
+        // never silently suppresses a rebuild.
+        XCTAssertFalse(FileSystemWatcher.isUnderIgnoredDirectory(
+            "/somewhere/else/.git/index", root: root, ignoredNames: ignored
+        ))
+    }
+
+    func testRootPathItselfIsNotIgnored() {
+        XCTAssertFalse(FileSystemWatcher.isUnderIgnoredDirectory(root, root: root, ignoredNames: ignored))
+    }
+
+    func testSiblingRootPrefixIsNotTreatedAsInside() {
+        // `/Users/dev/project-two` shares a string prefix with the root but isn't beneath it, so a
+        // `.git` under it must not be read as the root's own ignored dir.
+        XCTAssertFalse(FileSystemWatcher.isUnderIgnoredDirectory(
+            "/Users/dev/project-two/.git/index", root: root, ignoredNames: ignored
+        ))
     }
 }

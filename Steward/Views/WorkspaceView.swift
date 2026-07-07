@@ -227,8 +227,11 @@ struct WorkspaceView: View {
 /// *passed in* from the workspace's retained `WorkspaceFilesSession` rather than created here, so
 /// they outlive a workspace switch (#38) — only the path-bound watcher is rebuilt with the view.
 /// Forwards the watcher's change signals to both file columns: the browser rebuilds its tree when
-/// `changeCount` advances, and the viewer reloads the active file's preview when a `fileChanges`
-/// batch names it. The shared `tabs` lets a browser click open a file the viewer then previews.
+/// the tree-scoped `treeChangeCount` advances (only for changes to *listed* paths — an agent's
+/// `.git/`/`node_modules/` churn is filtered out, Fizzy f-85), while the git panes and the viewer's
+/// deleted-file re-stat ride the every-batch `changeCount`, and the viewer reloads the active file's
+/// preview when a `fileChanges` batch names it. The shared `tabs` lets a browser click open a file
+/// the viewer then previews.
 private struct WorkspaceSplit<Terminals: View>: View {
     let root: URL
     /// The workspace id, used to key the per-workspace column-width autosave (issue #26).
@@ -514,7 +517,9 @@ private struct WorkspaceSplit<Terminals: View>: View {
             hasUnsavedEdits: { hasUnsavedEdits(under: $0) },
             onDeleted: { closeTabs(under: $0) },
             onRenamed: { old, _ in closeTabs(under: old) },
-            changeToken: watcher.changeCount
+            // The tree-scoped token (Fizzy f-85): rebuild only when a *listed* path changed, so an
+            // agent's `.git/`/`node_modules/` churn doesn't re-run the tree's main-thread readdir.
+            changeToken: watcher.treeChangeCount
         )
     }
 

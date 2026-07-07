@@ -60,11 +60,13 @@ struct FileBrowserView: View {
     /// file now lives at the new one, un-opened).
     let onRenamed: (URL, URL) -> Void
 
-    /// The `FileSystemWatcher`'s change counter (#11). Each advance means files changed beneath
-    /// `root`, so the tree is rebuilt from disk. An opaque token rather than the changed paths:
-    /// any create/delete/rename can reshape the listing, so the whole tree is refreshed rather
-    /// than trying to patch individual nodes — the wholesale rebuild `FileNode`'s lazy, URL-keyed
-    /// design was written to accommodate.
+    /// The `FileSystemWatcher`'s tree-scoped change counter (#11, `treeChangeCount`). Each advance
+    /// means a *listed* file changed beneath `root` — batches confined to ignored dirs like `.git/`
+    /// or `node_modules/` are filtered out upstream (Fizzy f-85), so the tree isn't rebuilt for
+    /// changes it never shows. On an advance the tree is rebuilt from disk. An opaque token rather
+    /// than the changed paths: any create/delete/rename can reshape the listing, so the whole tree
+    /// is refreshed rather than trying to patch individual nodes — the wholesale rebuild `FileNode`'s
+    /// lazy, URL-keyed design was written to accommodate.
     let changeToken: Int
 
     /// The lazily-loading root node. Built in `.task` rather than `body` so the (disk-touching)
