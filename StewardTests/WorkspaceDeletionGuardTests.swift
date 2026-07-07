@@ -144,4 +144,54 @@ final class WorkspaceDeletionGuardTests: XCTestCase {
         XCTAssertTrue(message.contains("before deleting?"), "wording is delete-specific, not quit")
         XCTAssertEqual(WorkspaceDeletionGuard.saveButtonTitle(for: [one, two]), "Save All")
     }
+
+    // MARK: - confirmPermanentWorktreeDelete (f-108)
+
+    /// No unsaved edits ⇒ the permanent worktree delete proceeds immediately, without prompting.
+    func testPermanentWorktreeDeleteNoDirtyProceedsWithoutPrompting() {
+        var presented = false
+        let proceed = WorkspaceDeletionGuard.confirmPermanentWorktreeDelete(
+            dirtyDocuments: [], present: { _ in presented = true; return .cancel })
+
+        XCTAssertTrue(proceed)
+        XCTAssertFalse(presented, "with nothing dirty there's no reason to ask")
+    }
+
+    /// "Cancel" aborts the permanent delete and leaves the edits untouched — on disk and in the buffer.
+    func testPermanentWorktreeDeleteCancelAborts() async throws {
+        let doc = try await dirtyDocument("v1", edited: "v2", name: "a.txt")
+
+        let proceed = WorkspaceDeletionGuard.confirmPermanentWorktreeDelete(
+            dirtyDocuments: [doc], present: { _ in .cancel })
+
+        XCTAssertFalse(proceed, "Cancel must abort so the buffer isn't evicted")
+        XCTAssertEqual(try String(contentsOf: doc.url, encoding: .utf8), "v1")
+        XCTAssertTrue(doc.isDirty)
+    }
+
+    /// "Delete Anyway" proceeds, discarding the buffer without ever writing it — Save isn't offered on
+    /// this path (it would only be removed with the worktree, or block the delete via git's refusal).
+    func testPermanentWorktreeDeleteDiscardProceedsWithoutSaving() async throws {
+        let doc = try await dirtyDocument("v1", edited: "v2", name: "a.txt")
+
+        let proceed = WorkspaceDeletionGuard.confirmPermanentWorktreeDelete(
+            dirtyDocuments: [doc], present: { _ in .discard })
+
+        XCTAssertTrue(proceed)
+        XCTAssertEqual(try String(contentsOf: doc.url, encoding: .utf8), "v1", "discard never writes")
+    }
+
+    /// The permanent-delete wording names one unsaved file, counts several, and speaks of deleting the
+    /// *worktree* — distinct from the workspace-delete alert's copy.
+    func testPermanentDeleteWordingAdaptsToCount() async throws {
+        let one = try await dirtyDocument("a", edited: "a+", name: "Notes.md")
+        let single = WorkspaceDeletionGuard.permanentDeleteMessageText(for: [one])
+        XCTAssertTrue(single.contains("Notes.md"), "the single unsaved file is named")
+        XCTAssertTrue(single.contains("worktree"), "wording is worktree-specific")
+
+        let two = try await dirtyDocument("b", edited: "b+", name: "Other.md")
+        let message = WorkspaceDeletionGuard.permanentDeleteMessageText(for: [one, two])
+        XCTAssertTrue(message.contains("2 files"))
+        XCTAssertTrue(message.contains("worktree"))
+    }
 }

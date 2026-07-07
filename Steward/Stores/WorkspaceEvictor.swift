@@ -34,6 +34,32 @@ enum WorkspaceEvictor {
         return true
     }
 
+    /// Confirm the *interactive* permanent-delete of an archived worktree before its files session is
+    /// evicted (f-108) — a follow-up to `confirmAndEvict`'s workspace-delete guard. Archiving a worktree
+    /// keeps its files session alive (only the terminal session is torn down), so an archived worktree
+    /// can still hold unsaved editor buffers; the permanent-delete's eviction (`evictPersistedState`)
+    /// would drop them. And because an unsaved buffer leaves the file unchanged on disk, non-force
+    /// `git worktree remove` *succeeds* rather than refusing — nothing else catches it. So confirm the
+    /// discard first, scoped to just this worktree's dirty buffers, and return whether to proceed.
+    ///
+    /// `force == true` is the auto-purge disposing of week-old archives — deliberate, and it must never
+    /// prompt — so it proceeds unconditionally without even reading the dirty set. Only the interactive
+    /// Delete (force=false) confirms. Lives in this tested seam (like `confirmAndEvict`) rather than as
+    /// an untested one-liner buried in the view's private delete path (the #53 / f-82 rationale). The
+    /// collaborators are injectable so tests drive a throwaway manager and a stub prompt.
+    @MainActor
+    static func confirmDeletingArchivedWorktree(
+        id: Workspace.ID,
+        force: Bool,
+        files: WorkspaceFilesManager = .shared,
+        confirm: @MainActor ([FileDocument]) -> Bool = {
+            WorkspaceDeletionGuard.confirmPermanentWorktreeDelete(dirtyDocuments: $0)
+        }
+    ) -> Bool {
+        guard !force else { return true }
+        return confirm(files.dirtyDocuments(in: [id]))
+    }
+
     /// Reclaim every piece of persisted state workspace `id` leaves behind. The collaborators are
     /// injectable so tests can drive throwaway managers and a throwaway `UserDefaults` suite instead
     /// of the process-wide singletons; production calls with the shared instances and `.standard`.

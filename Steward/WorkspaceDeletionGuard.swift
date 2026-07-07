@@ -34,6 +34,22 @@ enum WorkspaceDeletionGuard {
         )
     }
 
+    /// The discard-only confirmation for **permanently deleting an archived worktree** (f-108). Same
+    /// hazard as `confirm` — the eviction drops open editor buffers — but this path also runs
+    /// `git worktree remove`, which *removes the worktree folder from disk*. So **Save** doesn't apply
+    /// here: it would write to files that are about to be deleted, and the uncommitted change it creates
+    /// would make the non-force removal refuse — turning the delete the user asked for into a git error.
+    /// The prompt therefore offers only **Delete Anyway** (discard the buffers) and **Cancel**; a user
+    /// who wants to keep the work cancels and saves/commits it first. Reuses `confirmDiscarding`'s
+    /// decision core — the presenter only ever returns `.discard` or `.cancel`, never `.saveAll` — so
+    /// there's no save/conflict/failure machinery to wire.
+    static func confirmPermanentWorktreeDelete(
+        dirtyDocuments: [FileDocument],
+        present: @MainActor ([FileDocument]) -> SaveChangesGuard.Choice = presentPermanentDeleteAlert
+    ) -> Bool {
+        SaveChangesGuard.confirmDiscarding(dirtyDocuments: dirtyDocuments, present: present)
+    }
+
     // MARK: - Wording
 
     /// The alert title: name the single file (mirroring #23 and the quit alert) or count when several
@@ -51,6 +67,17 @@ enum WorkspaceDeletionGuard {
     /// "Save" for one file, "Save All" for several — matching the message wording.
     static func saveButtonTitle(for documents: [FileDocument]) -> String {
         documents.count == 1 ? "Save" : "Save All"
+    }
+
+    /// The permanent-delete alert title (f-108): name the single unsaved file (as #23 and the quit
+    /// alert do) or count several, then state the worktree-scoped action. Pure/`static` so it's testable
+    /// headlessly. A single worktree can hold several dirty buffers (several open files), so the plural
+    /// arises even though only one worktree is ever deleted at a time.
+    static func permanentDeleteMessageText(for documents: [FileDocument]) -> String {
+        if documents.count == 1 {
+            return "“\(documents[0].url.lastPathComponent)” has unsaved changes. Delete this worktree anyway?"
+        }
+        return "This worktree has unsaved changes in \(documents.count) files. Delete it anyway?"
     }
 
     // MARK: - Alert presentation
@@ -74,6 +101,32 @@ enum WorkspaceDeletionGuard {
         switch alert.runModal() {
         case .alertFirstButtonReturn: return .saveAll
         case .alertThirdButtonReturn: return .discard
+        default: return .cancel
+        }
+    }
+
+    /// Show the discard-only alert for permanently deleting an archived worktree (f-108) and map the
+    /// clicked button to a `Choice`. Two buttons — **Delete Anyway** (destructive) and **Cancel** —
+    /// because Save doesn't apply here (see `confirmPermanentWorktreeDelete`). Cancel is added first, so
+    /// it's the *default* (Return) button — the inverse of the save alert's default Save. **Delete
+    /// Anyway** carries no key equivalent, so no stray Return (and no Escape) can ever trigger the
+    /// discard; only an explicit click proceeds. `fileprivate` like the other presenters; tested through
+    /// the pure decision core and wording helpers.
+    fileprivate static func presentPermanentDeleteAlert(for documents: [FileDocument]) -> SaveChangesGuard.Choice {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = permanentDeleteMessageText(for: documents)
+        alert.informativeText = "Deleting the worktree removes it from disk and discards these unsaved "
+            + "changes. Cancel and save them first if you want to keep them."
+        // Order matters: the first button is the default (Return) and the last we add is leftmost. Cancel
+        // goes first so it's the default — nothing is discarded unless the user explicitly picks Delete.
+        alert.addButton(withTitle: "Cancel")
+        let discard = alert.addButton(withTitle: "Delete Anyway")
+        // Tag "Delete Anyway" as destructive so it reads as the dangerous choice (matches #23 / the quit alert).
+        discard.hasDestructiveAction = true
+
+        switch alert.runModal() {
+        case .alertSecondButtonReturn: return .discard
         default: return .cancel
         }
     }

@@ -1176,6 +1176,13 @@ struct WorkspaceListView: View {
     /// gate blocks a double-click and spins the modal row.
     private func permanentlyDeleteWorktree(_ worktree: Workspace, force: Bool, suppressError: Bool = false) {
         guard !removingWorktreeIDs.contains(worktree.id) else { return }
+        // f-108: every path below evicts the worktree's files session (`dropArchivedEntry` →
+        // `WorkspaceEvictor.evictPersistedState`), silently dropping any unsaved editor buffer — archiving
+        // keeps that session alive, and an unsaved buffer leaves the file unchanged on disk so non-force
+        // `git worktree remove` succeeds rather than refusing. So confirm the discard first, before any
+        // eviction (this also covers the orphan-drop early return below). `force == false` is the
+        // interactive Delete; the auto-purge (`force == true`) is deliberate disposal and must not prompt.
+        guard WorkspaceEvictor.confirmDeletingArchivedWorktree(id: worktree.id, force: force) else { return }
         // No resolvable parent repo to run `git worktree remove` in (only reachable via a hand-edited
         // orphan, since the app cascades archived children on a parent delete). There's nothing to
         // remove on disk against, so just drop the app entry — otherwise the modal's Delete would

@@ -221,4 +221,60 @@ final class WorkspaceEvictorTests: XCTestCase {
                         "sibling open files survive")
         assertSplitLayoutSurvives(for: "keep")
     }
+
+    // MARK: - confirmDeletingArchivedWorktree (f-108)
+
+    /// The auto-purge (`force: true`) disposes of week-old archives deliberately and must never prompt —
+    /// even when the worktree still holds an unsaved buffer. It proceeds without consulting the prompt.
+    func testConfirmDeletingArchivedWorktreeForceNeverPrompts() async throws {
+        let files = WorkspaceFilesManager(defaults: defaults)
+        _ = try await makeWorkspaceWithDirtyBuffer(id: "wt", in: files)
+
+        let proceed = WorkspaceEvictor.confirmDeletingArchivedWorktree(
+            id: "wt", force: true, files: files,
+            confirm: { _ in XCTFail("the auto-purge must not prompt"); return false })
+
+        XCTAssertTrue(proceed, "a forced purge always proceeds")
+    }
+
+    /// The interactive Delete (`force: false`) confirms; a proceed answer returns true.
+    func testConfirmDeletingArchivedWorktreeProceedsWhenConfirmed() async throws {
+        let files = WorkspaceFilesManager(defaults: defaults)
+        _ = try await makeWorkspaceWithDirtyBuffer(id: "wt", in: files)
+
+        let proceed = WorkspaceEvictor.confirmDeletingArchivedWorktree(
+            id: "wt", force: false, files: files, confirm: { _ in true })
+
+        XCTAssertTrue(proceed)
+    }
+
+    /// A cancelled prompt aborts the interactive Delete, so the caller leaves the worktree in place and
+    /// its unsaved buffer survives, still dirty — the whole point of the guard.
+    func testConfirmDeletingArchivedWorktreeAbortsWhenCancelled() async throws {
+        let files = WorkspaceFilesManager(defaults: defaults)
+        let fileURL = try await makeWorkspaceWithDirtyBuffer(id: "wt", in: files)
+
+        let proceed = WorkspaceEvictor.confirmDeletingArchivedWorktree(
+            id: "wt", force: false, files: files, confirm: { _ in false })
+
+        XCTAssertFalse(proceed, "a cancelled prompt must report the delete should not proceed")
+        XCTAssertTrue(files.session(for: "wt").documents.document(for: fileURL).isDirty,
+                      "the unsaved edit is preserved on cancel")
+    }
+
+    /// The prompt is handed exactly this worktree's dirty buffers — a dirty buffer in another workspace
+    /// is never surfaced, so an unrelated workspace's edits aren't dragged into this delete.
+    func testConfirmDeletingArchivedWorktreeScopesDirtyDocumentsToTheWorktree() async throws {
+        let files = WorkspaceFilesManager(defaults: defaults)
+        let targetURL = try await makeWorkspaceWithDirtyBuffer(id: "wt", in: files)
+        _ = try await makeWorkspaceWithDirtyBuffer(id: "other", in: files)   // dirty, but not this worktree
+
+        var presented: [URL]?
+        let proceed = WorkspaceEvictor.confirmDeletingArchivedWorktree(
+            id: "wt", force: false, files: files,
+            confirm: { docs in presented = docs.map(\.url); return true })
+
+        XCTAssertTrue(proceed)
+        XCTAssertEqual(presented, [targetURL], "only this worktree's dirty buffer is offered to the prompt")
+    }
 }
