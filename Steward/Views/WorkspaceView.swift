@@ -166,7 +166,10 @@ struct WorkspaceView: View {
                     SplitView.Pane(minThickness: 120) {
                         LabeledTerminalPane(title: "claude", controller: session.claude)
                             .paneHighlight(.claude, focus: paneFocus)
-                            .onAppear { paneFocus.register(session.claude.terminalView, as: .claude) }
+                            .onAppear {
+                                paneFocus.register(session.claude.terminalView, as: .claude)
+                                focusClaude(session)
+                            }
                     },
                     SplitView.Pane(minThickness: commandsBarHeight, maxThickness: commandsBarHeight) {
                         WorkspaceCommandsView(
@@ -184,6 +187,33 @@ struct WorkspaceView: View {
             )
         } else {
             Color.clear
+        }
+    }
+
+    /// Land keyboard focus on the claude pane — the main terminal — when the workspace appears (f-107).
+    /// Switching workspaces recreates this `.id(workspace.id)`-keyed view, so the claude pane's
+    /// `.onAppear` re-fires on every switch; focusing here means the user can type to the agent
+    /// immediately without first clicking into the pane.
+    ///
+    /// Deferred one main-actor turn because `.onAppear` runs during the SwiftUI update that mounts the
+    /// pane. Two paths, by whether the terminal `NSView` is window-attached yet:
+    /// - **Warm** (switch between workspaces): the window already exists, so focus directly and
+    ///   `recompute()` immediately — the active-pane highlight must follow this programmatic focus or
+    ///   it lags, the exact case ``PaneFocusModel/start()`` warns a focus-restoring action must handle.
+    /// - **Cold** (first launch): the view can mount before its window exists, where `makeFirstResponder`
+    ///   would no-op. Hand the request to the view's `focusesOnNextWindowAttach` one-shot so it grabs
+    ///   focus exactly when it attaches, and pair a `recompute()` callback so the highlight settles then
+    ///   too — the launch window is usually already key by attach time, so nothing else would fire it.
+    private func focusClaude(_ session: WorkspaceSession) {
+        Task { @MainActor in
+            let view = session.claude.terminalView
+            if let window = view.window {
+                window.makeFirstResponder(view)
+                paneFocus.recompute()
+            } else {
+                view.onFocusedViaWindowAttach = { [weak paneFocus] in paneFocus?.recompute() }
+                view.focusesOnNextWindowAttach = true
+            }
         }
     }
 

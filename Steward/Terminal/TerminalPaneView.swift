@@ -301,6 +301,20 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
     /// Delivered on the main thread (the `LocalProcess` default dispatch queue).
     var onOutput: (() -> Void)?
 
+    /// One-shot request to grab first responder the next time this view enters a window (f-107).
+    /// Lets the owner ask the claude pane to focus *before* it's window-attached — on cold launch
+    /// the pane can mount before its window exists, so a plain `makeFirstResponder` at that point
+    /// no-ops. Set it instead and `viewDidMoveToWindow` honors it exactly when the view attaches,
+    /// then clears it. Ignored on the warm path (owner focuses directly when the window is present).
+    var focusesOnNextWindowAttach = false
+
+    /// Paired one-shot, run right after the attach-time `makeFirstResponder` above (f-107). Lets the
+    /// owner react to the deferred focus grab — specifically to move the active-pane highlight onto
+    /// this pane via `PaneFocusModel.recompute()`. Needed because the cold-launch window is usually
+    /// already key by the time the view attaches, so no `didBecomeKeyNotification` fires afterward to
+    /// settle the highlight on its own. Cleared when honored.
+    var onFocusedViaWindowAttach: (@MainActor () -> Void)?
+
     override func dataReceived(slice: ArraySlice<UInt8>) {
         super.dataReceived(slice: slice)
         onOutput?()
@@ -422,6 +436,16 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
             unregisterFromSharedMonitors()
         } else {
             registerWithSharedMonitors()
+            // Honor a pending focus request now that a window exists (f-107, cold-launch path).
+            // One-shot: clear both before firing so a later detach/reattach doesn't silently steal
+            // focus back, then notify so the owner can settle the active-pane highlight.
+            if focusesOnNextWindowAttach {
+                focusesOnNextWindowAttach = false
+                let onFocused = onFocusedViaWindowAttach
+                onFocusedViaWindowAttach = nil
+                window?.makeFirstResponder(self)
+                onFocused?()
+            }
         }
     }
 
