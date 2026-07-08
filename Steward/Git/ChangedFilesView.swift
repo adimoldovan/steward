@@ -251,35 +251,83 @@ struct ChangedFilesView: View {
     }
 
     /// The two-section list. A section is shown only when it has entries, so a fully-staged or
-    /// fully-unstaged change set doesn't leave an empty header behind. Each section is collapsible
-    /// (#112) via its own disclosure triangle and carries a `.badge` with its file count, so the
-    /// counts stay visible even when a group is collapsed.
+    /// fully-unstaged change set doesn't leave an empty header behind. Each group is collapsible
+    /// (#112): its rows are shown only while its `…Expanded` flag is set, and the flag is toggled by
+    /// the group's own tappable header (see `sectionHeader`).
+    ///
+    /// The disclosure is driven by us rather than a native `Section(isExpanded:)` for two reasons.
+    /// First, a native sidebar chevron only appears on hover and only toggles from the chevron itself
+    /// — the header wanted an always-visible arrow and a full-width click target. Second, a `.badge`
+    /// on a collapsible sidebar `Section` forces it to render **collapsed** and breaks its disclosure
+    /// outright (verified on macOS 26), which is exactly the bug this pane hit. So the sections here
+    /// are plain (non-`isExpanded`) `Section`s whose rows we include conditionally, with the chevron
+    /// and count both living in our own header view.
     private func list(repositoryRoot: URL) -> some View {
         List {
             if !result.staged.isEmpty {
-                Section("Staged", isExpanded: $stagedExpanded) {
-                    ForEach(result.staged) { status in
-                        ChangedFileRow(
-                            status: status, staged: true, repositoryRoot: repositoryRoot,
-                            onOpenDiff: onOpenDiff,
-                            onAction: { handle($0, on: status, staged: true) })
+                Section {
+                    if stagedExpanded {
+                        ForEach(result.staged) { status in
+                            ChangedFileRow(
+                                status: status, staged: true, repositoryRoot: repositoryRoot,
+                                onOpenDiff: onOpenDiff,
+                                onAction: { handle($0, on: status, staged: true) })
+                        }
                     }
+                } header: {
+                    sectionHeader("Staged", count: result.staged.count, expanded: $stagedExpanded)
                 }
-                .badge(result.staged.count)
             }
             if !result.unstaged.isEmpty {
-                Section("Unstaged", isExpanded: $unstagedExpanded) {
-                    ForEach(result.unstaged) { status in
-                        ChangedFileRow(
-                            status: status, staged: false, repositoryRoot: repositoryRoot,
-                            onOpenDiff: onOpenDiff,
-                            onAction: { handle($0, on: status, staged: false) })
+                Section {
+                    if unstagedExpanded {
+                        ForEach(result.unstaged) { status in
+                            ChangedFileRow(
+                                status: status, staged: false, repositoryRoot: repositoryRoot,
+                                onOpenDiff: onOpenDiff,
+                                onAction: { handle($0, on: status, staged: false) })
+                        }
                     }
+                } header: {
+                    sectionHeader("Unstaged", count: result.unstaged.count, expanded: $unstagedExpanded)
                 }
-                .badge(result.unstaged.count)
             }
         }
         .listStyle(.sidebar)
+    }
+
+    /// A group's tappable header: a disclosure chevron (rotated to point down when expanded) and the
+    /// title with its file count in parentheses, e.g. "Unstaged (3)". The whole header is a
+    /// rectangular tap target toggling `expanded` — which `list` reads to show or hide the group's
+    /// rows — handled with `.contentShape` + `.onTapGesture` to match `ChangedFileRow`'s own tap
+    /// handling (and to sidestep the unreliable delivery of taps to a `Button` inside a sidebar
+    /// section header). The count lives in the title rather than a `.badge`, which breaks a collapsible
+    /// sidebar section's disclosure (see `list`); the accessibility label restates it as "N files" and
+    /// an explicit `.isButton` trait plus `.accessibilityAction` keep it operable by VoiceOver.
+    private func sectionHeader(_ title: String, count: Int, expanded: Binding<Bool>) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
+            Text("\(title) (\(count))")
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { toggleSection(expanded) }
+        .help(expanded.wrappedValue ? "Collapse \(title)" : "Expand \(title)")
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("changed-files-section-\(title.lowercased())")
+        .accessibilityLabel("\(title), \(count) \(count == 1 ? "file" : "files")")
+        .accessibilityValue(expanded.wrappedValue ? "expanded" : "collapsed")
+        .accessibilityHint(expanded.wrappedValue ? "Collapse group" : "Expand group")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { toggleSection(expanded) }
+    }
+
+    /// Flip a group's expansion, animating both the chevron's rotation and the rows' insertion/removal.
+    private func toggleSection(_ expanded: Binding<Bool>) {
+        withAnimation(.snappy(duration: 0.15)) { expanded.wrappedValue.toggle() }
     }
 
     /// Equatable key for `.task(id:)` so the read re-runs on a path change, a watcher token change, or
