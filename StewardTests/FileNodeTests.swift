@@ -203,9 +203,9 @@ final class FileNodeTests: XCTestCase {
         XCTAssertEqual(node.children?.isEmpty, true, "…but an unreadable listing yields empty, not a throw")
     }
 
-    /// A symlink is a leaf even when it points at a directory: it isn't classified as a
-    /// directory and isn't descended into — the guard against symlink cycles.
-    func testSymlinkToDirectoryIsTreatedAsLeaf() throws {
+    /// A symlink to a directory is browsable: it classifies as a directory and lists the
+    /// target's contents, so a linked folder expands like a real one (f-106).
+    func testSymlinkToDirectoryIsBrowsable() throws {
         try makeDir("realDir")
         try makeFile("realDir/inside.txt")
         let link = tempDir.appendingPathComponent("linkDir")
@@ -214,19 +214,110 @@ final class FileNodeTests: XCTestCase {
 
         let linkNode = try XCTUnwrap((rootNode.children ?? []).first { $0.name == "linkDir" })
 
-        XCTAssertFalse(linkNode.isDirectory, "A symlink to a directory must not be expandable")
-        XCTAssertNil(linkNode.children, "A symlink must not be descended into (cycle guard)")
+        XCTAssertTrue(linkNode.isDirectory, "A symlink to a directory must be expandable")
+        XCTAssertEqual(childNames(of: linkNode), ["inside.txt"], "…and list the target's contents")
     }
 
-    /// A self-referential symlink cycle doesn't cause infinite recursion, precisely because
-    /// symlinks are leaves: building and walking the tree terminates.
-    func testSymlinkCycleDoesNotRecurseInfinitely() throws {
+    /// A symlink to a *file* stays a leaf: only directory targets are browsable.
+    func testSymlinkToFileIsLeaf() throws {
+        try makeFile("realFile.txt", contents: "hi")
+        let link = tempDir.appendingPathComponent("linkFile.txt")
+        try FileManager.default.createSymbolicLink(
+            at: link, withDestinationURL: tempDir.appendingPathComponent("realFile.txt"))
+
+        let linkNode = try XCTUnwrap((rootNode.children ?? []).first { $0.name == "linkFile.txt" })
+
+        XCTAssertFalse(linkNode.isDirectory, "A symlink to a file must not be expandable")
+        XCTAssertNil(linkNode.children)
+    }
+
+    /// A self-referential symlink cycle doesn't cause infinite recursion: a link whose resolved
+    /// target is already an ancestor (here the root itself) is left a non-expandable leaf, so
+    /// building and walking the tree terminates. The link still appears as a row.
+    func testSelfSymlinkCycleIsLeafAndDoesNotRecurse() throws {
         let loop = tempDir.appendingPathComponent("loop")
         try FileManager.default.createSymbolicLink(at: loop, withDestinationURL: tempDir)
 
         // Would not return if the cycle were followed.
-        let names = childNames(of: rootNode)
-        XCTAssertTrue(names.contains("loop"))
+        let loopNode = try XCTUnwrap((rootNode.children ?? []).first { $0.name == "loop" })
+        XCTAssertFalse(loopNode.isDirectory, "A symlink looping to an ancestor must be a leaf")
+        XCTAssertNil(loopNode.children)
+    }
+
+    /// A directory symlink pointing back at an ancestor deeper in the tree is caught the same
+    /// way: `real/nested/back -> real` is a leaf, so descending through the browsable symlink
+    /// terminates instead of looping `real → nested → back → real → …`.
+    func testDirectorySymlinkToAncestorIsLeaf() throws {
+        try makeDir("real/nested")
+        try makeFile("real/nested/leaf.txt")
+        let back = tempDir.appendingPathComponent("real/nested/back")
+        try FileManager.default.createSymbolicLink(
+            at: back, withDestinationURL: tempDir.appendingPathComponent("real"))
+
+        let real = try XCTUnwrap((rootNode.children ?? []).first { $0.name == "real" })
+        let nested = try XCTUnwrap((real.children ?? []).first { $0.name == "nested" })
+        let backNode = try XCTUnwrap((nested.children ?? []).first { $0.name == "back" })
+
+        XCTAssertFalse(backNode.isDirectory, "A symlink back to an ancestor directory must be a leaf")
+        XCTAssertNil(backNode.children)
+    }
+
+    /// A mutual symlink cycle (`dirA/toB -> dirB`, `dirB/toA -> dirA`) terminates: descending
+    /// `dirA → toB → dirB → toA` re-enters `dirA`, which is on the path, so the inner link is a
+    /// leaf. This exercises cycle detection *accumulating across* symlinks, not just a self/ancestor
+    /// loop within one branch.
+    func testMutualSymlinkCycleTerminates() throws {
+        try makeDir("dirA")
+        try makeDir("dirB")
+        try FileManager.default.createSymbolicLink(
+            at: tempDir.appendingPathComponent("dirA/toB"),
+            withDestinationURL: tempDir.appendingPathComponent("dirB"))
+        try FileManager.default.createSymbolicLink(
+            at: tempDir.appendingPathComponent("dirB/toA"),
+            withDestinationURL: tempDir.appendingPathComponent("dirA"))
+
+        // dirA → toB (browsable) → dirB's listing has toA → toA resolves to dirA (an ancestor) → leaf.
+        let dirA = try XCTUnwrap((rootNode.children ?? []).first { $0.name == "dirA" })
+        let toB = try XCTUnwrap((dirA.children ?? []).first { $0.name == "toB" })
+        XCTAssertTrue(toB.isDirectory, "dirA/toB → dirB is not yet a cycle, so it's browsable")
+        let toA = try XCTUnwrap((toB.children ?? []).first { $0.name == "toA" })
+        XCTAssertFalse(toA.isDirectory, "…but toA loops back into dirA (an ancestor), so it's a leaf")
+        XCTAssertNil(toA.children)
+    }
+
+    /// A chain of symlinks (`link1 -> link2 -> realDir`) is browsable end to end — resolving the
+    /// full chain lands on a real directory that isn't an ancestor, so it's not a cycle.
+    func testSymlinkChainToDirectoryIsBrowsable() throws {
+        try makeDir("realDir")
+        try makeFile("realDir/inside.txt")
+        try FileManager.default.createSymbolicLink(
+            at: tempDir.appendingPathComponent("link2"),
+            withDestinationURL: tempDir.appendingPathComponent("realDir"))
+        try FileManager.default.createSymbolicLink(
+            at: tempDir.appendingPathComponent("link1"),
+            withDestinationURL: tempDir.appendingPathComponent("link2"))
+
+        let link1 = try XCTUnwrap((rootNode.children ?? []).first { $0.name == "link1" })
+        XCTAssertTrue(link1.isDirectory, "A chain of symlinks to a directory must be browsable")
+        XCTAssertEqual(childNames(of: link1), ["inside.txt"])
+    }
+
+    /// Two sibling symlinks to the same directory are *not* a cycle — neither is an ancestor of
+    /// the other — so both stay browsable. Only ancestor loops are blocked, not mere duplication.
+    func testSiblingSymlinksToSameDirectoryBothBrowsable() throws {
+        try makeDir("target")
+        try makeFile("target/inside.txt")
+        let targetURL = tempDir.appendingPathComponent("target")
+        try FileManager.default.createSymbolicLink(
+            at: tempDir.appendingPathComponent("x"), withDestinationURL: targetURL)
+        try FileManager.default.createSymbolicLink(
+            at: tempDir.appendingPathComponent("y"), withDestinationURL: targetURL)
+
+        let x = try XCTUnwrap((rootNode.children ?? []).first { $0.name == "x" })
+        let y = try XCTUnwrap((rootNode.children ?? []).first { $0.name == "y" })
+
+        XCTAssertEqual(childNames(of: x), ["inside.txt"])
+        XCTAssertEqual(childNames(of: y), ["inside.txt"])
     }
 
     /// `id` is the URL, so nodes are stably identifiable for `OutlineGroup`/`List` selection.
@@ -305,20 +396,23 @@ final class FileNodeTests: XCTestCase {
         )
     }
 
-    /// A target *under* a symlinked directory isn't reachable: symlinks are leaves (never descended
-    /// into, the cycle guard), so the walk finds no node on the path and returns no directories —
-    /// there is no expandable tree to reveal it through.
-    func testDirectoriesToRevealReturnsEmptyForTargetBeneathSymlink() throws {
+    /// A target *under* a symlinked directory is reachable now that symlinked dirs are browsable
+    /// (f-106): the walk descends through the link and returns each directory on the path — the
+    /// link node itself, then its listed child — so focusing such a file reveals its row.
+    func testDirectoriesToRevealDescendsThroughSymlink() throws {
         try makeDir("real/nested")
         try makeFile("real/nested/file.txt")
         let link = tempDir.appendingPathComponent("link")
         try FileManager.default.createSymbolicLink(
             at: link, withDestinationURL: tempDir.appendingPathComponent("real"))
 
-        // A path that goes *through* the symlink (`link/nested/file.txt`) can't be revealed via tree
-        // expansion, since `link` is a leaf node.
+        // A path that goes *through* the symlink (`link/nested/file.txt`) reveals via tree
+        // expansion of the link and its child directory.
         let target = link.appendingPathComponent("nested/file.txt")
 
-        XCTAssertTrue(rootNode.directoriesToReveal(target).isEmpty)
+        XCTAssertEqual(
+            rootNode.directoriesToReveal(target).map(\.lastPathComponent),
+            ["link", "nested"]
+        )
     }
 }

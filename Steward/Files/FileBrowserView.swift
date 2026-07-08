@@ -131,9 +131,10 @@ struct FileBrowserView: View {
     /// React to the user picking a row: open it in the viewer's preview tab. Guarded against
     /// re-firing for a selection that merely mirrors the current `activeURL` (e.g. the
     /// `activeURL → listSelection` sync below, or a tree rebuild), so an in-viewer tab switch
-    /// updates the highlight without re-opening. Skips real directories: the viewer previews only
-    /// files, so opening a folder would park a junk tab. A symlink — even to a directory — is a
-    /// leaf that opens, matching `FileNode` and `FileViewerView.previewState`.
+    /// updates the highlight without re-opening. Skips directories: the viewer previews only
+    /// files, so opening a folder would park a junk tab. A symlink to a directory is a browsable
+    /// folder too (skipped); only a symlink to a *file* opens — matching `FileNode` and
+    /// `FileViewerView.previewState`.
     private func selectionChanged(to newValue: URL?) {
         guard let newValue, newValue != activeURL, Self.isOpenable(newValue) else { return }
         onOpen(newValue)
@@ -169,16 +170,20 @@ struct FileBrowserView: View {
         }
     }
 
-    /// Whether selecting `url` should open it in the viewer. False only for a *real* directory;
-    /// files, and symlinks (even to directories), are openable leaves — the same classification
-    /// `FileNode.init` and `FileViewerView.previewState` use. Reads the resource cache that
-    /// `FileNode`'s directory listing already populated, so it isn't a fresh `stat` in the common
-    /// case (and a row's URL always originates from that listing).
+    /// Whether selecting `url` should open it in the viewer. False for any directory — real or a
+    /// browsable symlink to one — since the viewer previews only files; a symlink to a *file* is
+    /// openable. Matches `FileNode`'s "symlinked dir is a directory" classification and
+    /// `FileViewerView.previewState`. `.isDirectoryKey` describes the link itself, not its target,
+    /// so a symlink is resolved and its target stat'd; a plain entry uses the cache that
+    /// `FileNode`'s directory listing already populated (no fresh `stat`).
     private static func isOpenable(_ url: URL) -> Bool {
         let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-        let isDirectory = values?.isDirectory ?? false
-        let isSymbolicLink = values?.isSymbolicLink ?? false
-        return !(isDirectory && !isSymbolicLink)
+        if values?.isSymbolicLink ?? false {
+            let resolved = url.resolvingSymlinksInPath()
+            let targetIsDirectory = (try? resolved.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+            return !targetIsDirectory
+        }
+        return !(values?.isDirectory ?? false)
     }
 
     // MARK: - Context-menu actions (#73)
@@ -230,9 +235,10 @@ struct FileBrowserView: View {
         Task { @MainActor in operationError = message }
     }
 
-    /// The delete confirmation's body, noting a *real* folder deletes its whole subtree. A symlink —
-    /// even to a directory — is a leaf here (matching `FileNode`), so trashing it removes only the
-    /// link and gets the plain copy.
+    /// The delete confirmation's body, noting a *real* folder deletes its whole subtree. Even
+    /// though a symlinked directory is now browsable, trashing one removes only the link (not the
+    /// target's contents), so it keeps the plain, no-subtree wording — hence the real-directory
+    /// check stays.
     private func deleteMessage(for url: URL) -> String {
         let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         let isRealDirectory = (values?.isDirectory ?? false) && !(values?.isSymbolicLink ?? false)

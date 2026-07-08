@@ -32,10 +32,19 @@ import Foundation
 /// FSEvents watcher (#11) will want to coordinate with anyway.
 ///
 /// ### Symlinks
-/// A symbolic link is treated as a **leaf**, never descended into, even when it points at a
-/// directory. Following directory symlinks risks cycles (`a -> ../a`) that would recurse
-/// until the stack blows; for a file browser, not chasing them is also simply the less
-/// surprising behavior.
+/// A symlink to a **directory** is browsable: it classifies as a directory and its target's
+/// contents are listed, so a linked folder expands like a real one. The one exception is a
+/// link that would close a **cycle** — its resolved target is a directory already on the path
+/// from the root (`a -> ../a`, or a self-loop) — which would recurse until the stack blows.
+/// Such a link stays a non-expandable leaf. A symlink to a *file* is always a leaf. Cycles are
+/// caught by threading each node the resolved real paths of its ancestors (`ancestorRealPaths`);
+/// see `init`.
+///
+/// A cycle-closing directory symlink is deliberately a leaf *here* while the viewer's
+/// `previewState` (which does no cycle tracking, only a resolve) still classifies it a folder.
+/// The split is intentional and harmless: the browser renders it as a leaf row that opens
+/// nothing, so there's no infinite descent and no junk tab — just no preview for a link the tree
+/// won't expand.
 // The `@MainActor` on `Identifiable` (an *isolated conformance*, Swift 6.2) is required, not
 // redundant: `id` is main-actor isolated, so the conformance itself must be too, otherwise the
 // nonisolated protocol requirement can't be satisfied. Without it the build fails with
@@ -46,13 +55,24 @@ final class FileNode: @MainActor Identifiable {
     /// within a tree, and stable across the key-path reads `OutlineGroup` makes.
     let url: URL
 
-    /// True only for a *real* directory (not a symlink to one — see the type's symlink note).
-    /// Files, symlinks, and unreadable entries are all leaves.
+    /// True for a browsable directory: a real directory, or a symlink pointing at one (unless
+    /// following that link would close a cycle — see the type's symlink note). Files, symlinks to
+    /// files, cycle-closing directory symlinks, and unreadable entries are all leaves.
     let isDirectory: Bool
 
     /// Names skipped at every level when listing a directory. Carried on the node so it
     /// propagates to lazily-built children.
     private let ignoredNames: Set<String>
+
+    /// This entry's fully resolved real path (all symlink components followed, leaf included).
+    /// Handed to children as the newest member of their ancestor set, and the value a descendant
+    /// compares against to detect a symlink looping back into this directory.
+    private let resolvedPath: String
+
+    /// Resolved real paths of every directory from the root down to this node's parent. A
+    /// directory symlink whose resolved target is in this set would re-enter an ancestor — a
+    /// cycle — so it's classified as a leaf instead of being descended into.
+    private let ancestorRealPaths: Set<String>
 
     /// Cached immediate children, populated on first read of `children`. `nil` means "not
     /// loaded yet" (for a directory) — distinct from a loaded-but-empty directory, which
@@ -82,15 +102,46 @@ final class FileNode: @MainActor Identifiable {
         ".gradle", "target",
     ]
 
-    /// Build a node for `url`. Cheap: it stats `url` to classify it as a directory but does
-    /// **not** read directory contents — children load on first access to `children`.
-    init(url: URL, ignoredNames: Set<String> = FileNode.defaultIgnoredNames) {
+    /// Build a node for `url`. Cheap: it stats `url` to classify it (resolving its real path only
+    /// when that path is actually needed — see below) but does **not** read directory contents —
+    /// children load on first access to `children`. `ancestorRealPaths` carries the resolved real
+    /// paths of every directory from the root down to this node's parent, so a directory symlink
+    /// that points back at one of them is caught as a cycle and left a leaf.
+    init(
+        url: URL,
+        ignoredNames: Set<String> = FileNode.defaultIgnoredNames,
+        ancestorRealPaths: Set<String> = []
+    ) {
         self.url = url
         self.ignoredNames = ignoredNames
+        self.ancestorRealPaths = ancestorRealPaths
 
         let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         let isSymlink = values?.isSymbolicLink ?? false
-        self.isDirectory = (values?.isDirectory ?? false) && !isSymlink
+        // Resolving the full path is real filesystem work (an `lstat` per component), so do it only
+        // when it's used: for a **symlink** (to stat its target and to key the cycle check) or a
+        // **real directory** (whose resolved path is handed to children as an ancestor — it can
+        // itself sit under a symlinked ancestor, so its `url.path` isn't necessarily the real one).
+        // A plain file is a leaf with no children and can't close a cycle, so it skips the resolve —
+        // and files are the bulk of a listing. `.isDirectoryKey` describes the link itself, not its
+        // target, so a symlink's directory-ness comes from stat'ing the resolved target.
+        let pointsToDirectory: Bool
+        if isSymlink {
+            let target = url.resolvingSymlinksInPath()
+            resolvedPath = target.path
+            pointsToDirectory = (try? target.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+        } else if values?.isDirectory ?? false {
+            resolvedPath = url.resolvingSymlinksInPath().path
+            pointsToDirectory = true
+        } else {
+            resolvedPath = url.path
+            pointsToDirectory = false
+        }
+        // A directory symlink is browsable unless following it re-enters a directory already on
+        // the path from the root — a cycle (`a -> ../a`, or a self-loop) that would recurse
+        // without end. Such a link stays a leaf.
+        let closesCycle = isSymlink && ancestorRealPaths.contains(resolvedPath)
+        self.isDirectory = pointsToDirectory && !closesCycle
     }
 
     /// Immediate children for a directory, or `nil` for a leaf (which is what tells
@@ -99,29 +150,55 @@ final class FileNode: @MainActor Identifiable {
     var children: [FileNode]? {
         guard isDirectory else { return nil }
         if let loadedChildren { return loadedChildren }
-        let built = Self.buildChildren(of: url, ignoredNames: ignoredNames)
+        // Children inherit this directory's ancestor set plus this directory itself (by resolved
+        // path), so a directory symlink among them that loops back here — or to any ancestor — is
+        // caught as a cycle and left a leaf.
+        let childAncestors = ancestorRealPaths.union([resolvedPath])
+        let built = Self.buildChildren(
+            of: url, resolvedPath: resolvedPath,
+            ignoredNames: ignoredNames, ancestorRealPaths: childAncestors)
         loadedChildren = built
         return built
     }
 
     /// List `directory`, drop ignored names, wrap each survivor in a `FileNode`, and order
     /// the result. A directory that can't be read (e.g. permissions) yields `[]` rather than
-    /// throwing — a single unreadable folder shouldn't break the whole tree.
-    private static func buildChildren(of directory: URL, ignoredNames: Set<String>) -> [FileNode] {
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
-        // Default options (not `.skipsHiddenFiles`): dotfiles like `.gitignore` are wanted;
-        // genuine noise is removed by name via `ignoredNames` instead.
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: keys,
-            options: []
-        ) else {
-            return []
+    /// throwing — a single unreadable folder shouldn't break the whole tree. `resolvedPath` is the
+    /// caller node's already-resolved real path, reused so a symlinked directory isn't resolved twice.
+    private static func buildChildren(
+        of directory: URL, resolvedPath: String, ignoredNames: Set<String>, ancestorRealPaths: Set<String>
+    ) -> [FileNode] {
+        let fm = FileManager.default
+        let isSymlink = (try? directory.resourceValues(forKeys: [.isSymbolicLinkKey]))?
+            .isSymbolicLink ?? false
+
+        // Default options (not `.skipsHiddenFiles`): dotfiles like `.gitignore` are wanted; genuine
+        // noise is removed by name via `ignoredNames` instead.
+        let childURLs: [URL]
+        if isSymlink {
+            // `contentsOfDirectory(at:)` does *not* follow a symlink (it returns the link's own,
+            // empty listing), so list the resolved target by path (`resolvedPath`). Child URLs are
+            // still built under the original link path — only the entry *names* come from the
+            // resolved listing — so the tree reveals *through* the symlink and node identities stay
+            // stable under it.
+            guard let names = try? fm.contentsOfDirectory(atPath: resolvedPath) else { return [] }
+            childURLs = names.map { directory.appendingPathComponent($0) }
+        } else {
+            // Fast path: a real directory lists directly, with resource values pre-cached on each
+            // URL so each child's `FileNode.init` reads the cache instead of a fresh `stat`.
+            guard let entries = try? fm.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                options: []
+            ) else {
+                return []
+            }
+            childURLs = entries
         }
 
-        return entries
+        return childURLs
             .filter { !ignoredNames.contains($0.lastPathComponent) }
-            .map { FileNode(url: $0, ignoredNames: ignoredNames) }
+            .map { FileNode(url: $0, ignoredNames: ignoredNames, ancestorRealPaths: ancestorRealPaths) }
             .sorted(by: ordered)
     }
 

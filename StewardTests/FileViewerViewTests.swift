@@ -74,15 +74,26 @@ final class FileViewerViewTests: XCTestCase {
         XCTAssertEqual(FileViewerView.previewState(for: cachedURL), .empty)
     }
 
-    /// A symlink to a directory is previewable (a `.file`), not a `.folder`: `FileNode` treats
-    /// such a symlink as a leaf and lets the browser select it with a file icon, so the viewer
-    /// must agree rather than refuse what looks like a file. Guards the cross-component
-    /// consistency between `FileNode.init` and `previewState(for:)`.
-    func testSymlinkToDirectoryIsPreviewable() throws {
+    /// A symlink to a directory classifies as a `.folder`, not a `.file`: `FileNode` now makes
+    /// such a symlink a browsable directory (f-106), so the viewer must treat it as a folder too
+    /// rather than trying to preview it. Guards the cross-component consistency between
+    /// `FileNode.init` and `previewState(for:)`.
+    func testSymlinkToDirectoryIsFolder() throws {
         let realDir = tempDir.appendingPathComponent("realDir", isDirectory: true)
         try FileManager.default.createDirectory(at: realDir, withIntermediateDirectories: true)
         let link = tempDir.appendingPathComponent("linkDir")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: realDir)
+
+        XCTAssertEqual(FileViewerView.previewState(for: link), .folder(link))
+    }
+
+    /// A symlink to a *file* is still previewable (a `.file`): only directory targets become
+    /// folders, matching `FileNode`'s leaf classification for file symlinks.
+    func testSymlinkToFileIsPreviewable() throws {
+        let realFile = tempDir.appendingPathComponent("real.txt")
+        try "hi".write(to: realFile, atomically: true, encoding: .utf8)
+        let link = tempDir.appendingPathComponent("link.txt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: realFile)
 
         XCTAssertEqual(FileViewerView.previewState(for: link), .file(link))
     }

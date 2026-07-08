@@ -194,37 +194,31 @@ struct FileViewerView: View {
     enum PreviewState: Equatable {
         /// Nothing selected, or the selection no longer exists on disk.
         case empty
-        /// A previewable file (including a symlink — see `previewState(for:)`).
+        /// A previewable file — including a symlink to a file (see `previewState(for:)`).
         case file(URL)
-        /// A real directory: selectable in the browser, but the viewer previews only files.
+        /// A directory (real, or a browsable symlink to one): selectable in the browser, but the
+        /// viewer previews only files.
         case folder(URL)
     }
 
     /// Classify `selection` into a `PreviewState`.
     ///
-    /// Mirrors `FileNode`'s classification so the browser and viewer agree: a symlink is a
-    /// **leaf** (previewable) even when it points at a directory — the browser renders it with
-    /// a file icon and lets it be selected, so the viewer must not then refuse it. Only a
-    /// *real* directory is non-previewable. A missing/unreadable path (e.g. the selected file
-    /// was deleted) maps to `.empty`.
+    /// Mirrors `FileNode`'s classification so the browser and viewer agree: a directory — real, or
+    /// a browsable symlink pointing at one — is non-previewable (`.folder`), while a file or a
+    /// symlink to a file previews (`.file`). A missing/unreadable path (e.g. the selected file was
+    /// deleted) maps to `.empty`.
     static func previewState(for selection: URL?) -> PreviewState {
-        guard var selection else { return .empty }
-        // Selection URLs originate from `FileNode`'s directory listing, which *caches* these
-        // two keys on each URL (it passes them as `includingPropertiesForKeys`). `resourceValues`
-        // prefers the cache, so a file that was listed, selected, then deleted on disk would
-        // otherwise report a stale `.file`. Drop the cache to force a fresh stat — that's what
-        // makes the "deleted ⇒ `.empty`" contract hold in the running app, not just for fresh URLs.
-        selection.removeAllCachedResourceValues()
-        guard
-            let values = try? selection.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
-            let isDirectory = values.isDirectory,
-            let isSymbolicLink = values.isSymbolicLink
-        else {
+        guard let selection else { return .empty }
+        // `.isDirectoryKey` describes the link itself, not its target, so resolve symlinks and stat
+        // the real target: a link to a directory must classify as a folder, a link to a file as a
+        // file. The resolved URL is freshly built with no cached resource values, so this is always
+        // a live stat — a file listed, selected, then deleted reports `.empty` rather than a stale
+        // `.file`. States carry the original `selection`, which is what the rest of the app keys on.
+        let resolved = selection.resolvingSymlinksInPath()
+        guard let isDirectory = (try? resolved.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory else {
             return .empty
         }
-        // A symlink to a directory still counts as a leaf here, matching `FileNode.init`'s
-        // `isDirectory && !isSymlink` rule.
-        return (isDirectory && !isSymbolicLink) ? .folder(selection) : .file(selection)
+        return isDirectory ? .folder(selection) : .file(selection)
     }
 }
 
