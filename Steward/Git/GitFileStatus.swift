@@ -57,9 +57,11 @@ struct GitFileStatus: Identifiable, Hashable {
         repositoryRoot.appendingPathComponent(path)
     }
 
-    /// Whether opening this entry in the viewer makes sense. A deleted file is gone, git collapses an
-    /// untracked directory to a trailing-slash entry (`dir/`) the viewer can't preview, and a path
-    /// with non-UTF-8 bytes (`pathIsValid == false`) can't resolve to its real on-disk URL (#36).
+    /// Whether opening this entry in the viewer makes sense. A deleted file is gone; git reports an
+    /// untracked directory that embeds its own git repo as a single trailing-slash entry (`?? dir/`)
+    /// the viewer can't preview — it won't recurse into a nested repo even under `--untracked-files=all`,
+    /// which otherwise lists untracked files individually; and a path with non-UTF-8 bytes
+    /// (`pathIsValid == false`) can't resolve to its real on-disk URL (#36).
     var isOpenable: Bool {
         pathIsValid && kind != .deleted && !path.hasSuffix("/")
     }

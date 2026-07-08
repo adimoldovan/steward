@@ -94,6 +94,35 @@ final class GitStatusReaderTests: XCTestCase {
         )
     }
 
+    /// Files moved into a brand-new directory are listed individually, not collapsed into a single
+    /// untracked-directory entry. Git's default `--untracked-files=normal` reports a wholly-untracked
+    /// directory as one `?? newdir/` record, which the pane can only render as a dimmed, unexpandable
+    /// row — so the moved files can't be seen, opened, or staged. Passing `--untracked-files=all` makes
+    /// git list each file, matching the "move files into a new folder" workflow.
+    func testFilesMovedIntoNewDirectoryAreListedIndividually() async throws {
+        try makeRepoWithBaseline()
+        // A plain filesystem move (not `git mv`): git sees the sources deleted and the destinations —
+        // in a directory it has never tracked — as untracked.
+        try FileManager.default.createDirectory(
+            at: tempDir.appendingPathComponent("moved"), withIntermediateDirectories: true
+        )
+        try FileManager.default.moveItem(
+            at: tempDir.appendingPathComponent("tracked.txt"),
+            to: tempDir.appendingPathComponent("moved/tracked.txt")
+        )
+        try FileManager.default.moveItem(
+            at: tempDir.appendingPathComponent("sub/existing.txt"),
+            to: tempDir.appendingPathComponent("moved/existing.txt")
+        )
+
+        let result = await GitStatusReader.read(workspaceRoot: tempDir)
+
+        // Each moved file appears as its own untracked entry, not a single collapsed `moved/` row.
+        let untracked = result.unstaged.filter { $0.kind == .untracked }
+        XCTAssertEqual(untracked.map(\.path).sorted(), ["moved/existing.txt", "moved/tracked.txt"])
+        XCTAssertTrue(untracked.allSatisfy(\.isOpenable), "individual moved files must be openable, not a collapsed directory")
+    }
+
     /// A file modified after being staged appears in both groups — the end-to-end version of the
     /// parser's `MM` case, produced by real git.
     func testStagedThenModifiedAppearsInBothGroups() async throws {

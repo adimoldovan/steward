@@ -52,8 +52,10 @@ struct GitStatusResult: Equatable {
 /// Runs `git` to read a workspace's status for the changed-files pane (#28).
 ///
 /// Shells out to the system `git` via `GitProcess`. Two invocations: `rev-parse --show-toplevel` to
-/// find the repo root (and detect "not a repo"), then `status --porcelain=v1 -z --branch` parsed by
-/// `GitStatusParser` — the `--branch` header also yields the current branch (#74) in the same read.
+/// find the repo root (and detect "not a repo"), then
+/// `status --porcelain=v1 -z --branch --untracked-files=all` parsed by `GitStatusParser` — the
+/// `--branch` header also yields the current branch (#74) in the same read, and `--untracked-files=all`
+/// lists moved-into-a-new-folder files individually rather than as one collapsed `?? dir/` row.
 ///
 /// `git`'s output (notably `--show-toplevel`) is relative to the repository root, not the directory
 /// it ran in, so the reader runs from the workspace root but resolves file URLs against the repo
@@ -88,7 +90,14 @@ enum GitStatusReader {
         // `--branch` prepends a `## <branch>...` header record so the current branch (#74) comes back
         // in the same read — no extra git spawn on each FSEvents-driven refresh. `GitStatusParser`
         // extracts it and skips the header when parsing the file records.
-        guard let status = await GitProcess.run(["--no-optional-locks", "status", "--porcelain=v1", "-z", "--branch"], in: workspaceRoot),
+        // `--untracked-files=all` lists every untracked file individually instead of git's default
+        // `normal`, which collapses a wholly-untracked directory into a single `?? dir/` record. That
+        // collapse is exactly what breaks a plain (non-`git mv`) move into a *new* folder: the sources
+        // show as unstaged deletions but the whole destination folder shows as one dimmed,
+        // unexpandable `?`-row the pane can't open or stage. Listing the files individually lets each
+        // moved file be seen, opened, and staged (and once staged, git pairs the delete+add as a
+        // rename). It respects `.gitignore`, so an ignored tree (e.g. `node_modules`) stays hidden.
+        guard let status = await GitProcess.run(["--no-optional-locks", "status", "--porcelain=v1", "-z", "--branch", "--untracked-files=all"], in: workspaceRoot),
               status.status == 0 else {
             // A `status` failure has two causes. With a *discovered* root we just confirmed the repo
             // exists, so treat it as a clean repo rather than claiming it isn't one. With a *cached*
