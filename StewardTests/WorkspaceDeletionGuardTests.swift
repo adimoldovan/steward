@@ -147,14 +147,27 @@ final class WorkspaceDeletionGuardTests: XCTestCase {
 
     // MARK: - confirmPermanentWorktreeDelete (f-108)
 
-    /// No unsaved edits ⇒ the permanent worktree delete proceeds immediately, without prompting.
-    func testPermanentWorktreeDeleteNoDirtyProceedsWithoutPrompting() {
-        var presented = false
+    /// No unsaved edits still confirms (f-84): the delete is an irreversible `git worktree remove`, so it
+    /// asks the plain permanence prompt — not the discard one — and proceeds only when that's confirmed.
+    func testPermanentWorktreeDeleteNoDirtyConfirmsPermanenceAndProceeds() {
+        var discardPresented = false
+        var cleanAsked = false
         let proceed = WorkspaceDeletionGuard.confirmPermanentWorktreeDelete(
-            dirtyDocuments: [], present: { _ in presented = true; return .cancel })
+            dirtyDocuments: [],
+            present: { _ in discardPresented = true; return .cancel },
+            confirmClean: { cleanAsked = true; return true })
 
         XCTAssertTrue(proceed)
-        XCTAssertFalse(presented, "with nothing dirty there's no reason to ask")
+        XCTAssertTrue(cleanAsked, "an irreversible delete must confirm even with nothing dirty")
+        XCTAssertFalse(discardPresented, "the clean case uses the permanence prompt, not the discard one")
+    }
+
+    /// No unsaved edits and the permanence prompt is cancelled ⇒ the delete aborts (f-84).
+    func testPermanentWorktreeDeleteNoDirtyCancelAborts() {
+        let proceed = WorkspaceDeletionGuard.confirmPermanentWorktreeDelete(
+            dirtyDocuments: [], present: { _ in .discard }, confirmClean: { false })
+
+        XCTAssertFalse(proceed, "cancelling the permanence prompt must abort the delete")
     }
 
     /// "Cancel" aborts the permanent delete and leaves the edits untouched — on disk and in the buffer.

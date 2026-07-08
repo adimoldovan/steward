@@ -34,20 +34,30 @@ enum WorkspaceDeletionGuard {
         )
     }
 
-    /// The discard-only confirmation for **permanently deleting an archived worktree** (f-108). Same
-    /// hazard as `confirm` — the eviction drops open editor buffers — but this path also runs
-    /// `git worktree remove`, which *removes the worktree folder from disk*. So **Save** doesn't apply
-    /// here: it would write to files that are about to be deleted, and the uncommitted change it creates
-    /// would make the non-force removal refuse — turning the delete the user asked for into a git error.
-    /// The prompt therefore offers only **Delete Anyway** (discard the buffers) and **Cancel**; a user
-    /// who wants to keep the work cancels and saves/commits it first. Reuses `confirmDiscarding`'s
-    /// decision core — the presenter only ever returns `.discard` or `.cancel`, never `.saveAll` — so
-    /// there's no save/conflict/failure machinery to wire.
+    /// The confirmation for **permanently deleting an archived worktree** (f-108, f-84). The delete runs
+    /// `git worktree remove`, which *removes the worktree folder from disk* — irreversible — and its
+    /// eviction also drops any open editor buffers. So this **always** confirms (f-84: never a one-click
+    /// permanent delete), with wording that adapts to what's at stake:
+    ///
+    /// - **Unsaved buffers present** → the discard-only alert (`present`, i.e. `presentPermanentDeleteAlert`).
+    ///   **Save** doesn't apply
+    ///   here: it would write to files that are about to be deleted, and the uncommitted change it creates
+    ///   would make the non-force removal refuse — turning the delete into a git error. So the prompt
+    ///   offers only **Delete Anyway** (discard the buffers) and **Cancel**; a user who wants to keep the
+    ///   work cancels and saves/commits it first. Reuses `confirmDiscarding`'s decision core — the
+    ///   presenter only ever returns `.discard` or `.cancel`, never `.saveAll`.
+    /// - **Nothing dirty** (the common case, since archiving tears the session down) → a plain permanence
+    ///   alert (`confirmClean`): the worktree is still removed from disk irreversibly, so it's confirmed
+    ///   rather than deleted outright. A single guard covers both, so the button never stacks two dialogs.
+    ///
+    /// Both presenters are injectable so tests drive the decision without a modal.
     static func confirmPermanentWorktreeDelete(
         dirtyDocuments: [FileDocument],
-        present: @MainActor ([FileDocument]) -> SaveChangesGuard.Choice = presentPermanentDeleteAlert
+        present: @MainActor ([FileDocument]) -> SaveChangesGuard.Choice = presentPermanentDeleteAlert,
+        confirmClean: @MainActor () -> Bool = presentPermanentDeleteCleanAlert
     ) -> Bool {
-        SaveChangesGuard.confirmDiscarding(dirtyDocuments: dirtyDocuments, present: present)
+        guard !dirtyDocuments.isEmpty else { return confirmClean() }
+        return SaveChangesGuard.confirmDiscarding(dirtyDocuments: dirtyDocuments, present: present)
     }
 
     // MARK: - Wording
@@ -128,6 +138,26 @@ enum WorkspaceDeletionGuard {
         switch alert.runModal() {
         case .alertSecondButtonReturn: return .discard
         default: return .cancel
+        }
+    }
+
+    /// Show the plain permanence alert for permanently deleting an archived worktree with **no** unsaved
+    /// buffers (f-84) and return whether to proceed. Two buttons — **Delete** (destructive) and **Cancel**
+    /// — mirroring `presentPermanentDeleteAlert`'s layout: Cancel added first so it's the default (Return),
+    /// and **Delete** carries no key equivalent so no stray Return/Escape can trigger the irreversible
+    /// removal; only an explicit click proceeds. `fileprivate`; tested through `confirmPermanentWorktreeDelete`.
+    fileprivate static func presentPermanentDeleteCleanAlert() -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Permanently delete this worktree?"
+        alert.informativeText = "This removes the worktree from disk with git worktree remove. It can’t be undone."
+        alert.addButton(withTitle: "Cancel")
+        let delete = alert.addButton(withTitle: "Delete")
+        delete.hasDestructiveAction = true
+
+        switch alert.runModal() {
+        case .alertSecondButtonReturn: return true
+        default: return false
         }
     }
 

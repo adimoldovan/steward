@@ -114,7 +114,9 @@ private struct ArchivedWorktreeRow: View {
                     .controlSize(.small)
             } else {
                 Button("Unarchive", action: onUnarchive)
-                Button("Delete", role: .destructive, action: onDelete)
+                // Trailing ellipsis (f-84): the permanent delete always opens a confirmation first
+                // (WorkspaceDeletionGuard.confirmPermanentWorktreeDelete) — irreversible, so never one-click.
+                Button("Delete…", role: .destructive, action: onDelete)
             }
         }
         .padding(.vertical, 4)
