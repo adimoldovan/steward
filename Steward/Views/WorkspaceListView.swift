@@ -333,8 +333,8 @@ struct WorkspaceListView: View {
                 purgeExpiredArchives()
                 gitDetector.refresh(store.workspaces)
                 branchDetector.refresh(store.workspaces)
-                // Catch a PR opened (or closed) while the user was in another app (f-116), even when the
-                // branch is unchanged — the branch-map hook alone wouldn't fire then.
+                // Catch a PR opened, merged, or closed while the user was in another app (f-116, f-119),
+                // even when the branch is unchanged — the branch-map hook alone wouldn't fire then.
                 pullRequestDetector.refresh(store.workspaces, branches: branchDetector.branchByID)
                 autoPull.activate(selectedWorkspace)
             }
@@ -1517,9 +1517,9 @@ private struct WorktreeRow: View {
     /// name (`worktree.name`) when nil.
     let branch: String?
 
-    /// The open PR on this worktree's branch (f-116), detected by `WorktreePullRequestDetector` — nil
-    /// when the branch has no open PR. Adds a `PR #NNN` line above the branch and an "Open Pull Request"
-    /// context-menu item.
+    /// The PR on this worktree's branch (f-116), detected by `WorktreePullRequestDetector` — nil when
+    /// the branch has no PR. Adds a `PR #NNN` line above the branch (with a `Merged`/`Closed` badge once
+    /// it's no longer open, f-119) and an "Open Pull Request" context-menu item.
     let pullRequest: WorktreePullRequest?
 
     /// Action for the trailing archive button (#89) that soft-deletes this worktree into the archive,
@@ -1563,11 +1563,19 @@ private struct WorktreeRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 // The PR line (f-116) sits above the branch and shares its style — same font, not a
                 // colored link — so the two read as one identity block; only the directory is the caption.
-                if let pullRequest = labels.pullRequest {
-                    Text(pullRequest)
-                        .font(.callout)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                // A merged/closed PR keeps the line and gains a tinted state badge (f-119) rather than
+                // vanishing. `labels.pullRequest` is non-nil exactly when `pullRequest` is, so the badge's
+                // inner `if let` on the state always resolves alongside it.
+                if let pullRequestText = labels.pullRequest {
+                    HStack(spacing: 4) {
+                        Text(pullRequestText)
+                            .font(.callout)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if let state = pullRequest?.state, let badge = state.badgeLabel {
+                            PullRequestBadge(text: badge, tint: badgeTint(for: state))
+                        }
+                    }
                 }
                 Text(labels.primary)
                     .font(.callout)
@@ -1673,6 +1681,18 @@ private struct WorktreeRow: View {
     private var statusLabel: String {
         if needsAttention { return "Needs attention" }
         return isRunning ? "Running" : "Stopped"
+    }
+
+    /// The state badge's tint, matching GitHub's own colors: purple for merged, red for closed. Kept an
+    /// exhaustive `switch` (not a ternary) so adding a `WorktreePullRequestState` case is a compile error
+    /// here — the tint can't silently fall through to the wrong color. `.open` never reaches this (it has
+    /// no `badgeLabel`, so the badge isn't rendered); it returns `.clear` only to satisfy exhaustiveness.
+    private func badgeTint(for state: WorktreePullRequestState) -> Color {
+        switch state {
+        case .open: return .clear
+        case .merged: return .purple
+        case .closed: return .red
+        }
     }
 }
 

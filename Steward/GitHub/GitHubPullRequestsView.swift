@@ -244,20 +244,3 @@ private struct GitHubPullRequestRow: View {
         return text
     }
 }
-
-/// A small colour-tinted capsule marking a PR's state — "Draft" or "Review". Mirrors the issues
-/// pane's `LabelChip`, but with a fixed tint rather than a per-item GitHub colour.
-private struct PullRequestBadge: View {
-    let text: String
-    let tint: Color
-
-    var body: some View {
-        Text(text)
-            .font(.caption2)
-            .lineLimit(1)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
-            .background(Capsule().fill(tint.opacity(0.22)))
-            .overlay(Capsule().strokeBorder(tint.opacity(0.5)))
-    }
-}

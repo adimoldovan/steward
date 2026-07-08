@@ -1,14 +1,15 @@
 import Foundation
 
-/// Caches the open pull request (if any) tracked by each git worktree's branch so a worktree sidebar
-/// row can show a `PR #NNN` line (f-116) without shelling out to `gh` on the main thread during layout.
+/// Caches the pull request (if any) tracked by each git worktree's branch so a worktree sidebar row can
+/// show a `PR #NNN` line with a merged/closed badge (f-116, f-119) without shelling out to `gh` on the
+/// main thread during layout.
 ///
 /// Mirrors `WorktreeBranchDetector`: detection runs only at explicit refresh points — the list
 /// loading/changing, the app returning to the foreground, and after a real branch change — off the main
 /// thread, publishing a plain `[Workspace.ID: WorktreePullRequest]` the rows read for free. There is
-/// deliberately *no* periodic polling: a PR number is stable once it exists, and re-reading on
-/// foreground catches a close/merge, so a timer would only add `gh`/API rate-limit pressure for a
-/// rarely-changing fact.
+/// deliberately *no* periodic polling: a PR is a rarely-changing fact, and re-reading on foreground
+/// catches a merge/close (which now flips the badge rather than dropping the line), so a timer would
+/// only add `gh`/API rate-limit pressure.
 ///
 /// Matching is by branch: a PR belongs to a worktree when the PR's head branch equals the worktree's
 /// checked-out branch, so `refresh` takes the branch map `WorktreeBranchDetector` already computed
@@ -16,8 +17,8 @@ import Foundation
 /// remote), not one per worktree.
 @MainActor
 final class WorktreePullRequestDetector: ObservableObject {
-    /// The open PR per worktree id. A missing id means "no open PR on this worktree's branch" (or not
-    /// yet refreshed), so the row shows no PR line.
+    /// The PR per worktree id. A missing id means "no PR on this worktree's branch" (or not yet
+    /// refreshed), so the row shows no PR line.
     @Published private(set) var pullRequestByID: [Workspace.ID: WorktreePullRequest] = [:]
 
     /// Monotonic token identifying the most recently *started* refresh, so a slow older `gh` read can't
@@ -32,12 +33,12 @@ final class WorktreePullRequestDetector: ObservableObject {
         let items: [(id: Workspace.ID, branch: String)]
     }
 
-    /// Recompute each worktree's open PR from `branches` (the live branch per worktree id, from
+    /// Recompute each worktree's PR from `branches` (the live branch per worktree id, from
     /// `WorktreeBranchDetector`) and republish. Worktrees whose branch isn't known yet are skipped —
     /// there's nothing to match a PR head against — and picked up on the next refresh once their branch
     /// lands. `gh` runs off the main thread, one call per parent repo, concurrently so a slow repo can't
     /// serialize the rest; the result replaces the map wholesale on the main actor, dropping ids for
-    /// worktrees that no longer exist or whose PR closed.
+    /// worktrees that no longer exist.
     func refresh(_ workspaces: [Workspace], branches: [Workspace.ID: String]) {
         generation &+= 1
         let token = generation
