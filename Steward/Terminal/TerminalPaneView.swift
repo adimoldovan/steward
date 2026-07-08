@@ -64,6 +64,15 @@ final class TerminalController: ObservableObject {
     /// shell on a later restart. Empty when nothing is pending (#29).
     private var pendingCommands: [String] = []
 
+    /// Text to seed into the running program's input *without submitting it*, once its full-screen
+    /// TUI is up (f-104). Set by `seedInput(_:)` for a prompt-sourced worktree: the prompt is placed
+    /// in Claude's input box, wrapped as a bracketed paste so interior newlines insert instead of
+    /// running, and the user presses Enter to send it. Unlike `pendingCommands` (which auto-submit),
+    /// this is delivered on the *TUI-ready* signal (`onTUIReady`) rather than first shell output,
+    /// because typing into a half-initialised TUI would be eaten. Cleared once delivered and on a
+    /// spawn failure, and re-armed on each spawn so a restart re-seeds. Nil when nothing is pending.
+    private var pendingSeedText: String?
+
     init(path: String, commandProvider: (() -> String?)? = nil, shell: String? = nil) {
         self.path = (path as NSString).expandingTildeInPath
         self.commandProvider = commandProvider
@@ -162,6 +171,70 @@ final class TerminalController: ObservableObject {
         }
     }
 
+    /// Place `text` in the running program's input **without submitting it** (f-104), so a
+    /// prompt-sourced worktree drops the user into Claude with the prompt pre-typed and they press
+    /// Enter to run it. Delivered once the program's TUI has finished coming up — Claude Code enables
+    /// mouse tracking as part of startup, which is the readiness signal `onTUIReady` watches — because
+    /// bytes typed into a half-initialised TUI are dropped. The seed is wrapped as a bracketed paste
+    /// (see `seedBytes`) so a multi-line prompt's own newlines insert rather than submitting early.
+    /// A no-op for empty/whitespace-only text. If the TUI is already up (a rare race where the pane
+    /// spawned and Claude initialised before this call), it's delivered immediately.
+    func seedInput(_ text: String) {
+        let cleaned = Self.strippingTrailingNewlines(text)
+        guard !cleaned.isEmpty else { return }
+        pendingSeedText = cleaned
+        let terminal = terminalView.getTerminal()
+        if isRunning, didProduceOutput, terminal.mouseMode != .off, terminal.bracketedPasteMode {
+            deliverSeed()
+        } else {
+            terminalView.onTUIReady = { [weak self] in self?.deliverSeed() }
+        }
+    }
+
+    /// Send the pending seed to the pty as a bracketed paste (or a newline-collapsed fallback when the
+    /// program hasn't enabled bracketed paste), then clear it so it fires once. Private; driven by
+    /// `onTUIReady` or the immediate path in `seedInput`.
+    private func deliverSeed() {
+        guard let text = pendingSeedText else { return }
+        pendingSeedText = nil
+        let bytes = Self.seedBytes(
+            for: text, bracketedPaste: terminalView.getTerminal().bracketedPasteMode)
+        terminalView.send(bytes)
+    }
+
+    /// Strip trailing newlines/carriage returns from `text` so a seeded prompt sits in the input
+    /// unsubmitted (a trailing `\n` would run it). Interior newlines are preserved — `seedBytes`
+    /// bracketed-paste-wraps them so they insert rather than submit. Pure/static for unit testing.
+    static func strippingTrailingNewlines(_ text: String) -> String {
+        // Work at the scalar level: Swift treats a trailing `\r\n` as a *single* grapheme-cluster
+        // `Character`, so a `Character`-based trim would miss CRLF-terminated prompts.
+        var scalars = text.unicodeScalars
+        while let last = scalars.last, last == "\n" || last == "\r" { scalars.removeLast() }
+        return String(scalars)
+    }
+
+    /// The bytes that seed `text` into a program's input without running it (f-104). When the program
+    /// has bracketed paste enabled (Claude Code does), wrap the text in the DEC 2004 start/end markers
+    /// so it's treated as a paste — interior newlines insert instead of submitting. When it doesn't,
+    /// fall back to collapsing newlines to spaces so a multi-line prompt still can't self-submit. The
+    /// caller strips trailing newlines first via `strippingTrailingNewlines`. Pure/static so the byte
+    /// framing is unit-testable without a live terminal.
+    static func seedBytes(for text: String, bracketedPaste: Bool) -> [UInt8] {
+        guard bracketedPaste else {
+            let flattened = text
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+            return Array(flattened.utf8)
+        }
+        // DEC 2004 bracketed-paste markers — `ESC [ 200 ~` … `ESC [ 201 ~`. Hardcoded (a fixed
+        // standard) rather than reading SwiftTerm's mutable `EscapeSequences` globals, which aren't
+        // concurrency-safe to reference here.
+        let pasteStart: [UInt8] = [0x1b, 0x5b, 0x32, 0x30, 0x30, 0x7e]
+        let pasteEnd: [UInt8] = [0x1b, 0x5b, 0x32, 0x30, 0x31, 0x7e]
+        return pasteStart + Array(text.utf8) + pasteEnd
+    }
+
     /// Build the shell line that runs `command` from `workspaceRoot`: `( cd '<root>' && <command> )`.
     /// The subshell keeps the `cd` from leaking into the interactive shell's cwd. Pure and static so
     /// the quoting/wrapping is unit-testable without spawning a shell (#29).
@@ -193,8 +266,9 @@ final class TerminalController: ObservableObject {
             // true for a process that is already dead — a "Stop" button for nothing.
             isRunning = false
             // Drop any queued command: this shell won't produce output to flush it, so keeping it
-            // would fire it against a later, unrelated restart (#29).
+            // would fire it against a later, unrelated restart (#29). Same for a pending seed (f-104).
             pendingCommands.removeAll()
+            pendingSeedText = nil
             return
         }
         // Pre-flight the login shell too. A bad `$SHELL` (or an absolute shell override that
@@ -204,6 +278,7 @@ final class TerminalController: ObservableObject {
             startupError = "Login shell is not executable: \(shell)"
             isRunning = false
             pendingCommands.removeAll()
+            pendingSeedText = nil
             return
         }
         startupError = nil
@@ -224,6 +299,13 @@ final class TerminalController: ObservableObject {
                 terminalView?.send(txt: pending + "\n")
             }
             self.pendingCommands.removeAll()
+        }
+
+        // Re-arm the seed one-shot on every spawn so a restart re-seeds a still-pending prompt
+        // (f-104). Independent of `onFirstOutput`: the seed fires later, on the TUI-ready signal,
+        // not on first shell output. `deliverSeed` is a no-op if nothing is pending.
+        if pendingSeedText != nil {
+            terminalView.onTUIReady = { [weak self] in self?.deliverSeed() }
         }
 
         isRunning = true
@@ -258,8 +340,10 @@ extension TerminalController: LocalProcessTerminalViewDelegate {
                 startupError = "The login shell exited immediately: \(shell)"
                 // This shell died before its first output, so `onFirstOutput` will never flush the
                 // queue — drop it here too, matching the synchronous spawn-failure guards, so a line
-                // queued at startup can't fire against a later unrelated restart (#29).
+                // queued at startup can't fire against a later unrelated restart (#29). Same for a
+                // pending seed, keeping this consistent with the guards and `pendingSeedText`'s doc (f-104).
                 pendingCommands.removeAll()
+                pendingSeedText = nil
             }
         }
     }
@@ -291,6 +375,16 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
     }
     private var didFireFirstOutput = false
 
+    /// Invoked once, the first time the running program has brought up its full-screen TUI — detected
+    /// by it enabling mouse tracking (DEC 1000/1002/1003), which Claude Code does as part of startup
+    /// (f-104). Used to seed a prompt into Claude's input only once it can receive it: unlike first
+    /// output (which fires on the shell's very first byte), this waits for the TUI itself. Installing a
+    /// non-nil callback re-arms the one-shot so a restarted program fires again.
+    var onTUIReady: (() -> Void)? {
+        didSet { if onTUIReady != nil { didFireTUIReady = false } }
+    }
+    private var didFireTUIReady = false
+
     /// Invoked each time the running program rings the terminal bell (BEL, `0x07`). Used to
     /// surface "Claude finished / needs attention" in the sidebar (#33). SwiftTerm delivers
     /// `bell(source:)` on the main thread, so this runs on the main actor.
@@ -318,10 +412,36 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
     override func dataReceived(slice: ArraySlice<UInt8>) {
         super.dataReceived(slice: slice)
         onOutput?()
+        fireFirstOutputIfNeeded()
+        fireTUIReadyIfNeeded()
+    }
+
+    /// Fire the first-output one-shot on the first output chunk after a spawn (the "shell is ready"
+    /// signal). Separated from `dataReceived` so the TUI-ready check below still runs on later chunks.
+    private func fireFirstOutputIfNeeded() {
         guard !didFireFirstOutput else { return }
         didFireFirstOutput = true
         let callback = onFirstOutput
         onFirstOutput = nil
+        callback?()
+    }
+
+    /// Fire the TUI-ready one-shot the first time the running program has both enabled mouse tracking
+    /// *and* turned on bracketed paste — i.e. its full-screen TUI has finished initialising (f-104).
+    /// Checked on every chunk until it trips, then cleared. Requiring *both* matters: the seed is sent
+    /// as a bracketed paste, and Claude Code enables mouse tracking and bracketed paste during startup
+    /// with no guaranteed order — gating on mouse mode alone could fire before bracketed paste is on,
+    /// which would flatten a multi-line prompt (the seed's newline-collapse fallback). The shell alone
+    /// never enables mouse mode (zsh does turn on bracketed paste, but not mouse tracking), so this
+    /// only fires once a TUI like Claude Code comes up, never on the bare prompt.
+    private func fireTUIReadyIfNeeded() {
+        guard !didFireTUIReady, onTUIReady != nil, let terminal,
+              terminal.mouseMode != .off, terminal.bracketedPasteMode else {
+            return
+        }
+        didFireTUIReady = true
+        let callback = onTUIReady
+        onTUIReady = nil
         callback?()
     }
 

@@ -121,6 +121,10 @@ struct WorkspaceListView: View {
     /// survives the row re-rendering underneath it.
     @State private var settingsWorkspace: Workspace?
 
+    /// The top-level repo whose "New Worktree" sheet (f-104) is open, or nil when closed. Set by the
+    /// row's "+" button; drives a `.sheet(item:)` so it survives the row re-rendering underneath it.
+    @State private var newWorktreeParent: Workspace?
+
     /// Worktree add/remove failure messages to show in an alert (#55) — most often git refusing to
     /// remove a worktree with uncommitted changes. A list (not a single value) so two operations
     /// failing close together don't overwrite each other. Empty when there's nothing to show.
@@ -417,9 +421,10 @@ struct WorkspaceListView: View {
                 workspace: workspace,
                 isGitRepository: isRepo,
                 // A worktree can only be added to a top-level git repo, and only while the config is
-                // mutable (otherwise `addWorktree` would no-op behind `canMutate`).
+                // mutable (otherwise `addWorktree` would no-op behind `canMutate`). The "+" now opens
+                // the New Worktree sheet (f-104) to pick a source, rather than creating one outright.
                 onAddWorktree: isRepo && store.canMutate
-                    ? { createWorktree(for: workspace) } : nil,
+                    ? { newWorktreeParent = workspace } : nil,
                 isCreatingWorktree: creatingWorktreeParentIDs.contains(workspace.id),
                 // Right-click "Workspace Settings…" (#94), or nil (no menu) while the config is
                 // unparseable — `setWorkspaceSettings` would no-op behind `canMutate`, so offering the sheet
@@ -583,6 +588,27 @@ struct WorkspaceListView: View {
                     store.setCommands(commands, for: workspace.id)
                 }
             }
+        }
+        // The New Worktree sheet (f-104): pick a source — blank, an issue (the workspace's configured
+        // GitHub/Fizzy source), a pull request, or a prompt file — for the "+"-clicked repo. On Create
+        // the chosen `NewWorktreeSource` is dispatched to the matching handler (the same issue/PR/blank
+        // paths the context menus already use, plus the prompt path).
+        .sheet(item: $newWorktreeParent) { parent in
+            NewWorktreeSheet(
+                parentName: parent.name,
+                suggestedName: suggestedWorktreeName(for: parent),
+                issueSource: issueSource(for: parent),
+                showsIssues: parent.showsIssues,
+                showsPullRequests: parent.showsPullRequests,
+                fetchPullRequests: {
+                    await GitHubPullRequestsReader.read(
+                        workspaceRoot: URL(fileURLWithPath: parent.expandedPath, isDirectory: true),
+                        filter: parent.resolvedPullRequestsFilter,
+                        gh: parent.resolvedGhCommand)
+                },
+                loadUsedNames: { await usedWorktreeNames(for: parent) },
+                onCreate: { source in createWorktree(from: source, for: parent) }
+            )
         }
         // Confirm before archiving a *dirty* worktree (#89): archiving keeps it on disk now, but the
         // 1-week auto-purge force-removes it, discarding the uncommitted work — so warn first. Hosted
@@ -862,25 +888,90 @@ struct WorkspaceListView: View {
 
     // MARK: - Worktrees (#55)
 
-    /// Create a git worktree under `parent` (a top-level git repo) and select it. One click, no
-    /// prompt: a random unused name is chosen (avoiding existing branches, sibling folders, and
-    /// current worktree children), then `git worktree add -b <name>` creates the branch and the
-    /// worktree at `<repo>-worktrees/<name>`. On success a nested `Workspace` is added and selected
-    /// so the user drops straight into it; on failure the git message is shown in an alert.
-    private func createWorktree(for parent: Workspace) {
+    /// Dispatch a `NewWorktreeSource` chosen in the sheet (f-104) to the matching creation handler for
+    /// `parent` (a top-level git repo). Blank and prompt create a fresh branch + worktree; issue and PR
+    /// reuse the existing context-menu handlers, so their dedup/attach/checkout behaviour is unchanged.
+    private func createWorktree(from source: NewWorktreeSource, for parent: Workspace) {
+        switch source {
+        case .blank(let name):
+            createBlankWorktree(named: name, for: parent)
+        case .issue(let issue):
+            openIssueInWorktree(issue, on: parent)
+        case .pullRequest(let pullRequest):
+            openPullRequestInWorktree(pullRequest, on: parent)
+        case .prompt(let name, let contents):
+            openPromptInWorktree(named: name, contents: contents, on: parent)
+        }
+    }
+
+    /// Create a blank git worktree named `name` under `parent` and select it (f-104) — the sheet's
+    /// Blank tab. `git worktree add -b <name>` creates the branch and the worktree at
+    /// `<repo>-worktrees/<name>`; on success a nested `Workspace` is added and selected so the user
+    /// drops straight into it, on failure the git message is shown in an alert. The name is validated
+    /// in the sheet (format + collision), so this always creates a fresh branch.
+    private func createBlankWorktree(named name: String, for parent: Workspace) {
+        runWorktreeCreation(for: parent) {
+            let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
+            await addWorktree(
+                named: name, for: parent, repoURL: repoURL,
+                container: worktreeContainer(for: repoURL), newBranch: true)
+        }
+    }
+
+    /// Create a blank worktree named `name`, then seed it from a prompt file (f-104) — the sheet's
+    /// Prompt tab. After the worktree lands and its nested `Workspace` is inserted+selected, the prompt
+    /// is staged into the worktree (`WorktreePromptStaging`) and pre-typed — unsubmitted — into that
+    /// worktree's Claude pane, so the user reviews it and presses Enter to run it. The session is
+    /// created eagerly here (rather than waiting for the detail view) so the seed is armed on the claude
+    /// pane regardless of when the view mounts; `session(for:)` is idempotent, so the view reuses it.
+    private func openPromptInWorktree(named name: String, contents: String, on parent: Workspace) {
         runWorktreeCreation(for: parent) {
             let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
             let container = worktreeContainer(for: repoURL)
-            // Exclude names already taken by: existing worktree children, local branches, and any
-            // folder already sitting in the sibling container (a leftover from a prior worktree).
-            var used = Set(store.worktrees(of: parent.id).map(\.name))
-            used.formUnion(await GitWorktreeService.existingBranchNames(in: repoURL))
-            used.formUnion((try? FileManager.default.contentsOfDirectory(atPath: container.path)) ?? [])
-
-            let name = WorktreeNameGenerator.generate(excluding: used)
-            // The name is chosen to be unused, so this always creates a fresh branch.
-            await addWorktree(
+            guard let child = await addWorktree(
                 named: name, for: parent, repoURL: repoURL, container: container, newBranch: true)
+            else { return }
+            let worktreeURL = container.appendingPathComponent(name, isDirectory: true)
+            WorktreePromptStaging.stage(
+                contents, in: worktreeURL, repoURL: repoURL, worktreeName: name)
+            TerminalSessionManager.shared.session(for: child).claude.seedInput(contents)
+        }
+    }
+
+    /// A generator-suggested, currently-unused worktree name for `parent`, used to prefill the sheet's
+    /// Blank tab (f-104). Excludes existing worktree children and sibling-container folders — both read
+    /// synchronously so the sheet opens without waiting. Local branches aren't consulted here (that
+    /// needs a git call); the sheet's async `usedWorktreeNames` covers them for live validation, and a
+    /// rare branch collision is caught at creation.
+    private func suggestedWorktreeName(for parent: Workspace) -> String {
+        let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
+        let container = worktreeContainer(for: repoURL)
+        var used = Set(store.worktrees(of: parent.id).map(\.name))
+        used.formUnion((try? FileManager.default.contentsOfDirectory(atPath: container.path)) ?? [])
+        return WorktreeNameGenerator.generate(excluding: used)
+    }
+
+    /// The full set of names already taken under `parent` (f-104): existing worktree children, local
+    /// branches, and sibling-container folders — the same exclusion `createBlankWorktree`'s branch
+    /// creation would collide with. Async for the git branch read; the sheet uses it to validate the
+    /// editable blank/prompt names for collisions.
+    private func usedWorktreeNames(for parent: Workspace) async -> Set<String> {
+        let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
+        let container = worktreeContainer(for: repoURL)
+        var used = Set(store.worktrees(of: parent.id).map(\.name))
+        used.formUnion(await GitWorktreeService.existingBranchNames(in: repoURL))
+        used.formUnion((try? FileManager.default.contentsOfDirectory(atPath: container.path)) ?? [])
+        return used
+    }
+
+    /// The `IssuesView.Source` for `parent`'s configured issue source (f-104), mirroring
+    /// `WorkspaceView.issuesViewSource`: GitHub issues or the Fizzy board's cards. Supplies the New
+    /// Worktree sheet's Issue tab with its label, fetch, and (Fizzy-with-no-board) "not configured" state.
+    private func issueSource(for parent: Workspace) -> IssuesView.Source {
+        let root = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
+        switch parent.resolvedIssueSource {
+        case .github: return .github(root: root, gh: parent.resolvedGhCommand)
+        case .fizzy: return .fizzy(root: root, boardID: parent.fizzyBoard)
         }
     }
 
@@ -1015,13 +1106,14 @@ struct WorkspaceListView: View {
     /// `newBranch`, else attaching the already-existing branch of that name — at `<container>/<name>`
     /// in `repoURL`, then insert the nested `Workspace` and select it. Callers own the
     /// `creatingWorktreeParentIDs` spinner gate (see `runWorktreeCreation`).
+    @discardableResult
     private func addWorktree(
         named name: String, for parent: Workspace, repoURL: URL, container: URL, newBranch: Bool
-    ) async {
+    ) async -> Workspace? {
         let worktreeURL = container.appendingPathComponent(name, isDirectory: true)
         let result = await GitWorktreeService.addWorktree(
             branch: name, at: worktreeURL, in: repoURL, newBranch: newBranch)
-        insertWorktree(result, named: name, for: parent, at: worktreeURL)
+        return insertWorktree(result, named: name, for: parent, at: worktreeURL)
     }
 
     /// Worktree-creation tail for a PR (#82): fetch and check out PR `number` into a fresh `pr-N`
@@ -1039,14 +1131,16 @@ struct WorkspaceListView: View {
     }
 
     /// Handle a `GitWorktreeService` creation result (#55, #80, #82): on success insert the nested
-    /// `Workspace` and select it so the user drops straight into it. On a git failure the message goes
-    /// to the error alert; if the worktree lands on disk but the list changed during the await so it
-    /// can't be added, the user is told where it is and how to remove it rather than silently
-    /// orphaning it.
+    /// `Workspace` and select it so the user drops straight into it, returning it so a caller can act
+    /// on the new worktree (f-104's prompt path seeds its Claude pane). On a git failure the message
+    /// goes to the error alert; if the worktree lands on disk but the list changed during the await so
+    /// it can't be added, the user is told where it is and how to remove it rather than silently
+    /// orphaning it. Returns nil on any failure (git error, or couldn't be added).
+    @discardableResult
     private func insertWorktree(
         _ result: Result<Void, GitWorktreeService.Failure>,
         named name: String, for parent: Workspace, at worktreeURL: URL
-    ) {
+    ) -> Workspace? {
         switch result {
         case .success:
             let child = Workspace.forWorktree(
@@ -1054,14 +1148,17 @@ struct WorkspaceListView: View {
                 commands: parent.commands, ghCommand: parent.ghCommand)
             if store.addWorktree(child) {
                 selection = child.id
+                return child
             } else {
                 worktreeErrors.append(
                     "Created the worktree at \(worktreeURL.path), but couldn't add it to the "
                     + "sidebar (the workspace list changed). Remove it with:\n"
                     + "git worktree remove \(worktreeURL.path)")
+                return nil
             }
         case .failure(let failure):
             worktreeErrors.append(failure.message)
+            return nil
         }
     }
 
