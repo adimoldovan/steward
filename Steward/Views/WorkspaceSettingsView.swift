@@ -264,7 +264,7 @@ struct WorkspaceSettingsView: View {
     /// The footer copy, tailored to the chosen source so the Fizzy-specific note (needs a board id) only
     /// appears when it applies.
     private var footerText: String {
-        let base = "Pull Requests filters the PR pane: Mine shows only PRs you're involved in, All shows every open PR, None hides the pane. Turning Issues off or Pull Requests to None stops that fetch; with both hidden the whole pane disappears."
+        let base = "Pull Requests filters the PR pane: Mine shows only PRs you're involved in, All shows every open PR, None hides the pane. Turning Issues off or Pull Requests to None stops that fetch; with both hidden the whole pane disappears, and with just one hidden the other fills the row."
         switch issueSource {
         case .github:
             return "The issues pane lists this repo's GitHub issues. \(base)"
