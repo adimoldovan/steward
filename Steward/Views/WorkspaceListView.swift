@@ -63,6 +63,12 @@ struct WorkspaceListView: View {
     /// branch, so it's fed `branchDetector.branchByID`.
     @StateObject private var pullRequestDetector = WorktreePullRequestDetector()
 
+    /// Polls the GitHub Actions CI status of each worktree whose branch has an *open* PR (f-118) so its
+    /// row can show a green/yellow/red dot after the `PR #NNN` line. Unlike the PR detector this one runs
+    /// a timer (CI changes during a run); it's fed the branch map and the PR map so it only polls open-PR
+    /// worktrees, and it's paused while the app is inactive.
+    @StateObject private var ciStatusDetector = WorktreeCIStatusDetector()
+
     /// Watches each top-level repo's `.git` so a branch renamed/switched in a terminal *inside the
     /// app* refreshes the sidebar labels — the lifecycle refresh points above miss it because the
     /// app never leaves the foreground and the change never touches the working tree. Its
@@ -286,6 +292,13 @@ struct WorkspaceListView: View {
             gitDetector.refresh(store.workspaces)
             branchDetector.refresh(store.workspaces)
             pullRequestDetector.refresh(store.workspaces, branches: branchDetector.branchByID)
+            // Match CI polling to the current foreground state and pick up any already-known open PRs
+            // (a second window/relaunch); the PR-map hook covers the first-load case once PRs land.
+            ciStatusDetector.setActive(controlActiveState != .inactive)
+            ciStatusDetector.refresh(
+                store.workspaces,
+                branches: branchDetector.branchByID,
+                pullRequests: pullRequestDetector.pullRequestByID)
             branchWatcher.sync(watchedRepoGitDirs)
             // A successful auto-pull moves HEAD; nudge the branch labels/badges without waiting for the
             // `.git` watcher to tick. Set here (not at init) so it captures the current detector.
@@ -316,6 +329,15 @@ struct WorkspaceListView: View {
         .onChange(of: branchDetector.branchByID) {
             pullRequestDetector.refresh(store.workspaces, branches: branchDetector.branchByID)
         }
+        // Once the open-PR set is known (or changes), (re)poll CI for those worktrees (f-118). Keyed off
+        // the PR map — not the branch map — because CI status is scoped to worktrees that have an open PR,
+        // and the PR map already folds in any branch change (the PR detector refreshes on branchByID).
+        .onChange(of: pullRequestDetector.pullRequestByID) {
+            ciStatusDetector.refresh(
+                store.workspaces,
+                branches: branchDetector.branchByID,
+                pullRequests: pullRequestDetector.pullRequestByID)
+        }
         // Tell the session manager which workspace is in the foreground so it can clear that
         // workspace's attention dot and ignore bells the user can already see (#33). Re-run
         // when the selection changes or the app moves between active and inactive.
@@ -327,6 +349,10 @@ struct WorkspaceListView: View {
         }
         .onChange(of: controlActiveState) {
             updateForeground()
+            // Pause the CI poll timer while inactive so a backgrounded app runs no periodic `gh` reads
+            // (f-118); resume on return, where `setActive(true)` also reads once immediately in case a run
+            // finished while away.
+            ciStatusDetector.setActive(controlActiveState != .inactive)
             // Returning to the app re-checks git status: a folder may have been `git init`-ed
             // (or `.git` removed) while the user was in another app. Skip while going inactive.
             if controlActiveState != .inactive {
@@ -437,6 +463,7 @@ struct WorkspaceListView: View {
                 worktree: worktree,
                 branch: branch,
                 pullRequest: pullRequestDetector.pullRequestByID[worktree.id],
+                ciStatus: ciStatusDetector.ciStatusByID[worktree.id],
                 // The row archives (#89) rather than deleting: a soft, recoverable, app-only move to the
                 // archive modal. Permanent `git worktree remove` happens only from that modal or the
                 // 1-week auto-purge. Nil (button disabled) while the config is unparseable.
@@ -1522,6 +1549,11 @@ private struct WorktreeRow: View {
     /// it's no longer open, f-119) and an "Open Pull Request" context-menu item.
     let pullRequest: WorktreePullRequest?
 
+    /// The GitHub Actions CI status of this worktree's open PR (f-118), polled by
+    /// `WorktreeCIStatusDetector` — nil when there's no open PR or it has no Actions checks. Drives a
+    /// green/yellow/red dot after the `PR #NNN` line.
+    let ciStatus: WorktreeCIStatus?
+
     /// Action for the trailing archive button (#89) that soft-deletes this worktree into the archive,
     /// or nil to disable it while the config is unparseable.
     let onArchive: (() -> Void)?
@@ -1572,6 +1604,14 @@ private struct WorktreeRow: View {
                             .font(.callout)
                             .lineLimit(1)
                             .truncationMode(.middle)
+                        // The CI dot sits right after the number (f-118): green passed, yellow running,
+                        // red failed. Absent when there's no open-PR Actions run to report.
+                        if let ciStatus {
+                            Circle()
+                                .fill(ciColor(for: ciStatus))
+                                .frame(width: 7, height: 7)
+                                .accessibilityLabel(ciLabel(for: ciStatus))
+                        }
                         if let state = pullRequest?.state, let badge = state.badgeLabel {
                             PullRequestBadge(text: badge, tint: badgeTint(for: state))
                         }
@@ -1692,6 +1732,26 @@ private struct WorktreeRow: View {
         case .open: return .clear
         case .merged: return .purple
         case .closed: return .red
+        }
+    }
+
+    /// The CI dot's color (f-118): green passed, yellow running, red failed. Exhaustive `switch` so a new
+    /// `WorktreeCIStatus` case is a compile error here rather than a silently-uncolored dot.
+    private func ciColor(for status: WorktreeCIStatus) -> Color {
+        switch status {
+        case .passed: return .green
+        case .running: return .yellow
+        case .failed: return .red
+        }
+    }
+
+    /// The dot's VoiceOver label — the color alone carries the meaning visually, so the state is spelled
+    /// out for assistive tech.
+    private func ciLabel(for status: WorktreeCIStatus) -> String {
+        switch status {
+        case .passed: return "CI passed"
+        case .running: return "CI running"
+        case .failed: return "CI failed"
         }
     }
 }
