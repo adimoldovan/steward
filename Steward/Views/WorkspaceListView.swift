@@ -56,6 +56,13 @@ struct WorkspaceListView: View {
     /// rename completes and whenever `branchWatcher` sees a `.git` branch-ref change.
     @StateObject private var branchDetector = WorktreeBranchDetector()
 
+    /// Caches each worktree's open PR (f-116) so a worktree row can show a `PR #NNN` line without
+    /// shelling out to `gh` per render. Refreshed at the same coarse points as the branch labels — the
+    /// list loading/changing, the app returning to the foreground, and after a real branch change — but
+    /// never on the noisy `.git` watcher (a `gh` call is network-heavy) and never on a timer. Matched by
+    /// branch, so it's fed `branchDetector.branchByID`.
+    @StateObject private var pullRequestDetector = WorktreePullRequestDetector()
+
     /// Watches each top-level repo's `.git` so a branch renamed/switched in a terminal *inside the
     /// app* refreshes the sidebar labels — the lifecycle refresh points above miss it because the
     /// app never leaves the foreground and the change never touches the working tree. Its
@@ -274,6 +281,7 @@ struct WorkspaceListView: View {
             purgeExpiredArchives()
             gitDetector.refresh(store.workspaces)
             branchDetector.refresh(store.workspaces)
+            pullRequestDetector.refresh(store.workspaces, branches: branchDetector.branchByID)
             branchWatcher.sync(watchedRepoGitDirs)
             // A successful auto-pull moves HEAD; nudge the branch labels/badges without waiting for the
             // `.git` watcher to tick. Set here (not at init) so it captures the current detector.
@@ -288,12 +296,21 @@ struct WorkspaceListView: View {
             syncSelection()
             gitDetector.refresh(store.workspaces)
             branchDetector.refresh(store.workspaces)
+            // No PR refresh here: `branchDetector.branchByID` above hasn't updated yet (its read is
+            // async), and any worktree the store added/removed lands in that map, so the branch-map hook
+            // below re-matches PRs once — without spawning a network `gh` call on every reorder/edit.
             branchWatcher.sync(watchedRepoGitDirs)
         }
         // A branch renamed/switched in a terminal bumps the `.git` watcher's token; reread the
         // worktree branch labels so the sidebar catches up without the user tabbing away and back.
         .onChange(of: branchWatcher.changeCount) {
             branchDetector.refresh(store.workspaces)
+        }
+        // Once branches land (or a branch actually changes) rematch PRs to worktrees (f-116): the PR
+        // detector keys off the branch map, so it refreshes when that map changes — not on the raw
+        // `.git` watcher, which fires far more often than a network `gh` call should.
+        .onChange(of: branchDetector.branchByID) {
+            pullRequestDetector.refresh(store.workspaces, branches: branchDetector.branchByID)
         }
         // Tell the session manager which workspace is in the foreground so it can clear that
         // workspace's attention dot and ignore bells the user can already see (#33). Re-run
@@ -312,6 +329,9 @@ struct WorkspaceListView: View {
                 purgeExpiredArchives()
                 gitDetector.refresh(store.workspaces)
                 branchDetector.refresh(store.workspaces)
+                // Catch a PR opened (or closed) while the user was in another app (f-116), even when the
+                // branch is unchanged — the branch-map hook alone wouldn't fire then.
+                pullRequestDetector.refresh(store.workspaces, branches: branchDetector.branchByID)
                 autoPull.activate(selectedWorkspace)
             }
         }
@@ -411,6 +431,7 @@ struct WorkspaceListView: View {
             WorktreeRow(
                 worktree: worktree,
                 branch: branch,
+                pullRequest: pullRequestDetector.pullRequestByID[worktree.id],
                 // The row archives (#89) rather than deleting: a soft, recoverable, app-only move to the
                 // archive modal. Permanent `git worktree remove` happens only from that modal or the
                 // 1-week auto-purge. Nil (button disabled) while the config is unparseable.
@@ -1388,6 +1409,11 @@ private struct WorktreeRow: View {
     /// name (`worktree.name`) when nil.
     let branch: String?
 
+    /// The open PR on this worktree's branch (f-116), detected by `WorktreePullRequestDetector` — nil
+    /// when the branch has no open PR. Adds a `PR #NNN` line above the branch and an "Open Pull Request"
+    /// context-menu item.
+    let pullRequest: WorktreePullRequest?
+
     /// Action for the trailing archive button (#89) that soft-deletes this worktree into the archive,
     /// or nil to disable it while the config is unparseable.
     let onArchive: (() -> Void)?
@@ -1407,9 +1433,11 @@ private struct WorktreeRow: View {
     /// Observed so the status dot tracks this worktree's own session, exactly like `WorkspaceRow`.
     @ObservedObject private var sessions = TerminalSessionManager.shared
 
-    /// The row's primary/secondary lines — branch, plus the directory name only when it differs (#72).
+    /// The row's PR/branch/directory lines — a `PR #NNN` line when the branch has an open PR (f-116),
+    /// the branch, plus the directory name only when it differs (#72).
     private var labels: WorktreeLabels {
-        WorktreeLabels(branch: branch, directory: worktree.name)
+        WorktreeLabels(
+            pullRequestNumber: pullRequest?.number, branch: branch, directory: worktree.name)
     }
 
     var body: some View {
@@ -1425,6 +1453,14 @@ private struct WorktreeRow: View {
                 .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: 1) {
+                // The PR line (f-116) sits above the branch and shares its style — same font, not a
+                // colored link — so the two read as one identity block; only the directory is the caption.
+                if let pullRequest = labels.pullRequest {
+                    Text(pullRequest)
+                        .font(.callout)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 Text(labels.primary)
                     .font(.callout)
                     .lineLimit(1)
@@ -1456,6 +1492,15 @@ private struct WorktreeRow: View {
         .contextMenu {
             Button("Set to Idle", action: sendToIdle)
                 .disabled(!isRunning)
+            // The PR "link" (f-116): opens the pull request in the browser. A menu item rather than a
+            // clickable label keeps the PR line's style identical to the branch's and out of the way of
+            // row selection. Present only when the branch has an open PR.
+            if let pullRequest {
+                Divider()
+                Button("Open Pull Request #\(pullRequest.number)") {
+                    ExternalApps.openWebURL(pullRequest.url)
+                }
+            }
             if let onRename {
                 Divider()
                 Button("Rename Branch…", action: onRename)

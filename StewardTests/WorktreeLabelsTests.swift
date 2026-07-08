@@ -29,4 +29,35 @@ final class WorktreeLabelsTests: XCTestCase {
         XCTAssertEqual(labels.primary, "happy-otter")
         XCTAssertNil(labels.secondary)
     }
+
+    // MARK: - Pull request line (f-116)
+
+    /// No PR number (the default) means no PR line — the row is unchanged from the #72 behavior.
+    func testNoPullRequestHasNoPRLine() {
+        let labels = WorktreeLabels(branch: "fix-login-123", directory: "happy-otter")
+
+        XCTAssertNil(labels.pullRequest)
+    }
+
+    /// A PR on a `pr-N`-style worktree (branch differs from folder) shows all three lines: PR, branch,
+    /// then the folder as the caption. The PR line is formatted `PR #NNN`.
+    func testPullRequestShowsThreeLinesWhenBranchDiffersFromDirectory() {
+        let labels = WorktreeLabels(
+            pullRequestNumber: 116, branch: "add-pr-to-worktrees", directory: "pr-116")
+
+        XCTAssertEqual(labels.pullRequest, "PR #116")
+        XCTAssertEqual(labels.primary, "add-pr-to-worktrees")
+        XCTAssertEqual(labels.secondary, "pr-116")
+    }
+
+    /// A PR on a fresh worktree (branch == folder) still collapses the redundant directory line — the
+    /// row shows PR then branch, not the branch name twice.
+    func testPullRequestCollapsesDirectoryWhenItEqualsBranch() {
+        let labels = WorktreeLabels(
+            pullRequestNumber: 42, branch: "happy-otter", directory: "happy-otter")
+
+        XCTAssertEqual(labels.pullRequest, "PR #42")
+        XCTAssertEqual(labels.primary, "happy-otter")
+        XCTAssertNil(labels.secondary)
+    }
 }
