@@ -1506,6 +1506,17 @@ private struct WorktreeRow: View {
                 Button("Rename Branch…", action: onRename)
                     .disabled(isRenaming)
             }
+            // Archive from the menu (f-98): the same soft-delete as the trailing archive button, for
+            // users who reach for a right-click. Present only when `onArchive` exists (hidden while the
+            // config is unparseable, matching the button). Disabled while an archive OR a rename is in
+            // flight — the trailing button vanishes during a rename (replaced by a spinner), so gating on
+            // `isRenaming` too keeps the menu from firing `onArchive` on a path the button closes off.
+            // Not `.destructive` — archiving is recoverable — so it matches the button's plain styling.
+            if let onArchive {
+                Divider()
+                Button("Archive Worktree", action: onArchive)
+                    .disabled(isArchiving || isRenaming)
+            }
         }
     }
 
