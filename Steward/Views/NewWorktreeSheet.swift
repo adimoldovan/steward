@@ -13,7 +13,7 @@ import SwiftUI
 /// has no direct dependency on the readers and its logic is exercisable in isolation.
 struct NewWorktreeSheet: View {
     /// Which source tab is showing.
-    enum Tab: Hashable { case blank, issue, pullRequest, prompt }
+    enum Tab: Hashable { case blank, issue, pullRequest, prompt, linear }
 
     /// The parent repo's display name, for the subtitle.
     let parentName: String
@@ -34,6 +34,17 @@ struct NewWorktreeSheet: View {
     /// the editable blank/prompt names can be validated for collisions. Async (one git call); until it
     /// resolves the sheet validates format only.
     let loadUsedNames: () async -> Set<String>
+    /// Whether a Linear personal API key is stored (in the Keychain, see `LinearKeychain`) — the Linear
+    /// tab (f-117) shows its key-entry prompt when this is false, and the issue-ID lookup once it's true.
+    /// A closure (not a Bool) so it re-reads live after the tab saves a key.
+    let isLinearConfigured: () -> Bool
+    /// Persist the Linear API key entered in the Linear tab (f-117). The caller writes it to the Keychain;
+    /// a blank value clears it.
+    let saveLinearKey: (String) -> Void
+    /// Look up a Linear issue by identifier (f-117), resolving it to a source-agnostic `Issue` or a reason
+    /// there's none. Runs Linear's API with the stored key; injected so the sheet has no direct reader
+    /// dependency, mirroring `fetchPullRequests`.
+    let fetchLinearIssue: (String) async -> LinearIssueResult
     /// Called with the chosen source when the user confirms. The caller creates the worktree.
     let onCreate: (NewWorktreeSource) -> Void
 
@@ -57,6 +68,16 @@ struct NewWorktreeSheet: View {
     @State private var promptName = ""
     @State private var promptError: String?
 
+    // Linear tab (f-117). `linearConfigured` mirrors the Keychain key's presence, refreshed on entering
+    // the tab and after a save. `editingLinearKey` forces the key field back up (the "Change API key…"
+    // path) even when a key is already stored, so a revoked/mistyped key isn't a dead end.
+    @State private var linearConfigured = false
+    @State private var editingLinearKey = false
+    @State private var linearKeyInput = ""
+    @State private var linearIdentifier = ""
+    @State private var linearResult: LinearIssueResult?
+    @State private var linearFetching = false
+
     init(
         parentName: String,
         suggestedName: String,
@@ -65,6 +86,9 @@ struct NewWorktreeSheet: View {
         showsPullRequests: Bool,
         fetchPullRequests: @escaping () async -> GitHubPullRequestsResult,
         loadUsedNames: @escaping () async -> Set<String>,
+        isLinearConfigured: @escaping () -> Bool,
+        saveLinearKey: @escaping (String) -> Void,
+        fetchLinearIssue: @escaping (String) async -> LinearIssueResult,
         onCreate: @escaping (NewWorktreeSource) -> Void
     ) {
         self.parentName = parentName
@@ -74,8 +98,15 @@ struct NewWorktreeSheet: View {
         self.showsPullRequests = showsPullRequests
         self.fetchPullRequests = fetchPullRequests
         self.loadUsedNames = loadUsedNames
+        self.isLinearConfigured = isLinearConfigured
+        self.saveLinearKey = saveLinearKey
+        self.fetchLinearIssue = fetchLinearIssue
         self.onCreate = onCreate
         _blankName = State(initialValue: suggestedName)
+        // Seed from the stored key's presence so the Linear tab's first render shows the right view
+        // (lookup vs key-entry) rather than flashing the key prompt for one frame before the tab's
+        // `.task` refreshes it.
+        _linearConfigured = State(initialValue: isLinearConfigured())
     }
 
     var body: some View {
@@ -86,6 +117,10 @@ struct NewWorktreeSheet: View {
                 if showsIssues { Text(issueSource.title).tag(Tab.issue) }
                 if showsPullRequests { Text("Pull Request").tag(Tab.pullRequest) }
                 Text("Prompt").tag(Tab.prompt)
+                // Linear (f-117) is always available — it's a global personal source (its key lives in the
+                // Keychain, not per-workspace config), like the Prompt tab, so it isn't gated by the
+                // workspace's issue/PR toggles.
+                Text("Linear").tag(Tab.linear)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -107,7 +142,9 @@ struct NewWorktreeSheet: View {
             }
         }
         .padding(16)
-        .frame(width: 480, height: 460)
+        // 520 (up from the pre-Linear 480) so the segmented picker fits up to five segments
+        // (Blank / Issues|Cards / Pull Request / Prompt / Linear) without truncating "Pull Request".
+        .frame(width: 520, height: 460)
         .task { usedNames = await loadUsedNames() }
         .task(id: tab) { await loadForCurrentTab() }
     }
@@ -126,6 +163,7 @@ struct NewWorktreeSheet: View {
         case .issue: issueTab
         case .pullRequest: pullRequestTab
         case .prompt: promptTab
+        case .linear: linearTab
         }
     }
 
@@ -270,6 +308,127 @@ struct NewWorktreeSheet: View {
         }
     }
 
+    // MARK: - Linear
+
+    /// The Linear tab (f-117): either the API-key prompt (no key stored yet, or the user chose to change
+    /// it) or the issue-ID lookup. Reuses the existing `.issue(Issue)` create path — a looked-up Linear
+    /// issue is lifted to a source-agnostic `Issue`, so Create emits `.issue` like the GitHub/Fizzy tab.
+    @ViewBuilder
+    private var linearTab: some View {
+        if !linearConfigured || editingLinearKey {
+            linearKeyEntry
+        } else {
+            linearLookup
+        }
+    }
+
+    /// The API-key prompt: a secure field, a where-to-get-it hint, and Save. Shown until a key is stored,
+    /// and again whenever "Change API key…" is tapped (then a Cancel backs out to the lookup).
+    private var linearKeyEntry: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Linear API Key").font(.subheadline).foregroundStyle(.secondary)
+            SecureField("lin_api_…", text: $linearKeyInput)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(saveLinearKeyEntry)
+            Text("A personal API key from Linear ▸ Settings ▸ Security & access ▸ Personal API keys. It's stored in your macOS Keychain, never in the app's config.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                if linearConfigured {
+                    // Changing an existing key — allow backing out without clearing it.
+                    Button("Cancel") {
+                        editingLinearKey = false
+                        linearKeyInput = ""
+                    }
+                    .keyboardShortcut(.cancelAction)
+                }
+                Spacer()
+                Button("Save Key", action: saveLinearKeyEntry)
+                    .disabled(linearKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            Spacer()
+        }
+    }
+
+    /// The issue-ID lookup: an identifier field + Look Up, the fetch status, and a persistent "Change API
+    /// key…" escape hatch so a revoked/mistyped key is always recoverable (not a save-only dead end).
+    private var linearLookup: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Issue ID").font(.subheadline).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                TextField("ENG-123", text: $linearIdentifier)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { Task { await lookUpLinearIssue() } }
+                    .onChange(of: linearIdentifier) { _, _ in linearResult = nil }
+                Button("Look Up") { Task { await lookUpLinearIssue() } }
+                    .disabled(!LinearIssueID.isValid(linearIdentifier) || linearFetching)
+            }
+            linearStatus
+            Spacer()
+            Button("Change API key…") {
+                editingLinearKey = true
+                linearKeyInput = ""
+            }
+            .buttonStyle(.link)
+            .font(.caption)
+        }
+    }
+
+    /// The lookup status line: a spinner while fetching, the resolved issue's title + derived worktree
+    /// name on a hit (Create is enabled then), the failure reason on a miss, or an idle hint.
+    @ViewBuilder
+    private var linearStatus: some View {
+        if linearFetching {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Looking up…").font(.caption).foregroundStyle(.secondary)
+            }
+        } else if case .issue(let issue)? = linearResult {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(issue.title).lineLimit(2)
+                    Text("Creates worktree \(issue.worktreeName)")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: "checkmark.circle").foregroundStyle(.green)
+            }
+            .font(.callout)
+        } else if case .unavailable(let message)? = linearResult {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .font(.caption).foregroundStyle(.orange)
+        } else {
+            Text("Enter a Linear issue ID (e.g. ENG-123) to create a worktree named after it.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Persist the typed key and drop back to the lookup. Guarded so a blank entry (which the button also
+    /// disables) can't clear a stored key by accident; the Change-key field starts empty deliberately.
+    private func saveLinearKeyEntry() {
+        let key = linearKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        saveLinearKey(key)
+        linearConfigured = isLinearConfigured()
+        editingLinearKey = false
+        linearKeyInput = ""
+    }
+
+    /// Fetch the entered identifier through the injected reader and publish the result — but only if the
+    /// field still holds that identifier. The field stays editable during the fetch (just the Look Up
+    /// button is disabled), so a slower earlier lookup must not overwrite a newer entry or, worse, enable
+    /// Create for an issue the user has since typed away from. `linearFetching` gates re-entry, so at most
+    /// one lookup is ever in flight.
+    private func lookUpLinearIssue() async {
+        let identifier = linearIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard LinearIssueID.isValid(identifier), !linearFetching else { return }
+        linearFetching = true
+        linearResult = nil
+        let result = await fetchLinearIssue(identifier)
+        linearFetching = false
+        guard linearIdentifier.trimmingCharacters(in: .whitespacesAndNewlines) == identifier else { return }
+        linearResult = result
+    }
+
     // MARK: - Shared pieces
 
     private func searchField(_ text: Binding<String>, placeholder: String) -> some View {
@@ -310,6 +469,10 @@ struct NewWorktreeSheet: View {
             let result = await fetchPullRequests()
             guard !Task.isCancelled else { return }
             pullRequestResult = result
+        case .linear:
+            // No auto-fetch (the lookup is on-submit); just refresh whether a key is stored, so a key
+            // saved on a prior visit — or in another window — is reflected when the tab opens.
+            linearConfigured = isLinearConfigured()
         case .blank, .prompt:
             break
         }
@@ -347,6 +510,11 @@ struct NewWorktreeSheet: View {
             return selectedPullRequestURL != nil
         case .prompt:
             return promptFileURL != nil && isNameCreatable(promptName)
+        case .linear:
+            // Enabled once a lookup resolved to an issue; the name is the issue's derived worktree name,
+            // fixed like the issue/PR tabs (git handles any collision), so no name validation here.
+            if case .issue? = linearResult { return true }
+            return false
         }
     }
 
@@ -383,6 +551,11 @@ struct NewWorktreeSheet: View {
             let name = promptName.trimmingCharacters(in: .whitespaces)
             guard promptFileURL != nil, isNameCreatable(name) else { return nil }
             return .prompt(name: name, contents: promptContents)
+        case .linear:
+            // A looked-up Linear issue reuses the shared issue path (f-117): it's already a source-agnostic
+            // `Issue`, so `.issue` drives `openIssueInWorktree` exactly like a GitHub issue or Fizzy card.
+            guard case .issue(let issue)? = linearResult else { return nil }
+            return .issue(issue)
         }
     }
 
