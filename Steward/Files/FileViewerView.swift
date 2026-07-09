@@ -712,6 +712,20 @@ private struct EditorPane: NSViewControllerRepresentable {
         /// the document's, so skipping is correct even if it did.
         private var isApplyingTextToController = false
 
+        /// The reused controller's text view, held weakly so the ⌘V paste monitor can read its
+        /// selection and rewrite it (Fizzy f-123). The controller owns it; set once in `makeController`.
+        private weak var textView: TextView?
+
+        /// Local key-down monitor backing "paste a URL over a selection to make a markdown link"
+        /// (Fizzy f-123). App-global by necessity (`addLocalMonitorForEvents` has no per-view scope),
+        /// but gated to only act when this editor's text view is first responder, so ⌘V elsewhere —
+        /// a terminal pane, another window — is untouched. Removed in `deinit`.
+        ///
+        /// `nonisolated(unsafe)` because Swift 6's nonisolated `deinit` can't otherwise touch this
+        /// non-`Sendable` opaque token: it's only ever assigned on the main thread (`makeController`)
+        /// and read once at teardown, so there's no concurrent access for the checker to guard.
+        private nonisolated(unsafe) var pasteMonitor: Any?
+
         /// Point the coordinator at `document` so text write-back targets it.
         func bind(to document: FileDocument) {
             self.document = document
@@ -758,11 +772,69 @@ private struct EditorPane: NSViewControllerRepresentable {
                 name: TextView.textDidChangeNotification,
                 object: controller.textView
             )
+            installPasteMonitor(for: controller.textView)
             return controller
         }
 
         deinit {
             NotificationCenter.default.removeObserver(self)
+            if let pasteMonitor {
+                NSEvent.removeMonitor(pasteMonitor)
+            }
+        }
+
+        // MARK: Link-on-paste (Fizzy f-123)
+
+        /// Install the ⌘V monitor that turns "paste a URL over a selection" into a markdown link.
+        ///
+        /// Mirrors the pattern CodeEditSourceEditor's own controller uses for its key bindings: a
+        /// `[weak self]` local monitor that returns the event to let normal handling proceed, or `nil`
+        /// to swallow it once we've handled the paste ourselves. `handlePasteShortcut` re-checks that
+        /// this editor's text view holds focus, so the app-global monitor is inert everywhere else.
+        private func installPasteMonitor(for textView: TextView) {
+            self.textView = textView
+            pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, self.handlePasteShortcut(event) else { return event }
+                return nil
+            }
+        }
+
+        /// Handle a key-down event as a link-making paste; returns `true` when it did (so the caller
+        /// swallows the event) and `false` to let the editor's normal ⌘V paste run.
+        ///
+        /// Everything must line up — plain ⌘V, this editor's text view focused in the *key* window, a
+        /// markdown file, one non-empty selection, and a URL on the pasteboard — or the pure
+        /// `MarkdownLinkPaste` gate declines and the default paste proceeds. When it fires,
+        /// `replaceCharacters` swaps the selection for `[selection](url)`, which flows through the same
+        /// edit path as typing: the change-notification write-back updates the document (dirty dot) and
+        /// it lands as one undo step.
+        ///
+        /// The app-global monitor fires in *every* open editor's coordinator, so the gate must be the
+        /// key window — a window keeps its `firstResponder` when it resigns key, so a bare
+        /// `firstResponder === textView` check would also match (and silently rewrite the selection in)
+        /// a focused-but-background editor. Anchoring on `isKeyWindow` mirrors the terminal pane's monitor.
+        private func handlePasteShortcut(_ event: NSEvent) -> Bool {
+            // Only ⌘V — reject ⌘⇧V (paste-and-match-style) et al. Mask to the four real modifiers so
+            // Caps Lock or Fn being on (both live in `.deviceIndependentFlagsMask`) doesn't disable it.
+            let modifiers: NSEvent.ModifierFlags = [.command, .shift, .control, .option]
+            guard event.modifierFlags.intersection(modifiers) == .command,
+                  // Lowercased because Caps Lock uppercases `charactersIgnoringModifiers` for letters on
+                  // some systems — matching the masking above, which also keeps Caps Lock from disabling ⌘V.
+                  event.charactersIgnoringModifiers?.lowercased() == "v",
+                  let textView, let window = textView.window, window.isKeyWindow,
+                  window.firstResponder === textView,
+                  let document else { return false }
+            let selections = textView.selectionManager.textSelections
+            guard selections.count == 1, let range = selections.first?.range, range.length > 0,
+                  let pasteboard = NSPasteboard.general.string(forType: .string) else { return false }
+            let selectedText = (textView.string as NSString).substring(with: range)
+            guard let replacement = MarkdownLinkPaste.linkReplacement(
+                pasteboard: pasteboard,
+                selectedText: selectedText,
+                isMarkdown: MarkdownPreview.isMarkdown(document.language)
+            ) else { return false }
+            textView.replaceCharacters(in: range, with: replacement)
+            return true
         }
 
         /// The editor configuration for `isEditable`/`wrapLines`, rebuilt only when one of those
