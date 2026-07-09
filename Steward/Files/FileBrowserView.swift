@@ -90,6 +90,15 @@ struct FileBrowserView: View {
     /// The editable text bound to the rename alert's field, seeded with the entry's current name.
     @State private var renameText = ""
 
+    /// The pending "New File…"/"New Folder…" action (f-124): the kind to create and the directory to
+    /// create it in, or `nil` when the create alert is dismissed. Owned once here (like `pendingRename`)
+    /// so a single name-prompt alert serves the whole tree.
+    @State private var pendingCreate: PendingCreate?
+
+    /// The editable text bound to the create alert's field. Starts empty — a new entry has no existing
+    /// name to seed.
+    @State private var createText = ""
+
     /// The entry a "Move to Trash" context-menu action is confirming, or `nil` when the confirm alert
     /// is dismissed. Deletion is destructive (even to the Trash), so it's confirmed before running.
     @State private var pendingDelete: URL?
@@ -102,6 +111,13 @@ struct FileBrowserView: View {
     /// `onAppear` so a later reappearance doesn't re-reveal the active file; reset only when the view
     /// is rebuilt (a workspace switch), which is exactly when a fresh reveal is wanted.
     @State private var didInitialReveal = false
+
+    /// A pending create action's target: what to make and the directory to make it in. Seeds the
+    /// create alert's title (file vs folder) and drives `commitCreate`.
+    private struct PendingCreate {
+        let kind: FileOperations.CreateKind
+        let directory: URL
+    }
 
     var body: some View {
         Group {
@@ -195,6 +211,29 @@ struct FileBrowserView: View {
         Binding(get: { binding.wrappedValue != nil }, set: { if !$0 { binding.wrappedValue = nil } })
     }
 
+    /// Open the create alert for a new file or folder in `directory` (f-124). Clears the field first so
+    /// a prior create's text doesn't linger. The row context menu resolves `directory` — the entry
+    /// itself for a folder row, its parent for a file row — so creation always targets a real directory.
+    private func beginCreate(_ kind: FileOperations.CreateKind, in directory: URL) {
+        createText = ""
+        pendingCreate = PendingCreate(kind: kind, directory: directory)
+    }
+
+    /// Apply the create alert's text. On success, expand the target directory so the new entry is
+    /// visible even if the folder was collapsed, and open a new *file* in the preview tab (which also
+    /// reveals it via the `activeURL` reveal) — a new folder can't be previewed, so it's just revealed
+    /// in place. A failure (invalid name, collision, or filesystem error) is surfaced. The watcher
+    /// rebuilds the tree so the new entry appears as a row.
+    private func commitCreate(_ pending: PendingCreate) {
+        switch FileOperations.create(pending.kind, named: createText, in: pending.directory) {
+        case .created(let url):
+            expansion.folder(for: pending.directory).isExpanded = true
+            if pending.kind == .file { onOpen(url) }
+        case .failed(let message):
+            presentError(message)
+        }
+    }
+
     /// Open the rename alert for `url`, seeding the field with its current name so the user edits
     /// rather than retypes.
     private func beginRename(_ url: URL) {
@@ -263,12 +302,26 @@ struct FileBrowserView: View {
                         expansion: expansion,
                         onSelect: { listSelection = $0 },
                         onOpenInNewTab: onOpenInNewTab,
+                        onCreate: beginCreate,
                         onRename: beginRename,
                         onDelete: { pendingDelete = $0 }
                     )
                 }
             }
             .listStyle(.sidebar)
+            // Create (f-124): a single text-field alert for the whole tree, targeting `pendingCreate`.
+            // The title reflects the kind so the same alert reads as "New File"/"New Folder".
+            .alert(
+                pendingCreate?.kind == .folder ? "New Folder" : "New File",
+                isPresented: presenting($pendingCreate),
+                presenting: pendingCreate
+            ) { pending in
+                TextField("Name", text: $createText)
+                Button("Create") { commitCreate(pending) }
+                Button("Cancel", role: .cancel) {}
+            } message: { pending in
+                Text("Enter a name for the new \(pending.kind == .folder ? "folder" : "file") in “\(pending.directory.lastPathComponent)”.")
+            }
             // Rename (#73): a single text-field alert for the whole tree, targeting `pendingRename`.
             .alert(
                 "Rename “\(pendingRename?.lastPathComponent ?? "")”",
@@ -371,6 +424,10 @@ private struct FileNodeRow: View {
     /// Double click on a file row: pin it as a new tab. The row no-ops this for directories.
     let onOpenInNewTab: (URL) -> Void
 
+    /// Context-menu "New File…"/"New Folder…" for this row (f-124). The `URL` is the directory to
+    /// create in — the row resolves it (the folder itself, or a file's parent) before calling.
+    let onCreate: (FileOperations.CreateKind, URL) -> Void
+
     /// Context-menu "Rename…" for this row's entry (#73).
     let onRename: (URL) -> Void
 
@@ -390,6 +447,7 @@ private struct FileNodeRow: View {
                 folder: expansion.folder(for: node.url),
                 onSelect: onSelect,
                 onOpenInNewTab: onOpenInNewTab,
+                onCreate: onCreate,
                 onRename: onRename,
                 onDelete: onDelete
             )
@@ -397,7 +455,7 @@ private struct FileNodeRow: View {
             taggedRow(
                 node: node, root: root,
                 onSelect: onSelect, onOpenInNewTab: onOpenInNewTab,
-                onRename: onRename, onDelete: onDelete
+                onCreate: onCreate, onRename: onRename, onDelete: onDelete
             )
         }
     }
@@ -422,6 +480,7 @@ private struct DirectoryRow: View {
 
     let onSelect: (URL) -> Void
     let onOpenInNewTab: (URL) -> Void
+    let onCreate: (FileOperations.CreateKind, URL) -> Void
     let onRename: (URL) -> Void
     let onDelete: (URL) -> Void
 
@@ -434,6 +493,7 @@ private struct DirectoryRow: View {
                     expansion: expansion,
                     onSelect: onSelect,
                     onOpenInNewTab: onOpenInNewTab,
+                    onCreate: onCreate,
                     onRename: onRename,
                     onDelete: onDelete
                 )
@@ -442,7 +502,7 @@ private struct DirectoryRow: View {
             taggedRow(
                 node: node, root: root,
                 onSelect: onSelect, onOpenInNewTab: onOpenInNewTab,
-                onRename: onRename, onDelete: onDelete
+                onCreate: onCreate, onRename: onRename, onDelete: onDelete
             )
         }
     }
@@ -457,14 +517,20 @@ private func taggedRow(
     root: URL,
     onSelect: @escaping (URL) -> Void,
     onOpenInNewTab: @escaping (URL) -> Void,
+    onCreate: @escaping (FileOperations.CreateKind, URL) -> Void,
     onRename: @escaping (URL) -> Void,
     onDelete: @escaping (URL) -> Void
 ) -> some View {
-    FileRow(
+    // Where a "New File…"/"New Folder…" from this row creates: inside a directory row, or alongside a
+    // file row (its parent). A symlinked directory counts as a directory (matching `FileNode`), so
+    // creation resolves through the link into its target.
+    let creationDirectory = node.isDirectory ? node.url : node.url.deletingLastPathComponent()
+    return FileRow(
         node: node,
         root: root,
         onSelect: { onSelect(node.url) },
         onOpenInNewTab: { onOpenInNewTab(node.url) },
+        onCreate: { onCreate($0, creationDirectory) },
         onRename: { onRename(node.url) },
         onDelete: { onDelete(node.url) }
     )
@@ -489,6 +555,11 @@ private struct FileRow: View {
 
     /// Double click on the name: pin a file as a new tab. The caller no-ops this for directories.
     let onOpenInNewTab: () -> Void
+
+    /// Context-menu "New File…"/"New Folder…" (f-124): asks the browser to open its create alert for
+    /// the given kind. The caller has already bound the target directory (this row's folder, or a
+    /// file row's parent), so this only carries the kind.
+    let onCreate: (FileOperations.CreateKind) -> Void
 
     /// Context-menu "Rename…" (#73): asks the browser to open its rename alert for this entry.
     let onRename: () -> Void
@@ -531,6 +602,12 @@ private struct FileRow: View {
         // reconciliation), so it runs here directly; rename/delete bubble up to the browser, which
         // owns their alerts and notifies the viewer to reconcile open tabs.
         .contextMenu {
+            // Create actions (f-124) sit at the top: inside a folder row, or beside a file row (the
+            // browser resolves the target directory). New entries are the most common thing to reach
+            // for on a right-click, so they lead.
+            Button("New File…") { onCreate(.file) }
+            Button("New Folder…") { onCreate(.folder) }
+            Divider()
             Button("Rename…", action: onRename)
             Button("Reveal in Finder") { ExternalApps.revealInFinder(node.url) }
             Divider()

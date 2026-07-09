@@ -1,9 +1,9 @@
 import XCTest
 @testable import Steward
 
-/// Unit tests for `FileOperations` — the rename/trash logic behind the file browser's context menu
-/// (#73). The pure name validator is asserted directly; `rename` and `moveToTrash` run against a
-/// throwaway temp directory and check the real on-disk outcome.
+/// Unit tests for `FileOperations` — the create/rename/trash logic behind the file browser's context
+/// menu (#73, f-124). The pure name validator is asserted directly; `create`, `rename`, and
+/// `moveToTrash` run against a throwaway temp directory and check the real on-disk outcome.
 final class FileOperationsTests: XCTestCase {
     private var tempDir: URL!
 
@@ -33,25 +33,97 @@ final class FileOperationsTests: XCTestCase {
     // MARK: - Name validation
 
     func testValidationRejectsEmptyAndWhitespaceOnly() {
-        XCTAssertNotNil(FileOperations.renameValidationError(newName: ""))
-        XCTAssertNotNil(FileOperations.renameValidationError(newName: "   "))
+        XCTAssertNotNil(FileOperations.nameValidationError(newName: ""))
+        XCTAssertNotNil(FileOperations.nameValidationError(newName: "   "))
     }
 
     func testValidationRejectsPathSeparator() {
-        XCTAssertNotNil(FileOperations.renameValidationError(newName: "a/b"))
-        XCTAssertNotNil(FileOperations.renameValidationError(newName: "/etc"))
+        XCTAssertNotNil(FileOperations.nameValidationError(newName: "a/b"))
+        XCTAssertNotNil(FileOperations.nameValidationError(newName: "/etc"))
     }
 
     func testValidationRejectsDotAndDotDot() {
-        XCTAssertNotNil(FileOperations.renameValidationError(newName: "."))
-        XCTAssertNotNil(FileOperations.renameValidationError(newName: ".."))
+        XCTAssertNotNil(FileOperations.nameValidationError(newName: "."))
+        XCTAssertNotNil(FileOperations.nameValidationError(newName: ".."))
     }
 
     func testValidationAcceptsOrdinaryNames() {
-        XCTAssertNil(FileOperations.renameValidationError(newName: "README.md"))
-        XCTAssertNil(FileOperations.renameValidationError(newName: "my file.txt"))
+        XCTAssertNil(FileOperations.nameValidationError(newName: "README.md"))
+        XCTAssertNil(FileOperations.nameValidationError(newName: "my file.txt"))
         // A leading dot is a normal hidden file, not the "." entry.
-        XCTAssertNil(FileOperations.renameValidationError(newName: ".gitignore"))
+        XCTAssertNil(FileOperations.nameValidationError(newName: ".gitignore"))
+    }
+
+    // MARK: - Create (f-124)
+
+    func testCreateMakesEmptyFile() throws {
+        guard case .created(let url) = FileOperations.create(.file, named: "notes.txt", in: tempDir) else {
+            return XCTFail("Expected .created")
+        }
+        XCTAssertEqual(url, tempDir.appendingPathComponent("notes.txt"))
+        XCTAssertTrue(exists(url))
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "", "A new file starts empty")
+    }
+
+    func testCreateMakesDirectory() throws {
+        guard case .created(let url) = FileOperations.create(.folder, named: "src", in: tempDir) else {
+            return XCTFail("Expected .created")
+        }
+        var isDir: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir))
+        XCTAssertTrue(isDir.boolValue, "A folder create makes a directory, not a file")
+    }
+
+    func testCreateTrimsSurroundingWhitespace() throws {
+        guard case .created(let url) = FileOperations.create(.file, named: "  spaced.txt  ", in: tempDir) else {
+            return XCTFail("Expected .created")
+        }
+        XCTAssertEqual(url.lastPathComponent, "spaced.txt")
+    }
+
+    func testCreateInsideSubdirectory() throws {
+        let sub = tempDir.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+
+        guard case .created(let url) = FileOperations.create(.file, named: "child.txt", in: sub) else {
+            return XCTFail("Expected .created")
+        }
+        XCTAssertEqual(url, sub.appendingPathComponent("child.txt"), "Created in the chosen directory")
+        XCTAssertTrue(exists(url))
+    }
+
+    func testCreateRefusesToClobberExistingEntry() throws {
+        try makeFile("taken.txt", contents: "original")
+
+        guard case .failed = FileOperations.create(.file, named: "taken.txt", in: tempDir) else {
+            return XCTFail("Expected .failed on a name collision")
+        }
+        XCTAssertEqual(
+            try String(contentsOf: tempDir.appendingPathComponent("taken.txt"), encoding: .utf8),
+            "original", "The existing entry is not overwritten")
+    }
+
+    /// A file and a folder collide by name too — creating a folder over an existing file (or vice
+    /// versa) is refused, not silently merged.
+    func testCreateFolderRefusesToClobberExistingFile() throws {
+        try makeFile("thing", contents: "x")
+
+        guard case .failed = FileOperations.create(.folder, named: "thing", in: tempDir) else {
+            return XCTFail("Expected .failed when a file already holds the name")
+        }
+    }
+
+    func testCreateRejectsInvalidName() {
+        guard case .failed = FileOperations.create(.file, named: "bad/name", in: tempDir) else {
+            return XCTFail("Expected .failed on an invalid name")
+        }
+        XCTAssertFalse(exists(tempDir.appendingPathComponent("bad")), "No partial entry is left behind")
+    }
+
+    func testCreateRejectsEmptyName() {
+        guard case .failed = FileOperations.create(.folder, named: "   ", in: tempDir) else {
+            return XCTFail("Expected .failed on an empty name")
+        }
     }
 
     // MARK: - Rename

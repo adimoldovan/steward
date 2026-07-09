@@ -1,16 +1,34 @@
 import Foundation
 
-/// Filesystem mutations invoked from the file browser's context menu (#73): rename an entry, or move
-/// it to the Trash. Split like the other service helpers (`ExternalApps`): the *pure* name validation
-/// (`renameValidationError`) is `Equatable`-testable in isolation, while the side-effecting
-/// `rename`/`moveToTrash` run the real `FileManager` operation and hand back a human-readable message
-/// (or `nil`) for the caller to surface.
+/// Filesystem mutations invoked from the file browser's context menu (#73, f-124): create a new
+/// file or folder, rename an entry, or move it to the Trash. Split like the other service helpers
+/// (`ExternalApps`): the *pure* name validation (`nameValidationError`) is `Equatable`-testable in
+/// isolation, while the side-effecting `create`/`rename`/`moveToTrash` run the real `FileManager`
+/// operation and hand back a human-readable message (or `nil`) for the caller to surface.
 ///
 /// Both operations are synchronous main-thread disk I/O, matching `FileNode`'s lazy listing: a single
 /// rename or trash is fast, so it isn't worth the off-main plumbing `ExternalApps` needs for spawning
 /// subprocesses. The workspace's `FileSystemWatcher` (#11) notices the change and rebuilds the tree,
 /// so the caller only has to handle open tabs pointing at the affected path.
 enum FileOperations {
+    /// What `create` should make at the chosen path — an empty regular file or a directory. The row
+    /// context menu's "New File…" and "New Folder…" map onto these two cases.
+    enum CreateKind: Equatable {
+        case file
+        case folder
+    }
+
+    /// The result of a `create`, letting the caller open a new file / reveal a new folder on success
+    /// or surface the reason on failure — parallel to `RenameOutcome` minus the no-op case (creating
+    /// always either makes the entry or fails).
+    enum CreateOutcome: Equatable {
+        /// The new entry now lives at this URL (inside the requested directory).
+        case created(URL)
+        /// Nothing was created; the string is a user-facing reason (invalid name, collision, or a
+        /// `FileManager` error).
+        case failed(String)
+    }
+
     /// The result of a `rename`, so the caller can distinguish "did nothing" from "failed" without
     /// string-matching a message.
     enum RenameOutcome: Equatable {
@@ -24,11 +42,12 @@ enum FileOperations {
     }
 
     /// Purely-syntactic validation of a proposed file name — no disk access, so it's unit-testable in
-    /// isolation. Returns a user-facing message describing the first problem, or `nil` when the name is
-    /// syntactically acceptable (existence/collision is checked separately in `rename`, which needs the
-    /// target directory). A name equal to the current one passes here; `rename` treats it as
-    /// `.unchanged` before validating.
-    static func renameValidationError(newName: String) -> String? {
+    /// isolation. Shared by both `rename` and `create` (the same rules apply to naming a new entry as
+    /// to renaming an existing one). Returns a user-facing message describing the first problem, or
+    /// `nil` when the name is syntactically acceptable (existence/collision is checked separately by
+    /// the callers, which know the target directory). A name equal to the current one passes here;
+    /// `rename` treats it as `.unchanged` before validating.
+    static func nameValidationError(newName: String) -> String? {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "Enter a name." }
         // "/" is the path separator and can't appear in a single path component; a rename must stay
@@ -38,12 +57,39 @@ enum FileOperations {
         return nil
     }
 
+    /// Create an empty file or a directory named `name` inside `directory` (f-124). Trims surrounding
+    /// whitespace, validates syntax with the shared name validator, refuses to clobber an existing
+    /// entry, then creates. A new file is written empty via `.withoutOverwriting` (which itself rejects
+    /// a pre-existing file, so the explicit check just yields a nicer message); a new folder is a
+    /// single, non-recursive `createDirectory`. Synchronous main-thread I/O like the siblings — one
+    /// entry is near-instant — and the workspace's `FileSystemWatcher` (#11) then rebuilds the tree.
+    static func create(_ kind: CreateKind, named name: String, in directory: URL) -> CreateOutcome {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let error = nameValidationError(newName: trimmed) { return .failed(error) }
+
+        let destination = directory.appendingPathComponent(trimmed)
+        if FileManager.default.fileExists(atPath: destination.path) {
+            return .failed("“\(trimmed)” already exists in this folder.")
+        }
+        do {
+            switch kind {
+            case .file:
+                try Data().write(to: destination, options: .withoutOverwriting)
+            case .folder:
+                try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+            }
+            return .created(destination)
+        } catch {
+            return .failed("Couldn’t create \(trimmed): \(error.localizedDescription)")
+        }
+    }
+
     /// Rename `url` to `newName` within its current parent directory. Trims surrounding whitespace,
     /// no-ops an unchanged name, validates syntax, refuses to clobber an existing entry, then moves.
     static func rename(_ url: URL, to newName: String) -> RenameOutcome {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed == url.lastPathComponent { return .unchanged }
-        if let error = renameValidationError(newName: trimmed) { return .failed(error) }
+        if let error = nameValidationError(newName: trimmed) { return .failed(error) }
 
         let destination = url.deletingLastPathComponent().appendingPathComponent(trimmed)
         // A case-only rename (`readme` → `README`) on a case-insensitive volume reports the
