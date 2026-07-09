@@ -1,84 +1,102 @@
 import Foundation
 
-/// Reads a repo's open pull requests with their GitHub Actions CI status keyed by head branch (f-118),
-/// so a worktree row can show a colored dot after its `PR #NNN` line. One `gh pr list` per repo — not
-/// per worktree — via `LoginShellCLI`, the shared runner used by the other GitHub readers.
+/// Polls one pull request *by number* (f-118, f-119) for a worktree sidebar row: its GitHub Actions CI
+/// status (the colored dot after the `PR #NNN` line) and its current lifecycle state (the Merged/Closed
+/// badge). One `gh pr view <number>` per open-PR worktree — keyed off the PR number the row already knows
+/// from discovery — via `LoginShellCLI`, the shared runner the other GitHub readers use.
 ///
-/// Separate from `WorktreePullRequestsReader` on purpose: the PR line is a rarely-changing fact read
-/// only at lifecycle points, while CI status changes *during a run* and is polled (see
-/// `WorktreeCIStatusDetector`). Splitting them keeps that reader's "no timer" design intact and lets the
-/// poll fetch only what it needs.
+/// Queries the specific PR by number rather than listing the whole repo's open PRs and matching by head
+/// branch: on a large repo (hundreds of open PRs, dozens of checks each) asking `gh pr list` for every
+/// open PR's `statusCheckRollup` at once overwhelms GitHub's GraphQL backend and returns HTTP 504 — which
+/// the reader can only treat as "no data", so *every* worktree in that repo silently loses its dot.
+/// Fetching the one PR we care about keeps each query small and fast, and it's what lets this poll also
+/// carry the PR's fresh `state` cheaply (see below).
 ///
-/// Scope is `--state open`: CI on a merged/closed PR is historical and not actionable, and those rows
-/// already carry a Merged/Closed badge — so only open PRs get the polled dot.
+/// Separate from `WorktreePullRequestsReader` on purpose: that reader *discovers* which PR (if any) a
+/// worktree's branch has — a rarely-changing fact read only at lifecycle points. This one *polls* the
+/// already-known PR: CI status changes during a run, and the PR can merge/close under the poll, so both
+/// are re-read here (via `WorktreeCIStatusDetector`) rather than waiting for the next discovery pass.
 enum WorktreeCIStatusReader {
-    /// The fields the list requests. `statusCheckRollup` is `gh`'s per-PR array of check runs and legacy
-    /// statuses; `headRefName` is the key a worktree's branch is matched on. `--json` makes `gh` emit the
-    /// machine-readable array `parse` decodes.
-    static let jsonFields = "number,headRefName,statusCheckRollup"
+    /// The fields the view requests. `statusCheckRollup` is `gh`'s per-PR array of check runs and legacy
+    /// statuses (reduced to the dot); `state` drives the Merged/Closed badge; `number`/`url`/`headRefName`
+    /// let the poll republish a complete, fresher `WorktreePullRequest`. `--json` makes `gh` emit the
+    /// machine-readable object `parse` decodes.
+    static let jsonFields = "number,url,headRefName,state,statusCheckRollup"
 
-    /// The open PRs on this repo with each one's check rollup. `--state open` scopes to actionable PRs
-    /// (f-118); `--limit 100` is a recency window, far above the realistic open-PR count on one repo.
-    /// `gh` is the per-workspace `resolvedGhCommand` (e.g. `ghe` for enterprise). Pure, so it's
-    /// unit-testable without shelling out.
-    static func listCommand(gh: String) -> String {
-        "\(gh) pr list --state open --json \(jsonFields) --limit 100"
+    /// View PR `number`'s state and check rollup. `gh` is the per-workspace `resolvedGhCommand` (e.g.
+    /// `ghe` for enterprise). Pure, so it's unit-testable without shelling out.
+    static func viewCommand(gh: String, number: Int) -> String {
+        "\(gh) pr view \(number) --json \(jsonFields)"
     }
 
-    /// List `repoRoot`'s open PRs and fold them into a `[headRefName: WorktreeCIStatus]` map the detector
-    /// looks a worktree's branch up in. Only PRs with GitHub Actions checks appear (others reduce to nil).
-    /// Any failure (not a GitHub repo, `gh` missing/unauthenticated, timeout, unparseable output) yields
-    /// an empty map — the row simply shows no dot, never an error. Runs `gh` off the main thread.
-    static func read(repoRoot: URL, gh: String) async -> [String: WorktreeCIStatus] {
-        switch await LoginShellCLI.run(listCommand(gh: gh), workingDirectory: repoRoot) {
+    /// Read PR `number` in `repoRoot` into a `WorktreeCIPoll` (its fresh PR + dot status), or nil when the
+    /// read fails (not a GitHub repo, `gh` missing/unauthenticated, PR not found, timeout, unparseable
+    /// output) — the row then keeps its discovered PR and shows no dot, never an error. Runs `gh` off the
+    /// main thread.
+    static func read(repoRoot: URL, gh: String, number: Int) async -> WorktreeCIPoll? {
+        switch await LoginShellCLI.run(viewCommand(gh: gh, number: number), workingDirectory: repoRoot) {
         case .launchFailed, .timedOut:
-            return [:]
-        case .completed(let status, let stdout, _):
-            guard status == 0 else { return [:] }
-            // Raw stdout first (the clean case), then a bracket-slice fallback for a login-interactive
-            // shell that prepends rc-file chatter on stdout (see `LoginShellCLI.jsonSlice`).
-            let prs = parse(stdout) ?? parse(LoginShellCLI.jsonSlice(of: stdout)) ?? []
-            return mapByHead(prs)
-        }
-    }
-
-    /// Fold PRs into the `[headRefName: WorktreeCIStatus]` map, dropping any with no GitHub Actions checks
-    /// (nil status → no dot). GitHub allows only one open PR per head branch, so no tiebreak is needed;
-    /// on the off chance of a duplicate the last wins. Pure, so it's unit-testable.
-    static func mapByHead(_ prs: [PullRequestChecks]) -> [String: WorktreeCIStatus] {
-        var map: [String: WorktreeCIStatus] = [:]
-        for pr in prs {
-            if let status = pr.ciStatus { map[pr.headRefName] = status }
-        }
-        return map
-    }
-
-    /// Parse `gh`'s JSON array. Returns the decoded PRs, or `nil` if the bytes weren't the expected JSON
-    /// (so `read` can fall back to the bracket-slice before giving up). Lenient per element (via
-    /// `Lenient`, shared with the pane parsers): one malformed PR is dropped, not fatal to the rest.
-    static func parse(_ output: Data) -> [PullRequestChecks]? {
-        guard let lenient = try? JSONDecoder()
-            .decode([Lenient<PullRequestChecks>].self, from: output) else {
             return nil
+        case .completed(let status, let stdout, _):
+            guard status == 0 else { return nil }
+            // Raw stdout first (the clean case), then a brace-slice fallback for a login-interactive shell
+            // that prepends rc-file chatter on stdout (see `LoginShellCLI.jsonObjectSlice`) — `gh pr view`
+            // emits a JSON *object*, so the `{`…`}` slice, not the array slice `gh pr list` uses.
+            guard let checks = parse(stdout) ?? parse(LoginShellCLI.jsonObjectSlice(of: stdout)) else {
+                return nil
+            }
+            return WorktreeCIPoll(pullRequest: checks.pullRequest, ciStatus: checks.ciStatus)
         }
-        return lenient.decodedValues(of: "pull request checks")
+    }
+
+    /// Decode `gh pr view`'s JSON object. Returns the decoded wrapper, or `nil` if the bytes weren't the
+    /// expected JSON (so `read` can fall back to the brace-slice before giving up). Lenient per rollup
+    /// element (via `Lenient`, shared with the pane parsers): one malformed check is dropped, not fatal to
+    /// the rest.
+    static func parse(_ output: Data) -> PullRequestChecks? {
+        try? JSONDecoder().decode(PullRequestChecks.self, from: output)
     }
 
     /// Convenience for callers (and tests) holding the output as text.
-    static func parse(_ output: String) -> [PullRequestChecks]? {
+    static func parse(_ output: String) -> PullRequestChecks? {
         parse(Data(output.utf8))
     }
 }
 
-/// One open PR's head branch and its check rollup, decoded from `gh pr list --json`. The rollup elements
-/// are decoded per-element-lenient (`Lenient`) so a single malformed check can't drop the whole PR — it
-/// just doesn't count toward the status.
+/// One open-PR worktree's polled snapshot (f-118, f-119): the fresher `WorktreePullRequest` (whose `state`
+/// may have moved to merged/closed under the poll) and its GitHub Actions dot status. A plain `Sendable`
+/// value so the off-main poller can carry it across actors; the row prefers this over the unpolled
+/// discovered PR when present.
+struct WorktreeCIPoll: Equatable, Sendable {
+    /// The PR as re-read by number: same `#NNN`/url/head as discovery, but with the current `state` — so a
+    /// merge/close is reflected on the poll rather than only at the next discovery pass.
+    let pullRequest: WorktreePullRequest
+
+    /// The GitHub Actions dot status, or nil when the PR has no Actions checks *or* is no longer open (a
+    /// merged/closed PR's CI is historical — badge only, no dot; see `PullRequestChecks.ciStatus`).
+    let ciStatus: WorktreeCIStatus?
+}
+
+/// One PR decoded from `gh pr view --json …,statusCheckRollup`. The rollup elements are decoded
+/// per-element-lenient (`Lenient`) so a single malformed check can't drop the whole result — it just
+/// doesn't count toward the status. Field names match `gh`'s JSON keys so a plain `JSONDecoder` maps them.
 struct PullRequestChecks: Decodable {
+    let number: Int
+    let url: URL
     let headRefName: String
+    let state: WorktreePullRequestState
     let statusCheckRollup: [Lenient<CIStatusCheck>]
 
-    /// The GitHub Actions CI status for this PR, or nil when it has no Actions checks (no dot).
+    /// The fresh PR value for the row (`PR #NNN` line, Merged/Closed badge, "Open Pull Request" menu).
+    var pullRequest: WorktreePullRequest {
+        WorktreePullRequest(number: number, url: url, headRefName: headRefName, state: state)
+    }
+
+    /// The GitHub Actions dot status, or nil for no dot. Only an *open* PR gets a dot: a merged/closed
+    /// PR's checks are historical and the row already marks it with a badge (f-118/f-119 scope), so its
+    /// rollup is not reduced.
     var ciStatus: WorktreeCIStatus? {
-        WorktreeCIStatus.reduce(statusCheckRollup.decodedValues(of: "CI check"))
+        guard state == .open else { return nil }
+        return WorktreeCIStatus.reduce(statusCheckRollup.decodedValues(of: "CI check"))
     }
 }

@@ -1,11 +1,12 @@
 import XCTest
 @testable import Steward
 
-/// Unit tests for the pure worktree-CI logic behind the sidebar's PR CI dot (f-118):
-/// `WorktreeCIStatus.reduce`'s GitHub-Actions filtering and failure→running→passed precedence,
-/// `WorktreeCIStatusReader.parse`'s JSON decode of `statusCheckRollup`, and `listCommand`'s shape. The
-/// process runner and the SwiftUI dot aren't exercised here — like the other readers, only the pure
-/// logic is unit-tested.
+/// Unit tests for the pure worktree-CI logic behind the sidebar's PR CI dot (f-118) and its unified
+/// state poll (f-119): `WorktreeCIStatus.reduce`'s GitHub-Actions filtering and failure→running→passed
+/// precedence, `WorktreeCIStatusReader.parse`'s decode of a `gh pr view --json` object into a
+/// `PullRequestChecks` (and its `ciStatus`/`pullRequest` derivation), `viewCommand`'s shape, and
+/// `WorktreeCIStatusDetector.buildItems`' open-PR scoping. The process runner and the SwiftUI dot aren't
+/// exercised here — like the other readers, only the pure logic is unit-tested.
 final class WorktreeCIStatusReaderTests: XCTestCase {
     // MARK: - reduce precedence
 
@@ -93,61 +94,63 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertNil(WorktreeCIStatus.reduce([]))
     }
 
-    // MARK: - parse + mapByHead
+    // MARK: - parse (gh pr view object)
 
-    /// A typical `gh pr list --json number,headRefName,statusCheckRollup` array decodes and folds into a
-    /// per-head-branch status map, keeping only branches with GitHub Actions checks.
-    func testParsesAndMapsByHead() {
-        let json = """
-        [
-          {"number": 1, "headRefName": "green-branch", "statusCheckRollup": [
-            {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS", "workflowName": "CI"}
-          ]},
-          {"number": 2, "headRefName": "running-branch", "statusCheckRollup": [
-            {"__typename": "CheckRun", "status": "IN_PROGRESS", "conclusion": null, "workflowName": "CI"}
-          ]},
-          {"number": 3, "headRefName": "red-branch", "statusCheckRollup": [
+    /// A typical `gh pr view --json number,url,headRefName,state,statusCheckRollup` object decodes into a
+    /// `PullRequestChecks` whose `pullRequest` carries the PR fields and whose `ciStatus` reduces the
+    /// rollup — a failing Actions check makes the open PR red.
+    func testParsesViewObject() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 42, headRef: "feature", state: "OPEN", rollup: """
             {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "FAILURE", "workflowName": "CI"}
-          ]},
-          {"number": 4, "headRefName": "no-actions-branch", "statusCheckRollup": [
+            """))
+
+        XCTAssertEqual(checks?.pullRequest.number, 42)
+        XCTAssertEqual(checks?.pullRequest.headRefName, "feature")
+        XCTAssertEqual(checks?.pullRequest.state, .open)
+        XCTAssertEqual(checks?.ciStatus, .failed)
+    }
+
+    /// A merged (or closed) PR gets no dot even with a failing check: its CI is historical and the row
+    /// shows a badge instead (f-118/f-119). `ciStatus` is nil while `state` still decodes for the badge.
+    func testMergedPRHasNoDot() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 7, headRef: "done", state: "MERGED", rollup: """
+            {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "FAILURE", "workflowName": "CI"}
+            """))
+
+        XCTAssertEqual(checks?.pullRequest.state, .merged)
+        XCTAssertNil(checks?.ciStatus)
+    }
+
+    /// An open PR with no GitHub Actions checks (empty rollup, or only a status context) → nil dot, but it
+    /// still decodes (so the poll can carry its open state).
+    func testOpenPRWithNoActionsHasNoDot() {
+        let empty = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: ""))
+        XCTAssertEqual(empty?.pullRequest.state, .open)
+        XCTAssertNil(empty?.ciStatus)
+
+        let contextOnly = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: """
             {"__typename": "StatusContext", "state": "SUCCESS", "context": "ci/other"}
-          ]},
-          {"number": 5, "headRefName": "no-ci-branch", "statusCheckRollup": []}
-        ]
-        """
-
-        let map = WorktreeCIStatusReader.mapByHead(WorktreeCIStatusReader.parse(json)!)
-
-        XCTAssertEqual(map["green-branch"], .passed)
-        XCTAssertEqual(map["running-branch"], .running)
-        XCTAssertEqual(map["red-branch"], .failed)
-        // A branch with no GitHub Actions checks is absent from the map (no dot), not a key with nil.
-        XCTAssertNil(map["no-actions-branch"])
-        XCTAssertNil(map["no-ci-branch"])
+            """))
+        XCTAssertNil(contextOnly?.ciStatus)
     }
 
     /// One malformed rollup element is dropped, not fatal: the rest of the PR's checks still reduce, so a
     /// good check keeps driving the dot.
     func testOneBadRollupElementIsSkipped() {
-        let json = """
-        [
-          {"number": 1, "headRefName": "a", "statusCheckRollup": [
+        // The first element is missing `__typename` (required), so it's dropped; the failing one remains.
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "a", state: "OPEN", rollup: """
             {"status": "COMPLETED", "conclusion": "SUCCESS", "workflowName": "CI"},
             {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "FAILURE", "workflowName": "CI"}
-          ]}
-        ]
-        """
-        // The first element is missing `__typename` (required), so it's dropped; the failing one remains.
-        let map = WorktreeCIStatusReader.mapByHead(WorktreeCIStatusReader.parse(json)!)
-        XCTAssertEqual(map["a"], .failed)
+            """))
+        XCTAssertEqual(checks?.ciStatus, .failed)
     }
 
-    /// An empty array is a valid result (no open PRs) — decoded as `[]`, not `nil`.
-    func testEmptyArrayDecodesToEmpty() {
-        XCTAssertEqual(WorktreeCIStatusReader.parse("[]")?.count, 0)
-    }
-
-    /// Malformed / non-JSON output returns `nil` so the reader tries the bracket-slice fallback before
+    /// Malformed / non-JSON output returns `nil` so the reader tries the brace-slice fallback before
     /// giving up.
     func testMalformedReturnsNil() {
         XCTAssertNil(WorktreeCIStatusReader.parse("not json"))
@@ -156,97 +159,158 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
 
     // MARK: - command
 
-    /// The list is repo-scoped (`gh pr list`, no `--repo`), scoped to open PRs (f-118: CI is polled only
-    /// for actionable open PRs), and asks for the head branch and the check rollup it reduces.
-    func testListCommandScopeAndFields() {
-        let command = WorktreeCIStatusReader.listCommand(gh: "gh")
+    /// The command views one PR by number (`gh pr view <number>`, no `--repo`) and asks for the state and
+    /// check rollup it reduces — the by-number query that avoids the repo-wide `gh pr list` 504.
+    func testViewCommandScopeAndFields() {
+        let command = WorktreeCIStatusReader.viewCommand(gh: "gh", number: 123)
 
-        XCTAssertTrue(command.contains("gh pr list"))
-        XCTAssertTrue(command.contains("--state open"))
+        XCTAssertTrue(command.contains("gh pr view 123"))
         XCTAssertTrue(command.contains("--json \(WorktreeCIStatusReader.jsonFields)"))
         XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("statusCheckRollup"))
-        XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("headRefName"))
+        XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("state"))
         XCTAssertFalse(command.contains("--repo"))
+        XCTAssertFalse(command.contains("pr list"))
     }
 
     /// A per-workspace gh override (e.g. `ghe` for enterprise) leads the command rather than being
     /// appended, so the workspace's aliased CLI runs.
-    func testListCommandUsesTheGivenGhOverride() {
-        let command = WorktreeCIStatusReader.listCommand(gh: "ghe")
+    func testViewCommandUsesTheGivenGhOverride() {
+        let command = WorktreeCIStatusReader.viewCommand(gh: "ghe", number: 5)
 
-        XCTAssertTrue(command.hasPrefix("ghe pr list"))
-        XCTAssertFalse(command.contains("gh pr list"))
+        XCTAssertTrue(command.hasPrefix("ghe pr view 5"))
+        XCTAssertFalse(command.contains("gh pr view"))
     }
 
-    // MARK: - buildGroups scoping (f-118: open PRs only)
+    // MARK: - buildItems scoping (f-118: open PRs only)
 
-    /// A worktree whose branch has an OPEN PR is polled; merged/closed PRs are excluded (they already show
-    /// a state badge, and their CI is historical), and a worktree with no PR at all is excluded.
-    func testBuildGroupsIncludesOnlyOpenPRWorktrees() {
+    /// A worktree whose PR is OPEN is polled; merged/closed PRs are excluded (they show a state badge, and
+    /// their CI is historical), and a worktree with no PR at all is excluded. The item carries the PR
+    /// number the poll views by.
+    func testBuildItemsIncludesOnlyOpenPRWorktrees() {
         let workspaces = [
             worktree(id: "wt-open", parent: "repo"),
             worktree(id: "wt-merged", parent: "repo"),
             worktree(id: "wt-closed", parent: "repo"),
             worktree(id: "wt-nopr", parent: "repo"),
         ]
-        let branches = [
-            "wt-open": "open-branch", "wt-merged": "merged-branch",
-            "wt-closed": "closed-branch", "wt-nopr": "nopr-branch",
-        ]
         let prs = [
-            "wt-open": pr(number: 1, head: "open-branch", state: .open),
+            "wt-open": pr(number: 11, head: "open-branch", state: .open),
             "wt-merged": pr(number: 2, head: "merged-branch", state: .merged),
             "wt-closed": pr(number: 3, head: "closed-branch", state: .closed),
         ]
 
-        let groups = WorktreeCIStatusDetector.buildGroups(workspaces, branches: branches, pullRequests: prs)
+        let items = WorktreeCIStatusDetector.buildItems(workspaces, pullRequests: prs)
 
-        let ids = groups.flatMap { $0.items.map(\.id) }.sorted()
-        XCTAssertEqual(ids, ["wt-open"])
+        XCTAssertEqual(items.map(\.id), ["wt-open"])
+        XCTAssertEqual(items.first?.number, 11)
     }
 
-    /// A worktree with an open PR but no known branch yet is skipped (nothing to match a PR head against),
-    /// as is a top-level workspace with no parent repo.
-    func testBuildGroupsSkipsBranchlessAndParentless() {
+    /// A top-level workspace with no parent repo is skipped even if it somehow has an open PR entry — it's
+    /// not a worktree, so there's nothing to poll under it.
+    func testBuildItemsSkipsParentless() {
         let workspaces = [
-            worktree(id: "wt-nobranch", parent: "repo"),
             Workspace(id: "repo", name: "Repo", path: "~/repo"), // parentless top-level
         ]
-        let prs = [
-            "wt-nobranch": pr(number: 1, head: "b", state: .open),
-            "repo": pr(number: 2, head: "main", state: .open),
-        ]
+        let prs = ["repo": pr(number: 2, head: "main", state: .open)]
 
-        // wt-nobranch has an open PR but no entry in `branches`; the parentless repo has no parentID.
-        let groups = WorktreeCIStatusDetector.buildGroups(workspaces, branches: [:], pullRequests: prs)
-
-        XCTAssertTrue(groups.isEmpty)
+        XCTAssertTrue(WorktreeCIStatusDetector.buildItems(workspaces, pullRequests: prs).isEmpty)
     }
 
-    /// Two open-PR worktrees of the same repo collapse into one group (one `gh` call per repo), carrying
-    /// both (id, branch) pairs.
-    func testBuildGroupsCollapsesWorktreesOfOneRepo() {
+    /// Two open-PR worktrees of the same repo each become their own item (one `gh pr view` per PR), each
+    /// carrying its own number.
+    func testBuildItemsOnePerOpenPRWorktree() {
         let workspaces = [
             worktree(id: "wt-a", parent: "repo"),
             worktree(id: "wt-b", parent: "repo"),
         ]
-        let branches = ["wt-a": "branch-a", "wt-b": "branch-b"]
         let prs = [
             "wt-a": pr(number: 1, head: "branch-a", state: .open),
             "wt-b": pr(number: 2, head: "branch-b", state: .open),
         ]
 
-        let groups = WorktreeCIStatusDetector.buildGroups(workspaces, branches: branches, pullRequests: prs)
+        let items = WorktreeCIStatusDetector.buildItems(workspaces, pullRequests: prs)
 
-        XCTAssertEqual(groups.count, 1)
-        XCTAssertEqual(groups.first?.items.map(\.id).sorted(), ["wt-a", "wt-b"])
+        XCTAssertEqual(items.map(\.id).sorted(), ["wt-a", "wt-b"])
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.number) }),
+                       ["wt-a": 1, "wt-b": 2])
+    }
+
+    // MARK: - applyPoll (stop-on-settle + snapshot retention)
+
+    /// A PR the batch reports merged/closed is dropped from the poll set (the timer stops hitting it) but
+    /// its snapshot is retained in the map so its badge survives until discovery re-scopes.
+    func testApplyPollStopsPollingSettledButRetainsSnapshot() {
+        let items = [item(id: "open", number: 1), item(id: "gone", number: 2)]
+        let computed = [
+            "open": poll(number: 1, state: .open, ci: .running),
+            "gone": poll(number: 2, state: .merged, ci: nil),
+        ]
+
+        let next = WorktreeCIStatusDetector.applyPoll(computed: computed, into: [:], items: items)
+
+        // "gone" is no longer polled...
+        XCTAssertEqual(next.items.map(\.id), ["open"])
+        // ...but its snapshot (the merged badge) is retained.
+        XCTAssertEqual(next.pollByID["gone"]?.pullRequest.state, .merged)
+        XCTAssertEqual(next.pollByID["open"]?.ciStatus, .running)
+    }
+
+    /// Merge, not replace: an item whose read failed this tick (absent from `computed`) keeps its
+    /// last-known poll rather than flickering the dot off; a present item is overridden with the fresh one.
+    func testApplyPollMergesOverExistingKeepingFailedReads() {
+        let existing = [
+            "a": poll(number: 1, state: .open, ci: .passed),
+            "b": poll(number: 2, state: .open, ci: .running),
+        ]
+        // This tick only got a fresh result for "a" (now failing); "b"'s read failed, so it's absent.
+        let computed = ["a": poll(number: 1, state: .open, ci: .failed)]
+
+        let next = WorktreeCIStatusDetector.applyPoll(
+            computed: computed, into: existing, items: [item(id: "a", number: 1), item(id: "b", number: 2)])
+
+        XCTAssertEqual(next.pollByID["a"]?.ciStatus, .failed) // overridden with the fresh read
+        XCTAssertEqual(next.pollByID["b"]?.ciStatus, .running) // retained across the failed read
+        XCTAssertEqual(next.items.map(\.id).sorted(), ["a", "b"]) // both still polled (neither settled)
+    }
+
+    /// An all-open batch keeps every item in the poll set (nothing settles).
+    func testApplyPollKeepsAllOpenItems() {
+        let items = [item(id: "a", number: 1), item(id: "b", number: 2)]
+        let computed = [
+            "a": poll(number: 1, state: .open, ci: .passed),
+            "b": poll(number: 2, state: .open, ci: .failed),
+        ]
+
+        let next = WorktreeCIStatusDetector.applyPoll(computed: computed, into: [:], items: items)
+
+        XCTAssertEqual(next.items.map(\.id).sorted(), ["a", "b"])
     }
 
     // MARK: - helpers
 
+    /// A poll item for the given id/number (repo path and gh alias don't matter to `applyPoll`).
+    private func item(id: Workspace.ID, number: Int) -> WorktreeCIStatusDetector.Item {
+        WorktreeCIStatusDetector.Item(id: id, repoPath: "~/wt/\(id)", gh: "gh", number: number)
+    }
+
+    /// A `WorktreeCIPoll` with the given PR state and dot status.
+    private func poll(number: Int, state: WorktreePullRequestState, ci: WorktreeCIStatus?) -> WorktreeCIPoll {
+        WorktreeCIPoll(
+            pullRequest: pr(number: number, head: "b\(number)", state: state), ciStatus: ci)
+    }
+
     /// A GitHub Actions check run (non-empty `workflowName`) with the given lifecycle/result.
     private func check(status: String?, conclusion: String?) -> CIStatusCheck {
         CIStatusCheck(typename: "CheckRun", status: status, conclusion: conclusion, workflowName: "CI")
+    }
+
+    /// A `gh pr view --json …` object with the given fields and a `statusCheckRollup` body (raw JSON
+    /// elements, comma-separated; empty for `[]`).
+    private func viewJSON(number: Int, headRef: String, state: String, rollup: String) -> String {
+        """
+        {"number": \(number), "url": "https://example.com/\(number)", "headRefName": "\(headRef)",
+         "state": "\(state)", "statusCheckRollup": [\(rollup)]}
+        """
     }
 
     /// A linked worktree under `parent`.

@@ -297,7 +297,6 @@ struct WorkspaceListView: View {
             ciStatusDetector.setActive(controlActiveState != .inactive)
             ciStatusDetector.refresh(
                 store.workspaces,
-                branches: branchDetector.branchByID,
                 pullRequests: pullRequestDetector.pullRequestByID)
             branchWatcher.sync(watchedRepoGitDirs)
             // A successful auto-pull moves HEAD; nudge the branch labels/badges without waiting for the
@@ -335,7 +334,6 @@ struct WorkspaceListView: View {
         .onChange(of: pullRequestDetector.pullRequestByID) {
             ciStatusDetector.refresh(
                 store.workspaces,
-                branches: branchDetector.branchByID,
                 pullRequests: pullRequestDetector.pullRequestByID)
         }
         // Tell the session manager which workspace is in the foreground so it can clear that
@@ -466,11 +464,18 @@ struct WorkspaceListView: View {
             )
         case .worktree(let worktree):
             let branch = branchDetector.branchByID[worktree.id]
+            // Prefer the polled snapshot for the PR line/badge and the CI dot when present (it carries the
+            // fresher state — a merge/close caught under the poll), falling back to the unpolled discovered
+            // PR before the first poll lands.
+            let poll = ciStatusDetector.pollByID[worktree.id]
             WorktreeRow(
                 worktree: worktree,
                 branch: branch,
-                pullRequest: pullRequestDetector.pullRequestByID[worktree.id],
-                ciStatus: ciStatusDetector.ciStatusByID[worktree.id],
+                pullRequest: poll?.pullRequest ?? pullRequestDetector.pullRequestByID[worktree.id],
+                ciStatus: poll?.ciStatus,
+                // "Check PR State" manual override: re-discover the PR number/state and re-poll its actions
+                // on demand. Needs the branch to discover the PR, so nil (menu item hidden) until it's read.
+                onRecheckPullRequest: branch != nil ? { recheckPullRequest(worktree) } : nil,
                 // The row archives (#89) rather than deleting: a soft, recoverable, app-only move to the
                 // archive modal. Permanent `git worktree remove` happens only from that modal or the
                 // 1-week auto-purge. Nil (button disabled) while the config is unparseable.
@@ -932,6 +937,26 @@ struct WorkspaceListView: View {
     }
 
     // MARK: - Worktrees (#55)
+
+    /// The row's "Check PR State" manual override (f-118/f-119): re-discover this worktree's PR
+    /// number/state, then re-poll that PR's Actions status by number — so a PR opened, merged, closed, or
+    /// re-opened since the last refresh, or CI that finished since the last poll, is picked up on demand
+    /// without waiting for a foreground pass or the next poll tick. Discovery runs first (it finds the
+    /// number the poll needs); the CI recheck re-arms periodic polling if the PR came back open.
+    private func recheckPullRequest(_ worktree: Workspace) {
+        guard let branch = branchDetector.branchByID[worktree.id] else { return }
+        Task {
+            await pullRequestDetector.recheck(worktree, branch: branch)
+            // The explicit CI recheck below covers the case where the PR's *state* didn't change (so the
+            // `pullRequestByID` `onChange` hook that would otherwise re-poll never fires). When the state
+            // *did* change, that hook also fires a bulk poll — so this PR may be viewed twice. That's a
+            // tolerated, bounded waste: both are per-PR `gh pr view`s of the same PR, and each `recheck`
+            // bumps `generation`, so the later result wins and the earlier one is dropped, not clobbered.
+            if let number = pullRequestDetector.pullRequestByID[worktree.id]?.number {
+                await ciStatusDetector.recheck(worktree, number: number)
+            }
+        }
+    }
 
     /// Dispatch a `NewWorktreeSource` chosen in the sheet (f-104) to the matching creation handler for
     /// `parent` (a top-level git repo). Blank and prompt create a fresh branch + worktree; issue and PR
@@ -1569,10 +1594,15 @@ private struct WorktreeRow: View {
     /// it's no longer open, f-119) and an "Open Pull Request" context-menu item.
     let pullRequest: WorktreePullRequest?
 
-    /// The GitHub Actions CI status of this worktree's open PR (f-118), polled by
+    /// The GitHub Actions CI status of this worktree's open PR (f-118), polled by number by
     /// `WorktreeCIStatusDetector` — nil when there's no open PR or it has no Actions checks. Drives a
     /// green/yellow/red dot after the `PR #NNN` line.
     let ciStatus: WorktreeCIStatus?
+
+    /// The row's "Check PR State" manual override (f-118/f-119): re-discover the PR number/state and
+    /// re-poll its Actions status on demand. Nil (menu item hidden) until the branch is known, since
+    /// discovery matches by branch.
+    let onRecheckPullRequest: (() -> Void)?
 
     /// Action for the trailing archive button (#89) that soft-deletes this worktree into the archive,
     /// or nil to disable it while the config is unparseable.
@@ -1676,6 +1706,13 @@ private struct WorktreeRow: View {
                 Button("Open Pull Request #\(pullRequest.number)") {
                     ExternalApps.openWebURL(pullRequest.url)
                 }
+            }
+            // Manual override (f-118/f-119): re-check the PR number/state and its CI status now, for a
+            // settled PR that stopped polling, a just-opened PR, or CI that finished since the last tick.
+            // Placed on its own so it's reachable whether or not a PR is currently detected.
+            if let onRecheckPullRequest {
+                Divider()
+                Button("Check PR State", action: onRecheckPullRequest)
             }
             if let onRename {
                 Divider()

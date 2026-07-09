@@ -84,4 +84,23 @@ final class WorktreePullRequestDetector: ObservableObject {
             }
         }
     }
+
+    /// Manually re-discover one worktree's PR now (the row's "Check PR state" override): re-list its repo
+    /// and update just this id's entry, so a PR opened/reopened/closed since the last lifecycle refresh is
+    /// picked up on demand rather than waiting for a foreground pass. Bumps `generation` so an in-flight
+    /// bulk `refresh` can't clobber this targeted result.
+    func recheck(_ worktree: Workspace, branch: String) async {
+        generation &+= 1
+        let token = generation
+        let url = URL(fileURLWithPath: worktree.expandedPath, isDirectory: true)
+        let prsByHead = await WorktreePullRequestsReader.read(repoRoot: url, gh: worktree.resolvedGhCommand)
+        // A bulk `refresh` (or a later recheck) started during our `await` has superseded us — drop this
+        // stale result rather than clobbering the newer map.
+        guard token == generation else { return }
+        if let pr = prsByHead[branch] {
+            pullRequestByID[worktree.id] = pr
+        } else {
+            pullRequestByID.removeValue(forKey: worktree.id)
+        }
+    }
 }
