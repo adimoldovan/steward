@@ -1,9 +1,10 @@
 import XCTest
 @testable import Steward
 
-/// Unit tests for `FileOperations` — the create/rename/trash logic behind the file browser's context
-/// menu (#73, f-124). The pure name validator is asserted directly; `create`, `rename`, and
-/// `moveToTrash` run against a throwaway temp directory and check the real on-disk outcome.
+/// Unit tests for `FileOperations` — the create/rename/move/trash logic behind the file browser's
+/// context menu (#73, f-124) and drag-and-drop (f-125). The pure name validator is asserted directly;
+/// `create`, `rename`, `move`, and `moveToTrash` run against a throwaway temp directory and check the
+/// real on-disk outcome.
 final class FileOperationsTests: XCTestCase {
     private var tempDir: URL!
 
@@ -205,6 +206,124 @@ final class FileOperationsTests: XCTestCase {
         let listed = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
         XCTAssertTrue(listed.contains("README.md"), "Directory should list the new-cased name")
         XCTAssertFalse(listed.contains("readme.md"), "The old-cased name should be gone")
+    }
+
+    // MARK: - Move (drag-and-drop, f-125)
+
+    func testMoveRelocatesFileIntoSubdirectory() throws {
+        let file = try makeFile("note.txt", contents: "hello")
+        let dest = tempDir.appendingPathComponent("dest", isDirectory: true)
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+
+        guard case .moved(let newURL) = FileOperations.move(file, into: dest) else {
+            return XCTFail("Expected .moved")
+        }
+        XCTAssertEqual(newURL, dest.appendingPathComponent("note.txt"))
+        XCTAssertFalse(exists(file), "The old path should be gone")
+        XCTAssertEqual(try String(contentsOf: newURL, encoding: .utf8), "hello", "Contents preserved")
+    }
+
+    func testMoveRelocatesDirectorySubtree() throws {
+        let dir = tempDir.appendingPathComponent("box", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "y".write(to: dir.appendingPathComponent("inside.txt"), atomically: true, encoding: .utf8)
+        let dest = tempDir.appendingPathComponent("dest", isDirectory: true)
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+
+        guard case .moved(let newURL) = FileOperations.move(dir, into: dest) else {
+            return XCTFail("Expected .moved")
+        }
+        XCTAssertFalse(exists(dir))
+        XCTAssertTrue(exists(newURL.appendingPathComponent("inside.txt")), "Directory contents move with it")
+    }
+
+    func testMoveIntoCurrentParentIsUnchanged() throws {
+        let file = try makeFile("stay.txt")
+
+        XCTAssertEqual(FileOperations.move(file, into: tempDir), .unchanged, "Dropped onto its own folder")
+        XCTAssertTrue(exists(file), "An unchanged move leaves the file in place")
+    }
+
+    func testMoveRefusesToClobberExistingEntry() throws {
+        let source = try makeFile("dup.txt", contents: "A")
+        let dest = tempDir.appendingPathComponent("dest", isDirectory: true)
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        try "B".write(to: dest.appendingPathComponent("dup.txt"), atomically: true, encoding: .utf8)
+
+        guard case .failed = FileOperations.move(source, into: dest) else {
+            return XCTFail("Expected .failed on a name collision")
+        }
+        XCTAssertTrue(exists(source), "The source is untouched on a refused move")
+        XCTAssertEqual(
+            try String(contentsOf: dest.appendingPathComponent("dup.txt"), encoding: .utf8), "B",
+            "The existing target is not overwritten")
+    }
+
+    /// Dropping a folder onto its own row (target directory == the folder itself) is a friendly no-op,
+    /// not an error — the drop resolved to where the folder already lives. Distinct from the
+    /// into-a-descendant case, which is a genuine `.failed`.
+    func testMoveFolderOntoItselfIsUnchanged() throws {
+        let dir = tempDir.appendingPathComponent("self", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        XCTAssertEqual(FileOperations.move(dir, into: dir), .unchanged, "Dropped onto its own row")
+        XCTAssertTrue(exists(dir), "The folder is untouched")
+    }
+
+    /// On a case-insensitive volume (the macOS default), a same-name-different-case entry in the target
+    /// is a real collision — `Foo.txt` can't move into a folder already holding `foo.txt`.
+    func testMoveRefusesCaseInsensitiveCollision() throws {
+        let source = try makeFile("Foo.txt", contents: "A")
+        let dest = tempDir.appendingPathComponent("dest", isDirectory: true)
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        try "B".write(to: dest.appendingPathComponent("foo.txt"), atomically: true, encoding: .utf8)
+
+        // Only meaningful where the volume folds case; skip on a case-sensitive volume where both can coexist.
+        guard FileManager.default.fileExists(atPath: dest.appendingPathComponent("FOO.TXT").path) else {
+            throw XCTSkip("Volume is case-sensitive; a case-only clash isn't a collision here")
+        }
+        guard case .failed = FileOperations.move(source, into: dest) else {
+            return XCTFail("Expected .failed on a case-insensitive name collision")
+        }
+        XCTAssertTrue(exists(source), "The source is untouched on a refused move")
+    }
+
+    /// The `.moved` destination is stable regardless of whether the target directory is passed with a
+    /// trailing slash — guards the `.path`-based location comparison against a trailing-slash regression.
+    func testMoveDestinationIsStableAcrossTrailingSlash() throws {
+        let file = try makeFile("slide.txt", contents: "z")
+        let destSlash = tempDir.appendingPathComponent("dest", isDirectory: true)   // trailing slash
+        try FileManager.default.createDirectory(at: destSlash, withIntermediateDirectories: true)
+        let destNoSlash = URL(fileURLWithPath: destSlash.path, isDirectory: false)   // no trailing slash
+
+        guard case .moved(let newURL) = FileOperations.move(file, into: destNoSlash) else {
+            return XCTFail("Expected .moved")
+        }
+        XCTAssertEqual(newURL.lastPathComponent, "slide.txt")
+        XCTAssertEqual(
+            newURL.standardizedFileURL.path, destSlash.appendingPathComponent("slide.txt").standardizedFileURL.path,
+            "Destination path is the same however the directory URL was spelled")
+    }
+
+    func testMoveRefusesFolderIntoOwnDescendant() throws {
+        let dir = tempDir.appendingPathComponent("parent", isDirectory: true)
+        let child = dir.appendingPathComponent("child", isDirectory: true)
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+
+        guard case .failed = FileOperations.move(dir, into: child) else {
+            return XCTFail("Expected .failed when moving a folder into its own descendant")
+        }
+        XCTAssertTrue(exists(child), "The subtree is untouched")
+    }
+
+    func testMoveReportsFailureForMissingSource() throws {
+        let missing = tempDir.appendingPathComponent("ghost.txt")
+        let dest = tempDir.appendingPathComponent("dest", isDirectory: true)
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+
+        guard case .failed = FileOperations.move(missing, into: dest) else {
+            return XCTFail("Expected .failed when the source doesn't exist")
+        }
     }
 
     // MARK: - Path containment

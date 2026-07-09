@@ -547,6 +547,10 @@ private struct WorkspaceSplit<Terminals: View>: View {
             hasUnsavedEdits: { hasUnsavedEdits(under: $0) },
             onDeleted: { closeTabs(under: $0) },
             onRenamed: { old, _ in closeTabs(under: old) },
+            // A drag-and-drop move (f-125) relocates the file on disk just like a rename, so it needs the
+            // same tab reconciliation: close any open tab pointing at the old path (or, for a folder, at
+            // anything beneath it). The user reopens it at its new path if they want it.
+            onMoved: { old, _ in closeTabs(under: old) },
             // The tree-scoped token (Fizzy f-85): rebuild only when a *listed* path changed, so an
             // agent's `.git/`/`node_modules/` churn doesn't re-run the tree's main-thread readdir.
             changeToken: watcher.treeChangeCount

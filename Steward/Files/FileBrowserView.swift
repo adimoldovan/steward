@@ -1,5 +1,27 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
+
+extension UTType {
+    /// A file-browser drag payload (f-125). A dedicated exported type so the tree's drop targets accept
+    /// only drags that originated in the tree — a bare file URL or text dragged from another app carries
+    /// a different type and is ignored. Not declared in Info.plist: it's only ever used for this app's
+    /// own in-process drags, where a dynamically-registered exported identifier is sufficient.
+    static let stewardFileEntry = UTType(exportedAs: "com.adimoldovan.steward.file-entry")
+}
+
+/// A file-tree entry being dragged (f-125). Carries the entry's URL by value under a private UTType, so
+/// a drop moves *that* entry rather than whatever else a bare `URL`/text drag might offer, and only the
+/// tree's own drags are accepted. `CodableRepresentation` (not a `FileRepresentation`) keeps the
+/// transfer a plain in-process value hand-off — no promised-file temp copy — which is right for a
+/// same-app move.
+struct DraggedFileEntry: Codable, Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: .stewardFileEntry)
+    }
+}
 
 /// The workspace file tree (PLAN.md "Architecture": the detail view's left column). A `List` over a
 /// recursive `DisclosureGroup` tree built from a lazily-loaded `FileNode` tree rooted at the
@@ -60,6 +82,12 @@ struct FileBrowserView: View {
     /// file now lives at the new one, un-opened).
     let onRenamed: (URL, URL) -> Void
 
+    /// A drag-and-drop (f-125) moved the entry at the first URL to the second (same name, new parent).
+    /// Same contract as `onRenamed`: the move is done on disk; the owner reconciles open tabs for the
+    /// old path. Kept distinct from `onRenamed` so the two intents read clearly at the call site even
+    /// though both reconcile tabs the same way.
+    let onMoved: (URL, URL) -> Void
+
     /// The `FileSystemWatcher`'s tree-scoped change counter (#11, `treeChangeCount`). Each advance
     /// means a *listed* file changed beneath `root` — batches confined to ignored dirs like `.git/`
     /// or `node_modules/` are filtered out upstream (Fizzy f-85), so the tree isn't rebuilt for
@@ -106,6 +134,12 @@ struct FileBrowserView: View {
     /// A message from a failed rename or trash operation, shown in an alert. `nil` when none is
     /// pending. Presented separately from the two action alerts so a failure is always surfaced.
     @State private var operationError: String?
+
+    /// Whether a drag is currently over the List's root drop zone (f-125), driving the accent border
+    /// that signals "drop here to move to the workspace root". Scoped to the empty area below the rows —
+    /// row drop targets are innermost and handle their own hover — so it lights up only when a top-level
+    /// drop would land at the root.
+    @State private var rootDropTargeted = false
 
     /// Whether the launch-restore reveal has already run for this mount (#91). Set on the first
     /// `onAppear` so a later reappearance doesn't re-reveal the active file; reset only when the view
@@ -267,6 +301,28 @@ struct FileBrowserView: View {
         }
     }
 
+    /// Move `source` into `directory` — a drag-and-drop drop (f-125). Guarded like a rename: refused
+    /// (with a prompt to save first) when an open tab under `source` has unsaved edits, since the move
+    /// relocates the file out from under its in-memory buffer. On success, expand the destination folder
+    /// so the moved entry is visible even if it was collapsed, and notify the owner to reconcile open
+    /// tabs for the old path. Dropping an entry onto its own folder is a silent no-op; any failure
+    /// (dropping a folder into itself, a name collision, or a filesystem error) is surfaced.
+    private func performMove(_ source: URL, into directory: URL) {
+        if hasUnsavedEdits(source) {
+            presentError("Save your changes to “\(source.lastPathComponent)” before moving it.")
+            return
+        }
+        switch FileOperations.move(source, into: directory) {
+        case .moved(let newURL):
+            expansion.folder(for: directory).isExpanded = true
+            onMoved(source, newURL)
+        case .unchanged:
+            break
+        case .failed(let message):
+            presentError(message)
+        }
+    }
+
     /// Surface `message` in the error alert, deferred to the next runloop tick. The rename/delete
     /// commits run from an alert button, which dismisses that alert this cycle; presenting a second
     /// alert in the same cycle is swallowed by SwiftUI, so let the first finish dismissing first.
@@ -304,11 +360,28 @@ struct FileBrowserView: View {
                         onOpenInNewTab: onOpenInNewTab,
                         onCreate: beginCreate,
                         onRename: beginRename,
-                        onDelete: { pendingDelete = $0 }
+                        onDelete: { pendingDelete = $0 },
+                        onMove: performMove
                     )
                 }
             }
             .listStyle(.sidebar)
+            // Root drop zone (f-125): the empty area below the rows moves the dragged entry to the
+            // workspace root. Row drop targets sit inside the List and are innermost, so a drop *over* a
+            // row is handled there; only a drop in the uncovered gap falls through to here — the one way
+            // to move an entry back up to the top level when no top-level file row is under the cursor.
+            .dropDestination(for: DraggedFileEntry.self) { entries, _ in
+                guard let entry = entries.first else { return false }
+                performMove(entry.url, into: root)
+                return true
+            } isTargeted: { rootDropTargeted = $0 }
+            .overlay {
+                if rootDropTargeted {
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                        .allowsHitTesting(false)
+                }
+            }
             // Create (f-124): a single text-field alert for the whole tree, targeting `pendingCreate`.
             // The title reflects the kind so the same alert reads as "New File"/"New Folder".
             .alert(
@@ -434,6 +507,11 @@ private struct FileNodeRow: View {
     /// Context-menu "Move to Trash" for this row's entry (#73).
     let onDelete: (URL) -> Void
 
+    /// A drag-and-drop dropped the entry at the first URL onto this row's target directory — the second
+    /// URL (f-125). The row resolves the target (itself for a folder, its parent for a file) before
+    /// calling, so this always carries a real destination directory.
+    let onMove: (URL, URL) -> Void
+
     var body: some View {
         // A directory with at least one child becomes a `DirectoryRow` (a `DisclosureGroup`); files
         // and empty directories are plain rows (no triangle), matching how `OutlineGroup` rendered a
@@ -449,13 +527,14 @@ private struct FileNodeRow: View {
                 onOpenInNewTab: onOpenInNewTab,
                 onCreate: onCreate,
                 onRename: onRename,
-                onDelete: onDelete
+                onDelete: onDelete,
+                onMove: onMove
             )
         } else {
             taggedRow(
                 node: node, root: root,
                 onSelect: onSelect, onOpenInNewTab: onOpenInNewTab,
-                onCreate: onCreate, onRename: onRename, onDelete: onDelete
+                onCreate: onCreate, onRename: onRename, onDelete: onDelete, onMove: onMove
             )
         }
     }
@@ -483,6 +562,7 @@ private struct DirectoryRow: View {
     let onCreate: (FileOperations.CreateKind, URL) -> Void
     let onRename: (URL) -> Void
     let onDelete: (URL) -> Void
+    let onMove: (URL, URL) -> Void
 
     var body: some View {
         DisclosureGroup(isExpanded: $folder.isExpanded) {
@@ -495,14 +575,15 @@ private struct DirectoryRow: View {
                     onOpenInNewTab: onOpenInNewTab,
                     onCreate: onCreate,
                     onRename: onRename,
-                    onDelete: onDelete
+                    onDelete: onDelete,
+                    onMove: onMove
                 )
             }
         } label: {
             taggedRow(
                 node: node, root: root,
                 onSelect: onSelect, onOpenInNewTab: onOpenInNewTab,
-                onCreate: onCreate, onRename: onRename, onDelete: onDelete
+                onCreate: onCreate, onRename: onRename, onDelete: onDelete, onMove: onMove
             )
         }
     }
@@ -519,20 +600,23 @@ private func taggedRow(
     onOpenInNewTab: @escaping (URL) -> Void,
     onCreate: @escaping (FileOperations.CreateKind, URL) -> Void,
     onRename: @escaping (URL) -> Void,
-    onDelete: @escaping (URL) -> Void
+    onDelete: @escaping (URL) -> Void,
+    onMove: @escaping (URL, URL) -> Void
 ) -> some View {
-    // Where a "New File…"/"New Folder…" from this row creates: inside a directory row, or alongside a
-    // file row (its parent). A symlinked directory counts as a directory (matching `FileNode`), so
-    // creation resolves through the link into its target.
-    let creationDirectory = node.isDirectory ? node.url : node.url.deletingLastPathComponent()
+    // The directory this row targets, both for a "New File…"/"New Folder…" create and for a
+    // drag-and-drop drop (f-125): inside a directory row, or alongside a file row (its parent). A
+    // symlinked directory counts as a directory (matching `FileNode`), so both resolve through the link
+    // into its target.
+    let targetDirectory = node.isDirectory ? node.url : node.url.deletingLastPathComponent()
     return FileRow(
         node: node,
         root: root,
         onSelect: { onSelect(node.url) },
         onOpenInNewTab: { onOpenInNewTab(node.url) },
-        onCreate: { onCreate($0, creationDirectory) },
+        onCreate: { onCreate($0, targetDirectory) },
         onRename: { onRename(node.url) },
-        onDelete: { onDelete(node.url) }
+        onDelete: { onDelete(node.url) },
+        onMove: { onMove($0, targetDirectory) }
     )
     .tag(node.url)
 }
@@ -567,7 +651,14 @@ private struct FileRow: View {
     /// Context-menu "Move to Trash" (#73): asks the browser to confirm and trash this entry.
     let onDelete: () -> Void
 
+    /// A drag-and-drop dropped the entry at this URL onto this row (f-125), moving it into the row's
+    /// target directory (bound by the caller: this row's folder, or a file row's parent).
+    let onMove: (URL) -> Void
+
     @State private var hovering = false
+
+    /// Whether a drag is currently hovering this row, driving the drop highlight (f-125).
+    @State private var isDropTargeted = false
 
     var body: some View {
         HStack(spacing: 4) {
@@ -597,6 +688,13 @@ private struct FileRow: View {
 
             copyButton
         }
+        // Drop highlight (f-125): tint the row while a drag hovers it, so the target folder — the row's
+        // own folder, or a file row's parent — is obvious before the drop commits.
+        .background {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 4).fill(Color.accentColor.opacity(0.15))
+            }
+        }
         .onHover { hovering = $0 }
         // Right-click actions on the row (#73). Reveal-in-Finder is self-contained (no tab
         // reconciliation), so it runs here directly; rename/delete bubble up to the browser, which
@@ -613,6 +711,17 @@ private struct FileRow: View {
             Divider()
             Button("Move to Trash", role: .destructive, action: onDelete)
         }
+        // Drag source (f-125): this entry, carried under the private `DraggedFileEntry` type. Files and
+        // folders are both draggable; `FileOperations.move` guards a folder dropped into its own subtree.
+        .draggable(DraggedFileEntry(url: node.url))
+        // Drop target (f-125): dropping a dragged entry here moves it into the row's target directory —
+        // this folder, or (for a file row) its parent, matching how VS Code's explorer drops onto a
+        // file. The bound `onMove` already carries that directory, so this just forwards the source.
+        .dropDestination(for: DraggedFileEntry.self) { entries, _ in
+            guard let entry = entries.first else { return false }
+            onMove(entry.url)
+            return true
+        } isTargeted: { isDropTargeted = $0 }
     }
 
     private var name: some View {

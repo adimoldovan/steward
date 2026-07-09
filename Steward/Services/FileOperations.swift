@@ -41,6 +41,20 @@ enum FileOperations {
         case failed(String)
     }
 
+    /// The result of a `move` (drag-and-drop into a folder, f-125). Mirrors `RenameOutcome`: a move is
+    /// a relocation that keeps the entry's name but changes its parent, so the same "did it / no-op /
+    /// failed" trichotomy applies.
+    enum MoveOutcome: Equatable {
+        /// The entry now lives at this URL (inside the destination directory, same last component).
+        case moved(URL)
+        /// The destination directory was already the entry's parent — dropping onto its own folder is a
+        /// no-op the caller silently ignores.
+        case unchanged
+        /// The move didn't happen; the string is a user-facing reason (dropping a folder onto itself or
+        /// a descendant, a name collision, or a `FileManager` error).
+        case failed(String)
+    }
+
     /// Purely-syntactic validation of a proposed file name — no disk access, so it's unit-testable in
     /// isolation. Shared by both `rename` and `create` (the same rules apply to naming a new entry as
     /// to renaming an existing one). Returns a user-facing message describing the first problem, or
@@ -104,6 +118,48 @@ enum FileOperations {
             return .renamed(destination)
         } catch {
             return .failed("Couldn’t rename \(url.lastPathComponent): \(error.localizedDescription)")
+        }
+    }
+
+    /// Move `source` into `directory`, keeping its name (drag-and-drop in the file browser, f-125). The
+    /// entry keeps its last path component and only changes parent — the drop's whole point — so there's
+    /// no name to validate; the guards here are about *where* it lands:
+    ///
+    /// - Dropping an entry onto its own folder is a `.unchanged` no-op — whether that's a file dropped
+    ///   on its parent or a folder dropped on *itself* (its own row, or a file directly inside it). The
+    ///   drop resolved to where the entry already lives, so it silently does nothing rather than erroring.
+    /// - Dropping a directory into a *descendant* is refused — the move would nest a folder inside its
+    ///   own subtree. Checked after the self no-op so a folder-on-itself gesture doesn't read as an error.
+    /// - A same-named entry already in `directory` is a real collision, refused rather than clobbered
+    ///   (unlike `rename`, no case-only exception is needed: the name is unchanged, so a same-folder
+    ///   case clash can't arise, and a cross-folder same-name entry is a genuine conflict).
+    ///
+    /// Location comparisons go through `.standardizedFileURL.path` — matching `isSelfOrDescendant` below
+    /// — rather than URL `==`, which is more fragile across trailing-slash representations.
+    ///
+    /// Synchronous main-thread I/O like the siblings, and the workspace's `FileSystemWatcher` (#11) then
+    /// rebuilds the tree. The caller reconciles open tabs for `source` (the buffer's old path), exactly
+    /// as it does after a `rename`.
+    static func move(_ source: URL, into directory: URL) -> MoveOutcome {
+        let sourcePath = source.standardizedFileURL.path
+        let directoryPath = directory.standardizedFileURL.path
+        if source.deletingLastPathComponent().standardizedFileURL.path == directoryPath
+            || sourcePath == directoryPath {
+            return .unchanged
+        }
+        if isSelfOrDescendant(directory, of: source) {
+            return .failed("Can’t move “\(source.lastPathComponent)” into itself.")
+        }
+
+        let destination = directory.appendingPathComponent(source.lastPathComponent)
+        if FileManager.default.fileExists(atPath: destination.path) {
+            return .failed("“\(source.lastPathComponent)” already exists in “\(directory.lastPathComponent)”.")
+        }
+        do {
+            try FileManager.default.moveItem(at: source, to: destination)
+            return .moved(destination)
+        } catch {
+            return .failed("Couldn’t move \(source.lastPathComponent): \(error.localizedDescription)")
         }
     }
 
