@@ -174,9 +174,21 @@ struct NewWorktreeSheet: View {
     private var blankTab: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Name").font(.subheadline).foregroundStyle(.secondary)
-            TextField("Worktree name", text: $blankName)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit { if canCreate { create() } }
+            HStack(spacing: 6) {
+                TextField("Worktree name", text: $blankName)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { if canCreate { create() } }
+                // Suggest a fresh, known-unused name (f-121) — the prefilled one may be taken (or just
+                // not to taste). Excludes the current name too, so a click always lands on a different
+                // suggestion rather than possibly re-drawing the same word.
+                Button {
+                    blankName = Self.nextSuggestedName(excluding: usedNames, current: blankName)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.bordered)
+                .help("Suggest another name")
+            }
             nameValidationLabel(for: blankName)
             Text("Creates a new branch and worktree at \(suggestedContainerHint).")
                 .font(.caption).foregroundStyle(.secondary)
@@ -559,6 +571,19 @@ struct NewWorktreeSheet: View {
             guard case .issue(let issue)? = linearResult else { return nil }
             return .issue(issue)
         }
+    }
+
+    // MARK: - Pure helpers (unit-tested)
+
+    /// A fresh worktree-name suggestion for the blank tab's refresh button (f-121): a generator pick that
+    /// avoids everything already taken *and* the name currently in the field, so a click always yields a
+    /// different, known-free name. `current` is trimmed and folded into the exclusion set; the generator's
+    /// own fallback guarantees a usable result even when the whole pool is taken.
+    static func nextSuggestedName(excluding used: Set<String>, current: String) -> String {
+        var excluded = used
+        let trimmed = current.trimmingCharacters(in: .whitespaces)
+        if !trimmed.isEmpty { excluded.insert(trimmed) }
+        return WorktreeNameGenerator.generate(excluding: excluded)
     }
 
     // MARK: - Pure filtering (unit-tested)

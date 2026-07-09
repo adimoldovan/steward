@@ -44,4 +44,35 @@ final class NewWorktreeSheetTests: XCTestCase {
         XCTAssertEqual(NewWorktreeSheet.filterPullRequests(prs, search: "8").map(\.number), [8])
         XCTAssertEqual(NewWorktreeSheet.filterPullRequests(prs, search: "").count, 2)
     }
+
+    // MARK: - Refresh-button name suggestion (f-121)
+
+    /// The refresh suggestion never hands back a name that's already taken or the one currently shown —
+    /// the load-bearing behavior behind "suggest another name" (across many draws from the full pool).
+    func testNextSuggestedNameAvoidsUsedAndCurrent() {
+        let used: Set<String> = ["aurora", "cobalt", "zephyr"]
+        for _ in 0..<200 {
+            let name = NewWorktreeSheet.nextSuggestedName(excluding: used, current: "coral")
+            XCTAssertFalse(used.contains(name))
+            XCTAssertNotEqual(name, "coral")
+        }
+    }
+
+    /// The current name is trimmed before it's excluded, so surrounding whitespace can't sneak the same
+    /// word back into the suggestion. Every pooled name but "zephyr" is taken, so if trimming failed the
+    /// only free pick would be "zephyr" itself — instead it's excluded and the generator falls back to a
+    /// suffixed name, deterministically proving the trim.
+    func testNextSuggestedNameTrimsCurrentBeforeExcluding() {
+        let used = Set(WorktreeNameGenerator.names.filter { $0 != "zephyr" })
+        let name = NewWorktreeSheet.nextSuggestedName(excluding: used, current: "  zephyr  ")
+        XCTAssertNotEqual(name, "zephyr")
+    }
+
+    /// A blank current name adds nothing to the exclusion set — the suggestion is just a normal
+    /// unused pick.
+    func testNextSuggestedNameWithBlankCurrentReturnsUnusedName() {
+        let used = Set(WorktreeNameGenerator.names.dropLast())
+        let name = NewWorktreeSheet.nextSuggestedName(excluding: used, current: "   ")
+        XCTAssertEqual(name, WorktreeNameGenerator.names.last)
+    }
 }
