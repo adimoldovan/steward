@@ -11,12 +11,15 @@ import Foundation
 /// *every* worktree there; a by-number view is small, fast, and cheaply carries the PR's `state` too, so
 /// the same poll that updates the dot also flips the badge when a PR merges/closes under it.
 ///
-/// The cadence adapts: 30s while any tracked run is in progress (catch completion promptly), 90s once
-/// everything has settled (catch a newly-started run) — see `pollInterval`. The timer pauses while the app
-/// is inactive, so an idle app runs no *periodic* `gh` reads. When a poll sees a PR has merged/closed it
-/// drops that PR from the poll set (its badge snapshot is retained) so the timer stops hitting `gh` for a
-/// settled PR — it only re-enters if a later discovery pass still reports it open, or the row's manual
-/// "Check PR state" re-arms it.
+/// The timer runs a **fixed 30s base tick** and selects who to poll per tick (`dueItems`): a PR with a run
+/// in progress is due every tick (catch completion promptly), while a settled-but-open PR is due only on a
+/// full sweep every 10th tick (= 5 min, to catch a newly-started run). On the 9-of-10 ticks with nothing
+/// running the timer wakes, finds nothing due, and issues *zero* `gh` calls — so a repo of settled PRs
+/// costs one sweep every 5 min instead of every-PR-every-90s, and one busy PR no longer drags the rest into
+/// fast polling. The timer pauses while the app is inactive, so an idle app runs no *periodic* `gh` reads.
+/// When a poll sees a PR has merged/closed it drops that PR from the poll set (its badge snapshot is
+/// retained) so the timer stops hitting `gh` for a settled PR — it only re-enters if a later discovery pass
+/// still reports it open, or the row's manual "Check PR state" re-arms it.
 @MainActor
 final class WorktreeCIStatusDetector: ObservableObject {
     /// The latest poll per worktree id: its dot status and fresher PR (state). A missing id means "no
@@ -24,9 +27,17 @@ final class WorktreeCIStatusDetector: ObservableObject {
     /// shows no dot.
     @Published private(set) var pollByID: [Workspace.ID: WorktreeCIPoll] = [:]
 
-    /// Monotonic token identifying the most recently *started* read, so a slow older `gh` read (or an
-    /// in-flight periodic poll superseded by a manual recheck) can't land last and clobber a newer result.
+    /// Monotonic token stamped on each *started* read. Landing reads are gated *per worktree* against
+    /// `appliedGeneration`, so a slow older `gh` read (or an in-flight periodic poll superseded by a manual
+    /// recheck) can't clobber a newer result for the same worktree — while a newer read that polled only a
+    /// *different* worktree no longer discards this one wholesale (a per-tick sweep and a running-only tick
+    /// touch different subsets now).
     private var generation = 0
+
+    /// Per worktree, the `generation` of the newest read whose result was applied to it. A landing read
+    /// updates a worktree only when its token beats this, which drops a stale per-worktree overwrite without
+    /// dropping the rest of the batch (each id is gated on its own — see `freshEntries`).
+    private var appliedGeneration: [Workspace.ID: Int] = [:]
 
     /// The worktrees currently being polled — the open-PR set from the last `refresh`, minus any observed
     /// to have settled (merged/closed). The timer re-reads these without the view re-supplying inputs.
@@ -39,6 +50,11 @@ final class WorktreeCIStatusDetector: ObservableObject {
 
     /// The running poll timer, or nil when idle (no open-PR worktrees) or paused (app inactive).
     private var pollTask: Task<Void, Never>?
+
+    /// The base-tick counter the timer selects `dueItems` by. Persists across timer restarts so a manual
+    /// `recheck` (which only reads one worktree) can't defer the periodic full sweep by rebuilding the
+    /// timer; reset to 0 only after a *full* read re-establishes the baseline (`refresh`, `setActive`).
+    private var pollTick = 0
 
     /// One open-PR worktree to poll by number: where to run `gh`, which alias, and the PR number to view.
     /// Internal (not private) so `buildItems`' "open PRs only" scoping is unit-testable.
@@ -59,7 +75,9 @@ final class WorktreeCIStatusDetector: ObservableObject {
         let ids = Set(latestItems.map(\.id))
         let pruned = pollByID.filter { ids.contains($0.key) }
         if pruned != pollByID { pollByID = pruned }
+        appliedGeneration = appliedGeneration.filter { ids.contains($0.key) }
         performRead(latestItems)
+        pollTick = 0 // full read above re-established the baseline: restart the sweep clock
         reschedulePolling()
     }
 
@@ -71,6 +89,7 @@ final class WorktreeCIStatusDetector: ObservableObject {
         isActive = active
         if active {
             if !latestItems.isEmpty { performRead(latestItems) }
+            pollTick = 0 // resumed with a fresh full read: restart the sweep clock
             reschedulePolling()
         } else {
             pollTask?.cancel()
@@ -92,6 +111,9 @@ final class WorktreeCIStatusDetector: ObservableObject {
         // this now-stale result rather than clobbering the newer one (and re-arming a PR it just settled).
         guard token == generation else { return }
         pollByID[worktree.id] = poll
+        // Stamp this worktree so an older in-flight periodic read can't overwrite the recheck under the
+        // per-worktree gate (`freshEntries`); a newer periodic read still supersedes it.
+        appliedGeneration[worktree.id] = token
         if poll.pullRequest.state == .open {
             if !latestItems.contains(where: { $0.id == worktree.id }) {
                 latestItems.append(Item(
@@ -142,25 +164,47 @@ final class WorktreeCIStatusDetector: ObservableObject {
         return (merged, remaining)
     }
 
-    /// Read every item's PR off the main thread (one `gh pr view` per open-PR worktree, concurrently so a
-    /// slow repo can't serialize the rest) and merge the results in, dropping a stale snapshot.
+    /// Read each given item's PR off the main thread (one `gh pr view` per worktree, concurrently so a slow
+    /// repo can't serialize the rest) and merge the results in, dropping a stale snapshot. `items` is the
+    /// due subset for this tick (or all items on an immediate full read); merged/closed PRs among them are
+    /// dropped from the poll set by `applyPoll`.
     private func performRead(_ items: [Item]) {
         generation &+= 1
         let token = generation
         Task.detached(priority: .utility) {
             let computed = await Self.compute(items)
             await MainActor.run {
-                guard token == self.generation else { return }
-                let next = Self.applyPoll(computed: computed, into: self.pollByID, items: self.latestItems)
+                // Gate per worktree, not wholesale: keep only the entries this read is still the newest for,
+                // so a newer running-only tick that superseded *one* PR doesn't discard the rest of a slower
+                // sweep still landing behind it.
+                let gated = Self.freshEntries(
+                    computed: computed, token: token, appliedGeneration: self.appliedGeneration)
+                self.appliedGeneration = gated.appliedGeneration
+                guard !gated.fresh.isEmpty else { return }
+                let next = Self.applyPoll(computed: gated.fresh, into: self.pollByID, items: self.latestItems)
                 self.latestItems = next.items
-                if next.pollByID != self.pollByID {
-                    self.pollByID = next.pollByID
-                    // The running-set just changed, which changes `pollInterval` (a newly-running run wants
-                    // 30s, not 90s). Restart the timer so the *next* tick uses the fresh cadence.
-                    self.reschedulePolling()
-                }
+                if next.pollByID != self.pollByID { self.pollByID = next.pollByID }
             }
         }
+    }
+
+    /// Filter a landing read's batch to the worktrees it's still the newest for: an entry is kept only when
+    /// its `token` beats the `generation` already applied to that worktree, and the accepted entries advance
+    /// that per-worktree generation. This drops a stale per-worktree overwrite (a slow older read landing
+    /// after a newer one) without discarding entries for *other* worktrees the newer read never touched.
+    /// Pure, so the staleness gate is unit-testable off the main actor.
+    nonisolated static func freshEntries(
+        computed: [Workspace.ID: WorktreeCIPoll],
+        token: Int,
+        appliedGeneration: [Workspace.ID: Int]
+    ) -> (fresh: [Workspace.ID: WorktreeCIPoll], appliedGeneration: [Workspace.ID: Int]) {
+        var fresh: [Workspace.ID: WorktreeCIPoll] = [:]
+        var applied = appliedGeneration
+        for (id, poll) in computed where token > (appliedGeneration[id] ?? Int.min) {
+            fresh[id] = poll
+            applied[id] = token
+        }
+        return (fresh, applied)
     }
 
     /// One `gh pr view` per item, concurrent, folded into a `[Workspace.ID: WorktreeCIPoll]`. Static and
@@ -183,8 +227,10 @@ final class WorktreeCIStatusDetector: ObservableObject {
     }
 
     /// (Re)start the poll timer, or stop it when there's nothing to poll or the app is inactive. The loop
-    /// sleeps `pollInterval` then reads again; cancelled and replaced whenever the item set changes so a
-    /// newly-idle app stops calling `gh`.
+    /// wakes every `baseTickSeconds` and polls only the `dueItems` for that tick — nothing on the idle
+    /// ticks, so a wake with no running PR issues no `gh` calls. Cancelled and replaced whenever the item
+    /// set changes so a newly-idle app stops calling `gh`. `pollTick` persists across restarts (it's reset
+    /// only after a full read), so rebuilding the timer here doesn't lose sweep progress.
     private func reschedulePolling() {
         pollTask?.cancel()
         guard isActive, !latestItems.isEmpty else {
@@ -193,18 +239,32 @@ final class WorktreeCIStatusDetector: ObservableObject {
         }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                let seconds = self?.pollInterval ?? 90
-                try? await Task.sleep(for: .seconds(seconds))
+                try? await Task.sleep(for: .seconds(Self.baseTickSeconds))
                 guard !Task.isCancelled, let self, self.isActive, !self.latestItems.isEmpty else { return }
-                self.performRead(self.latestItems)
+                self.pollTick += 1
+                let due = Self.dueItems(tick: self.pollTick, items: self.latestItems, pollByID: self.pollByID)
+                if !due.isEmpty { self.performRead(due) }
             }
         }
     }
 
-    /// Poll faster (30s) while any tracked run is still in progress so a completion shows up promptly,
-    /// slower (90s) once everything has settled — a settled PR only changes when a *new* run starts, which
-    /// tolerates a longer wait and keeps `gh`/API pressure down.
-    private var pollInterval: Double {
-        pollByID.values.contains { $0.ciStatus == .running } ? 30 : 90
+    /// The items to poll on `tick` (1-based). A running PR is due every tick so its completion shows up
+    /// within one base interval; a settled-but-open PR is due only on a full sweep every
+    /// `settledSweepEveryTicks`th tick, since it only changes when a *new* run starts, which tolerates the
+    /// longer wait and keeps `gh`/API pressure down. On a non-sweep tick with nothing running the result is
+    /// empty, so the timer wakes but calls no `gh`. Pure, so the cadence is unit-testable off the main actor.
+    nonisolated static func dueItems(
+        tick: Int,
+        items: [Item],
+        pollByID: [Workspace.ID: WorktreeCIPoll]
+    ) -> [Item] {
+        if tick % settledSweepEveryTicks == 0 { return items }
+        return items.filter { pollByID[$0.id]?.ciStatus == .running }
     }
+
+    /// The fixed base tick: the timer wakes this often and decides per-PR who's due (`dueItems`).
+    nonisolated static let baseTickSeconds: Double = 30
+
+    /// A settled-but-open PR is re-polled once every this-many ticks (a full sweep). 10 × 30s = 5 min.
+    nonisolated static let settledSweepEveryTicks = 10
 }

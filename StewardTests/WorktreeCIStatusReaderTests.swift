@@ -286,6 +286,108 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertEqual(next.items.map(\.id).sorted(), ["a", "b"])
     }
 
+    // MARK: - freshEntries (per-worktree staleness gate)
+
+    /// A never-seen worktree (no prior generation) is accepted and stamped with the read's token.
+    func testFreshEntriesAcceptsUnseen() {
+        let computed = ["a": poll(number: 1, state: .open, ci: .running)]
+
+        let gated = WorktreeCIStatusDetector.freshEntries(computed: computed, token: 5, appliedGeneration: [:])
+
+        XCTAssertEqual(gated.fresh.keys.sorted(), ["a"])
+        XCTAssertEqual(gated.appliedGeneration["a"], 5)
+    }
+
+    /// A read older than what's already applied for a worktree is dropped for it, and the applied
+    /// generation is left untouched — a slow older read can't clobber a newer value for the same worktree.
+    func testFreshEntriesDropsStalePerWorktree() {
+        let computed = ["a": poll(number: 1, state: .open, ci: .passed)]
+
+        let gated = WorktreeCIStatusDetector.freshEntries(
+            computed: computed, token: 3, appliedGeneration: ["a": 7])
+
+        XCTAssertTrue(gated.fresh.isEmpty)
+        XCTAssertEqual(gated.appliedGeneration["a"], 7)
+    }
+
+    /// The key case for the fixed-tick change: a slow sweep (token 10) landing *after* a newer running-only
+    /// read already applied one of its worktrees (token 11 → "a") keeps the sweep's *other* worktrees ("b",
+    /// "c") instead of discarding the whole batch. Only "a" is gated out.
+    func testFreshEntriesKeepsOtherWorktreesWhenOneWasSuperseded() {
+        let computed = [
+            "a": poll(number: 1, state: .open, ci: .running),
+            "b": poll(number: 2, state: .open, ci: .passed),
+            "c": poll(number: 3, state: .open, ci: .failed),
+        ]
+
+        let gated = WorktreeCIStatusDetector.freshEntries(
+            computed: computed, token: 10, appliedGeneration: ["a": 11])
+
+        XCTAssertEqual(gated.fresh.keys.sorted(), ["b", "c"])
+        XCTAssertEqual(gated.appliedGeneration["a"], 11) // untouched — a newer read owns it
+        XCTAssertEqual(gated.appliedGeneration["b"], 10)
+        XCTAssertEqual(gated.appliedGeneration["c"], 10)
+    }
+
+    // MARK: - dueItems (per-tick due-selection)
+
+    /// On a non-sweep tick only a PR with a run in progress is due; a settled (passed/failed) or
+    /// dot-less PR is skipped, so a busy PR is polled at the base cadence without dragging the rest along.
+    func testDueItemsPollsOnlyRunningBetweenSweeps() {
+        let items = [item(id: "run", number: 1), item(id: "green", number: 2), item(id: "none", number: 3)]
+        let pollByID = [
+            "run": poll(number: 1, state: .open, ci: .running),
+            "green": poll(number: 2, state: .open, ci: .passed),
+            "none": poll(number: 3, state: .open, ci: nil),
+        ]
+
+        let due = WorktreeCIStatusDetector.dueItems(tick: 1, items: items, pollByID: pollByID)
+
+        XCTAssertEqual(due.map(\.id), ["run"])
+    }
+
+    /// A non-sweep tick with nothing running is due for no one — the timer wakes but issues zero `gh` calls.
+    func testDueItemsIsEmptyWhenNothingRunningBetweenSweeps() {
+        let items = [item(id: "green", number: 1), item(id: "red", number: 2)]
+        let pollByID = [
+            "green": poll(number: 1, state: .open, ci: .passed),
+            "red": poll(number: 2, state: .open, ci: .failed),
+        ]
+
+        for tick in [1, 2, 9, 11, 19] {
+            XCTAssertTrue(
+                WorktreeCIStatusDetector.dueItems(tick: tick, items: items, pollByID: pollByID).isEmpty,
+                "tick \(tick) should poll nobody when nothing is running")
+        }
+    }
+
+    /// Every `settledSweepEveryTicks`th tick is a full sweep: every open-PR worktree is due regardless of
+    /// its dot, so a newly-started run on an otherwise-settled PR is caught within one sweep.
+    func testDueItemsSweepsEveryonePeriodically() {
+        let items = [item(id: "green", number: 1), item(id: "red", number: 2), item(id: "none", number: 3)]
+        let pollByID = [
+            "green": poll(number: 1, state: .open, ci: .passed),
+            "red": poll(number: 2, state: .open, ci: .failed),
+            "none": poll(number: 3, state: .open, ci: nil),
+        ]
+
+        for tick in [10, 20, 30] {
+            XCTAssertEqual(
+                WorktreeCIStatusDetector.dueItems(tick: tick, items: items, pollByID: pollByID).map(\.id).sorted(),
+                ["green", "none", "red"],
+                "tick \(tick) should sweep every open-PR worktree")
+        }
+    }
+
+    /// A PR with no poll snapshot yet (never read) is treated as not-running, so it waits for the next
+    /// sweep rather than being polled every tick.
+    func testDueItemsTreatsUnknownAsNotRunning() {
+        let items = [item(id: "fresh", number: 1)]
+
+        XCTAssertTrue(WorktreeCIStatusDetector.dueItems(tick: 3, items: items, pollByID: [:]).isEmpty)
+        XCTAssertEqual(WorktreeCIStatusDetector.dueItems(tick: 10, items: items, pollByID: [:]).map(\.id), ["fresh"])
+    }
+
     // MARK: - helpers
 
     /// A poll item for the given id/number (repo path and gh alias don't matter to `applyPoll`).
