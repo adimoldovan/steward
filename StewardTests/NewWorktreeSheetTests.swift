@@ -75,4 +75,40 @@ final class NewWorktreeSheetTests: XCTestCase {
         let name = NewWorktreeSheet.nextSuggestedName(excluding: used, current: "   ")
         XCTAssertEqual(name, WorktreeNameGenerator.names.last)
     }
+
+    // MARK: - Prompt name take-over rule (f-120)
+
+    /// From the initial empty/empty state (the user hasn't touched the name), a prompt derives the name
+    /// and records it as the auto value.
+    func testNextPromptNameDerivesWhenUntouched() {
+        let next = NewWorktreeSheet.nextPromptName(contents: "Fix login", current: "", auto: "")
+        XCTAssertEqual(next.name, "prompt-fix-login")
+        XCTAssertEqual(next.auto, "prompt-fix-login")
+    }
+
+    /// A later prompt edit keeps re-deriving while the field still matches the last auto value.
+    func testNextPromptNameKeepsFollowingWhileNameStillAuto() {
+        let next = NewWorktreeSheet.nextPromptName(
+            contents: "Add export", current: "prompt-fix-login", auto: "prompt-fix-login")
+        XCTAssertEqual(next.name, "prompt-add-export")
+        XCTAssertEqual(next.auto, "prompt-add-export")
+    }
+
+    /// Once the user has edited the name (it diverges from the auto value), a prompt change leaves their
+    /// name — and the auto value — untouched, so auto-derivation never resumes.
+    func testNextPromptNamePreservesUserEditedName() {
+        let next = NewWorktreeSheet.nextPromptName(
+            contents: "Add export", current: "my-branch", auto: "prompt-fix-login")
+        XCTAssertEqual(next.name, "my-branch")
+        XCTAssertEqual(next.auto, "prompt-fix-login")
+    }
+
+    /// Clearing the name field counts as taking it over (it diverges from a non-empty auto value), so the
+    /// name stays empty rather than re-deriving.
+    func testNextPromptNamePreservesClearedNameAfterEdit() {
+        let next = NewWorktreeSheet.nextPromptName(
+            contents: "Add export", current: "", auto: "prompt-fix-login")
+        XCTAssertEqual(next.name, "")
+        XCTAssertEqual(next.auto, "prompt-fix-login")
+    }
 }

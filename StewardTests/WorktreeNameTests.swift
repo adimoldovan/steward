@@ -42,24 +42,62 @@ final class WorktreeNameTests: XCTestCase {
 
     // MARK: - WorktreeName.suggestedName
 
-    func testSuggestedNameSlugsAndPrefixes() {
-        XCTAssertEqual(WorktreeName.suggestedName(forPromptFileNamed: "Fix login.md"), "prompt-fix-login")
-        XCTAssertEqual(WorktreeName.suggestedName(forPromptFileNamed: "add_feature.txt"), "prompt-add-feature")
+    func testSuggestedNameSlugsFirstLineAndPrefixes() {
+        XCTAssertEqual(WorktreeName.suggestedName(forPromptText: "Fix login"), "prompt-fix-login")
         XCTAssertEqual(
-            WorktreeName.suggestedName(forPromptFileNamed: "Refactor__the  Parser!.md"),
+            WorktreeName.suggestedName(forPromptText: "Refactor__the  Parser!"),
             "prompt-refactor-the-parser")
     }
 
-    func testSuggestedNameFallsBackWhenSlugEmpty() {
-        XCTAssertEqual(WorktreeName.suggestedName(forPromptFileNamed: "___.md"), "prompt")
-        XCTAssertEqual(WorktreeName.suggestedName(forPromptFileNamed: ""), "prompt")
+    /// The name is derived from the first *non-blank* line only — leading blank lines are skipped and
+    /// later lines are ignored.
+    func testSuggestedNameUsesFirstNonBlankLineOnly() {
+        XCTAssertEqual(
+            WorktreeName.suggestedName(forPromptText: "\n  \nFix login\nand more detail below"),
+            "prompt-fix-login")
     }
 
-    func testSuggestedNameIsAlwaysValid() {
-        for file in ["Fix login.md", "___.md", "..dots..", "weird~name*.txt", ""] {
-            XCTAssertTrue(
-                WorktreeName.isValid(WorktreeName.suggestedName(forPromptFileNamed: file)),
-                "suggestion for \(file) should be valid")
+    /// Wholly blank text yields no suggestion (empty string), so the name field just asks for one rather
+    /// than pre-filling a meaningless default.
+    func testSuggestedNameEmptyForBlankText() {
+        XCTAssertEqual(WorktreeName.suggestedName(forPromptText: ""), "")
+        XCTAssertEqual(WorktreeName.suggestedName(forPromptText: "   \n\t\n  "), "")
+    }
+
+    /// A non-blank first line that slugs to nothing (all punctuation) collapses to just `prompt`.
+    func testSuggestedNameFallsBackWhenFirstLineSlugsEmpty() {
+        XCTAssertEqual(WorktreeName.suggestedName(forPromptText: "!!! ???"), "prompt")
+    }
+
+    /// CRLF line endings split the same as LF (`Character.isNewline` treats `\r\n` as one separator), so
+    /// a Windows-authored prompt derives from its true first line, not a `\r`-polluted one.
+    func testSuggestedNameHandlesCRLFLineEndings() {
+        XCTAssertEqual(
+            WorktreeName.suggestedName(forPromptText: "Fix login\r\nand more"), "prompt-fix-login")
+    }
+
+    /// Leading punctuation on the first line (e.g. a Markdown bullet) is trimmed off the slug rather than
+    /// leaking a leading dash into the name.
+    func testSuggestedNameTrimsLeadingPunctuationFromFirstLine() {
+        XCTAssertEqual(WorktreeName.suggestedName(forPromptText: "- Fix login"), "prompt-fix-login")
+    }
+
+    /// A long first line is capped so the derived name stays a tidy, valid branch/folder — and never
+    /// ends on a trailing dash left by the cut.
+    func testSuggestedNameCapsLongFirstLine() {
+        let long = String(repeating: "alpha bravo ", count: 40)
+        let name = WorktreeName.suggestedName(forPromptText: long)
+        XCTAssertTrue(name.hasPrefix("prompt-"))
+        XCTAssertLessThanOrEqual(name.count, "prompt-".count + 40)
+        XCTAssertFalse(name.hasSuffix("-"))
+        XCTAssertTrue(WorktreeName.isValid(name))
+    }
+
+    func testSuggestedNameIsAlwaysValidWhenNonEmpty() {
+        for text in ["Fix login", "!!!", "..dots..", "weird~name*", "a", String(repeating: "x", count: 300)] {
+            let name = WorktreeName.suggestedName(forPromptText: text)
+            XCTAssertFalse(name.isEmpty, "suggestion for \(text) should be non-empty")
+            XCTAssertTrue(WorktreeName.isValid(name), "suggestion for \(text) should be valid")
         }
     }
 

@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The "New Worktree" sheet (f-104): one front door for creating a worktree from a chosen source —
 /// a blank branch, an issue (GitHub/Fizzy, per the workspace's configured source), a pull request, or
-/// a prompt file. The "+" button opens this sheet on the Prompt tab by default (f-122); the old
+/// a prompt typed in place or loaded from a file (f-120). The "+" button opens this sheet on the Prompt
+/// tab by default (f-122); the old
 /// silent random-name fast path now lives on ⇧-click of that button, which skips the sheet entirely.
 /// The blank tab still offers a named blank worktree, and the other tabs surface sources that
 /// previously lived only in the issues/PRs context menus.
@@ -65,9 +66,12 @@ struct NewWorktreeSheet: View {
     @State private var pullRequestSearch = ""
     @State private var selectedPullRequestURL: URL?
 
-    @State private var promptFileURL: URL?
+    // The Prompt tab (f-120) is one editable prompt: typed or pasted directly, or loaded from a file
+    // (which just fills the editor). `promptName` auto-derives from the prompt's first line while it
+    // still equals `promptAutoName` — i.e. until the user edits the name, after which their choice sticks.
     @State private var promptContents = ""
     @State private var promptName = ""
+    @State private var promptAutoName = ""
     @State private var promptError: String?
 
     // Linear tab (f-117). `linearConfigured` mirrors the Keychain key's presence, refreshed on entering
@@ -287,39 +291,45 @@ struct NewWorktreeSheet: View {
 
     private var promptTab: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            Text("Prompt").font(.subheadline).foregroundStyle(.secondary)
+            promptEditor
+            HStack(spacing: 8) {
                 Button("Choose File…") { choosePromptFile() }
-                if let url = promptFileURL {
-                    Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                        .foregroundStyle(.secondary)
+                    .help("Load a file's contents into the prompt")
+                if let promptError {
+                    Label(promptError, systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
                 }
+                Spacer()
             }
-            if let promptError {
-                Label(promptError, systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
-            }
-            if promptFileURL != nil {
-                Text("Name").font(.subheadline).foregroundStyle(.secondary)
-                TextField("Worktree name", text: $promptName)
-                    .textFieldStyle(.roundedBorder)
-                nameValidationLabel(for: promptName)
-                Text("Prompt preview").font(.subheadline).foregroundStyle(.secondary)
-                ScrollView {
-                    Text(promptContents.isEmpty ? "(empty file)" : promptContents)
-                        .font(.system(.caption, design: .monospaced))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                }
-                .frame(maxHeight: 140)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-                Text("The prompt is placed in the worktree and pre-typed into Claude — press Enter to run it.")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
-                emptyState(
-                    "Choose a Prompt File", "doc.text",
-                    "Pick a file whose contents seed the new worktree's Claude agent.")
-            }
+            Text("Name").font(.subheadline).foregroundStyle(.secondary)
+            TextField("Worktree name", text: $promptName)
+                .textFieldStyle(.roundedBorder)
+            nameValidationLabel(for: promptName)
+            Text("The prompt is placed in the worktree and pre-typed into Claude — press Enter to run it.")
+                .font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    /// The editable prompt box (the textarea, f-120). SwiftUI's `TextEditor` has no placeholder, so an
+    /// overlaid hint shows while it's empty. Each edit re-derives the auto-name (in `refreshPromptName`)
+    /// so the worktree name tracks the first line as you type — until you edit the name yourself. Loading
+    /// a file writes into this same `promptContents`, so it flows through the identical path.
+    private var promptEditor: some View {
+        TextEditor(text: $promptContents)
+            .font(.system(.body, design: .monospaced))
+            .frame(minHeight: 120, maxHeight: .infinity)
+            .overlay(alignment: .topLeading) {
+                if promptContents.isEmpty {
+                    Text("Type or paste a prompt…")
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 8).padding(.leading, 5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(nsColor: .separatorColor)))
+            .onChange(of: promptContents) { _, _ in promptContentsChanged() }
     }
 
     // MARK: - Linear
@@ -492,6 +502,9 @@ struct NewWorktreeSheet: View {
         }
     }
 
+    /// Load a chosen file's contents into the prompt editor (f-120). It's just a convenience prefill for
+    /// the textarea: writing `promptContents` fires the editor's `onChange`, which re-derives the name
+    /// from the loaded text — the same path typing takes — so there's no separate file/name handling.
     private func choosePromptFile() {
         promptError = nil
         let panel = NSOpenPanel()
@@ -501,15 +514,19 @@ struct NewWorktreeSheet: View {
         panel.prompt = "Choose"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let contents = try String(contentsOf: url, encoding: .utf8)
-            promptFileURL = url
-            promptContents = contents
-            promptName = WorktreeName.suggestedName(forPromptFileNamed: url.lastPathComponent)
+            promptContents = try String(contentsOf: url, encoding: .utf8)
         } catch {
-            promptFileURL = nil
-            promptContents = ""
             promptError = "Couldn't read that file as text."
         }
+    }
+
+    /// React to any prompt edit — typed, pasted, or loaded from a file. A fresh edit invalidates a stale
+    /// file-read error (the user has moved on to valid text), and re-derives the auto-name.
+    private func promptContentsChanged() {
+        promptError = nil
+        let next = Self.nextPromptName(contents: promptContents, current: promptName, auto: promptAutoName)
+        promptName = next.name
+        promptAutoName = next.auto
     }
 
     // MARK: - Create
@@ -523,13 +540,19 @@ struct NewWorktreeSheet: View {
         case .pullRequest:
             return selectedPullRequestURL != nil
         case .prompt:
-            return promptFileURL != nil && isNameCreatable(promptName)
+            return promptHasContents && isNameCreatable(promptName)
         case .linear:
             // Enabled once a lookup resolved to an issue; the name is the issue's derived worktree name,
             // fixed like the issue/PR tabs (git handles any collision), so no name validation here.
             if case .issue? = linearResult { return true }
             return false
         }
+    }
+
+    /// Whether the prompt editor holds anything runnable — non-whitespace text (f-120). Gates Create on
+    /// the Prompt tab, replacing the old "a file was chosen" check now that the prompt is typed in place.
+    private var promptHasContents: Bool {
+        !promptContents.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// A name can create a worktree when it's format-valid and not already taken. The taken check only
@@ -563,7 +586,7 @@ struct NewWorktreeSheet: View {
             return .pullRequest(pr)
         case .prompt:
             let name = promptName.trimmingCharacters(in: .whitespaces)
-            guard promptFileURL != nil, isNameCreatable(name) else { return nil }
+            guard promptHasContents, isNameCreatable(name) else { return nil }
             return .prompt(name: name, contents: promptContents)
         case .linear:
             // A looked-up Linear issue reuses the shared issue path (f-117): it's already a source-agnostic
@@ -574,6 +597,19 @@ struct NewWorktreeSheet: View {
     }
 
     // MARK: - Pure helpers (unit-tested)
+
+    /// The prompt tab's worktree name after a prompt-text change (f-120), applying the "auto until the
+    /// user takes over" rule. While the field still equals the last value we auto-filled (`current ==
+    /// auto` — including the initial empty/empty), both become the name derived from the new `contents`;
+    /// once the user has edited the field (`current != auto`), their name is preserved untouched.
+    /// Returns the `(name, auto)` pair to store back. Pure/static so the take-over rule is unit-testable
+    /// without a view.
+    static func nextPromptName(contents: String, current: String, auto: String)
+        -> (name: String, auto: String) {
+        guard current == auto else { return (current, auto) }
+        let derived = WorktreeName.suggestedName(forPromptText: contents)
+        return (derived, derived)
+    }
 
     /// A fresh worktree-name suggestion for the blank tab's refresh button (f-121): a generator pick that
     /// avoids everything already taken *and* the name currently in the field, so a click always yields a
