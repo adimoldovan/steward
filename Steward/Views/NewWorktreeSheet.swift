@@ -2,10 +2,10 @@ import SwiftUI
 
 /// The "New Worktree" sheet (f-104): one front door for creating a worktree from a chosen source —
 /// a blank branch, an issue (GitHub/Fizzy, per the workspace's configured source), a pull request, or
-/// a prompt file. Replaces the old "+" button that silently created a random-named worktree; the
-/// blank tab preserves that fast path (preselected, name prefilled, Enter creates) while the other
-/// tabs surface sources that previously lived only in the issues/PRs context menus, plus the new
-/// prompt path.
+/// a prompt file. The "+" button opens this sheet on the Prompt tab by default (f-122); the old
+/// silent random-name fast path now lives on ⇧-click of that button, which skips the sheet entirely.
+/// The blank tab still offers a named blank worktree, and the other tabs surface sources that
+/// previously lived only in the issues/PRs context menus.
 ///
 /// The sheet only *chooses* a source and hands it back via `onCreate`; all git/agent work stays in
 /// `WorkspaceListView`, which already owns the issue/PR/blank creation handlers. Data is fetched
@@ -50,7 +50,9 @@ struct NewWorktreeSheet: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    @State private var tab: Tab = .blank
+    // Prompt is the default source (f-122): a plain "+" click lands here, since the fast blank path
+    // moved to ⇧-click of the "+" (which skips this sheet). The other tabs remain a segment away.
+    @State private var tab: Tab = .prompt
     @State private var usedNames: Set<String> = []
 
     @State private var blankName: String

@@ -447,10 +447,17 @@ struct WorkspaceListView: View {
                 workspace: workspace,
                 isGitRepository: isRepo,
                 // A worktree can only be added to a top-level git repo, and only while the config is
-                // mutable (otherwise `addWorktree` would no-op behind `canMutate`). The "+" now opens
-                // the New Worktree sheet (f-104) to pick a source, rather than creating one outright.
+                // mutable (otherwise `addWorktree` would no-op behind `canMutate`). A plain "+" click
+                // opens the New Worktree sheet (f-104) on its Prompt tab; ⇧-click skips the sheet and
+                // quick-creates a blank, random-named worktree (f-122) — the pre-sheet fast path.
                 onAddWorktree: isRepo && store.canMutate
-                    ? { newWorktreeParent = workspace } : nil,
+                    ? { shiftHeld in
+                        if shiftHeld {
+                            quickCreateBlankWorktree(for: workspace)
+                        } else {
+                            newWorktreeParent = workspace
+                        }
+                    } : nil,
                 isCreatingWorktree: creatingWorktreeParentIDs.contains(workspace.id),
                 // Right-click "Workspace Settings…" (#94), or nil (no menu) while the config is
                 // unparseable — `setWorkspaceSettings` would no-op behind `canMutate`, so offering the sheet
@@ -942,6 +949,14 @@ struct WorkspaceListView: View {
         }
     }
 
+    /// Quick-create a blank worktree with a generator-suggested random name (f-122) — the ⇧-click of the
+    /// "+" button, which skips the New Worktree sheet to restore the pre-sheet fast path. The name comes
+    /// from `suggestedWorktreeName` (the same source that prefills the sheet's Blank tab), so it's already
+    /// known-unused; a rare branch collision is caught at creation like any other blank worktree.
+    private func quickCreateBlankWorktree(for parent: Workspace) {
+        createBlankWorktree(named: suggestedWorktreeName(for: parent), for: parent)
+    }
+
     /// Create a blank git worktree named `name` under `parent` and select it (f-104) — the sheet's
     /// Blank tab. `git worktree add -b <name>` creates the branch and the worktree at
     /// `<repo>-worktrees/<name>`; on success a nested `Workspace` is added and selected so the user
@@ -1420,8 +1435,9 @@ private struct WorkspaceRow: View {
 
     /// Action for the trailing "+" that adds a git worktree (#55), or nil to hide it — nil for a
     /// non-git folder (nothing to branch from) or while the config is unparseable. When set, the
-    /// button is shown after the git badge.
-    let onAddWorktree: (() -> Void)?
+    /// button is shown after the git badge. The `Bool` is whether ⇧ was held at click time (f-122):
+    /// false opens the New Worktree sheet, true quick-creates a blank worktree.
+    let onAddWorktree: ((_ shiftHeld: Bool) -> Void)?
 
     /// True while this workspace's worktree creation is in flight (#55): the "+" becomes a spinner
     /// and is disabled so a second click can't spawn a duplicate.
@@ -1486,18 +1502,22 @@ private struct WorkspaceRow: View {
     }
 
     /// The trailing "+" that creates a worktree, or a spinner while one is being created (#55).
-    /// `.borderless` so a click hits only the button, not the enclosing selectable row.
+    /// `.borderless` so a click hits only the button, not the enclosing selectable row. The action is
+    /// handed whether ⇧ was held (f-122), read from `NSEvent.modifierFlags` at click time — the plain
+    /// click opens the sheet, ⇧-click quick-creates a blank worktree.
     @ViewBuilder
-    private func addWorktreeButton(_ action: @escaping () -> Void) -> some View {
+    private func addWorktreeButton(_ action: @escaping (Bool) -> Void) -> some View {
         if isCreatingWorktree {
             ProgressView()
                 .controlSize(.small)
         } else {
-            Button(action: action) {
+            Button {
+                action(NSEvent.modifierFlags.contains(.shift))
+            } label: {
                 Image(systemName: "plus")
             }
             .buttonStyle(.borderless)
-            .help("Create a git worktree of this repository")
+            .help("Create a git worktree of this repository (hold ⇧ to skip the picker and make a blank one)")
             .accessibilityLabel("Add worktree")
         }
     }
