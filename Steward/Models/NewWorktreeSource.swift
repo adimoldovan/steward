@@ -13,7 +13,7 @@ enum NewWorktreeSource: Equatable {
     /// A worktree that checks out a pull request (`pr-N` folder, PR's head branch); reuses
     /// `openPullRequestInWorktree`.
     case pullRequest(GitHubPullRequest)
-    /// A blank worktree seeded from a prompt file: `name` is the branch/folder, `contents` is the
-    /// prompt text (staged into the worktree and pre-typed into the Claude pane, unsubmitted).
+    /// A blank worktree seeded from a prompt: `name` is the branch/folder, `contents` is the prompt
+    /// text (pre-typed into the Claude pane, unsubmitted).
     case prompt(name: String, contents: String)
 }

@@ -82,33 +82,33 @@ final class NewWorktreeSheetTests: XCTestCase {
     /// and records it as the auto value.
     func testNextPromptNameDerivesWhenUntouched() {
         let next = NewWorktreeSheet.nextPromptName(contents: "Fix login", current: "", auto: "")
-        XCTAssertEqual(next.name, "prompt-fix-login")
-        XCTAssertEqual(next.auto, "prompt-fix-login")
+        XCTAssertEqual(next.name, "fix-login")
+        XCTAssertEqual(next.auto, "fix-login")
     }
 
     /// A later prompt edit keeps re-deriving while the field still matches the last auto value.
     func testNextPromptNameKeepsFollowingWhileNameStillAuto() {
         let next = NewWorktreeSheet.nextPromptName(
-            contents: "Add export", current: "prompt-fix-login", auto: "prompt-fix-login")
-        XCTAssertEqual(next.name, "prompt-add-export")
-        XCTAssertEqual(next.auto, "prompt-add-export")
+            contents: "Add export", current: "fix-login", auto: "fix-login")
+        XCTAssertEqual(next.name, "add-export")
+        XCTAssertEqual(next.auto, "add-export")
     }
 
     /// Once the user has edited the name (it diverges from the auto value), a prompt change leaves their
     /// name — and the auto value — untouched, so auto-derivation never resumes.
     func testNextPromptNamePreservesUserEditedName() {
         let next = NewWorktreeSheet.nextPromptName(
-            contents: "Add export", current: "my-branch", auto: "prompt-fix-login")
+            contents: "Add export", current: "my-branch", auto: "fix-login")
         XCTAssertEqual(next.name, "my-branch")
-        XCTAssertEqual(next.auto, "prompt-fix-login")
+        XCTAssertEqual(next.auto, "fix-login")
     }
 
     /// Clearing the name field counts as taking it over (it diverges from a non-empty auto value), so the
     /// name stays empty rather than re-deriving.
     func testNextPromptNamePreservesClearedNameAfterEdit() {
         let next = NewWorktreeSheet.nextPromptName(
-            contents: "Add export", current: "", auto: "prompt-fix-login")
+            contents: "Add export", current: "", auto: "fix-login")
         XCTAssertEqual(next.name, "")
-        XCTAssertEqual(next.auto, "prompt-fix-login")
+        XCTAssertEqual(next.auto, "fix-login")
     }
 }

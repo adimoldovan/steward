@@ -306,7 +306,7 @@ struct NewWorktreeSheet: View {
             TextField("Worktree name", text: $promptName)
                 .textFieldStyle(.roundedBorder)
             nameValidationLabel(for: promptName)
-            Text("The prompt is placed in the worktree and pre-typed into Claude — press Enter to run it.")
+            Text("The prompt is pre-typed into Claude — press Enter to run it.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

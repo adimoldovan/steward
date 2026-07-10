@@ -996,12 +996,13 @@ struct WorkspaceListView: View {
         }
     }
 
-    /// Create a blank worktree named `name`, then seed it from a prompt file (f-104) — the sheet's
-    /// Prompt tab. After the worktree lands and its nested `Workspace` is inserted+selected, the prompt
-    /// is staged into the worktree (`WorktreePromptStaging`) and pre-typed — unsubmitted — into that
-    /// worktree's Claude pane, so the user reviews it and presses Enter to run it. The session is
-    /// created eagerly here (rather than waiting for the detail view) so the seed is armed on the claude
-    /// pane regardless of when the view mounts; `session(for:)` is idempotent, so the view reuses it.
+    /// Create a blank worktree named `name`, then seed it from a prompt (f-104) — the sheet's Prompt
+    /// tab. After the worktree lands and its nested `Workspace` is inserted+selected, the prompt is
+    /// pre-typed — unsubmitted — into that worktree's Claude pane, so the user reviews it and presses
+    /// Enter to run it. That pre-typed seed is the sole delivery: no file is written into the worktree
+    /// (f-128 dropped the `PROMPT.md` staging f-104 added). The session is created eagerly here (rather
+    /// than waiting for the detail view) so the seed is armed on the claude pane regardless of when the
+    /// view mounts; `session(for:)` is idempotent, so the view reuses it.
     private func openPromptInWorktree(named name: String, contents: String, on parent: Workspace) {
         runWorktreeCreation(for: parent) {
             let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
@@ -1009,9 +1010,6 @@ struct WorkspaceListView: View {
             guard let child = await addWorktree(
                 named: name, for: parent, repoURL: repoURL, container: container, newBranch: true)
             else { return }
-            let worktreeURL = container.appendingPathComponent(name, isDirectory: true)
-            WorktreePromptStaging.stage(
-                contents, in: worktreeURL, repoURL: repoURL, worktreeName: name)
             TerminalSessionManager.shared.session(for: child).claude.seedInput(contents)
         }
     }
