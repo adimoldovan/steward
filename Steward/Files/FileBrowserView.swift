@@ -2,24 +2,51 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-extension UTType {
-    /// A file-browser drag payload (f-125). A dedicated exported type so the tree's drop targets accept
-    /// only drags that originated in the tree — a bare file URL or text dragged from another app carries
-    /// a different type and is ignored. Not declared in Info.plist: it's only ever used for this app's
-    /// own in-process drags, where a dynamically-registered exported identifier is sufficient.
-    static let stewardFileEntry = UTType(exportedAs: "com.adimoldovan.steward.file-entry")
-}
+/// The drag payload for a file-tree entry (f-125): the entry's file URL, carried under the standard
+/// `public.file-url` type (own-process visibility, so nothing is promised to other apps).
+///
+/// Built on AppKit's `NSItemProvider` + `.onDrag`/`.onDrop` rather than SwiftUI's
+/// `Transferable`/`.draggable`/`.dropDestination`, which didn't work inside this gesture-laden
+/// `.sidebar` `List`: `.draggable` began a drag only from the thin strips above/below the row's name
+/// (the name's `.contentShape` + tap gestures own its hit area), and no `.dropDestination` ever engaged.
+/// The AppKit drag source starts anywhere on the row and coexists with the row's tap gestures.
+///
+/// A *standard* type (not a custom `UTType(exportedAs:)`) because a dynamically-registered exported
+/// identifier that isn't declared in `Info.plist` didn't match on the drop side — `.onDrop` never fired.
+/// `public.file-url` always resolves, so the match is reliable. The trade-off is that an *external*
+/// file drag (from Finder, say) offers this type too, so the drop side no longer distinguishes the
+/// tree's own drags by type; `FileBrowserView.performMove` instead ignores any source that isn't under
+/// the workspace root, which screens out foreign drags (a Finder file dropped on a row). That guard
+/// compares unresolved paths, so an entry surfaced through a symlinked directory counts as in-workspace
+/// and moves *through* the link, the same relocation Finder would perform.
+enum DraggedFileEntry {
+    private static var typeIdentifier: String { UTType.fileURL.identifier }
 
-/// A file-tree entry being dragged (f-125). Carries the entry's URL by value under a private UTType, so
-/// a drop moves *that* entry rather than whatever else a bare `URL`/text drag might offer, and only the
-/// tree's own drags are accepted. `CodableRepresentation` (not a `FileRepresentation`) keeps the
-/// transfer a plain in-process value hand-off — no promised-file temp copy — which is right for a
-/// same-app move.
-struct DraggedFileEntry: Codable, Transferable {
-    let url: URL
+    /// An `NSItemProvider` carrying `url` under `public.file-url`, visible only within this process.
+    static func itemProvider(for url: URL) -> NSItemProvider {
+        let provider = NSItemProvider()
+        let payload = url.dataRepresentation
+        provider.registerDataRepresentation(forTypeIdentifier: typeIdentifier, visibility: .ownProcess) { completion in
+            completion(payload, nil)
+            return nil
+        }
+        return provider
+    }
 
-    static var transferRepresentation: some TransferRepresentation {
-        CodableRepresentation(contentType: .stewardFileEntry)
+    /// Decode the dragged entry's URL from a drop's `providers` and hand it to `perform` on the main
+    /// actor. Returns whether a matching provider was found — the value `.onDrop`'s closure returns.
+    /// `perform` is `@MainActor` (so it's `Sendable`): `loadDataRepresentation`'s completion runs off
+    /// the main thread, and the move it triggers touches main-actor UI state.
+    static func load(from providers: [NSItemProvider], perform: @escaping @MainActor (URL) -> Void) -> Bool {
+        // A tree drag carries exactly one entry, so only the first matching provider is used.
+        guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(typeIdentifier) }) else {
+            return false
+        }
+        provider.loadDataRepresentation(forTypeIdentifier: typeIdentifier) { data, _ in
+            guard let data, let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
+            Task { @MainActor in perform(url) }
+        }
+        return true
     }
 }
 
@@ -308,6 +335,13 @@ struct FileBrowserView: View {
     /// tabs for the old path. Dropping an entry onto its own folder is a silent no-op; any failure
     /// (dropping a folder into itself, a name collision, or a filesystem error) is surfaced.
     private func performMove(_ source: URL, into directory: URL) {
+        // Ignore a drop whose source isn't part of this workspace's tree. The drag carries a plain
+        // `public.file-url`, so a foreign drag (a file from Finder) reaches here too; moving that would
+        // pull an outside file into the workspace, so anything not under `root` is dropped silently. The
+        // comparison is on unresolved paths, so an entry surfaced through a symlinked directory counts as
+        // in-workspace and moves through the link (as Finder would) — this screens foreign drags, not
+        // symlink traversal (f-125).
+        guard FileOperations.isSelfOrDescendant(source, of: root) else { return }
         if hasUnsavedEdits(source) {
             presentError("Save your changes to “\(source.lastPathComponent)” before moving it.")
             return
@@ -370,11 +404,9 @@ struct FileBrowserView: View {
             // workspace root. Row drop targets sit inside the List and are innermost, so a drop *over* a
             // row is handled there; only a drop in the uncovered gap falls through to here — the one way
             // to move an entry back up to the top level when no top-level file row is under the cursor.
-            .dropDestination(for: DraggedFileEntry.self) { entries, _ in
-                guard let entry = entries.first else { return false }
-                performMove(entry.url, into: root)
-                return true
-            } isTargeted: { rootDropTargeted = $0 }
+            .onDrop(of: [.fileURL], isTargeted: $rootDropTargeted) { providers in
+                DraggedFileEntry.load(from: providers) { performMove($0, into: root) }
+            }
             .overlay {
                 if rootDropTargeted {
                     RoundedRectangle(cornerRadius: 6)
@@ -711,17 +743,17 @@ private struct FileRow: View {
             Divider()
             Button("Move to Trash", role: .destructive, action: onDelete)
         }
-        // Drag source (f-125): this entry, carried under the private `DraggedFileEntry` type. Files and
-        // folders are both draggable; `FileOperations.move` guards a folder dropped into its own subtree.
-        .draggable(DraggedFileEntry(url: node.url))
+        // Drag source (f-125): this entry, carried as a `public.file-url` via an AppKit `NSItemProvider`
+        // (see `DraggedFileEntry`). The drag starts anywhere on the row (unlike SwiftUI's `.draggable`,
+        // which the name's tap gestures starved). Files and folders are both draggable;
+        // `FileOperations.move` guards a folder dropped into its own subtree.
+        .onDrag { DraggedFileEntry.itemProvider(for: node.url) }
         // Drop target (f-125): dropping a dragged entry here moves it into the row's target directory —
         // this folder, or (for a file row) its parent, matching how VS Code's explorer drops onto a
         // file. The bound `onMove` already carries that directory, so this just forwards the source.
-        .dropDestination(for: DraggedFileEntry.self) { entries, _ in
-            guard let entry = entries.first else { return false }
-            onMove(entry.url)
-            return true
-        } isTargeted: { isDropTargeted = $0 }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            DraggedFileEntry.load(from: providers) { onMove($0) }
+        }
     }
 
     private var name: some View {
