@@ -112,6 +112,13 @@ final class FileDocument: ObservableObject, Identifiable {
     /// Called when the `FileSystemWatcher` (#11) reports this file changed. Replaces any pending
     /// read so a storm naming this file converges to the latest read (no-op while the initial load
     /// is still running, since `isText` is then false).
+    ///
+    /// Now also driven by a batch naming an *ancestor directory* of this file, not just its exact
+    /// path (Fizzy f-127, `FileDocumentStore.isAffected`). That widens who gets re-read — ordinary
+    /// create/delete/rename of a *sibling* reports the shared directory and so re-reads this file too
+    /// — so the final `guard` skips the write when the disk still matches our baseline: such a
+    /// sibling-triggered re-read finds this file unchanged and collapses to a no-op instead of
+    /// churning a spurious `@Published` update (and a redundant editor re-sync).
     func reloadFromDisk() {
         guard isText, !isDirty else { return }
         loadTask?.cancel()
@@ -119,7 +126,7 @@ final class FileDocument: ObservableObject, Identifiable {
         loadTask = Task { [weak self] in
             let result = (await Self.loadResult(at: url)).textValue
             guard !Task.isCancelled, let self else { return }
-            guard self.isText, !self.isDirty, let result else { return }
+            guard self.isText, !self.isDirty, let result, result != self.savedText else { return }
             self.text = result
             self.savedText = result
         }
@@ -355,11 +362,46 @@ final class FileDocumentStore: ObservableObject {
         documents.values.filter(\.isDirty)
     }
 
-    /// Reload every cached document whose path is in `changedPaths` (and that has no unsaved
-    /// edits). Lets background tabs — not just the visible one — track on-disk changes.
+    /// Reload every cached document a change batch touched (and that has no unsaved edits). Lets
+    /// background tabs — not just the visible one — track on-disk changes. Matching is by
+    /// `isAffected`, which treats a batch naming an *ancestor directory* of an open file as
+    /// touching that file (Fizzy f-127) — see there for why an exact-path match isn't enough.
     func reconcile(changedPaths: Set<String>) {
-        for (url, document) in documents where changedPaths.contains(url.resolvingSymlinksInPath().path) {
+        for (url, document) in documents where Self.isAffected(url, by: changedPaths) {
             document.reloadFromDisk()
+        }
+    }
+
+    /// Whether an open file at `url` should be re-read given a watcher batch's `changedPaths`. True
+    /// when the batch names the file itself **or any ancestor directory of it**.
+    ///
+    /// The ancestor case is the fix for Fizzy f-127. FSEvents does not guarantee a per-file path for
+    /// every edit: under event coalescing, kernel-queue overflow, or a sleep/wake it can report only
+    /// an ancestor *directory* (frequently paired with `kFSEventStreamEventFlagMustScanSubDirs`,
+    /// which this watcher doesn't special-case). An exact-path-only match then misses the edit, and
+    /// the open buffer goes stale until the tab is closed and reopened — while the file tree and git
+    /// panes, which re-read wholesale off the path-independent `changeCount`, refresh fine. Treating
+    /// a named ancestor directory as touching the file underneath it makes the reload as robust as
+    /// those wholesale re-reads.
+    ///
+    /// This routinely re-reads clean sibling tabs, not just in the rare overflow case: with
+    /// `kFSEventStreamCreateFlagFileEvents` FSEvents also reports a directory whose mtime changed, so
+    /// ordinary create/delete/rename of *any* file re-reads every open tab in that directory. That's
+    /// bounded (a handful of tabs, one `Data(contentsOf:)` each) and `reloadFromDisk` collapses an
+    /// unchanged re-read to a no-op — no `@Published` fire, no editor re-sync — so it's cheap at this
+    /// app's scale.
+    ///
+    /// Both sides are compared symlink-resolved (as `fileChanges` already delivers them, via
+    /// `FileSystemWatcher.survivingPaths`), so unlike the watcher's internal comparisons no `/private`
+    /// normalization is needed here — there's no un-resolved operand to reconcile. The prefix test is
+    /// anchored on a path separator so `/a/foo` is not treated as an ancestor of `/a/foobar`, and the
+    /// empty string (which would prefix-match every absolute path) is rejected outright — it can't
+    /// arise from `survivingPaths`, but this helper is `static` and unit-tested in isolation. Pure, so
+    /// it's testable without staging files.
+    static func isAffected(_ url: URL, by changedPaths: Set<String>) -> Bool {
+        let path = url.resolvingSymlinksInPath().path
+        return changedPaths.contains { changed in
+            !changed.isEmpty && (path == changed || path.hasPrefix(changed + "/"))
         }
     }
 }

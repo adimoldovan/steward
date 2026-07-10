@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 import CodeEditLanguages
 @testable import Steward
@@ -474,5 +475,90 @@ final class FileDocumentTests: XCTestCase {
 
         XCTAssertEqual(changedDoc.text, "new", "the named file reloads")
         XCTAssertEqual(untouchedDoc.text, "keep", "an unnamed file is left alone")
+    }
+
+    /// Fizzy f-127: FSEvents can report only an *ancestor directory* of an edited file (event
+    /// coalescing / queue overflow / sleep-wake), never naming the file itself. `reconcile` must
+    /// still reload the open buffer from a batch that names an ancestor directory — otherwise the
+    /// editor goes stale until the tab is closed and reopened.
+    func testReconcileReloadsWhenOnlyAncestorDirectoryIsReported() async throws {
+        let subdir = tempDir.appendingPathComponent("nested", isDirectory: true)
+        try FileManager.default.createDirectory(at: subdir, withIntermediateDirectories: true)
+        let file = subdir.appendingPathComponent("deep.txt")
+        try "old".write(to: file, atomically: true, encoding: .utf8)
+        let store = FileDocumentStore()
+
+        let doc = store.document(for: file)
+        await doc.settle()
+
+        try "new".write(to: file, atomically: true, encoding: .utf8)
+        // The batch names the parent directory, not the file — the coalesced case.
+        store.reconcile(changedPaths: [subdir.resolvingSymlinksInPath().path])
+        await doc.settle()
+
+        XCTAssertEqual(doc.text, "new", "an ancestor-directory event still reloads the open file")
+    }
+
+    /// Widening the match to ancestor directories (f-127) must not clobber a *dirty* buffer: an
+    /// ancestor-directory event for a file with unsaved edits leaves those edits intact, because
+    /// `reloadFromDisk` still bails on the dirty guard.
+    func testReconcileLeavesDirtyBufferUntouchedOnAncestorDirectoryEvent() async throws {
+        let subdir = tempDir.appendingPathComponent("nested", isDirectory: true)
+        try FileManager.default.createDirectory(at: subdir, withIntermediateDirectories: true)
+        let file = subdir.appendingPathComponent("deep.txt")
+        try "old".write(to: file, atomically: true, encoding: .utf8)
+        let store = FileDocumentStore()
+
+        let doc = store.document(for: file)
+        await doc.settle()
+        doc.text = "my unsaved edits"        // dirty
+
+        try "external".write(to: file, atomically: true, encoding: .utf8)
+        store.reconcile(changedPaths: [subdir.resolvingSymlinksInPath().path])
+        await doc.settle()
+
+        XCTAssertEqual(doc.text, "my unsaved edits", "a dirty buffer keeps its edits")
+        XCTAssertTrue(doc.isDirty)
+    }
+
+    /// A sibling's change surfaces as an ancestor-directory event that re-reads this clean, unchanged
+    /// file (f-127). The `result != savedText` guard collapses that to a no-op — no `@Published`
+    /// emission (and so no redundant editor re-sync). Asserted by counting `$text` emissions rather
+    /// than the final value, since the value is identical with or without the guard.
+    func testReconcileOnUnchangedFileViaAncestorFiresNoPublish() async throws {
+        let subdir = tempDir.appendingPathComponent("nested", isDirectory: true)
+        try FileManager.default.createDirectory(at: subdir, withIntermediateDirectories: true)
+        let file = subdir.appendingPathComponent("deep.txt")
+        try "stable".write(to: file, atomically: true, encoding: .utf8)
+        let store = FileDocumentStore()
+
+        let doc = store.document(for: file)
+        await doc.settle()
+
+        var emissions = 0
+        let cancellable = doc.$text.dropFirst().sink { _ in emissions += 1 }
+        defer { cancellable.cancel() }
+
+        // The file itself is untouched; only a sibling changed, reported as the parent directory.
+        store.reconcile(changedPaths: [subdir.resolvingSymlinksInPath().path])
+        await doc.settle()
+
+        XCTAssertEqual(emissions, 0, "an unchanged re-read must not fire @Published")
+        XCTAssertEqual(doc.text, "stable")
+        XCTAssertFalse(doc.isDirty)
+    }
+
+    /// `isAffected` matches a file against its own path and any ancestor directory, but not an
+    /// unrelated sibling path that merely shares a textual prefix (`/a/foo` vs `/a/foobar`).
+    func testIsAffectedMatchesSelfAndAncestorsOnly() {
+        let file = URL(fileURLWithPath: "/a/foo/bar/baz.txt")
+        XCTAssertTrue(FileDocumentStore.isAffected(file, by: ["/a/foo/bar/baz.txt"]), "exact path")
+        XCTAssertTrue(FileDocumentStore.isAffected(file, by: ["/a/foo/bar"]), "parent directory")
+        XCTAssertTrue(FileDocumentStore.isAffected(file, by: ["/a/foo"]), "grandparent directory")
+        XCTAssertTrue(FileDocumentStore.isAffected(file, by: ["/a"]), "root directory")
+        XCTAssertFalse(FileDocumentStore.isAffected(file, by: ["/a/foo/bar/other.txt"]), "sibling file")
+        XCTAssertFalse(FileDocumentStore.isAffected(file, by: ["/a/foo/ba"]), "prefix that isn't a path component")
+        XCTAssertFalse(FileDocumentStore.isAffected(file, by: []), "empty batch")
+        XCTAssertFalse(FileDocumentStore.isAffected(file, by: [""]), "empty string must not prefix-match every path")
     }
 }
