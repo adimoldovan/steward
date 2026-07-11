@@ -106,6 +106,37 @@ final class BrowserControllerTests: XCTestCase {
         XCTAssertEqual(BrowserController.normalizedURL(from: "ABOUT:blank")?.scheme?.lowercased(), "about")
     }
 
+    // MARK: - Default URL setting validation (f-141)
+
+    /// A blank (or whitespace-only) setting is valid — it falls back to about:blank, so the settings
+    /// sheet mustn't flag an emptied field.
+    func testBlankDefaultURLSettingIsValid() {
+        XCTAssertTrue(BrowserController.isValidDefaultURLSetting(""))
+        XCTAssertTrue(BrowserController.isValidDefaultURLSetting("   "))
+    }
+
+    /// A normalizable address (bare host, host:port, or about:blank) is a valid setting.
+    func testLoadableDefaultURLSettingsAreValid() {
+        XCTAssertTrue(BrowserController.isValidDefaultURLSetting("http://localhost:3000"))
+        XCTAssertTrue(BrowserController.isValidDefaultURLSetting("localhost:3000"))
+        XCTAssertTrue(BrowserController.isValidDefaultURLSetting("example.com"))
+        XCTAssertTrue(BrowserController.isValidDefaultURLSetting("about:blank"))
+    }
+
+    /// A non-blank value that `normalizedURL` rejects — the silent-blank case the validation guards
+    /// against (f-141) — is flagged as invalid.
+    func testUnloadableDefaultURLSettingIsInvalid() {
+        XCTAssertFalse(BrowserController.isValidDefaultURLSetting("foo bar"))
+        XCTAssertFalse(BrowserController.isValidDefaultURLSetting("http://"))
+    }
+
+    /// A whitespace-surrounded valid value is accepted — locking the trim invariant the settings sheet
+    /// relies on, since validation (`isValidDefaultURLSetting`) and persistence (`trimmedBrowserURL`)
+    /// must agree on trimming for the validate-vs-save contract to hold.
+    func testSurroundingWhitespaceDefaultURLSettingIsValid() {
+        XCTAssertTrue(BrowserController.isValidDefaultURLSetting("  example.com  "))
+    }
+
     // MARK: - User Agent presets (card-#131)
 
     /// "Default" is first (the reset entry) and clears the override.

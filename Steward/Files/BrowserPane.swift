@@ -172,6 +172,16 @@ final class BrowserController: NSObject, ObservableObject {
         guard let url = URL(string: withScheme), url.host?.isEmpty == false else { return nil }
         return url
     }
+
+    /// Whether `raw` is usable as the workspace's browser Default URL setting (f-141). Blank is fine — it
+    /// falls back to `about:blank` (f-138) — but any non-blank value must `normalizedURL` to something
+    /// loadable, since a value it rejects would otherwise be stored verbatim and then silently swallowed
+    /// (`load` no-ops on a nil), opening the Browser tab blank with no feedback. Backs the settings
+    /// sheet's inline validation so a malformed address is caught there instead.
+    static func isValidDefaultURLSetting(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || normalizedURL(from: trimmed) != nil
+    }
 }
 
 /// A User Agent option for the browser's nav-bar menu (card-#131), mirroring Safari's Develop → User

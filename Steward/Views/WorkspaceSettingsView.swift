@@ -141,6 +141,14 @@ struct WorkspaceSettingsView: View {
                 // Browser tab rather than any GitHub/git behaviour above.
                 Section {
                     TextField("Default URL", text: $browserURL, prompt: Text("about:blank"))
+                    // Inline hint when the typed address can't be turned into a loadable URL (f-141), so a
+                    // malformed entry is caught here (Done stays disabled) rather than saved and then
+                    // silently opening a blank Browser tab. Mirrors the command-shortcut hint above.
+                    if let message = browserURLErrorMessage {
+                        Label(message, systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
                 } header: {
                     Text("Browser")
                 } footer: {
@@ -192,6 +200,9 @@ struct WorkspaceSettingsView: View {
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
+                // Block saving a browser Default URL that can't be loaded (f-141) — the field is the only
+                // validated one, so its bad state gates Done rather than persisting a silent-blank address.
+                .disabled(browserURLErrorMessage != nil)
             }
             .padding()
         }
@@ -274,6 +285,15 @@ struct WorkspaceSettingsView: View {
     private var trimmedBrowserURL: String? {
         let trimmed = browserURL.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// An inline warning when the typed browser Default URL can't be turned into a loadable address
+    /// (f-141), or nil for a blank or usable one. Blank falls back to about:blank, so only a non-empty
+    /// field that `normalizedURL` rejects warns — and the same condition gates Done.
+    private var browserURLErrorMessage: String? {
+        BrowserController.isValidDefaultURLSetting(browserURL)
+            ? nil
+            : "Not a valid address. Try something like http://localhost:3000, or leave blank for about:blank."
     }
 
     /// The footer copy, tailored to the chosen source so the Fizzy-specific note (needs a board id) only
