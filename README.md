@@ -40,6 +40,10 @@ xcodebuild test -scheme StewardUITests -destination 'platform=macOS' -skipPackag
 
 `-skipPackagePluginValidation` is required because CodeEditSourceEditor bundles a SwiftLint build plugin. After editing `project.yml`, run `xcodegen generate`.
 
+## Vendored dependency: CodeEditTextView
+
+`Packages/CodeEditTextView` is a local, patched copy of [CodeEditTextView](https://github.com/CodeEditApp/CodeEditTextView) 0.12.1 (upstream commit `d7ac3f11f22ec2e820187acce8f3a3fb7aa8ddec`, so the vendored files can be diffed against that exact base). Steward pulls CodeEditTextView in transitively through CodeEditSourceEditor; because the local package shares its package identity, SPM resolves it in place of the remote 0.12.1. The patch is a one-line fix to the word-wrap typesetter ([f-132](https://app.fizzy.do/6186238/cards/132)): upstream drew each wrapped fragment past its own range, so the next visual row's leading word appeared duplicated, clipped, at the end of the current row. When bumping CodeEditSourceEditor, check whether the fix has shipped upstream and drop this vendored package if so.
+
 ## Terminal mouse behavior
 
 Mouse **clicks and drags are not forwarded to programs running in the terminal** (e.g.

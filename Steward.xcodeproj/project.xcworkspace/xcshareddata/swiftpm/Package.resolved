@@ -1,5 +1,4 @@
 {
-  "originHash" : "3671c72ddcfe65819803ba47185ff6ed811de6073f4216ab6b80695b54b46808",
   "pins" : [
     {
       "identity" : "codeeditlanguages",
@@ -26,15 +25,6 @@
       "state" : {
         "revision" : "ae69712b08571c4469c2ed5cd38ad9f19439793e",
         "version" : "0.2.3"
-      }
-    },
-    {
-      "identity" : "codeedittextview",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/CodeEditApp/CodeEditTextView.git",
-      "state" : {
-        "revision" : "d7ac3f11f22ec2e820187acce8f3a3fb7aa8ddec",
-        "version" : "0.12.1"
       }
     },
     {
@@ -146,5 +136,5 @@
       }
     }
   ],
-  "version" : 3
+  "version" : 2
 }

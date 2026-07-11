@@ -11,6 +11,12 @@ packages:
   CodeEditSourceEditor:
     url: https://github.com/CodeEditApp/CodeEditSourceEditor
     exactVersion: 0.15.2
+  # Locally vendored, patched CodeEditTextView. CodeEditSourceEditor pulls CodeEditTextView 0.12.1
+  # in transitively; this local package has the same package identity, so SPM resolves it in place
+  # of the remote 0.12.1, applying the word-wrap typesetter fix (f-132). Drop once the fix ships
+  # upstream and CodeEditSourceEditor picks it up.
+  CodeEditTextView:
+    path: Packages/CodeEditTextView
   CodeEditLanguages:
     url: https://github.com/CodeEditApp/CodeEditLanguages
     exactVersion: 0.1.20
@@ -29,6 +35,10 @@ targets:
       - package: CodeEditSourceEditor
       - package: CodeEditLanguages
       - package: MarkdownUI
+      # Force the vendored CodeEditTextView into the graph so its identity overrides the remote
+      # 0.12.1 that CodeEditSourceEditor depends on transitively (f-132 typesetter fix).
+      - package: CodeEditTextView
+        product: CodeEditTextView
     settings:
       base:
         CODE_SIGN_ENTITLEMENTS: Steward/Steward.entitlements
