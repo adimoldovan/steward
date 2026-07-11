@@ -372,6 +372,25 @@ final class FileDocumentStore: ObservableObject {
         }
     }
 
+    /// Re-read *every* cached document against disk — the path-independent counterpart to
+    /// `reconcile`, run when the workspace's file viewer (re)appears rather than off a watcher batch.
+    ///
+    /// The reopened half of Fizzy f-127: the `FileSystemWatcher` is a `@StateObject` on the
+    /// `.id(workspace.id)`-keyed `WorkspaceView`, so switching to another workspace tears it down and
+    /// switching back starts a *fresh* FSEvents stream `SinceNow`. Any edit an agent made to an open
+    /// file while the workspace was deselected fired no event this app ever saw — while the retained
+    /// buffer (owned by `WorkspaceFilesManager`, not the view) lived on stale until the tab was closed
+    /// and reopened. The git/tree panes dodged this because they're rebuilt with the workspace subtree
+    /// and re-read wholesale off their own change tokens; the editor buffers, being retained outside the
+    /// view, had no equivalent — so this gives them one. `reloadFromDisk` keeps the same guards it
+    /// does under `reconcile`: dirty buffers are left untouched, and a file that still matches its
+    /// baseline collapses to a no-op, so reconciling all of a handful of open tabs on appear is cheap.
+    func reconcileAll() {
+        for document in documents.values {
+            document.reloadFromDisk()
+        }
+    }
+
     /// Whether an open file at `url` should be re-read given a watcher batch's `changedPaths`. True
     /// when the batch names the file itself **or any ancestor directory of it**.
     ///

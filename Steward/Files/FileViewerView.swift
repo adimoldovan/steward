@@ -117,6 +117,15 @@ struct FileViewerView: View {
             // terminal pane reaches its pty instead of always saving the editor file window-wide.
             EditorSaveShortcut(focus: focus, save: saveActiveDocument)
         }
+        // Reconcile every open buffer against disk when this viewer (re)appears. The watcher is a
+        // `@StateObject` on the `.id`-keyed `WorkspaceView`, so switching workspaces tears it down and
+        // a switch back starts a fresh FSEvents stream `SinceNow` — any edit made to an open file while
+        // the workspace was deselected fired no `fileChanges` batch, leaving the retained buffer stale
+        // (Fizzy f-127, reopened). Re-reading on appear closes that watcher-was-dead gap; dirty buffers
+        // and unchanged files are left untouched (see `reconcileAll`).
+        .onAppear {
+            documents.reconcileAll()
+        }
         .onReceive(fileChanges) { changedPaths in
             // Refresh every clean cached buffer that changed on disk (the active editor and any
             // background tabs); dirty buffers are left untouched by `reconcile`.

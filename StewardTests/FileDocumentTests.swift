@@ -548,6 +548,73 @@ final class FileDocumentTests: XCTestCase {
         XCTAssertFalse(doc.isDirty)
     }
 
+    /// Reopened Fizzy f-127: while a workspace is deselected its `FileSystemWatcher` is torn down, so
+    /// an out-of-band edit fires no `reconcile` batch. `reconcileAll` — run when the viewer reappears —
+    /// re-reads every clean cached buffer wholesale, picking up a change no watcher event named.
+    func testReconcileAllReloadsCleanBuffersWithoutAnEvent() async throws {
+        let one = try write("one-old", to: "one.txt")
+        let two = try write("two-old", to: "two.txt")
+        let store = FileDocumentStore()
+
+        let docOne = store.document(for: one)
+        let docTwo = store.document(for: two)
+        await docOne.settle()
+        await docTwo.settle()
+
+        // Both files change on disk with no watcher batch delivered — the watcher-was-dead gap.
+        try "one-new".write(to: one, atomically: true, encoding: .utf8)
+        try "two-new".write(to: two, atomically: true, encoding: .utf8)
+
+        store.reconcileAll()
+        await docOne.settle()
+        await docTwo.settle()
+
+        XCTAssertEqual(docOne.text, "one-new", "reconcileAll re-reads every open buffer")
+        XCTAssertEqual(docTwo.text, "two-new", "reconcileAll re-reads every open buffer")
+    }
+
+    /// `reconcileAll` must honor the same dirty guard as `reconcile`: a buffer with unsaved edits keeps
+    /// them even when the file changed on disk, so a workspace switch never silently discards work.
+    func testReconcileAllLeavesDirtyBufferUntouched() async throws {
+        let file = try write("old", to: "doc.txt")
+        let store = FileDocumentStore()
+
+        let doc = store.document(for: file)
+        await doc.settle()
+        doc.text = "my unsaved edits"        // dirty
+
+        try "external".write(to: file, atomically: true, encoding: .utf8)
+        store.reconcileAll()
+        await doc.settle()
+
+        XCTAssertEqual(doc.text, "my unsaved edits", "a dirty buffer keeps its edits")
+        XCTAssertTrue(doc.isDirty)
+    }
+
+    /// `reconcileAll` re-reads every buffer, but an unchanged file must still collapse to a no-op —
+    /// no `@Published` emission (and so no redundant editor re-sync) — via `reloadFromDisk`'s
+    /// `result != savedText` guard. Asserted by counting `$text` emissions, matching the `reconcile`
+    /// no-op test, since the final value is identical with or without the guard.
+    func testReconcileAllOnUnchangedFileFiresNoPublish() async throws {
+        let file = try write("stable", to: "doc.txt")
+        let store = FileDocumentStore()
+
+        let doc = store.document(for: file)
+        await doc.settle()
+
+        var emissions = 0
+        let cancellable = doc.$text.dropFirst().sink { _ in emissions += 1 }
+        defer { cancellable.cancel() }
+
+        // Nothing changed on disk; reconcileAll re-reads anyway.
+        store.reconcileAll()
+        await doc.settle()
+
+        XCTAssertEqual(emissions, 0, "an unchanged re-read must not fire @Published")
+        XCTAssertEqual(doc.text, "stable")
+        XCTAssertFalse(doc.isDirty)
+    }
+
     /// `isAffected` matches a file against its own path and any ancestor directory, but not an
     /// unrelated sibling path that merely shares a textual prefix (`/a/foo` vs `/a/foobar`).
     func testIsAffectedMatchesSelfAndAncestorsOnly() {
