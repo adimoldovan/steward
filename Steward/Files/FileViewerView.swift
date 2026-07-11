@@ -71,7 +71,32 @@ struct FileViewerView: View {
     /// The in-column web browser (card-#131), shown when the Browser tab is active. Owned here so its
     /// retained `WKWebView` survives switching between the Browser tab and a file tab without reloading;
     /// a fresh one per workspace (this view is rebuilt per workspace), which is why nothing persists.
-    @StateObject private var browser = BrowserController()
+    /// Seeded in `init` with the workspace's configured default URL (f-138).
+    @StateObject private var browser: BrowserController
+
+    /// The workspace's configured browser default URL (f-138). Also held as a plain property — not just
+    /// consumed to seed `browser` — so `.onChange` can reconcile the controller when the setting is edited
+    /// for the *currently open* workspace: the `@StateObject`'s seed closure runs only once per view
+    /// identity (pinned by `.id(workspaceRootURL)`), so a same-session change would otherwise be ignored
+    /// until the workspace is re-opened.
+    private let browserURL: String
+
+    init(
+        tabs: FileTabs,
+        documents: FileDocumentStore,
+        changeToken: Int,
+        fileChanges: PassthroughSubject<Set<String>, Never>,
+        focus: PaneFocusModel,
+        browserURL: String
+    ) {
+        _tabs = ObservedObject(wrappedValue: tabs)
+        self.documents = documents
+        self.changeToken = changeToken
+        self.fileChanges = fileChanges
+        self.focus = focus
+        self.browserURL = browserURL
+        _browser = StateObject(wrappedValue: BrowserController(defaultURL: browserURL))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -120,6 +145,13 @@ struct FileViewerView: View {
         } message: { _ in
             Text("Its contents changed since you started editing. Overwriting replaces those changes "
                 + "with your version; reloading discards your edits and loads the version on disk.")
+        }
+        // Reconcile the browser's opening address when this workspace's setting is edited in-session (f-138).
+        // The `@StateObject` seed above runs only once per view identity, so without this a URL configured
+        // before the Browser tab is first opened wouldn't take effect until the workspace re-opened; the
+        // controller ignores the change once it has already loaded, keeping any page the user navigated to.
+        .onChange(of: browserURL) { _, newValue in
+            browser.updateDefaultURLIfUnloaded(newValue)
         }
     }
 

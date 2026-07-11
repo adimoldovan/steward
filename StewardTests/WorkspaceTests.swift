@@ -116,4 +116,38 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(absent.ghCommand)
         XCTAssertEqual(absent.resolvedGhCommand, "gh")
     }
+
+    /// `resolvedBrowserURL` (f-138) defaults to `about:blank` when the field is absent, blank, or
+    /// whitespace-only, trims a set value, and otherwise uses it verbatim — the per-workspace address the
+    /// in-workspace browser opens at.
+    func testResolvedBrowserURLDefaultsAndTrims() {
+        XCTAssertEqual(Workspace(id: "a", name: "Alpha", path: "~/a").resolvedBrowserURL, "about:blank")
+        XCTAssertEqual(
+            Workspace(id: "b", name: "Bravo", path: "~/b", browserURL: "   ").resolvedBrowserURL,
+            "about:blank")
+        XCTAssertEqual(
+            Workspace(id: "c", name: "Charlie", path: "~/c", browserURL: "http://localhost:3000")
+                .resolvedBrowserURL,
+            "http://localhost:3000")
+        XCTAssertEqual(
+            Workspace(id: "d", name: "Delta", path: "~/d", browserURL: "  http://localhost:5173 ")
+                .resolvedBrowserURL,
+            "http://localhost:5173")
+    }
+
+    /// The `browserURL` key decodes from a hand-written config and is nil when absent (the no-migration
+    /// path), so an older `workspaces.json` reads back as the default `about:blank` via `resolvedBrowserURL`.
+    func testBrowserURLRoundTripsThroughCodable() throws {
+        let json = Data("""
+        { "id": "a", "name": "Alpha", "path": "~/a", "browserURL": "http://localhost:3000" }
+        """.utf8)
+        let decoded = try JSONDecoder().decode(Workspace.self, from: json)
+        XCTAssertEqual(decoded.browserURL, "http://localhost:3000")
+        XCTAssertEqual(decoded.resolvedBrowserURL, "http://localhost:3000")
+
+        let absent = try JSONDecoder().decode(
+            Workspace.self, from: Data(#"{ "id": "b", "name": "Bravo", "path": "~/b" }"#.utf8))
+        XCTAssertNil(absent.browserURL)
+        XCTAssertEqual(absent.resolvedBrowserURL, "about:blank")
+    }
 }

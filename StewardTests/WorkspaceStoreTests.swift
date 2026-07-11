@@ -291,7 +291,8 @@ final class WorkspaceStoreTests: XCTestCase {
 
         store.setWorkspaceSettings(
             issuesEnabled: false, pullRequestsFilter: .all,
-            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true, for: "a")
+            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
+            browserURL: nil, for: "a")
 
         let reloaded = WorkspaceStore(configURL: configURL).workspaces
         let a = reloaded.first { $0.id == "a" }
@@ -321,7 +322,8 @@ final class WorkspaceStoreTests: XCTestCase {
 
         store.setWorkspaceSettings(
             issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true, for: "a")
+            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
+            browserURL: nil, for: "a")
 
         let a = WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "a" }
         XCTAssertNil(a?.pullRequestsEnabled)
@@ -337,7 +339,8 @@ final class WorkspaceStoreTests: XCTestCase {
 
         store.setWorkspaceSettings(
             issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .fizzy, fizzyBoardID: "board-123", ghCommand: nil, autoPullOnActivate: true, for: "a")
+            issueSource: .fizzy, fizzyBoardID: "board-123", ghCommand: nil, autoPullOnActivate: true,
+            browserURL: nil, for: "a")
 
         let a = WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "a" }
         XCTAssertEqual(a?.issueSource, .fizzy)
@@ -355,10 +358,12 @@ final class WorkspaceStoreTests: XCTestCase {
 
         store.setWorkspaceSettings(
             issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .github, fizzyBoardID: "", ghCommand: "ghe", autoPullOnActivate: true, for: "a")
+            issueSource: .github, fizzyBoardID: "", ghCommand: "ghe", autoPullOnActivate: true,
+            browserURL: nil, for: "a")
         store.setWorkspaceSettings(
             issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true, for: "b")
+            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
+            browserURL: nil, for: "b")
 
         let reloaded = WorkspaceStore(configURL: configURL).workspaces
         let a = reloaded.first { $0.id == "a" }
@@ -421,7 +426,8 @@ final class WorkspaceStoreTests: XCTestCase {
 
         store.setWorkspaceSettings(
             issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: false, for: "a")
+            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: false,
+            browserURL: nil, for: "a")
 
         let reloaded = WorkspaceStore(configURL: configURL).workspaces
         let a = reloaded.first { $0.id == "a" }
@@ -433,6 +439,31 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertTrue(b?.autoPullsOnActivate ?? false)
     }
 
+    /// `setWorkspaceSettings` persists the browser default URL (f-138) for the targeted workspace and it
+    /// round-trips through a reload; a nil (blank field) drops the key and reads back as `about:blank`.
+    func testSetWorkspaceSettingsPersistsBrowserURL() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
+        store.add(Workspace(id: "b", name: "Bravo", path: "~/b"))
+
+        store.setWorkspaceSettings(
+            issuesEnabled: true, pullRequestsFilter: .mine,
+            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
+            browserURL: "http://localhost:3000", for: "a")
+        store.setWorkspaceSettings(
+            issuesEnabled: true, pullRequestsFilter: .mine,
+            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
+            browserURL: nil, for: "b")
+
+        let reloaded = WorkspaceStore(configURL: configURL).workspaces
+        let a = reloaded.first { $0.id == "a" }
+        XCTAssertEqual(a?.browserURL, "http://localhost:3000")
+        XCTAssertEqual(a?.resolvedBrowserURL, "http://localhost:3000")
+        let b = reloaded.first { $0.id == "b" }
+        XCTAssertNil(b?.browserURL)
+        XCTAssertEqual(b?.resolvedBrowserURL, "about:blank")
+    }
+
     /// `setWorkspaceSettings` for an unknown id is a no-op — it neither crashes nor rewrites the file.
     func testSetIssueSettingsUnknownIDIsNoOp() {
         let store = WorkspaceStore(configURL: configURL)
@@ -440,7 +471,8 @@ final class WorkspaceStoreTests: XCTestCase {
 
         store.setWorkspaceSettings(
             issuesEnabled: false, pullRequestsFilter: .noPullRequests,
-            issueSource: .fizzy, fizzyBoardID: "x", ghCommand: "ghe", autoPullOnActivate: true, for: "missing")
+            issueSource: .fizzy, fizzyBoardID: "x", ghCommand: "ghe", autoPullOnActivate: true,
+            browserURL: nil, for: "missing")
 
         let a = WorkspaceStore(configURL: configURL).workspaces.first
         XCTAssertNil(a?.issuesEnabled)
@@ -457,7 +489,8 @@ final class WorkspaceStoreTests: XCTestCase {
 
         store.setWorkspaceSettings(
             issuesEnabled: false, pullRequestsFilter: .noPullRequests,
-            issueSource: .fizzy, fizzyBoardID: "x", ghCommand: "ghe", autoPullOnActivate: true, for: "a")
+            issueSource: .fizzy, fizzyBoardID: "x", ghCommand: "ghe", autoPullOnActivate: true,
+            browserURL: nil, for: "a")
 
         XCTAssertEqual(try String(contentsOf: configURL, encoding: .utf8), "{ not valid json5 [")
     }

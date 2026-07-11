@@ -95,6 +95,12 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// never merges or touches a diverged/detached tree; failures are silent (see `GitPullService`).
     var autoPullOnActivate: Bool?
 
+    /// The address the in-workspace browser (f-131) opens at for this workspace (f-138) — a local dev
+    /// server is the common case. Set from the per-workspace settings sheet. Absent in hand-written/older
+    /// configs, so it decodes to nil, which reads as `about:blank` (a blank page) — read
+    /// `resolvedBrowserURL` for the nil/blank-collapsed value.
+    var browserURL: String?
+
     init(
         id: String = UUID().uuidString,
         name: String,
@@ -110,7 +116,8 @@ struct Workspace: Identifiable, Codable, Hashable {
         issueSource: IssueSource? = nil,
         fizzyBoardID: String? = nil,
         archivedAt: Date? = nil,
-        autoPullOnActivate: Bool? = nil
+        autoPullOnActivate: Bool? = nil,
+        browserURL: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -127,6 +134,7 @@ struct Workspace: Identifiable, Codable, Hashable {
         self.fizzyBoardID = fizzyBoardID
         self.archivedAt = archivedAt
         self.autoPullOnActivate = autoPullOnActivate
+        self.browserURL = browserURL
     }
 
     /// Whether this worktree is archived (#89) — has an `archivedAt` timestamp. Archived worktrees are
@@ -160,6 +168,16 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// workspace that never touched the setting) reads as *on*. Keeps every reader from re-spelling the
     /// `?? true` default.
     var autoPullsOnActivate: Bool { autoPullOnActivate ?? true }
+
+    /// The address the in-workspace browser opens at for this workspace (f-138), collapsing the optional
+    /// `browserURL` to a concrete value: trimmed of surrounding whitespace, and falling back to
+    /// `about:blank` when unset or blank — so a field left empty (or holding only spaces) opens a blank
+    /// page rather than a malformed address. Keeps every reader from re-spelling the default.
+    var resolvedBrowserURL: String {
+        guard let trimmed = browserURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return "about:blank" }
+        return trimmed
+    }
 
     /// Whether the GitHub pull-requests pane should fetch and show for this workspace — true unless the
     /// filter resolves to `.noPullRequests` (#99). Layout code reads this to gate the pane's presence;

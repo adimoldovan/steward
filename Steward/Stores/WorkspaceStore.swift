@@ -341,6 +341,7 @@ final class WorkspaceStore: ObservableObject {
         fizzyBoardID: String,
         ghCommand: String?,
         autoPullOnActivate: Bool,
+        browserURL: String?,
         for id: Workspace.ID
     ) {
         guard canMutate, let index = workspaces.firstIndex(where: { $0.id == id }) else { return }
@@ -351,6 +352,7 @@ final class WorkspaceStore: ObservableObject {
         workspaces[index].fizzyBoardID = fizzyBoardID
         workspaces[index].ghCommand = ghCommand
         workspaces[index].autoPullOnActivate = autoPullOnActivate
+        workspaces[index].browserURL = browserURL
         save()
     }
 

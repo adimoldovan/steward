@@ -6,7 +6,7 @@ import WebKit
 /// the page it has loaded — survives every switch between the Browser tab and a file tab (the
 /// representable below vends this same instance rather than rebuilding one). A fresh controller is
 /// created per workspace, which is why nothing here is persisted: the browser deliberately starts at
-/// `defaultURL` each time a workspace opens.
+/// the workspace's configured default URL (f-138, `about:blank` when unset) each time a workspace opens.
 ///
 /// `canGoBack`/`canGoForward`/`isLoading` are mirrored from the web view via KVO so the toolbar
 /// buttons enable/disable live, and `urlString` is kept in step with the web view's real URL as
@@ -50,9 +50,11 @@ final class BrowserController: NSObject, ObservableObject {
     /// the Browser tab never reloads the page.
     let webView = WKWebView()
 
-    /// The URL a workspace's browser opens at (card-#131). A local dev server is the common case; the
-    /// address bar navigates anywhere from there.
-    static let defaultURL = "http://localhost:3000"
+    /// The fallback address the browser opens at when a workspace configures none (f-138). A blank page,
+    /// so a workspace whose browser is never pointed at anything doesn't hit an absent dev server. In
+    /// practice `FileViewerView` builds each controller with the workspace's `resolvedBrowserURL`, which
+    /// collapses to this same `about:blank`; this parameter default only backs a bare `BrowserController()`.
+    static let defaultURL = "about:blank"
 
     /// KVO tokens for the mirrored web-view properties, held for the controller's lifetime.
     private var observations: [NSKeyValueObservation] = []
@@ -100,6 +102,16 @@ final class BrowserController: NSObject, ObservableObject {
         load(urlString)
     }
 
+    /// Point the browser at a new default address (f-138) — but only while the initial load hasn't fired
+    /// yet, so a per-workspace URL configured *before* the Browser tab is first opened takes effect on that
+    /// first open. Once the browser has loaded (the user may have navigated elsewhere), a later settings
+    /// change is deliberately ignored here — it applies the next time the workspace opens, matching the
+    /// retained-web-view model. A no-op when the address is unchanged.
+    func updateDefaultURLIfUnloaded(_ url: String) {
+        guard !hasLoadedInitial, url != urlString else { return }
+        urlString = url
+    }
+
     /// Navigate to whatever is currently in the address bar (the `TextField`'s `onSubmit`). Reflects
     /// the canonical URL back into the field immediately (`localhost:3000` → `http://localhost:3000/`),
     /// since the focus gate otherwise leaves the raw typed text showing until the next navigation.
@@ -111,8 +123,8 @@ final class BrowserController: NSObject, ObservableObject {
     }
 
     /// Load `string` if it forms a usable URL, normalizing a missing scheme (`localhost:3000` →
-    /// `http://localhost:3000`). An empty or schemeless-hostless string is ignored rather than loading
-    /// `about:blank`.
+    /// `http://localhost:3000`) and accepting host-less `about:` URLs verbatim (`about:blank`, f-138). An
+    /// empty string, or a schemeless-hostless one, is ignored rather than loaded.
     func load(_ string: String) {
         guard let url = Self.normalizedURL(from: string) else { return }
         loadError = nil
@@ -146,6 +158,12 @@ final class BrowserController: NSObject, ObservableObject {
     static func normalizedURL(from raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        // `about:` URLs (notably the default `about:blank`, f-138) are schemed but host-less — WebKit
+        // renders them natively — so accept them as-is rather than prefixing `http://` and then rejecting
+        // them for having no host.
+        if trimmed.range(of: "^about:", options: [.regularExpression, .caseInsensitive]) != nil {
+            return URL(string: trimmed)
+        }
         // Treat the string as already-schemed only when it *starts* with `scheme://` — so `localhost:3000`
         // (a host:port, not a scheme) and `example.com/r?u=http://x` (a `://` buried in the query) both
         // still get an `http://` prefix, while `http://…`/`https://…` are left as typed.

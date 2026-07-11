@@ -70,9 +70,40 @@ final class BrowserControllerTests: XCTestCase {
         XCTAssertTrue(controller.hasLoadedInitial, "the guard stays set, so no second load fires")
     }
 
+    /// `updateDefaultURLIfUnloaded` repoints the address before the first load (a per-workspace URL
+    /// configured before the Browser tab is opened, f-138), so the pending initial load uses it.
+    func testUpdateDefaultURLBeforeInitialLoadTakesEffect() {
+        let controller = BrowserController(defaultURL: "about:blank")
+        controller.updateDefaultURLIfUnloaded("http://localhost:3000")
+        XCTAssertEqual(controller.urlString, "http://localhost:3000")
+    }
+
+    /// Once the browser has loaded, `updateDefaultURLIfUnloaded` is a no-op — a later settings change
+    /// must not yank the user off whatever page they navigated to (the retained-web-view model).
+    func testUpdateDefaultURLAfterInitialLoadIsIgnored() {
+        let controller = BrowserController(defaultURL: "about:blank")
+        controller.loadInitialIfNeeded()
+        controller.updateDefaultURLIfUnloaded("http://localhost:3000")
+        XCTAssertEqual(controller.urlString, "about:blank", "an already-loaded browser keeps its address")
+    }
+
     /// The default URL normalizes to itself — the browser's opening page is loadable.
     func testDefaultURLIsLoadable() {
         XCTAssertNotNil(BrowserController.normalizedURL(from: BrowserController.defaultURL))
+    }
+
+    /// `about:blank` (the default, f-138) is a schemed but host-less URL — it must be accepted as-is,
+    /// not prefixed with `http://` and then rejected for having no host.
+    func testAboutBlankIsAcceptedVerbatim() {
+        let url = BrowserController.normalizedURL(from: "about:blank")
+        XCTAssertEqual(url?.absoluteString, "about:blank")
+        XCTAssertEqual(url?.scheme, "about")
+    }
+
+    /// The `about:` handling ignores surrounding whitespace and scheme case, like the other paths.
+    func testAboutSchemeTrimmedAndCaseInsensitive() {
+        XCTAssertEqual(BrowserController.normalizedURL(from: "  about:blank ")?.absoluteString, "about:blank")
+        XCTAssertEqual(BrowserController.normalizedURL(from: "ABOUT:blank")?.scheme?.lowercased(), "about")
     }
 
     // MARK: - User Agent presets (card-#131)

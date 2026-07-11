@@ -113,6 +113,7 @@ struct WorkspaceView: View {
                     issueSource: issueSource,
                     fizzyBoardID: fizzyBoardID,
                     gh: workspace.resolvedGhCommand,
+                    browserDefaultURL: workspace.resolvedBrowserURL,
                     onOpenIssueInWorktree: onOpenIssueInWorktree,
                     onOpenPullRequestInWorktree: onOpenPullRequestInWorktree
                 ) {
@@ -326,6 +327,11 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// and pull-requests panes; the Fizzy issues source ignores it.
     let gh: String
 
+    /// The address the in-workspace browser opens at for this workspace (f-138) — the workspace's
+    /// `resolvedBrowserURL` (`about:blank` unless configured). Forwarded to `FileViewerView`, which seeds
+    /// its `BrowserController` with it.
+    let browserDefaultURL: String
+
     /// Issues-pane "open in a new worktree" action (#80, #96), forwarded to `IssuesView`; nil hides that
     /// context menu item. Shared by both sources — a Fizzy card opens in a worktree just like a GitHub
     /// issue (#96).
@@ -349,6 +355,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         issueSource: IssueSource,
         fizzyBoardID: String?,
         gh: String,
+        browserDefaultURL: String,
         onOpenIssueInWorktree: ((Issue) -> Void)?,
         onOpenPullRequestInWorktree: ((GitHubPullRequest) -> Void)?,
         @ViewBuilder terminals: () -> Terminals
@@ -366,6 +373,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         self.issueSource = issueSource
         self.fizzyBoardID = fizzyBoardID
         self.gh = gh
+        self.browserDefaultURL = browserDefaultURL
         self.onOpenIssueInWorktree = onOpenIssueInWorktree
         self.onOpenPullRequestInWorktree = onOpenPullRequestInWorktree
         self.terminals = terminals()
@@ -432,7 +440,8 @@ private struct WorkspaceSplit<Terminals: View>: View {
             documents: documents,
             changeToken: watcher.changeCount,
             fileChanges: watcher.fileChanges,
-            focus: focus
+            focus: focus,
+            browserURL: browserDefaultURL
         )
         .paneHighlight(.editor, focus: focus)
     }

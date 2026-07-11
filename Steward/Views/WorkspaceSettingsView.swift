@@ -24,6 +24,7 @@ struct WorkspaceSettingsView: View {
         _ fizzyBoardID: String,
         _ ghCommand: String?,
         _ autoPullOnActivate: Bool,
+        _ browserURL: String?,
         _ commands: [WorkspaceCommand]
     ) -> Void
 
@@ -53,6 +54,10 @@ struct WorkspaceSettingsView: View {
     /// workspace). When on, the workspace fast-forward-pulls its branch from origin on activation.
     @State private var autoPullOnActivate: Bool
 
+    /// The browser default-URL field (f-138): the address the in-workspace browser opens at. Seeded from
+    /// the stored value; empty means "use the default `about:blank`".
+    @State private var browserURL: String
+
     /// The workspace's custom commands (f-105), seeded from `commandList` and edited in place by the
     /// Commands section's add/edit/delete. Like the other fields, changes stay local until Done, so
     /// Cancel discards them. Commands are keyed by position (no id), matching how the bar renders them.
@@ -71,6 +76,7 @@ struct WorkspaceSettingsView: View {
             _ fizzyBoardID: String,
             _ ghCommand: String?,
             _ autoPullOnActivate: Bool,
+            _ browserURL: String?,
             _ commands: [WorkspaceCommand]
         ) -> Void
     ) {
@@ -82,6 +88,7 @@ struct WorkspaceSettingsView: View {
         _fizzyBoardID = State(initialValue: workspace.fizzyBoardID ?? "")
         _ghCommand = State(initialValue: workspace.ghCommand ?? "")
         _autoPullOnActivate = State(initialValue: workspace.autoPullsOnActivate)
+        _browserURL = State(initialValue: workspace.browserURL ?? "")
         _commands = State(initialValue: workspace.commandList)
     }
 
@@ -148,6 +155,16 @@ struct WorkspaceSettingsView: View {
                     Text("When this workspace becomes active, fast-forward its current branch from origin if that branch tracks an upstream. Only ever fast-forwards (never merges) and does nothing on a diverged or untracked branch; failures are silent.")
                 }
 
+                // The in-workspace browser's opening address (f-138): its own section, since it drives the
+                // Browser tab rather than any GitHub/git behaviour above.
+                Section {
+                    TextField("Default URL", text: $browserURL, prompt: Text("about:blank"))
+                } header: {
+                    Text("Browser")
+                } footer: {
+                    Text("The address the Browser tab opens at when this workspace opens, e.g. http://localhost:3000 for a local dev server. Leave blank for about:blank.")
+                }
+
                 // The commands the bar shows between the two terminals (f-105). This is the one place to
                 // add/edit/remove them — the bar's "+" opens this sheet — so a mistyped command no longer
                 // needs a hand-edit of the JSON.
@@ -180,7 +197,7 @@ struct WorkspaceSettingsView: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Done") {
-                    onSave(issuesEnabled, pullRequestsFilter, issueSource, trimmedBoardID, trimmedGhCommand, autoPullOnActivate, commands)
+                    onSave(issuesEnabled, pullRequestsFilter, issueSource, trimmedBoardID, trimmedGhCommand, autoPullOnActivate, trimmedBrowserURL, commands)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -258,6 +275,13 @@ struct WorkspaceSettingsView: View {
     /// `ghCommand` key (reverting to the default `gh`) rather than persisting `""` or a stray space.
     private var trimmedGhCommand: String? {
         let trimmed = ghCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// The browser URL trimmed and collapsed to nil when blank (f-138) — so an emptied field drops the
+    /// `browserURL` key (reverting to the default `about:blank`) rather than persisting `""` or a stray space.
+    private var trimmedBrowserURL: String? {
+        let trimmed = browserURL.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
 
