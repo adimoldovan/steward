@@ -612,16 +612,8 @@ struct WorkspaceListView: View {
         // settings fields through `store.setWorkspaceSettings` and the commands through `store.setCommands`
         // — two focused writes that the store publishes, so the detail's panes react immediately.
         .sheet(item: $settingsWorkspace) { workspace in
-            WorkspaceSettingsView(workspace: workspace) { issuesEnabled, pullRequestsFilter, issueSource, fizzyBoardID, ghCommand, autoPullOnActivate, browserURL, commands in
-                store.setWorkspaceSettings(
-                    issuesEnabled: issuesEnabled,
-                    pullRequestsFilter: pullRequestsFilter,
-                    issueSource: issueSource,
-                    fizzyBoardID: fizzyBoardID,
-                    ghCommand: ghCommand,
-                    autoPullOnActivate: autoPullOnActivate,
-                    browserURL: browserURL,
-                    for: workspace.id)
+            WorkspaceSettingsView(workspace: workspace) { settings, commands in
+                store.setWorkspaceSettings(settings, for: workspace.id)
                 // Only rewrite commands when they actually changed, so a settings-only Done doesn't
                 // trigger a second file write and detail re-publish for an untouched command list.
                 if commands != workspace.commandList {

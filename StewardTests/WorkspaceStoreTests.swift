@@ -290,9 +290,11 @@ final class WorkspaceStoreTests: XCTestCase {
         store.add(Workspace(id: "b", name: "Bravo", path: "~/b"))
 
         store.setWorkspaceSettings(
-            issuesEnabled: false, pullRequestsFilter: .all,
-            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
-            browserURL: nil, for: "a")
+            WorkspaceSettings(
+                issuesEnabled: false, pullRequestsFilter: .all,
+                issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
+                browserURL: nil),
+            for: "a")
 
         let reloaded = WorkspaceStore(configURL: configURL).workspaces
         let a = reloaded.first { $0.id == "a" }
@@ -321,9 +323,11 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(store.workspaces.first?.resolvedPullRequestsFilter, .noPullRequests)
 
         store.setWorkspaceSettings(
-            issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
-            browserURL: nil, for: "a")
+            WorkspaceSettings(
+                issuesEnabled: true, pullRequestsFilter: .mine,
+                issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
+                browserURL: nil),
+            for: "a")
 
         let a = WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "a" }
         XCTAssertNil(a?.pullRequestsEnabled)
@@ -338,9 +342,11 @@ final class WorkspaceStoreTests: XCTestCase {
         store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
 
         store.setWorkspaceSettings(
-            issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .fizzy, fizzyBoardID: "board-123", ghCommand: nil, autoPullOnActivate: true,
-            browserURL: nil, for: "a")
+            WorkspaceSettings(
+                issuesEnabled: true, pullRequestsFilter: .mine,
+                issueSource: .fizzy, fizzyBoardID: "board-123", ghCommand: nil, autoPullOnActivate: true,
+                browserURL: nil),
+            for: "a")
 
         let a = WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "a" }
         XCTAssertEqual(a?.issueSource, .fizzy)
@@ -357,13 +363,17 @@ final class WorkspaceStoreTests: XCTestCase {
         store.add(Workspace(id: "b", name: "Bravo", path: "~/b"))
 
         store.setWorkspaceSettings(
-            issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .github, fizzyBoardID: "", ghCommand: "ghe", autoPullOnActivate: true,
-            browserURL: nil, for: "a")
+            WorkspaceSettings(
+                issuesEnabled: true, pullRequestsFilter: .mine,
+                issueSource: .github, fizzyBoardID: "", ghCommand: "ghe", autoPullOnActivate: true,
+                browserURL: nil),
+            for: "a")
         store.setWorkspaceSettings(
-            issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
-            browserURL: nil, for: "b")
+            WorkspaceSettings(
+                issuesEnabled: true, pullRequestsFilter: .mine,
+                issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
+                browserURL: nil),
+            for: "b")
 
         let reloaded = WorkspaceStore(configURL: configURL).workspaces
         let a = reloaded.first { $0.id == "a" }
@@ -425,9 +435,11 @@ final class WorkspaceStoreTests: XCTestCase {
         store.add(Workspace(id: "b", name: "Bravo", path: "~/b"))
 
         store.setWorkspaceSettings(
-            issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: false,
-            browserURL: nil, for: "a")
+            WorkspaceSettings(
+                issuesEnabled: true, pullRequestsFilter: .mine,
+                issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: false,
+                browserURL: nil),
+            for: "a")
 
         let reloaded = WorkspaceStore(configURL: configURL).workspaces
         let a = reloaded.first { $0.id == "a" }
@@ -447,13 +459,17 @@ final class WorkspaceStoreTests: XCTestCase {
         store.add(Workspace(id: "b", name: "Bravo", path: "~/b"))
 
         store.setWorkspaceSettings(
-            issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
-            browserURL: "http://localhost:3000", for: "a")
+            WorkspaceSettings(
+                issuesEnabled: true, pullRequestsFilter: .mine,
+                issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
+                browserURL: "http://localhost:3000"),
+            for: "a")
         store.setWorkspaceSettings(
-            issuesEnabled: true, pullRequestsFilter: .mine,
-            issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
-            browserURL: nil, for: "b")
+            WorkspaceSettings(
+                issuesEnabled: true, pullRequestsFilter: .mine,
+                issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
+                browserURL: nil),
+            for: "b")
 
         let reloaded = WorkspaceStore(configURL: configURL).workspaces
         let a = reloaded.first { $0.id == "a" }
@@ -470,9 +486,11 @@ final class WorkspaceStoreTests: XCTestCase {
         store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
 
         store.setWorkspaceSettings(
-            issuesEnabled: false, pullRequestsFilter: .noPullRequests,
-            issueSource: .fizzy, fizzyBoardID: "x", ghCommand: "ghe", autoPullOnActivate: true,
-            browserURL: nil, for: "missing")
+            WorkspaceSettings(
+                issuesEnabled: false, pullRequestsFilter: .noPullRequests,
+                issueSource: .fizzy, fizzyBoardID: "x", ghCommand: "ghe", autoPullOnActivate: true,
+                browserURL: nil),
+            for: "missing")
 
         let a = WorkspaceStore(configURL: configURL).workspaces.first
         XCTAssertNil(a?.issuesEnabled)
@@ -488,9 +506,11 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertFalse(store.canMutate)
 
         store.setWorkspaceSettings(
-            issuesEnabled: false, pullRequestsFilter: .noPullRequests,
-            issueSource: .fizzy, fizzyBoardID: "x", ghCommand: "ghe", autoPullOnActivate: true,
-            browserURL: nil, for: "a")
+            WorkspaceSettings(
+                issuesEnabled: false, pullRequestsFilter: .noPullRequests,
+                issueSource: .fizzy, fizzyBoardID: "x", ghCommand: "ghe", autoPullOnActivate: true,
+                browserURL: nil),
+            for: "a")
 
         XCTAssertEqual(try String(contentsOf: configURL, encoding: .utf8), "{ not valid json5 [")
     }

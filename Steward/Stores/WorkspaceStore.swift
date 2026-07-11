@@ -334,25 +334,16 @@ final class WorkspaceStore: ObservableObject {
     ///
     /// `autoPullOnActivate` (f-103) is whether this workspace fast-forward-pulls from origin when it
     /// becomes active; stored as a plain bool from the sheet's toggle.
-    func setWorkspaceSettings(
-        issuesEnabled: Bool,
-        pullRequestsFilter: PullRequestFilter,
-        issueSource: IssueSource,
-        fizzyBoardID: String,
-        ghCommand: String?,
-        autoPullOnActivate: Bool,
-        browserURL: String?,
-        for id: Workspace.ID
-    ) {
+    func setWorkspaceSettings(_ settings: WorkspaceSettings, for id: Workspace.ID) {
         guard canMutate, let index = workspaces.firstIndex(where: { $0.id == id }) else { return }
-        workspaces[index].issuesEnabled = issuesEnabled
-        workspaces[index].pullRequestsFilter = pullRequestsFilter
+        workspaces[index].issuesEnabled = settings.issuesEnabled
+        workspaces[index].pullRequestsFilter = settings.pullRequestsFilter
         workspaces[index].pullRequestsEnabled = nil
-        workspaces[index].issueSource = issueSource
-        workspaces[index].fizzyBoardID = fizzyBoardID
-        workspaces[index].ghCommand = ghCommand
-        workspaces[index].autoPullOnActivate = autoPullOnActivate
-        workspaces[index].browserURL = browserURL
+        workspaces[index].issueSource = settings.issueSource
+        workspaces[index].fizzyBoardID = settings.fizzyBoardID
+        workspaces[index].ghCommand = settings.ghCommand
+        workspaces[index].autoPullOnActivate = settings.autoPullOnActivate
+        workspaces[index].browserURL = settings.browserURL
         save()
     }
 

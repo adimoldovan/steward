@@ -17,16 +17,7 @@ struct WorkspaceSettingsView: View {
     /// Persist the edited settings (#94, #95) and command list (f-105). Supplied by `WorkspaceListView`
     /// (which owns the store); it captures the workspace id so a change writes to the right entry. Called
     /// only on Done.
-    let onSave: (
-        _ issuesEnabled: Bool,
-        _ pullRequestsFilter: PullRequestFilter,
-        _ issueSource: IssueSource,
-        _ fizzyBoardID: String,
-        _ ghCommand: String?,
-        _ autoPullOnActivate: Bool,
-        _ browserURL: String?,
-        _ commands: [WorkspaceCommand]
-    ) -> Void
+    let onSave: (_ settings: WorkspaceSettings, _ commands: [WorkspaceCommand]) -> Void
 
     @Environment(\.dismiss) private var dismiss
 
@@ -69,16 +60,7 @@ struct WorkspaceSettingsView: View {
 
     init(
         workspace: Workspace,
-        onSave: @escaping (
-            _ issuesEnabled: Bool,
-            _ pullRequestsFilter: PullRequestFilter,
-            _ issueSource: IssueSource,
-            _ fizzyBoardID: String,
-            _ ghCommand: String?,
-            _ autoPullOnActivate: Bool,
-            _ browserURL: String?,
-            _ commands: [WorkspaceCommand]
-        ) -> Void
+        onSave: @escaping (_ settings: WorkspaceSettings, _ commands: [WorkspaceCommand]) -> Void
     ) {
         self.workspace = workspace
         self.onSave = onSave
@@ -197,7 +179,16 @@ struct WorkspaceSettingsView: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Done") {
-                    onSave(issuesEnabled, pullRequestsFilter, issueSource, trimmedBoardID, trimmedGhCommand, autoPullOnActivate, trimmedBrowserURL, commands)
+                    onSave(
+                        WorkspaceSettings(
+                            issuesEnabled: issuesEnabled,
+                            pullRequestsFilter: pullRequestsFilter,
+                            issueSource: issueSource,
+                            fizzyBoardID: trimmedBoardID,
+                            ghCommand: trimmedGhCommand,
+                            autoPullOnActivate: autoPullOnActivate,
+                            browserURL: trimmedBrowserURL),
+                        commands)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
