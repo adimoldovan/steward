@@ -373,27 +373,33 @@ private struct FileTabBar: View {
         HStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
-                    // The always-present Browser tab (card-#131), pinned leftmost. Switches the column to
-                    // the web browser; unlike file tabs it can't be closed, so the browser is always reachable.
-                    BrowserTabChip(
-                        isActive: tabs.isBrowserActive,
-                        onSelect: { tabs.showBrowser() }
-                    )
-                    ForEach(Array(tabs.tabs.enumerated()), id: \.element.id) { _, tab in
-                        Divider()
+                    ForEach(Array(tabs.tabs.enumerated()), id: \.element.id) { index, tab in
+                        if index > 0 { Divider() }
                         chip(for: tab)
                     }
                 }
             }
-            // The markdown-preview toggle (#42), pinned to the trailing edge and shown only when the
-            // active tab is a markdown file — it's meaningless for other files, so it stays out of the
-            // way until it applies. It binds to *that file's* `FileDocument.isMarkdownPreviewEnabled`
-            // (Fizzy f-69), so the toggle reflects and controls only the active file's preview, never a
-            // shared app-wide flag.
+            // The markdown-preview toggle (#42), shown only when the active tab is a markdown file — it's
+            // meaningless for other files, so it stays out of the way until it applies. It binds to *that
+            // file's* `FileDocument.isMarkdownPreviewEnabled` (Fizzy f-69), so the toggle reflects and
+            // controls only the active file's preview, never a shared app-wide flag.
             if let url = activeMarkdownURL {
                 Divider().frame(height: 16)
                 MarkdownPreviewToggle(document: documents.document(for: url))
             }
+            // The always-present Browser tab (card-#135), pinned to the trailing edge *outside* the
+            // scroll view so it stays visible however many file tabs are open. Switches the column to the
+            // web browser; unlike file tabs it can't be closed, so the browser is always reachable. Its
+            // leading divider is drawn only when file tabs are open (the markdown toggle to its left, when
+            // shown, always implies an open tab) — with no files open it would otherwise float against the
+            // empty tab area.
+            if !tabs.tabs.isEmpty {
+                Divider()
+            }
+            BrowserTabChip(
+                isActive: tabs.isBrowserActive,
+                onSelect: { tabs.showBrowser() }
+            )
         }
         .frame(height: 30)
         .background(.bar)
@@ -616,9 +622,9 @@ private struct DiffTabChip: View {
 }
 
 /// The always-present "Browser" tab in `FileTabBar` (card-#131): a globe glyph and the label, pinned
-/// leftmost. Switches the file-viewer column to the web browser. Unlike the file and diff chips it has
-/// no close button — the browser is a persistent mode, not a document you open and close — and no
-/// preview/pin distinction, so it's the simplest of the three chips.
+/// to the trailing edge (card-#135). Switches the file-viewer column to the web browser. Unlike the
+/// file and diff chips it has no close button — the browser is a persistent mode, not a document you
+/// open and close — and no preview/pin distinction, so it's the simplest of the three chips.
 private struct BrowserTabChip: View {
     let isActive: Bool
     let onSelect: () -> Void
