@@ -454,4 +454,82 @@ final class FileTabsTests: XCTestCase {
 
         XCTAssertEqual(tabs.active, .file(a))
     }
+
+    // MARK: - Browser tab (card-#131)
+
+    /// A fresh tab set starts on the files, never the browser.
+    func testBrowserInactiveByDefault() {
+        XCTAssertFalse(FileTabs().isBrowserActive)
+    }
+
+    /// `showBrowser` switches the column to the browser while leaving the active file tab intact, so
+    /// switching back returns to it.
+    func testShowBrowserActivatesBrowserKeepingActiveTab() {
+        let tabs = FileTabs()
+        tabs.open(a)
+        tabs.showBrowser()
+
+        XCTAssertTrue(tabs.isBrowserActive)
+        XCTAssertEqual(tabs.active, .file(a), "the active file tab is preserved behind the browser")
+    }
+
+    /// Opening a file leaves the browser — you always see the file you just opened.
+    func testOpenLeavesBrowser() {
+        let tabs = FileTabs()
+        tabs.showBrowser()
+        tabs.open(a)
+
+        XCTAssertFalse(tabs.isBrowserActive)
+    }
+
+    /// Pinning a file in a new tab also leaves the browser.
+    func testOpenInNewTabLeavesBrowser() {
+        let tabs = FileTabs()
+        tabs.showBrowser()
+        tabs.openInNewTab(a)
+
+        XCTAssertFalse(tabs.isBrowserActive)
+    }
+
+    /// Opening a diff leaves the browser, same as opening a file.
+    func testOpenDiffLeavesBrowser() {
+        let tabs = FileTabs()
+        tabs.showBrowser()
+        tabs.openDiff(DiffSource(repositoryRoot: URL(fileURLWithPath: "/tmp"), path: "b.txt", staged: false, untracked: false))
+
+        XCTAssertFalse(tabs.isBrowserActive)
+    }
+
+    /// Clicking a file tab (activate) leaves the browser and shows that tab.
+    func testActivateLeavesBrowser() {
+        let tabs = FileTabs()
+        tabs.openInNewTab(a)
+        tabs.showBrowser()
+        tabs.activate(.file(a))
+
+        XCTAssertFalse(tabs.isBrowserActive)
+        XCTAssertEqual(tabs.active, .file(a))
+    }
+
+    /// Double-clicking a tab (pin) leaves the browser.
+    func testPinLeavesBrowser() {
+        let tabs = FileTabs()
+        tabs.open(a)
+        tabs.showBrowser()
+        tabs.pin(.file(a))
+
+        XCTAssertFalse(tabs.isBrowserActive)
+    }
+
+    /// Closing a background tab while the browser is showing must NOT yank the user out of the
+    /// browser — only opening/selecting a file does.
+    func testCloseKeepsBrowserActive() {
+        let tabs = FileTabs()
+        tabs.openInNewTab(a)
+        tabs.openInNewTab(b)
+        tabs.showBrowser()
+        tabs.close(a)
+
+        XCTAssertTrue(tabs.isBrowserActive)
+    }
 }

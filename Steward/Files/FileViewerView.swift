@@ -68,13 +68,22 @@ struct FileViewerView: View {
     /// instead of silently clobbering the external change.
     @State private var saveConflict: FileDocument?
 
+    /// The in-column web browser (card-#131), shown when the Browser tab is active. Owned here so its
+    /// retained `WKWebView` survives switching between the Browser tab and a file tab without reloading;
+    /// a fresh one per workspace (this view is rebuilt per workspace), which is why nothing persists.
+    @StateObject private var browser = BrowserController()
+
     var body: some View {
         VStack(spacing: 0) {
-            if !tabs.tabs.isEmpty {
-                FileTabBar(tabs: tabs, documents: documents)
-                Divider()
+            // The tab bar is always present now that it carries the always-available Browser tab
+            // (card-#131), even with no files open — so the browser is reachable from the empty state.
+            FileTabBar(tabs: tabs, documents: documents)
+            Divider()
+            if tabs.isBrowserActive {
+                BrowserPane(controller: browser)
+            } else {
+                previewContent
             }
-            previewContent
         }
         .background {
             // Cmd-S saves the active file, but only while the *editor* pane holds focus (#24). A
@@ -364,8 +373,14 @@ private struct FileTabBar: View {
         HStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
-                    ForEach(Array(tabs.tabs.enumerated()), id: \.element.id) { index, tab in
-                        if index > 0 { Divider() }
+                    // The always-present Browser tab (card-#131), pinned leftmost. Switches the column to
+                    // the web browser; unlike file tabs it can't be closed, so the browser is always reachable.
+                    BrowserTabChip(
+                        isActive: tabs.isBrowserActive,
+                        onSelect: { tabs.showBrowser() }
+                    )
+                    ForEach(Array(tabs.tabs.enumerated()), id: \.element.id) { _, tab in
+                        Divider()
                         chip(for: tab)
                     }
                 }
@@ -436,7 +451,9 @@ private struct FileTabBar: View {
     /// names the `FileDocument` it binds to. A diff tab (or no tab) reads as `nil` from `activeURL`,
     /// so the toggle is hidden there.
     private var activeMarkdownURL: URL? {
-        guard let url = tabs.activeURL, MarkdownPreview.isMarkdown(url: url) else { return nil }
+        // The toggle acts on the active file; it's meaningless while the browser is showing (card-#131).
+        guard !tabs.isBrowserActive,
+              let url = tabs.activeURL, MarkdownPreview.isMarkdown(url: url) else { return nil }
         return url
     }
 
@@ -444,7 +461,8 @@ private struct FileTabBar: View {
     /// no buffer, so it renders the lighter `DiffTabChip` instead.
     @ViewBuilder
     private func chip(for tab: FileTabs.Tab) -> some View {
-        let isActive = tab.content == tabs.active
+        // No file tab is the active one while the browser is showing (card-#131) — the Browser tab is.
+        let isActive = !tabs.isBrowserActive && tab.content == tabs.active
         switch tab.content {
         case .file(let url):
             FileTabChip(
@@ -594,6 +612,35 @@ private struct DiffTabChip: View {
         .simultaneousGesture(TapGesture(count: 2).onEnded { onPin() })
         .onHover { hovering = $0 }
         .accessibilityIdentifier("diff-tab-\(tab.content.title)")
+    }
+}
+
+/// The always-present "Browser" tab in `FileTabBar` (card-#131): a globe glyph and the label, pinned
+/// leftmost. Switches the file-viewer column to the web browser. Unlike the file and diff chips it has
+/// no close button — the browser is a persistent mode, not a document you open and close — and no
+/// preview/pin distinction, so it's the simplest of the three chips.
+private struct BrowserTabChip: View {
+    let isActive: Bool
+    let onSelect: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "globe")
+                .font(.caption2)
+                .foregroundStyle(isActive ? .primary : .secondary)
+
+            Text("Browser")
+                .font(.callout)
+                .lineLimit(1)
+                .foregroundStyle(isActive ? .primary : .secondary)
+        }
+        .padding(.horizontal, 10)
+        .frame(maxHeight: .infinity)
+        .background(isActive ? Color.accentColor.opacity(0.18) : Color.clear)
+        .contentShape(Rectangle())
+        .onTapGesture { onSelect() }
+        .help("Web browser")
+        .accessibilityIdentifier("browser-tab")
     }
 }
 

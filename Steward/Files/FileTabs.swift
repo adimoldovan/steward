@@ -70,6 +70,15 @@ final class FileTabs: ObservableObject {
     /// The active tab's content — what the viewer shows. `nil` when no tabs are open.
     @Published private(set) var active: Content?
 
+    /// Whether the file-viewer column is showing the web browser (card-#131) instead of the active
+    /// file/diff. A transient view-mode flag that shares the tab bar's "pinned Browser tab" with the
+    /// file tabs — deliberately *not* a `Content` case, since a browser is neither a file nor a diff
+    /// and folding it into `Content` would wrongly ripple through `url`, persistence, and the browser
+    /// row highlight. Opening or activating any file leaves the browser (the mutators below clear it),
+    /// while closing a background tab does not — so a close can't yank you out of the browser. Not
+    /// persisted: a workspace always starts on the files, never the browser.
+    @Published var isBrowserActive = false
+
     /// The active tab's file URL — what the browser highlights. Computed over `active` so the file
     /// browser can keep binding to a `URL?` even though a tab may now hold a diff.
     ///
@@ -127,6 +136,8 @@ final class FileTabs: ObservableObject {
     /// (VS Code's behavior, #23) and the new content is appended as a fresh preview tab, so nothing
     /// is displaced and the edits stay reachable.
     private func replacePreview(with content: Content, keepingDisplaced shouldKeep: (Content) -> Bool) -> Content? {
+        // Opening a file/diff always shows it — leave the browser (card-#131).
+        isBrowserActive = false
         if tabs.contains(where: { $0.content == content }) {
             active = content
             return nil
@@ -151,7 +162,14 @@ final class FileTabs: ObservableObject {
     /// is open.
     func activate(_ content: Content) {
         guard tabs.contains(where: { $0.content == content }) else { return }
+        isBrowserActive = false
         active = content
+    }
+
+    /// Show the web browser (card-#131) in the file-viewer column, keeping the active file tab so
+    /// switching back returns to it. The tab bar's counterpart to clicking a file tab.
+    func showBrowser() {
+        isBrowserActive = true
     }
 
     /// Double click on a tab: pin `content`'s tab as permanent (#71). Promotes the reusable preview
@@ -159,6 +177,7 @@ final class FileTabs: ObservableObject {
     /// browser row. A no-op if no such tab is open; already-pinned tabs just get activated.
     func pin(_ content: Content) {
         guard let index = tabs.firstIndex(where: { $0.content == content }) else { return }
+        isBrowserActive = false
         tabs[index].isPreview = false
         active = content
     }
@@ -166,6 +185,7 @@ final class FileTabs: ObservableObject {
     /// Double click: pin `url` as a permanent tab. If it's already open as the preview tab, promote
     /// it in place; if already pinned, just activate it; otherwise append a new pinned tab.
     func openInNewTab(_ url: URL) {
+        isBrowserActive = false
         let content = Content.file(url)
         if let index = tabs.firstIndex(where: { $0.content == content }) {
             tabs[index].isPreview = false
