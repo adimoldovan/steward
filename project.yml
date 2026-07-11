@@ -8,9 +8,12 @@ packages:
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
     exactVersion: 1.13.0
+  # Locally vendored, patched CodeEditSourceEditor 0.15.2. Steward depends on it directly; this local
+  # package has the same package identity, so SPM resolves it in place of the remote 0.15.2, applying
+  # the line-fold fix that lets code folding be enabled without crashing (f-113). Drop once the fix
+  # ships upstream.
   CodeEditSourceEditor:
-    url: https://github.com/CodeEditApp/CodeEditSourceEditor
-    exactVersion: 0.15.2
+    path: Packages/CodeEditSourceEditor
   # Locally vendored, patched CodeEditTextView. CodeEditSourceEditor pulls CodeEditTextView 0.12.1
   # in transitively; this local package has the same package identity, so SPM resolves it in place
   # of the remote 0.12.1, applying the word-wrap typesetter fix (f-132). Drop once the fix ships

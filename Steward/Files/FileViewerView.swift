@@ -682,22 +682,6 @@ private struct BrowserTabChip: View {
     }
 }
 
-/// A `LineFoldProvider` that reports no fold regions, disabling code folding. Injected into the
-/// editor's `TextViewController` to sidestep a range-underflow crash in CodeEditSourceEditor
-/// 0.15.2's `LineFoldCalculator`: it captures the document length before iterating lines across
-/// `await` points, so a `setText` mid-calculation (which #25's load-then-populate flow makes
-/// frequent — worst restoring open tabs on launch, #38) builds a fold range whose lower bound
-/// exceeds the stale length and traps. With no folds ever produced, that cleanup path never runs.
-/// Folding is a nice-to-have for this viewer/light editor; revisit if the package fixes the race.
-@MainActor
-private final class NoFoldProvider: LineFoldProvider {
-    func foldLevelAtLine(
-        lineNumber: Int, lineRange: NSRange, previousDepth: Int, controller: TextViewController
-    ) -> [LineFoldProviderLineInfo] {
-        []
-    }
-}
-
 /// The editable code editor for a text file. Wraps `CodeEditSourceEditor`'s `TextViewController`
 /// directly (rather than the stock `SourceEditor` SwiftUI view) so a single controller — its whole
 /// AppKit hierarchy and async `TreeSitterClient` — is **reused** across file switches: changing the
@@ -839,7 +823,11 @@ private struct EditorPane: NSViewControllerRepresentable {
                 // inside markdown) and merges in `MarkdownHighlightProvider`'s spans for markdown files,
                 // leaving exactly one `RangeStore` (#70).
                 highlightProviders: [MarkdownCompositeHighlightProvider()],
-                foldProvider: NoFoldProvider(),
+                // No `foldProvider:` — the controller defaults to the package's indentation-based
+                // provider, enabling code folding (f-113). The `LineFoldCalculator` race that made this
+                // crash (a `setText` landing mid-calculation, frequent with #25's load-then-populate and
+                // #38's tab restore) is fixed in the vendored CodeEditSourceEditor: `LineFoldModel` now
+                // rejects fold storage whose stamped document length doesn't match the live document.
                 coordinators: [self]
             )
             // Write text edits back into the document via the text view's change *notification*, not
@@ -926,8 +914,7 @@ private struct EditorPane: NSViewControllerRepresentable {
         /// flips. The `darkPlus` theme is an appearance-independent palette, so nothing recomputes
         /// on a light/dark switch; the `.loading → .text` flip changes `behavior.isEditable` and the
         /// toolbar toggle changes `appearance.wrapLines` (#68), both of which `sync`'s diff then
-        /// applies. Folding is disabled (`showFoldingRibbon: false` plus the `NoFoldProvider`) to
-        /// sidestep the `LineFoldCalculator` crash (#25).
+        /// applies.
         func configuration(isEditable: Bool, wrapLines: Bool) -> SourceEditorConfiguration {
             if let cachedConfiguration, cachedIsEditable == isEditable, cachedWrapLines == wrapLines {
                 return cachedConfiguration
@@ -946,10 +933,9 @@ private struct EditorPane: NSViewControllerRepresentable {
                 // intermittently rendered blank while still reserving its trailing width, so the file
                 // text hid underneath it — a notification-timing gap in the package's minimap layout,
                 // aggravated by this pane reusing a single controller across file switches. Turning it
-                // off removes the failure mode outright. Folding is likewise disabled
-                // (`showFoldingRibbon: false` plus the `NoFoldProvider`) to sidestep the
-                // `LineFoldCalculator` crash (#25).
-                peripherals: .init(showMinimap: false, showFoldingRibbon: false)
+                // off removes the failure mode outright. The folding ribbon stays on (f-113): the
+                // `LineFoldCalculator` race that forced it off is fixed in the vendored editor.
+                peripherals: .init(showMinimap: false, showFoldingRibbon: true)
             )
             cachedConfiguration = configuration
             cachedIsEditable = isEditable
