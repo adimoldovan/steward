@@ -82,6 +82,12 @@ actor LineFoldCalculator {
                     // End open folds > received depth
                     for openFold in openFolds.values.filter({ $0.depth > lineInfo.depth }) {
                         openFolds.removeValue(forKey: openFold.depth)
+                        // A `setText` (workspace switch, file reload) landing mid-walk makes the line
+                        // indices gathered across `await` hops non-monotonic, so `lowerBound` can exceed
+                        // this line's index and building the `Range` would trap. Abandon the stale walk;
+                        // the `setText` already queued a text change that rebuilds against the live
+                        // document, and the length stamp would reject this value anyway (Steward f-113).
+                        guard openFold.range.lowerBound <= lineInfo.rangeIndice else { return }
                         foldCache.append(
                             LineFoldStorage.RawFold(
                                 depth: openFold.depth,
@@ -97,6 +103,9 @@ actor LineFoldCalculator {
 
         // Clean up any hanging folds.
         for fold in openFolds.values {
+            // Same mid-walk `setText` guard as above: the captured `documentRange.length` can be
+            // shorter than a fold's start once the document was replaced under us. Bail rather than trap.
+            guard fold.range.lowerBound <= documentRange.length else { return }
             foldCache.append(
                 LineFoldStorage.RawFold(
                     depth: fold.depth,
