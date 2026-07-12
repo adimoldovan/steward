@@ -784,7 +784,9 @@ struct WorkspaceListView: View {
     /// the browser's double-click. Goes through the shared `WorkspaceFilesManager`, whose session is
     /// the very `FileTabs` the open viewer observes, so the new tab appears immediately.
     private func openAndPinFile(_ url: URL, for workspace: Workspace) {
-        WorkspaceFilesManager.shared.session(for: workspace.id).tabs.openInNewTab(url)
+        WorkspaceFilesManager.shared.session(
+            for: workspace.id, defaultBrowserURL: workspace.resolvedBrowserURL
+        ).tabs.openInNewTab(url)
     }
 
     /// Save `workspace`'s current pane layout as the global default (#77) and enable the reset button.

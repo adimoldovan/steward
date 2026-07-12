@@ -105,6 +105,7 @@ struct WorkspaceView: View {
                     tabs: files.tabs,
                     documents: files.documents,
                     expansion: files.expansion,
+                    browser: files.browser,
                     focus: paneFocus,
                     showsIssuesPane: showsIssuesPane,
                     isGitRepository: isGitRepository,
@@ -136,7 +137,9 @@ struct WorkspaceView: View {
         .task(id: workspace.id) {
             // Resolve the files session always — the file-browser UI tests need it, and it spawns
             // nothing (just restores persisted tabs).
-            files = WorkspaceFilesManager.shared.session(for: workspace.id)
+            files = WorkspaceFilesManager.shared.session(
+                for: workspace.id, defaultBrowserURL: workspace.resolvedBrowserURL
+            )
             // Skip spawning the workspace's shells under UI testing — the file-browser tests
             // don't need them, and launching `claude`/login shells on every run is slow and noisy.
             guard ProcessInfo.processInfo.environment["STEWARD_UI_TESTING"] == nil else { return }
@@ -288,6 +291,10 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// `FolderExpansion` to observe (#44).
     let expansion: BrowserExpansion
 
+    /// The in-column web browser's controller (card-#131), retained in the files session so its User
+    /// Agent, viewport, and page survive a workspace switch (f-155). Forwarded to `FileViewerView`.
+    let browser: BrowserController
+
     /// Whether this is the main worktree, making it eligible to show the GitHub issues/PRs pane below the
     /// file viewer (#78). False for a linked worktree, which is created for one specific issue/PR and so
     /// has no use for the repository-wide list. The pane also requires `isGitRepository` (#84); when
@@ -328,8 +335,9 @@ private struct WorkspaceSplit<Terminals: View>: View {
     let gh: String
 
     /// The address the in-workspace browser opens at for this workspace (f-138) — the workspace's
-    /// `resolvedBrowserURL` (`about:blank` unless configured). Forwarded to `FileViewerView`, which seeds
-    /// its `BrowserController` with it.
+    /// `resolvedBrowserURL` (`about:blank` unless configured). The retained `BrowserController` is seeded
+    /// from it when the files session is first created (f-155); this is forwarded to `FileViewerView` only
+    /// to reconcile a live setting edit against the already-created controller.
     let browserDefaultURL: String
 
     /// Issues-pane "open in a new worktree" action (#80, #96), forwarded to `IssuesView`; nil hides that
@@ -347,6 +355,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         tabs: FileTabs,
         documents: FileDocumentStore,
         expansion: BrowserExpansion,
+        browser: BrowserController,
         focus: PaneFocusModel,
         showsIssuesPane: Bool,
         isGitRepository: Bool,
@@ -365,6 +374,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         self._tabs = ObservedObject(wrappedValue: tabs)
         self.documents = documents
         self.expansion = expansion
+        self.browser = browser
         self.focus = focus
         self.showsIssuesPane = showsIssuesPane
         self.isGitRepository = isGitRepository
@@ -441,6 +451,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
             changeToken: watcher.changeCount,
             fileChanges: watcher.fileChanges,
             focus: focus,
+            browser: browser,
             browserURL: browserDefaultURL
         )
         .paneHighlight(.editor, focus: focus)

@@ -41,9 +41,18 @@ final class WorkspaceFilesManager {
 
     /// The files session for `workspaceID`, creating it on first request (restoring any persisted
     /// open files) and returning the same instance on every later call.
-    func session(for workspaceID: Workspace.ID) -> WorkspaceFilesSession {
+    ///
+    /// `defaultBrowserURL` seeds the session's `BrowserController` (f-138) *only* on first creation —
+    /// a later call returns the existing session and ignores it, matching the seed-once model (a
+    /// same-session settings edit is reconciled live by `FileViewerView`, not here).
+    func session(
+        for workspaceID: Workspace.ID,
+        defaultBrowserURL: String = BrowserController.defaultURL
+    ) -> WorkspaceFilesSession {
         if let existing = sessions[workspaceID] { return existing }
-        let session = WorkspaceFilesSession(workspaceID: workspaceID, defaults: defaults)
+        let session = WorkspaceFilesSession(
+            workspaceID: workspaceID, defaults: defaults, defaultBrowserURL: defaultBrowserURL
+        )
         sessions[workspaceID] = session
         return session
     }
@@ -76,9 +85,9 @@ final class WorkspaceFilesManager {
 }
 
 /// The file-browser/viewer state backing one workspace: the open `FileTabs`, their `FileDocument`
-/// buffers, and the per-folder `BrowserExpansion` store. Owned by `WorkspaceFilesManager` so all
-/// three survive workspace switches; the open files are also mirrored to `UserDefaults` so they
-/// survive an app restart (#38).
+/// buffers, the per-folder `BrowserExpansion` store, and the in-column web `browser`. Owned by
+/// `WorkspaceFilesManager` so all of them survive workspace switches; the open files are also
+/// mirrored to `UserDefaults` so they survive an app restart (#38).
 @MainActor
 final class WorkspaceFilesSession {
     /// The files open as tabs, shared between browser and viewer.
@@ -87,14 +96,19 @@ final class WorkspaceFilesSession {
     let documents = FileDocumentStore()
     /// Which folders are expanded in the browser tree (in-memory only).
     let expansion = BrowserExpansion()
+    /// The in-column web browser's controller (card-#131), retained here — not as `FileViewerView`
+    /// `@StateObject` — so the User Agent preset, responsive viewport, and loaded page survive a
+    /// workspace switch (f-155) rather than resetting each time the `.id`-keyed viewer is rebuilt.
+    let browser: BrowserController
 
     private let workspaceID: Workspace.ID
     private let defaults: UserDefaults?
     private var cancellable: AnyCancellable?
 
-    init(workspaceID: Workspace.ID, defaults: UserDefaults?) {
+    init(workspaceID: Workspace.ID, defaults: UserDefaults?, defaultBrowserURL: String) {
         self.workspaceID = workspaceID
         self.defaults = defaults
+        self.browser = BrowserController(defaultURL: defaultBrowserURL)
 
         restore()
         // Persist whenever the open *files* change. Wired *after* `restore()`, and mapped to the

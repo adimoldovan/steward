@@ -2,11 +2,12 @@ import SwiftUI
 import WebKit
 
 /// Drives the in-column web browser (card-#131): a single retained `WKWebView` plus the navigation
-/// state the nav bar binds to. Owned as a `@StateObject` by `FileViewerView`, so the web view — and
-/// the page it has loaded — survives every switch between the Browser tab and a file tab (the
-/// representable below vends this same instance rather than rebuilding one). A fresh controller is
-/// created per workspace, which is why nothing here is persisted: the browser deliberately starts at
-/// the workspace's configured default URL (f-138, `about:blank` when unset) each time a workspace opens.
+/// state the nav bar binds to. Owned by the workspace's `WorkspaceFilesSession` (not a `FileViewerView`
+/// `@StateObject`), so the web view — and the page it has loaded, plus the User Agent and viewport
+/// chosen on it — survives both a switch between the Browser tab and a file tab (the representable below
+/// vends this same instance rather than rebuilding one) *and* a workspace switch (f-155). One controller
+/// per workspace, created the first time that workspace's files session is: it opens at the workspace's
+/// configured default URL (f-138, `about:blank` when unset), then keeps whatever the user navigates to.
 ///
 /// `canGoBack`/`canGoForward`/`isLoading` are mirrored from the web view via KVO so the toolbar
 /// buttons enable/disable live, and `urlString` is kept in step with the web view's real URL as
@@ -46,14 +47,19 @@ final class BrowserController: NSObject, ObservableObject {
     /// `urlString` — otherwise it would clobber the text the user is typing and move the caret.
     var isAddressBarFocused = false
 
-    /// The retained web view. Handed to `BrowserWebView` on every appearance so hiding and re-showing
-    /// the Browser tab never reloads the page.
-    let webView = WKWebView()
+    /// The retained web view, created lazily on first access — the first `BrowserWebView` appearance or
+    /// `load`. Because the controller is now retained per workspace for the app's lifetime (f-155, held by
+    /// `WorkspaceFilesSession`), an eager `WKWebView()` would spin up WebKit's helper processes for *every*
+    /// workspace the user so much as displays, even one whose Browser tab is never opened. Deferring
+    /// creation keeps those idle workspaces from paying that cost. Once made, it's retained so hiding and
+    /// re-showing the Browser tab never reloads the page.
+    lazy var webView: WKWebView = makeWebView()
 
     /// The fallback address the browser opens at when a workspace configures none (f-138). A blank page,
     /// so a workspace whose browser is never pointed at anything doesn't hit an absent dev server. In
-    /// practice `FileViewerView` builds each controller with the workspace's `resolvedBrowserURL`, which
-    /// collapses to this same `about:blank`; this parameter default only backs a bare `BrowserController()`.
+    /// practice the workspace's `WorkspaceFilesSession` builds each controller with the workspace's
+    /// `resolvedBrowserURL`, which collapses to this same `about:blank`; this parameter default only backs
+    /// a bare `BrowserController()`.
     static let defaultURL = "about:blank"
 
     /// KVO tokens for the mirrored web-view properties, held for the controller's lifetime.
@@ -66,6 +72,12 @@ final class BrowserController: NSObject, ObservableObject {
     init(defaultURL: String = BrowserController.defaultURL) {
         self.urlString = defaultURL
         super.init()
+    }
+
+    /// Build the retained web view and wire its delegates and KVO mirrors. Runs once, on the lazy
+    /// `webView`'s first access (post-`init`, so referencing `self` is safe).
+    private func makeWebView() -> WKWebView {
+        let webView = WKWebView()
         webView.navigationDelegate = self
         webView.uiDelegate = self
         // Make the web view inspectable via Safari's Develop menu (public API, no in-app UI). An
@@ -92,6 +104,7 @@ final class BrowserController: NSObject, ObservableObject {
                 }
             },
         ]
+        return webView
     }
 
     /// Load the current `defaultURL` once, the first time the browser is shown. A no-op afterwards so
@@ -104,9 +117,11 @@ final class BrowserController: NSObject, ObservableObject {
 
     /// Point the browser at a new default address (f-138) — but only while the initial load hasn't fired
     /// yet, so a per-workspace URL configured *before* the Browser tab is first opened takes effect on that
-    /// first open. Once the browser has loaded (the user may have navigated elsewhere), a later settings
-    /// change is deliberately ignored here — it applies the next time the workspace opens, matching the
-    /// retained-web-view model. A no-op when the address is unchanged.
+    /// first open. `FileViewerView` calls this both on appear and on a live setting edit, so an
+    /// unloaded browser always opens at the workspace's current default. Once the browser has loaded (the
+    /// user may have navigated elsewhere), a later settings change is deliberately ignored here — the
+    /// controller is retained for the app's lifetime (f-155), so it takes effect only on the next app
+    /// launch, when a fresh session seeds a new controller. A no-op when the address is unchanged.
     func updateDefaultURLIfUnloaded(_ url: String) {
         guard !hasLoadedInitial, url != urlString else { return }
         urlString = url

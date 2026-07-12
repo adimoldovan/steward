@@ -68,17 +68,18 @@ struct FileViewerView: View {
     /// instead of silently clobbering the external change.
     @State private var saveConflict: FileDocument?
 
-    /// The in-column web browser (card-#131), shown when the Browser tab is active. Owned here so its
-    /// retained `WKWebView` survives switching between the Browser tab and a file tab without reloading;
-    /// a fresh one per workspace (this view is rebuilt per workspace), which is why nothing persists.
-    /// Seeded in `init` with the workspace's configured default URL (f-138).
-    @StateObject private var browser: BrowserController
+    /// The in-column web browser (card-#131), shown when the Browser tab is active. Injected from the
+    /// workspace's retained `WorkspaceFilesSession` rather than owned here, so its `WKWebView` — and the
+    /// User Agent preset, responsive viewport, and loaded page on it — survive both a Browser↔file switch
+    /// *and* a workspace switch (f-155): this view is rebuilt per workspace (`.id(workspaceRootURL)`), so a
+    /// controller owned here would reset on every switch-back. `@ObservedObject` so the nav bar re-renders
+    /// as its published state changes.
+    @ObservedObject var browser: BrowserController
 
-    /// The workspace's configured browser default URL (f-138). Also held as a plain property — not just
-    /// consumed to seed `browser` — so `.onChange` can reconcile the controller when the setting is edited
-    /// for the *currently open* workspace: the `@StateObject`'s seed closure runs only once per view
-    /// identity (pinned by `.id(workspaceRootURL)`), so a same-session change would otherwise be ignored
-    /// until the workspace is re-opened.
+    /// The workspace's configured browser default URL (f-138). Held so `.onChange` can reconcile the
+    /// controller when the setting is edited for the *currently open* workspace: the session seeds the
+    /// controller's URL only once (on the session's first creation), so a same-session change would
+    /// otherwise be ignored until the workspace is re-opened.
     private let browserURL: String
 
     init(
@@ -87,6 +88,7 @@ struct FileViewerView: View {
         changeToken: Int,
         fileChanges: PassthroughSubject<Set<String>, Never>,
         focus: PaneFocusModel,
+        browser: BrowserController,
         browserURL: String
     ) {
         _tabs = ObservedObject(wrappedValue: tabs)
@@ -94,8 +96,8 @@ struct FileViewerView: View {
         self.changeToken = changeToken
         self.fileChanges = fileChanges
         self.focus = focus
+        _browser = ObservedObject(wrappedValue: browser)
         self.browserURL = browserURL
-        _browser = StateObject(wrappedValue: BrowserController(defaultURL: browserURL))
     }
 
     var body: some View {
@@ -125,6 +127,13 @@ struct FileViewerView: View {
         // and unchanged files are left untouched (see `reconcileAll`).
         .onAppear {
             documents.reconcileAll()
+            // Reconcile the browser's opening address with this workspace's *current* setting on every
+            // (re)appearance, not only live edits (below). The controller is now retained across
+            // workspace switches (f-155), so — unlike the old per-view `@StateObject`, which was
+            // re-seeded on each rebuild — a default-URL edit made from the sidebar while this workspace
+            // was unmounted would otherwise be missed until app restart. A no-op once the browser has
+            // loaded, so it never clobbers a page the user navigated to.
+            browser.updateDefaultURLIfUnloaded(browserURL)
         }
         .onReceive(fileChanges) { changedPaths in
             // Refresh every clean cached buffer that changed on disk (the active editor and any
@@ -155,10 +164,10 @@ struct FileViewerView: View {
             Text("Its contents changed since you started editing. Overwriting replaces those changes "
                 + "with your version; reloading discards your edits and loads the version on disk.")
         }
-        // Reconcile the browser's opening address when this workspace's setting is edited in-session (f-138).
-        // The `@StateObject` seed above runs only once per view identity, so without this a URL configured
-        // before the Browser tab is first opened wouldn't take effect until the workspace re-opened; the
-        // controller ignores the change once it has already loaded, keeping any page the user navigated to.
+        // Reflect a default-URL edit made *while this viewer is mounted* immediately (f-138) — the
+        // `.onAppear` reconcile above only fires on (re)appearance, so this catches an in-place edit to
+        // the currently-open workspace. The controller ignores the change once it has already loaded,
+        // keeping any page the user navigated to.
         .onChange(of: browserURL) { _, newValue in
             browser.updateDefaultURLIfUnloaded(newValue)
         }

@@ -49,6 +49,41 @@ final class WorkspaceFilesManagerTests: XCTestCase {
         XCTAssertFalse(manager.session(for: "ws1") === manager.session(for: "ws2"))
     }
 
+    /// The retained session vends the *same* `BrowserController` on every call — its identity is what
+    /// keeps the browser's state alive across a workspace switch (f-155).
+    func testSessionReturnsSameBrowserAcrossCalls() {
+        let manager = WorkspaceFilesManager(defaults: defaults)
+        XCTAssertTrue(manager.session(for: "ws").browser === manager.session(for: "ws").browser)
+    }
+
+    /// The concrete f-155 bug: a User Agent and viewport chosen on a workspace's browser survive a
+    /// switch away and back (a later `session(for:)` after the `.id`-keyed viewer was torn down),
+    /// because the same controller is handed back rather than a fresh one.
+    func testBrowserStateSurvivesWorkspaceSwitchBack() {
+        let manager = WorkspaceFilesManager(defaults: defaults)
+        // Open the workspace, then pick a non-default User Agent and a device viewport on its browser.
+        let opened = manager.session(for: "ws")
+        opened.browser.setUserAgent(UserAgentPreset.all[1])
+        opened.browser.viewport = DeviceViewport.all[1].size
+
+        // Switching away and back resolves the same retained session — and its browser keeps the choices.
+        let reopened = manager.session(for: "ws")
+        XCTAssertEqual(reopened.browser.userAgentName, UserAgentPreset.all[1].name)
+        XCTAssertEqual(reopened.browser.viewport, DeviceViewport.all[1].size)
+    }
+
+    /// `defaultBrowserURL` seeds the browser only when the session is first created (f-138); a later
+    /// call returns the existing session and never re-seeds, so the initial address sticks.
+    func testDefaultBrowserURLSeedsOnlyOnFirstCreation() {
+        let manager = WorkspaceFilesManager(defaults: defaults)
+        let first = manager.session(for: "ws", defaultBrowserURL: "http://localhost:3000")
+        XCTAssertEqual(first.browser.urlString, "http://localhost:3000")
+
+        // A later call with a different URL must not repoint the already-created controller.
+        let second = manager.session(for: "ws", defaultBrowserURL: "http://localhost:8080")
+        XCTAssertEqual(second.browser.urlString, "http://localhost:3000")
+    }
+
     /// Opening files in one manager persists them; a fresh manager over the same defaults restores
     /// them — the "open files survive app restart" path.
     func testPersistsAndRestoresOpenFiles() {
