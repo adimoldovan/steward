@@ -105,6 +105,10 @@ struct WorkspaceListView: View {
     /// before the actual archive — so the row's archive button shows a spinner and can't double-fire.
     @State private var archivingWorktreeIDs: Set<Workspace.ID> = []
 
+    /// Ids of worktrees whose "Check PR State" re-poll is in flight (f-184) so the row shows a spinner —
+    /// otherwise the manual recheck is fire-and-forget with no visible effect when nothing changed.
+    @State private var recheckingPullRequestIDs: Set<Workspace.ID> = []
+
     /// The dirty worktree whose archive confirmation is currently shown (#89), or nil when none is up.
     /// Archiving a worktree with uncommitted changes needs a prompt because it starts a 1-week clock
     /// that force-removes it, discarding that work. Split from `queuedDirtyArchives` so the alert is
@@ -146,6 +150,12 @@ struct WorkspaceListView: View {
     /// doesn't observe): seeded when this view's storage is created, refreshed in `.onAppear` (so a
     /// second window picks up a default saved elsewhere), and flipped true the moment a default is saved.
     @State private var hasLayoutDefault = WorkspaceLayoutStore.hasDefault()
+
+    /// A short-lived confirmation shown over the detail after a fire-and-forget toolbar action (f-184) —
+    /// e.g. "Save Layout as Default", which otherwise gives no sign it worked or why it didn't.
+    /// `transientFeedbackToken` lets a newer message cancel an older message's auto-dismiss timer.
+    @State private var transientFeedback: String?
+    @State private var transientFeedbackToken = 0
 
     var body: some View {
         NavigationSplitView {
@@ -476,6 +486,7 @@ struct WorkspaceListView: View {
                 // "Check PR State" manual override: re-discover the PR number/state and re-poll its actions
                 // on demand. Needs the branch to discover the PR, so nil (menu item hidden) until it's read.
                 onRecheckPullRequest: branch != nil ? { recheckPullRequest(worktree) } : nil,
+                isRecheckingPullRequest: recheckingPullRequestIDs.contains(worktree.id),
                 // The row archives (#89) rather than deleting: a soft, recoverable, app-only move to the
                 // archive modal. Permanent `git worktree remove` happens only from that modal or the
                 // 1-week auto-purge. Nil (button disabled) while the config is unparseable.
@@ -738,6 +749,10 @@ struct WorkspaceListView: View {
             Label("No Active Workspaces", systemImage: "line.3.horizontal.decrease.circle")
         } description: {
             Text("No workspace is running or needs attention. Turn off the filter to show all.")
+        } actions: {
+            // The overlay named the fix but didn't offer it (f-184); this turns off the active-only
+            // filter directly so the user doesn't have to hunt for the toolbar toggle.
+            Button("Show All Workspaces") { showActiveOnly = false }
         }
     }
 
@@ -795,11 +810,47 @@ struct WorkspaceListView: View {
     private func saveLayoutAsDefault(_ workspace: Workspace) {
         if WorkspaceLayoutStore.saveDefault(for: workspace.id) {
             hasLayoutDefault = true
+            showTransientFeedback("Saved this layout as the default for all workspaces.")
+        } else {
+            // `saveDefault` returns false before the splits have a measured size — tell the user why
+            // nothing was stored rather than leaving the click silent (f-184).
+            showTransientFeedback("Couldn't capture the layout yet — resize a pane, then try again.")
         }
     }
 
-    @ViewBuilder
+    /// Flash a transient confirmation over the detail and auto-dismiss it. A per-message token guards the
+    /// dismiss so a rapid second message isn't cleared early by the first message's timer.
+    private func showTransientFeedback(_ message: String) {
+        transientFeedbackToken += 1
+        let token = transientFeedbackToken
+        transientFeedback = message
+        Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            if transientFeedbackToken == token { transientFeedback = nil }
+        }
+    }
+
     private var detail: some View {
+        detailContent
+            // The transient action confirmation (f-184) floats over the bottom of the detail so a
+            // fire-and-forget toolbar action reads as having done something.
+            .overlay(alignment: .bottom) {
+                if let transientFeedback {
+                    Text(transientFeedback)
+                        .font(.callout)
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(.regularMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(.separator))
+                        .padding(.bottom, 18)
+                        .shadow(radius: 8, y: 2)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: transientFeedback)
+    }
+
+    @ViewBuilder
+    private var detailContent: some View {
         if let workspace = selectedWorkspace {
             // `.id(workspace.id)` gives each workspace its own view identity so switching
             // selection tears the old detail down and builds the new one from scratch. That
@@ -940,7 +991,10 @@ struct WorkspaceListView: View {
     /// number the poll needs); the CI recheck re-arms periodic polling if the PR came back open.
     private func recheckPullRequest(_ worktree: Workspace) {
         guard let branch = branchDetector.branchByID[worktree.id] else { return }
+        guard !recheckingPullRequestIDs.contains(worktree.id) else { return }
+        recheckingPullRequestIDs.insert(worktree.id)
         Task {
+            defer { recheckingPullRequestIDs.remove(worktree.id) }
             await pullRequestDetector.recheck(worktree, branch: branch)
             // The explicit CI recheck below covers the case where the PR's *state* didn't change (so the
             // `pullRequestByID` `onChange` hook that would otherwise re-poll never fires). When the state
@@ -1597,6 +1651,11 @@ private struct WorktreeRow: View {
     /// discovery matches by branch.
     let onRecheckPullRequest: (() -> Void)?
 
+    /// True while "Check PR State" is re-polling this worktree's PR/CI (f-184) — the row shows a small
+    /// spinner beside the archive button so the manual recheck reads as in progress even when the
+    /// PR/CI state ends up unchanged.
+    let isRecheckingPullRequest: Bool
+
     /// Action for the trailing archive button (#89) that soft-deletes this worktree into the archive,
     /// or nil to disable it while the config is unparseable.
     let onArchive: (() -> Void)?
@@ -1654,6 +1713,7 @@ private struct WorktreeRow: View {
                                 .fill(ciColor(for: ciStatus))
                                 .frame(width: 7, height: 7)
                                 .accessibilityLabel(ciLabel(for: ciStatus))
+                                .help(ciLabel(for: ciStatus))
                         }
                         if let state = pullRequest?.state, let badge = state.badgeLabel {
                             PullRequestBadge(text: badge, tint: badgeTint(for: state))
@@ -1679,7 +1739,14 @@ private struct WorktreeRow: View {
                 ProgressView()
                     .controlSize(.small)
             } else {
-                archiveButton
+                HStack(spacing: 6) {
+                    if isRecheckingPullRequest {
+                        ProgressView()
+                            .controlSize(.small)
+                            .help("Checking pull request state…")
+                    }
+                    archiveButton
+                }
             }
         }
         .padding(.vertical, 2)

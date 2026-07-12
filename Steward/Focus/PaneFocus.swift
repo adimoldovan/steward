@@ -158,7 +158,10 @@ private struct PaneHighlightModifier: ViewModifier {
         let isActive = focus.active == pane
         let isDimmed = focus.active != nil && !isActive
         content
-            .opacity(isDimmed ? 0.5 : 1)
+            // 0.8, not the old 0.5 (f-184): a heavy dim made watching claude stream in one pane while
+            // editing in another hard to read — the accent border already carries which pane is active,
+            // so the inactive pane only needs a light knock-back, not to be half-faded.
+            .opacity(isDimmed ? 0.8 : 1)
             .overlay {
                 RoundedRectangle(cornerRadius: 5)
                     .strokeBorder(isActive ? Color.accentColor : .clear, lineWidth: 2)

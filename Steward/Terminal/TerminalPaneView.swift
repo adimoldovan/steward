@@ -48,6 +48,11 @@ final class TerminalController: ObservableObject {
     /// failure); nil otherwise. Surfaced inline in the pane (#15).
     @Published private(set) var startupError: String?
 
+    /// The title the running program last set via an OSC 0/2 escape (f-184) — e.g. the shell reporting
+    /// its cwd, or `claude` naming itself — surfaced as secondary text in the pane header. Nil until a
+    /// program sets one (and reset to nil when it clears it). Not persisted; a fresh spawn re-earns it.
+    @Published private(set) var osTitle: String?
+
     /// True between an explicit `stop()`/`restart()` and the next `spawn()`. Our own
     /// `terminate()` shouldn't be mistaken for a spawn failure if it happens to deliver a
     /// `processTerminated` callback, so that handler skips the failure path while this is set.
@@ -141,6 +146,14 @@ final class TerminalController: ObservableObject {
         isStopping = true
         terminalView.terminate()
         isRunning = false
+    }
+
+    /// Clear the terminal's scrollback history (f-184), the pane header's "Clear Scrollback" — ⌘K,
+    /// the usual clear shortcut, is taken by the command palette. Feeds `CSI 3J` straight to the
+    /// emulator rather than the pty, so it wipes the off-screen history without sending a keystroke to
+    /// the shell or disturbing the visible screen (a full-screen program's alt buffer has no scrollback).
+    func clearScrollback() {
+        terminalView.feed(text: "\u{1b}[3J")
     }
 
     /// Run `command` in this terminal from the workspace root (#29) — the action behind a custom
@@ -255,6 +268,9 @@ final class TerminalController: ObservableObject {
         // produced output yet. Reset before the guards so a failed spawn leaves a clean state.
         isStopping = false
         didProduceOutput = false
+        // Drop the old program's OSC title (f-184) so a restart doesn't carry a stale one until the
+        // fresh program sets its own.
+        osTitle = nil
 
         var isDirectory: ObjCBool = false
         let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
@@ -349,7 +365,16 @@ extension TerminalController: LocalProcessTerminalViewDelegate {
     }
 
     nonisolated func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
-    nonisolated func setTerminalTitle(source: LocalProcessTerminalView, title: String) {}
+
+    // Forward the program's OSC-set window title to the pane header (f-184). Delivered on the main
+    // queue like the other callbacks, so update synchronously. A blank title clears it rather than
+    // showing an empty secondary line.
+    nonisolated func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
+        MainActor.assumeIsolated {
+            let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            osTitle = trimmed.isEmpty ? nil : trimmed
+        }
+    }
     nonisolated func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
 }
 

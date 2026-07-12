@@ -284,7 +284,7 @@ struct CommandPaletteView: View {
 
     private var emptyState: some View {
         Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? "No commands yet — add one with + in the commands bar."
+            ? "No commands yet — the + button opens Settings to add one. Start typing to search files, too."
             : "No matching commands or files.")
             .font(.callout)
             .foregroundStyle(.secondary)

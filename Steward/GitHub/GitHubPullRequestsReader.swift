@@ -31,23 +31,28 @@ enum GitHubPullRequestsReader {
     /// `GitHubPullRequestsParser` decodes; without it `gh` prints a human table instead.
     static let jsonFields = "number,title,url,author,isDraft,updatedAt"
 
+    /// Per-query cap passed to `gh pr list --limit`. A query that returns exactly this many is
+    /// truncated — the header renders the count as "\(listLimit)+" at that point (f-184) rather than an
+    /// exact-looking figure.
+    static let listLimit = 100
+
     /// PRs on this repo I'm involved in: author, assignee, mentioned, or commenter. The primary query in
     /// `.mine` mode (#99). `gh` is the per-workspace `resolvedGhCommand` (e.g. `ghe` for enterprise).
     static func involvedCommand(gh: String) -> String {
-        "\(gh) pr list --state open --search \"involves:@me\" --json \(jsonFields) --limit 100"
+        "\(gh) pr list --state open --search \"involves:@me\" --json \(jsonFields) --limit \(listLimit)"
     }
 
     /// Every open PR on this repo, unfiltered — the primary query in `.all` mode (#99). Same fields and
     /// limit as `involvedCommand`, just without the `involves:@me` search that scopes it to me.
     static func allCommand(gh: String) -> String {
-        "\(gh) pr list --state open --json \(jsonFields) --limit 100"
+        "\(gh) pr list --state open --json \(jsonFields) --limit \(listLimit)"
     }
 
     /// PRs on this repo I've been asked to review — the category `involves:@me` misses. Run in both
     /// filter modes so the "Review" badge stays accurate (#99): in `.all` its PRs are already in the
     /// primary list, so it only tags them; in `.mine` it also contributes review-only rows.
     static func reviewRequestedCommand(gh: String) -> String {
-        "\(gh) pr list --state open --search \"review-requested:@me\" --json \(jsonFields) --limit 100"
+        "\(gh) pr list --state open --search \"review-requested:@me\" --json \(jsonFields) --limit \(listLimit)"
     }
 
     /// One search's outcome: its PRs, or a one-line reason for the empty state. (A plain enum rather

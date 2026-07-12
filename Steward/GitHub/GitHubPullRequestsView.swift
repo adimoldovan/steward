@@ -77,6 +77,19 @@ struct GitHubPullRequestsView: View {
             guard !Task.isCancelled else { return }
             browseURL = url
         }
+        // Refetch when the app returns to the foreground (f-184), throttled — a PR opened, merged, or
+        // reviewed while away shows up without a manual refresh. Bumping the token supersedes any
+        // in-flight read, exactly like the refresh button.
+        .refreshOnActivation { refreshToken += 1 }
+    }
+
+    /// The header badge count, collapsed to "\(limit)+" once it reaches the reader's per-query `--limit`
+    /// ceiling (f-184): at that point the list is truncated, so an exact figure would read as precise
+    /// when it isn't.
+    static func countLabel(_ count: Int) -> String {
+        count >= GitHubPullRequestsReader.listLimit
+            ? "\(GitHubPullRequestsReader.listLimit)+"
+            : "\(count)"
     }
 
     private var header: some View {
@@ -86,7 +99,7 @@ struct GitHubPullRequestsView: View {
             Text("Pull Requests")
                 .font(.callout.weight(.semibold))
             if case .pullRequests(let prs) = result, !prs.isEmpty {
-                Text("\(prs.count)")
+                Text(Self.countLabel(prs.count))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

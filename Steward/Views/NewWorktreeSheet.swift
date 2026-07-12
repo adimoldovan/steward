@@ -141,7 +141,10 @@ struct NewWorktreeSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
+                    // While the Linear key editor is open it shows its own cancel-role button (f-184);
+                    // yield Escape to it so it backs out of key editing rather than ambiguously
+                    // dismissing the whole sheet.
+                    .keyboardShortcut(isEditingLinearKey ? nil : .cancelAction)
                 Button("Create") { create() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canCreate)
@@ -238,16 +241,20 @@ struct NewWorktreeSheet: View {
                     let filtered = Self.filterIssues(issues, search: issueSearch)
                     VStack(spacing: 6) {
                         searchField($issueSearch, placeholder: "Search \(issueSource.refreshNoun)")
-                        List(filtered, selection: $selectedIssueNumber) { issue in
-                            HStack(spacing: 6) {
-                                Image(systemName: "smallcircle.filled.circle")
-                                    .foregroundStyle(.green).font(.caption)
-                                Text("#\(issue.number)").fontWeight(.medium)
-                                Text(issue.title).lineLimit(1).foregroundStyle(.secondary)
+                        if filtered.isEmpty {
+                            noMatches(issueSearch)
+                        } else {
+                            List(filtered, selection: $selectedIssueNumber) { issue in
+                                HStack(spacing: 6) {
+                                    Image(systemName: "smallcircle.filled.circle")
+                                        .foregroundStyle(.green).font(.caption)
+                                    Text("#\(issue.number)").fontWeight(.medium)
+                                    Text(issue.title).lineLimit(1).foregroundStyle(.secondary)
+                                }
+                                .tag(issue.number)
                             }
-                            .tag(issue.number)
+                            .listStyle(.bordered)
                         }
-                        .listStyle(.bordered)
                     }
                 }
             }
@@ -272,16 +279,20 @@ struct NewWorktreeSheet: View {
                 let filtered = Self.filterPullRequests(prs, search: pullRequestSearch)
                 VStack(spacing: 6) {
                     searchField($pullRequestSearch, placeholder: "Search pull requests")
-                    List(filtered, selection: $selectedPullRequestURL) { pr in
-                        HStack(spacing: 6) {
-                            Image(systemName: "arrow.triangle.branch")
-                                .foregroundStyle(pr.isDraft ? Color.secondary : Color.green).font(.caption)
-                            Text("#\(pr.number)").fontWeight(.medium)
-                            Text(pr.title).lineLimit(1).foregroundStyle(.secondary)
+                    if filtered.isEmpty {
+                        noMatches(pullRequestSearch)
+                    } else {
+                        List(filtered, selection: $selectedPullRequestURL) { pr in
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.triangle.branch")
+                                    .foregroundStyle(pr.isDraft ? Color.secondary : Color.green).font(.caption)
+                                Text("#\(pr.number)").fontWeight(.medium)
+                                Text(pr.title).lineLimit(1).foregroundStyle(.secondary)
+                            }
+                            .tag(pr.url)
                         }
-                        .tag(pr.url)
+                        .listStyle(.bordered)
                     }
-                    .listStyle(.bordered)
                 }
             }
         }
@@ -344,6 +355,12 @@ struct NewWorktreeSheet: View {
         } else {
             linearLookup
         }
+    }
+
+    /// True exactly when the Linear key editor is showing its own cancel-role button — i.e. changing an
+    /// already-stored key. The footer Cancel yields Escape to it in that state (f-184).
+    private var isEditingLinearKey: Bool {
+        tab == .linear && linearConfigured && editingLinearKey
     }
 
     /// The API-key prompt: a secure field, a where-to-get-it hint, and Save. Shown until a key is stored,
@@ -475,6 +492,18 @@ struct NewWorktreeSheet: View {
         } description: {
             Text(message)
         }
+    }
+
+    /// Shown in place of an empty filtered list (f-184) so a search that excludes every row reads as
+    /// intentional rather than a broken blank list; the search field above it stays visible to clear.
+    private func noMatches(_ search: String) -> some View {
+        VStack {
+            Spacer()
+            Text("No matches for “\(search)”")
+                .font(.callout).foregroundStyle(.secondary)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Loading

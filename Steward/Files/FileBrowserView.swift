@@ -168,6 +168,12 @@ struct FileBrowserView: View {
     /// drop would land at the root.
     @State private var rootDropTargeted = false
 
+    /// The top-level *file* row a drag is hovering (f-184), whose drop lands at the root. Kept separate
+    /// from `rootDropTargeted` — which SwiftUI owns as the List drop zone's `isTargeted` binding — so the
+    /// two aren't the same `@State` with nondeterministic last-writer-wins ordering across a
+    /// gap↔row crossing; the overlay ORs both. URL-guarded so a sibling swap can't clear it early.
+    @State private var targetedTopLevelFile: URL?
+
     /// Whether the launch-restore reveal has already run for this mount (#91). Set on the first
     /// `onAppear` so a later reappearance doesn't re-reveal the active file; reset only when the view
     /// is rebuilt (a workspace switch), which is exactly when a fresh reveal is wanted.
@@ -395,7 +401,16 @@ struct FileBrowserView: View {
                         onCreate: beginCreate,
                         onRename: beginRename,
                         onDelete: { pendingDelete = $0 },
-                        onMove: performMove
+                        onMove: performMove,
+                        // A hovered top-level *file* highlights the root drop zone (f-184), its parent.
+                        // Guard the clear on the row's URL so a sibling swap's stray leave can't drop it.
+                        onDropTargetedNotifyParent: { targeted in
+                            if targeted {
+                                targetedTopLevelFile = node.url
+                            } else if targetedTopLevelFile == node.url {
+                                targetedTopLevelFile = nil
+                            }
+                        }
                     )
                 }
             }
@@ -408,7 +423,10 @@ struct FileBrowserView: View {
                 DraggedFileEntry.load(from: providers) { performMove($0, into: root) }
             }
             .overlay {
-                if rootDropTargeted {
+                // Lit by the List's own drop zone (a drop in the gap below the rows) or by a hovered
+                // top-level file whose drop also lands at the root (f-184) — separate sources so neither
+                // clobbers the other.
+                if rootDropTargeted || targetedTopLevelFile != nil {
                     RoundedRectangle(cornerRadius: 6)
                         .strokeBorder(Color.accentColor, lineWidth: 2)
                         .allowsHitTesting(false)
@@ -544,6 +562,12 @@ private struct FileNodeRow: View {
     /// calling, so this always carries a real destination directory.
     let onMove: (URL, URL) -> Void
 
+    /// Notifies the enclosing folder that a drag is hovering *this* row when this row is a file (f-184),
+    /// so the folder highlights as the real drop target rather than the file. Ignored for directory
+    /// rows, whose drop target is themselves. Set by the container: the browser (→ root highlight) at
+    /// the top level, or the parent `DirectoryRow` for a nested row.
+    let onDropTargetedNotifyParent: (Bool) -> Void
+
     var body: some View {
         // A directory with at least one child becomes a `DirectoryRow` (a `DisclosureGroup`); files
         // and empty directories are plain rows (no triangle), matching how `OutlineGroup` rendered a
@@ -563,10 +587,14 @@ private struct FileNodeRow: View {
                 onMove: onMove
             )
         } else {
+            // A leaf: an empty directory highlights itself (its drop target is itself); a file reports
+            // its hover up so its parent folder highlights instead of the file (f-184).
             taggedRow(
                 node: node, root: root,
                 onSelect: onSelect, onOpenInNewTab: onOpenInNewTab,
-                onCreate: onCreate, onRename: onRename, onDelete: onDelete, onMove: onMove
+                onCreate: onCreate, onRename: onRename, onDelete: onDelete, onMove: onMove,
+                showsLocalDropHighlight: node.isDirectory,
+                onDropTargetedChanged: node.isDirectory ? { _ in } : onDropTargetedNotifyParent
             )
         }
     }
@@ -596,6 +624,19 @@ private struct DirectoryRow: View {
     let onDelete: (URL) -> Void
     let onMove: (URL, URL) -> Void
 
+    /// A drag is hovering this folder's own label (f-184) — its drop target is itself. Drives the
+    /// highlight and the spring-load timer.
+    @State private var selfDropTargeted = false
+
+    /// The direct *file* child a drag is currently hovering (f-184), whose drop lands in this folder —
+    /// so the folder highlights as their real target. Tracked as the child's URL, not a shared bool, so
+    /// dragging straight from one file child to a sibling is race-free: the leaving child only clears the
+    /// highlight if it's still the recorded one, so a late leave can't cancel a fresh sibling's enter.
+    @State private var targetedChildFile: URL?
+
+    /// Supersedes a pending spring-load auto-expand when the hover moves on before the delay elapses.
+    @State private var springToken = 0
+
     var body: some View {
         DisclosureGroup(isExpanded: $folder.isExpanded) {
             ForEach(node.children ?? []) { child in
@@ -608,15 +649,43 @@ private struct DirectoryRow: View {
                     onCreate: onCreate,
                     onRename: onRename,
                     onDelete: onDelete,
-                    onMove: onMove
+                    onMove: onMove,
+                    // A hovered child *file* highlights this folder, its drop target (f-184). Guard the
+                    // clear on the child's own URL so a sibling swap's stray leave can't drop the highlight.
+                    onDropTargetedNotifyParent: { targeted in
+                        if targeted {
+                            targetedChildFile = child.url
+                        } else if targetedChildFile == child.url {
+                            targetedChildFile = nil
+                        }
+                    }
                 )
             }
         } label: {
             taggedRow(
                 node: node, root: root,
                 onSelect: onSelect, onOpenInNewTab: onOpenInNewTab,
-                onCreate: onCreate, onRename: onRename, onDelete: onDelete, onMove: onMove
+                onCreate: onCreate, onRename: onRename, onDelete: onDelete, onMove: onMove,
+                externalDropHighlight: selfDropTargeted || targetedChildFile != nil,
+                onDropTargetedChanged: dropTargetedChanged
             )
+        }
+    }
+
+    /// Handle the label's drag-hover transitions (f-184): track it for the highlight, and — for a
+    /// collapsed folder — spring-expand after a short dwell so a drag can descend into it without
+    /// clicking the triangle first. The delayed expand is guarded by `springToken` and a live
+    /// re-check of `selfDropTargeted`, so a hover that leaves before the delay never opens the folder.
+    private func dropTargetedChanged(_ targeted: Bool) {
+        selfDropTargeted = targeted
+        guard targeted, !folder.isExpanded else { return }
+        springToken += 1
+        let token = springToken
+        Task {
+            try? await Task.sleep(for: .seconds(0.6))
+            if springToken == token, selfDropTargeted, !folder.isExpanded {
+                folder.isExpanded = true
+            }
         }
     }
 }
@@ -633,7 +702,10 @@ private func taggedRow(
     onCreate: @escaping (FileOperations.CreateKind, URL) -> Void,
     onRename: @escaping (URL) -> Void,
     onDelete: @escaping (URL) -> Void,
-    onMove: @escaping (URL, URL) -> Void
+    onMove: @escaping (URL, URL) -> Void,
+    showsLocalDropHighlight: Bool = false,
+    externalDropHighlight: Bool = false,
+    onDropTargetedChanged: @escaping (Bool) -> Void = { _ in }
 ) -> some View {
     // The directory this row targets, both for a "New File…"/"New Folder…" create and for a
     // drag-and-drop drop (f-125): inside a directory row, or alongside a file row (its parent). A
@@ -648,7 +720,10 @@ private func taggedRow(
         onCreate: { onCreate($0, targetDirectory) },
         onRename: { onRename(node.url) },
         onDelete: { onDelete(node.url) },
-        onMove: { onMove($0, targetDirectory) }
+        onMove: { onMove($0, targetDirectory) },
+        showsLocalDropHighlight: showsLocalDropHighlight,
+        externalDropHighlight: externalDropHighlight,
+        onDropTargetedChanged: onDropTargetedChanged
     )
     .tag(node.url)
 }
@@ -687,10 +762,32 @@ private struct FileRow: View {
     /// target directory (bound by the caller: this row's folder, or a file row's parent).
     let onMove: (URL) -> Void
 
+    /// Whether this row draws its *own* drop highlight from `isDropTargeted` (f-184). True for a row
+    /// whose drop target is the row itself — a folder. False for a file row, whose drop lands in its
+    /// parent directory: it reports its targeting up via `onDropTargetedChanged` so the parent folder's
+    /// row highlights instead, rather than the file lighting up under the cursor.
+    var showsLocalDropHighlight = false
+
+    /// An externally-decided highlight (f-184) for a directory row whose highlight is owned by the
+    /// enclosing `DirectoryRow` — lit when the folder itself, or one of its child file rows, is the
+    /// drop target. OR-ed with the local highlight so both drivers show.
+    var externalDropHighlight = false
+
+    /// Reports this row's drag-hover transitions (f-184): a file row routes it to its parent folder's
+    /// highlight, a directory label routes it to its `DirectoryRow` (which also spring-expands on it).
+    var onDropTargetedChanged: (Bool) -> Void = { _ in }
+
     @State private var hovering = false
 
-    /// Whether a drag is currently hovering this row, driving the drop highlight (f-125).
+    /// Whether a drag is currently hovering this row (f-125), bound to `.onDrop`. Drives the local
+    /// highlight only when `showsLocalDropHighlight`; otherwise it's reported up via `onDropTargetedChanged`.
     @State private var isDropTargeted = false
+
+    /// Briefly true right after the copy button is used (f-184) so it flips to a checkmark — otherwise
+    /// a click gives no sign the path landed on the pasteboard. A token guards the reset so a rapid
+    /// second copy isn't cleared early by the first's timer.
+    @State private var didCopy = false
+    @State private var copyToken = 0
 
     var body: some View {
         HStack(spacing: 4) {
@@ -720,13 +817,17 @@ private struct FileRow: View {
 
             copyButton
         }
-        // Drop highlight (f-125): tint the row while a drag hovers it, so the target folder — the row's
-        // own folder, or a file row's parent — is obvious before the drop commits.
+        // Drop highlight (f-125, f-184): tint the row while a drag targets the folder it represents —
+        // its own folder for a directory row, or (for a file's parent) the folder row above, driven by
+        // `externalDropHighlight`. A file row itself never lights up; it reports to its parent instead.
         .background {
-            if isDropTargeted {
+            if showsLocalDropHighlight && isDropTargeted || externalDropHighlight {
                 RoundedRectangle(cornerRadius: 4).fill(Color.accentColor.opacity(0.15))
             }
         }
+        // Report hover transitions so a file row can highlight its parent folder and a folder row can
+        // spring-expand (f-184). Kept off the highlight path so the two concerns stay separable.
+        .onChange(of: isDropTargeted) { _, targeted in onDropTargetedChanged(targeted) }
         .onHover { hovering = $0 }
         // Right-click actions on the row (#73). Reveal-in-Finder is self-contained (no tab
         // reconciliation), so it runs here directly; rename/delete bubble up to the browser, which
@@ -765,6 +866,8 @@ private struct FileRow: View {
                 .font(.body)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                // A middle-truncated long name loses its ends; the tooltip shows it in full (f-184).
+                .help(node.name)
         } icon: {
             if node.isDirectory {
                 Image(systemName: "folder")
@@ -786,11 +889,14 @@ private struct FileRow: View {
     /// hover) and made non-interactive while hidden so its slot can't catch stray clicks.
     private var copyButton: some View {
         Button(action: copyPath) {
-            Image(systemName: "doc.on.doc")
+            Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
                 .font(.caption)
+                .foregroundStyle(didCopy ? Color.green : Color.primary)
         }
         .buttonStyle(.borderless)
-        .opacity(hovering ? 1 : 0)
+        // Stay visible while the checkmark is up (f-184) even if the pointer drifts off the row, so the
+        // confirmation isn't cut short.
+        .opacity(hovering || didCopy ? 1 : 0)
         .allowsHitTesting(hovering)
         .help("Copy path (⇧ for absolute)")
         .accessibilityLabel("Copy path of \(node.name)")
@@ -807,5 +913,13 @@ private struct FileRow: View {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+
+        copyToken += 1
+        let token = copyToken
+        didCopy = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            if copyToken == token { didCopy = false }
+        }
     }
 }

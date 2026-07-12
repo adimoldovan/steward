@@ -661,9 +661,27 @@ private struct LabeledTerminalPane: View {
             Circle()
                 .fill(statusColor)
                 .frame(width: 7, height: 7)
+                .accessibilityLabel(statusLabel)
             Text(title)
                 .font(.callout.weight(.semibold))
+            // The program's OSC-set title (f-184) as secondary context — e.g. the shell's cwd or a
+            // tool naming itself. Dropped when it just echoes the pane name, so it adds signal rather
+            // than a duplicate.
+            if let osTitle = controller.osTitle, osTitle != title {
+                Text(osTitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityLabel("Terminal title: \(osTitle)")
+            }
             Spacer()
+            Button(action: controller.clearScrollback) {
+                Image(systemName: "clear")
+            }
+            .help("Clear this terminal's scrollback")
+            .accessibilityLabel("Clear \(title) terminal scrollback")
+
             Button(action: controller.restart) {
                 Image(systemName: "arrow.clockwise")
             }
@@ -686,6 +704,13 @@ private struct LabeledTerminalPane: View {
     private var statusColor: Color {
         if controller.startupError != nil { return .yellow }
         return controller.isRunning ? .green : .secondary
+    }
+
+    /// Spells out the status the dot's color conveys (f-184) for VoiceOver, matching the sidebar rows'
+    /// dots which are already labelled.
+    private var statusLabel: String {
+        if controller.startupError != nil { return "Terminal unavailable" }
+        return controller.isRunning ? "Terminal running" : "Terminal stopped"
     }
 
     @ViewBuilder

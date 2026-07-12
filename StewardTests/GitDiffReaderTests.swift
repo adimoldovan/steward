@@ -139,10 +139,16 @@ final class GitDiffReaderTests: XCTestCase {
     }
 
     /// Reading a diff where the directory isn't a git repository fails rather than returning an
-    /// empty diff, so the viewer can show its "unavailable" state.
+    /// empty diff, so the viewer can show its "unavailable" state — and the `.failed` case carries a
+    /// non-empty message (git's own, or the generic fallback) so the viewer shows *why* (f-184).
     func testNonRepositoryFails() async {
         let result = await GitDiffReader.read(source("tracked.txt", staged: false))
 
-        XCTAssertEqual(result, .failed)
+        guard case .failed(let message) = result else {
+            return XCTFail("expected .failed, got \(result)")
+        }
+        XCTAssertFalse(
+            message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            "the failed state should carry a message to display")
     }
 }

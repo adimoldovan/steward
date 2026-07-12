@@ -70,6 +70,13 @@ struct ArchivedWorktreesView: View {
                 .keyboardShortcut(.defaultAction)
         }
         .padding()
+        .background {
+            // Escape dismisses the sheet (f-184): a zero-size cancel-role button gives this Done-only
+            // footer a `.cancelAction` responder without adding a visible second button.
+            Button("", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .hidden()
+        }
     }
 }
 

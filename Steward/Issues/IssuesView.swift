@@ -76,6 +76,10 @@ struct IssuesView: View {
             guard !Task.isCancelled else { return }
             browseURL = url
         }
+        // Refetch when the app returns to the foreground (f-184), throttled — an issue opened or closed
+        // while away shows up without a manual refresh. Bumping the token supersedes any in-flight read,
+        // exactly like the refresh button.
+        .refreshOnActivation { refreshToken += 1 }
     }
 
     private var header: some View {

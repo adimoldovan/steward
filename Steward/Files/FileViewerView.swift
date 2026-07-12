@@ -1243,7 +1243,7 @@ private struct DiffPane: View {
         case loading
         case loaded(String)
         case empty
-        case failed
+        case failed(String)
     }
 
     var body: some View {
@@ -1263,7 +1263,7 @@ private struct DiffPane: View {
                 switch result {
                 case .diff(let text): state = .loaded(text)
                 case .empty: state = .empty
-                case .failed: state = .failed
+                case .failed(let message): state = .failed(message)
                 }
             }
     }
@@ -1272,8 +1272,9 @@ private struct DiffPane: View {
     private var content: some View {
         switch state {
         case .loading:
-            // The single frame before the first read completes.
-            Color.clear
+            // A slow first read otherwise sits on a blank frame (f-184); the spinner is delayed so a
+            // quick read (the common case) never flashes it — the state flips before it appears.
+            DelayedProgressView()
         case .loaded(let diff):
             DiffTextView(text: diff)
         case .empty:
@@ -1282,12 +1283,38 @@ private struct DiffPane: View {
                 systemImage: "checkmark.circle",
                 description: Text("\(source.fileName) has no \(source.staged ? "staged" : "unstaged") changes.")
             )
-        case .failed:
-            ContentUnavailableView(
-                "Diff Unavailable",
-                systemImage: "exclamationmark.triangle",
-                description: Text("Couldn't read the diff for \(source.fileName).")
-            )
+        case .failed(let message):
+            // Show git's own message (f-184) — a permissions error, a moved repo, a bad path — rather
+            // than a generic "couldn't read", so the failure is diagnosable.
+            ContentUnavailableView {
+                Label("Diff Unavailable", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(message)
+            }
+        }
+    }
+}
+
+/// A `ProgressView` that stays invisible for a short delay before appearing (f-184). Used where a read
+/// usually completes fast enough that a spinner would only flicker, but a slow one should still show
+/// progress instead of a blank frame. If the host swaps this view out before the delay elapses (the
+/// read finished), the spinner never shows.
+private struct DelayedProgressView: View {
+    var delay: Duration = .milliseconds(400)
+
+    @State private var visible = false
+
+    var body: some View {
+        ZStack {
+            Color.clear
+            if visible {
+                ProgressView()
+                    .controlSize(.small)
+            }
+        }
+        .task {
+            try? await Task.sleep(for: delay)
+            visible = true
         }
     }
 }
