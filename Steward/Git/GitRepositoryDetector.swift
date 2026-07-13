@@ -17,28 +17,22 @@ final class GitRepositoryDetector: ObservableObject {
     /// the badge simply stays hidden until the first refresh lands.
     @Published private(set) var isGitRepository: [Workspace.ID: Bool] = [:]
 
-    /// Monotonic token identifying the most recently *started* refresh. Refreshes run
-    /// concurrently and replace the map wholesale, so a slower older one could otherwise land
-    /// last and clobber a newer result (dropping a just-added workspace's badge). Each detached
-    /// task captures the token it was born with and, back on the main actor, only publishes if
-    /// it's still the latest — so the newest snapshot always wins regardless of finish order.
-    private var generation = 0
+    /// The shared "newest snapshot wins" guard: refreshes run concurrently and replace the map
+    /// wholesale, so a slower older one could otherwise land last and clobber a newer result
+    /// (dropping a just-added workspace's badge). See `GenerationalRefresh`.
+    private let refresher = GenerationalRefresh()
 
     /// Recompute detection for `workspaces` and republish. The `stat` per workspace runs off
     /// the main thread (a workspace on a slow/unmounted volume would otherwise block layout);
     /// the result replaces the map wholesale on the main actor, so ids for workspaces that no
     /// longer exist are dropped.
     func refresh(_ workspaces: [Workspace]) {
-        generation &+= 1
-        let token = generation
-        Task.detached(priority: .utility) {
-            let computed = Self.detect(workspaces)
-            await MainActor.run {
-                // Drop a stale snapshot (a newer refresh started after this one) and skip a
-                // no-op publish so `controlActiveState` ticks that change nothing don't churn.
-                guard token == self.generation, computed != self.isGitRepository else { return }
-                self.isGitRepository = computed
-            }
+        refresher.run {
+            Self.detect(workspaces)
+        } apply: { computed in
+            // Skip a no-op publish so `controlActiveState` ticks that change nothing don't churn.
+            guard computed != self.isGitRepository else { return }
+            self.isGitRepository = computed
         }
     }
 

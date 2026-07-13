@@ -168,12 +168,13 @@ final class WorkspaceStoreTests: XCTestCase {
 
         XCTAssertEqual(WorkspaceStore(configURL: configURL).workspaces.map(\.id), ["a", "b", "c"])
 
-        // Reorder: move "c" (index 2) to the front.
-        store.move(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        // Reorder: move "c" (index 2) to the front. All three are top-level roots, so `moveRoots`
+        // reorders them exactly like a flat move.
+        store.moveRoots(fromOffsets: IndexSet(integer: 2), toOffset: 0)
         XCTAssertEqual(WorkspaceStore(configURL: configURL).workspaces.map(\.id), ["c", "a", "b"])
 
         // Remove the middle one by id.
-        store.remove(id: "a")
+        store.remove(ids: ["a"])
         XCTAssertEqual(WorkspaceStore(configURL: configURL).workspaces.map(\.id), ["c", "b"])
     }
 

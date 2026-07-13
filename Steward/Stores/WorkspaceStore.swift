@@ -296,14 +296,6 @@ final class WorkspaceStore: ObservableObject {
         save()
     }
 
-    /// Remove the workspace with the given id and persist. No-op if not present, or while
-    /// `canMutate` is false.
-    func remove(id: Workspace.ID) {
-        guard canMutate, let index = workspaces.firstIndex(where: { $0.id == id }) else { return }
-        workspaces.remove(at: index)
-        save()
-    }
-
     /// Replace the custom commands (#29) of the workspace with `id` and persist. Used by the
     /// settings sheet's command management (f-105), committed alongside the other settings on Done.
     /// No-op if the id isn't present, or while `canMutate` is false (the unparseable-config guard the
@@ -344,14 +336,6 @@ final class WorkspaceStore: ObservableObject {
         workspaces[index].ghCommand = settings.ghCommand
         workspaces[index].autoPullOnActivate = settings.autoPullOnActivate
         workspaces[index].browserURL = settings.browserURL
-        save()
-    }
-
-    /// Reorder workspaces and persist. Matches SwiftUI `List.onMove`. No-op while
-    /// `canMutate` is false.
-    func move(fromOffsets source: IndexSet, toOffset destination: Int) {
-        guard canMutate else { return }
-        workspaces.move(fromOffsets: source, toOffset: destination)
         save()
     }
 

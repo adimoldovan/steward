@@ -84,4 +84,12 @@ final class AutoPullCoordinator: ObservableObject {
             }
         }
     }
+
+    /// Drop throttle-clock entries for deleted workspaces. The detectors self-prune by replacing their
+    /// maps wholesale on each refresh, but this map only ever grows (an entry is added per activation and
+    /// never removed), so without this a deleted workspace's timestamp would linger forever. Called from
+    /// the delete sites so the clock never outlives the workspaces it tracks.
+    func prune(keeping ids: Set<Workspace.ID>) {
+        lastPullByID = lastPullByID.filter { ids.contains($0.key) }
+    }
 }

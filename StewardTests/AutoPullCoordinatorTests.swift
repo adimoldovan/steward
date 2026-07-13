@@ -177,6 +177,65 @@ final class AutoPullCoordinatorTests: XCTestCase {
         XCTAssertEqual(box.pulls.count, 1)
     }
 
+    // MARK: - Prune
+
+    /// Pruning a workspace out of the throttle clock drops its last-pull timestamp, so a later activate
+    /// pulls again even within `minInterval` — the observable effect of the map no longer tracking it.
+    func testPruneDropsThrottleEntry() async throws {
+        let box = Box()
+        let firstPull = expectation(description: "first onDidPull")
+        let secondPull = expectation(description: "second onDidPull")
+        let coordinator = AutoPullCoordinator(minInterval: 3600) { url in
+            box.pulls.append(url)
+            return .pulled
+        }
+        // Sequenced onDidPull: the first pull fulfils `firstPull`, the (post-prune) second fulfils
+        // `secondPull` — so the second activate is awaited on the pull that *should* happen rather than a
+        // fixed number of task yields.
+        coordinator.onDidPull = {
+            box.didPull += 1
+            if box.didPull == 1 { firstPull.fulfill() } else { secondPull.fulfill() }
+        }
+
+        let workspace = try makeRepoWorkspace()
+        coordinator.activate(workspace)
+        // Wait for the first pull to fully complete (in-flight cleared) before pruning, so the second
+        // activate isn't blocked by the in-flight guard instead of exercising the throttle.
+        await fulfillment(of: [firstPull], timeout: 2)
+        XCTAssertEqual(box.pulls.count, 1)
+
+        // Prune it away (as a delete would): its throttle entry is gone, so the next activate isn't
+        // throttled and pulls again.
+        coordinator.prune(keeping: [])
+        coordinator.activate(workspace)
+        await fulfillment(of: [secondPull], timeout: 2)
+        XCTAssertEqual(box.pulls.count, 2)
+    }
+
+    /// The other side of prune: a *surviving* id keeps its throttle entry, so it stays throttled. Guards
+    /// against an over-aggressive filter that drops kept ids too.
+    func testPruneKeepsSurvivingThrottleEntry() async throws {
+        let box = Box()
+        let firstPull = expectation(description: "first onDidPull")
+        let coordinator = AutoPullCoordinator(minInterval: 3600) { url in
+            box.pulls.append(url)
+            return .pulled
+        }
+        coordinator.onDidPull = { box.didPull += 1; firstPull.fulfill() }
+
+        let workspace = try makeRepoWorkspace()
+        coordinator.activate(workspace)
+        await fulfillment(of: [firstPull], timeout: 2)
+        XCTAssertEqual(box.pulls.count, 1)
+
+        // Prune while keeping this id: its throttle entry survives, so a re-activate within minInterval is
+        // still throttled and does not pull again.
+        coordinator.prune(keeping: [workspace.id])
+        coordinator.activate(workspace)
+        await drain()
+        XCTAssertEqual(box.pulls.count, 1)
+    }
+
     // MARK: - In-flight guard
 
     func testInFlightGuardBlocksConcurrentPull() async throws {

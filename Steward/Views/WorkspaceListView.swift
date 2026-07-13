@@ -992,6 +992,7 @@ struct WorkspaceListView: View {
         // plain children's; a no-op for ids that never had one. Transcripts are left untouched.
         for id in idsToRemove { ClaudeSpaceStore.shared.removeSpace(id) }
         store.remove(ids: idsToRemove)
+        autoPull.prune(keeping: Set(store.workspaces.map(\.id)))
     }
 
     // MARK: - Worktrees (#55)
@@ -1536,6 +1537,7 @@ struct WorkspaceListView: View {
         // has none. The shared transcript store is never touched.
         ClaudeSpaceStore.shared.removeSpace(id)
         store.remove(ids: [id])
+        autoPull.prune(keeping: Set(store.workspaces.map(\.id)))
     }
 
     /// Permanently delete every archived worktree past its 1-week retention (#89). Run on appear and on
@@ -1598,10 +1600,7 @@ private struct WorkspaceRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 8, height: 8)
-                .accessibilityLabel(statusLabel)
+            StatusDot(color: status.color, label: status.label)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(workspace.name)
@@ -1629,7 +1628,7 @@ private struct WorkspaceRow: View {
         // exists (nil while the config is unparseable — offering it would silently discard the edit).
         .contextMenu {
             Button("Set to Idle", action: sendToIdle)
-                .disabled(!isRunning)
+                .disabled(!status.isRunning)
             if let onOpenSettings {
                 Divider()
                 Button("Workspace Settings…", action: onOpenSettings)
@@ -1667,32 +1666,11 @@ private struct WorkspaceRow: View {
         }
     }
 
-    /// True while this workspace has at least one running pane (#8). Distinct from "a session is
-    /// cached": stopping both panes frees their processes but keeps the session, so this goes
-    /// false — and the dot gray — even though the workspace is still open.
-    private var isRunning: Bool {
-        sessions.runningWorkspaceIDs.contains(workspace.id)
-    }
-
-    /// True when the workspace's claude pane has signaled (rang the bell) while the user was
-    /// looking elsewhere — it finished a turn or needs an answer (#33). Cleared when the user
-    /// returns to the workspace.
-    private var needsAttention: Bool {
-        sessions.attentionWorkspaceIDs.contains(workspace.id)
-    }
-
-    /// Orange when the workspace needs attention (#33) — that takes priority since it's the
-    /// state the user must act on; otherwise green while a pane runs in the background, gray
-    /// when stopped or never opened.
-    private var statusColor: Color {
-        if needsAttention { return .orange }
-        return isRunning ? .green : Color.secondary.opacity(0.5)
-    }
-
-    /// VoiceOver description matching `statusColor`: attention wins, then running/stopped.
-    private var statusLabel: String {
-        if needsAttention { return "Needs attention" }
-        return isRunning ? "Running" : "Stopped"
+    /// The running-status dot's color and label (#8, #33), from the shared session manager — see
+    /// `WorkspaceStatus`. Distinct from "a session is cached": stopping both panes frees their processes
+    /// but keeps the session, so this goes gray even though the workspace is still open.
+    private var status: WorkspaceStatus {
+        WorkspaceStatus(id: workspace.id, sessions: sessions)
     }
 }
 
@@ -1757,10 +1735,7 @@ private struct WorktreeRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 8, height: 8)
-                .accessibilityLabel(statusLabel)
+            StatusDot(color: status.color, label: status.label)
 
             // A glyph marks the row as a worktree at a glance: a branch for a git worktree, next to its
             // branch name; stacked squares for a plain worktree (f-189), which has no branch and just
@@ -1832,7 +1807,7 @@ private struct WorktreeRow: View {
         // (nil for a detached-HEAD worktree or an unparseable config, where there's nothing to rename).
         .contextMenu {
             Button("Set to Idle", action: sendToIdle)
-                .disabled(!isRunning)
+                .disabled(!status.isRunning)
             // The PR "link" (f-116): opens the pull request in the browser. A menu item rather than a
             // clickable label keeps the PR line's style identical to the branch's and out of the way of
             // row selection. Present only when the branch has an open PR.
@@ -1897,22 +1872,10 @@ private struct WorktreeRow: View {
         }
     }
 
-    private var isRunning: Bool {
-        sessions.runningWorkspaceIDs.contains(worktree.id)
-    }
-
-    private var needsAttention: Bool {
-        sessions.attentionWorkspaceIDs.contains(worktree.id)
-    }
-
-    private var statusColor: Color {
-        if needsAttention { return .orange }
-        return isRunning ? .green : Color.secondary.opacity(0.5)
-    }
-
-    private var statusLabel: String {
-        if needsAttention { return "Needs attention" }
-        return isRunning ? "Running" : "Stopped"
+    /// The running-status dot's color and label — a worktree runs its own claude/shell, so it tracks its
+    /// own id in the session manager exactly like `WorkspaceRow` (see `WorkspaceStatus`).
+    private var status: WorkspaceStatus {
+        WorkspaceStatus(id: worktree.id, sessions: sessions)
     }
 
     /// The state badge's tint, matching GitHub's own colors: purple for merged, red for closed. Kept an

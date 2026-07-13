@@ -29,58 +29,42 @@ struct GitHubPullRequestsView: View {
     /// selection); defaults to nil so previews and the file-browser UI tests don't have to wire it up.
     var onOpenInWorktree: ((GitHubPullRequest) -> Void)?
 
-    /// The latest read. Starts as "not loaded" (tracked by `loaded`) so the first frame shows a
-    /// spinner rather than a wrong empty state.
-    @State private var result: GitHubPullRequestsResult = .unavailable("")
-    @State private var loaded = false
-
-    /// Bumped by the refresh button to re-run the `.task` fetch. Also part of the `.task` id, so each
-    /// click supersedes any in-flight read.
-    @State private var refreshToken = 0
-
-    /// Whether a fetch is currently running — drives the header's spinner and disables the refresh
-    /// button so a double-click can't launch overlapping reads.
-    @State private var isLoading = false
-
-    /// The resolved repo pull-requests URL for the header's "open in browser" link (#63), or nil while
-    /// it's still resolving or when there's no git origin remote to derive it from. Resolved separately
-    /// from the PR fetch, so the link appears even when the pane lists no PRs.
-    @State private var browseURL: URL?
-
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            // Force the body region to fill the space beneath the header so the header stays pinned at
-            // the top. The pane host (`SplitView`, `sizingOptions = []`) gives the root its full bounds,
-            // but the empty `ContentUnavailableView` doesn't stretch on its own, so without this the
-            // whole stack shrinks to fit and the header floats off the top.
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .task(id: RefreshKey(rootPath: root.path, filter: filter, gh: gh, token: refreshToken)) {
-            isLoading = true
-            // Reset the spinner on every exit, including the cancelled early-return below, so a
-            // superseded read never leaves `isLoading` stuck true.
-            defer { isLoading = false }
-            let read = await GitHubPullRequestsReader.read(workspaceRoot: root, filter: filter, gh: gh)
-            guard !Task.isCancelled else { return }
-            result = read
-            loaded = true
-        }
-        // Resolve the header's browse URL separately from the fetch (keyed on the path, not the refresh
-        // token), so a refresh click doesn't re-run the git call for it.
-        .task(id: root.path) {
-            let url = await GitHubRemoteURL.repoURL(workspaceRoot: root)?.appendingPathComponent("pulls")
-            // Guard a superseded resolve, mirroring the fetch task — the git runner resumes even after
-            // cancellation, so a stale write could otherwise clobber the current URL.
-            guard !Task.isCancelled else { return }
-            browseURL = url
-        }
-        // Refetch when the app returns to the foreground (f-184), throttled — a PR opened, merged, or
-        // reviewed while away shows up without a manual refresh. Bumping the token supersedes any
-        // in-flight read, exactly like the refresh button.
-        .refreshOnActivation { refreshToken += 1 }
+        // The pane shell (header, load/empty/unavailable switch, list, refresh lifecycle) is shared with
+        // the issues pane via `RemoteListPane`. PRs are always configured (fetch is never nil) and, unlike
+        // issues, cap the count badge at the reader's `--limit` via `countLabel`. The identity carries the
+        // filter so the settings sheet flipping All↔Mine in place (#99) refetches without rebuilding this
+        // view; without it the pane would keep the previous filter's PRs until a manual refresh.
+        RemoteListPane(
+            presentation: RemoteListPane<GitHubPullRequest, GitHubPullRequestRow>.Presentation(
+                symbol: "arrow.triangle.branch",
+                title: "Pull Requests",
+                identity: "\(root.path)|\(gh)|\(filter)",
+                refreshNoun: "pull requests",
+                browseHelp: "Open pull requests on GitHub",
+                // A distinct title from the genuine-empty case, so an auth/loading failure reads as a
+                // problem to fix rather than "this repo has no PRs" (mirrors the issues pane).
+                unavailableTitle: "Pull Requests Unavailable",
+                unavailableSymbol: "exclamationmark.bubble",
+                emptyState: RemoteListMessage(
+                    title: "No Pull Requests",
+                    symbol: "checkmark.circle",
+                    message: emptyDescription
+                ),
+                unconfiguredState: nil,
+                countLabel: Self.countLabel
+            ),
+            fetch: {
+                await Self.mapResult(
+                    GitHubPullRequestsReader.read(workspaceRoot: root, filter: filter, gh: gh))
+            },
+            browseURL: {
+                await GitHubRemoteURL.repoURL(workspaceRoot: root)?.appendingPathComponent("pulls")
+            },
+            row: { pr in
+                GitHubPullRequestRow(pullRequest: pr, onOpenInWorktree: onOpenInWorktree)
+            }
+        )
     }
 
     /// The header badge count, collapsed to "\(limit)+" once it reaches the reader's per-query `--limit`
@@ -90,74 +74,6 @@ struct GitHubPullRequestsView: View {
         count >= GitHubPullRequestsReader.listLimit
             ? "\(GitHubPullRequestsReader.listLimit)+"
             : "\(count)"
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "arrow.triangle.branch")
-                .foregroundStyle(.secondary)
-            Text("Pull Requests")
-                .font(.callout.weight(.semibold))
-            if case .pullRequests(let prs) = result, !prs.isEmpty {
-                Text(Self.countLabel(prs.count))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            // Convenience link to the repo's pull-requests page in a browser (#63), left of the refresh
-            // button. Shown once resolved; absent when there's no origin remote to derive it from.
-            if let browseURL {
-                Button {
-                    ExternalApps.openWebURL(browseURL)
-                } label: {
-                    Image(systemName: "arrow.up.forward.app")
-                }
-                .buttonStyle(.borderless)
-                .help("Open pull requests on GitHub")
-                .accessibilityLabel("Open pull requests on GitHub")
-            }
-            if isLoading {
-                ProgressView()
-                    .controlSize(.small)
-            }
-            Button(action: refresh) {
-                Image(systemName: "arrow.clockwise")
-            }
-            .buttonStyle(.borderless)
-            .disabled(isLoading)
-            .help("Refresh pull requests")
-            .accessibilityLabel("Refresh pull requests")
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(.bar)
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        if !loaded {
-            // The single frame(s) before the first read completes.
-            Color.clear
-        } else {
-            switch result {
-            case .pullRequests(let prs) where prs.isEmpty:
-                ContentUnavailableView(
-                    "No Pull Requests",
-                    systemImage: "checkmark.circle",
-                    description: Text(emptyDescription)
-                )
-            case .pullRequests(let prs):
-                list(prs)
-            case .unavailable(let message):
-                // A distinct title from the genuine-empty case above, so an auth/loading failure reads
-                // as a problem to fix rather than "this repo has no PRs" (mirrors the issues pane).
-                ContentUnavailableView(
-                    "Pull Requests Unavailable",
-                    systemImage: "exclamationmark.bubble",
-                    description: Text(message)
-                )
-            }
-        }
     }
 
     /// The genuine-empty state's copy, worded for the active filter (#99): "involved in" reads wrong when
@@ -171,26 +87,12 @@ struct GitHubPullRequestsView: View {
         }
     }
 
-    private func list(_ prs: [GitHubPullRequest]) -> some View {
-        List(prs) { pr in
-            GitHubPullRequestRow(pullRequest: pr, onOpenInWorktree: onOpenInWorktree)
+    /// Map the reader's `GitHubPullRequestsResult` into the pane's generic result.
+    private static func mapResult(_ result: GitHubPullRequestsResult) -> RemoteListResult<GitHubPullRequest> {
+        switch result {
+        case .pullRequests(let prs): .items(prs)
+        case .unavailable(let message): .unavailable(message)
         }
-        .listStyle(.sidebar)
-    }
-
-    /// Re-run the fetch — the refresh button's action. Advancing the token restarts the `.task`.
-    private func refresh() {
-        refreshToken += 1
-    }
-
-    /// Equatable key for `.task(id:)` so the read re-runs on a path, filter, or refresh-token change. The
-    /// filter is part of it because the settings sheet can flip All↔Mine in place (#99) without rebuilding
-    /// this view — without it the pane would keep showing the previous filter's PRs until a manual refresh.
-    private struct RefreshKey: Equatable {
-        let rootPath: String
-        let filter: PullRequestFilter
-        let gh: String
-        let token: Int
     }
 }
 

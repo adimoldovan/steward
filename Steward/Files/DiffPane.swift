@@ -1,0 +1,212 @@
+import AppKit
+import SwiftUI
+import QuickLookUI
+import CodeEditSourceEditor
+
+/// `QLPreviewView` (QuickLookUI) bridged into SwiftUI. Read-only by nature — `QLPreviewView`
+/// is a preview surface, not an editor.
+///
+/// Unlike `TerminalPaneView`, the AppKit view here is owned by the representable (constructed
+/// in `makeNSView`), not cached in a controller: a preview holds no live process or session
+/// worth surviving a view rebuild, so letting SwiftUI recreate it is fine. When the watcher
+/// (#11) reports the open file changed on disk, the *existing* view is reloaded in place via
+/// `refreshPreviewItem()` rather than reassigning the same item.
+struct QuickLookPreview: NSViewRepresentable {
+    /// The file to preview. Already vetted as an existing, non-directory path by
+    /// `FileViewerView.previewState(for:)`.
+    let url: URL
+
+    /// A counter `FileViewerView` advances each time a change batch named this file. The
+    /// coordinator compares it against the last value it acted on, so the preview reloads exactly
+    /// once per advance — and never on an unrelated change, since the token only moves for batches
+    /// that touched this file.
+    let reloadToken: Int
+
+    /// Tracks the last `reloadToken` this view reacted to, so each advance triggers at most one
+    /// `refreshPreviewItem()`.
+    func makeCoordinator() -> Coordinator { Coordinator(lastReloadToken: reloadToken) }
+
+    final class Coordinator {
+        var lastReloadToken: Int
+        init(lastReloadToken: Int) { self.lastReloadToken = lastReloadToken }
+    }
+
+    func makeNSView(context: Context) -> QLPreviewView {
+        // `init(frame:style:)` is failable but effectively never fails; fall back to the
+        // plain initializer so a non-optional view is always returned.
+        let preview = QLPreviewView(frame: .zero, style: .normal) ?? QLPreviewView()
+        preview.previewItem = url as NSURL
+        return preview
+    }
+
+    func updateNSView(_ nsView: QLPreviewView, context: Context) {
+        if nsView.previewItem?.previewItemURL != url {
+            // The selection changed: point the view at the new file. Assigning the item reloads
+            // it, so a concurrent content refresh would be redundant — just sync the token.
+            nsView.previewItem = url as NSURL
+            context.coordinator.lastReloadToken = reloadToken
+        } else if reloadToken != context.coordinator.lastReloadToken {
+            // This file changed on disk (the token only advances for batches that named it):
+            // reload the existing preview in place.
+            context.coordinator.lastReloadToken = reloadToken
+            nsView.refreshPreviewItem()
+        }
+    }
+
+    // Release the preview item and its resources when SwiftUI tears the view down. Required
+    // for sandboxed apps and harmless otherwise (PLAN.md ships with the sandbox disabled, but
+    // closing keeps QuickLook's file handles from lingering).
+    static func dismantleNSView(_ nsView: QLPreviewView, coordinator: Coordinator) {
+        nsView.close()
+    }
+}
+
+/// The read-only git-diff view for an active diff tab (#37). Loads the unified diff via
+/// `GitDiffReader` and re-reads it whenever the workspace watcher reports a change (`changeToken`),
+/// so staging the file, editing it, or committing updates the diff in place. The parent keys this
+/// on the `DiffSource` (via `.id`), so switching to a *different* diff rebuilds with a fresh loading
+/// state rather than briefly showing the previous file's diff.
+struct DiffPane: View {
+    let source: DiffSource
+    let changeToken: Int
+
+    @State private var state: LoadState = .loading
+
+    enum LoadState: Equatable {
+        case loading
+        case loaded(String)
+        case empty
+        case failed(String)
+    }
+
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Read on first appearance and on every watcher change. Deliberately *not* reset to
+            // `.loading` on a refresh: the prior diff stays on screen until the new read returns, so
+            // the frequent change-token bumps (git rewrites `.git/` constantly) don't flash the view
+            // blank. A new `DiffSource` instead resets the state, via the parent's `.id(source)`.
+            .task(id: changeToken) {
+                let result = await GitDiffReader.read(source)
+                // A newer change token cancels this task and starts a fresh read; bail before
+                // assigning so a slower, now-superseded read can't overwrite newer diff state with a
+                // stale result. The superseded read's git process is signalled to terminate (#35, see
+                // `GitProcess`); whatever partial result it returns is discarded by this guard.
+                guard !Task.isCancelled else { return }
+                switch result {
+                case .diff(let text): state = .loaded(text)
+                case .empty: state = .empty
+                case .failed(let message): state = .failed(message)
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch state {
+        case .loading:
+            // A slow first read otherwise sits on a blank frame (f-184); the spinner is delayed so a
+            // quick read (the common case) never flashes it — the state flips before it appears.
+            DelayedProgressView()
+        case .loaded(let diff):
+            DiffTextView(text: diff)
+        case .empty:
+            ContentUnavailableView(
+                "No Changes",
+                systemImage: "checkmark.circle",
+                description: Text("\(source.fileName) has no \(source.staged ? "staged" : "unstaged") changes.")
+            )
+        case .failed(let message):
+            // Show git's own message (f-184) — a permissions error, a moved repo, a bad path — rather
+            // than a generic "couldn't read", so the failure is diagnosable.
+            ContentUnavailableView {
+                Label("Diff Unavailable", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(message)
+            }
+        }
+    }
+}
+
+/// A `ProgressView` that stays invisible for a short delay before appearing (f-184). Used where a read
+/// usually completes fast enough that a spinner would only flicker, but a slow one should still show
+/// progress instead of a blank frame. If the host swaps this view out before the delay elapses (the
+/// read finished), the spinner never shows.
+private struct DelayedProgressView: View {
+    var delay: Duration = .milliseconds(400)
+
+    @State private var visible = false
+
+    var body: some View {
+        ZStack {
+            Color.clear
+            if visible {
+                ProgressView()
+                    .controlSize(.small)
+            }
+        }
+        .task {
+            try? await Task.sleep(for: delay)
+            visible = true
+        }
+    }
+}
+
+/// A read-only, selectable text view rendering a unified diff (#37). Wraps `CodeEditSourceEditor`'s
+/// `TextViewController` with `behavior.isEditable = false`. CodeEditLanguages ships no tree-sitter
+/// `diff` grammar, so in place of the default tree-sitter highlighter it installs a
+/// `DiffHighlightProvider` that colors each line by its `+`/`-`/`@@`/header marker (#39), paired
+/// with the `darkPlusDiff` theme. Unlike `EditorPane`, it needs no write-back coordinator or
+/// shared-controller reuse: a diff is transient and read-only, so letting SwiftUI recreate the view
+/// on a switch is fine.
+private struct DiffTextView: NSViewControllerRepresentable {
+    let text: String
+
+    /// App-wide soft-wrap setting (#68), shared with `EditorPane` via the same `@AppStorage` key so
+    /// the toolbar toggle wraps the diff view too. A change re-evaluates this representable; the live
+    /// reconcile in `updateNSViewController` then applies it in place.
+    @AppStorage(EditorPreferences.wrapLinesKey) private var wrapLines = EditorPreferences.wrapLinesDefault
+
+    func makeNSViewController(context: Context) -> TextViewController {
+        let controller = TextViewController(
+            string: text,
+            language: .default,
+            configuration: configuration,
+            cursorPositions: [],
+            highlightProviders: [DiffHighlightProvider()]
+        )
+        // Clip the scroll view so the floating line-number gutter can't paint over the tab bar above
+        // the editor — same macOS-14 `clipsToBounds` default as `EditorPane` (#88). `loadViewIfNeeded`
+        // realizes `scrollView`, which the controller only builds in `loadView()`.
+        controller.loadViewIfNeeded()
+        controller.scrollView.clipsToBounds = true
+        return controller
+    }
+
+    func updateNSViewController(_ controller: TextViewController, context: Context) {
+        // The diff text changes when the watcher triggers a re-read; push it into the existing view.
+        if controller.text != text {
+            controller.setText(text)
+        }
+        // The `darkPlusDiff` theme is appearance-independent, but `wrapLines` tracks the app-wide
+        // toggle (#68), so reconcile the configuration when it flips. Gate on the cheap `wrapLines`
+        // comparison so the common (unchanged) update doesn't rebuild the theme just to discard it —
+        // this view has no config cache and updates run on every `changeToken` bump.
+        if controller.configuration.appearance.wrapLines != wrapLines {
+            controller.configuration = configuration
+        }
+    }
+
+    private var configuration: SourceEditorConfiguration {
+        SourceEditorConfiguration(
+            appearance: .init(
+                theme: .darkPlusDiff,
+                font: .monospacedSystemFont(ofSize: 12, weight: .regular),
+                wrapLines: wrapLines
+            ),
+            // Read-only but still selectable, so the diff can be copied.
+            behavior: .init(isEditable: false),
+            layout: .init(additionalTextInsets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8))
+        )
+    }
+}

@@ -16,12 +16,10 @@ final class WorktreeBranchDetector: ObservableObject {
     /// reads as "no known branch", so the row falls back to the directory name until a branch lands.
     @Published private(set) var branchByID: [Workspace.ID: String] = [:]
 
-    /// Monotonic token identifying the most recently *started* refresh. Refreshes run concurrently and
-    /// replace the map wholesale, so a slower older one could otherwise land last and clobber a newer
-    /// result. Each task captures the token it was born with and only publishes if it's still the
-    /// latest, so the newest snapshot always wins regardless of finish order. Same guard as
-    /// `GitRepositoryDetector`.
-    private var generation = 0
+    /// The shared "newest snapshot wins" guard: refreshes run concurrently and replace the map
+    /// wholesale, so a slower older one could otherwise land last and clobber a newer result. Same guard
+    /// as `GitRepositoryDetector` — see `GenerationalRefresh`.
+    private let refresher = GenerationalRefresh()
 
     /// Recompute the branch name for every git worktree in `workspaces` (those with a `parentID` that
     /// aren't plain non-git worktrees) and republish. Top-level workspaces are skipped — only worktree
@@ -31,8 +29,6 @@ final class WorktreeBranchDetector: ObservableObject {
     /// intent); the result replaces the map wholesale on the main actor, so ids for worktrees that no
     /// longer exist are dropped.
     func refresh(_ workspaces: [Workspace]) {
-        generation &+= 1
-        let token = generation
         // Capture the plain (id, path) pairs — Sendable value types — so the detached task group
         // doesn't close over the `Workspace` structs.
         // Plain (non-git) worktrees (f-189) share a non-git folder with no branch to read, so a
@@ -40,7 +36,7 @@ final class WorktreeBranchDetector: ObservableObject {
         let worktrees = workspaces
             .filter { $0.parentID != nil && !$0.isPlainWorktree }
             .map { (id: $0.id, path: $0.expandedPath) }
-        Task.detached(priority: .utility) {
+        refresher.run {
             var computed: [Workspace.ID: String] = [:]
             await withTaskGroup(of: (Workspace.ID, String?).self) { group in
                 for worktree in worktrees {
@@ -53,12 +49,11 @@ final class WorktreeBranchDetector: ObservableObject {
                     if let branch { computed[id] = branch }
                 }
             }
-            await MainActor.run {
-                // Drop a stale snapshot (a newer refresh started after this one) and skip a no-op
-                // publish so refresh ticks that change nothing don't churn the sidebar.
-                guard token == self.generation, computed != self.branchByID else { return }
-                self.branchByID = computed
-            }
+            return computed
+        } apply: { computed in
+            // Skip a no-op publish so refresh ticks that change nothing don't churn the sidebar.
+            guard computed != self.branchByID else { return }
+            self.branchByID = computed
         }
     }
 }

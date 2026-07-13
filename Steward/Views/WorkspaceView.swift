@@ -658,10 +658,7 @@ private struct LabeledTerminalPane: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 7, height: 7)
-                .accessibilityLabel(statusLabel)
+            StatusDot(color: statusColor, label: statusLabel)
             Text(title)
                 .font(.callout.weight(.semibold))
             // The program's OSC-set title (f-184) as secondary context — e.g. the shell's cwd or a
