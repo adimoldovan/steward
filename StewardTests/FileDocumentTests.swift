@@ -348,6 +348,13 @@ final class FileDocumentTests: XCTestCase {
         XCTAssertEqual(FileDocument.detectLanguage(for: URL(fileURLWithPath: "/tmp/CONTENT.OPF")).id, .html)
     }
 
+    /// `.xml` is XML; with no XML grammar in the package it highlights via the HTML grammar, whose
+    /// shared tags/attributes/text shape covers markup — Steward fills that gap.
+    func testXMLDetectsAsHTML() {
+        XCTAssertEqual(FileDocument.detectLanguage(for: URL(fileURLWithPath: "/tmp/pom.xml")).id, .html)
+        XCTAssertEqual(FileDocument.detectLanguage(for: URL(fileURLWithPath: "/tmp/POM.XML")).id, .html)
+    }
+
     /// The gap-filling override is case-insensitive on the extension, matching path-extension
     /// detection elsewhere.
     func testXHTMLDetectionIsCaseInsensitive() {

@@ -235,12 +235,13 @@ final class FileDocument: ObservableObject, Identifiable {
     /// Path extensions CodeEditLanguages doesn't itself associate with any language, mapped to the
     /// grammar that fits. `xhtml`/`xht` are XHTML — valid HTML that highlights cleanly with the HTML
     /// grammar — but the package's HTML definition only knows `html`/`htm`/`shtml`, so these would
-    /// otherwise fall back to plain text. `opf` (EPUB's OPF package document) is XML; the package
-    /// ships no XML grammar, so it falls back to the HTML grammar, which handles the shared
+    /// otherwise fall back to plain text. `xml` and `opf` (EPUB's OPF package document) are XML; the
+    /// package ships no XML grammar, so they fall back to the HTML grammar, which handles the shared
     /// tags/attributes/text shape well enough to highlight markup. Keyed by lowercased path extension.
     private static let extraLanguagesByExtension: [String: CodeLanguage] = [
         "xhtml": .html,
         "xht": .html,
+        "xml": .html,
         "opf": .html
     ]
 
