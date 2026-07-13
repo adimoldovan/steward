@@ -1,11 +1,13 @@
+import AppKit
 import Foundation
 import CodeEditLanguages
 import CodeEditSourceEditor
 
 /// An open file's editable buffer, backing one tab in the viewer (#10 turned editor). Holds the
-/// text the `SourceEditor` binds to, the saved-on-disk copy it's diffed against for the dirty
-/// flag, the tree-sitter language detected from the path, and the editor's own UI state (cursor
-/// positions, scroll) so switching tabs and back restores where you were.
+/// text the editor binds to — a shared `NSTextStorage` the editor edits in place (f-190) — the
+/// saved-on-disk copy it's diffed against for the dirty flag, the tree-sitter language detected
+/// from the path, and the editor's own UI state (cursor positions, scroll) so switching tabs and
+/// back restores where you were.
 ///
 /// Only *text* files are editable here; anything that doesn't decode as UTF-8 (images, PDFs,
 /// binaries) reports `isText == false`, and the viewer falls back to QuickLook for those. A
@@ -39,12 +41,35 @@ final class FileDocument: ObservableObject, Identifiable {
     /// `nonisolated` so the off-main `readResult` (also `nonisolated`) can compare against it.
     nonisolated static let maxEditableByteCount = 100 * 1024 * 1024
 
-    /// The live buffer the editor reads and writes. Two-way bound into `SourceEditor`. Empty until
-    /// the off-main load completes.
-    @Published var text: String = ""
+    /// The live buffer the editor reads and writes — the **shared source of truth** (f-190). The
+    /// editor binds to this exact instance via `setTextStorage`, so a keystroke mutates it directly
+    /// (no `String` write-back), and a disk reload mutates it in place via `replaceCharacters` (never
+    /// a `setText` reset — the reset is what raced the fold calculator, #113, and forced the vendored
+    /// patch). Empty until the off-main load populates it. Not `@Published` — views observe `revision`
+    /// (below), which bumps whenever this changes.
+    let textStorage = NSTextStorage()
+
+    /// The buffer's current text. Reading projects the shared `textStorage`; writing replaces its
+    /// whole contents in place (used by tests and internal load paths — real edits flow through the
+    /// editor mutating `textStorage` directly). A no-op when the value is unchanged.
+    var text: String {
+        get { textStorage.string }
+        set {
+            guard newValue != textStorage.string else { return }
+            replaceStorageContents(with: newValue)
+            noteTextChanged()
+        }
+    }
 
     /// The contents as last loaded from / saved to disk. `text != savedText` ⇒ unsaved edits.
-    @Published private(set) var savedText: String = ""
+    private(set) var savedText: String = ""
+
+    /// Bumped whenever the buffer's text changes — a keystroke (the editor calls `noteTextChanged`
+    /// from its text-change notification), a disk reload, or a save advancing the baseline. Since the
+    /// text now lives in a shared `NSTextStorage` rather than a `@Published String`, this is the
+    /// signal that drives the dirty-dot (re-reads `isDirty`) and the live markdown preview to
+    /// re-render. `private(set)` — only the document bumps it, but observers read `$revision`.
+    @Published private(set) var revision = 0
 
     /// The editor's cursor/scroll/selection state, persisted across tab switches. Deliberately
     /// **not** `@Published`: no view observes it (the editor reads/writes it imperatively via its
@@ -95,8 +120,9 @@ final class FileDocument: ObservableObject, Identifiable {
             guard !Task.isCancelled, let self else { return }
             switch result {
             case .text(let content):
-                self.text = content
                 self.savedText = content
+                self.replaceStorageContents(with: content)
+                self.noteTextChanged()
                 self.loadState = .text
             case .notText:
                 self.loadState = .nonText
@@ -127,8 +153,9 @@ final class FileDocument: ObservableObject, Identifiable {
             let result = (await Self.loadResult(at: url)).textValue
             guard !Task.isCancelled, let self else { return }
             guard self.isText, !self.isDirty, let result, result != self.savedText else { return }
-            self.text = result
             self.savedText = result
+            self.replaceStorageContents(with: result)
+            self.noteTextChanged()
         }
     }
 
@@ -171,6 +198,9 @@ final class FileDocument: ObservableObject, Identifiable {
         }
         try await Self.write(snapshot, to: url)
         savedText = snapshot
+        // The buffer is unchanged, but its baseline advanced, so `isDirty` flips to false; bump
+        // `revision` (savedText isn't `@Published`) so the tab's unsaved-dot re-reads and clears.
+        noteTextChanged()
         return .written
     }
 
@@ -191,6 +221,7 @@ final class FileDocument: ObservableObject, Identifiable {
         }
         try snapshot.write(to: url, atomically: true, encoding: .utf8)
         savedText = snapshot
+        noteTextChanged()
         return .written
     }
 
@@ -221,9 +252,28 @@ final class FileDocument: ObservableObject, Identifiable {
         loadTask = Task { [weak self] in
             let result = (await Self.loadResult(at: url)).textValue
             guard !Task.isCancelled, let self, let result else { return }
-            self.text = result
             self.savedText = result
+            self.replaceStorageContents(with: result)
+            self.noteTextChanged()
         }
+    }
+
+    /// Replace the whole shared buffer in place (f-190). Uses `NSTextStorage.replaceCharacters` — the
+    /// incremental edit path the layout/fold machinery is built for — rather than the editor's
+    /// `setText`, whose bulk reset raced the fold calculator (#113). Mutating the storage the editor
+    /// is bound to updates the on-screen text directly; standalone (before the editor mounts) it just
+    /// fills the buffer. Callers set `savedText` and bump `revision` around this to keep the dirty
+    /// state coherent.
+    private func replaceStorageContents(with newValue: String) {
+        textStorage.replaceCharacters(in: NSRange(location: 0, length: textStorage.length), with: newValue)
+    }
+
+    /// Signal that the buffer's text changed. Bumps `revision` so the dirty-dot re-reads `isDirty`
+    /// and the markdown preview re-renders. Called by the editor from its text-change notification on
+    /// every keystroke (the editor mutates `textStorage` directly, so there's no `String` to hand
+    /// back — this is just the "it changed" ping), and by the load/save paths above.
+    func noteTextChanged() {
+        revision &+= 1
     }
 
     /// Await the current load/reload to finish. **Test support only** — production code reacts to

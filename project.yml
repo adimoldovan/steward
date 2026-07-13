@@ -8,12 +8,14 @@ packages:
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
     exactVersion: 1.13.0
-  # Locally vendored, patched CodeEditSourceEditor 0.15.2. Steward depends on it directly; this local
-  # package has the same package identity, so SPM resolves it in place of the remote 0.15.2, applying
-  # the line-fold fix that lets code folding be enabled without crashing (f-113). Drop once the fix
-  # ships upstream.
+  # Stock CodeEditSourceEditor (f-190 un-vendored it). The vendored copy existed only to patch the
+  # `LineFoldCalculator` race (f-113) and the pre-layout bracket-emphasis underflow — both artifacts
+  # of the old `setText`-on-a-single-reused-controller model. f-190 adopted CodeEdit's model (one
+  # editor per file bound to a shared `NSTextStorage`, reloads mutate in place, no `setText`), which
+  # removes those crash triggers, so stock folding works and no patch is needed.
   CodeEditSourceEditor:
-    path: Packages/CodeEditSourceEditor
+    url: https://github.com/CodeEditApp/CodeEditSourceEditor
+    exactVersion: 0.15.2
   # Locally vendored, patched CodeEditTextView. CodeEditSourceEditor pulls CodeEditTextView 0.12.1
   # in transitively; this local package has the same package identity, so SPM resolves it in place
   # of the remote 0.12.1, applying the word-wrap typesetter fix (f-132). Drop once the fix ships

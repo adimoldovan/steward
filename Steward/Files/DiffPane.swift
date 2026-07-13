@@ -184,9 +184,17 @@ private struct DiffTextView: NSViewControllerRepresentable {
     }
 
     func updateNSViewController(_ controller: TextViewController, context: Context) {
-        // The diff text changes when the watcher triggers a re-read; push it into the existing view.
-        if controller.text != text {
-            controller.setText(text)
+        // The diff text changes when the watcher triggers a re-read; push it into the existing view by
+        // mutating the backing storage **in place** rather than calling `setText` (f-190). `setText`
+        // is a bulk reset that raced the fold calculator (#113) — the crash the vendored patch guarded
+        // against, now dropped. A diff re-reads on every `changeToken` bump (git rewrites `.git/`
+        // constantly, and staging/committing is exactly when this view is shown), so an unguarded
+        // `setText` here would be the prime trigger. `replaceCharacters` on the storage is the
+        // incremental edit path the fold model is built for, so it can't invert a range mid-walk.
+        // `TextView.replaceCharacters` would be a no-op (the view is read-only), so mutate the storage
+        // directly — the layout manager still re-lays out and the diff highlighter re-colors.
+        if controller.text != text, let storage = controller.textView.textStorage {
+            storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
         }
         // The `darkPlusDiff` theme is appearance-independent, but `wrapLines` tracks the app-wide
         // toggle (#68), so reconcile the configuration when it flips. Gate on the cheap `wrapLines`
@@ -202,7 +210,10 @@ private struct DiffTextView: NSViewControllerRepresentable {
             appearance: .init(
                 theme: .darkPlusDiff,
                 font: .monospacedSystemFont(ofSize: 12, weight: .regular),
-                wrapLines: wrapLines
+                wrapLines: wrapLines,
+                // Bracket-pair emphasis off, matching `EditorPane` (f-190): its matcher underflows an
+                // `NSRange` for a caret outside the visible range, and un-vendoring dropped the guard.
+                bracketPairEmphasis: nil
             ),
             // Read-only but still selectable, so the diff can be copied.
             behavior: .init(isEditable: false),

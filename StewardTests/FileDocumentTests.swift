@@ -529,9 +529,9 @@ final class FileDocumentTests: XCTestCase {
     }
 
     /// A sibling's change surfaces as an ancestor-directory event that re-reads this clean, unchanged
-    /// file (f-127). The `result != savedText` guard collapses that to a no-op — no `@Published`
-    /// emission (and so no redundant editor re-sync). Asserted by counting `$text` emissions rather
-    /// than the final value, since the value is identical with or without the guard.
+    /// file (f-127). The `result != savedText` guard collapses that to a no-op — no `revision` bump
+    /// (and so no redundant editor re-render). Asserted by counting `$revision` emissions rather than
+    /// the final value, since the value is identical with or without the guard.
     func testReconcileOnUnchangedFileViaAncestorFiresNoPublish() async throws {
         let subdir = tempDir.appendingPathComponent("nested", isDirectory: true)
         try FileManager.default.createDirectory(at: subdir, withIntermediateDirectories: true)
@@ -543,14 +543,14 @@ final class FileDocumentTests: XCTestCase {
         await doc.settle()
 
         var emissions = 0
-        let cancellable = doc.$text.dropFirst().sink { _ in emissions += 1 }
+        let cancellable = doc.$revision.dropFirst().sink { _ in emissions += 1 }
         defer { cancellable.cancel() }
 
         // The file itself is untouched; only a sibling changed, reported as the parent directory.
         store.reconcile(changedPaths: [subdir.resolvingSymlinksInPath().path])
         await doc.settle()
 
-        XCTAssertEqual(emissions, 0, "an unchanged re-read must not fire @Published")
+        XCTAssertEqual(emissions, 0, "an unchanged re-read must not bump revision")
         XCTAssertEqual(doc.text, "stable")
         XCTAssertFalse(doc.isDirty)
     }
@@ -599,9 +599,9 @@ final class FileDocumentTests: XCTestCase {
     }
 
     /// `reconcileAll` re-reads every buffer, but an unchanged file must still collapse to a no-op —
-    /// no `@Published` emission (and so no redundant editor re-sync) — via `reloadFromDisk`'s
-    /// `result != savedText` guard. Asserted by counting `$text` emissions, matching the `reconcile`
-    /// no-op test, since the final value is identical with or without the guard.
+    /// no `revision` bump (and so no redundant editor re-render) — via `reloadFromDisk`'s
+    /// `result != savedText` guard. Asserted by counting `$revision` emissions, matching the
+    /// `reconcile` no-op test, since the final value is identical with or without the guard.
     func testReconcileAllOnUnchangedFileFiresNoPublish() async throws {
         let file = try write("stable", to: "doc.txt")
         let store = FileDocumentStore()
@@ -610,14 +610,14 @@ final class FileDocumentTests: XCTestCase {
         await doc.settle()
 
         var emissions = 0
-        let cancellable = doc.$text.dropFirst().sink { _ in emissions += 1 }
+        let cancellable = doc.$revision.dropFirst().sink { _ in emissions += 1 }
         defer { cancellable.cancel() }
 
         // Nothing changed on disk; reconcileAll re-reads anyway.
         store.reconcileAll()
         await doc.settle()
 
-        XCTAssertEqual(emissions, 0, "an unchanged re-read must not fire @Published")
+        XCTAssertEqual(emissions, 0, "an unchanged re-read must not bump revision")
         XCTAssertEqual(doc.text, "stable")
         XCTAssertFalse(doc.isDirty)
     }

@@ -199,13 +199,12 @@ struct FileViewerView: View {
     @ViewBuilder
     private var previewContent: some View {
         // A diff tab (#37) shows the read-only git diff rather than the file's contents. Keyed on
-        // the source so switching between two diffs rebuilds with a clean loading state.
-        //
-        // This `if/else` gives the diff and file branches distinct SwiftUI identity, so crossing the
-        // file↔diff boundary rebuilds the editor's `TextViewController`. That's an accepted, bounded
-        // cost: the editor-reuse that avoids the file-switch freeze (#21) still holds for the common
-        // file↔file path; only the occasional diff boundary pays a single rebuild (the same cost as
-        // first opening that file), not one per navigation.
+        // the source so switching between two diffs rebuilds with a clean loading state. The diff and
+        // file branches get distinct SwiftUI identity from this `if/else`, and the editor is keyed
+        // per-file (`.id(document.url)` in `editorOrSplit`, f-190), so every file switch — and the
+        // diff↔file boundary — rebuilds the `TextViewController`. That rebuild is bounded: the
+        // document and its `NSTextStorage` stay alive in `FileDocumentStore`, so a switch re-attaches
+        // an in-memory buffer (no re-read, no re-decode) and only re-parses tree-sitter (#21).
         if case .diff(let source) = tabs.active {
             DiffPane(source: source, changeToken: changeToken)
                 .id(source)
@@ -309,10 +308,9 @@ private struct EditorSaveShortcut: View {
 }
 
 /// The preview for a file tab. Observes its `FileDocument` so an off-main load (#25) re-renders the
-/// pane when `loadState` resolves. A loading **or** text document shows the editor — kept mounted
-/// across switches, which is the #21 reuse win — and the loading editor is read-only
-/// (`isEditable: document.isText` is false until content lands) so nothing can be typed into a
-/// not-yet-loaded buffer and clobbered when the read applies. A non-text document falls back to
+/// pane when `loadState` resolves. A loading **or** text document shows the editor — and the loading
+/// editor is read-only (`isEditable: document.isText` is false until content lands) so nothing can be
+/// typed into a not-yet-loaded buffer and clobbered when the read applies. A non-text document falls back to
 /// QuickLook, which renders images/PDFs/binaries natively. A document over the size cap (Fizzy f-86)
 /// is never decoded — it shows a "too large" notice rather than the editor or QuickLook.
 private struct FilePreviewPane: View {
@@ -336,16 +334,16 @@ private struct FilePreviewPane: View {
     /// file (#42).
     ///
     /// The editor is *always* the first child of this `HStack`, for every file and regardless of the
-    /// preview state; only the trailing preview is added or removed. That keeps the editor's SwiftUI
-    /// identity — and so its reused `TextViewController` (#21/#25) — completely stable across both file
-    /// switches **and** preview toggles: adding/removing the second child never re-makes the first. So
-    /// toggling the preview preserves the caret and scroll position (the controller is never torn down),
-    /// and the reuse win holds for the common file↔file path. A single-child `HStack` (preview off, or a
-    /// non-markdown file) lays the editor out full-width, identical to showing it bare.
+    /// preview state; only the trailing preview is added or removed. The editor is keyed per-file
+    /// (`.id(document.url)`, f-190), so a *file switch* deliberately rebuilds it — but a *preview
+    /// toggle* leaves the URL unchanged, so the editor keeps its SwiftUI identity across the toggle:
+    /// adding/removing the second child never re-makes the first, so toggling the preview preserves the
+    /// caret and scroll position (the controller isn't torn down). A single-child `HStack` (preview off,
+    /// or a non-markdown file) lays the editor out full-width, identical to showing it bare.
     ///
     /// A plain `HStack` (not `HSplitView`) is deliberate: its child-identity semantics are rock-solid, so
-    /// the reuse invariant can't hinge on `HSplitView`'s less-defined handling of a changing child count.
-    /// The trade-off is a fixed even split rather than a draggable divider — acceptable for this preview.
+    /// the toggle-stability invariant can't hinge on `HSplitView`'s less-defined handling of a changing
+    /// child count. The trade-off is a fixed even split rather than a draggable divider — acceptable here.
     private var editorOrSplit: some View {
         let showsPreview = MarkdownPreview.showsPreview(
             isMarkdown: MarkdownPreview.isMarkdown(document.language),
@@ -353,6 +351,13 @@ private struct FilePreviewPane: View {
         )
         return HStack(spacing: 0) {
             EditorPane(document: document, focus: focus, isEditable: document.isText)
+                // Per-file identity (f-190): each open file gets its **own** editor bound to its own
+                // shared `NSTextStorage`, so switching files builds a fresh controller for the new
+                // file rather than calling `setText` on a reused one. The document (and its storage)
+                // stays alive in `FileDocumentStore`, so a switch back re-attaches an in-memory buffer
+                // — no re-read, no re-decode. Keyed on the URL, not the whole document, so a preview
+                // toggle (same file) keeps the editor's identity and its caret/scroll.
+                .id(document.url)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if showsPreview {
                 Divider()
