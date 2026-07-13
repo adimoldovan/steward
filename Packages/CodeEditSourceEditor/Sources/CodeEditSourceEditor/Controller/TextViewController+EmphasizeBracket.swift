@@ -86,6 +86,12 @@ extension TextViewController {
     ///   - reverse: Set to `true` to walk backwards from `from`.
     /// - Returns: The index of the found closing pair, if any.
     internal func findClosingPair(_ close: String, _ open: String, from: Int, limit: Int, reverse: Bool) -> Int? {
+        // Bail on an empty or inverted scan window. A caret can sit outside the window — e.g. a caret
+        // restored past the 4096-character fallback the callers use before the view is laid out, when
+        // `visibleTextRange` still covers only the first line. That makes the range length below
+        // (`limit - from` forward, `from - limit` reverse) go negative, underflow `NSUInteger`, and
+        // `enumerateSubstrings` throws an `NSRangeException`. There is nothing to scan in that case.
+        guard reverse ? (from > limit) : (from < limit) else { return nil }
         // Walk the text, counting each close. When we find an open that makes closeCount < 0, return that index.
         var options: NSString.EnumerationOptions = .byCaretPositions
         if reverse {
