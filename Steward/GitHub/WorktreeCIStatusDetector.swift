@@ -135,7 +135,7 @@ final class WorktreeCIStatusDetector: ObservableObject {
         pullRequests: [Workspace.ID: WorktreePullRequest]
     ) -> [Item] {
         workspaces.compactMap { worktree in
-            guard worktree.parentID != nil,
+            guard worktree.parentID != nil, !worktree.isPlainWorktree,
                   let pr = pullRequests[worktree.id], pr.state == .open else { return nil }
             return Item(
                 id: worktree.id, repoPath: worktree.expandedPath,

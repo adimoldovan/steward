@@ -101,6 +101,14 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// `resolvedBrowserURL` for the nil/blank-collapsed value.
     var browserURL: String?
 
+    /// True when this worktree isn't backed by a real `git worktree` (f-189) — a "plain" child of a
+    /// non-git workspace, created only to give a second, independent terminal/files/browser session on
+    /// the *same* folder (it shares the parent's `path`). It has no branch of its own and nothing on
+    /// disk to create or remove, so the git machinery — `git worktree add`/`remove`, branch/PR/CI
+    /// detection, the dirty-check before archiving — is skipped for it. Absent on every real git
+    /// worktree and in older configs, so it decodes to nil, which reads as false via `isPlainWorktree`.
+    var plainWorktree: Bool?
+
     init(
         id: String = UUID().uuidString,
         name: String,
@@ -117,7 +125,8 @@ struct Workspace: Identifiable, Codable, Hashable {
         fizzyBoardID: String? = nil,
         archivedAt: Date? = nil,
         autoPullOnActivate: Bool? = nil,
-        browserURL: String? = nil
+        browserURL: String? = nil,
+        plainWorktree: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -135,11 +144,26 @@ struct Workspace: Identifiable, Codable, Hashable {
         self.archivedAt = archivedAt
         self.autoPullOnActivate = autoPullOnActivate
         self.browserURL = browserURL
+        self.plainWorktree = plainWorktree
     }
 
     /// Whether this worktree is archived (#89) — has an `archivedAt` timestamp. Archived worktrees are
     /// hidden from the sidebar (see `WorkspaceStore.worktrees(of:)`) and shown in the archive modal.
     var isArchived: Bool { archivedAt != nil }
+
+    /// Whether this worktree is a "plain" (non-git) worktree (f-189), collapsing the optional
+    /// `plainWorktree` flag: absent — a real git worktree, or any pre-f-189 config — reads as false.
+    /// Callers gate every git operation (add/remove, branch/PR/CI detection, the archive dirty-check) on
+    /// this so a plain worktree never shells out to `git` against the parent's folder it shares.
+    var isPlainWorktree: Bool { plainWorktree ?? false }
+
+    /// Whether this workspace is a worktree backed by a real `git worktree` on disk (f-189) — a child of
+    /// a repo made via `git worktree add`, as opposed to a plain worktree that only shares its parent's
+    /// folder. False for a top-level workspace (not a worktree) and for a plain worktree. The archive and
+    /// permanent-delete paths gate their git operations on this: only a git-backed worktree runs the
+    /// pre-archive dirty check or `git worktree remove`, so a plain worktree's shared parent folder is
+    /// never touched by git. Kept here as a named seam so a test locks the disk-safety decision.
+    var isGitBackedWorktree: Bool { parentID != nil && !isPlainWorktree }
 
     /// The custom commands as a plain array, treating an absent block as empty (#29) — the form the
     /// command bar iterates. Keeps every reader from re-spelling the `?? []` collapse.
@@ -266,6 +290,34 @@ struct Workspace: Identifiable, Codable, Hashable {
             ghCommand: ghCommand,
             parentID: parentID,
             commands: commands
+        )
+    }
+
+    /// Build the `Workspace` for a "plain" worktree of a non-git workspace (f-189). Unlike
+    /// `forWorktree`, there's no `git worktree` on disk: the child *shares its parent's path*, so it's
+    /// simply a second, independent terminal/files/browser session rooted at the same folder — for
+    /// working on parallel things in one non-git project. `parentPath` is the parent's stored `path`
+    /// (already home-relative), copied verbatim so both rows point at the same place; the `plainWorktree`
+    /// flag marks the child so every git code path is skipped for it. No `ghCommand` is copied — a
+    /// non-git folder has no repo for GitHub operations — but the parent's command buttons (#29) and
+    /// browser URL (f-138) are snapshotted so the new space starts with the same shortcuts and dev-server
+    /// address (it's the same project); the child then owns and edits them independently like `forWorktree`.
+    ///
+    /// The plain worktree shares its parent's cwd, and Claude keys its session store by cwd, so the claude
+    /// pane can't rely on `--continue` (it would resume whichever sibling ran last). Isolation is handled
+    /// out of band by `ClaudeSpaceStore` (a per-space live-session sidecar + a SessionStart hook, f-189),
+    /// keyed by the workspace `id` — so no session identity is stored on the model itself.
+    static func forPlainWorktree(
+        name: String, parentPath: String, parentID: String,
+        commands: [WorkspaceCommand]? = nil, browserURL: String? = nil
+    ) -> Workspace {
+        Workspace(
+            name: name,
+            path: parentPath,
+            parentID: parentID,
+            commands: commands,
+            browserURL: browserURL,
+            plainWorktree: true
         )
     }
 }

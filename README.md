@@ -12,6 +12,59 @@ Built with SwiftUI + [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm).
 
 - **No horizontal scroll in the code editor when word-wrap is off** ([#69](https://github.com/adimoldovan/steward/issues/69)) — an unfixed one-line upstream bug in CodeEditTextView 0.12.1 keeps the text view from growing past the viewport, so long lines can't be scrolled to. Fix deferred (would need a dependency fork); see the issue for details.
 
+## Plain worktrees (non-git workspaces)
+
+A **worktree** in Steward is just a `Workspace` with a `parentID`, rooted at a path; because every
+session (terminal, files, browser, Claude) is keyed by workspace `id`, a second workspace gets fully
+independent sessions for free. For a **git** workspace the sidebar "+" creates a real `git worktree`
+in its own directory. For a **non-git** workspace ([f-189](https://app.fizzy.do/6186238/cards/189))
+the "+" creates a **plain worktree** instead: a child workspace that *shares the parent's folder* (no
+copy, no branch) so you can work on several things in parallel in the same project — each with its own
+terminal, open files, browser, and Claude conversation. Plain worktrees are marked `plainWorktree` in
+`workspaces.json`, and all the git machinery (`git worktree add`/`remove`, branch/PR/CI detection, the
+archive dirty-check) is skipped for them — their shared folder is never touched by git.
+
+### How Claude sessions stay isolated in a shared folder
+
+Claude Code stores each conversation at `~/.claude/projects/<encoded-cwd>/<sessionUUID>.jsonl`, **keyed
+by the working directory**. A plain worktree and its parent share one directory, so the default
+`claude --continue` ("resume the most recent session in this cwd") would cross-load conversations
+between the independent panes. Symlinking the folder doesn't help — Claude resolves symlinks via
+`process.cwd()`, collapsing back to the real path — and macOS has no native bind mount. So instead of
+changing the cwd, Steward pins each pane to its **own** session id (see `ClaudeSpaceStore` and
+`ClaudeSessionStore.resolveClaudeCommand`):
+
+- Each "space" (a plain worktree, or the non-git parent it shares a folder with) is keyed by its
+  workspace `id`. Its claude pane launches, from the *real* shared folder, as:
+
+  ```sh
+  STEWARD_SPACE_ID='<workspace-id>' claude --settings '<hook-settings.json>' --resume <session-id>
+  # ...or --session-id <fresh-uuid> on first run (Claude errors if --session-id names an existing session)
+  ```
+
+- A **SessionStart hook** — registered via `--settings`, which is *additive* to the project's own
+  `.claude/settings.json` (that still loads, so project config/skills/permissions are unaffected) —
+  records the *live* session id back to a per-space sidecar on every session start, including after an
+  in-pane `/clear` or `/resume`. So the pinned id never goes stale: the pane always resumes exactly its
+  own conversation. Ordinary workspaces and git worktrees (each with a unique cwd) are untouched and
+  keep using `claude --continue`.
+
+The hook is a single **inline `/bin/sh` pipeline** embedded directly in the settings file (Claude runs
+hook commands through a shell, so `$HOME`/`$STEWARD_SPACE_ID`/pipes expand) — so the settings content is
+a fixed, path-free constant (`ClaudeSpaceStore.hookSettings`) with no generated script.
+
+### Files it writes
+
+All under `~/.config/steward/claude-sessions/` (alongside `workspaces.json`):
+
+- `hook-settings.json` — the `--settings` file passed to `claude`. A fixed constant, written idempotently
+  (only when the on-disk copy differs). Its inline hook reads the payload on stdin, pulls `session_id`,
+  and writes it to the sidecar keyed by `$STEWARD_SPACE_ID` (a no-op when that env var is unset, e.g.
+  running `claude` by hand in the free shell pane).
+- `<workspace-id>/live-session` — the per-space sidecar holding that space's current session id. Seeded
+  at worktree creation, updated by the hook, and removed when the worktree is permanently deleted. The
+  shared transcript store (`~/.claude/projects/…`) is never touched by Steward.
+
 ## Tests
 
 The project (generated from `project.yml` via [XcodeGen](https://github.com/yonaskolb/XcodeGen)) has two test schemes:

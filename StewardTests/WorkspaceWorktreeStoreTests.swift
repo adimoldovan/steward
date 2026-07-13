@@ -481,4 +481,94 @@ final class WorkspaceWorktreeStoreTests: XCTestCase {
         child.commands?.append(WorkspaceCommand(name: "lint", command: "make lint"))
         XCTAssertEqual(parentCommands.count, 2)
     }
+
+    // MARK: - Plain worktrees (f-189)
+
+    /// `forPlainWorktree` builds a child that SHARES its parent's path (no `-worktrees/<name>` folder),
+    /// is flagged plain, and links to its parent — the non-git parallel-session case.
+    func testForPlainWorktreeFactory() {
+        let child = Workspace.forPlainWorktree(
+            name: "draft", parentPath: "~/notes", parentID: "notes")
+
+        XCTAssertEqual(child.name, "draft")
+        XCTAssertEqual(child.path, "~/notes", "a plain worktree shares its parent's path verbatim")
+        XCTAssertEqual(child.parentID, "notes")
+        XCTAssertTrue(child.isPlainWorktree)
+        XCTAssertNotNil(UUID(uuidString: child.id))
+        // No git repo behind it → no gh override is ever copied.
+        XCTAssertNil(child.ghCommand)
+        // Claude session identity for a plain worktree lives in `ClaudeSpaceStore` (a per-space sidecar
+        // keyed by workspace id), not on the model — so nothing session-related is stored here (f-189).
+    }
+
+    /// `forPlainWorktree` snapshots the parent's command buttons and browser URL (it's the same project),
+    /// but the copy is independent — editing the child's commands must not mutate the parent's.
+    func testForPlainWorktreeInheritsCommandsAndBrowserURL() {
+        let parentCommands = [WorkspaceCommand(name: "serve", command: "npm run dev")]
+
+        var child = Workspace.forPlainWorktree(
+            name: "draft", parentPath: "~/notes", parentID: "notes",
+            commands: parentCommands, browserURL: "http://localhost:3000")
+
+        XCTAssertEqual(child.commands, parentCommands)
+        XCTAssertEqual(child.resolvedBrowserURL, "http://localhost:3000")
+
+        child.commands?.append(WorkspaceCommand(name: "lint", command: "eslint ."))
+        XCTAssertEqual(parentCommands.count, 1)
+    }
+
+    /// `isPlainWorktree` collapses the optional flag: nil (every git worktree, and any pre-f-189 config)
+    /// reads as false, only an explicit `true` reads as plain.
+    func testIsPlainWorktreeDefaultsFalse() {
+        XCTAssertFalse(Workspace(id: "a", name: "A", path: "~/a").isPlainWorktree)
+        XCTAssertFalse(worktree(id: "wt", of: "repo").isPlainWorktree)
+        XCTAssertTrue(
+            Workspace.forPlainWorktree(name: "d", parentPath: "~/a", parentID: "a").isPlainWorktree)
+    }
+
+    /// `isGitBackedWorktree` is the disk-safety seam the archive/delete paths gate their git operations
+    /// on (f-189): true only for a real git worktree (child of a repo), false for a top-level workspace
+    /// and for a plain worktree — so `git status` / `git worktree remove` never runs against a plain
+    /// worktree's shared parent folder.
+    func testIsGitBackedWorktreeGatesGitOperations() {
+        // Top-level workspace — not a worktree at all.
+        XCTAssertFalse(Workspace(id: "repo", name: "Repo", path: "~/repo").isGitBackedWorktree)
+        // Plain worktree — shares the parent folder, no git worktree to remove.
+        XCTAssertFalse(
+            Workspace.forPlainWorktree(name: "d", parentPath: "~/a", parentID: "a").isGitBackedWorktree)
+        // Ordinary git worktree — archive/delete may run git against it.
+        XCTAssertTrue(worktree(id: "wt", of: "repo").isGitBackedWorktree)
+    }
+
+    /// A plain worktree round-trips through the store: it persists its `plainWorktree` flag and shared
+    /// path, and reloading preserves both — while an ordinary git worktree emits no `plainWorktree` key.
+    func testPlainWorktreePersistsAndReloads() throws {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "notes", name: "Notes", path: "~/notes"))
+        store.addWorktree(
+            Workspace(id: "draft", name: "draft", path: "~/notes", parentID: "notes",
+                      plainWorktree: true))
+        store.addWorktree(worktree(id: "gitwt", of: "notes"))
+
+        let onDisk = try String(contentsOf: configURL, encoding: .utf8)
+        XCTAssertTrue(onDisk.contains("plainWorktree"), "plain worktree encodes its flag")
+
+        let reloaded = WorkspaceStore(configURL: configURL)
+        let draft = try XCTUnwrap(reloaded.workspaces.first { $0.id == "draft" })
+        XCTAssertTrue(draft.isPlainWorktree)
+        XCTAssertEqual(draft.path, "~/notes")
+        let gitwt = try XCTUnwrap(reloaded.workspaces.first { $0.id == "gitwt" })
+        XCTAssertFalse(gitwt.isPlainWorktree, "a git worktree stays non-plain across a reload")
+    }
+
+    /// A git worktree must NOT emit `"plainWorktree": null` — the field is absent so hand-edited configs
+    /// stay clean and older readers keep working (same `encodeIfPresent` guarantee as `parentID`).
+    func testGitWorktreeEncodesWithoutPlainWorktreeKey() throws {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "wt", of: "repo"))
+
+        let onDisk = try String(contentsOf: configURL, encoding: .utf8)
+        XCTAssertFalse(onDisk.contains("plainWorktree"), "git worktree should not encode plainWorktree")
+    }
 }

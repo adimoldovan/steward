@@ -287,11 +287,25 @@ final class WorkspaceSession: ObservableObject {
         // (app restart, idle-eviction restart, manual restart), so a session written during
         // the first run makes the next spawn resume automatically (#83). `TerminalController`
         // stays generic — the Claude-specific logic lives here.
+        //
+        // Workspaces in a shared-cwd family (f-189) — a plain worktree, and the non-git parent it shares a
+        // folder with — pin a per-space Claude session (via `ClaudeSpaceStore`) so each pane resumes its
+        // OWN conversation instead of `--continue` grabbing whichever sibling ran most recently in the
+        // shared cwd. Resolved per spawn: a plain worktree always ensures its sidecar exists, then any
+        // registered space launches pinned + with the recording hook; everything else keeps `--continue`.
+        // See `ClaudeSpaceStore` and `resolveClaudeCommand`.
         let base = workspace.claudeCommand ?? "claude"
         let claudePath = workspace.expandedPath
+        let id = workspace.id
+        let isPlainWorktree = workspace.isPlainWorktree
         claude = TerminalController(
             path: workspace.expandedPath,
-            commandProvider: { ClaudeSessionStore.resolveClaudeCommand(base: base, path: claudePath) }
+            commandProvider: {
+                let spaces = ClaudeSpaceStore.shared
+                if isPlainWorktree { spaces.ensureSpace(id, sessionID: UUID().uuidString) }
+                return ClaudeSessionStore.resolveClaudeCommand(
+                    base: base, path: claudePath, space: spaces.launch(for: id))
+            }
         )
         shell = TerminalController(path: workspace.expandedPath)
 

@@ -23,8 +23,9 @@ final class WorktreeBranchDetector: ObservableObject {
     /// `GitRepositoryDetector`.
     private var generation = 0
 
-    /// Recompute the branch name for every worktree in `workspaces` (those with a `parentID`) and
-    /// republish. Top-level workspaces are skipped — only worktree rows are labelled by branch. The
+    /// Recompute the branch name for every git worktree in `workspaces` (those with a `parentID` that
+    /// aren't plain non-git worktrees) and republish. Top-level workspaces are skipped — only worktree
+    /// rows are labelled by branch — as are plain worktrees (f-189), which have no branch. The
     /// `git symbolic-ref` reads run off the main thread and concurrently (each is a process fork, so a
     /// task group keeps a slow one from serializing the rest — matching the "don't block on slow git"
     /// intent); the result replaces the map wholesale on the main actor, so ids for worktrees that no
@@ -34,8 +35,10 @@ final class WorktreeBranchDetector: ObservableObject {
         let token = generation
         // Capture the plain (id, path) pairs — Sendable value types — so the detached task group
         // doesn't close over the `Workspace` structs.
+        // Plain (non-git) worktrees (f-189) share a non-git folder with no branch to read, so a
+        // `git symbolic-ref` there would just fork a process to fail — skip them.
         let worktrees = workspaces
-            .filter { $0.parentID != nil }
+            .filter { $0.parentID != nil && !$0.isPlainWorktree }
             .map { (id: $0.id, path: $0.expandedPath) }
         Task.detached(priority: .utility) {
             var computed: [Workspace.ID: String] = [:]

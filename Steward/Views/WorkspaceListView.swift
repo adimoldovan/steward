@@ -454,13 +454,22 @@ struct WorkspaceListView: View {
             WorkspaceRow(
                 workspace: workspace,
                 isGitRepository: isRepo,
-                // A worktree can only be added to a top-level git repo, and only while the config is
-                // mutable (otherwise `addWorktree` would no-op behind `canMutate`). A plain "+" click
-                // opens the New Worktree sheet (f-104) on its Prompt tab; ⇧-click skips the sheet and
-                // quick-creates a blank, random-named worktree (f-122) — the pre-sheet fast path.
-                onAddWorktree: isRepo && store.canMutate
+                // The "+" adds a worktree to any top-level workspace while the config is mutable
+                // (otherwise `addWorktree` would no-op behind `canMutate`). A *git repo* branches a real
+                // worktree: a plain click opens the New Worktree sheet (f-104), ⇧-click skips it and
+                // quick-creates a blank, random-named worktree (f-122) — the pre-sheet fast path. A
+                // *non-git* workspace instead quick-creates a "plain" worktree (f-189) — a parallel
+                // session sharing its folder, with no branch and no sheet — on any click.
+                onAddWorktree: store.canMutate
                     ? { shiftHeld in
-                        if shiftHeld {
+                        // Decide git-vs-plain from a live `.git` stat at click time, not the cached
+                        // `isRepo` above: the detector cache defaults to non-git until its first off-main
+                        // refresh lands, so during that brief pre-detection window a real repo would read
+                        // as non-git and a click would wrongly create a plain worktree in the repo's own
+                        // folder. A one-shot click can afford the synchronous stat (f-189).
+                        if !workspace.isGitRepository {
+                            quickCreatePlainWorktree(for: workspace)
+                        } else if shiftHeld {
                             quickCreateBlankWorktree(for: workspace)
                         } else {
                             newWorktreeParent = workspace
@@ -979,6 +988,9 @@ struct WorkspaceListView: View {
         // the discard is confirmed first (f-82). A Cancel / failed-save aborts before anything is
         // evicted, and returns false so the rows stay in the store.
         guard WorkspaceEvictor.confirmAndEvict(ids: idsToRemove) else { return }
+        // Drop any Claude live-session sidecars in the deleted subtree (f-189) — the parent's and its
+        // plain children's; a no-op for ids that never had one. Transcripts are left untouched.
+        for id in idsToRemove { ClaudeSpaceStore.shared.removeSpace(id) }
         store.remove(ids: idsToRemove)
     }
 
@@ -1029,6 +1041,47 @@ struct WorkspaceListView: View {
     /// known-unused; a rare branch collision is caught at creation like any other blank worktree.
     private func quickCreateBlankWorktree(for parent: Workspace) {
         createBlankWorktree(named: suggestedWorktreeName(for: parent), for: parent)
+    }
+
+    /// Quick-create a "plain" worktree of a non-git workspace (f-189) and select it — the "+" on a
+    /// non-git top-level row. There's no branch or `git worktree` to make: it's a second, independent
+    /// terminal/files/browser session sharing `parent`'s folder, so this just builds the child via
+    /// `Workspace.forPlainWorktree` and adds it (synchronously — no git to await, so no spinner gate).
+    /// The name is a generator pick that avoids the parent's existing worktree children; a plain
+    /// worktree touches nothing on disk, so a distinct sidebar label is the only collision to avoid.
+    /// Guarded to top-level non-git parents so it can't be reached for a repo or a nested worktree.
+    private func quickCreatePlainWorktree(for parent: Workspace) {
+        // Live `.git` stat, not the cached detector, so this can't be fooled by the pre-detection window
+        // into creating a plain worktree inside a real repo's folder (matches the dispatch above, f-189).
+        guard store.canMutate, parent.parentID == nil, !parent.isGitRepository else { return }
+        let spaces = ClaudeSpaceStore.shared
+        // Register the parent as a Claude "space" before it starts sharing its cwd (f-189): once plain
+        // children live in the same folder, the parent's default `--continue` would resume whichever of
+        // them ran most recently instead of the parent's own chat. Adopt the parent's *current* most-
+        // recent conversation (what `--continue` resolves to now, unambiguously the parent's since no
+        // child has run yet) so its pane keeps resuming that exact session; fall back to a fresh id when
+        // it has never run claude here. `ensureSpace` is a one-time seed — it won't clobber a live id the
+        // SessionStart hook has since recorded.
+        spaces.ensureSpace(
+            parent.id,
+            sessionID: ClaudeSessionStore.mostRecentSessionID(forWorkspacePath: parent.expandedPath)
+                ?? UUID().uuidString)
+
+        // Exclude archived children too (`allWorktrees`), so a fresh label can't collide with one sitting
+        // in the archive and reappear once it's unarchived.
+        let used = Set(store.allWorktrees(of: parent.id).map(\.name))
+        let name = WorktreeNameGenerator.generate(excluding: used)
+        let child = Workspace.forPlainWorktree(
+            name: name, parentPath: parent.path, parentID: parent.id,
+            commands: parent.commands, browserURL: parent.browserURL)
+        // Register the child as its own space with a fresh session, so its pane launches isolated from
+        // the first spawn rather than racing `ensureSpace` in the session provider.
+        spaces.seedSpace(child.id, sessionID: UUID().uuidString)
+        if store.addWorktree(child) {
+            selection = child.id
+        } else {
+            spaces.removeSpace(child.id)  // creation lost the race — don't strand the sidecar
+        }
     }
 
     /// Create a blank git worktree named `name` under `parent` and select it (f-104) — the sheet's
@@ -1363,6 +1416,13 @@ struct WorkspaceListView: View {
     /// dirty check runs.
     private func archiveWorktree(_ worktree: Workspace) {
         guard !archivingWorktreeIDs.contains(worktree.id) else { return }
+        // Only a git-backed worktree (f-189) has a git worktree on disk to `git status`; a plain worktree
+        // shares its parent's folder and has no uncommitted work of its own to warn about, so archive it
+        // straight away, skipping the dirty-check (and its spinner) the git path runs.
+        guard worktree.isGitBackedWorktree else {
+            commitArchive(worktree)
+            return
+        }
         archivingWorktreeIDs.insert(worktree.id)
         Task {
             defer { archivingWorktreeIDs.remove(worktree.id) }
@@ -1426,6 +1486,14 @@ struct WorkspaceListView: View {
         // eviction (this also covers the orphan-drop early return below). `force == false` is the
         // interactive Delete; the auto-purge (`force == true`) is deliberate disposal and must not prompt.
         guard WorkspaceEvictor.confirmDeletingArchivedWorktree(id: worktree.id, force: force) else { return }
+        // Only a git-backed worktree (f-189) has a `git worktree` on disk to remove. A plain worktree
+        // shares its parent's folder — running `git worktree remove` would target the parent's path (and
+        // fail) — so just reclaim its session state and drop the entry, like the orphan case below; the
+        // shared folder is the parent's and is never touched.
+        guard worktree.isGitBackedWorktree else {
+            dropArchivedEntry(worktree.id)
+            return
+        }
         // No resolvable parent repo to run `git worktree remove` in (only reachable via a hand-edited
         // orphan, since the app cascades archived children on a parent delete). There's nothing to
         // remove on disk against, so just drop the app entry — otherwise the modal's Delete would
@@ -1464,6 +1532,9 @@ struct WorkspaceListView: View {
     /// successful permanent delete and of the "already gone from disk" cleanup.
     private func dropArchivedEntry(_ id: Workspace.ID) {
         WorkspaceEvictor.evictPersistedState(for: id)
+        // Drop this space's Claude live-session sidecar (f-189) — no-op for a git-backed worktree, which
+        // has none. The shared transcript store is never touched.
+        ClaudeSpaceStore.shared.removeSpace(id)
         store.remove(ids: [id])
     }
 
@@ -1505,10 +1576,10 @@ private struct WorkspaceRow: View {
     /// session change, and a filesystem `stat` per render would be wasteful.
     let isGitRepository: Bool
 
-    /// Action for the trailing "+" that adds a git worktree (#55), or nil to hide it — nil for a
-    /// non-git folder (nothing to branch from) or while the config is unparseable. When set, the
-    /// button is shown after the git badge. The `Bool` is whether ⇧ was held at click time (f-122):
-    /// false opens the New Worktree sheet, true quick-creates a blank worktree.
+    /// Action for the trailing "+" that adds a worktree (#55), or nil to hide it while the config is
+    /// unparseable. When set, the button is shown after the git badge. On a git repo the `Bool` is
+    /// whether ⇧ was held at click time (f-122): false opens the New Worktree sheet, true quick-creates
+    /// a blank worktree. On a non-git workspace it adds a plain worktree (f-189) regardless of ⇧.
     let onAddWorktree: ((_ shiftHeld: Bool) -> Void)?
 
     /// True while this workspace's worktree creation is in flight (#55): the "+" becomes a spinner
@@ -1589,7 +1660,9 @@ private struct WorkspaceRow: View {
                 Image(systemName: "plus")
             }
             .buttonStyle(.borderless)
-            .help("Create a git worktree of this repository (hold ⇧ to skip the picker and make a blank one)")
+            .help(isGitRepository
+                ? "Create a git worktree of this repository (hold ⇧ to skip the picker and make a blank one)"
+                : "Create a parallel worktree that shares this folder (its own terminal, files, and browser)")
             .accessibilityLabel("Add worktree")
         }
     }
@@ -1689,8 +1762,10 @@ private struct WorktreeRow: View {
                 .frame(width: 8, height: 8)
                 .accessibilityLabel(statusLabel)
 
-            // A branch glyph marks the row as a worktree at a glance, next to its branch name.
-            Image(systemName: "arrow.triangle.branch")
+            // A glyph marks the row as a worktree at a glance: a branch for a git worktree, next to its
+            // branch name; stacked squares for a plain worktree (f-189), which has no branch and just
+            // shares its parent's folder.
+            Image(systemName: worktree.isPlainWorktree ? "square.on.square" : "arrow.triangle.branch")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 

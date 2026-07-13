@@ -124,6 +124,117 @@ final class ClaudeSessionStoreTests: XCTestCase {
         }
     }
 
+    /// A space (f-189) whose pinned `liveSessionID` already has a transcript resumes that EXACT session
+    /// (`--resume <id>`) — not the most-recent-in-cwd `--continue` — and exports `STEWARD_SPACE_ID` +
+    /// `--settings` so the recording hook attributes it. Proven against a *newer* sibling session that
+    /// `--continue` would otherwise grab.
+    func testResolveSpaceResumesByIDWhenPresent() throws {
+        let path = "/Users/test/project"
+        let sid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
+        try makeStoreDir(for: path, seeding: "\(sid).jsonl")
+        try makeStoreDir(for: path, seeding: "99999999-0000-1111-2222-333333333333.jsonl")
+
+        let space = ClaudeSessionStore.SpaceLaunch(
+            spaceID: "wt1", liveSessionID: sid, settingsPath: "/cfg/hook.json")
+        XCTAssertEqual(
+            ClaudeSessionStore.resolveClaudeCommand(
+                base: "claude", path: path, space: space, projectsRoot: root.path),
+            "STEWARD_SPACE_ID='wt1' claude --settings '/cfg/hook.json' --resume '\(sid)'")
+    }
+
+    /// A space whose pinned id has no transcript yet STARTS that exact session (`--session-id <id>`),
+    /// even though other sessions exist in the shared dir — Claude errors if `--session-id` names an
+    /// already-used id, so this branch must only fire when `<id>.jsonl` is absent.
+    func testResolveSpaceCreatesByIDWhenAbsent() throws {
+        let path = "/Users/test/project"
+        let sid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
+        try makeStoreDir(for: path, seeding: "99999999-0000-1111-2222-333333333333.jsonl")
+
+        let space = ClaudeSessionStore.SpaceLaunch(
+            spaceID: "wt1", liveSessionID: sid, settingsPath: "/cfg/hook.json")
+        XCTAssertEqual(
+            ClaudeSessionStore.resolveClaudeCommand(
+                base: "claude", path: path, space: space, projectsRoot: root.path),
+            "STEWARD_SPACE_ID='wt1' claude --settings '/cfg/hook.json' --session-id '\(sid)'")
+    }
+
+    /// A space with no known id yet (first ever launch) starts a brand-new `--session-id <fresh>`; the
+    /// recording hook will capture whatever id results. Never `--continue`.
+    func testResolveSpaceStartsFreshWhenNoLiveID() throws {
+        let path = "/Users/test/project"
+        try makeStoreDir(for: path, seeding: "s.jsonl")
+
+        let space = ClaudeSessionStore.SpaceLaunch(
+            spaceID: "wt1", liveSessionID: nil, settingsPath: "/cfg/hook.json")
+        XCTAssertEqual(
+            ClaudeSessionStore.resolveClaudeCommand(
+                base: "claude", path: path, space: space, freshSessionID: "fresh-uuid",
+                projectsRoot: root.path),
+            "STEWARD_SPACE_ID='wt1' claude --settings '/cfg/hook.json' --session-id 'fresh-uuid'")
+    }
+
+    /// A space whose hook couldn't be installed (`settingsPath` nil) still launches pinned — resume by
+    /// id + `STEWARD_SPACE_ID` — just without `--settings`, so it degrades to pinning-without-live-tracking
+    /// rather than passing a missing settings file that Claude would reject.
+    func testResolveSpaceWithoutSettingsOmitsFlag() throws {
+        let path = "/Users/test/project"
+        let sid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
+        try makeStoreDir(for: path, seeding: "\(sid).jsonl")
+
+        let space = ClaudeSessionStore.SpaceLaunch(
+            spaceID: "wt1", liveSessionID: sid, settingsPath: nil)
+        XCTAssertEqual(
+            ClaudeSessionStore.resolveClaudeCommand(
+                base: "claude", path: path, space: space, projectsRoot: root.path),
+            "STEWARD_SPACE_ID='wt1' claude --resume '\(sid)'")
+    }
+
+    /// A custom (non-`claude`) wrapper or a command already carrying a session flag is left verbatim even
+    /// for a space — Steward must never stack a second session flag onto a user's own command.
+    func testResolveSpaceLeavesWrapperAndPinnedCommands() throws {
+        let path = "/Users/test/project"
+        let space = ClaudeSessionStore.SpaceLaunch(
+            spaceID: "wt1", liveSessionID: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+            settingsPath: "/cfg/hook.json")
+        for base in ["my-claude-wrapper", "claude --session-id 11111111-1111-1111-1111-111111111111"] {
+            XCTAssertEqual(
+                ClaudeSessionStore.resolveClaudeCommand(
+                    base: base, path: path, space: space, projectsRoot: root.path),
+                base, "expected \(base) to be left unchanged")
+        }
+    }
+
+    /// `mostRecentSessionID` returns the newest transcript's id (what `--continue` would resume), used to
+    /// adopt a parent's current conversation when it gains a plain worktree; nil when the dir has none.
+    func testMostRecentSessionIDPicksNewestTranscript() throws {
+        let path = "/Users/test/project"
+        let older = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
+        let newer = "99999999-0000-1111-2222-333333333333"
+        let dir = try makeStoreDir(for: path, seeding: "\(older).jsonl")
+        let newerFile = dir.appendingPathComponent("\(newer).jsonl")
+        try "{}".write(to: newerFile, atomically: true, encoding: .utf8)
+        // Force `newer` to be strictly newer than `older` regardless of write ordering.
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 2_000_000)], ofItemAtPath: newerFile.path)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_000_000)],
+            ofItemAtPath: dir.appendingPathComponent("\(older).jsonl").path)
+
+        XCTAssertEqual(
+            ClaudeSessionStore.mostRecentSessionID(forWorkspacePath: path, projectsRoot: root.path), newer)
+    }
+
+    /// `mostRecentSessionID` is nil when the store dir is missing or holds no UUID-named transcript.
+    func testMostRecentSessionIDNilWhenNoTranscript() throws {
+        let path = "/Users/test/project"
+        XCTAssertNil(
+            ClaudeSessionStore.mostRecentSessionID(forWorkspacePath: path, projectsRoot: root.path))
+        try makeStoreDir(for: path, seeding: "not-a-uuid.jsonl")
+        XCTAssertNil(
+            ClaudeSessionStore.mostRecentSessionID(forWorkspacePath: path, projectsRoot: root.path),
+            "a non-UUID .jsonl isn't a Claude session id")
+    }
+
     /// A non-`claude` wrapper is never touched, even with a stored session — the first token
     /// must be exactly `claude`.
     func testResolveLeavesNonClaudeWrapper() throws {
