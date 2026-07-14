@@ -415,6 +415,9 @@ struct FileBrowserView: View {
                 }
             }
             .listStyle(.sidebar)
+            // Compact, CodeEdit-style row density: a `.sidebar` `List` reserves a tall default row
+            // height; lowering the floor lets the 11pt rows pack tightly.
+            .environment(\.defaultMinListRowHeight, 22)
             // Root drop zone (f-125): the empty area below the rows moves the dragged entry to the
             // workspace root. Row drop targets sit inside the List and are innermost, so a drop *over* a
             // row is handled there; only a drop in the uncovered gap falls through to here — the one way
@@ -860,24 +863,23 @@ private struct FileRow: View {
     private var name: some View {
         Label {
             Text(node.name)
-                // Match the workspace sidebar rows' `.body` size: a `.sidebar` `List` otherwise
-                // renders rows in a larger default source-list font, making the file tree read
-                // bigger than the workspace list beside it.
-                .font(.body)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 // A middle-truncated long name loses its ends; the tooltip shows it in full (f-184).
                 .help(node.name)
         } icon: {
             if node.isDirectory {
-                Image(systemName: "folder")
-                    .foregroundStyle(Color.accentColor)
+                Image(systemName: "folder.fill")
+                    .foregroundStyle(Color.blue)
             } else {
                 let icon = FileIcon.category(for: node.url)
                 Image(systemName: icon.symbol)
                     .foregroundStyle(icon.color)
             }
         }
+        // 11pt matches CodeEdit's project navigator: a `.sidebar` `List` otherwise renders rows in a
+        // larger default source-list font. Set on the whole `Label` so the icon scales with the text.
+        .font(.system(size: 11))
         // Kept on the name leaf (not the HStack) so the row still surfaces as a `StaticText` with
         // this identifier — what `FileSelectionUITests` queries. On the multi-child HStack it would
         // become a container group and the id wouldn't reach the name text.

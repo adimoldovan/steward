@@ -5,12 +5,11 @@ import SwiftUI
 /// icon (#40). Each category maps to an SF Symbol plus a tint.
 ///
 /// Presentation split: the category and its `symbol` string are pure and unit-tested; the
-/// SwiftUI `color` lives here too but, being a `Color`, isn't asserted. Differentiation is
-/// carried mainly by the *symbol* — only a few
-/// categories take a real tint (the rest stay `.secondary`, matching the row's prior look) so the
-/// sidebar keeps its restrained, mostly-monochrome style.
+/// SwiftUI `color` lives here too but, being a `Color`, isn't asserted. Both the *symbol* and a
+/// per-type *tint* carry the differentiation (CodeEdit's navigator style); the quieter categories
+/// stay `.secondary` so the tinting doesn't overwhelm the sidebar.
 ///
-/// Directories aren't a case here: the browser renders them with the accent-colored `folder`
+/// Directories aren't a case here: the browser renders them with a blue `folder.fill`
 /// symbol directly (see `FileRow`), so `FileIcon` only ever classifies leaves.
 enum FileIcon: CaseIterable {
     /// Swift source — its own case so it gets the language's mark and orange tint.
@@ -56,14 +55,20 @@ enum FileIcon: CaseIterable {
         }
     }
 
-    /// Tint for the symbol. Most categories stay `.secondary` (the row's prior file color); a few
-    /// take a recognisable accent so the most common types pop without making the sidebar noisy.
+    /// Tint for the symbol. Each category takes a recognisable color (CodeEdit's navigator style), so
+    /// file types read apart at a glance; the quieter categories (text, archives, config, unknown)
+    /// stay `.secondary` so the sidebar doesn't turn into confetti.
     var color: Color {
         switch self {
         case .swift: return .orange
-        case .image: return .green
+        case .code: return .blue
+        case .markup: return .orange
+        case .stylesheet: return .blue
+        case .data: return .yellow
+        case .image: return .purple
         case .document: return .red
-        case .code, .markup, .stylesheet, .data, .text, .archive, .shell, .config, .generic:
+        case .shell: return .green
+        case .text, .archive, .config, .generic:
             return .secondary
         }
     }
