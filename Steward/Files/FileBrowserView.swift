@@ -443,7 +443,11 @@ struct FileBrowserView: View {
                 presenting: pendingCreate
             ) { pending in
                 TextField("Name", text: $createText)
+                // Block an empty or malformed name (e.g. containing "/") at the button rather than
+                // letting it commit and surface a deferred "Operation Failed" alert (f-182). Collision
+                // with an existing entry still runs in `commitCreate`, which knows the target directory.
                 Button("Create") { commitCreate(pending) }
+                    .disabled(FileOperations.nameValidationError(newName: createText) != nil)
                 Button("Cancel", role: .cancel) {}
             } message: { pending in
                 Text("Enter a name for the new \(pending.kind == .folder ? "folder" : "file") in “\(pending.directory.lastPathComponent)”.")
@@ -455,7 +459,10 @@ struct FileBrowserView: View {
                 presenting: pendingRename
             ) { url in
                 TextField("Name", text: $renameText)
+                // Same as create (f-182): reject an empty/malformed name at the button. A name equal to
+                // the current one stays enabled — `commitRename` treats it as a silent no-op.
                 Button("Rename") { commitRename(url) }
+                    .disabled(FileOperations.nameValidationError(newName: renameText) != nil)
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
                 Text("Enter a new name.")

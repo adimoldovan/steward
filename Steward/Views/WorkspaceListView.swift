@@ -98,13 +98,8 @@ struct WorkspaceListView: View {
     @StateObject private var autoPull = AutoPullCoordinator()
 
     /// The worktree whose branch the rename sheet is editing (#72), or nil when the sheet is closed.
-    /// Held alongside `renameText` (the field's live value) so the alert — attached once to the whole
-    /// list — knows which worktree to act on when confirmed.
+    /// Drives the `.sheet(item:)` presentation; `RenameBranchSheet` owns the field's live text itself.
     @State private var renamingWorktree: Workspace?
-
-    /// The live text of the rename field (#72), seeded with the worktree's current branch when the
-    /// sheet opens.
-    @State private var renameText = ""
 
     /// Ids of worktrees whose "Check PR State" re-poll is in flight (f-184) so the row shows a spinner —
     /// otherwise the manual recheck is fire-and-forget with no visible effect when nothing changed.
@@ -556,27 +551,15 @@ struct WorkspaceListView: View {
         } message: {
             Text(worktrees.worktreeErrors.joined(separator: "\n\n"))
         }
-        // Rename a worktree's branch (#72). Hosted on its own zero-size background view rather than
-        // stacked as a second `.alert` on the List: two `.alert(isPresented:)` on one view can
-        // suppress each other in SwiftUI, so the error alert above and this one get separate hosts.
-        // The target is held in `renamingWorktree`; the field is seeded with the current branch when
-        // opened.
-        .background {
-            Color.clear
-                .alert(
-                    "Rename Branch",
-                    isPresented: Binding(
-                        get: { renamingWorktree != nil },
-                        set: { if !$0 { renamingWorktree = nil } }
-                    )
-                ) {
-                    TextField("Branch name", text: $renameText)
-                    Button("Cancel", role: .cancel) { renamingWorktree = nil }
-                    Button("Rename") { commitRename() }
-                        .disabled(!canCommitRename)
-                } message: {
-                    Text("Rename this worktree's git branch. The worktree folder is unchanged.")
-                }
+        // Rename a worktree's branch (#72), promoted from a text-field alert to a sheet (f-182) so the
+        // name is validated inline — a malformed or already-taken name is caught at the disabled Rename
+        // button rather than as a deferred "Worktree Error" alert. The target is held in `renamingWorktree`.
+        .sheet(item: $renamingWorktree) { worktree in
+            RenameBranchSheet(
+                currentBranch: branchDetector.branchByID[worktree.id] ?? worktree.name,
+                usedNames: usedBranchNames(excluding: worktree),
+                onRename: { worktrees.renameBranch(worktree, to: $0) }
+            )
         }
         // Only the active-only filter stays in the sidebar toolbar (card-#109); Add Workspace,
         // Archived Worktrees, and Reload moved to the menu bar (see `WorkspaceMenuCommands`), driven
@@ -1112,34 +1095,17 @@ struct WorkspaceListView: View {
         return parent
     }
 
-    /// Open the rename sheet for `worktree` (#72), seeding the field with its current branch (from the
-    /// detector cache) so the user edits from the existing name rather than a blank field. Only
-    /// reached when that branch is known — `onRename` is nil otherwise — so the `worktree.name`
-    /// fallback is just belt-and-suspenders.
+    /// Open the rename sheet for `worktree` (#72). The sheet seeds its own field from the branch passed
+    /// in — see the `.sheet(item:)` above — so this just sets the target.
     private func beginRename(_ worktree: Workspace) {
-        renameText = branchDetector.branchByID[worktree.id] ?? worktree.name
         renamingWorktree = worktree
     }
 
-    /// Whether the rename sheet's "Rename" button is enabled: a non-empty name that actually differs
-    /// from the current branch, and only while that branch is still known. Blocks the invalid confirms
-    /// (empty, unchanged, or a branch that went detached while the sheet was open) at the button rather
-    /// than routing them through `renameBranch` to no-op or pop an error alert. The service-side guards
-    /// stay as defense-in-depth.
-    private var canCommitRename: Bool {
-        guard let worktree = renamingWorktree,
-              let current = branchDetector.branchByID[worktree.id] else { return false }
-        let trimmed = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && trimmed != current
-    }
-
-    /// Confirm the rename sheet: rename the pending worktree's branch to the field's value, then close
-    /// the sheet. Reads the target before clearing `renamingWorktree` so the coordinator's async work
-    /// has it.
-    private func commitRename() {
-        guard let worktree = renamingWorktree else { return }
-        renamingWorktree = nil
-        worktrees.renameBranch(worktree, to: renameText)
+    /// Branch names taken by *other* known worktrees, for the rename sheet's best-effort collision hint
+    /// (f-182). Drawn from the detector cache — cheap, no git call — so it flags a rename onto a sibling
+    /// worktree's branch inline; git still catches any local branch the cache doesn't track.
+    private func usedBranchNames(excluding worktree: Workspace) -> Set<String> {
+        Set(branchDetector.branchByID.filter { $0.key != worktree.id }.map(\.value))
     }
 
     // MARK: - Selection

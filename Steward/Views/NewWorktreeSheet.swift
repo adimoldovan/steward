@@ -217,20 +217,8 @@ struct NewWorktreeSheet: View {
 
     private var suggestedContainerHint: String { "\(parentName)-worktrees/<name>" }
 
-    @ViewBuilder
     private func nameValidationLabel(for name: String) -> some View {
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
-        if trimmed.isEmpty {
-            Text("Enter a name.").font(.caption).foregroundStyle(.secondary)
-        } else if !WorktreeName.isValid(trimmed) {
-            Label("Not a valid branch/folder name.", systemImage: "exclamationmark.triangle")
-                .font(.caption).foregroundStyle(.orange)
-        } else if usedNames.contains(trimmed) {
-            Label("That name is already taken.", systemImage: "exclamationmark.triangle")
-                .font(.caption).foregroundStyle(.orange)
-        } else {
-            Label("Available.", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
-        }
+        WorktreeNameValidationLabel(name: name, usedNames: usedNames)
     }
 
     // MARK: - Issue
