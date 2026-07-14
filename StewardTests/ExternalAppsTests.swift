@@ -44,16 +44,6 @@ final class ExternalAppsTests: XCTestCase {
         XCTAssertEqual(command.arguments, ["-a", "iTerm", "/Users/x/My Project"])
     }
 
-    /// `singleQuoted` wraps a plain string in single quotes.
-    func testSingleQuotedWrapsPlainString() {
-        XCTAssertEqual(ExternalApps.singleQuoted("abc"), "'abc'")
-    }
-
-    /// `singleQuoted` escapes each embedded single quote as `'\''` (close, escaped quote, reopen).
-    func testSingleQuotedEscapesEmbeddedQuote() {
-        XCTAssertEqual(ExternalApps.singleQuoted("a'b"), "'a'\\''b'")
-    }
-
     /// A failure with stderr uses the (trimmed) stderr as the detail — it names the real reason.
     func testFailureMessagePrefersStderr() {
         let message = ExternalApps.failureMessage(

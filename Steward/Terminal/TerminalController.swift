@@ -252,14 +252,7 @@ final class TerminalController: ObservableObject {
     /// The subshell keeps the `cd` from leaking into the interactive shell's cwd. Pure and static so
     /// the quoting/wrapping is unit-testable without spawning a shell (#29).
     static func rootedCommand(_ command: String, workspaceRoot: String) -> String {
-        "( cd \(singleQuoted(workspaceRoot)) && \(command) )"
-    }
-
-    /// Wrap `value` in single quotes for safe use as one shell word, escaping any embedded single
-    /// quote as `'\''` (close-quote, escaped quote, reopen-quote) — the standard POSIX idiom, so a
-    /// workspace path with spaces or quotes can't break out of the `cd` (#29).
-    static func singleQuoted(_ value: String) -> String {
-        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        "( cd \(ShellQuoting.singleQuoted(workspaceRoot)) && \(command) )"
     }
 
     /// Validate the path and shell, arm the first-output one-shot, and spawn the shell.

@@ -131,18 +131,12 @@ enum ClaudeSessionStore {
         let idFlag: String
         if let live = space.liveSessionID {
             idFlag = hasStoredSession(forSessionID: live, workspacePath: path, projectsRoot: projectsRoot)
-                ? "--resume \(singleQuoted(live))"
-                : "--session-id \(singleQuoted(live))"
+                ? "--resume \(ShellQuoting.singleQuoted(live))"
+                : "--session-id \(ShellQuoting.singleQuoted(live))"
         } else {
-            idFlag = "--session-id \(singleQuoted(freshSessionID))"
+            idFlag = "--session-id \(ShellQuoting.singleQuoted(freshSessionID))"
         }
-        let settings = space.settingsPath.map { " --settings \(singleQuoted($0))" } ?? ""
-        return "STEWARD_SPACE_ID=\(singleQuoted(space.spaceID)) \(base)\(settings) \(idFlag)"
-    }
-
-    /// Single-quote `value` for safe use as one shell word (the space id and settings path are
-    /// interpolated into a shell command line), escaping any embedded single quote as `'\''`.
-    static func singleQuoted(_ value: String) -> String {
-        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let settings = space.settingsPath.map { " --settings \(ShellQuoting.singleQuoted($0))" } ?? ""
+        return "STEWARD_SPACE_ID=\(ShellQuoting.singleQuoted(space.spaceID)) \(base)\(settings) \(idFlag)"
     }
 }

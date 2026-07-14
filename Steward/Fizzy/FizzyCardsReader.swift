@@ -15,8 +15,7 @@ enum FizzyCardsReader {
     /// reopened. So whatever the user typed reaches `fizzy` verbatim as one argument (a bogus id just
     /// makes `fizzy` return a clean "not found" error, surfaced in the empty state).
     static func command(boardID: String) -> String {
-        let escaped = boardID.replacingOccurrences(of: "'", with: "'\\''")
-        return "fizzy card list --board '\(escaped)'"
+        "fizzy card list --board \(ShellQuoting.singleQuoted(boardID))"
     }
 
     /// List the open cards on `boardID`. Runs `fizzy` off the main thread (from `workspaceRoot`, so a

@@ -79,7 +79,7 @@ enum ExternalApps {
     static func vscodeCommand(forDirectory directory: String, shell: String) -> LaunchCommand {
         LaunchCommand(
             executableURL: URL(fileURLWithPath: shell),
-            arguments: ["-l", "-i", "-c", "code \(singleQuoted(directory))"]
+            arguments: ["-l", "-i", "-c", "code \(ShellQuoting.singleQuoted(directory))"]
         )
     }
 
@@ -91,13 +91,6 @@ enum ExternalApps {
             executableURL: URL(fileURLWithPath: "/usr/bin/open"),
             arguments: ["-a", "iTerm", directory]
         )
-    }
-
-    /// Wrap `string` in single quotes for safe interpolation into a shell command, escaping any
-    /// embedded single quote as `'\''`. A workspace path can contain spaces (and, rarely, quotes),
-    /// so the `code` command line built above must quote it.
-    static func singleQuoted(_ string: String) -> String {
-        "'" + string.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     /// The user-facing message for a launcher that exited non-zero. The process's `stderr` carries the

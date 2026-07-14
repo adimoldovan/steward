@@ -283,10 +283,11 @@ final class TerminalControllerTests: XCTestCase {
     }
 
     /// An embedded single quote in the path is escaped with the POSIX `'\''` idiom, so even a
-    /// pathological path can't escape the quoting.
-    func testSingleQuotedEscapesEmbeddedQuote() {
-        XCTAssertEqual(TerminalController.singleQuoted("a'b"), "'a'\\''b'")
-        XCTAssertEqual(TerminalController.singleQuoted("plain"), "'plain'")
+    /// pathological path can't escape the quoting of the `cd`.
+    func testRootedCommandEscapesEmbeddedQuote() {
+        let line = TerminalController.rootedCommand("ls", workspaceRoot: "/a'b")
+
+        XCTAssertEqual(line, "( cd '/a'\\''b' && ls )")
     }
 
     /// `run(_:)` on a stopped controller (invalid path, so nothing is running) queues the line and
