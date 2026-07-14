@@ -32,12 +32,6 @@ enum LoginShellCLI {
     /// reader's timeout message can name the same figure.
     static let timeout: TimeInterval = 30
 
-    /// How long to keep waiting for the output pipes *after* the shell has exited. They normally close
-    /// at once (the shell's `-c` command finished), so this only backstops an orphaned child that
-    /// outlived the shell holding a pipe open — better a missing detail than a stuck `Task`. Mirrors
-    /// `ExternalApps`'s `stderrGrace`.
-    private static let drainGrace: TimeInterval = 2
-
     /// Run `command` through a login-interactive shell in `workingDirectory`. Runs off the main thread
     /// and resumes on the caller's actor, so the result can drive UI directly.
     static func run(_ command: String, workingDirectory: URL) async -> Run {
@@ -91,162 +85,28 @@ enum LoginShellCLI {
     // MARK: - Process
 
     /// Run `command` through a login-interactive shell in `workingDirectory`, returning its exit
-    /// status and captured streams, or a launch/timeout signal. Runs on a background queue (network
-    /// I/O blocks) and bridges back via a continuation.
-    ///
-    /// Cancellation-aware like `GitProcess`: if the awaiting `Task` is cancelled (the pane disappears,
-    /// the workspace switches, or a refresh supersedes this read), the shell is signalled to stop so
-    /// an abandoned network call doesn't keep running. The stream drains are bounded by `drainGrace`
-    /// (as in `ExternalApps`) so a child that outlives the shell holding a pipe open can't deadlock the
-    /// continuation — on the grace timeout we resume with whatever was collected.
+    /// status and captured streams, or a launch/timeout signal. A thin front-end over `ProcessRunner`
+    /// (f-185): stdin is `/dev/null`, both streams are captured, and the shared runner handles the
+    /// timeout kill, cancellation, and deadlock-proof draining.
     private static func runShell(
         shell: String,
         command: String,
         workingDirectory: URL
     ) async -> Run {
-        let handle = ProcessHandle()
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Run, Never>) in
-                DispatchQueue.global(qos: .userInitiated).async {
-                    let process = Process()
-                    process.executableURL = URL(fileURLWithPath: shell)
-                    process.arguments = ["-l", "-i", "-c", command]
-                    process.currentDirectoryURL = workingDirectory
-                    process.standardInput = FileHandle.nullDevice
-                    let outPipe = Pipe()
-                    let errPipe = Pipe()
-                    process.standardOutput = outPipe
-                    process.standardError = errPipe
-                    do {
-                        try process.run()
-                    } catch {
-                        continuation.resume(returning: .launchFailed)
-                        return
-                    }
-                    // Hand the pid to the cancellation handler; if cancellation already fired, `adopt`
-                    // signals immediately so a just-launched shell still gets torn down.
-                    handle.adopt(pid: process.processIdentifier)
-
-                    // Drain both pipes concurrently so neither a large stdout nor a chatty stderr can
-                    // fill its (bounded) buffer and block the other read or the wait. Bytes go through
-                    // `Sendable` boxes rather than captured `var`s (Swift 6 `#SendableClosureCaptures`),
-                    // mirroring `ExternalApps`. Each drain signals its semaphore at EOF.
-                    let outBox = ByteBox()
-                    let errBox = ByteBox()
-                    let outDrained = DispatchSemaphore(value: 0)
-                    let errDrained = DispatchSemaphore(value: 0)
-                    DispatchQueue.global(qos: .userInitiated).async {
-                        outBox.set(outPipe.fileHandleForReading.readDataToEndOfFile())
-                        outDrained.signal()
-                    }
-                    DispatchQueue.global(qos: .userInitiated).async {
-                        errBox.set(errPipe.fileHandleForReading.readDataToEndOfFile())
-                        errDrained.signal()
-                    }
-
-                    let lock = NSLock()
-                    var settled = false
-                    var timedOut = false
-                    let killer = DispatchWorkItem {
-                        lock.lock()
-                        defer { lock.unlock() }
-                        guard !settled else { return }
-                        timedOut = true
-                        // `kill(SIGTERM)` rather than `Process.terminate()`, which throws an uncatchable
-                        // ObjC exception on an already-exited process (same reasoning as `GitProcess`).
-                        kill(process.processIdentifier, SIGTERM)
-                    }
-                    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
-
-                    process.waitUntilExit()
-                    lock.lock()
-                    settled = true
-                    let didTimeOut = timedOut
-                    lock.unlock()
-                    killer.cancel()
-                    // Child reaped: forget its pid so a late `cancel()` can't signal a recycled pid.
-                    handle.finished()
-
-                    if didTimeOut {
-                        continuation.resume(returning: .timedOut)
-                        return
-                    }
-                    // The shell exited, so its `-c` command has too and the pipes normally EOF at once;
-                    // wait only the short grace. If an orphaned child still holds a pipe, proceed with
-                    // whatever was collected rather than blocking the continuation forever — the hang
-                    // `ExternalApps` is designed around.
-                    let stdout = outDrained.wait(timeout: .now() + drainGrace) == .success ? outBox.get() : Data()
-                    let stderr = errDrained.wait(timeout: .now() + drainGrace) == .success
-                        ? String(decoding: errBox.get(), as: UTF8.self)
-                        : ""
-                    continuation.resume(returning: .completed(status: process.terminationStatus, stdout: stdout, stderr: stderr))
-                }
-            }
-        } onCancel: {
-            handle.cancel()
+        let outcome = await ProcessRunner.run(ProcessRunner.Configuration(
+            executableURL: URL(fileURLWithPath: shell),
+            arguments: ["-l", "-i", "-c", command],
+            directory: workingDirectory,
+            timeout: timeout,
+            standardInput: .null
+        ))
+        switch outcome {
+        case .launchFailed:
+            return .launchFailed
+        case .timedOut:
+            return .timedOut
+        case let .completed(status, stdout, stderr):
+            return .completed(status: status, stdout: stdout, stderr: String(decoding: stderr, as: UTF8.self))
         }
-    }
-}
-
-/// Thread-safe holder for a launched shell's pid, letting the task-cancellation handler signal it to
-/// stop. Mirrors `GitProcess`'s `ProcessHandle`: a lock guards the pid and a one-shot `cancelled`
-/// flag, touched from the cancel handler and the background runner on different threads.
-private final class ProcessHandle: @unchecked Sendable {
-    private let lock = NSLock()
-    private var pid: pid_t?
-    private var cancelled = false
-
-    /// Record the launched pid. If cancellation already happened, signal immediately instead of
-    /// storing, so a process launched after the cancel still gets torn down.
-    func adopt(pid: pid_t) {
-        lock.lock()
-        if cancelled {
-            lock.unlock()
-            kill(pid, SIGTERM)
-            return
-        }
-        self.pid = pid
-        lock.unlock()
-    }
-
-    /// Mark cancelled and signal the process if one has been adopted. Idempotent: the pid is cleared
-    /// so a second call (or one racing `adopt`) won't double-signal.
-    func cancel() {
-        lock.lock()
-        let pid = self.pid
-        self.pid = nil
-        cancelled = true
-        lock.unlock()
-        if let pid {
-            kill(pid, SIGTERM)
-        }
-    }
-
-    /// The process exited normally: forget its pid so a later `cancel()` can't signal a pid the OS may
-    /// have recycled. Leaves `cancelled` untouched — this is the success path.
-    func finished() {
-        lock.lock()
-        pid = nil
-        lock.unlock()
-    }
-}
-
-/// Thread-safe holder for bytes a drain queue collects, so handing them to the waiter goes through a
-/// `Sendable` reference instead of a captured `var` mutated across concurrent closures (a Swift 6
-/// `#SendableClosureCaptures` warning). Mirrors `ExternalApps`'s `DataBox`.
-private final class ByteBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var data = Data()
-
-    func set(_ value: Data) {
-        lock.lock()
-        data = value
-        lock.unlock()
-    }
-
-    func get() -> Data {
-        lock.lock()
-        defer { lock.unlock() }
-        return data
     }
 }

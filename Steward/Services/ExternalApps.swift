@@ -109,115 +109,32 @@ enum ExternalApps {
     /// well under a second — so it only ever trips on a genuinely stuck launcher, not a slow one.
     private static let launchTimeout: TimeInterval = 20
 
-    /// How long to keep waiting for stderr *after* the launcher has exited. Its stderr closes on exit,
-    /// so the drain normally completes instantly; this is only a backstop so a lingering inherited copy
-    /// of the pipe (a launched GUI app that kept fd 2) can't stall the result — a missing detail is
-    /// better than a stuck `Task`.
-    private static let stderrGrace: TimeInterval = 2
-
-    /// Launch `command` on a background queue and await its exit, returning `nil` on a clean exit or a
-    /// `"Couldn't <action>: <detail>"` message otherwise. stdin/stdout are `/dev/null`; only stderr is
-    /// captured, for the message.
-    ///
-    /// The wait is bounded (`launchTimeout`): a launcher that never exits — e.g. a login-interactive
-    /// shell whose rc stalls — would otherwise hang the awaiting `Task` forever. A lock gates the
-    /// timeout kill so it can only fire while the process is still being waited on; once the wait
-    /// returns (and the pid may be recycled) `settled` disarms it, matching `GitProcess`'s minimized
-    /// reuse window. `kill(SIGTERM)` rather than `Process.terminate()`, which throws an uncatchable
-    /// ObjC exception on an already-exited process (same reasoning as there).
-    ///
-    /// stderr is drained on its own queue rather than read-to-EOF before the wait, so this resume is
-    /// gated on the *launcher's* exit (which the timeout can force with a kill), never on the stderr
-    /// pipe reaching EOF: a launched app that inherited the pipe could hold it open indefinitely, so a
-    /// foreground read here could block even after the launcher we can kill has exited.
+    /// Launch `command` and await its exit, returning `nil` on a clean exit or a
+    /// `"Couldn't <action>: <detail>"` message otherwise. A thin front-end over `ProcessRunner`
+    /// (f-185): stdin/stdout are `/dev/null`; only stderr is captured, for the message. The runner
+    /// bounds the wait with `launchTimeout` (a launcher whose rc stalls would otherwise hang the
+    /// `Task` forever) and — unlike this launcher's previous hand-rolled version — is cancellation-
+    /// aware, so an abandoned launch is torn down too.
     private static func run(_ command: LaunchCommand, describing action: String) async -> String? {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = command.executableURL
-                process.arguments = command.arguments
-                process.standardInput = FileHandle.nullDevice
-                process.standardOutput = FileHandle.nullDevice
-                let errorPipe = Pipe()
-                process.standardError = errorPipe
-                do {
-                    try process.run()
-                } catch {
-                    continuation.resume(returning: "Couldn't \(action): \(error.localizedDescription)")
-                    return
-                }
-
-                // Drain stderr concurrently (see the method note): the read runs alongside the process
-                // so a full pipe buffer can't block it either. The bytes go through a `Sendable` box
-                // rather than a captured `var` — mutating a captured var across these concurrent
-                // closures is a Swift 6 warning, which `GitProcess` avoids the same way (`ProcessHandle`).
-                // `stderrDrained` publishes the write to the waiter, which only reads on `.success`.
-                let stderrBox = DataBox()
-                let stderrDrained = DispatchSemaphore(value: 0)
-                DispatchQueue.global(qos: .userInitiated).async {
-                    stderrBox.set(errorPipe.fileHandleForReading.readDataToEndOfFile())
-                    stderrDrained.signal()
-                }
-
-                let lock = NSLock()
-                var settled = false
-                var timedOut = false
-                let timeout = DispatchWorkItem {
-                    lock.lock()
-                    defer { lock.unlock() }
-                    guard !settled else { return }
-                    timedOut = true
-                    kill(process.processIdentifier, SIGTERM)
-                }
-                DispatchQueue.global().asyncAfter(deadline: .now() + Self.launchTimeout, execute: timeout)
-
-                process.waitUntilExit()
-                lock.lock()
-                settled = true
-                let didTimeOut = timedOut
-                lock.unlock()
-                timeout.cancel()
-
-                if didTimeOut {
-                    continuation.resume(
-                        returning: "Couldn't \(action): it didn't respond within \(Int(Self.launchTimeout)) seconds.")
-                    return
-                }
-                // The launcher has exited and closed its stderr, so the drain normally completes at
-                // once; wait only the short grace for it, then read the collected bytes (safe on this
-                // `.success` branch — the signal happens-before this read). Timing out means an
-                // inherited pipe lingers, so proceed with no detail rather than block.
-                let stderr = stderrDrained.wait(timeout: .now() + Self.stderrGrace) == .success
-                    ? String(decoding: stderrBox.get(), as: UTF8.self)
-                    : ""
-                guard process.terminationStatus == 0 else {
-                    continuation.resume(
-                        returning: failureMessage(action: action, stderr: stderr, exitCode: process.terminationStatus))
-                    return
-                }
-                continuation.resume(returning: nil)
+        let outcome = await ProcessRunner.run(ProcessRunner.Configuration(
+            executableURL: command.executableURL,
+            arguments: command.arguments,
+            timeout: launchTimeout,
+            standardInput: .null,
+            standardOutput: .discard,
+            standardError: .capture
+        ))
+        switch outcome {
+        case let .launchFailed(error):
+            return "Couldn't \(action): \(error.localizedDescription)"
+        case .timedOut:
+            return "Couldn't \(action): it didn't respond within \(Int(launchTimeout)) seconds."
+        case let .completed(status, _, stderr):
+            guard status == 0 else {
+                return failureMessage(
+                    action: action, stderr: String(decoding: stderr, as: UTF8.self), exitCode: status)
             }
+            return nil
         }
-    }
-}
-
-/// Thread-safe holder for the `Data` the stderr drain queue collects, so handing it to the waiter
-/// goes through a `Sendable` reference instead of mutating a captured `var` across concurrent closures
-/// (a Swift 6 `#SendableClosureCaptures` warning). Mirrors `GitProcess`'s `ProcessHandle` box: a lock
-/// guards the value, touched from the drain queue (`set`) and the waiter (`get`) on different threads.
-private final class DataBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var data = Data()
-
-    func set(_ value: Data) {
-        lock.lock()
-        data = value
-        lock.unlock()
-    }
-
-    func get() -> Data {
-        lock.lock()
-        defer { lock.unlock() }
-        return data
     }
 }
