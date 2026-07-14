@@ -128,30 +128,6 @@ struct DiffPane: View {
     }
 }
 
-/// A `ProgressView` that stays invisible for a short delay before appearing (f-184). Used where a read
-/// usually completes fast enough that a spinner would only flicker, but a slow one should still show
-/// progress instead of a blank frame. If the host swaps this view out before the delay elapses (the
-/// read finished), the spinner never shows.
-private struct DelayedProgressView: View {
-    var delay: Duration = .milliseconds(400)
-
-    @State private var visible = false
-
-    var body: some View {
-        ZStack {
-            Color.clear
-            if visible {
-                ProgressView()
-                    .controlSize(.small)
-            }
-        }
-        .task {
-            try? await Task.sleep(for: delay)
-            visible = true
-        }
-    }
-}
-
 /// A read-only, selectable text view rendering a unified diff (#37). Wraps `CodeEditSourceEditor`'s
 /// `TextViewController` with `behavior.isEditable = false`. CodeEditLanguages ships no tree-sitter
 /// `diff` grammar, so in place of the default tree-sitter highlighter it installs a
@@ -173,7 +149,14 @@ private struct DiffTextView: NSViewControllerRepresentable {
             language: .default,
             configuration: configuration,
             cursorPositions: [],
-            highlightProviders: [DiffHighlightProvider()]
+            highlightProviders: [DiffHighlightProvider()],
+            // Folding off here (unlike `EditorPane`, which re-enabled it via the load-ordering fix).
+            // A diff view replaces its whole text in place on every `changeToken` bump (git rewrites
+            // `.git/` constantly), so a growth can land while a fold walk is in flight — the exact
+            // mid-walk trap. There's no load-ordering fix to lean on because the growth is an ongoing
+            // refresh, not a one-time load, and folding a read-only diff is pointless anyway. So it
+            // keeps the never-folds provider (see `NoLineFoldProvider`).
+            foldProvider: NoLineFoldProvider()
         )
         // Clip the scroll view so the floating line-number gutter can't paint over the tab bar above
         // the editor — same macOS-14 `clipsToBounds` default as `EditorPane` (#88). `loadViewIfNeeded`
@@ -185,12 +168,12 @@ private struct DiffTextView: NSViewControllerRepresentable {
 
     func updateNSViewController(_ controller: TextViewController, context: Context) {
         // The diff text changes when the watcher triggers a re-read; push it into the existing view by
-        // mutating the backing storage **in place** rather than calling `setText` (f-190). `setText`
-        // is a bulk reset that raced the fold calculator (#113) — the crash the vendored patch guarded
-        // against, now dropped. A diff re-reads on every `changeToken` bump (git rewrites `.git/`
-        // constantly, and staging/committing is exactly when this view is shown), so an unguarded
-        // `setText` here would be the prime trigger. `replaceCharacters` on the storage is the
-        // incremental edit path the fold model is built for, so it can't invert a range mid-walk.
+        // mutating the backing storage **in place** rather than calling `setText` (f-190), which is a
+        // bulk reset the editor model avoids everywhere. Note in-place replacement does NOT make the
+        // fold calculator safe — a growth landing mid-walk still inverts a range and traps (the
+        // 2026-07-14 crash loop) — which is why this controller gets `NoLineFoldProvider` above; a
+        // diff re-reads on every `changeToken` bump (git rewrites `.git/` constantly, and
+        // staging/committing is exactly when this view is shown), making it a prime trigger.
         // `TextView.replaceCharacters` would be a no-op (the view is read-only), so mutate the storage
         // directly — the layout manager still re-lays out and the diff highlighter re-colors.
         if controller.text != text, let storage = controller.textView.textStorage {
@@ -217,7 +200,10 @@ private struct DiffTextView: NSViewControllerRepresentable {
             ),
             // Read-only but still selectable, so the diff can be copied.
             behavior: .init(isEditable: false),
-            layout: .init(additionalTextInsets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8))
+            layout: .init(additionalTextInsets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)),
+            // Folding ribbon hidden to match the `NoLineFoldProvider` above (nothing to fold);
+            // minimap left at its default, as before.
+            peripherals: .init(showFoldingRibbon: false)
         )
     }
 }

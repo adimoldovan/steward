@@ -307,23 +307,49 @@ private struct EditorSaveShortcut: View {
     }
 }
 
+/// Which pane a file's load state resolves to. A pure mapping, at file scope (not nested in the
+/// `private` `FilePreviewPane`) so the "editor is **not** mounted until `.text`" invariant — the whole
+/// point of the load-ordering fix in `FilePreviewPane` — is unit-testable without driving the SwiftUI
+/// view (`FileViewerViewTests`). Mounting the editor during `.loading` would bind an empty buffer that
+/// the async load balloons mid-fold-walk, reintroducing the launch crash; this pins that it doesn't.
+///
+/// `.tooLarge` carries the measured byte count so the notice can report it without the pane
+/// re-reading `loadState` — the mapping stays the single source of truth for pane routing.
+enum FilePreviewPresentation: Equatable {
+    case loadingPlaceholder, editor, quickLook, tooLarge(byteCount: Int)
+
+    init(loadState: FileDocument.LoadState) {
+        switch loadState {
+        case .loading: self = .loadingPlaceholder
+        case .text: self = .editor
+        case .nonText: self = .quickLook
+        case .tooLarge(let byteCount): self = .tooLarge(byteCount: byteCount)
+        }
+    }
+}
+
 /// The preview for a file tab. Observes its `FileDocument` so an off-main load (#25) re-renders the
-/// pane when `loadState` resolves. A loading **or** text document shows the editor — and the loading
-/// editor is read-only (`isEditable: document.isText` is false until content lands) so nothing can be
-/// typed into a not-yet-loaded buffer and clobbered when the read applies. A non-text document falls back to
-/// QuickLook, which renders images/PDFs/binaries natively. A document over the size cap (Fizzy f-86)
-/// is never decoded — it shows a "too large" notice rather than the editor or QuickLook.
+/// pane when `loadState` resolves. While the document is still `.loading` it shows a spinner, **not**
+/// the editor: mounting the editor binds its shared `NSTextStorage`, and the async load then balloons
+/// that buffer from empty to full — and if a fold walk is in flight when that growth lands, the stock
+/// fold calculator builds an inverted range and traps (the launch crash loop, `Steward-2026-07-14`).
+/// Deferring the mount until `.text` means the editor binds an **already-full** buffer, so its first
+/// fold walk sees a complete document — the same precondition a synchronous-load editor (CodeEdit) has,
+/// which is why the identical stock fold code is safe there. A non-text document falls back to QuickLook
+/// (images/PDFs/binaries); a document over the size cap (Fizzy f-86) shows a "too large" notice.
 private struct FilePreviewPane: View {
     @ObservedObject var document: FileDocument
     let focus: PaneFocusModel
     let reloadToken: Int
 
     var body: some View {
-        switch document.loadState {
-        case .loading, .text:
+        switch FilePreviewPresentation(loadState: document.loadState) {
+        case .loadingPlaceholder:
+            DelayedProgressView()
+        case .editor:
             editorOrSplit
                 .onDisappear { focus.unregister(.editor) }
-        case .nonText:
+        case .quickLook:
             QuickLookPreview(url: document.url, reloadToken: reloadToken)
         case .tooLarge(let byteCount):
             FileTooLargeNotice(url: document.url, byteCount: byteCount)

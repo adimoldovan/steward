@@ -86,32 +86,39 @@ final class MarkdownCompositeHighlightProvider: HighlightProviding {
             ? IndexSet(integersIn: MarkdownHighlightProvider.invalidationRange(
                 forEditAt: range.location, in: textView.string as NSString))
             : IndexSet()
-        treeSitter.applyEdit(textView: textView, range: range, delta: delta) { result in
+        // The sink handed to tree-sitter MUST NOT be `@MainActor`. CodeEditSourceEditor 0.15.2's
+        // `TreeSitterClient.applyEdit` invokes its completion *off the main thread* on its async path
+        // (`operation: { completion(...) }`, missing the `DispatchQueue.dispatchMainIfNot` hop every other
+        // path in that type uses). That path is taken whenever the edit is long (`range.length > 1024`),
+        // the document is large (> 1 MB), or the executor is already busy. A `@MainActor` closure invoked
+        // off-main hits the Swift 6 runtime's main-actor entry assertion (`swift_task_isCurrentExecutor` →
+        // `dispatch_assert_queue`) and SIGTRAPs *before* any thread-hop inside can run (crash
+        // `Steward-2026-07-14-024417`; `MarkdownCompositeApplyEditTests` reproduces it).
+        //
+        // A closure literal passed straight to the `@escaping @MainActor (...) -> Void` parameter adopts
+        // that main-actor isolation no matter what its body does — so it must be bound to an explicitly
+        // **non-isolated** function type first. `sink` then runs wherever upstream calls it (no entry
+        // assertion), and reaches the main actor itself via `MainActor.assumeIsolated` (a `nonisolated`
+        // entry point). The non-isolated → `@MainActor` conversion at the call is sound: a non-isolated
+        // function is safe to call from the main actor. `@preconcurrency import` keeps it warning-free.
+        let sink: (Result<IndexSet, Error>) -> Void = { result in
             switch result {
             case .success(let treeSitterInvalidation):
-                // CodeEditSourceEditor 0.15.2's `TreeSitterClient.applyEdit` forwards its *async
-                // success* on the tree-sitter executor thread, omitting the main-thread hop every
-                // other completion path in that type uses (its cancel path and all of
-                // `queryHighlightsFor` wrap in `DispatchQueue.dispatchMainIfNot`). Calling the
-                // `@MainActor` `completion` off-main is a hard SIGTRAP on the Swift 6 runtime
-                // (`swift_task_isCurrentExecutor` → `dispatch_assert_queue`). It fires whenever the
-                // edit takes tree-sitter's async path — a long edit, a large document, or any edit
-                // made while the executor is already busy (a concurrent edit/query in flight makes the
-                // synchronous attempt fail over to async) — which is what the crash hit. Land it on
-                // main ourselves. `IndexSet` is `Sendable`, so the union crosses the hop cleanly; the
-                // failure case below always arrives on main — upstream's cancel path hops there itself,
-                // and its only other failure (`invalidEdit`) is delivered synchronously from our own
-                // main-actor call — so its non-`Sendable` `Error` never crosses a thread boundary.
+                // `IndexSet` is `Sendable`, so the union crosses the main hop cleanly.
                 let invalidation = treeSitterInvalidation.union(markdownInvalidation)
                 if Thread.isMainThread {
-                    completion(.success(invalidation))
+                    MainActor.assumeIsolated { completion(.success(invalidation)) }
                 } else {
-                    DispatchQueue.main.async { completion(.success(invalidation)) }
+                    DispatchQueue.main.async { MainActor.assumeIsolated { completion(.success(invalidation)) } }
                 }
             case .failure(let error):
-                completion(.failure(error))
+                // Failures always arrive on main already — upstream hops its cancel path, and its only
+                // other failure (`invalidEdit`) is delivered synchronously from our own main-actor call —
+                // so `assumeIsolated` runs in place and the non-`Sendable` `Error` never crosses a boundary.
+                MainActor.assumeIsolated { completion(.failure(error)) }
             }
         }
+        treeSitter.applyEdit(textView: textView, range: range, delta: delta, completion: sink)
     }
 
     /// Query tree-sitter, then — for markdown files only — merge in the markdown structure spans.

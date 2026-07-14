@@ -97,4 +97,26 @@ final class FileViewerViewTests: XCTestCase {
 
         XCTAssertEqual(FileViewerView.previewState(for: link), .file(link))
     }
+
+    // MARK: - FilePreviewPresentation (editor-mount gating)
+
+    /// The load-ordering fix for the fold crash: a `.loading` document must resolve to the loading
+    /// **placeholder**, not the editor. Mounting the editor while `.loading` binds an empty buffer
+    /// that the async read balloons mid-fold-walk — the launch crash loop
+    /// (`Steward-2026-07-14-015514/20/36/48`). This pins the editor to mount only once content is in.
+    func testLoadingStateShowsPlaceholderNotEditor() {
+        XCTAssertEqual(FilePreviewPresentation(loadState: .loading), .loadingPlaceholder)
+        XCTAssertNotEqual(FilePreviewPresentation(loadState: .loading), .editor)
+    }
+
+    /// A loaded text document mounts the editor (which now binds a full buffer, so folding is safe).
+    func testTextStateShowsEditor() {
+        XCTAssertEqual(FilePreviewPresentation(loadState: .text), .editor)
+    }
+
+    /// Non-text and too-large stay on their own panes, unchanged by the gating refactor.
+    func testNonTextAndTooLargeStates() {
+        XCTAssertEqual(FilePreviewPresentation(loadState: .nonText), .quickLook)
+        XCTAssertEqual(FilePreviewPresentation(loadState: .tooLarge(byteCount: 999)), .tooLarge(byteCount: 999))
+    }
 }
