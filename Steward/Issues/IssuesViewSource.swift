@@ -67,7 +67,7 @@ extension IssuesView.Source {
                 symbol: "checkmark.circle",
                 message: "This repository has no open issues."
             ),
-            unavailableTitle: "No GitHub Issues",
+            unavailableTitle: "Issues Unavailable",
             unavailableSymbol: "exclamationmark.bubble",
             unconfiguredState: nil,
             identity: "github:\(root.path):\(gh)",
@@ -98,7 +98,7 @@ extension IssuesView.Source {
                 symbol: "checkmark.circle",
                 message: "This Fizzy board has no open cards."
             ),
-            unavailableTitle: "No Fizzy Cards",
+            unavailableTitle: "Cards Unavailable",
             unavailableSymbol: "exclamationmark.bubble",
             unconfiguredState: RemoteListMessage(
                 title: "No Fizzy Board",
