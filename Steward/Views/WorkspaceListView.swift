@@ -12,6 +12,23 @@ import SwiftUI
 struct WorkspaceListView: View {
     @ObservedObject var store: WorkspaceStore
 
+    /// Owns the worktree mutation flows — creation, rename, the dirty-archive state machine, permanent
+    /// delete, and the weekly purge — with their in-flight spinner-gate sets and the `worktreeErrors`
+    /// alert queue (f-186). Extracted from this view so all of it is unit-testable; the view keeps
+    /// selection, sheets, and the alert/rename UI and observes the coordinator's `@Published` state.
+    /// Created with `store` in `init` (a `@StateObject` initialized from an init param) and its
+    /// view-state callbacks wired in `onAppear`, matching `autoPull`'s `onDidPull`.
+    @StateObject private var worktrees: WorktreeCoordinator
+
+    /// The coordinator captures `store` once here via `StateObject(wrappedValue:)`, whose autoclosure
+    /// runs only on this view's first construction — so it would bind a *stale* store if `store` were
+    /// ever swapped. It isn't: `store` is the app-lifetime `@StateObject` singleton (`StewardApp`), whose
+    /// identity never changes, so the one-time capture always matches the observed `store`.
+    init(store: WorkspaceStore) {
+        self.store = store
+        _worktrees = StateObject(wrappedValue: WorktreeCoordinator(store: store))
+    }
+
     /// The selected workspace's id. Defaults to the first workspace and is re-synced when the
     /// list changes (see `syncSelection`).
     @State private var selection: Workspace.ID?
@@ -89,38 +106,9 @@ struct WorkspaceListView: View {
     /// sheet opens.
     @State private var renameText = ""
 
-    /// Ids of worktrees whose branch rename is in flight (#72), so the row shows a spinner and the
-    /// action is disabled until `git branch -m` finishes.
-    @State private var renamingBranchIDs: Set<Workspace.ID> = []
-
-    /// Ids of git workspaces whose worktree creation is in flight (#55), so their "+" shows a spinner
-    /// and is disabled until `git worktree add` finishes — a second click can't spawn a duplicate.
-    @State private var creatingWorktreeParentIDs: Set<Workspace.ID> = []
-
-    /// Ids of worktrees whose removal is in flight (#55), disabling their delete button until
-    /// `git worktree remove` finishes.
-    @State private var removingWorktreeIDs: Set<Workspace.ID> = []
-
-    /// Ids of worktrees whose archive is in flight (#89) — while the "is it dirty?" git check runs
-    /// before the actual archive — so the row's archive button shows a spinner and can't double-fire.
-    @State private var archivingWorktreeIDs: Set<Workspace.ID> = []
-
     /// Ids of worktrees whose "Check PR State" re-poll is in flight (f-184) so the row shows a spinner —
     /// otherwise the manual recheck is fire-and-forget with no visible effect when nothing changed.
     @State private var recheckingPullRequestIDs: Set<Workspace.ID> = []
-
-    /// The dirty worktree whose archive confirmation is currently shown (#89), or nil when none is up.
-    /// Archiving a worktree with uncommitted changes needs a prompt because it starts a 1-week clock
-    /// that force-removes it, discarding that work. Split from `queuedDirtyArchives` so the alert is
-    /// driven by a single optional with an *idempotent* dismissal (`= nil`) — matching the sibling
-    /// alerts — instead of a fragile non-idempotent `removeFirst()`.
-    @State private var confirmingDirtyArchive: Workspace?
-
-    /// Dirty worktrees waiting behind `confirmingDirtyArchive` for their own confirmation (#89). Two
-    /// dirty worktrees archived with near-simultaneous clicks (before either alert renders) both land
-    /// here, and each is presented in turn — so neither is silently dropped. The next is promoted on
-    /// the runloop tick after the current alert dismisses (see `advanceDirtyArchiveQueue`).
-    @State private var queuedDirtyArchives: [Workspace] = []
 
     /// Whether the archive modal (#89) is open. Opened from the sidebar toolbar's archivebox button;
     /// lists every archived worktree with unarchive / permanent-delete actions.
@@ -134,11 +122,6 @@ struct WorkspaceListView: View {
     /// The top-level repo whose "New Worktree" sheet (f-104) is open, or nil when closed. Set by the
     /// row's "+" button; drives a `.sheet(item:)` so it survives the row re-rendering underneath it.
     @State private var newWorktreeParent: Workspace?
-
-    /// Worktree add/remove failure messages to show in an alert (#55) — most often git refusing to
-    /// remove a worktree with uncommitted changes. A list (not a single value) so two operations
-    /// failing close together don't overwrite each other. Empty when there's nothing to show.
-    @State private var worktreeErrors: [String] = []
 
     /// Message for the external-app bridges' failure alert (#12) — e.g. the `code` CLI or iTerm2 not
     /// being installed. Nil when there's nothing to show. A single value (not a list like the
@@ -295,10 +278,15 @@ struct WorkspaceListView: View {
             Text(externalAppError ?? "")
         }
         .onAppear {
+            // Wire the coordinator's callbacks to this view's selection and detectors (f-186) — set here,
+            // not at init, since they touch view-owned `@State`/`@StateObject`s, matching `autoPull` below.
+            worktrees.onSelect = { selection = $0 }
+            worktrees.onBranchRenamed = { branchDetector.refresh(store.workspaces) }
+            worktrees.onWorkspacesRemoved = { autoPull.prune(keeping: Set(store.workspaces.map(\.id))) }
             syncSelection()
             updateForeground()
             applyIdleEvictionConfig()
-            purgeExpiredArchives()
+            worktrees.purgeExpiredArchives()
             gitDetector.refresh(store.workspaces)
             branchDetector.refresh(store.workspaces)
             pullRequestDetector.refresh(store.workspaces, branches: branchDetector.branchByID)
@@ -364,7 +352,7 @@ struct WorkspaceListView: View {
             // Returning to the app re-checks git status: a folder may have been `git init`-ed
             // (or `.git` removed) while the user was in another app. Skip while going inactive.
             if controlActiveState != .inactive {
-                purgeExpiredArchives()
+                worktrees.purgeExpiredArchives()
                 gitDetector.refresh(store.workspaces)
                 branchDetector.refresh(store.workspaces)
                 // Catch a PR opened, merged, or closed while the user was in another app (f-116, f-119),
@@ -468,14 +456,17 @@ struct WorkspaceListView: View {
                         // as non-git and a click would wrongly create a plain worktree in the repo's own
                         // folder. A one-shot click can afford the synchronous stat (f-189).
                         if !workspace.isGitRepository {
-                            quickCreatePlainWorktree(for: workspace)
+                            worktrees.quickCreatePlainWorktree(for: workspace)
                         } else if shiftHeld {
-                            quickCreateBlankWorktree(for: workspace)
+                            // ⇧-click skips the sheet and quick-creates a blank worktree with a
+                            // generator-suggested name (f-122) — the pre-sheet fast path.
+                            worktrees.createBlankWorktree(
+                                named: suggestedWorktreeName(for: workspace), for: workspace)
                         } else {
                             newWorktreeParent = workspace
                         }
                     } : nil,
-                isCreatingWorktree: creatingWorktreeParentIDs.contains(workspace.id),
+                isCreatingWorktree: worktrees.creatingWorktreeParentIDs.contains(workspace.id),
                 // Right-click "Workspace Settings…" (#94), or nil (no menu) while the config is
                 // unparseable — `setWorkspaceSettings` would no-op behind `canMutate`, so offering the sheet
                 // would silently discard the change.
@@ -499,13 +490,13 @@ struct WorkspaceListView: View {
                 // The row archives (#89) rather than deleting: a soft, recoverable, app-only move to the
                 // archive modal. Permanent `git worktree remove` happens only from that modal or the
                 // 1-week auto-purge. Nil (button disabled) while the config is unparseable.
-                onArchive: store.canMutate ? { archiveWorktree(worktree) } : nil,
-                isArchiving: archivingWorktreeIDs.contains(worktree.id),
+                onArchive: store.canMutate ? { worktrees.archiveWorktree(worktree) } : nil,
+                isArchiving: worktrees.archivingWorktreeIDs.contains(worktree.id),
                 // Rename edits the branch ref, so it needs a mutable config and a resolvable branch to
                 // rename from — nil (hiding the menu item) while the config is unparseable or the
                 // branch hasn't been read yet (or is detached, where there's no branch to move).
                 onRename: store.canMutate && branch != nil ? { beginRename(worktree) } : nil,
-                isRenaming: renamingBranchIDs.contains(worktree.id)
+                isRenaming: worktrees.renamingBranchIDs.contains(worktree.id)
             )
         }
     }
@@ -555,13 +546,13 @@ struct WorkspaceListView: View {
         .alert(
             "Worktree Error",
             isPresented: Binding(
-                get: { !worktreeErrors.isEmpty },
-                set: { if !$0 { worktreeErrors = [] } }
+                get: { !worktrees.worktreeErrors.isEmpty },
+                set: { if !$0 { worktrees.worktreeErrors = [] } }
             )
         ) {
-            Button("OK", role: .cancel) { worktreeErrors = [] }
+            Button("OK", role: .cancel) { worktrees.worktreeErrors = [] }
         } message: {
-            Text(worktreeErrors.joined(separator: "\n\n"))
+            Text(worktrees.worktreeErrors.joined(separator: "\n\n"))
         }
         // Rename a worktree's branch (#72). Hosted on its own zero-size background view rather than
         // stacked as a second `.alert` on the List: two `.alert(isPresented:)` on one view can
@@ -622,8 +613,8 @@ struct WorkspaceListView: View {
         .sheet(isPresented: $showingArchive) {
             ArchivedWorktreesView(
                 store: store,
-                deletingIDs: removingWorktreeIDs,
-                onDelete: { permanentlyDeleteWorktree($0, force: false) }
+                deletingIDs: worktrees.removingWorktreeIDs,
+                onDelete: { worktrees.permanentlyDeleteWorktree($0, force: false) }
             )
         }
         // The per-workspace settings sheet (#94, #95): the issues/PR toggles, issue source, Fizzy board
@@ -670,7 +661,7 @@ struct WorkspaceListView: View {
                     }
                     return await LinearIssueReader.read(identifier: identifier, apiKey: apiKey)
                 },
-                onCreate: { source in createWorktree(from: source, for: parent) }
+                onCreate: { source in worktrees.createWorktree(from: source, for: parent) }
             )
         }
         // Confirm before archiving a *dirty* worktree (#89): archiving keeps it on disk now, but the
@@ -686,15 +677,15 @@ struct WorkspaceListView: View {
                     // — both set it to nil, so the duplication is harmless (unlike a `removeFirst()`).
                     // Escape maps to the `.cancel` button, which advances the queue too.
                     isPresented: Binding(
-                        get: { confirmingDirtyArchive != nil },
-                        set: { if !$0 { advanceDirtyArchiveQueue() } }
+                        get: { worktrees.confirmingDirtyArchive != nil },
+                        set: { if !$0 { worktrees.advanceDirtyArchiveQueue() } }
                     ),
-                    presenting: confirmingDirtyArchive
+                    presenting: worktrees.confirmingDirtyArchive
                 ) { worktree in
-                    Button("Cancel", role: .cancel) { advanceDirtyArchiveQueue() }
+                    Button("Cancel", role: .cancel) { worktrees.advanceDirtyArchiveQueue() }
                     Button("Archive", role: .destructive) {
-                        commitArchive(worktree)
-                        advanceDirtyArchiveQueue()
+                        worktrees.commitArchive(worktree)
+                        worktrees.advanceDirtyArchiveQueue()
                     }
                 } message: { worktree in
                     Text(
@@ -894,10 +885,18 @@ struct WorkspaceListView: View {
                 // the context menu item. The closure captures this specific workspace so the worktree
                 // is created under the right repo even if the selection changes mid-creation.
                 onOpenIssueInWorktree: repoParent(of: workspace) != nil
-                    ? { openIssueInWorktree($0, on: workspace) } : nil,
+                    ? { issue in
+                        // Re-resolve the repo parent at click time (the gate above only decides whether to
+                        // offer the action) and hand the coordinator the resolved top-level repo (f-186).
+                        guard let parent = repoParent(of: workspace) else { return }
+                        worktrees.openIssueInWorktree(issue, under: parent)
+                    } : nil,
                 // Same gate for the PRs-pane "open in a new worktree" (#82).
                 onOpenPullRequestInWorktree: repoParent(of: workspace) != nil
-                    ? { openPullRequestInWorktree($0, on: workspace) } : nil,
+                    ? { pullRequest in
+                        guard let parent = repoParent(of: workspace) else { return }
+                        worktrees.openPullRequestInWorktree(pullRequest, under: parent)
+                    } : nil,
                 // Open this workspace's settings sheet from the commands pane's "+" (f-105), where
                 // commands are managed. Gated on `canMutate` like the row's "Workspace Settings…"
                 // menu: nil while the config is unparseable disables the pane's "+" rather than
@@ -979,7 +978,7 @@ struct WorkspaceListView: View {
                 // parent).
                 for child in store.allWorktrees(of: root.id) { idsToRemove.insert(child.id) }
             case .worktree(let worktree):
-                archiveWorktree(worktree)
+                worktrees.archiveWorktree(worktree)
             }
         }
         guard !idsToRemove.isEmpty else { return }
@@ -1020,103 +1019,6 @@ struct WorkspaceListView: View {
         }
     }
 
-    /// Dispatch a `NewWorktreeSource` chosen in the sheet (f-104) to the matching creation handler for
-    /// `parent` (a top-level git repo). Blank and prompt create a fresh branch + worktree; issue and PR
-    /// reuse the existing context-menu handlers, so their dedup/attach/checkout behaviour is unchanged.
-    private func createWorktree(from source: NewWorktreeSource, for parent: Workspace) {
-        switch source {
-        case .blank(let name):
-            createBlankWorktree(named: name, for: parent)
-        case .issue(let issue):
-            openIssueInWorktree(issue, on: parent)
-        case .pullRequest(let pullRequest):
-            openPullRequestInWorktree(pullRequest, on: parent)
-        case .prompt(let name, let contents):
-            openPromptInWorktree(named: name, contents: contents, on: parent)
-        }
-    }
-
-    /// Quick-create a blank worktree with a generator-suggested random name (f-122) — the ⇧-click of the
-    /// "+" button, which skips the New Worktree sheet to restore the pre-sheet fast path. The name comes
-    /// from `suggestedWorktreeName` (the same source that prefills the sheet's Blank tab), so it's already
-    /// known-unused; a rare branch collision is caught at creation like any other blank worktree.
-    private func quickCreateBlankWorktree(for parent: Workspace) {
-        createBlankWorktree(named: suggestedWorktreeName(for: parent), for: parent)
-    }
-
-    /// Quick-create a "plain" worktree of a non-git workspace (f-189) and select it — the "+" on a
-    /// non-git top-level row. There's no branch or `git worktree` to make: it's a second, independent
-    /// terminal/files/browser session sharing `parent`'s folder, so this just builds the child via
-    /// `Workspace.forPlainWorktree` and adds it (synchronously — no git to await, so no spinner gate).
-    /// The name is a generator pick that avoids the parent's existing worktree children; a plain
-    /// worktree touches nothing on disk, so a distinct sidebar label is the only collision to avoid.
-    /// Guarded to top-level non-git parents so it can't be reached for a repo or a nested worktree.
-    private func quickCreatePlainWorktree(for parent: Workspace) {
-        // Live `.git` stat, not the cached detector, so this can't be fooled by the pre-detection window
-        // into creating a plain worktree inside a real repo's folder (matches the dispatch above, f-189).
-        guard store.canMutate, parent.parentID == nil, !parent.isGitRepository else { return }
-        let spaces = ClaudeSpaceStore.shared
-        // Register the parent as a Claude "space" before it starts sharing its cwd (f-189): once plain
-        // children live in the same folder, the parent's default `--continue` would resume whichever of
-        // them ran most recently instead of the parent's own chat. Adopt the parent's *current* most-
-        // recent conversation (what `--continue` resolves to now, unambiguously the parent's since no
-        // child has run yet) so its pane keeps resuming that exact session; fall back to a fresh id when
-        // it has never run claude here. `ensureSpace` is a one-time seed — it won't clobber a live id the
-        // SessionStart hook has since recorded.
-        spaces.ensureSpace(
-            parent.id,
-            sessionID: ClaudeSessionStore.mostRecentSessionID(forWorkspacePath: parent.expandedPath)
-                ?? UUID().uuidString)
-
-        // Exclude archived children too (`allWorktrees`), so a fresh label can't collide with one sitting
-        // in the archive and reappear once it's unarchived.
-        let used = Set(store.allWorktrees(of: parent.id).map(\.name))
-        let name = WorktreeNameGenerator.generate(excluding: used)
-        let child = Workspace.forPlainWorktree(
-            name: name, parentPath: parent.path, parentID: parent.id,
-            commands: parent.commands, browserURL: parent.browserURL)
-        // Register the child as its own space with a fresh session, so its pane launches isolated from
-        // the first spawn rather than racing `ensureSpace` in the session provider.
-        spaces.seedSpace(child.id, sessionID: UUID().uuidString)
-        if store.addWorktree(child) {
-            selection = child.id
-        } else {
-            spaces.removeSpace(child.id)  // creation lost the race — don't strand the sidecar
-        }
-    }
-
-    /// Create a blank git worktree named `name` under `parent` and select it (f-104) — the sheet's
-    /// Blank tab. `git worktree add -b <name>` creates the branch and the worktree at
-    /// `<repo>-worktrees/<name>`; on success a nested `Workspace` is added and selected so the user
-    /// drops straight into it, on failure the git message is shown in an alert. The name is validated
-    /// in the sheet (format + collision), so this always creates a fresh branch.
-    private func createBlankWorktree(named name: String, for parent: Workspace) {
-        runWorktreeCreation(for: parent) {
-            let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
-            await addWorktree(
-                named: name, for: parent, repoURL: repoURL,
-                container: worktreeContainer(for: repoURL), newBranch: true)
-        }
-    }
-
-    /// Create a blank worktree named `name`, then seed it from a prompt (f-104) — the sheet's Prompt
-    /// tab. After the worktree lands and its nested `Workspace` is inserted+selected, the prompt is
-    /// pre-typed — unsubmitted — into that worktree's Claude pane, so the user reviews it and presses
-    /// Enter to run it. That pre-typed seed is the sole delivery: no file is written into the worktree
-    /// (f-128 dropped the `PROMPT.md` staging f-104 added). The session is created eagerly here (rather
-    /// than waiting for the detail view) so the seed is armed on the claude pane regardless of when the
-    /// view mounts; `session(for:)` is idempotent, so the view reuses it.
-    private func openPromptInWorktree(named name: String, contents: String, on parent: Workspace) {
-        runWorktreeCreation(for: parent) {
-            let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
-            let container = worktreeContainer(for: repoURL)
-            guard let child = await addWorktree(
-                named: name, for: parent, repoURL: repoURL, container: container, newBranch: true)
-            else { return }
-            TerminalSessionManager.shared.session(for: child).claude.seedInput(contents)
-        }
-    }
-
     /// A generator-suggested, currently-unused worktree name for `parent`, used to prefill the sheet's
     /// Blank tab (f-104). Excludes existing worktree children and sibling-container folders — both read
     /// synchronously so the sheet opens without waiting. Local branches aren't consulted here (that
@@ -1124,7 +1026,7 @@ struct WorkspaceListView: View {
     /// rare branch collision is caught at creation.
     private func suggestedWorktreeName(for parent: Workspace) -> String {
         let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
-        let container = worktreeContainer(for: repoURL)
+        let container = WorktreeCoordinator.container(for: repoURL)
         var used = Set(store.worktrees(of: parent.id).map(\.name))
         used.formUnion((try? FileManager.default.contentsOfDirectory(atPath: container.path)) ?? [])
         return WorktreeNameGenerator.generate(excluding: used)
@@ -1136,7 +1038,7 @@ struct WorkspaceListView: View {
     /// editable blank/prompt names for collisions.
     private func usedWorktreeNames(for parent: Workspace) async -> Set<String> {
         let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
-        let container = worktreeContainer(for: repoURL)
+        let container = WorktreeCoordinator.container(for: repoURL)
         var used = Set(store.worktrees(of: parent.id).map(\.name))
         used.formUnion(await GitWorktreeService.existingBranchNames(in: repoURL))
         used.formUnion((try? FileManager.default.contentsOfDirectory(atPath: container.path)) ?? [])
@@ -1152,88 +1054,6 @@ struct WorkspaceListView: View {
         case .github: return .github(root: root, gh: parent.resolvedGhCommand)
         case .fizzy: return .fizzy(root: root, boardID: parent.fizzyBoard)
         }
-    }
-
-    /// Create a worktree named after an issue (#80, #96) — the issues-pane context menu action, shared by
-    /// GitHub issues and Fizzy cards since both are `Issue`s. The branch and folder are the issue's
-    /// `worktreeName` (`issue-gh-<number>` for GitHub, `card-fz-<number>` for Fizzy). `workspace` is whichever
-    /// workspace's issues are shown; the worktree is created under its top-level repo (`repoParent`), so
-    /// right-clicking from an already-nested worktree still branches off the parent repo.
-    ///
-    /// The name is fixed (unlike the random "+"), so it can already be taken. Handled in order: an
-    /// existing worktree child for it is simply selected; an existing *branch* with no worktree — a prior
-    /// worktree removed but its branch left behind (`git worktree remove` doesn't delete the branch), or a
-    /// branch made outside Steward — is *attached* (`git worktree add` with no `-b`) rather than erroring
-    /// on a duplicate branch; otherwise a fresh branch and worktree are created like the "+".
-    private func openIssueInWorktree(_ issue: Issue, on workspace: Workspace) {
-        guard let parent = repoParent(of: workspace) else { return }
-        let name = issue.worktreeName
-
-        if let existing = store.worktrees(of: parent.id).first(where: { $0.name == name }) {
-            selection = existing.id
-            return
-        }
-
-        runWorktreeCreation(for: parent) {
-            let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
-            // Reuse the branch when it already exists (attach, no `-b`); create it otherwise.
-            let branchExists = await GitWorktreeService.existingBranchNames(in: repoURL).contains(name)
-            await addWorktree(
-                named: name, for: parent, repoURL: repoURL,
-                container: worktreeContainer(for: repoURL), newBranch: !branchExists)
-        }
-    }
-
-    /// Create a worktree that checks out a PR (#82) — the PRs-pane context menu action. The folder is
-    /// `pr-<number>` (see `GitHubPullRequest.worktreeName`); the checked-out branch is the PR's own head
-    /// branch, not `pr-N`. Like `openIssueInWorktree`, the worktree is created under `workspace`'s
-    /// top-level repo (`repoParent`), so right-clicking from an already-nested worktree still branches
-    /// off the parent repo.
-    ///
-    /// The `pr-N` folder name is fixed, so it can already be taken: an existing worktree child is
-    /// simply selected (like issues). Otherwise the PR is fetched and checked out into a fresh worktree
-    /// (`git worktree add --detach` + `gh pr checkout`, which unlike a plain issue branch pulls the
-    /// PR's actual code and sets up push tracking). The checked-out branch is the PR's own head branch,
-    /// not `pr-N`; when that branch already exists locally (a prior checkout whose worktree was
-    /// removed), `gh` reuses it, so there's no separate attach path to maintain.
-    private func openPullRequestInWorktree(_ pullRequest: GitHubPullRequest, on workspace: Workspace) {
-        guard let parent = repoParent(of: workspace) else { return }
-        let name = pullRequest.worktreeName
-
-        if let existing = store.worktrees(of: parent.id).first(where: { $0.name == name }) {
-            selection = existing.id
-            return
-        }
-
-        runWorktreeCreation(for: parent) {
-            let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
-            let container = worktreeContainer(for: repoURL)
-            await addPullRequestWorktree(
-                number: pullRequest.number, named: name, for: parent,
-                repoURL: repoURL, container: container)
-        }
-    }
-
-    /// Run a worktree-creation `body` under `parent`'s spinner gate (#55): a no-op if a creation is
-    /// already in flight for this repo — so a double click, or two quick issue/PR right-clicks, can't
-    /// spawn duplicates — otherwise mark it in flight, run `body`, and clear the gate when it
-    /// finishes. Shared by the random "+" (`createWorktree`), the issue action (`openIssueInWorktree`
-    /// #80), and the PR action (`openPullRequestInWorktree` #82), which differ only in how they pick
-    /// the worktree name and populate it.
-    private func runWorktreeCreation(for parent: Workspace, _ body: @escaping () async -> Void) {
-        guard !creatingWorktreeParentIDs.contains(parent.id) else { return }
-        creatingWorktreeParentIDs.insert(parent.id)
-        Task {
-            defer { creatingWorktreeParentIDs.remove(parent.id) }
-            await body()
-        }
-    }
-
-    /// The sibling worktree container for a repo: `<repo>-worktrees/`, where each worktree lives in a
-    /// `<name>` leaf. Shared by the random-name "+" and the issue (#80) and PR (#82) context menus.
-    private func worktreeContainer(for repoURL: URL) -> URL {
-        repoURL.deletingLastPathComponent()
-            .appendingPathComponent(repoURL.lastPathComponent + "-worktrees", isDirectory: true)
     }
 
     /// Whether `workspace` is a git repository per the cached `GitRepositoryDetector`. A missing id
@@ -1281,66 +1101,6 @@ struct WorkspaceListView: View {
         return parent
     }
 
-    /// Shared worktree-creation tail (#55, #80): `git worktree add` — creating branch `name` when
-    /// `newBranch`, else attaching the already-existing branch of that name — at `<container>/<name>`
-    /// in `repoURL`, then insert the nested `Workspace` and select it. Callers own the
-    /// `creatingWorktreeParentIDs` spinner gate (see `runWorktreeCreation`).
-    @discardableResult
-    private func addWorktree(
-        named name: String, for parent: Workspace, repoURL: URL, container: URL, newBranch: Bool
-    ) async -> Workspace? {
-        let worktreeURL = container.appendingPathComponent(name, isDirectory: true)
-        let result = await GitWorktreeService.addWorktree(
-            branch: name, at: worktreeURL, in: repoURL, newBranch: newBranch)
-        return insertWorktree(result, named: name, for: parent, at: worktreeURL)
-    }
-
-    /// Worktree-creation tail for a PR (#82): fetch and check out PR `number` into a fresh `pr-N`
-    /// folder (`<container>/<name>`) in `repoURL` — the checked-out branch is the PR's own head branch,
-    /// not `name` — then insert the nested `Workspace` and select it. The check-out mechanics live in
-    /// `GitWorktreeService`; this only shares the post-creation insert/select/error handling with
-    /// `addWorktree`. Callers own the spinner gate.
-    private func addPullRequestWorktree(
-        number: Int, named name: String, for parent: Workspace, repoURL: URL, container: URL
-    ) async {
-        let worktreeURL = container.appendingPathComponent(name, isDirectory: true)
-        let result = await GitWorktreeService.addPullRequestWorktree(
-            number: number, at: worktreeURL, in: repoURL, gh: parent.resolvedGhCommand)
-        insertWorktree(result, named: name, for: parent, at: worktreeURL)
-    }
-
-    /// Handle a `GitWorktreeService` creation result (#55, #80, #82): on success insert the nested
-    /// `Workspace` and select it so the user drops straight into it, returning it so a caller can act
-    /// on the new worktree (f-104's prompt path seeds its Claude pane). On a git failure the message
-    /// goes to the error alert; if the worktree lands on disk but the list changed during the await so
-    /// it can't be added, the user is told where it is and how to remove it rather than silently
-    /// orphaning it. Returns nil on any failure (git error, or couldn't be added).
-    @discardableResult
-    private func insertWorktree(
-        _ result: Result<Void, GitWorktreeService.Failure>,
-        named name: String, for parent: Workspace, at worktreeURL: URL
-    ) -> Workspace? {
-        switch result {
-        case .success:
-            let child = Workspace.forWorktree(
-                name: name, at: worktreeURL, parentID: parent.id,
-                commands: parent.commands, ghCommand: parent.ghCommand)
-            if store.addWorktree(child) {
-                selection = child.id
-                return child
-            } else {
-                worktreeErrors.append(
-                    "Created the worktree at \(worktreeURL.path), but couldn't add it to the "
-                    + "sidebar (the workspace list changed). Remove it with:\n"
-                    + "git worktree remove \(worktreeURL.path)")
-                return nil
-            }
-        case .failure(let failure):
-            worktreeErrors.append(failure.message)
-            return nil
-        }
-    }
-
     /// Open the rename sheet for `worktree` (#72), seeding the field with its current branch (from the
     /// detector cache) so the user edits from the existing name rather than a blank field. Only
     /// reached when that branch is known — `onRename` is nil otherwise — so the `worktree.name`
@@ -1363,194 +1123,12 @@ struct WorkspaceListView: View {
     }
 
     /// Confirm the rename sheet: rename the pending worktree's branch to the field's value, then close
-    /// the sheet. Reads the target before clearing `renamingWorktree` so the async work has it.
+    /// the sheet. Reads the target before clearing `renamingWorktree` so the coordinator's async work
+    /// has it.
     private func commitRename() {
         guard let worktree = renamingWorktree else { return }
         renamingWorktree = nil
-        renameWorktreeBranch(worktree, to: renameText)
-    }
-
-    /// Rename `worktree`'s branch to `newName` via `git branch -m` in the parent repo (#72). The
-    /// worktree directory is left untouched — only the branch ref moves — so the live terminals/browser
-    /// rooted at the path keep working; the sidebar picks up the new name on the branch-detector refresh
-    /// this kicks off. A git failure (e.g. an invalid or already-taken name) goes to the shared error
-    /// alert.
-    ///
-    /// The old branch name is read *live* from the worktree here, not from the detector cache: the
-    /// cache lags git (a refresh is fire-and-forget, and the spinner clears before it publishes), so
-    /// trusting it could feed a stale name to `git branch -m <stale> …` and fail spuriously — e.g. a
-    /// second rename fired before the first's refresh landed. Reading it fresh closes that race, and a
-    /// nil (the worktree went to a detached HEAD in the meantime) surfaces a clear message.
-    private func renameWorktreeBranch(_ worktree: Workspace, to newName: String) {
-        guard !renamingBranchIDs.contains(worktree.id),
-              let parentID = worktree.parentID,
-              let parent = store.workspaces.first(where: { $0.id == parentID })
-        else { return }
-        renamingBranchIDs.insert(worktree.id)
-        Task {
-            defer { renamingBranchIDs.remove(worktree.id) }
-
-            let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
-            let worktreeURL = URL(fileURLWithPath: worktree.expandedPath, isDirectory: true)
-            guard let oldName = await GitWorktreeService.currentBranch(at: worktreeURL) else {
-                worktreeErrors.append(
-                    "Couldn't rename the branch: the worktree at \(worktreeURL.path) has no "
-                    + "checked-out branch (detached HEAD).")
-                return
-            }
-            switch await GitWorktreeService.renameBranch(from: oldName, to: newName, in: repoURL) {
-            case .success:
-                branchDetector.refresh(store.workspaces)
-            case .failure(let failure):
-                worktreeErrors.append(failure.message)
-            }
-        }
-    }
-
-    // MARK: - Archive (#89)
-
-    /// Archive a worktree from its sidebar row (#89): a soft, app-only, recoverable move to the
-    /// archive modal — nothing is removed from disk. First checks whether the worktree is dirty; if it
-    /// has uncommitted work, defer to a confirmation (`pendingDirtyArchive`) since archiving starts the
-    /// 1-week clock that eventually force-discards those changes. A clean worktree archives straight
-    /// away. The `archivingWorktreeIDs` gate spins the row's button and blocks a double-click while the
-    /// dirty check runs.
-    private func archiveWorktree(_ worktree: Workspace) {
-        guard !archivingWorktreeIDs.contains(worktree.id) else { return }
-        // Only a git-backed worktree (f-189) has a git worktree on disk to `git status`; a plain worktree
-        // shares its parent's folder and has no uncommitted work of its own to warn about, so archive it
-        // straight away, skipping the dirty-check (and its spinner) the git path runs.
-        guard worktree.isGitBackedWorktree else {
-            commitArchive(worktree)
-            return
-        }
-        archivingWorktreeIDs.insert(worktree.id)
-        Task {
-            defer { archivingWorktreeIDs.remove(worktree.id) }
-            let worktreeURL = URL(fileURLWithPath: worktree.expandedPath, isDirectory: true)
-            if await GitWorktreeService.hasUncommittedChanges(at: worktreeURL) {
-                // Skip if this worktree is already the shown or a queued confirmation — the row stays
-                // visible while its prompt waits behind another's, and a second click shouldn't stack a
-                // duplicate prompt for the same worktree.
-                guard confirmingDirtyArchive?.id != worktree.id,
-                      !queuedDirtyArchives.contains(where: { $0.id == worktree.id }) else { return }
-                queuedDirtyArchives.append(worktree)
-                presentNextDirtyArchiveIfIdle()
-            } else {
-                commitArchive(worktree)
-            }
-        }
-    }
-
-    /// Perform the archive (#89): stamp the store entry archived and stop its live terminal/shell
-    /// session so no process keeps running invisibly. Persisted session state (scrollback, the Claude
-    /// resume id, pane layout) is deliberately *kept* — only the running session is torn down — so
-    /// unarchive drops the user back where they left off. Shared by the clean path and the dirty
-    /// confirmation.
-    private func commitArchive(_ worktree: Workspace) {
-        store.archive(id: worktree.id)
-        TerminalSessionManager.shared.evict(worktree.id)
-    }
-
-    /// Promote the next queued dirty-archive (#89) into the shown confirmation, if no prompt is
-    /// currently up and one is waiting. Called when a worktree is first enqueued and (via a runloop
-    /// tick) after each prompt is answered.
-    private func presentNextDirtyArchiveIfIdle() {
-        guard confirmingDirtyArchive == nil, !queuedDirtyArchives.isEmpty else { return }
-        confirmingDirtyArchive = queuedDirtyArchives.removeFirst()
-    }
-
-    /// Dismiss the current dirty-archive confirmation (#89) and present the next queued one. Clearing
-    /// `confirmingDirtyArchive` is idempotent, so it's safe that both the button action and the alert's
-    /// dismissal binding call this. Promotion of the next item is deferred to the following runloop
-    /// tick via `Task { @MainActor }` so the current alert's dismissal fully commits first — presenting
-    /// a fresh alert inside the same dismissal transaction can be silently dropped by SwiftUI.
-    private func advanceDirtyArchiveQueue() {
-        confirmingDirtyArchive = nil
-        Task { @MainActor in presentNextDirtyArchiveIfIdle() }
-    }
-
-    /// Permanently delete an archived worktree (#89): `git worktree remove <path>` in the parent repo,
-    /// then reclaim its persisted state and drop the entry. `force` is false for the modal's Delete
-    /// button — git refuses a dirty worktree and the message is surfaced, so nothing is lost by
-    /// accident — and true for the auto-purge, where a worktree archived over a week ago is disposed of
-    /// even if dirty. `suppressError` is set by the auto-purge so a deterministically-failing target
-    /// (e.g. the parent repo moved) doesn't pop the error alert on every foreground; the interactive
-    /// Delete leaves it false so the user still sees why a delete didn't happen. The `removingWorktreeIDs`
-    /// gate blocks a double-click and spins the modal row.
-    private func permanentlyDeleteWorktree(_ worktree: Workspace, force: Bool, suppressError: Bool = false) {
-        guard !removingWorktreeIDs.contains(worktree.id) else { return }
-        // f-108: every path below evicts the worktree's files session (`dropArchivedEntry` →
-        // `WorkspaceEvictor.evictPersistedState`), silently dropping any unsaved editor buffer — archiving
-        // keeps that session alive, and an unsaved buffer leaves the file unchanged on disk so non-force
-        // `git worktree remove` succeeds rather than refusing. So confirm the discard first, before any
-        // eviction (this also covers the orphan-drop early return below). `force == false` is the
-        // interactive Delete; the auto-purge (`force == true`) is deliberate disposal and must not prompt.
-        guard WorkspaceEvictor.confirmDeletingArchivedWorktree(id: worktree.id, force: force) else { return }
-        // Only a git-backed worktree (f-189) has a `git worktree` on disk to remove. A plain worktree
-        // shares its parent's folder — running `git worktree remove` would target the parent's path (and
-        // fail) — so just reclaim its session state and drop the entry, like the orphan case below; the
-        // shared folder is the parent's and is never touched.
-        guard worktree.isGitBackedWorktree else {
-            dropArchivedEntry(worktree.id)
-            return
-        }
-        // No resolvable parent repo to run `git worktree remove` in (only reachable via a hand-edited
-        // orphan, since the app cascades archived children on a parent delete). There's nothing to
-        // remove on disk against, so just drop the app entry — otherwise the modal's Delete would
-        // silently do nothing and the purge would retry it every foreground forever.
-        guard let parentID = worktree.parentID,
-              let parent = store.workspaces.first(where: { $0.id == parentID })
-        else {
-            dropArchivedEntry(worktree.id)
-            return
-        }
-        removingWorktreeIDs.insert(worktree.id)
-        Task {
-            defer { removingWorktreeIDs.remove(worktree.id) }
-
-            let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
-            let worktreeURL = URL(fileURLWithPath: worktree.expandedPath, isDirectory: true)
-
-            switch await GitWorktreeService.removeWorktree(at: worktreeURL, in: repoURL, force: force) {
-            case .success:
-                dropArchivedEntry(worktree.id)
-            case .failure(let failure):
-                // If the worktree directory is already gone (removed outside Steward), git errors but
-                // there's nothing left to remove — drop the app entry anyway so a stale archive can't
-                // wedge the purge (or a dead Delete button) forever. Otherwise surface the message,
-                // unless the auto-purge asked us to stay quiet.
-                if !FileManager.default.fileExists(atPath: worktreeURL.path) {
-                    dropArchivedEntry(worktree.id)
-                } else if !suppressError {
-                    worktreeErrors.append(failure.message)
-                }
-            }
-        }
-    }
-
-    /// Reclaim an archived worktree's persisted state and drop its entry (#89) — the shared tail of a
-    /// successful permanent delete and of the "already gone from disk" cleanup.
-    private func dropArchivedEntry(_ id: Workspace.ID) {
-        WorkspaceEvictor.evictPersistedState(for: id)
-        // Drop this space's Claude live-session sidecar (f-189) — no-op for a git-backed worktree, which
-        // has none. The shared transcript store is never touched.
-        ClaudeSpaceStore.shared.removeSpace(id)
-        store.remove(ids: [id])
-        autoPull.prune(keeping: Set(store.workspaces.map(\.id)))
-    }
-
-    /// Permanently delete every archived worktree past its 1-week retention (#89). Run on appear and on
-    /// return to the foreground (the app can stay open for days, so a launch-only check would miss
-    /// windows crossing while it runs). Uses `--force` (`force: true`): the user archived these over a
-    /// week ago, so they're disposed of even if dirty rather than lingering forever. `suppressError` so
-    /// a target that keeps failing doesn't re-alert on every foreground. Each still routes through
-    /// `permanentlyDeleteWorktree`'s in-flight gate, so an already-running delete isn't duplicated.
-    private func purgeExpiredArchives() {
-        for id in store.expiredArchivedIDs() {
-            guard let worktree = store.workspaces.first(where: { $0.id == id }) else { continue }
-            permanentlyDeleteWorktree(worktree, force: true, suppressError: true)
-        }
+        worktrees.renameBranch(worktree, to: renameText)
     }
 
     // MARK: - Selection

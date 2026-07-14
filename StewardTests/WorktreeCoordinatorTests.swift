@@ -1,0 +1,493 @@
+import XCTest
+@testable import Steward
+
+/// Unit tests for `WorktreeCoordinator` — the create/rename/archive/purge policy extracted from
+/// `WorkspaceListView` (f-186) that was never reachable behind the view. The git operations, the
+/// delete-confirmation, and the session/space collaborators are stubbed, so nothing shells out to git
+/// or touches the process-wide singletons; the git behaviour itself stays covered by
+/// `GitWorktreeServiceTests`. Each test points the store at a throwaway config file and the Claude
+/// space store at a throwaway root.
+@MainActor
+final class WorktreeCoordinatorTests: XCTestCase {
+    private var tempDir: URL!
+    private var configURL: URL!
+    private var claudeRoot: URL!
+
+    override func setUp() async throws {
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("steward-worktree-coord-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        configURL = tempDir.appendingPathComponent("workspaces.json")
+        claudeRoot = tempDir.appendingPathComponent("claude-spaces", isDirectory: true)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    // MARK: - Recording collaborators
+
+    /// Records the stubbed collaborator calls. Touched only on the main actor (both the tests and the
+    /// coordinator's spawned `Task`s inherit its `@MainActor` isolation), so `@unchecked Sendable` is
+    /// safe — the git closures the coordinator holds are `@Sendable`, which is what forces the marker.
+    private final class Recorder: @unchecked Sendable {
+        var addWorktreeCalls: [(branch: String, newBranch: Bool)] = []
+        var addPullRequestCalls: [Int] = []
+        var removeWorktreeCalls: [(path: String, force: Bool)] = []
+        var renameCalls: [(from: String, to: String)] = []
+        var evictedSessions: [Workspace.ID] = []
+        var evictedState: [Workspace.ID] = []
+        var seededInput: [(id: Workspace.ID, text: String)] = []
+        var didRemoveWorkspaces = 0
+        var didRenameBranch = 0
+        var selected: [Workspace.ID] = []
+    }
+
+    /// Stubbed git ops with per-op result knobs; every call is recorded in `rec`.
+    private func gitStub(
+        rec: Recorder,
+        addResult: Result<Void, GitWorktreeService.Failure> = .success(()),
+        removeResult: Result<Void, GitWorktreeService.Failure> = .success(()),
+        renameResult: Result<Void, GitWorktreeService.Failure> = .success(()),
+        hasUncommitted: Bool = false,
+        currentBranch: String? = "main",
+        existingBranches: Set<String> = []
+    ) -> WorktreeGitOperations {
+        WorktreeGitOperations(
+            addWorktree: { branch, _, _, newBranch in
+                await MainActor.run { rec.addWorktreeCalls.append((branch, newBranch)) }
+                return addResult
+            },
+            addPullRequestWorktree: { number, _, _, _ in
+                await MainActor.run { rec.addPullRequestCalls.append(number) }
+                return addResult
+            },
+            removeWorktree: { url, _, force in
+                await MainActor.run { rec.removeWorktreeCalls.append((url.path, force)) }
+                return removeResult
+            },
+            hasUncommittedChanges: { _ in hasUncommitted },
+            currentBranch: { _ in currentBranch },
+            renameBranch: { from, to, _ in
+                await MainActor.run { rec.renameCalls.append((from, to)) }
+                return renameResult
+            },
+            existingBranchNames: { _ in existingBranches }
+        )
+    }
+
+    private func makeCoordinator(store: WorkspaceStore, git: WorktreeGitOperations, rec: Recorder)
+        -> WorktreeCoordinator {
+        let coordinator = WorktreeCoordinator(
+            store: store,
+            git: git,
+            claudeSpaces: ClaudeSpaceStore(root: claudeRoot),
+            evictSession: { rec.evictedSessions.append($0) },
+            seedClaudeInput: { rec.seededInput.append(($0.id, $1)) },
+            confirmPermanentDelete: { _, _ in true },
+            evictPersistedState: { rec.evictedState.append($0) },
+            mostRecentClaudeSessionID: { _ in nil }
+        )
+        coordinator.onSelect = { rec.selected.append($0) }
+        coordinator.onBranchRenamed = { rec.didRenameBranch += 1 }
+        coordinator.onWorkspacesRemoved = { rec.didRemoveWorkspaces += 1 }
+        return coordinator
+    }
+
+    /// Let the coordinator's spawned `Task`s run to completion (and the deferred queue promotion tick).
+    private func drain() async {
+        for _ in 0..<8 { await Task.yield() }
+    }
+
+    private func repoParent(in store: WorkspaceStore, id: String = "repo") -> Workspace {
+        let repo = Workspace(id: id, name: id, path: tempDir.appendingPathComponent(id).path)
+        store.add(repo)
+        return repo
+    }
+
+    // MARK: - Creation
+
+    /// The in-flight gate: two creations fired at the same repo before the first finishes spawn only one
+    /// `git worktree add` — the second is swallowed, so a double-click can't make a duplicate worktree.
+    func testCreationGateBlocksConcurrentAddForSameRepo() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store)
+
+        coordinator.createBlankWorktree(named: "alpha", for: parent)
+        coordinator.createBlankWorktree(named: "beta", for: parent)  // gated out — first still in flight
+        await drain()
+
+        XCTAssertEqual(rec.addWorktreeCalls.count, 1)
+        XCTAssertEqual(rec.addWorktreeCalls.first?.branch, "alpha")
+    }
+
+    /// The gate *releases* once the creation finishes: a second create for the same repo after the first
+    /// completes runs its own `git worktree add` rather than staying blocked.
+    func testCreationGateReleasesAfterCompletion() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store)
+
+        coordinator.createBlankWorktree(named: "alpha", for: parent)
+        await drain()
+        coordinator.createBlankWorktree(named: "beta", for: parent)  // first done → gate released
+        await drain()
+
+        XCTAssertEqual(rec.addWorktreeCalls.map(\.branch), ["alpha", "beta"])
+    }
+
+    /// When the git worktree lands on disk but the store refuses the row (an unknown/missing parent, or a
+    /// config that became unparseable), the user gets the "created on disk, remove it with…" error rather
+    /// than a silent orphan.
+    func testCreationSurfacesErrorWhenStoreRejectsRow() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        // A parent that was never added to the store → `store.addWorktree` returns false for its child.
+        let orphanParent = Workspace(id: "ghost", name: "ghost", path: tempDir.appendingPathComponent("ghost").path)
+
+        coordinator.createBlankWorktree(named: "alpha", for: orphanParent)
+        await drain()
+
+        XCTAssertEqual(coordinator.worktreeErrors.count, 1)
+        XCTAssertTrue(coordinator.worktreeErrors.first?.contains("git worktree remove") == true)
+        XCTAssertTrue(rec.selected.isEmpty)
+    }
+
+    /// A successful blank creation inserts the nested worktree, selects it, and reports no error.
+    func testBlankCreationSuccessInsertsAndSelects() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store)
+
+        coordinator.createBlankWorktree(named: "alpha", for: parent)
+        await drain()
+
+        let child = store.worktrees(of: parent.id).first
+        XCTAssertEqual(child?.name, "alpha")
+        XCTAssertEqual(rec.selected, [child?.id])
+        XCTAssertTrue(coordinator.worktreeErrors.isEmpty)
+    }
+
+    /// A git failure on creation surfaces the message in `worktreeErrors` and adds nothing to the store.
+    func testCreationGitFailureSurfacesErrorAndAddsNothing() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let git = gitStub(rec: rec, addResult: .failure(.init(message: "branch exists")))
+        let coordinator = makeCoordinator(store: store, git: git, rec: rec)
+        let parent = repoParent(in: store)
+
+        coordinator.createBlankWorktree(named: "alpha", for: parent)
+        await drain()
+
+        XCTAssertEqual(coordinator.worktreeErrors, ["branch exists"])
+        XCTAssertTrue(store.worktrees(of: parent.id).isEmpty)
+        XCTAssertTrue(rec.selected.isEmpty)
+    }
+
+    /// The prompt path seeds the new worktree's Claude pane with the unsubmitted prompt after it lands.
+    func testPromptCreationSeedsClaudeInput() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store)
+
+        coordinator.openPromptInWorktree(named: "alpha", contents: "do the thing", on: parent)
+        await drain()
+
+        let child = try XCTUnwrap(store.worktrees(of: parent.id).first)
+        XCTAssertEqual(rec.seededInput.map(\.id), [child.id])
+        XCTAssertEqual(rec.seededInput.first?.text, "do the thing")
+    }
+
+    // MARK: - Issue worktrees
+
+    private func issue(number: Int) -> Issue {
+        Issue(
+            number: number, title: "Issue \(number)", isOpen: true,
+            url: URL(string: "https://example.com/\(number)")!, labels: [],
+            worktreeName: "issue-gh-\(number)")
+    }
+
+    /// When a worktree for the issue already exists, it's simply selected — no git call.
+    func testIssueWorktreeSelectsExistingChild() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store)
+        let existing = Workspace(id: "wt", name: "issue-gh-7", path: "~/wt", parentID: parent.id)
+        store.addWorktree(existing)
+
+        coordinator.openIssueInWorktree(issue(number: 7), under: parent)
+        await drain()
+
+        XCTAssertEqual(rec.selected, ["wt"])
+        XCTAssertTrue(rec.addWorktreeCalls.isEmpty)
+    }
+
+    /// An issue whose branch already exists is *attached* (newBranch false); a fresh one creates the
+    /// branch (newBranch true).
+    func testIssueWorktreeAttachesExistingBranchElseCreates() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let git = gitStub(rec: rec, existingBranches: ["issue-gh-7"])
+        let coordinator = makeCoordinator(store: store, git: git, rec: rec)
+        let parent = repoParent(in: store)
+
+        coordinator.openIssueInWorktree(issue(number: 7), under: parent)  // branch exists → attach
+        await drain()
+        coordinator.openIssueInWorktree(issue(number: 8), under: parent)  // no branch → create
+        await drain()
+
+        XCTAssertEqual(rec.addWorktreeCalls.map(\.branch), ["issue-gh-7", "issue-gh-8"])
+        XCTAssertEqual(rec.addWorktreeCalls.map(\.newBranch), [false, true])
+    }
+
+    /// The sheet can stay open across the config becoming unparseable; creating an issue worktree then is
+    /// a no-op (the action-time `canMutate` re-check), not a spurious "couldn't add" error.
+    func testIssueWorktreeNoOpsWhenConfigUnparseable() async throws {
+        try "{ not valid json".write(to: configURL, atomically: true, encoding: .utf8)
+        let store = WorkspaceStore(configURL: configURL)
+        XCTAssertFalse(store.canMutate, "precondition: an unparseable config disables mutation")
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = Workspace(id: "repo", name: "repo", path: tempDir.appendingPathComponent("repo").path)
+
+        coordinator.openIssueInWorktree(issue(number: 7), under: parent)
+        await drain()
+
+        XCTAssertTrue(rec.addWorktreeCalls.isEmpty)
+        XCTAssertTrue(coordinator.worktreeErrors.isEmpty)
+    }
+
+    // MARK: - Archive
+
+    /// A git-backed worktree child (`parentID` set, not plain) with an explicit id, added under
+    /// `parent`. Uses the id-taking initializer rather than `Workspace.forWorktree` (which mints a
+    /// random UUID) so tests can address it by a stable id.
+    private func gitWorktree(id: String, of parent: Workspace, in store: WorkspaceStore) -> Workspace {
+        let child = Workspace(
+            id: id, name: id, path: tempDir.appendingPathComponent(id).path, parentID: parent.id)
+        store.addWorktree(child)
+        return child
+    }
+
+    /// A clean worktree archives straight away — the store entry is stamped archived and its session
+    /// evicted — with no dirty-archive confirmation shown.
+    func testCleanArchiveArchivesImmediately() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(
+            store: store, git: gitStub(rec: rec, hasUncommitted: false), rec: rec)
+        let parent = repoParent(in: store)
+        let child = gitWorktree(id: "wt", of: parent, in: store)
+
+        coordinator.archiveWorktree(child)
+        await drain()
+
+        XCTAssertTrue(store.workspaces.first { $0.id == "wt" }?.isArchived == true)
+        XCTAssertEqual(rec.evictedSessions, ["wt"])
+        XCTAssertNil(coordinator.confirmingDirtyArchive)
+    }
+
+    /// A dirty worktree defers to a confirmation rather than archiving — the store entry stays live
+    /// until the user confirms.
+    func testDirtyArchiveDefersToConfirmation() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(
+            store: store, git: gitStub(rec: rec, hasUncommitted: true), rec: rec)
+        let parent = repoParent(in: store)
+        let child = gitWorktree(id: "wt", of: parent, in: store)
+
+        coordinator.archiveWorktree(child)
+        await drain()
+
+        XCTAssertEqual(coordinator.confirmingDirtyArchive?.id, "wt")
+        XCTAssertFalse(store.workspaces.first { $0.id == "wt" }?.isArchived == true)
+        XCTAssertTrue(rec.evictedSessions.isEmpty)
+    }
+
+    /// Two near-simultaneous dirty archives queue: the first is shown, the second waits, and advancing
+    /// the queue promotes the second before clearing to nil — so neither is dropped.
+    func testDirtyArchiveQueuePresentsInOrder() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(
+            store: store, git: gitStub(rec: rec, hasUncommitted: true), rec: rec)
+        let parent = repoParent(in: store)
+        let first = gitWorktree(id: "wt1", of: parent, in: store)
+        let second = gitWorktree(id: "wt2", of: parent, in: store)
+
+        coordinator.archiveWorktree(first)
+        await drain()
+        coordinator.archiveWorktree(second)
+        await drain()
+        XCTAssertEqual(coordinator.confirmingDirtyArchive?.id, "wt1", "first shown, second queued")
+
+        coordinator.advanceDirtyArchiveQueue()
+        await drain()
+        XCTAssertEqual(coordinator.confirmingDirtyArchive?.id, "wt2", "second promoted")
+
+        coordinator.advanceDirtyArchiveQueue()
+        await drain()
+        XCTAssertNil(coordinator.confirmingDirtyArchive, "queue drained")
+    }
+
+    /// A plain worktree (f-189) has no git worktree of its own, so it archives straight away, never
+    /// running the dirty check that would `git status` the parent's shared folder.
+    func testPlainWorktreeArchiveSkipsDirtyCheck() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        // hasUncommitted true would defer to a confirmation *if* the dirty check ran — it must not.
+        let coordinator = makeCoordinator(
+            store: store, git: gitStub(rec: rec, hasUncommitted: true), rec: rec)
+        let parent = repoParent(in: store)
+        let plain = Workspace.forPlainWorktree(name: "p", parentPath: parent.path, parentID: parent.id)
+        store.addWorktree(plain)
+
+        coordinator.archiveWorktree(store.workspaces.first { $0.id == plain.id }!)
+        await drain()
+
+        XCTAssertTrue(store.workspaces.first { $0.id == plain.id }?.isArchived == true)
+        XCTAssertNil(coordinator.confirmingDirtyArchive)
+        XCTAssertEqual(rec.evictedSessions, [plain.id])
+    }
+
+    // MARK: - Permanent delete + purge
+
+    /// The purge force-removes every expired archive and, on success, reclaims its state and drops the
+    /// entry — routing each through the same `git worktree remove --force`.
+    func testPurgeForceRemovesExpiredArchives() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store)
+        let child = gitWorktree(id: "wt", of: parent, in: store)
+        store.archive(id: child.id, at: Date(timeIntervalSince1970: 0))  // long expired
+
+        coordinator.purgeExpiredArchives()
+        await drain()
+
+        XCTAssertEqual(rec.removeWorktreeCalls.map(\.force), [true])
+        XCTAssertNil(store.workspaces.first { $0.id == "wt" }, "entry dropped after successful remove")
+        XCTAssertEqual(rec.evictedState, ["wt"])
+        XCTAssertEqual(rec.didRemoveWorkspaces, 1)
+    }
+
+    /// The interactive permanent delete is gated on confirmation: a declined prompt removes nothing.
+    func testPermanentDeleteHonorsDeclinedConfirmation() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = WorktreeCoordinator(
+            store: store,
+            git: gitStub(rec: rec),
+            claudeSpaces: ClaudeSpaceStore(root: claudeRoot),
+            evictSession: { rec.evictedSessions.append($0) },
+            confirmPermanentDelete: { _, _ in false },  // user cancels the discard
+            evictPersistedState: { rec.evictedState.append($0) }
+        )
+        coordinator.onWorkspacesRemoved = { rec.didRemoveWorkspaces += 1 }
+        let parent = repoParent(in: store)
+        let child = gitWorktree(id: "wt", of: parent, in: store)
+        store.archive(id: child.id)
+
+        coordinator.permanentlyDeleteWorktree(store.workspaces.first { $0.id == "wt" }!, force: false)
+        await drain()
+
+        XCTAssertTrue(rec.removeWorktreeCalls.isEmpty)
+        XCTAssertNotNil(store.workspaces.first { $0.id == "wt" })
+        XCTAssertEqual(rec.didRemoveWorkspaces, 0)
+    }
+
+    /// A `git worktree remove` failure on the interactive Delete, while the worktree is still on disk,
+    /// surfaces git's message and keeps the entry — nothing is silently dropped.
+    func testInteractiveDeleteSurfacesGitFailureWhenStillOnDisk() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let git = gitStub(rec: rec, removeResult: .failure(.init(message: "worktree is dirty")))
+        let coordinator = makeCoordinator(store: store, git: git, rec: rec)
+        let parent = repoParent(in: store)
+        let child = gitWorktree(id: "wt", of: parent, in: store)
+        // The worktree directory must exist so the "already gone → drop anyway" fallback isn't taken.
+        try FileManager.default.createDirectory(
+            at: URL(fileURLWithPath: child.expandedPath), withIntermediateDirectories: true)
+        store.archive(id: child.id)
+
+        coordinator.permanentlyDeleteWorktree(store.workspaces.first { $0.id == "wt" }!, force: false)
+        await drain()
+
+        XCTAssertEqual(coordinator.worktreeErrors, ["worktree is dirty"])
+        XCTAssertNotNil(store.workspaces.first { $0.id == "wt" }, "entry kept after a surfaced failure")
+        XCTAssertTrue(rec.evictedState.isEmpty)
+    }
+
+    // MARK: - Rename
+
+    /// A rename against a detached-HEAD worktree (no current branch) reports a clear error and never
+    /// calls `git branch -m`.
+    func testRenameOnDetachedHeadReportsError() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let git = gitStub(rec: rec, currentBranch: nil)
+        let coordinator = makeCoordinator(store: store, git: git, rec: rec)
+        let parent = repoParent(in: store)
+        let child = gitWorktree(id: "wt", of: parent, in: store)
+
+        coordinator.renameBranch(child, to: "feature")
+        await drain()
+
+        XCTAssertTrue(rec.renameCalls.isEmpty)
+        XCTAssertEqual(coordinator.worktreeErrors.count, 1)
+        XCTAssertEqual(rec.didRenameBranch, 0)
+    }
+
+    /// A successful rename runs `git branch -m <live-branch> <new>` and nudges the branch detector.
+    func testRenameSuccessRefreshesBranchDetector() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let git = gitStub(rec: rec, currentBranch: "old-branch")
+        let coordinator = makeCoordinator(store: store, git: git, rec: rec)
+        let parent = repoParent(in: store)
+        let child = gitWorktree(id: "wt", of: parent, in: store)
+
+        coordinator.renameBranch(child, to: "new-branch")
+        await drain()
+
+        XCTAssertEqual(rec.renameCalls.first?.from, "old-branch")
+        XCTAssertEqual(rec.renameCalls.first?.to, "new-branch")
+        XCTAssertEqual(rec.didRenameBranch, 1)
+        XCTAssertTrue(coordinator.worktreeErrors.isEmpty)
+    }
+
+    // MARK: - Plain worktree creation
+
+    /// The non-git "+" builds a plain worktree that shares the parent's folder, registers it as its own
+    /// Claude space, and selects it.
+    func testQuickCreatePlainWorktreeAddsAndSelects() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let spaces = ClaudeSpaceStore(root: claudeRoot)
+        let coordinator = WorktreeCoordinator(
+            store: store, git: gitStub(rec: rec), claudeSpaces: spaces,
+            mostRecentClaudeSessionID: { _ in nil })
+        coordinator.onSelect = { rec.selected.append($0) }
+        // A real folder with no `.git`, so `parent.isGitRepository`'s live stat reads non-git.
+        let parentDir = tempDir.appendingPathComponent("plainparent", isDirectory: true)
+        try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        let parent = Workspace(id: "np", name: "np", path: parentDir.path)
+        store.add(parent)
+
+        coordinator.quickCreatePlainWorktree(for: parent)
+
+        let child = try XCTUnwrap(store.worktrees(of: "np").first)
+        XCTAssertTrue(child.isPlainWorktree)
+        XCTAssertEqual(child.path, parent.path, "plain worktree shares the parent's folder")
+        XCTAssertEqual(rec.selected, [child.id])
+        XCTAssertTrue(spaces.hasSpace(child.id), "child seeded its own Claude space")
+    }
+}
