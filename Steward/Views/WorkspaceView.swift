@@ -647,6 +647,15 @@ private struct LabeledTerminalPane: View {
     let title: String
     @ObservedObject var controller: TerminalController
 
+    /// A destructive header action awaiting confirmation (f-173). Restart and stop kill the running
+    /// process immediately — on the claude pane that discards a live agent turn — so while the
+    /// terminal is running they route through a confirmation instead of firing on the first click.
+    private enum PendingAction {
+        case restart, stop
+    }
+
+    @State private var pendingAction: PendingAction?
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -679,13 +688,13 @@ private struct LabeledTerminalPane: View {
             .help("Clear this terminal's scrollback")
             .accessibilityLabel("Clear \(title) terminal scrollback")
 
-            Button(action: controller.restart) {
+            Button(action: requestRestart) {
                 Image(systemName: "arrow.clockwise")
             }
             .help("Restart this terminal")
             .accessibilityLabel("Restart \(title) terminal")
 
-            Button(action: toggleRunning) {
+            Button(action: requestToggle) {
                 Image(systemName: controller.isRunning ? "stop.fill" : "play.fill")
             }
             .help(controller.isRunning ? "Stop this terminal" : "Start this terminal")
@@ -695,6 +704,21 @@ private struct LabeledTerminalPane: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background(.bar)
+        .confirmationDialog(
+            confirmTitle,
+            isPresented: $pendingAction.isPresent(),
+            presenting: pendingAction
+        ) { action in
+            Button(action == .restart ? "Restart" : "Stop", role: .destructive) { perform(action) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This ends the \(title) terminal's running process. Anything in progress is lost.")
+        }
+        .onChange(of: controller.isRunning) { _, running in
+            // If the process exits on its own while the confirm dialog is up, the destructive action no
+            // longer applies (f-173) — drop it so a stale "Stop the … terminal?" doesn't linger.
+            if !running { pendingAction = nil }
+        }
     }
 
     /// Green when running, yellow when the path is invalid, gray when stopped.
@@ -733,11 +757,38 @@ private struct LabeledTerminalPane: View {
         }
     }
 
-    private func toggleRunning() {
+    /// Title of the pending confirmation, phrased for whichever action is queued (f-173).
+    private var confirmTitle: String {
+        switch pendingAction {
+        case .restart: return "Restart the \(title) terminal?"
+        case .stop, .none: return "Stop the \(title) terminal?"
+        }
+    }
+
+    /// Restart button. A stopped terminal just relaunches; a running one confirms first (f-173),
+    /// since `restart()` synchronously terminates the current process.
+    private func requestRestart() {
         if controller.isRunning {
-            controller.stop()
+            pendingAction = .restart
+        } else {
+            controller.restart()
+        }
+    }
+
+    /// Stop/start button. Starting a stopped terminal is harmless and runs immediately; stopping a
+    /// running one confirms first (f-173).
+    private func requestToggle() {
+        if controller.isRunning {
+            pendingAction = .stop
         } else {
             controller.start()
+        }
+    }
+
+    private func perform(_ action: PendingAction) {
+        switch action {
+        case .restart: controller.restart()
+        case .stop: controller.stop()
         }
     }
 }

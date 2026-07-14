@@ -271,13 +271,6 @@ struct FileBrowserView: View {
 
     // MARK: - Context-menu actions (#73)
 
-    /// A `Bool` presentation binding derived from an optional-state one: `true` while it holds a
-    /// value, and clearing the state when the alert dismisses. Lets the three action alerts drive off
-    /// their `URL?`/`String?` state without a parallel `Bool` for each.
-    private func presenting<Value>(_ binding: Binding<Value?>) -> Binding<Bool> {
-        Binding(get: { binding.wrappedValue != nil }, set: { if !$0 { binding.wrappedValue = nil } })
-    }
-
     /// Open the create alert for a new file or folder in `directory` (f-124). Clears the field first so
     /// a prior create's text doesn't linger. The row context menu resolves `directory` — the entry
     /// itself for a folder row, its parent for a file row — so creation always targets a real directory.
@@ -439,7 +432,7 @@ struct FileBrowserView: View {
             // The title reflects the kind so the same alert reads as "New File"/"New Folder".
             .alert(
                 pendingCreate?.kind == .folder ? "New Folder" : "New File",
-                isPresented: presenting($pendingCreate),
+                isPresented: $pendingCreate.isPresent(),
                 presenting: pendingCreate
             ) { pending in
                 TextField("Name", text: $createText)
@@ -455,7 +448,7 @@ struct FileBrowserView: View {
             // Rename (#73): a single text-field alert for the whole tree, targeting `pendingRename`.
             .alert(
                 "Rename “\(pendingRename?.lastPathComponent ?? "")”",
-                isPresented: presenting($pendingRename),
+                isPresented: $pendingRename.isPresent(),
                 presenting: pendingRename
             ) { url in
                 TextField("Name", text: $renameText)
@@ -471,7 +464,7 @@ struct FileBrowserView: View {
             // a file (or a whole folder's subtree) unseen.
             .alert(
                 "Move “\(pendingDelete?.lastPathComponent ?? "")” to the Trash?",
-                isPresented: presenting($pendingDelete),
+                isPresented: $pendingDelete.isPresent(),
                 presenting: pendingDelete
             ) { url in
                 Button("Move to Trash", role: .destructive) { commitDelete(url) }
@@ -482,7 +475,7 @@ struct FileBrowserView: View {
             // Any rename/trash failure surfaces here rather than failing silently.
             .alert(
                 "Operation Failed",
-                isPresented: presenting($operationError),
+                isPresented: $operationError.isPresent(),
                 presenting: operationError
             ) { _ in
                 Button("OK", role: .cancel) {}

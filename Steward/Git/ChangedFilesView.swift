@@ -88,7 +88,7 @@ struct ChangedFilesView: View {
                 // would abruptly dismiss an open confirm/error alert if it hung off the list.
                 .alert(
                     "Discard changes to “\(pendingDiscard?.status.displayName ?? "")”?",
-                    isPresented: presenting($pendingDiscard),
+                    isPresented: $pendingDiscard.isPresent(),
                     presenting: pendingDiscard
                 ) { pending in
                     Button("Discard", role: .destructive) { confirmDiscard(pending) }
@@ -107,7 +107,7 @@ struct ChangedFilesView: View {
                     Color.clear
                         .alert(
                             "Operation Failed",
-                            isPresented: presenting($actionError),
+                            isPresented: $actionError.isPresent(),
                             presenting: actionError
                         ) { _ in
                             Button("OK", role: .cancel) {}
@@ -347,13 +347,6 @@ struct ChangedFilesView: View {
     }
 
     // MARK: - Context-menu actions (#64)
-
-    /// A `Bool` presentation binding derived from an optional-state one — `true` while it holds a
-    /// value, clearing the state on dismiss. Lets the confirm/error alerts drive off their optional
-    /// state without a parallel `Bool` (mirrors the file browser's helper of the same name).
-    private func presenting<Value>(_ binding: Binding<Value?>) -> Binding<Bool> {
-        Binding(get: { binding.wrappedValue != nil }, set: { if !$0 { binding.wrappedValue = nil } })
-    }
 
     /// Route a row's context-menu action: "Open Source" opens the file in the viewer; stage and
     /// unstage are reversible, so they run immediately; discard is destructive, so it opens the
