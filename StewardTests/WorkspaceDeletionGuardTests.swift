@@ -37,23 +37,51 @@ final class WorkspaceDeletionGuardTests: XCTestCase {
         return doc
     }
 
-    /// No unsaved edits ⇒ the delete proceeds immediately, and the user is never prompted.
-    func testNoDirtyDocumentsProceedsWithoutPrompting() {
-        var presented = false
+    private let summary = WorkspaceDeletionGuard.DeletionSummary(rootNames: ["Steward"], worktreeCount: 0)
+
+    /// No unsaved edits still confirms (f-172): a workspace delete tears down live sessions/tabs/layout
+    /// with no undo, so the clean case now asks the plain removal prompt — not the discard one — and
+    /// proceeds only when that's confirmed.
+    func testNoDirtyDocumentsConfirmsCleanRemovalAndProceeds() {
+        var discardPresented = false
+        var cleanAsked = false
         let proceed = WorkspaceDeletionGuard.confirm(
             dirtyDocuments: [],
-            present: { _ in presented = true; return .cancel }
+            summary: summary,
+            present: { _ in discardPresented = true; return .cancel },
+            confirmClean: { _ in cleanAsked = true; return true }
         )
 
         XCTAssertTrue(proceed)
-        XCTAssertFalse(presented, "with nothing dirty there's no reason to ask")
+        XCTAssertTrue(cleanAsked, "a no-undo delete must confirm even with nothing dirty")
+        XCTAssertFalse(discardPresented, "the clean case uses the removal prompt, not the discard one")
+    }
+
+    /// No unsaved edits and the removal prompt is cancelled ⇒ the delete aborts (f-172).
+    func testNoDirtyDocumentsCleanCancelAborts() {
+        let proceed = WorkspaceDeletionGuard.confirm(
+            dirtyDocuments: [], summary: summary,
+            present: { _ in .discard }, confirmClean: { _ in false })
+
+        XCTAssertFalse(proceed, "cancelling the removal prompt must abort the delete")
+    }
+
+    /// The clean-removal prompt is handed the delete's summary, so its wording can name the workspace.
+    func testCleanConfirmReceivesSummary() {
+        let summary = WorkspaceDeletionGuard.DeletionSummary(rootNames: ["Repo"], worktreeCount: 3)
+        var received: WorkspaceDeletionGuard.DeletionSummary?
+        _ = WorkspaceDeletionGuard.confirm(
+            dirtyDocuments: [], summary: summary, confirmClean: { received = $0; return true })
+
+        XCTAssertEqual(received, summary)
     }
 
     /// "Cancel" aborts the delete and leaves the edits untouched on disk.
     func testCancelAbortsDeletion() async throws {
         let doc = try await dirtyDocument("v1", edited: "v2", name: "a.txt")
 
-        let proceed = WorkspaceDeletionGuard.confirm(dirtyDocuments: [doc], present: { _ in .cancel })
+        let proceed = WorkspaceDeletionGuard.confirm(
+            dirtyDocuments: [doc], summary: summary, present: { _ in .cancel })
 
         XCTAssertFalse(proceed, "Cancel must abort the delete so the buffer isn't evicted")
         XCTAssertEqual(try String(contentsOf: doc.url, encoding: .utf8), "v1", "Cancel writes nothing")
@@ -65,7 +93,8 @@ final class WorkspaceDeletionGuardTests: XCTestCase {
     func testDiscardProceedsWithoutSaving() async throws {
         let doc = try await dirtyDocument("v1", edited: "v2", name: "a.txt")
 
-        let proceed = WorkspaceDeletionGuard.confirm(dirtyDocuments: [doc], present: { _ in .discard })
+        let proceed = WorkspaceDeletionGuard.confirm(
+            dirtyDocuments: [doc], summary: summary, present: { _ in .discard })
 
         XCTAssertTrue(proceed)
         XCTAssertEqual(try String(contentsOf: doc.url, encoding: .utf8), "v1", "Discard never writes")
@@ -80,6 +109,7 @@ final class WorkspaceDeletionGuardTests: XCTestCase {
         var failures: [URL]?
         let proceed = WorkspaceDeletionGuard.confirm(
             dirtyDocuments: [first, second],
+            summary: summary,
             present: { _ in .saveAll },
             onSaveFailure: { failures = $0 }
         )
@@ -103,6 +133,7 @@ final class WorkspaceDeletionGuardTests: XCTestCase {
         var reported: [URL]?
         let proceed = WorkspaceDeletionGuard.confirm(
             dirtyDocuments: [doomed],
+            summary: summary,
             present: { _ in .saveAll },
             onSaveFailure: { reported = $0 }
         )
@@ -121,6 +152,7 @@ final class WorkspaceDeletionGuardTests: XCTestCase {
         var resolved = false
         let proceed = WorkspaceDeletionGuard.confirm(
             dirtyDocuments: [doc],
+            summary: summary,
             present: { _ in .saveAll },
             resolveConflict: { _ in resolved = true; return .cancel }
         )
@@ -143,6 +175,40 @@ final class WorkspaceDeletionGuardTests: XCTestCase {
         XCTAssertTrue(message.contains("2 files"))
         XCTAssertTrue(message.contains("before deleting?"), "wording is delete-specific, not quit")
         XCTAssertEqual(WorkspaceDeletionGuard.saveButtonTitle(for: [one, two]), "Save All")
+    }
+
+    /// The clean-removal wording (f-172) names the single workspace, pluralizes its worktree count, and
+    /// counts the roots when several are removed at once — always speaking of removing *from Steward*.
+    func testCleanDeleteWordingAdaptsToCount() {
+        typealias Summary = WorkspaceDeletionGuard.DeletionSummary
+
+        let none = WorkspaceDeletionGuard.cleanDeleteMessageText(
+            for: Summary(rootNames: ["Steward"], worktreeCount: 0))
+        XCTAssertTrue(none.contains("“Steward”"), "the single workspace is named")
+        XCTAssertTrue(none.contains("from Steward?"))
+        XCTAssertFalse(none.contains("worktree"), "no worktree clause when there are none")
+
+        let one = WorkspaceDeletionGuard.cleanDeleteMessageText(
+            for: Summary(rootNames: ["Steward"], worktreeCount: 1))
+        XCTAssertTrue(one.contains("its worktree"), "singular for one worktree")
+
+        let many = WorkspaceDeletionGuard.cleanDeleteMessageText(
+            for: Summary(rootNames: ["Steward"], worktreeCount: 3))
+        XCTAssertTrue(many.contains("its 3 worktrees"), "plural with a count for several")
+
+        let roots = WorkspaceDeletionGuard.cleanDeleteMessageText(
+            for: Summary(rootNames: ["A", "B"], worktreeCount: 2))
+        XCTAssertTrue(roots.contains("2 workspaces"), "several roots are counted, not named")
+        XCTAssertTrue(roots.contains("their 2 worktrees"))
+
+        let rootsNoWorktrees = WorkspaceDeletionGuard.cleanDeleteMessageText(
+            for: Summary(rootNames: ["A", "B"], worktreeCount: 0))
+        XCTAssertTrue(rootsNoWorktrees.contains("2 workspaces"))
+        XCTAssertFalse(rootsNoWorktrees.contains("worktree"), "no worktree clause across roots when there are none")
+
+        let rootsOneWorktree = WorkspaceDeletionGuard.cleanDeleteMessageText(
+            for: Summary(rootNames: ["A", "B"], worktreeCount: 1))
+        XCTAssertTrue(rootsOneWorktree.contains("their worktree"), "singular clause for one worktree across roots")
     }
 
     // MARK: - confirmPermanentWorktreeDelete (f-108)

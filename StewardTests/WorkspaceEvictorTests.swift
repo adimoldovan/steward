@@ -125,7 +125,11 @@ final class WorkspaceEvictorTests: XCTestCase {
         assertSplitLayoutEvicted(for: "a")
     }
 
-    // MARK: - confirmAndEvict (f-82)
+    // MARK: - confirmAndEvict (f-82, f-172)
+
+    /// A throwaway summary for the confirmAndEvict tests, which inject their own `confirm` and so never
+    /// exercise the wording — the value is irrelevant, only that it's threaded through.
+    private let summary = WorkspaceDeletionGuard.DeletionSummary(rootNames: ["root"], worktreeCount: 1)
 
     /// A workspace with a real file so an editable buffer can be opened and dirtied — the scoped
     /// dirty-document set `confirmAndEvict` hands the prompt.
@@ -156,7 +160,8 @@ final class WorkspaceEvictorTests: XCTestCase {
         seedSplitLayout(for: "a")
 
         let proceed = WorkspaceEvictor.confirmAndEvict(
-            ids: ["a"], terminals: terminals, files: files, defaults: defaults, confirm: { _ in false })
+            ids: ["a"], summary: summary, terminals: terminals, files: files, defaults: defaults,
+            confirm: { _, _ in false })
 
         XCTAssertFalse(proceed, "a cancelled prompt must report the delete should not proceed")
         XCTAssertTrue(terminals.hasSession(for: "a"), "terminal session survives an aborted delete")
@@ -177,8 +182,8 @@ final class WorkspaceEvictorTests: XCTestCase {
         defaults.set(Data([9]), forKey: WorkspaceFilesSession.defaultsKey(for: "child"))
 
         let proceed = WorkspaceEvictor.confirmAndEvict(
-            ids: ["root", "child"], terminals: terminals, files: files, defaults: defaults,
-            confirm: { _ in true })
+            ids: ["root", "child"], summary: summary, terminals: terminals, files: files, defaults: defaults,
+            confirm: { _, _ in true })
 
         XCTAssertTrue(proceed)
         XCTAssertFalse(terminals.hasSession(for: "root"), "root terminal session evicted")
@@ -196,13 +201,29 @@ final class WorkspaceEvictorTests: XCTestCase {
 
         var presented: [URL]?
         let proceed = WorkspaceEvictor.confirmAndEvict(
-            ids: ["gone"], terminals: TerminalSessionManager(), files: files, defaults: defaults,
-            confirm: { docs in presented = docs.map(\.url); return true })
+            ids: ["gone"], summary: summary, terminals: TerminalSessionManager(), files: files,
+            defaults: defaults,
+            confirm: { docs, _ in presented = docs.map(\.url); return true })
 
         XCTAssertTrue(proceed)
         XCTAssertEqual(presented, [goneURL], "only the deleted subtree's dirty buffer is offered to the prompt")
         XCTAssertFalse(files.hasSession(for: "gone"), "the deleted workspace's session is evicted")
         XCTAssertTrue(files.hasSession(for: "keep"), "a sibling outside the delete is untouched")
+    }
+
+    /// The seam threads the delete's summary straight to the prompt (f-172), so the clean-removal alert
+    /// can name the workspace and its worktree count.
+    func testConfirmAndEvictPassesSummaryToConfirm() {
+        let expected = WorkspaceDeletionGuard.DeletionSummary(rootNames: ["Repo"], worktreeCount: 2)
+        var received: WorkspaceDeletionGuard.DeletionSummary?
+
+        let proceed = WorkspaceEvictor.confirmAndEvict(
+            ids: ["root"], summary: expected, terminals: TerminalSessionManager(),
+            files: WorkspaceFilesManager(defaults: defaults), defaults: defaults,
+            confirm: { _, summary in received = summary; return true })
+
+        XCTAssertTrue(proceed)
+        XCTAssertEqual(received, expected)
     }
 
     /// Eviction is scoped to the named workspace — a sibling's state of every kind survives, so

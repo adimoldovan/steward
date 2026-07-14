@@ -970,6 +970,8 @@ struct WorkspaceListView: View {
     private func deleteWorkspaces(_ offsets: IndexSet) {
         let items = sidebarItems
         var idsToRemove = Set<Workspace.ID>()
+        var rootNames: [String] = []
+        var worktreeCount = 0
         for offset in offsets where offset < items.count {
             switch items[offset] {
             case .workspace(let root):
@@ -978,17 +980,24 @@ struct WorkspaceListView: View {
                 // the store, so if it isn't reclaimed here it's stranded with a parentID that no longer
                 // resolves — its state leaked and its archive-modal Delete/purge dead (both need the
                 // parent).
-                for child in store.allWorktrees(of: root.id) { idsToRemove.insert(child.id) }
+                let children = store.allWorktrees(of: root.id)
+                for child in children { idsToRemove.insert(child.id) }
+                rootNames.append(root.name)
+                worktreeCount += children.count
             case .worktree(let worktree):
                 worktrees.archiveWorktree(worktree)
             }
         }
         guard !idsToRemove.isEmpty else { return }
         // Confirm-then-evict the subtree (root + its worktree children). Deleting evicts each files
-        // session, dropping every open editor buffer, so — like quit (#47) and dirty-tab-close (#23) —
-        // the discard is confirmed first (f-82). A Cancel / failed-save aborts before anything is
+        // session (dropping every open editor buffer) and tears down live sessions/tabs/layout with no
+        // undo, so — like quit (#47) and dirty-tab-close (#23) — the delete is confirmed first: the
+        // discard alert when buffers are dirty (f-82), the plain removal prompt (naming the workspace and
+        // its worktree count) when clean (f-172). A Cancel / failed-save aborts before anything is
         // evicted, and returns false so the rows stay in the store.
-        guard WorkspaceEvictor.confirmAndEvict(ids: idsToRemove) else { return }
+        let summary = WorkspaceDeletionGuard.DeletionSummary(
+            rootNames: rootNames, worktreeCount: worktreeCount)
+        guard WorkspaceEvictor.confirmAndEvict(ids: idsToRemove, summary: summary) else { return }
         // Drop any Claude live-session sidecars in the deleted subtree (f-189) — the parent's and its
         // plain children's; a no-op for ids that never had one. Transcripts are left untouched.
         for id in idsToRemove { ClaudeSpaceStore.shared.removeSpace(id) }

@@ -16,17 +16,36 @@ import AppKit
 /// already runs there.
 @MainActor
 enum WorkspaceDeletionGuard {
-    /// Whether deleting the workspace(s) may proceed, given the dirty buffers the eviction would
-    /// discard. No dirty buffers ⇒ proceed silently. Otherwise the user chooses Save All / Don't Save
-    /// / Cancel, mapped by `confirmDiscarding` to proceed/abort; a failed save or a cancelled conflict
-    /// aborts so nothing is lost. Production wires the real `NSAlert` presenters; tests inject stubs.
+    /// What a workspace delete removes, for the clean-confirm wording: the names of the root
+    /// workspaces being removed (one, in the single-selection sidebar) and how many worktree children
+    /// the removal cascades to across them. Deleting a workspace only removes it from Steward — the
+    /// folder, its files, and any git worktrees stay on disk — so the count is only for wording.
+    struct DeletionSummary: Equatable {
+        var rootNames: [String]
+        var worktreeCount: Int
+    }
+
+    /// Whether deleting the workspace(s) may proceed. Even with **no** dirty buffers this now confirms
+    /// (f-172): a workspace delete tears down running claude/shell sessions, scrollback, persisted tabs,
+    /// and split layout for the root and all its worktrees with no undo, so a stray Delete keypress must
+    /// not fire it silently — mirroring the archived-worktree delete, which already always confirms
+    /// (`confirmPermanentWorktreeDelete`). So:
+    ///   - **No dirty buffers** ⇒ the plain removal prompt (`confirmClean`), naming the workspace and its
+    ///     worktree count; proceed only when confirmed.
+    ///   - **Dirty buffers** ⇒ the Save All / Don't Save / Cancel discard alert (`confirmDiscarding`),
+    ///     which is itself a confirmation; a failed save or cancelled conflict aborts so nothing is lost.
+    ///
+    /// Production wires the real `NSAlert` presenters; tests inject stubs.
     static func confirm(
         dirtyDocuments: [FileDocument],
+        summary: DeletionSummary,
         present: @MainActor ([FileDocument]) -> SaveChangesGuard.Choice = presentDeleteAlert,
         resolveConflict: @MainActor (FileDocument) -> SaveChangesGuard.ConflictChoice = presentConflictAlert,
-        onSaveFailure: @MainActor ([URL]) -> Void = presentSaveFailureAlert
+        onSaveFailure: @MainActor ([URL]) -> Void = presentSaveFailureAlert,
+        confirmClean: @MainActor (DeletionSummary) -> Bool = presentDeleteCleanAlert
     ) -> Bool {
-        SaveChangesGuard.confirmDiscarding(
+        guard !dirtyDocuments.isEmpty else { return confirmClean(summary) }
+        return SaveChangesGuard.confirmDiscarding(
             dirtyDocuments: dirtyDocuments,
             present: present,
             resolveConflict: resolveConflict,
@@ -77,6 +96,26 @@ enum WorkspaceDeletionGuard {
     /// "Save" for one file, "Save All" for several — matching the message wording.
     static func saveButtonTitle(for documents: [FileDocument]) -> String {
         documents.count == 1 ? "Save" : "Save All"
+    }
+
+    /// The clean-removal prompt title (f-172): name the single workspace and its worktree count, or count
+    /// the workspaces when several roots are removed at once (not reachable from the single-selection
+    /// sidebar today, but `deleteWorkspaces` loops over offsets). Pure/`static` so it's testable headlessly.
+    static func cleanDeleteMessageText(for summary: DeletionSummary) -> String {
+        if summary.rootNames.count == 1 {
+            let name = summary.rootNames[0]
+            switch summary.worktreeCount {
+            case 0: return "Remove workspace “\(name)” from Steward?"
+            case 1: return "Remove workspace “\(name)” and its worktree from Steward?"
+            default: return "Remove workspace “\(name)” and its \(summary.worktreeCount) worktrees from Steward?"
+            }
+        }
+        let count = summary.rootNames.count
+        switch summary.worktreeCount {
+        case 0: return "Remove \(count) workspaces from Steward?"
+        case 1: return "Remove \(count) workspaces and their worktree from Steward?"
+        default: return "Remove \(count) workspaces and their \(summary.worktreeCount) worktrees from Steward?"
+        }
     }
 
     /// The permanent-delete alert title (f-108): name the single unsaved file (as #23 and the quit
@@ -154,6 +193,30 @@ enum WorkspaceDeletionGuard {
         alert.addButton(withTitle: "Cancel")
         let delete = alert.addButton(withTitle: "Delete")
         delete.hasDestructiveAction = true
+
+        switch alert.runModal() {
+        case .alertSecondButtonReturn: return true
+        default: return false
+        }
+    }
+
+    /// Show the plain removal prompt for deleting a workspace with **no** unsaved buffers (f-172) and
+    /// return whether to proceed. Unlike the permanent-worktree delete, this doesn't touch disk — it only
+    /// removes the workspace from Steward and tears down its live sessions/tabs/layout — so the copy says
+    /// the folder, files, and git worktrees survive. Two buttons — **Remove** (destructive) and **Cancel**,
+    /// with Cancel added first so it's the default (Return); **Remove** carries no key equivalent, so no
+    /// stray Return/Escape can fire the teardown — only an explicit click proceeds (mirroring
+    /// `presentPermanentDeleteCleanAlert`). `fileprivate`; tested through `confirm` and the pure
+    /// `cleanDeleteMessageText` helper.
+    fileprivate static func presentDeleteCleanAlert(for summary: DeletionSummary) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = cleanDeleteMessageText(for: summary)
+        alert.informativeText = "This closes the running sessions and open tabs. The folders, files, and "
+            + "any git worktrees stay on disk."
+        alert.addButton(withTitle: "Cancel")
+        let remove = alert.addButton(withTitle: "Remove")
+        remove.hasDestructiveAction = true
 
         switch alert.runModal() {
         case .alertSecondButtonReturn: return true
