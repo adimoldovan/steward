@@ -20,6 +20,13 @@ struct WorkspaceMenuActions {
     var showArchived: () -> Void
     /// Reload workspaces from the config file (the old ⟳ button).
     var reload: () -> Void
+    /// Open the selected workspace's settings sheet (card-#164), or nil to disable the menu item —
+    /// nothing selected, or the config is unparseable (matching the row's right-click gate). A
+    /// worktree selection resolves to its parent repo.
+    var openSettings: (() -> Void)?
+    /// Create a worktree for the selected workspace the way its sidebar "+" does (card-#164), or nil
+    /// to disable the menu item under the same conditions as `openSettings`.
+    var newWorktree: (() -> Void)?
 }
 
 private struct WorkspaceMenuActionsKey: FocusedValueKey {
@@ -36,7 +43,8 @@ extension FocusedValues {
 }
 
 /// The menu-bar home for the workspace actions moved off the sidebar toolbar (card-#109). Add
-/// Workspace and Reload Workspaces slot into the standard **File** menu (after its New/Open group);
+/// Workspace, New Worktree…, Workspace Settings… (the last two acting on the selected workspace,
+/// card-#164), and Reload Workspaces slot into the standard **File** menu (after its New/Open group);
 /// Show Archived Worktrees slots into the standard **View** menu (by the sidebar group). No key
 /// equivalents: this is a terminal-heavy app, and a menu shortcut is captured app-wide before the
 /// focused terminal program ever sees it. Every item disables when no workspace window is focused.
@@ -51,6 +59,13 @@ struct WorkspaceMenuCommands: Commands {
         CommandGroup(after: .newItem) {
             Button("Add Workspace") { actions?.addWorkspace() }
                 .disabled(actions?.canAdd != true)
+            // Workspace-scoped counterparts of the sidebar's right-click "Workspace Settings…" and
+            // hover "+" (card-#164), acting on the selected workspace. Each disables when its closure
+            // is nil — no selection, or the config is unparseable.
+            Button("New Worktree…") { actions?.newWorktree?() }
+                .disabled(actions?.newWorktree == nil)
+            Button("Workspace Settings…") { actions?.openSettings?() }
+                .disabled(actions?.openSettings == nil)
             Button("Reload Workspaces") { actions?.reload() }
                 .disabled(actions == nil)
             Divider()

@@ -445,20 +445,13 @@ struct WorkspaceListView: View {
                 // session sharing its folder, with no branch and no sheet — on any click.
                 onAddWorktree: store.canMutate
                     ? { shiftHeld in
-                        // Decide git-vs-plain from a live `.git` stat at click time, not the cached
-                        // `isRepo` above: the detector cache defaults to non-git until its first off-main
-                        // refresh lands, so during that brief pre-detection window a real repo would read
-                        // as non-git and a click would wrongly create a plain worktree in the repo's own
-                        // folder. A one-shot click can afford the synchronous stat (f-189).
-                        if !workspace.isGitRepository {
-                            worktrees.quickCreatePlainWorktree(for: workspace)
-                        } else if shiftHeld {
-                            // ⇧-click skips the sheet and quick-creates a blank worktree with a
-                            // generator-suggested name (f-122) — the pre-sheet fast path.
+                        if shiftHeld && workspace.isGitRepository {
+                            // ⇧-click on a git repo skips the sheet and quick-creates a blank worktree
+                            // with a generator-suggested name (f-122) — the pre-sheet fast path.
                             worktrees.createBlankWorktree(
                                 named: suggestedWorktreeName(for: workspace), for: workspace)
                         } else {
-                            newWorktreeParent = workspace
+                            addWorktree(for: workspace)
                         }
                     } : nil,
                 isCreatingWorktree: worktrees.creatingWorktreeParentIDs.contains(workspace.id),
@@ -588,12 +581,7 @@ struct WorkspaceListView: View {
         // old ＋ button's `store.canMutate` gate; the archive action opens the same sheet the toolbar
         // button did. Scene-scoped so the key window's actions back the menu regardless of which
         // subview holds keyboard focus.
-        .focusedSceneValue(\.workspaceMenuActions, WorkspaceMenuActions(
-            canAdd: store.canMutate,
-            addWorkspace: addWorkspace,
-            showArchived: { showingArchive = true },
-            reload: store.load
-        ))
+        .focusedSceneValue(\.workspaceMenuActions, menuActions)
         // The archive modal (#89): every archived worktree with unarchive / permanent-delete actions.
         .sheet(isPresented: $showingArchive) {
             ArchivedWorktreesView(
@@ -750,6 +738,50 @@ struct WorkspaceListView: View {
     private var selectedWorkspace: Workspace? {
         guard let selection else { return nil }
         return store.workspaces.first { $0.id == selection && !$0.isArchived }
+    }
+
+    /// The selected sidebar item resolved to its top-level workspace (card-#164): the selection itself
+    /// when it's a top-level workspace, or the parent repo when a worktree row is selected. Nil when
+    /// nothing is selected or the parent has gone missing. The File menu's "Workspace Settings…" and
+    /// "New Worktree…" act on this — worktree rows offer neither of their own, and a worktree "belongs
+    /// to" its workspace, so both operate on the repo even when a worktree row holds the selection.
+    private var selectedTopLevelWorkspace: Workspace? {
+        guard let selected = selectedWorkspace else { return nil }
+        guard let parentID = selected.parentID else { return selected }
+        return store.workspaces.first { $0.id == parentID && !$0.isArchived }
+    }
+
+    /// Create a worktree for `workspace` the way a plain (no-modifier) click on its sidebar "+" does:
+    /// a non-git workspace quick-creates a shared "plain" worktree (f-189); a git repo opens the New
+    /// Worktree sheet (f-104). The row's "+" and the File menu's "New Worktree…" both route through here.
+    ///
+    /// Git-vs-plain is decided from a live `.git` stat at call time, not a cached flag: the detector
+    /// cache defaults to non-git until its first off-main refresh lands, so during that brief
+    /// pre-detection window a real repo would read as non-git and wrongly create a plain worktree in the
+    /// repo's own folder. A one-shot user action can afford the synchronous stat (f-189).
+    private func addWorktree(for workspace: Workspace) {
+        if workspace.isGitRepository {
+            newWorktreeParent = workspace
+        } else {
+            worktrees.quickCreatePlainWorktree(for: workspace)
+        }
+    }
+
+    /// The workspace-management actions published to the menu bar (card-#109, card-#164). "Workspace
+    /// Settings…" / "New Worktree…" act on the selected workspace (a worktree resolves to its parent
+    /// repo), and are nil — item disabled — when nothing is selected or the config is unparseable, the
+    /// same `canMutate` gate the sidebar row's affordances use. Resolved once here so a single render
+    /// evaluates `selectedTopLevelWorkspace` one time.
+    private var menuActions: WorkspaceMenuActions {
+        let target = store.canMutate ? selectedTopLevelWorkspace : nil
+        return WorkspaceMenuActions(
+            canAdd: store.canMutate,
+            addWorkspace: addWorkspace,
+            showArchived: { showingArchive = true },
+            reload: store.load,
+            openSettings: target.map { workspace in { settingsWorkspace = workspace } },
+            newWorktree: target.map { workspace in { addWorktree(for: workspace) } }
+        )
     }
 
     /// A workspace's root as a file URL, with any leading `~` expanded — the form the external-app
