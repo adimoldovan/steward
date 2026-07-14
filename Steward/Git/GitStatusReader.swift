@@ -39,6 +39,27 @@ struct GitStatusResult: Equatable {
     let staged: [GitFileStatus]
     let unstaged: [GitFileStatus]
 
+    /// Set when the workspace *is* a repository (`repositoryRoot` is non-nil) but `git status` itself
+    /// failed, so the change set is genuinely unknown rather than empty (#167). Distinct from an empty
+    /// clean tree: without it the failure fallback (empty lists, non-nil root) would read as
+    /// `isRepository && isEmpty` and the pane would show a green "working tree is clean" checkmark — a
+    /// false all-clear on an error path. The pane checks this before `isEmpty` and shows a neutral
+    /// "Status Unavailable" state instead.
+    let statusUnreadable: Bool
+
+    init(
+        repositoryRoot: URL?, branch: GitBranchStatus, aheadCount: Int, behindCount: Int,
+        staged: [GitFileStatus], unstaged: [GitFileStatus], statusUnreadable: Bool = false
+    ) {
+        self.repositoryRoot = repositoryRoot
+        self.branch = branch
+        self.aheadCount = aheadCount
+        self.behindCount = behindCount
+        self.staged = staged
+        self.unstaged = unstaged
+        self.statusUnreadable = statusUnreadable
+    }
+
     /// Whether the workspace is inside a git repository at all. When false the pane shows an
     /// explanatory empty state rather than an empty list.
     var isRepository: Bool { repositoryRoot != nil }
@@ -99,16 +120,19 @@ enum GitStatusReader {
         // rename). It respects `.gitignore`, so an ignored tree (e.g. `node_modules`) stays hidden.
         guard let status = await GitProcess.run(["--no-optional-locks", "status", "--porcelain=v1", "-z", "--branch", "--untracked-files=all"], in: workspaceRoot),
               status.status == 0 else {
-            // A `status` failure has two causes. With a *discovered* root we just confirmed the repo
-            // exists, so treat it as a clean repo rather than claiming it isn't one. With a *cached*
-            // root (#35) the repo may have been de-initialized since (`.git` removed) — the stale
-            // root would otherwise pin the pane to "clean repo" forever. So re-confirm by discovering
-            // the root afresh: if it's gone, this returns `.notARepository`; if it's still a repo,
-            // the same clean-repo fallback applies, now against a verified root.
+            // A `status` failure has two causes. With a *cached* root (#35) the repo may have been
+            // de-initialized since (`.git` removed) — the stale root would otherwise pin the pane
+            // forever. So re-confirm by discovering the root afresh: if it's gone, this returns
+            // `.notARepository`; if it's still a repo, the read recurses into the discovered-root case
+            // below. With a *discovered* root we just confirmed the repo exists but couldn't read its
+            // status, so flag the result `statusUnreadable` — the change set is genuinely unknown, not
+            // empty. Reporting it as a clean repo here would show a false "working tree is clean"
+            // checkmark on an error path (#167); the pane surfaces a neutral "Status Unavailable"
+            // state instead.
             if knownRepositoryRoot != nil {
                 return await read(workspaceRoot: workspaceRoot)
             }
-            return GitStatusResult(repositoryRoot: repositoryRoot, branch: .unknown, aheadCount: 0, behindCount: 0, staged: [], unstaged: [])
+            return GitStatusResult(repositoryRoot: repositoryRoot, branch: .unknown, aheadCount: 0, behindCount: 0, staged: [], unstaged: [], statusUnreadable: true)
         }
         // Parse the raw bytes (not a pre-decoded string) so a non-UTF-8 path can be flagged
         // per-record rather than silently mangled into an unopenable one (#36).

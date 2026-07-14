@@ -55,6 +55,14 @@ final class GitStatusReaderTests: XCTestCase {
         try git(["commit", "-qm", "init"])
     }
 
+    /// Overwrite `.git/index` with garbage so `git status` exits non-zero ("index file corrupt") while
+    /// `rev-parse --show-toplevel` still resolves — the reader's status-failure-against-a-live-repo
+    /// path (#167). Reading the index isn't part of resolving the top-level, so the root stays known.
+    private func corruptIndex() throws {
+        try Data("not a valid git index".utf8)
+            .write(to: tempDir.appendingPathComponent(".git/index"))
+    }
+
     // MARK: - Tests
 
     /// A directory that isn't a git repo reports `isRepository == false` and no entries.
@@ -218,6 +226,45 @@ final class GitStatusReaderTests: XCTestCase {
 
         XCTAssertFalse(result.isRepository)
         XCTAssertTrue(result.isEmpty)
+    }
+
+    /// A `git status` failure against a live repository is reported as `statusUnreadable`, not a clean
+    /// tree (#167). Corrupting `.git/index` makes `git status` exit non-zero while
+    /// `rev-parse --show-toplevel` still resolves the root, so the repo is recognized but its change
+    /// set is genuinely unknown — the pane must show a neutral "Status Unavailable" state, not the
+    /// green "working tree is clean" checkmark. This is the discovered-root path (no cached root).
+    func testUnreadableStatusIsNotReportedAsClean() async throws {
+        try makeRepoWithBaseline()
+        try corruptIndex()
+
+        let result = await GitStatusReader.read(workspaceRoot: tempDir)
+
+        XCTAssertTrue(result.isRepository, "root still resolves, so the repo is recognized")
+        XCTAssertTrue(result.statusUnreadable, "a status failure must not masquerade as a clean tree")
+        XCTAssertTrue(result.isEmpty)
+    }
+
+    /// The same failure under a cached root (#35) also reports `statusUnreadable`: a known-root read
+    /// whose `git status` fails re-confirms the root by rediscovering it, finds the repo still present,
+    /// and surfaces the unreadable status rather than pinning to a stale clean tree (#167).
+    func testUnreadableStatusWithCachedRoot() async throws {
+        try makeRepoWithBaseline()
+        try corruptIndex()
+
+        let result = await GitStatusReader.read(workspaceRoot: tempDir, knownRepositoryRoot: tempDir)
+
+        XCTAssertTrue(result.isRepository)
+        XCTAssertTrue(result.statusUnreadable)
+    }
+
+    /// A clean repository is *not* flagged unreadable — the flag is reserved for genuine status
+    /// failures, so the clean-tree path stays distinguishable from the error path (#167).
+    func testCleanRepositoryIsNotUnreadable() async throws {
+        try makeRepoWithBaseline()
+
+        let result = await GitStatusReader.read(workspaceRoot: tempDir)
+
+        XCTAssertFalse(result.statusUnreadable)
     }
 
     /// The reader reports the checked-out branch name (#74), read from the `--branch` header of the

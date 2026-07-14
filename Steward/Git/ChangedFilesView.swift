@@ -156,6 +156,14 @@ struct ChangedFilesView: View {
                 systemImage: "folder.badge.questionmark",
                 description: Text("This workspace isn't inside a git repository.")
             )
+        } else if result.statusUnreadable {
+            // The repo exists but `git status` failed (#167). Show a neutral unavailable state rather
+            // than the clean-tree checkmark, which would be a false all-clear on an error path.
+            ContentUnavailableView(
+                "Status Unavailable",
+                systemImage: "exclamationmark.triangle",
+                description: Text("Steward couldn't read this repository's git status.")
+            )
         } else if result.isEmpty {
             ContentUnavailableView(
                 "No Changes",
