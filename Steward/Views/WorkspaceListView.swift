@@ -470,7 +470,8 @@ struct WorkspaceListView: View {
                 // Right-click "Workspace Settings…" (#94), or nil (no menu) while the config is
                 // unparseable — `setWorkspaceSettings` would no-op behind `canMutate`, so offering the sheet
                 // would silently discard the change.
-                onOpenSettings: store.canMutate ? { settingsWorkspace = workspace } : nil
+                onOpenSettings: store.canMutate ? { settingsWorkspace = workspace } : nil,
+                autoPullStatus: autoPull.statusByID[workspace.id]
             )
         case .worktree(let worktree):
             let branch = branchDetector.branchByID[worktree.id]
@@ -496,7 +497,8 @@ struct WorkspaceListView: View {
                 // rename from — nil (hiding the menu item) while the config is unparseable or the
                 // branch hasn't been read yet (or is detached, where there's no branch to move).
                 onRename: store.canMutate && branch != nil ? { beginRename(worktree) } : nil,
-                isRenaming: worktrees.renamingBranchIDs.contains(worktree.id)
+                isRenaming: worktrees.renamingBranchIDs.contains(worktree.id),
+                autoPullStatus: autoPull.statusByID[worktree.id]
             )
         }
     }
@@ -1146,6 +1148,32 @@ struct WorkspaceListView: View {
     }
 }
 
+/// A passive marker for a workspace's auto-pull state (f-171), shown next to the branch header: a small
+/// spinner while a pull runs, a yellow warning triangle (git's failure message in its tooltip) after one
+/// fails, and nothing when idle. Never an alert — a persistently failing pull is surfaced here instead of
+/// leaving the user believing the branch is current.
+private struct AutoPullStatusIndicator: View {
+    let status: AutoPullStatus?
+
+    var body: some View {
+        switch status {
+        case .inProgress:
+            ProgressView()
+                .controlSize(.mini)
+                .help("Auto-pulling this branch from origin…")
+                .accessibilityLabel("Auto-pull in progress")
+        case .failed(let message):
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.yellow)
+                .help(message)
+                .accessibilityLabel("Auto-pull failed: \(message)")
+        case nil:
+            EmptyView()
+        }
+    }
+}
+
 /// One sidebar row: a running-status dot, the workspace name + path, and — only for git
 /// repositories — a trailing git badge. Non-git folders show no trailing marker.
 private struct WorkspaceRow: View {
@@ -1171,6 +1199,10 @@ private struct WorkspaceRow: View {
     /// so a right-click doesn't pop an empty menu.
     let onOpenSettings: (() -> Void)?
 
+    /// This workspace's auto-pull state (f-171) for the branch-header glyph — nil when there's nothing to
+    /// show. A top-level git repo is auto-pulled on its own branch, so it carries the marker too.
+    let autoPullStatus: AutoPullStatus?
+
     /// Observed so the status dot tracks `runningWorkspaceIDs` as panes start and stop. The
     /// manager is a shared singleton this row doesn't own, so `@ObservedObject` (not
     /// `@StateObject`) is correct.
@@ -1181,8 +1213,11 @@ private struct WorkspaceRow: View {
             StatusDot(color: status.color, label: status.label)
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(workspace.name)
-                    .font(.body)
+                HStack(spacing: 4) {
+                    Text(workspace.name)
+                        .font(.body)
+                    AutoPullStatusIndicator(status: autoPullStatus)
+                }
                 Text(workspace.path)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -1301,6 +1336,10 @@ private struct WorktreeRow: View {
     /// rename item is disabled so a second invocation can't race the first.
     let isRenaming: Bool
 
+    /// This worktree's auto-pull state (f-171) for the branch-header glyph — nil when there's nothing to
+    /// show (idle, or cleared by the last successful pull).
+    let autoPullStatus: AutoPullStatus?
+
     /// Observed so the status dot tracks this worktree's own session, exactly like `WorkspaceRow`.
     @ObservedObject private var sessions = TerminalSessionManager.shared
 
@@ -1348,10 +1387,13 @@ private struct WorktreeRow: View {
                         }
                     }
                 }
-                Text(labels.primary)
-                    .font(.callout)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                HStack(spacing: 4) {
+                    Text(labels.primary)
+                        .font(.callout)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    AutoPullStatusIndicator(status: autoPullStatus)
+                }
                 if let secondary = labels.secondary {
                     Text(secondary)
                         .font(.caption)

@@ -26,6 +26,9 @@ final class AutoPullCoordinatorTests: XCTestCase {
     private final class Box {
         var pulls: [URL] = []
         var didPull = 0
+        /// The outcome the next injected pull returns — mutable so a single coordinator can be driven
+        /// through a failure and then a success (the fail-then-clear test).
+        var nextOutcome: GitPullService.Outcome = .pulled
     }
 
     /// A workspace rooted at a fresh temp dir made to look like a git repo (a `.git` entry exists, which
@@ -234,6 +237,121 @@ final class AutoPullCoordinatorTests: XCTestCase {
         coordinator.activate(workspace)
         await drain()
         XCTAssertEqual(box.pulls.count, 1)
+    }
+
+    // MARK: - Status (f-171)
+
+    func testFailedPullPublishesFailedStatus() async throws {
+        let box = Box()
+        let entered = expectation(description: "pull entered")
+        let coordinator = makeCoordinator(
+            box: box, outcome: .failed(.init(message: "boom")), entered: entered)
+        let workspace = try makeRepoWorkspace()
+        coordinator.activate(workspace)
+        await fulfillment(of: [entered], timeout: 2)
+        await drain()
+        XCTAssertEqual(coordinator.statusByID[workspace.id], .failed(message: "boom"))
+    }
+
+    func testSuccessfulPullClearsStatus() async throws {
+        let box = Box()
+        let didPull = expectation(description: "onDidPull")
+        let coordinator = makeCoordinator(box: box, outcome: .pulled)
+        coordinator.onDidPull = { box.didPull += 1; didPull.fulfill() }
+        let workspace = try makeRepoWorkspace()
+        coordinator.activate(workspace)
+        await fulfillment(of: [didPull], timeout: 2)
+        XCTAssertNil(coordinator.statusByID[workspace.id])
+    }
+
+    func testSkippedPullClearsStatus() async throws {
+        let box = Box()
+        let entered = expectation(description: "pull entered")
+        let coordinator = makeCoordinator(box: box, outcome: .skipped, entered: entered)
+        let workspace = try makeRepoWorkspace()
+        coordinator.activate(workspace)
+        await fulfillment(of: [entered], timeout: 2)
+        await drain()
+        XCTAssertNil(coordinator.statusByID[workspace.id])
+    }
+
+    /// While a pull is in flight the workspace shows `.inProgress`; the puller is suspended so the status
+    /// can be observed mid-pull, before the outcome clears it.
+    func testInProgressStatusWhilePulling() async throws {
+        let box = Box()
+        let entered = expectation(description: "pull entered")
+        var release: (() -> Void)?
+        let coordinator = makeCoordinator(
+            box: box, minInterval: 0, entered: entered, suspend: true, onEntered: { release = $0 })
+        let workspace = try makeRepoWorkspace()
+        coordinator.activate(workspace)
+        await fulfillment(of: [entered], timeout: 2)  // pull suspended, still running
+        XCTAssertEqual(coordinator.statusByID[workspace.id], .inProgress)
+
+        release?()  // let it finish (outcome .pulled) — status clears
+        await drain()
+        XCTAssertNil(coordinator.statusByID[workspace.id])
+    }
+
+    /// A failure leaves the warning glyph; the next successful pull clears it (the card's "cleared on the
+    /// next success"). One coordinator, minInterval 0, driven fail → success via `box.nextOutcome`.
+    func testFailureThenSuccessClearsStatus() async throws {
+        let box = Box()
+        box.nextOutcome = .failed(.init(message: "boom"))
+        let firstEntered = expectation(description: "first pull entered")
+        let secondPull = expectation(description: "second onDidPull")
+        let coordinator = AutoPullCoordinator(minInterval: 0) { url in
+            box.pulls.append(url)
+            if box.pulls.count == 1 { firstEntered.fulfill() }
+            return box.nextOutcome
+        }
+        coordinator.onDidPull = { box.didPull += 1; secondPull.fulfill() }
+
+        let workspace = try makeRepoWorkspace()
+        coordinator.activate(workspace)
+        await fulfillment(of: [firstEntered], timeout: 2)
+        await drain()
+        XCTAssertEqual(coordinator.statusByID[workspace.id], .failed(message: "boom"))
+
+        box.nextOutcome = .pulled
+        coordinator.activate(workspace)  // minInterval 0 → not throttled
+        await fulfillment(of: [secondPull], timeout: 2)
+        XCTAssertNil(coordinator.statusByID[workspace.id])
+    }
+
+    /// The "persistent" in f-171: a `.failed` status stays visible when the next activation is throttled
+    /// (no pull runs), so a broken pull doesn't vanish until an actual successful/skipped pull clears it.
+    func testFailedStatusPersistsAcrossThrottledActivation() async throws {
+        let box = Box()
+        let entered = expectation(description: "pull entered")
+        // minInterval large so the second activate is throttled rather than pulling again.
+        let coordinator = makeCoordinator(
+            box: box, minInterval: 3600, outcome: .failed(.init(message: "boom")), entered: entered)
+        let workspace = try makeRepoWorkspace()
+        coordinator.activate(workspace)
+        await fulfillment(of: [entered], timeout: 2)
+        await drain()
+        XCTAssertEqual(coordinator.statusByID[workspace.id], .failed(message: "boom"))
+
+        coordinator.activate(workspace)  // throttled → no pull, status untouched
+        await drain()
+        XCTAssertEqual(box.pulls.count, 1)
+        XCTAssertEqual(coordinator.statusByID[workspace.id], .failed(message: "boom"))
+    }
+
+    func testPruneDropsStatusEntry() async throws {
+        let box = Box()
+        let entered = expectation(description: "pull entered")
+        let coordinator = makeCoordinator(
+            box: box, outcome: .failed(.init(message: "boom")), entered: entered)
+        let workspace = try makeRepoWorkspace()
+        coordinator.activate(workspace)
+        await fulfillment(of: [entered], timeout: 2)
+        await drain()
+        XCTAssertEqual(coordinator.statusByID[workspace.id], .failed(message: "boom"))
+
+        coordinator.prune(keeping: [])
+        XCTAssertNil(coordinator.statusByID[workspace.id])
     }
 
     // MARK: - In-flight guard
