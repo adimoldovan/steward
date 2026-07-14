@@ -16,6 +16,14 @@ struct NewWorktreeSheet: View {
     /// Which source tab is showing.
     enum Tab: Hashable { case blank, issue, pullRequest, prompt, linear }
 
+    /// The identity of the current load `.task`: the tab plus a retry nonce (f-183). Changing either
+    /// re-runs the task under SwiftUI's cancellation, so Retry re-fetches through the same path the
+    /// initial load takes.
+    private struct LoadKey: Equatable {
+        var tab: Tab
+        var attempt: Int
+    }
+
     /// The parent repo's display name, for the subtitle.
     let parentName: String
     /// A generator-suggested, known-unused name to prefill the blank tab with (the old "+" default).
@@ -65,6 +73,11 @@ struct NewWorktreeSheet: View {
     @State private var pullRequestResult: GitHubPullRequestsResult?
     @State private var pullRequestSearch = ""
     @State private var selectedPullRequestURL: URL?
+
+    // Bumped by Retry (f-183) to re-fire the load `.task` after a transient failure. Folded into the
+    // task's id alongside `tab`, so a retry is just another load generation — fully cancellable on a tab
+    // switch, exactly like the initial fetch, rather than a detached Task that outlives the tab.
+    @State private var loadAttempt = 0
 
     // The Prompt tab (f-120) is one editable prompt: typed or pasted directly, or loaded from a file
     // (which just fills the editor). `promptName` auto-derives from the prompt's first line while it
@@ -155,7 +168,7 @@ struct NewWorktreeSheet: View {
         // (Blank / Issues|Cards / Pull Request / Prompt / Linear) without truncating "Pull Request".
         .frame(width: 520, height: 460)
         .task { usedNames = await loadUsedNames() }
-        .task(id: tab) { await loadForCurrentTab() }
+        .task(id: LoadKey(tab: tab, attempt: loadAttempt)) { await loadForCurrentTab() }
     }
 
     private var header: some View {
@@ -231,7 +244,10 @@ struct NewWorktreeSheet: View {
             case nil:
                 loadingState
             case .unavailable(let message):
-                emptyState(issueSource.unavailableTitle, issueSource.unavailableSymbol, message)
+                unavailableState(issueSource.unavailableTitle, issueSource.unavailableSymbol, message) {
+                    issueResult = nil
+                    loadAttempt += 1
+                }
             case .issues(let issues):
                 if issues.isEmpty {
                     emptyState(
@@ -269,7 +285,10 @@ struct NewWorktreeSheet: View {
         case nil:
             loadingState
         case .unavailable(let message):
-            emptyState("No Pull Requests", "exclamationmark.bubble", message)
+            unavailableState("No Pull Requests", "exclamationmark.bubble", message) {
+                pullRequestResult = nil
+                loadAttempt += 1
+            }
         case .pullRequests(let prs):
             if prs.isEmpty {
                 emptyState(
@@ -491,6 +510,23 @@ struct NewWorktreeSheet: View {
             Label(title, systemImage: symbol)
         } description: {
             Text(message)
+        }
+    }
+
+    /// The unavailable-error variant of `emptyState`, with a Retry button (f-183). A fetched-once result
+    /// (`issueResult`/`pullRequestResult`) is cached for the sheet's lifetime, so a transient `gh`/network
+    /// failure would otherwise pin the tab to its error until the sheet is reopened. Retry clears the cached
+    /// result and bumps `loadAttempt` to re-fire the load `.task` — the caller's closure does both, keeping
+    /// the reset tab-local.
+    private func unavailableState(
+        _ title: String, _ symbol: String, _ message: String, retry: @escaping () -> Void
+    ) -> some View {
+        ContentUnavailableView {
+            Label(title, systemImage: symbol)
+        } description: {
+            Text(message)
+        } actions: {
+            Button("Retry", action: retry)
         }
     }
 
