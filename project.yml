@@ -28,6 +28,12 @@ packages:
   MarkdownUI:
     url: https://github.com/gonzalezreal/swift-markdown-ui
     exactVersion: 2.4.1
+  # MarkdownUI already pulls NetworkImage in transitively (its `DefaultImageProvider` renders through
+  # it); Steward depends on it directly to reach `.networkImageLoader(_:)`, the public seam it installs
+  # `LocalFileImageLoader` through so local markdown images render at all (f-181).
+  NetworkImage:
+    url: https://github.com/gonzalezreal/NetworkImage
+    exactVersion: 6.0.1
 
 targets:
   Steward:
@@ -40,6 +46,7 @@ targets:
       - package: CodeEditSourceEditor
       - package: CodeEditLanguages
       - package: MarkdownUI
+      - package: NetworkImage
       # Force the vendored CodeEditTextView into the graph so its identity overrides the remote
       # 0.12.1 that CodeEditSourceEditor depends on transitively (f-132 typesetter fix).
       - package: CodeEditTextView

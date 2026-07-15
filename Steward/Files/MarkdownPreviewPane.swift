@@ -1,6 +1,7 @@
 import SwiftUI
 import CodeEditLanguages
 import MarkdownUI
+import NetworkImage
 
 /// Markdown detection plus the rendered-preview half of the split markdown view (#42): a toggle in the
 /// file-viewer tab bar splits a markdown file's editor in two, showing the live-rendered document beside
@@ -51,13 +52,25 @@ struct MarkdownPreviewPane: View {
 
     var body: some View {
         ScrollView {
-            Markdown(rendered)
+            // baseURL is the file's own URL, so relative references like `images/foo.png` in a repo
+            // README resolve against the file's directory (RFC 3986 drops the last path segment).
+            Markdown(rendered, baseURL: document.url)
                 .markdownTheme(Self.theme)
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Self.background)
+        // Teach MarkdownUI to read the `file://` URLs the relative references above resolve to; without
+        // these two, every local image renders invisible. Both are needed — MarkdownUI sends a paragraph
+        // of only images down the `ImageProvider` path (which honours the loader) but an image mixed with
+        // text down the `InlineImageProvider` path (which ignores it). See `LocalFileImageLoader`.
+        //
+        // Nothing in `StewardTests` pins these two modifiers being here: the loader's behaviour is unit
+        // tested, but the environment keys are internal to their packages, so a deleted line here would
+        // regress f-181 with every test still green. `Tools/markdown-preview-test` is the guard.
+        .networkImageLoader(Self.imageLoader)
+        .markdownInlineImageProvider(Self.inlineImageProvider)
         // Force dark so MarkdownUI's dynamic GitHub palette resolves to its dark variant, matching the
         // editor's fixed dark theme regardless of the OS appearance. `Self.background` is built with the
         // *same* `Color(light:dark:)` mechanism as those palette colors, so background and text always
@@ -81,6 +94,12 @@ struct MarkdownPreviewPane: View {
             rendered = document.text
         }
     }
+
+    /// Shared so the whole preview reuses one loader (and so remote images keep one underlying cache)
+    /// rather than building a new one on every body evaluation. The inline provider wraps the *same*
+    /// loader, so both image paths resolve files identically.
+    private static let imageLoader = LocalFileImageLoader()
+    private static let inlineImageProvider = LocalFileInlineImageProvider(loader: imageLoader)
 
     /// Editor-matching background: `darkPlus`'s `#1E1E1E` in dark, white in light. Dynamic (rather than a
     /// hardcoded dark color) so it tracks the same appearance MarkdownUI's text colors resolve against —
