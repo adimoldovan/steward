@@ -279,6 +279,15 @@ struct FileBrowserView: View {
         pendingCreate = PendingCreate(kind: kind, directory: directory)
     }
 
+    /// "New File…"/"New Folder…" aimed at the workspace root (f-178), shared by the two places that
+    /// offer creation at the top level: the empty-tree overlay and the List background's context menu.
+    /// Row menus resolve their own target directory, so they build their own buttons.
+    @ViewBuilder
+    private var createAtRootButtons: some View {
+        Button("New File…") { beginCreate(.file, in: root) }
+        Button("New Folder…") { beginCreate(.folder, in: root) }
+    }
+
     /// Apply the create alert's text. On success, expand the target directory so the new entry is
     /// visible even if the folder was collapsed, and open a new *file* in the preview tab (which also
     /// reveals it via the `activeURL` reveal) — a new folder can't be previewed, so it's just revealed
@@ -428,6 +437,12 @@ struct FileBrowserView: View {
                         .allowsHitTesting(false)
                 }
             }
+            // Create at the root (f-178). Sits on the List for the same reason the root drop zone above
+            // does: a row's own context menu is innermost — and covers the row's full width, including
+            // the disclosure triangle and indent — so only the uncovered gap below the rows lands here.
+            // That means this reaches the root only while a gap exists; a folders-only top level long
+            // enough to fill the pane still has no root affordance (a header "+" would, f-178 weighed it).
+            .contextMenu { createAtRootButtons }
             // Create (f-124): a single text-field alert for the whole tree, targeting `pendingCreate`.
             // The title reflects the kind so the same alert reads as "New File"/"New Folder".
             .alert(
@@ -507,9 +522,15 @@ struct FileBrowserView: View {
                     revealActiveFile(using: proxy)
                 }
             }
+            // Create actions on the empty-tree state (f-178): with no rows, the List's gap menu above is
+            // the only other way to reach the root, so the overlay carries the buttons itself.
             .overlay {
                 if (rootNode.children ?? []).isEmpty {
-                    ContentUnavailableView("Empty Folder", systemImage: "folder")
+                    ContentUnavailableView {
+                        Label("Empty Folder", systemImage: "folder")
+                    } actions: {
+                        createAtRootButtons
+                    }
                 }
             }
         }
