@@ -97,7 +97,9 @@ struct GitHubPullRequestsView: View {
 }
 
 /// One row in the pull-requests pane: a state icon, the PR number and title, and a dimmed second line
-/// with the author and any badges (draft, review-requested). A single click opens the PR on github.com.
+/// with the author and any badges (draft, review-requested). A single click opens the PR on github.com;
+/// right-click offers that same open plus copying the PR's URL or id (f-180), and "open in a new
+/// worktree" (#82) when it's available.
 private struct GitHubPullRequestRow: View {
     let pullRequest: GitHubPullRequest
 
@@ -134,7 +136,26 @@ private struct GitHubPullRequestRow: View {
         .contentShape(Rectangle())
         .onTapGesture { ExternalApps.openWebURL(pullRequest.url) }
         .contextMenu {
+            // "Open in Browser" duplicates the row's single-click, which is otherwise undiscoverable —
+            // nothing on the row names it (f-180).
+            Button {
+                ExternalApps.openWebURL(pullRequest.url)
+            } label: {
+                Label("Open in Browser", systemImage: "safari")
+            }
+            Divider()
+            Button {
+                Clipboard.write(pullRequest.url.absoluteString)
+            } label: {
+                Label("Copy URL", systemImage: "link")
+            }
+            Button {
+                Clipboard.write(pullRequest.reference)
+            } label: {
+                Label("Copy ID", systemImage: "number")
+            }
             if let onOpenInWorktree {
+                Divider()
                 Button {
                     onOpenInWorktree(pullRequest)
                 } label: {

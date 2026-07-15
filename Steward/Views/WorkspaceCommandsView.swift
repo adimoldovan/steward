@@ -71,13 +71,11 @@ struct WorkspaceCommandsView: View {
         Self.writeCommand(command, to: .general)
     }
 
-    /// Write a command's shell text to `pasteboard`, clear-then-set. Copies `command.command` (the
-    /// runnable text), not `command.name` (the label) — the invariant worth locking down in a test.
-    /// Static and pasteboard-injectable so tests can pass a throwaway board instead of the shared
-    /// system clipboard.
+    /// Write a command's shell text to `pasteboard`. Copies `command.command` (the runnable text), not
+    /// `command.name` (the label) — the invariant worth locking down in a test. Static and
+    /// pasteboard-injectable so tests can pass a throwaway board instead of the shared system clipboard.
     static func writeCommand(_ command: WorkspaceCommand, to pasteboard: NSPasteboard) {
-        pasteboard.clearContents()
-        pasteboard.setString(command.command, forType: .string)
+        Clipboard.write(command.command, to: pasteboard)
     }
 
     /// The button's tooltip: the shell command it runs, plus its keyboard shortcut (#90) in parentheses

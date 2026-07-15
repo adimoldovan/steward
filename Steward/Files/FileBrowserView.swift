@@ -912,9 +912,7 @@ private struct FileRow: View {
         // synchronously on the main actor right after the click.
         let absolute = NSEvent.modifierFlags.contains(.shift)
         let text = FilePathFormatter.copyText(for: node.url, relativeTo: root, absolute: absolute)
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        Clipboard.write(text)
 
         copyToken += 1
         let token = copyToken

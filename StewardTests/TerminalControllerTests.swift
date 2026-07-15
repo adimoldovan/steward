@@ -185,15 +185,6 @@ final class TerminalControllerTests: XCTestCase {
 
     // MARK: - Copy on select (#93)
 
-    /// Run `body` with a private, throwaway pasteboard so the tests never touch — or depend on —
-    /// the shared system clipboard. `withUniqueName()` mints a guaranteed-unique board; it is
-    /// released afterwards so the run doesn't accumulate entries in the pasteboard server.
-    private func withScratchPasteboard(_ body: (NSPasteboard) -> Void) {
-        let pasteboard = NSPasteboard.withUniqueName()
-        defer { pasteboard.releaseGlobally() }
-        body(pasteboard)
-    }
-
     /// A non-empty selection is written to the pasteboard, so selecting terminal text copies it
     /// automatically without an explicit Copy (#93).
     func testCopySelectionWritesNonEmptySelection() {

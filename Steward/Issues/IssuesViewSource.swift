@@ -17,6 +17,10 @@ extension IssuesView {
         /// issue number — preserved from the pre-unification views so any UI test keying off them still
         /// finds the rows.
         let accessibilityPrefix: String
+        /// Prefix for the row's "Copy ID" text (f-180), suffixed with the issue number to form the
+        /// reference a person pastes into an agent prompt: `#` → `#34` for GitHub (its own convention,
+        /// which `gh` and github.com both resolve), `f-` → `f-113` for Fizzy.
+        let idPrefix: String
         /// The "nothing open" state — a successful fetch that returned no items.
         let emptyState: RemoteListMessage
         /// Title for the `.unavailable` state; its message is the reason the failed fetch carries.
@@ -49,6 +53,10 @@ extension IssuesView {
 
         /// Lower-cased pane name for the refresh button's tooltip ("Refresh issues" / "Refresh cards").
         var refreshNoun: String { title.lowercased() }
+
+        /// The "Copy ID" text for `issue` — `idPrefix` + the number (f-180). Pure, so the per-source
+        /// reference format is unit-testable without a view.
+        func reference(for issue: Issue) -> String { "\(idPrefix)\(issue.number)" }
     }
 }
 
@@ -62,6 +70,7 @@ extension IssuesView.Source {
             title: "Issues",
             symbol: "smallcircle.filled.circle",
             accessibilityPrefix: "github-issue",
+            idPrefix: "#",
             emptyState: RemoteListMessage(
                 title: "No Open Issues",
                 symbol: "checkmark.circle",
@@ -93,6 +102,7 @@ extension IssuesView.Source {
             title: "Cards",
             symbol: "rectangle.stack",
             accessibilityPrefix: "fizzy-card",
+            idPrefix: "f-",
             emptyState: RemoteListMessage(
                 title: "No Open Cards",
                 symbol: "checkmark.circle",

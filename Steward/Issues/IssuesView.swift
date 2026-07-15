@@ -45,6 +45,7 @@ struct IssuesView: View {
                 IssueRow(
                     issue: issue,
                     accessibilityPrefix: source.accessibilityPrefix,
+                    reference: source.reference(for: issue),
                     onOpenInWorktree: onOpenInWorktree
                 )
             }
@@ -61,14 +62,17 @@ struct IssuesView: View {
 }
 
 /// One row in the issues pane: a state dot, the issue number and title, and any labels on a dimmed
-/// second line. A single click opens the issue in the browser; right-click offers "open in a new
-/// worktree" (#80, #96) when the action is available.
+/// second line. A single click opens the issue in the browser; right-click offers that same open plus
+/// copying the issue's URL or id (f-180), and "open in a new worktree" (#80, #96) when it's available.
 private struct IssueRow: View {
     let issue: Issue
 
     /// Accessibility-identifier prefix from the source (`github-issue` / `fizzy-card`), suffixed with the
     /// issue number.
     let accessibilityPrefix: String
+
+    /// The source's reference for this issue (`#34` / `f-113`) — what "Copy ID" copies (f-180).
+    let reference: String
 
     /// Right-click "open in a new worktree" action (#80, #96), or nil to omit the context-menu item.
     let onOpenInWorktree: ((Issue) -> Void)?
@@ -99,7 +103,26 @@ private struct IssueRow: View {
         .contentShape(Rectangle())
         .onTapGesture { ExternalApps.openWebURL(issue.url) }
         .contextMenu {
+            // "Open in Browser" duplicates the row's single-click, which is otherwise undiscoverable —
+            // nothing on the row names it (f-180).
+            Button {
+                ExternalApps.openWebURL(issue.url)
+            } label: {
+                Label("Open in Browser", systemImage: "safari")
+            }
+            Divider()
+            Button {
+                Clipboard.write(issue.url.absoluteString)
+            } label: {
+                Label("Copy URL", systemImage: "link")
+            }
+            Button {
+                Clipboard.write(reference)
+            } label: {
+                Label("Copy ID", systemImage: "number")
+            }
             if let onOpenInWorktree {
+                Divider()
                 Button {
                     onOpenInWorktree(issue)
                 } label: {

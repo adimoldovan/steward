@@ -21,4 +21,10 @@ final class GitHubPullRequestTests: XCTestCase {
         XCTAssertEqual(pullRequest(number: 82).worktreeName, "pr-82")
         XCTAssertEqual(pullRequest(number: 1).worktreeName, "pr-1")
     }
+
+    /// What the row's "Copy ID" copies (f-180): `#<number>`, GitHub's own reference form — distinct
+    /// from the `pr-<number>` worktree folder name.
+    func testReferenceIsHashPrefixedNumber() {
+        XCTAssertEqual(pullRequest(number: 76).reference, "#76")
+    }
 }

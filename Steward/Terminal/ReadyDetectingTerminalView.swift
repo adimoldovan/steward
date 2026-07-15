@@ -122,8 +122,7 @@ final class ReadyDetectingTerminalView: LocalProcessTerminalView {
     @discardableResult
     static func copySelection(_ selection: String?, to pasteboard: NSPasteboard) -> Bool {
         guard let selection, !selection.isEmpty else { return false }
-        pasteboard.clearContents()
-        pasteboard.setString(selection, forType: .string)
+        Clipboard.write(selection, to: pasteboard)
         return true
     }
 

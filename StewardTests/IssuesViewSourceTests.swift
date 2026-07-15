@@ -8,6 +8,18 @@ import XCTest
 final class IssuesViewSourceTests: XCTestCase {
     private let root = URL(fileURLWithPath: "/tmp/steward-test", isDirectory: true)
 
+    /// An issue to format a reference from — only `number` matters to `reference(for:)`.
+    private func issue(number: Int) -> Issue {
+        Issue(
+            number: number,
+            title: "Something",
+            isOpen: true,
+            url: URL(string: "https://example.com/\(number)")!,
+            labels: [],
+            worktreeName: "issue-gh-\(number)"
+        )
+    }
+
     /// GitHub is always configured: `fetch` is present and there's no "configure a board" prompt. It
     /// always offers a browse link (its repo URL comes from the git remote), labelled for GitHub.
     func testGitHubIsAlwaysConfigured() {
@@ -56,5 +68,27 @@ final class IssuesViewSourceTests: XCTestCase {
     func testFizzyWithBlankBoardIsUnconfigured() {
         XCTAssertNil(IssuesView.Source.fizzy(root: root, boardID: "").fetch)
         XCTAssertNil(IssuesView.Source.fizzy(root: root, boardID: "   ").fetch)
+    }
+
+    /// "Copy ID" (f-180) copies each source's own reference form — the one that resolves where the
+    /// issue lives, and that an agent prompt is expected to understand.
+    func testReferenceUsesTheSourcesOwnIDForm() {
+        XCTAssertEqual(
+            IssuesView.Source.github(root: root, gh: "gh").reference(for: issue(number: 34)),
+            "#34"
+        )
+        XCTAssertEqual(
+            IssuesView.Source.fizzy(root: root, boardID: "abc123").reference(for: issue(number: 113)),
+            "f-113"
+        )
+    }
+
+    /// The reference is available even when the source can't fetch — the prefix is a constant, not
+    /// something the board id gates, so an unconfigured Fizzy source still formats `f-113`.
+    func testFizzyReferenceDoesNotDependOnBoardID() {
+        XCTAssertEqual(
+            IssuesView.Source.fizzy(root: root, boardID: nil).reference(for: issue(number: 113)),
+            "f-113"
+        )
     }
 }

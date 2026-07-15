@@ -8,14 +8,6 @@ import XCTest
 @MainActor
 final class WorkspaceCommandsViewTests: XCTestCase {
 
-    /// Run `body` with a private, throwaway pasteboard so the tests never touch — or depend on — the
-    /// shared system clipboard. Mirrors the scratch-pasteboard helper in `TerminalControllerTests`.
-    private func withScratchPasteboard(_ body: (NSPasteboard) -> Void) {
-        let pasteboard = NSPasteboard.withUniqueName()
-        defer { pasteboard.releaseGlobally() }
-        body(pasteboard)
-    }
-
     /// Copies the shell command, not the button label.
     func testWriteCommandCopiesTheShellCommandNotTheLabel() {
         withScratchPasteboard { pasteboard in

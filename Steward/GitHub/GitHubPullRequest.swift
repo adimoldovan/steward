@@ -36,6 +36,10 @@ struct GitHubPullRequest: Identifiable, Equatable, Decodable {
     /// *folder* only; the branch checked out inside it is the PR's own head branch, not `pr-N`.
     var worktreeName: String { "pr-\(number)" }
 
+    /// What the row's "Copy ID" copies (f-180): `#<number>`, GitHub's own convention — the form `gh`
+    /// and github.com both resolve, and the one a person pastes into an agent prompt.
+    var reference: String { "#\(number)" }
+
     /// A PR's author. Only `login` is decoded — the id/type/url `gh` also emits aren't shown, and
     /// extra JSON keys are ignored by `Decodable`.
     struct Author: Equatable, Decodable {
