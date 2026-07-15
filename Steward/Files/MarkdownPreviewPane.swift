@@ -32,6 +32,88 @@ enum MarkdownPreview {
     static func showsPreview(isMarkdown: Bool, previewEnabled: Bool) -> Bool {
         isMarkdown && previewEnabled
     }
+
+    // MARK: - Split geometry (f-195)
+
+    /// Width of the rule between the editor and the preview. The `Divider()` is framed to exactly this,
+    /// rather than left at its intrinsic hairline, so the width arithmetic below is exact — the editor's
+    /// share is taken from `total - dividerWidth`, and a divider that measured anything else would leave
+    /// the two halves over- or under-filling the row.
+    static let dividerWidth: CGFloat = 1
+
+    /// Width of the invisible strip that catches the divider's drag. Wider than the rule it sits on — a 1pt
+    /// line is far too thin to grab — so it overhangs each pane by roughly half the difference, buying a
+    /// comfortable target without thickening the line itself.
+    static let grabWidth: CGFloat = 10
+
+    /// Smallest width, in points, either half of the split can be dragged to. Both halves are real work
+    /// surfaces — a sliver of editor or preview is never a useful place to land — so the drag stops here
+    /// rather than letting a pane be squeezed away.
+    static let minPaneWidth: CGFloat = 200
+
+    /// An even split: the editor's default share, and the fallback wherever a requested share can't be
+    /// honoured. `EditorPreferences.markdownPreviewSplitDefault` derives from this rather than restating
+    /// it, so the stored default and the fallbacks below can't drift apart.
+    static let evenSplit: CGFloat = 0.5
+
+    /// The width the two halves actually divide: the row minus the rule between them. Floored at zero, so
+    /// a first layout pass proposing less than the divider's own width can't hand a *negative* width to
+    /// the frame the call site computes from it.
+    static func availableWidth(rowWidth: CGFloat) -> CGFloat {
+        max(0, rowWidth - dividerWidth)
+    }
+
+    /// Whether `available` points leave a split to *choose* — room for both halves at `minPaneWidth` and
+    /// then some. Below this the geometry has only one answer, so the divider drops its drag and its
+    /// resize cursor (`MarkdownSplitDivider`) rather than advertising a resize it can't perform *and*
+    /// overwriting the stored share with the fallback on the first nudge.
+    ///
+    /// Strictly greater, not `>=`: at exactly `2 × minPaneWidth` the two floors meet at the centre, so the
+    /// clamp resolves every input to the same even split. A gesture there would have zero points of travel
+    /// — visibly dead, yet still writing the fallback over the user's stored share on the first nudge.
+    /// "Both floors fit" and "there's a choice to make" differ by exactly that one width.
+    ///
+    /// Also the single place a non-positive width is caught (a first layout pass, or a row narrower than
+    /// the divider): every fraction below divides by `available`, and this is what keeps that safe.
+    static func isResizable(available: CGFloat, minPaneWidth: CGFloat = minPaneWidth) -> Bool {
+        available > 0 && available > minPaneWidth * 2
+    }
+
+    /// The editor's share of the split, clamped to what `available` points can actually honour (f-195).
+    /// `available` is the row minus the divider, so `fraction * available` is the editor's width and the
+    /// rest is the preview's.
+    ///
+    /// Two inputs can't be honoured as asked and fall back to an even split rather than a bad one: a
+    /// container too narrow for both floors (splitting the shortfall evenly beats pinning one half to its
+    /// floor and starving the other), and a non-finite stored fraction — `@AppStorage` reads a
+    /// hand-editable defaults value, and `min`/`max` pass NaN straight through into a frame width.
+    static func clampedFraction(
+        _ fraction: CGFloat,
+        available: CGFloat,
+        minPaneWidth: CGFloat = minPaneWidth
+    ) -> CGFloat {
+        guard isResizable(available: available, minPaneWidth: minPaneWidth) else { return evenSplit }
+        guard fraction.isFinite else { return evenSplit }
+        let floor = minPaneWidth / available
+        return min(max(fraction, floor), 1 - floor)
+    }
+
+    /// The editor's share after dragging the divider `translation` points from the share it held when the
+    /// drag began (f-195).
+    ///
+    /// Anchored to where the drag *started*, because `DragGesture` reports translation cumulatively from
+    /// that point: folding each step into the running share instead would compound it and send the pane
+    /// racing away from the pointer. Pure, so that no-compounding property is pinned by a test rather than
+    /// by inspection of a gesture closure.
+    static func draggedFraction(
+        anchor: CGFloat,
+        translation: CGFloat,
+        available: CGFloat,
+        minPaneWidth: CGFloat = minPaneWidth
+    ) -> CGFloat {
+        guard isResizable(available: available, minPaneWidth: minPaneWidth) else { return evenSplit }
+        return clampedFraction(anchor + translation / available, available: available, minPaneWidth: minPaneWidth)
+    }
 }
 
 /// The rendered-markdown half of the split preview (#42). Observes its `FileDocument` so typing in the

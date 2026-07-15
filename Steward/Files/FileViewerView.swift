@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import SwiftUI
 
@@ -14,6 +15,18 @@ enum EditorPreferences {
     // Note: the markdown-preview toggle (#42) is deliberately *not* here — unlike soft-wrap it's
     // **per file**, held on each `FileDocument.isMarkdownPreviewEnabled`, so it never leaks across
     // files or workspaces (Fizzy f-69).
+
+    /// The editor's share of the width when the markdown preview is split beside it (Fizzy f-195).
+    /// App-wide, unlike the *toggle* above: which files show a preview is per-file state that would be
+    /// a bug to carry across files, but how wide you like the preview is a preference, like soft-wrap —
+    /// so it's shared and it survives a relaunch.
+    static let markdownPreviewSplitKey = "markdownPreviewSplitFraction"
+    /// The default for `markdownPreviewSplitKey`: an even split — the fixed layout the preview had before
+    /// it became draggable, and what double-clicking the divider restores. Derived from the geometry's own
+    /// `evenSplit` (not restated) so the default, the reset, and the clamp's fallbacks can't disagree.
+    /// `Double` because that's what `@AppStorage` can hold; the geometry works in `CGFloat`, so the read
+    /// and the drag's write convert at the boundary.
+    static let markdownPreviewSplitDefault = Double(MarkdownPreview.evenSplit)
 }
 
 /// The file editor/preview pane (PLAN.md "Architecture": a column of the detail view). Text
@@ -342,6 +355,16 @@ private struct FilePreviewPane: View {
     let focus: PaneFocusModel
     let reloadToken: Int
 
+    /// The editor's share of the split when the markdown preview shows (f-195), app-wide and persisted.
+    ///
+    /// Written only by a drag (already clamped) or the divider's double-click reset (the even split, which
+    /// every resizable width can honour), and clamped *again* on read, because a write and a read can be
+    /// clamped against different widths. A read never writes back, so a window too narrow to honour the
+    /// stored share displays the clamped one without overwriting it — widen the window and the share the
+    /// user actually chose comes back.
+    @AppStorage(EditorPreferences.markdownPreviewSplitKey)
+    private var previewSplitFraction = EditorPreferences.markdownPreviewSplitDefault
+
     var body: some View {
         switch FilePreviewPresentation(loadState: document.loadState) {
         case .loadingPlaceholder:
@@ -367,30 +390,160 @@ private struct FilePreviewPane: View {
     /// caret and scroll position (the controller isn't torn down). A single-child `HStack` (preview off,
     /// or a non-markdown file) lays the editor out full-width, identical to showing it bare.
     ///
-    /// A plain `HStack` (not `HSplitView`) is deliberate: its child-identity semantics are rock-solid, so
-    /// the toggle-stability invariant can't hinge on `HSplitView`'s less-defined handling of a changing
-    /// child count. The trade-off is a fixed even split rather than a draggable divider — acceptable here.
+    /// A plain `HStack` (not `HSplitView` or the app's own `SplitView`) is deliberate: its child-identity
+    /// semantics are rock-solid, so the toggle-stability invariant above can't hinge on `HSplitView`'s
+    /// less-defined handling of a changing child count — and `SplitView` is unavailable outright, since it
+    /// requires a fixed pane count (SplitView.swift) that the preview toggle would violate by construction.
+    /// Being draggable (f-195) costs the `HStack` nothing: the divider only writes a fraction, and the
+    /// layout stays two plain children of a plain stack.
+    ///
+    /// The `GeometryReader` is unconditional — present for every file, preview or not — so it's part of the
+    /// stable structure the editor's identity hangs from rather than something a toggle inserts around it.
     private var editorOrSplit: some View {
         let showsPreview = MarkdownPreview.showsPreview(
             isMarkdown: MarkdownPreview.isMarkdown(document.language),
             previewEnabled: document.isMarkdownPreviewEnabled
         )
-        return HStack(spacing: 0) {
-            EditorPane(document: document, focus: focus, isEditable: document.isText)
-                // Per-file identity (f-190): each open file gets its **own** editor bound to its own
-                // shared `NSTextStorage`, so switching files builds a fresh controller for the new
-                // file rather than calling `setText` on a reused one. The document (and its storage)
-                // stays alive in `FileDocumentStore`, so a switch back re-attaches an in-memory buffer
-                // — no re-read, no re-decode. Keyed on the URL, not the whole document, so a preview
-                // toggle (same file) keeps the editor's identity and its caret/scroll.
-                .id(document.url)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if showsPreview {
-                Divider()
-                MarkdownPreviewPane(document: document)
+        return GeometryReader { geometry in
+            let available = MarkdownPreview.availableWidth(rowWidth: geometry.size.width)
+            let fraction = MarkdownPreview.clampedFraction(CGFloat(previewSplitFraction), available: available)
+            HStack(spacing: 0) {
+                EditorPane(document: document, focus: focus, isEditable: document.isText)
+                    // Per-file identity (f-190): each open file gets its **own** editor bound to its own
+                    // shared `NSTextStorage`, so switching files builds a fresh controller for the new
+                    // file rather than calling `setText` on a reused one. The document (and its storage)
+                    // stays alive in `FileDocumentStore`, so a switch back re-attaches an in-memory buffer
+                    // — no re-read, no re-decode. Keyed on the URL, not the whole document, so a preview
+                    // toggle (same file) keeps the editor's identity and its caret/scroll.
+                    .id(document.url)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Only the editor is measured; the preview takes whatever is left (`maxWidth: .infinity`
+                    // below), so rounding can't leave the row over- or under-filled. A nil width is an
+                    // unconstrained passthrough, which is how the preview-off case stays exactly as wide as
+                    // showing the editor bare.
+                    .frame(width: showsPreview ? available * fraction : nil)
+                if showsPreview {
+                    MarkdownSplitDivider(
+                        fraction: fraction,
+                        available: available,
+                        onFractionChanged: { previewSplitFraction = Double($0) },
+                        onReset: { previewSplitFraction = EditorPreferences.markdownPreviewSplitDefault }
+                    )
+                    MarkdownPreviewPane(document: document)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
+    }
+}
+
+/// The draggable rule between the markdown editor and its rendered preview (f-195).
+///
+/// Reports the share a drag lands on rather than owning it, so `MarkdownPreview` stays the only place the
+/// geometry is decided and this view stays the rule plus the strip that carries the gesture. When the row
+/// is too narrow to leave a share worth choosing there is no drag to offer, so the strip — and with it the
+/// resize cursor — is dropped outright: a divider that offered them would both promise a resize it can't
+/// perform and, on the first nudge, overwrite the user's stored share with the even-split fallback.
+private struct MarkdownSplitDivider: View {
+    /// The editor's current share — where a starting drag is anchored.
+    let fraction: CGFloat
+    /// The row's width minus this divider; what a drag's translation is measured against.
+    let available: CGFloat
+    /// Called with the editor's new share as the drag moves.
+    let onFractionChanged: (CGFloat) -> Void
+    /// Called on a double-click — the conventional "put it back" for a split divider.
+    let onReset: () -> Void
+
+    var body: some View {
+        Divider()
+            .frame(width: MarkdownPreview.dividerWidth)
+            .overlay {
+                if MarkdownPreview.isResizable(available: available) {
+                    MarkdownSplitGrabStrip(
+                        fraction: fraction,
+                        available: available,
+                        onFractionChanged: onFractionChanged,
+                        onReset: onReset
+                    )
+                }
+            }
+    }
+}
+
+/// The divider's interactive surface: a transparent strip over the rule, wide enough to grab.
+///
+/// Its own view because it owns two pieces of state that must not outlive it — the drag's anchor and the
+/// cursor push — and it is mounted conditionally, so it dies while the divider around it lives on. Being
+/// the view the gesture and the hover are attached to, its lifetime *is* theirs: an interrupted drag can't
+/// strand an anchor for the next one to jump from, and a strip that vanishes under the pointer can't
+/// strand the resize cursor over the whole app.
+private struct MarkdownSplitGrabStrip: View {
+    let fraction: CGFloat
+    let available: CGFloat
+    let onFractionChanged: (CGFloat) -> Void
+    let onReset: () -> Void
+
+    /// The share the in-flight drag is measured from, or nil when no drag is active.
+    @State private var dragAnchor: CGFloat?
+
+    /// Whether the pointer is over the strip, tracked (rather than reacting to `onHover` blind) so the
+    /// `NSCursor` stack stays balanced: pushes and pops must pair exactly, and `onDisappear` needs to know
+    /// whether this view still owns a push. The guard also absorbs an `onHover(false)` arriving *after*
+    /// `onDisappear` has already popped.
+    @State private var isHovering = false
+
+    var body: some View {
+        Color.clear
+            .frame(width: MarkdownPreview.grabWidth)
+            // What makes a clear color hit-testable at all.
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                guard hovering != isHovering else { return }
+                isHovering = hovering
+                if hovering {
+                    // `columnResize`, not the deprecated `resizeLeftRight`: AppKit's own deprecation note
+                    // sends dividers being re-positioned here, which is exactly this.
+                    NSCursor.columnResize.push()
+                } else {
+                    NSCursor.pop()
+                }
+            }
+            // `minimumDistance: 1` keeps the divider under the pointer: translation is measured from
+            // mouse-down, so a larger threshold would jump the divider by that much the instant the drag
+            // took. That's finer than the system's double-click slop, so an unsteady double-click can
+            // register as a drag too — hence `exclusively`, which guarantees exactly *one* of the two
+            // writes the share. The drag is the one that wins there (it recognizes on the first click,
+            // before a second can arrive), so a jittery double-click costs a retry of the reset;
+            // `simultaneousGesture` instead let both run, and a late `onChanged` silently undid the reset.
+            //
+            // `.global` because the strip itself moves as the drag resizes the panes: reading translation
+            // in the strip's own (moving) space would make the measurement depend on undocumented details
+            // of when SwiftUI resolves it. Only `translation.width` is read, so the space is free to change.
+            .gesture(
+                TapGesture(count: 2)
+                    .onEnded { onReset() }
+                    .exclusively(
+                        before: DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .onChanged { value in
+                                let anchor = dragAnchor ?? fraction
+                                dragAnchor = anchor
+                                onFractionChanged(
+                                    MarkdownPreview.draggedFraction(
+                                        anchor: anchor,
+                                        translation: value.translation.width,
+                                        available: available
+                                    )
+                                )
+                            }
+                            .onEnded { _ in dragAnchor = nil }
+                    )
+            )
+            .onDisappear {
+                if isHovering {
+                    NSCursor.pop()
+                    isHovering = false
+                }
+            }
     }
 }
 
