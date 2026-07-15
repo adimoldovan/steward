@@ -1,8 +1,8 @@
 import Foundation
 
 /// Polls each worktree whose branch has an *open* PR (f-118, f-119) and publishes a plain
-/// `[Workspace.ID: WorktreeCIPoll]` the worktree rows read to draw the colored CI dot after their
-/// `PR #NNN` line *and* the fresher Merged/Closed badge — without shelling out to `gh` on the main thread
+/// `[Workspace.ID: WorktreeCIPoll]` the worktree rows read to draw the colored CI dot leading their
+/// PR line *and* the fresher Merged/Closed badge — without shelling out to `gh` on the main thread
 /// during layout.
 ///
 /// Keyed off the PR **number** the discovery pass (`WorktreePullRequestDetector`) already found: this

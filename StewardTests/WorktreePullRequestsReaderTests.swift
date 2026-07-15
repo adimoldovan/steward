@@ -1,19 +1,22 @@
 import XCTest
 @testable import Steward
 
-/// Unit tests for the pure worktree-PR logic behind the sidebar's `PR #NNN` line (f-116) and its
-/// merged/closed state badge (f-119): `WorktreePullRequestsReader.parse`'s JSON decode and
+/// Unit tests for the pure worktree-PR logic behind the sidebar's `#NNN <title>` line (f-116, f-191)
+/// and its merged/closed state badge (f-119): `WorktreePullRequestsReader.parse`'s JSON decode and
 /// `listCommand`'s shape. The process runner and the SwiftUI row aren't exercised here — like the
 /// other readers, only the pure logic is unit-tested.
 final class WorktreePullRequestsReaderTests: XCTestCase {
-    /// A typical `gh pr list --json number,url,headRefName,state` array decodes into PRs with their
-    /// fields, including the head branch each is matched on and the state that drives the row's badge.
+    /// A typical `gh pr list --json number,title,url,headRefName,state` array decodes into PRs with their
+    /// fields: the head branch each is matched on, the state that drives the row's badge, and the title
+    /// shown after the number (f-191).
     func testParsesPullRequestList() {
         let json = """
         [
-          {"number": 116, "url": "https://github.com/adimoldovan/steward/pull/116",
+          {"number": 116, "title": "Add PR to worktrees",
+           "url": "https://github.com/adimoldovan/steward/pull/116",
            "headRefName": "add-pr-to-worktrees", "state": "OPEN"},
-          {"number": 99, "url": "https://github.com/adimoldovan/steward/pull/99",
+          {"number": 99, "title": "Filter PRs",
+           "url": "https://github.com/adimoldovan/steward/pull/99",
            "headRefName": "pr-filter", "state": "OPEN"}
         ]
         """
@@ -22,6 +25,7 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
 
         XCTAssertEqual(prs?.count, 2)
         XCTAssertEqual(prs?.first?.number, 116)
+        XCTAssertEqual(prs?.first?.title, "Add PR to worktrees")
         XCTAssertEqual(prs?.first?.headRefName, "add-pr-to-worktrees")
         XCTAssertEqual(prs?.first?.state, .open)
         XCTAssertEqual(
@@ -33,9 +37,12 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
     func testParsesEachState() {
         let json = """
         [
-          {"number": 1, "url": "https://example.com/1", "headRefName": "a", "state": "OPEN"},
-          {"number": 2, "url": "https://example.com/2", "headRefName": "b", "state": "MERGED"},
-          {"number": 3, "url": "https://example.com/3", "headRefName": "c", "state": "CLOSED"}
+          {"number": 1, "title": "One", "url": "https://example.com/1",
+           "headRefName": "a", "state": "OPEN"},
+          {"number": 2, "title": "Two", "url": "https://example.com/2",
+           "headRefName": "b", "state": "MERGED"},
+          {"number": 3, "title": "Three", "url": "https://example.com/3",
+           "headRefName": "c", "state": "CLOSED"}
         ]
         """
 
@@ -47,8 +54,10 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
     func testUnknownStateElementIsSkipped() {
         let json = """
         [
-          {"number": 1, "url": "https://example.com/1", "headRefName": "a", "state": "OPEN"},
-          {"number": 2, "url": "https://example.com/2", "headRefName": "b", "state": "QUEUED"}
+          {"number": 1, "title": "One", "url": "https://example.com/1",
+           "headRefName": "a", "state": "OPEN"},
+          {"number": 2, "title": "Two", "url": "https://example.com/2",
+           "headRefName": "b", "state": "QUEUED"}
         ]
         """
 
@@ -66,9 +75,11 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
     func testOneBadElementIsSkipped() {
         let json = """
         [
-          {"number": 1, "url": "https://example.com/1", "headRefName": "a", "state": "OPEN"},
-          {"number": 2, "url": "", "headRefName": "b", "state": "OPEN"},
-          {"number": 3, "url": "https://example.com/3", "headRefName": "c", "state": "OPEN"}
+          {"number": 1, "title": "One", "url": "https://example.com/1",
+           "headRefName": "a", "state": "OPEN"},
+          {"number": 2, "title": "Two", "url": "", "headRefName": "b", "state": "OPEN"},
+          {"number": 3, "title": "Three", "url": "https://example.com/3",
+           "headRefName": "c", "state": "OPEN"}
         ]
         """
 
@@ -76,11 +87,17 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
     }
 
     /// A missing required key drops just that element, mirroring the pane parsers' per-element leniency.
+    /// Covers f-191's `title`, which is decoded as required like every other field — `gh` errors out on an
+    /// unknown `--json` field and the API types `title` non-null, so an element short a key is a malformed
+    /// element, not a case to design around.
     func testElementMissingRequiredKeyIsSkipped() {
         let json = """
         [
-          {"url": "https://example.com/x", "headRefName": "no-number", "state": "OPEN"},
-          {"number": 7, "url": "https://example.com/7", "headRefName": "ok", "state": "OPEN"}
+          {"title": "No number", "url": "https://example.com/x",
+           "headRefName": "no-number", "state": "OPEN"},
+          {"number": 4, "url": "https://example.com/4", "headRefName": "no-title", "state": "OPEN"},
+          {"number": 7, "title": "Ok", "url": "https://example.com/7",
+           "headRefName": "ok", "state": "OPEN"}
         ]
         """
 
@@ -100,8 +117,10 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
     func testMapByHeadKeysOnHeadBranch() {
         let prs = WorktreePullRequestsReader.parse("""
         [
-          {"number": 1, "url": "https://example.com/1", "headRefName": "a", "state": "OPEN"},
-          {"number": 2, "url": "https://example.com/2", "headRefName": "b", "state": "MERGED"}
+          {"number": 1, "title": "One", "url": "https://example.com/1",
+           "headRefName": "a", "state": "OPEN"},
+          {"number": 2, "title": "Two", "url": "https://example.com/2",
+           "headRefName": "b", "state": "MERGED"}
         ]
         """)!
 
@@ -115,9 +134,11 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
     /// input order — the row must link the live PR, not the newer closed one (the f-119 edge case).
     func testMapByHeadPrefersOpenOverNewerClosed() {
         let openOlder = WorktreePullRequest(
-            number: 5, url: URL(string: "https://example.com/5")!, headRefName: "reused", state: .open)
+            number: 5, title: "Open older", url: URL(string: "https://example.com/5")!,
+            headRefName: "reused", state: .open)
         let closedNewer = WorktreePullRequest(
-            number: 10, url: URL(string: "https://example.com/10")!, headRefName: "reused", state: .closed)
+            number: 10, title: "Closed newer", url: URL(string: "https://example.com/10")!,
+            headRefName: "reused", state: .closed)
 
         XCTAssertEqual(WorktreePullRequestsReader.mapByHead([closedNewer, openOlder])["reused"], openOlder)
         XCTAssertEqual(WorktreePullRequestsReader.mapByHead([openOlder, closedNewer])["reused"], openOlder)
@@ -126,9 +147,11 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
     /// With no open PR on a reused branch, the highest number (most recent) wins, order-independently.
     func testMapByHeadPrefersHighestNumberAmongNonOpen() {
         let merged = WorktreePullRequest(
-            number: 3, url: URL(string: "https://example.com/3")!, headRefName: "reused", state: .merged)
+            number: 3, title: "Merged", url: URL(string: "https://example.com/3")!,
+            headRefName: "reused", state: .merged)
         let closedNewer = WorktreePullRequest(
-            number: 8, url: URL(string: "https://example.com/8")!, headRefName: "reused", state: .closed)
+            number: 8, title: "Closed newer", url: URL(string: "https://example.com/8")!,
+            headRefName: "reused", state: .closed)
 
         XCTAssertEqual(WorktreePullRequestsReader.mapByHead([merged, closedNewer])["reused"], closedNewer)
         XCTAssertEqual(WorktreePullRequestsReader.mapByHead([closedNewer, merged])["reused"], closedNewer)
@@ -146,7 +169,8 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
     // MARK: - command
 
     /// The list is repo-scoped (`gh pr list`, no `--repo`), spans all states (so a merged/closed PR is
-    /// badged rather than dropped, f-119), and asks for the head branch and state it's matched/badged on.
+    /// badged rather than dropped, f-119), and asks for the head branch and state it's matched/badged on,
+    /// plus the title the row shows after the number (f-191).
     func testListCommandScopeAndFields() {
         let command = WorktreePullRequestsReader.listCommand(gh: "gh")
 
@@ -156,6 +180,7 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
         // The `state` JSON field specifically (not just the `--state` flag) — it drives the badge.
         XCTAssertTrue(command.contains("--json \(WorktreePullRequestsReader.jsonFields)"))
         XCTAssertTrue(WorktreePullRequestsReader.jsonFields.contains("state"))
+        XCTAssertTrue(WorktreePullRequestsReader.jsonFields.contains("title"))
         XCTAssertFalse(command.contains("--repo"))
     }
 

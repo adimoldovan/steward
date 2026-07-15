@@ -15,8 +15,8 @@ import Foundation
 enum WorktreePullRequestsReader {
     /// The fields the list requests. `--json` makes `gh` emit the machine-readable array
     /// `WorktreePullRequestsParser` decodes; without it `gh` prints a human table instead. `state` drives
-    /// the row's merged/closed badge (f-119).
-    static let jsonFields = "number,url,headRefName,state"
+    /// the row's merged/closed badge (f-119); `title` is shown after the number on the PR line (f-191).
+    static let jsonFields = "number,title,url,headRefName,state"
 
     /// Every PR on this repo, with the head branch and state each is on. `--state all` (rather than
     /// `open`) keeps a merged/closed PR in the result so its worktree row shows a state badge instead of

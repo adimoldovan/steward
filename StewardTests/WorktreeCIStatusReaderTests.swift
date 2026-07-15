@@ -96,9 +96,9 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
 
     // MARK: - parse (gh pr view object)
 
-    /// A typical `gh pr view --json number,url,headRefName,state,statusCheckRollup` object decodes into a
-    /// `PullRequestChecks` whose `pullRequest` carries the PR fields and whose `ciStatus` reduces the
-    /// rollup — a failing Actions check makes the open PR red.
+    /// A typical `gh pr view --json number,title,url,headRefName,state,statusCheckRollup` object decodes
+    /// into a `PullRequestChecks` whose `pullRequest` carries the PR fields and whose `ciStatus` reduces
+    /// the rollup — a failing Actions check makes the open PR red.
     func testParsesViewObject() {
         let checks = WorktreeCIStatusReader.parse(viewJSON(
             number: 42, headRef: "feature", state: "OPEN", rollup: """
@@ -109,6 +109,17 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertEqual(checks?.pullRequest.headRefName, "feature")
         XCTAssertEqual(checks?.pullRequest.state, .open)
         XCTAssertEqual(checks?.ciStatus, .failed)
+    }
+
+    /// The poll's republished PR carries the title through (f-191). The row prefers the poll over the
+    /// discovered PR, so a title dropped here would blank the line on the next tick — a regression the
+    /// number/state assertions above wouldn't catch.
+    func testPolledPullRequestCarriesTheTitle() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 191, headRef: "pr-title", state: "OPEN", rollup: "",
+            title: "Pull PR title with the PR number"))
+
+        XCTAssertEqual(checks?.pullRequest.title, "Pull PR title with the PR number")
     }
 
     /// A merged (or closed) PR gets no dot even with a failing check: its CI is historical and the row
@@ -168,6 +179,8 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertTrue(command.contains("--json \(WorktreeCIStatusReader.jsonFields)"))
         XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("statusCheckRollup"))
         XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("state"))
+        // The poll republishes the row's PR, so it must re-read the title too (f-191).
+        XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("title"))
         XCTAssertFalse(command.contains("--repo"))
         XCTAssertFalse(command.contains("pr list"))
     }
@@ -408,10 +421,12 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
 
     /// A `gh pr view --json …` object with the given fields and a `statusCheckRollup` body (raw JSON
     /// elements, comma-separated; empty for `[]`).
-    private func viewJSON(number: Int, headRef: String, state: String, rollup: String) -> String {
+    private func viewJSON(
+        number: Int, headRef: String, state: String, rollup: String, title: String = "A PR"
+    ) -> String {
         """
-        {"number": \(number), "url": "https://example.com/\(number)", "headRefName": "\(headRef)",
-         "state": "\(state)", "statusCheckRollup": [\(rollup)]}
+        {"number": \(number), "title": "\(title)", "url": "https://example.com/\(number)",
+         "headRefName": "\(headRef)", "state": "\(state)", "statusCheckRollup": [\(rollup)]}
         """
     }
 
@@ -423,7 +438,7 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
     /// A worktree PR in the given state on `head`.
     private func pr(number: Int, head: String, state: WorktreePullRequestState) -> WorktreePullRequest {
         WorktreePullRequest(
-            number: number, url: URL(string: "https://example.com/\(number)")!,
+            number: number, title: "PR \(number)", url: URL(string: "https://example.com/\(number)")!,
             headRefName: head, state: state)
     }
 }

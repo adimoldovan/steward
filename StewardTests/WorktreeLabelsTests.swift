@@ -37,15 +37,18 @@ final class WorktreeLabelsTests: XCTestCase {
         let labels = WorktreeLabels(branch: "fix-login-123", directory: "happy-otter")
 
         XCTAssertNil(labels.pullRequest)
+        XCTAssertNil(labels.pullRequestTitle)
     }
 
     /// A PR on a `pr-N`-style worktree (branch differs from folder) shows all three lines: PR, branch,
-    /// then the folder as the caption. The PR line is formatted `PR #NNN`.
+    /// then the folder as the caption. The PR line is formatted `#NNN` plus the title beside it (f-191).
     func testPullRequestShowsThreeLinesWhenBranchDiffersFromDirectory() {
         let labels = WorktreeLabels(
-            pullRequestNumber: 116, branch: "add-pr-to-worktrees", directory: "pr-116")
+            pullRequestNumber: 116, pullRequestTitle: "Add PR to worktrees",
+            branch: "add-pr-to-worktrees", directory: "pr-116")
 
-        XCTAssertEqual(labels.pullRequest, "PR #116")
+        XCTAssertEqual(labels.pullRequest, "#116")
+        XCTAssertEqual(labels.pullRequestTitle, "Add PR to worktrees")
         XCTAssertEqual(labels.primary, "add-pr-to-worktrees")
         XCTAssertEqual(labels.secondary, "pr-116")
     }
@@ -54,10 +57,41 @@ final class WorktreeLabelsTests: XCTestCase {
     /// row shows PR then branch, not the branch name twice.
     func testPullRequestCollapsesDirectoryWhenItEqualsBranch() {
         let labels = WorktreeLabels(
-            pullRequestNumber: 42, branch: "happy-otter", directory: "happy-otter")
+            pullRequestNumber: 42, pullRequestTitle: "Fix the otter",
+            branch: "happy-otter", directory: "happy-otter")
 
-        XCTAssertEqual(labels.pullRequest, "PR #42")
+        XCTAssertEqual(labels.pullRequest, "#42")
         XCTAssertEqual(labels.primary, "happy-otter")
         XCTAssertNil(labels.secondary)
+    }
+
+    // MARK: - Pull request title (f-191)
+
+    /// A blank or whitespace-only title (which `gh` shouldn't return) is dropped rather than rendering as
+    /// a stray gap after the number; the number line itself stays.
+    func testBlankPullRequestTitleIsDropped() {
+        for blank in ["", "   ", "\n"] {
+            let labels = WorktreeLabels(
+                pullRequestNumber: 42, pullRequestTitle: blank, branch: "b", directory: "d")
+
+            XCTAssertEqual(labels.pullRequest, "#42")
+            XCTAssertNil(labels.pullRequestTitle, "expected \(blank.debugDescription) to be dropped")
+        }
+    }
+
+    /// A title is trimmed, so stray leading/trailing whitespace can't push it off the number.
+    func testPullRequestTitleIsTrimmed() {
+        let labels = WorktreeLabels(
+            pullRequestNumber: 42, pullRequestTitle: "  Fix the otter\n", branch: "b", directory: "d")
+
+        XCTAssertEqual(labels.pullRequestTitle, "Fix the otter")
+    }
+
+    /// A title without a number has no line to sit on, so it's ignored — the row can't show a bare title.
+    func testTitleWithoutNumberIsIgnored() {
+        let labels = WorktreeLabels(pullRequestTitle: "Orphan", branch: "b", directory: "d")
+
+        XCTAssertNil(labels.pullRequest)
+        XCTAssertNil(labels.pullRequestTitle)
     }
 }

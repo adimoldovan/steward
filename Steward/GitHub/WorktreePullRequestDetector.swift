@@ -1,8 +1,8 @@
 import Foundation
 
 /// Caches the pull request (if any) tracked by each git worktree's branch so a worktree sidebar row can
-/// show a `PR #NNN` line with a merged/closed badge (f-116, f-119) without shelling out to `gh` on the
-/// main thread during layout.
+/// show a `#NNN <title>` line with a merged/closed badge (f-116, f-119, f-191) without shelling out to
+/// `gh` on the main thread during layout.
 ///
 /// Mirrors `WorktreeBranchDetector`: detection runs only at explicit refresh points — the list
 /// loading/changing, the app returning to the foreground, and after a real branch change — off the main

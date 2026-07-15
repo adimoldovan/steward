@@ -73,7 +73,7 @@ struct WorkspaceListView: View {
     /// rename completes and whenever `branchWatcher` sees a `.git` branch-ref change.
     @StateObject private var branchDetector = WorktreeBranchDetector()
 
-    /// Caches each worktree's open PR (f-116) so a worktree row can show a `PR #NNN` line without
+    /// Caches each worktree's open PR (f-116) so a worktree row can show a `#NNN <title>` line without
     /// shelling out to `gh` per render. Refreshed at the same coarse points as the branch labels — the
     /// list loading/changing, the app returning to the foreground, and after a real branch change — but
     /// never on the noisy `.git` watcher (a `gh` call is network-heavy) and never on a timer. Matched by
@@ -81,7 +81,7 @@ struct WorkspaceListView: View {
     @StateObject private var pullRequestDetector = WorktreePullRequestDetector()
 
     /// Polls the GitHub Actions CI status of each worktree whose branch has an *open* PR (f-118) so its
-    /// row can show a green/yellow/red dot after the `PR #NNN` line. Unlike the PR detector this one runs
+    /// row can show a green/yellow/red dot leading the PR line. Unlike the PR detector this one runs
     /// a timer (CI changes during a run); it's fed the branch map and the PR map so it only polls open-PR
     /// worktrees, and it's paused while the app is inactive.
     @StateObject private var ciStatusDetector = WorktreeCIStatusDetector()
@@ -1308,13 +1308,13 @@ private struct WorktreeRow: View {
     let branch: String?
 
     /// The PR on this worktree's branch (f-116), detected by `WorktreePullRequestDetector` — nil when
-    /// the branch has no PR. Adds a `PR #NNN` line above the branch (with a `Merged`/`Closed` badge once
-    /// it's no longer open, f-119) and an "Open Pull Request" context-menu item.
+    /// the branch has no PR. Adds a `#NNN <title>` line above the branch (f-191, led by a `Merged`/
+    /// `Closed` badge once it's no longer open, f-119) and an "Open Pull Request" context-menu item.
     let pullRequest: WorktreePullRequest?
 
     /// The GitHub Actions CI status of this worktree's open PR (f-118), polled by number by
     /// `WorktreeCIStatusDetector` — nil when there's no open PR or it has no Actions checks. Drives a
-    /// green/yellow/red dot after the `PR #NNN` line.
+    /// green/yellow/red dot leading the PR line.
     let ciStatus: WorktreeCIStatus?
 
     /// The row's "Check PR State" manual override (f-118/f-119): re-discover the PR number/state and
@@ -1350,11 +1350,12 @@ private struct WorktreeRow: View {
     /// Observed so the status dot tracks this worktree's own session, exactly like `WorkspaceRow`.
     @ObservedObject private var sessions = TerminalSessionManager.shared
 
-    /// The row's PR/branch/directory lines — a `PR #NNN` line when the branch has an open PR (f-116),
-    /// the branch, plus the directory name only when it differs (#72).
+    /// The row's PR/branch/directory lines — a `#NNN <title>` line when the branch has a PR (f-116,
+    /// f-191), the branch, plus the directory name only when it differs (#72).
     private var labels: WorktreeLabels {
         WorktreeLabels(
-            pullRequestNumber: pullRequest?.number, branch: branch, directory: worktree.name)
+            pullRequestNumber: pullRequest?.number, pullRequestTitle: pullRequest?.title,
+            branch: branch, directory: worktree.name)
     }
 
     var body: some View {
@@ -1376,21 +1377,35 @@ private struct WorktreeRow: View {
                 // inner `if let` on the state always resolves alongside it.
                 if let pullRequestText = labels.pullRequest {
                     HStack(spacing: 4) {
-                        Text(pullRequestText)
-                            .font(.callout)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        // The CI dot sits right after the number (f-118): green passed, yellow running,
-                        // red failed. Absent when there's no open-PR Actions run to report.
-                        if let ciStatus {
+                        // The indicator leads the line (f-191): the state badge for a merged/closed PR,
+                        // else the CI dot (f-118) — green passed, yellow running, red failed. The two never
+                        // co-occur (a non-open PR's rollup isn't reduced, so `ciStatus` is nil); the badge
+                        // still wins if they ever did, being the terminal fact about the PR. It keeps the
+                        // number's layout priority so a long title compresses instead of clipping it to
+                        // `Merg…` — the dot needs none, having a fixed frame.
+                        if let state = pullRequest?.state, let badge = state.badgeLabel {
+                            PullRequestBadge(text: badge, tint: badgeTint(for: state))
+                                .layoutPriority(1)
+                        } else if let ciStatus {
                             Circle()
                                 .fill(ciColor(for: ciStatus))
                                 .frame(width: 7, height: 7)
                                 .accessibilityLabel(ciLabel(for: ciStatus))
                                 .help(ciLabel(for: ciStatus))
                         }
-                        if let state = pullRequest?.state, let badge = state.badgeLabel {
-                            PullRequestBadge(text: badge, tint: badgeTint(for: state))
+                        Text(pullRequestText)
+                            .font(.callout)
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                        // The title (f-191) says what the PR is *for*. It's the line's flexible part:
+                        // secondary and tail-truncated, so a long title gives way rather than squeezing
+                        // the number and indicator that identify the row.
+                        if let title = labels.pullRequestTitle {
+                            Text(title)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                         }
                     }
                 }

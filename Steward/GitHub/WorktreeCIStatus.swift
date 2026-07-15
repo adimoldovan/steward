@@ -1,7 +1,7 @@
 import Foundation
 
 /// The GitHub Actions CI outcome for a worktree's open pull request (f-118), shown as a colored dot
-/// right after the `PR #NNN` line on the worktree's sidebar row: green when the run passed, yellow
+/// leading the PR line on the worktree's sidebar row (f-191): green when the run passed, yellow
 /// while it's running, red when it failed. Absent (no dot) when the PR has no GitHub Actions checks.
 ///
 /// A plain `Sendable` value (no view or process coupling) so the off-main poller can carry it across

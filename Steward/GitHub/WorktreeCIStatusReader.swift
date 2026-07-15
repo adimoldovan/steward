@@ -1,7 +1,7 @@
 import Foundation
 
 /// Polls one pull request *by number* (f-118, f-119) for a worktree sidebar row: its GitHub Actions CI
-/// status (the colored dot after the `PR #NNN` line) and its current lifecycle state (the Merged/Closed
+/// status (the colored dot leading the PR line) and its current lifecycle state (the Merged/Closed
 /// badge). One `gh pr view <number>` per open-PR worktree — keyed off the PR number the row already knows
 /// from discovery — via `LoginShellCLI`, the shared runner the other GitHub readers use.
 ///
@@ -18,10 +18,11 @@ import Foundation
 /// are re-read here (via `WorktreeCIStatusDetector`) rather than waiting for the next discovery pass.
 enum WorktreeCIStatusReader {
     /// The fields the view requests. `statusCheckRollup` is `gh`'s per-PR array of check runs and legacy
-    /// statuses (reduced to the dot); `state` drives the Merged/Closed badge; `number`/`url`/`headRefName`
-    /// let the poll republish a complete, fresher `WorktreePullRequest`. `--json` makes `gh` emit the
-    /// machine-readable object `parse` decodes.
-    static let jsonFields = "number,url,headRefName,state,statusCheckRollup"
+    /// statuses (reduced to the dot); `state` drives the Merged/Closed badge; `number`/`title`/`url`/
+    /// `headRefName` let the poll republish a complete, fresher `WorktreePullRequest` — the row prefers the
+    /// poll's PR over the discovered one, so dropping `title` here would blank the title (f-191) on the
+    /// next tick. `--json` makes `gh` emit the machine-readable object `parse` decodes.
+    static let jsonFields = "number,title,url,headRefName,state,statusCheckRollup"
 
     /// View PR `number`'s state and check rollup. `gh` is the per-workspace `resolvedGhCommand` (e.g.
     /// `ghe` for enterprise). Pure, so it's unit-testable without shelling out.
@@ -82,14 +83,16 @@ struct WorktreeCIPoll: Equatable, Sendable {
 /// doesn't count toward the status. Field names match `gh`'s JSON keys so a plain `JSONDecoder` maps them.
 struct PullRequestChecks: Decodable {
     let number: Int
+    let title: String
     let url: URL
     let headRefName: String
     let state: WorktreePullRequestState
     let statusCheckRollup: [Lenient<CIStatusCheck>]
 
-    /// The fresh PR value for the row (`PR #NNN` line, Merged/Closed badge, "Open Pull Request" menu).
+    /// The fresh PR value for the row (`#NNN <title>` line, Merged/Closed badge, "Open Pull Request" menu).
     var pullRequest: WorktreePullRequest {
-        WorktreePullRequest(number: number, url: url, headRefName: headRefName, state: state)
+        WorktreePullRequest(
+            number: number, title: title, url: url, headRefName: headRefName, state: state)
     }
 
     /// The GitHub Actions dot status, or nil for no dot. Only an *open* PR gets a dot: a merged/closed
