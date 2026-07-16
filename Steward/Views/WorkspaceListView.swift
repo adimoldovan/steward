@@ -486,7 +486,11 @@ struct WorkspaceListView: View {
                 // branch hasn't been read yet (or is detached, where there's no branch to move).
                 onRename: store.canMutate && branch != nil ? { beginRename(worktree) } : nil,
                 isRenaming: worktrees.renamingBranchIDs.contains(worktree.id),
-                autoPullStatus: autoPull.statusByID[worktree.id]
+                autoPullStatus: autoPull.statusByID[worktree.id],
+                // Manual work-status (f-199): set/cleared straight on the model. Nil (submenu hidden) while
+                // the config is unparseable, matching the other mutating menu items.
+                onSetWorkStatus: store.canMutate
+                    ? { store.setWorkStatus($0, for: worktree.id) } : nil
             )
         }
     }
@@ -1360,6 +1364,13 @@ private struct WorktreeRow: View {
     /// show (idle, or cleared by the last successful pull).
     let autoPullStatus: AutoPullStatus?
 
+    /// Sets (or, with `nil`, clears) this worktree's manual work-status (f-199). Invoked from three
+    /// surfaces: the "Set Status" submenu's Picker (set), the top-level "Clear Status" menu item, and a
+    /// click on the row glyph (both clear). Itself nil while the config is unparseable — which disables all
+    /// three at once (submenu hidden, clear item hidden, glyph display-only) — since the mutation would
+    /// no-op behind `canMutate`, so offering it would silently discard the choice.
+    let onSetWorkStatus: ((WorkStatus?) -> Void)?
+
     /// Observed so the status dot tracks this worktree's own session, exactly like `WorkspaceRow`.
     @ObservedObject private var sessions = TerminalSessionManager.shared
 
@@ -1440,6 +1451,27 @@ private struct WorktreeRow: View {
 
             Spacer(minLength: 8)
 
+            // The manual work-status glyph (f-199), shown only once a status is set. Sits outside the
+            // rename/recheck spinners so it stays visible through those, tinted so "waiting on author",
+            // "waiting on CI", and "later" read apart at a glance; the label carries the meaning for
+            // VoiceOver and the tooltip. When the config is mutable it doubles as a one-click "clear" —
+            // clicking it drops the status, the quickest way to dismiss a resolved reminder; while the
+            // config is unparseable (`onSetWorkStatus` nil) it stays a plain, display-only glyph.
+            if let workStatus = worktree.workStatus {
+                if let onSetWorkStatus {
+                    Button { onSetWorkStatus(nil) } label: {
+                        workStatusGlyph(for: workStatus)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("\(workStatus.displayName) — click to clear")
+                    .accessibilityLabel("Clear status: \(workStatus.displayName)")
+                } else {
+                    workStatusGlyph(for: workStatus)
+                        .help(workStatus.displayName)
+                        .accessibilityLabel("Status: \(workStatus.displayName)")
+                }
+            }
+
             if isRenaming {
                 ProgressView()
                     .controlSize(.small)
@@ -1463,6 +1495,35 @@ private struct WorktreeRow: View {
         .contextMenu {
             Button("Set to Idle", action: sendToIdle)
                 .disabled(!status.isRunning)
+            // Manual work-status (f-199): a "what am I waiting on" reminder pinned to the worktree — a
+            // submenu of the fixed statuses, with "Clear Status" hoisted to the top level (next to it, not
+            // buried in the submenu) so clearing is one click away, and shown only when a status is set.
+            // Present only while the config is mutable (`setWorkStatus` no-ops behind `canMutate`, so a
+            // hidden save would silently drop the choice).
+            if let onSetWorkStatus {
+                Divider()
+                Menu {
+                    // An inline Picker renders the statuses as a radio group, so the active one carries a
+                    // checkmark — the menu shows *which* status is set, not just the row glyph. Selecting a
+                    // status sets it; the top-level "Clear Status" maps to nil, which the Picker reflects by
+                    // leaving every row unchecked (no tag matches a nil selection).
+                    Picker("Status", selection: Binding(
+                        get: { worktree.workStatus },
+                        set: { onSetWorkStatus($0) }
+                    )) {
+                        ForEach(WorkStatus.allCases, id: \.self) { workStatus in
+                            Label(workStatus.displayName, systemImage: workStatus.systemImage)
+                                .tag(Optional(workStatus))
+                        }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label("Set Status", systemImage: "flag")
+                }
+                if worktree.workStatus != nil {
+                    Button("Clear Status") { onSetWorkStatus(nil) }
+                }
+            }
             // The PR "link" (f-116): opens the pull request in the browser. A menu item rather than a
             // clickable label keeps the PR line's style identical to the branch's and out of the way of
             // row selection. Present only when the branch has an open PR.
@@ -1563,6 +1624,26 @@ private struct WorktreeRow: View {
         case .running: return "CI running"
         case .failed: return "CI failed"
         }
+    }
+
+    /// The work-status glyph's tint (f-199): orange for the author wait (blocked on someone else), blue for
+    /// the CI wait (blocked on automation), gray for the parked-for-later status (deferred, not urgent).
+    /// Exhaustive `switch` — matching the PR/CI helpers above — so a new `WorkStatus` case is a compile
+    /// error here rather than a silently-untinted glyph.
+    private func workStatusTint(for status: WorkStatus) -> Color {
+        switch status {
+        case .waitingForAuthorReply: return .orange
+        case .waitingForCI: return .blue
+        case .workOnItLater: return .gray
+        }
+    }
+
+    /// The tinted work-status glyph (f-199), shared by the clickable clear-button and the display-only
+    /// fallback so both render identically — only the interaction and labels around it differ.
+    private func workStatusGlyph(for status: WorkStatus) -> some View {
+        Image(systemName: status.systemImage)
+            .font(.caption)
+            .foregroundStyle(workStatusTint(for: status))
     }
 }
 

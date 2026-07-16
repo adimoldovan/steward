@@ -150,4 +150,20 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(absent.browserURL)
         XCTAssertEqual(absent.resolvedBrowserURL, "about:blank")
     }
+
+    /// `WorkStatus`'s raw values are the persisted config tokens (f-199) — the on-disk schema — so a rename
+    /// would silently break existing `workspaces.json` files. This pins them, and pins that every case has
+    /// a distinct, non-empty display name and glyph the menu/row read.
+    func testWorkStatusTokensAndPresentationAreStable() {
+        XCTAssertEqual(WorkStatus.waitingForAuthorReply.rawValue, "waiting-for-author-reply")
+        XCTAssertEqual(WorkStatus.waitingForCI.rawValue, "waiting-for-ci")
+        XCTAssertEqual(WorkStatus.workOnItLater.rawValue, "work-on-it-later")
+
+        let names = WorkStatus.allCases.map(\.displayName)
+        let glyphs = WorkStatus.allCases.map(\.systemImage)
+        XCTAssertFalse(names.contains(where: \.isEmpty))
+        XCTAssertFalse(glyphs.contains(where: \.isEmpty))
+        XCTAssertEqual(Set(names).count, WorkStatus.allCases.count, "display names are distinct")
+        XCTAssertEqual(Set(glyphs).count, WorkStatus.allCases.count, "glyphs are distinct")
+    }
 }

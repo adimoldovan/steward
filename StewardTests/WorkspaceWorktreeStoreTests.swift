@@ -385,6 +385,102 @@ final class WorkspaceWorktreeStoreTests: XCTestCase {
         XCTAssertTrue(onDisk.contains("archivedAt"), "archived worktree encodes archivedAt")
     }
 
+    // MARK: - Work status (f-199)
+
+    /// `setWorkStatus` pins a manual status on the targeted worktree and it round-trips through a reload;
+    /// a sibling worktree is untouched (no status leaks onto it).
+    func testSetWorkStatusPersistsAcrossReload() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "wt1", of: "repo"))
+        store.addWorktree(worktree(id: "wt2", of: "repo"))
+
+        store.setWorkStatus(.waitingForCI, for: "wt1")
+
+        let reloaded = WorkspaceStore(configURL: configURL).workspaces
+        XCTAssertEqual(reloaded.first { $0.id == "wt1" }?.workStatus, .waitingForCI)
+        XCTAssertNil(reloaded.first { $0.id == "wt2" }?.workStatus)
+    }
+
+    /// `setWorkStatus(nil, …)` clears a previously-set status — the "Clear Status" menu action — and the
+    /// cleared state persists (the key is dropped, not stored as null).
+    func testClearWorkStatusRemovesIt() throws {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "wt", of: "repo"))
+        store.setWorkStatus(.waitingForAuthorReply, for: "wt")
+
+        store.setWorkStatus(nil, for: "wt")
+
+        XCTAssertNil(store.workspaces.first { $0.id == "wt" }?.workStatus)
+        let onDisk = try String(contentsOf: configURL, encoding: .utf8)
+        XCTAssertFalse(onDisk.contains("workStatus"), "cleared status drops the key")
+        XCTAssertNil(WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "wt" }?.workStatus)
+    }
+
+    /// The lowercase config tokens decode to their `WorkStatus` cases, so a hand-edited config reads
+    /// naturally.
+    func testWorkStatusTokensDecodeFromConfig() throws {
+        try writeConfig("""
+        { "workspaces": [
+          { "id": "repo", "name": "Repo", "path": "~/repo" },
+          { "id": "a", "name": "A", "path": "~/a", "parentID": "repo",
+            "workStatus": "waiting-for-author-reply" },
+          { "id": "b", "name": "B", "path": "~/b", "parentID": "repo",
+            "workStatus": "waiting-for-ci" },
+          { "id": "c", "name": "C", "path": "~/c", "parentID": "repo",
+            "workStatus": "work-on-it-later" }
+        ] }
+        """)
+
+        let byID = Dictionary(
+            uniqueKeysWithValues: WorkspaceStore(configURL: configURL).workspaces.map { ($0.id, $0) })
+        XCTAssertEqual(byID["a"]?.workStatus, .waitingForAuthorReply)
+        XCTAssertEqual(byID["b"]?.workStatus, .waitingForCI)
+        XCTAssertEqual(byID["c"]?.workStatus, .workOnItLater)
+        // Every case has a token covered above — a case added without extending this test is caught here.
+        XCTAssertEqual(WorkStatus.allCases.count, 3)
+    }
+
+    /// A config without a `workStatus` key decodes to nil (no status) — the no-migration path for
+    /// hand-written/older configs, and the key is not emitted for a worktree that never set one.
+    func testAbsentWorkStatusDecodesToNilAndEncodesOnlyWhenSet() throws {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "wt", of: "repo"))
+
+        var onDisk = try String(contentsOf: configURL, encoding: .utf8)
+        XCTAssertFalse(onDisk.contains("workStatus"), "unset worktree should not encode workStatus")
+        XCTAssertNil(store.workspaces.first { $0.id == "wt" }?.workStatus)
+
+        store.setWorkStatus(.workOnItLater, for: "wt")
+        onDisk = try String(contentsOf: configURL, encoding: .utf8)
+        XCTAssertTrue(onDisk.contains("workStatus"), "set worktree encodes workStatus")
+    }
+
+    /// `setWorkStatus` for an unknown id is a no-op — it neither crashes nor rewrites the file.
+    func testSetWorkStatusUnknownIDIsNoOp() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "repo", name: "Repo", path: "~/repo"))
+        store.addWorktree(worktree(id: "wt", of: "repo"))
+
+        store.setWorkStatus(.waitingForCI, for: "missing")
+
+        XCTAssertNil(WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "wt" }?.workStatus)
+    }
+
+    /// `setWorkStatus` is refused while the config is unparseable, like the other mutations: the
+    /// recoverable hand-edit on disk is never clobbered.
+    func testSetWorkStatusIsRefusedWhileConfigUnparseable() throws {
+        try writeConfig("{ not valid json5 [")
+        let store = WorkspaceStore(configURL: configURL)
+        XCTAssertFalse(store.canMutate)
+
+        store.setWorkStatus(.waitingForCI, for: "wt")
+
+        XCTAssertEqual(try String(contentsOf: configURL, encoding: .utf8), "{ not valid json5 [")
+    }
+
     // MARK: - Encoding
 
     /// A saved top-level workspace must NOT emit `"parentID": null` — the field is absent so

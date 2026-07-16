@@ -109,6 +109,15 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// worktree and in older configs, so it decodes to nil, which reads as false via `isPlainWorktree`.
     var plainWorktree: Bool?
 
+    /// A manual "what am I waiting on" marker the user sets on a worktree from its right-click menu
+    /// (f-199) — waiting on the PR author's reply, waiting on CI, or deferred to work on later — shown
+    /// as a small tinted glyph on the row. Unlike branch/PR/CI state (detected and cached off-model),
+    /// this is set by hand and persisted, so it lives here alongside `archivedAt`. Only ever set on a
+    /// worktree (a workspace with a `parentID`); the sidebar exposes the menu on worktree rows only.
+    /// Absent in hand-written/older configs, and cleared by the menu's "Clear Status", so it decodes to
+    /// nil (no status) without a format migration.
+    var workStatus: WorkStatus?
+
     init(
         id: String = UUID().uuidString,
         name: String,
@@ -126,7 +135,8 @@ struct Workspace: Identifiable, Codable, Hashable {
         archivedAt: Date? = nil,
         autoPullOnActivate: Bool? = nil,
         browserURL: String? = nil,
-        plainWorktree: Bool? = nil
+        plainWorktree: Bool? = nil,
+        workStatus: WorkStatus? = nil
     ) {
         self.id = id
         self.name = name
@@ -145,6 +155,7 @@ struct Workspace: Identifiable, Codable, Hashable {
         self.autoPullOnActivate = autoPullOnActivate
         self.browserURL = browserURL
         self.plainWorktree = plainWorktree
+        self.workStatus = workStatus
     }
 
     /// Whether this worktree is archived (#89) — has an `archivedAt` timestamp. Archived worktrees are
@@ -405,6 +416,43 @@ enum Editor: String, Codable, CaseIterable {
     case obsidian
     case textmate
     case noEditor = "none"
+}
+
+/// A manual work-status a user pins to a worktree from its right-click menu (f-199): a reminder of what
+/// that worktree is blocked on or parked for, set by hand rather than detected. `waitingForAuthorReply`
+/// (blocked on the PR author responding), `waitingForCI` (blocked on checks finishing), `workOnItLater`
+/// (parked, come back to it). Clearing the status is modelled as `nil` on `Workspace.workStatus`, not a
+/// case here — the same `Optional.none` trap `PullRequestFilter`/`Editor` document.
+///
+/// The raw values are lowercase config tokens (`"waiting-for-author-reply"` …), so the hand-edited
+/// `workspaces.json` reads naturally; `CaseIterable` feeds the "Set Status" menu. `displayName` and
+/// `systemImage` are the status's identity — both the menu item and the row glyph read them, so they live
+/// on the model. The glyph's *tint* stays in the view (an exhaustive `switch`), matching how the PR badge
+/// keeps `badgeLabel` on the enum but `badgeTint(for:)` in the row.
+enum WorkStatus: String, Codable, CaseIterable {
+    case waitingForAuthorReply = "waiting-for-author-reply"
+    case waitingForCI = "waiting-for-ci"
+    case workOnItLater = "work-on-it-later"
+
+    /// Human label for the menu item and the row glyph's tooltip/VoiceOver — the raw values are config
+    /// tokens, which read wrong as UI text.
+    var displayName: String {
+        switch self {
+        case .waitingForAuthorReply: return "Waiting for Author Reply"
+        case .waitingForCI: return "Waiting for CI"
+        case .workOnItLater: return "Work on It Later"
+        }
+    }
+
+    /// The SF Symbol shown both in the "Set Status" menu item and, once set, on the worktree row: a reply
+    /// bubble for the author wait, gears for the CI wait, a clock for the parked-for-later status.
+    var systemImage: String {
+        switch self {
+        case .waitingForAuthorReply: return "ellipsis.bubble"
+        case .waitingForCI: return "gearshape.2"
+        case .workOnItLater: return "clock"
+        }
+    }
 }
 
 /// Top-level shape of `workspaces.json`: `{ "workspaces": [ … ] }`, plus an optional

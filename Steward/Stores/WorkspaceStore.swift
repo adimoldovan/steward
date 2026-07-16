@@ -201,6 +201,16 @@ final class WorkspaceStore: ObservableObject {
         save()
     }
 
+    /// Set (or, with `nil`, clear) the manual work-status of the worktree with `id` (f-199) and persist —
+    /// the "Set Status"/"Clear Status" right-click actions. No-op if the id isn't present, or while
+    /// `canMutate` is false (the unparseable-config guard the other mutations share). Passing the value
+    /// already held is harmless: it re-saves the same file.
+    func setWorkStatus(_ status: WorkStatus?, for id: Workspace.ID) {
+        guard canMutate, let index = workspaces.firstIndex(where: { $0.id == id }) else { return }
+        workspaces[index].workStatus = status
+        save()
+    }
+
     /// Retention window before an archived worktree (#89) is permanently deleted: one week.
     static let archiveRetention: TimeInterval = 7 * 24 * 60 * 60
 
