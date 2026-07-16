@@ -38,11 +38,46 @@ final class NewWorktreeSheetTests: XCTestCase {
         XCTAssertEqual(filtered.map(\.number), [11])
     }
 
-    func testFilterPullRequestsMatchesTitleAndNumber() {
-        let prs = [pullRequest(7, "Refactor parser"), pullRequest(8, "Bump deps")]
-        XCTAssertEqual(NewWorktreeSheet.filterPullRequests(prs, search: "parser").map(\.number), [7])
-        XCTAssertEqual(NewWorktreeSheet.filterPullRequests(prs, search: "8").map(\.number), [8])
-        XCTAssertEqual(NewWorktreeSheet.filterPullRequests(prs, search: "").count, 2)
+    // MARK: - PR selection resolution (f-196)
+
+    /// An empty search box resolves the selection against the default `.mine` list.
+    func testResolvePullRequestUsesMineListWhenSearchEmpty() {
+        let mine = GitHubPullRequestsResult.pullRequests([pullRequest(5, "Mine")])
+        let resolved = NewWorktreeSheet.resolvePullRequest(
+            url: pullRequest(5, "Mine").url, search: "  ", mine: mine, found: nil)
+        XCTAssertEqual(resolved?.number, 5)
+    }
+
+    /// A non-empty query resolves against the search results, not the `.mine` list — so a PR selected from
+    /// `.mine` and then searched away no longer resolves (Create disables instead of acting on a hidden PR).
+    func testResolvePullRequestIgnoresMineOnceSearching() {
+        let mine = GitHubPullRequestsResult.pullRequests([pullRequest(5, "Mine")])
+        let found = GitHubPullRequestsResult.pullRequests([pullRequest(9, "Other")])
+        XCTAssertNil(
+            NewWorktreeSheet.resolvePullRequest(
+                url: pullRequest(5, "Mine").url, search: "other", mine: mine, found: found),
+            "a mine-list pick isn't creatable once a search replaces the visible list")
+        XCTAssertEqual(
+            NewWorktreeSheet.resolvePullRequest(
+                url: pullRequest(9, "Other").url, search: "other", mine: mine, found: found)?.number,
+            9)
+    }
+
+    /// While searching, a nil/unavailable search result (loading, or the box just cleared) resolves to
+    /// nothing — no stale selection leaks through.
+    func testResolvePullRequestNilWhenSearchResultUnavailable() {
+        let mine = GitHubPullRequestsResult.pullRequests([pullRequest(5, "Mine")])
+        XCTAssertNil(NewWorktreeSheet.resolvePullRequest(
+            url: pullRequest(5, "Mine").url, search: "x", mine: mine, found: nil))
+        XCTAssertNil(NewWorktreeSheet.resolvePullRequest(
+            url: pullRequest(5, "Mine").url, search: "x", mine: mine, found: .unavailable("nope")))
+    }
+
+    /// No selection resolves to nothing regardless of the lists.
+    func testResolvePullRequestNilWhenNothingSelected() {
+        let mine = GitHubPullRequestsResult.pullRequests([pullRequest(5, "Mine")])
+        XCTAssertNil(NewWorktreeSheet.resolvePullRequest(
+            url: nil, search: "", mine: mine, found: nil))
     }
 
     // MARK: - Refresh-button name suggestion (f-121)

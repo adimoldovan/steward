@@ -39,6 +39,10 @@ struct NewWorktreeSheet: View {
     let showsPullRequests: Bool
     /// Fetches the repo's pull requests. Runs `gh`; may report `.unavailable` for a non-GitHub repo.
     let fetchPullRequests: () async -> GitHubPullRequestsResult
+    /// Searches the repo's open pull requests for a query, across all authors (f-196) — used when the PR
+    /// search box is non-empty so a PR can be found even under a `.mine` filter (whose default list only
+    /// shows the user's own PRs). Runs `gh`; injected so the sheet stays reader-independent.
+    let searchPullRequests: (String) async -> GitHubPullRequestsResult
     /// Loads the set of names already taken (worktree children, local branches, sibling folders) so
     /// the editable blank/prompt names can be validated for collisions. Async (one git call); until it
     /// resolves the sheet validates format only.
@@ -73,6 +77,10 @@ struct NewWorktreeSheet: View {
     @State private var pullRequestResult: GitHubPullRequestsResult?
     @State private var pullRequestSearch = ""
     @State private var selectedPullRequestURL: URL?
+    // The server-side search results (f-196), shown while the search box is non-empty. nil means no
+    // search has resolved yet for the current query — the results area shows a spinner. Kept distinct
+    // from `pullRequestResult` (the default `.mine` list) so clearing the box restores that list.
+    @State private var pullRequestSearchResult: GitHubPullRequestsResult?
 
     // Bumped by Retry (f-183) to re-fire the load `.task` after a transient failure. Folded into the
     // task's id alongside `tab`, so a retry is just another load generation — fully cancellable on a tab
@@ -104,6 +112,7 @@ struct NewWorktreeSheet: View {
         showsIssues: Bool,
         showsPullRequests: Bool,
         fetchPullRequests: @escaping () async -> GitHubPullRequestsResult,
+        searchPullRequests: @escaping (String) async -> GitHubPullRequestsResult,
         loadUsedNames: @escaping () async -> Set<String>,
         isLinearConfigured: @escaping () -> Bool,
         saveLinearKey: @escaping (String) -> Void,
@@ -116,6 +125,7 @@ struct NewWorktreeSheet: View {
         self.showsIssues = showsIssues
         self.showsPullRequests = showsPullRequests
         self.fetchPullRequests = fetchPullRequests
+        self.searchPullRequests = searchPullRequests
         self.loadUsedNames = loadUsedNames
         self.isLinearConfigured = isLinearConfigured
         self.saveLinearKey = saveLinearKey
@@ -169,6 +179,9 @@ struct NewWorktreeSheet: View {
         .frame(width: 520, height: 460)
         .task { usedNames = await loadUsedNames() }
         .task(id: LoadKey(tab: tab, attempt: loadAttempt)) { await loadForCurrentTab() }
+        // Server-side PR search (f-196), keyed on the trimmed query so each edit cancels the previous
+        // task — a built-in debounce with the sleep below, and cancellation of any in-flight `gh` call.
+        .task(id: pullRequestSearch.trimmingCharacters(in: .whitespaces)) { await runPullRequestSearch() }
     }
 
     private var header: some View {
@@ -273,36 +286,73 @@ struct NewWorktreeSheet: View {
         case nil:
             loadingState
         case .unavailable(let message):
+            // A failed initial load is a repo/`gh` problem (not a GitHub repo, gh missing) — search
+            // wouldn't work either, so offer Retry rather than a search box.
             unavailableState("No Pull Requests", "exclamationmark.bubble", message) {
                 pullRequestResult = nil
                 loadAttempt += 1
             }
-        case .pullRequests(let prs):
-            if prs.isEmpty {
-                emptyState(
-                    "No Pull Requests", "checkmark.circle",
-                    "This repository has no open pull requests to check out.")
+        case .pullRequests(let mine):
+            // The search box is always available now (f-196): even with no PRs of my own, I can search
+            // across all authors. Empty box shows my default list; typing switches to server results.
+            VStack(spacing: 6) {
+                searchField($pullRequestSearch, placeholder: "Search all pull requests")
+                pullRequestResults(mine: mine)
+            }
+        }
+    }
+
+    /// The PR list area below the search box (f-196). With an empty query it shows my default `.mine`
+    /// list (or a hint when I have none); once I type, it shows the server-side search across all authors,
+    /// with its own loading / no-matches / unavailable states.
+    @ViewBuilder
+    private func pullRequestResults(mine: [GitHubPullRequest]) -> some View {
+        if pullRequestSearch.trimmingCharacters(in: .whitespaces).isEmpty {
+            if mine.isEmpty {
+                noPullRequestsHint
             } else {
-                let filtered = Self.filterPullRequests(prs, search: pullRequestSearch)
-                VStack(spacing: 6) {
-                    searchField($pullRequestSearch, placeholder: "Search pull requests")
-                    if filtered.isEmpty {
-                        noMatches(pullRequestSearch)
-                    } else {
-                        List(filtered, selection: $selectedPullRequestURL) { pr in
-                            HStack(spacing: 6) {
-                                Image(systemName: "arrow.triangle.branch")
-                                    .foregroundStyle(pr.isDraft ? Color.secondary : Color.green).font(.caption)
-                                Text("#\(pr.number)").fontWeight(.medium)
-                                Text(pr.title).lineLimit(1).foregroundStyle(.secondary)
-                            }
-                            .tag(pr.url)
-                        }
-                        .listStyle(.bordered)
-                    }
+                pullRequestList(mine)
+            }
+        } else {
+            switch pullRequestSearchResult {
+            case nil:
+                loadingState
+            case .unavailable(let message):
+                errorHint(message)
+            case .pullRequests(let found):
+                if found.isEmpty {
+                    noMatches(pullRequestSearch)
+                } else {
+                    pullRequestList(found)
                 }
             }
         }
+    }
+
+    private func pullRequestList(_ prs: [GitHubPullRequest]) -> some View {
+        List(prs, selection: $selectedPullRequestURL) { pr in
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.triangle.branch")
+                    .foregroundStyle(pr.isDraft ? Color.secondary : Color.green).font(.caption)
+                Text("#\(pr.number)").fontWeight(.medium)
+                Text(pr.title).lineLimit(1).foregroundStyle(.secondary)
+            }
+            .tag(pr.url)
+        }
+        .listStyle(.bordered)
+    }
+
+    /// Shown when the `.mine` filter matches nothing and the search box is still empty — the empty list
+    /// would otherwise read as broken. Points at the search box, which reaches every open PR.
+    private var noPullRequestsHint: some View {
+        VStack {
+            Spacer()
+            Text("None of your pull requests are open here.\nSearch to find one to check out.")
+                .multilineTextAlignment(.center)
+                .font(.callout).foregroundStyle(.secondary)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Prompt
@@ -518,6 +568,21 @@ struct NewWorktreeSheet: View {
         }
     }
 
+    /// A centered inline message for a failed PR search (f-196) — a rate limit or transient `gh` error
+    /// while searching, distinct from the initial-load `unavailableState`. No Retry button: the search
+    /// re-runs whenever the query *changes* (the `.task` is keyed on it), so editing the query recovers;
+    /// the box also stays visible above this, and the empty box always falls back to the loaded `.mine`
+    /// list.
+    private func errorHint(_ message: String) -> some View {
+        VStack {
+            Spacer()
+            Label(message, systemImage: "exclamationmark.triangle")
+                .font(.callout).foregroundStyle(.secondary)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     /// Shown in place of an empty filtered list (f-184) so a search that excludes every row reads as
     /// intentional rather than a broken blank list; the search field above it stays visible to clear.
     private func noMatches(_ search: String) -> some View {
@@ -555,6 +620,28 @@ struct NewWorktreeSheet: View {
         }
     }
 
+    /// Run the server-side PR search (f-196) for the current box contents, debounced. Driven by a
+    /// `.task(id:)` keyed on the trimmed query, so a newer keystroke cancels this task — the sleep
+    /// coalesces bursts of typing into one `gh` call, and the post-fetch cancellation check keeps a
+    /// slower earlier search from overwriting a newer one's result. An empty query clears the results so
+    /// the tab falls back to the default `.mine` list.
+    private func runPullRequestSearch() async {
+        let query = pullRequestSearch.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else {
+            pullRequestSearchResult = nil
+            return
+        }
+        // Debounce: a new edit changes the task id and cancels this sleep before the `gh` call fires.
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled else { return }
+        // Past the debounce, a `gh` call is committed for this query — clear to the spinner while it runs.
+        // Superseded keystrokes never reach here: they change the task id, cancelling this task mid-sleep.
+        pullRequestSearchResult = nil
+        let result = await searchPullRequests(query)
+        guard !Task.isCancelled else { return }
+        pullRequestSearchResult = result
+    }
+
     /// Load a chosen file's contents into the prompt editor (f-120). It's just a convenience prefill for
     /// the textarea: writing `promptContents` fires the editor's `onChange`, which re-derives the name
     /// from the loaded text — the same path typing takes — so there's no separate file/name handling.
@@ -584,6 +671,14 @@ struct NewWorktreeSheet: View {
 
     // MARK: - Create
 
+    /// The PR the selection resolves to, against the *currently displayed* list (f-196) — see
+    /// `resolvePullRequest`. nil when nothing is selected or the selection isn't in the visible list.
+    private var selectedPullRequest: GitHubPullRequest? {
+        Self.resolvePullRequest(
+            url: selectedPullRequestURL, search: pullRequestSearch,
+            mine: pullRequestResult, found: pullRequestSearchResult)
+    }
+
     private var canCreate: Bool {
         switch tab {
         case .blank:
@@ -591,7 +686,10 @@ struct NewWorktreeSheet: View {
         case .issue:
             return selectedIssueNumber != nil
         case .pullRequest:
-            return selectedPullRequestURL != nil
+            // Resolvable, not merely selected: a PR picked from search results but no longer in the
+            // known set (e.g. the box was cleared, dropping those results) can't create — so disable
+            // Create rather than have it silently no-op in `chosenSource`.
+            return selectedPullRequest != nil
         case .prompt:
             return promptHasContents && isNameCreatable(promptName)
         case .linear:
@@ -633,9 +731,7 @@ struct NewWorktreeSheet: View {
                   let issue = issues.first(where: { $0.number == number }) else { return nil }
             return .issue(issue)
         case .pullRequest:
-            guard let url = selectedPullRequestURL,
-                  case .pullRequests(let prs)? = pullRequestResult,
-                  let pr = prs.first(where: { $0.url == url }) else { return nil }
+            guard let pr = selectedPullRequest else { return nil }
             return .pullRequest(pr)
         case .prompt:
             let name = promptName.trimmingCharacters(in: .whitespaces)
@@ -677,6 +773,21 @@ struct NewWorktreeSheet: View {
 
     // MARK: - Pure filtering (unit-tested)
 
+    /// The PR a selection URL resolves to, keyed to whichever list is *on screen* (f-196): the default
+    /// `.mine` list while the search box is empty, otherwise the server search results. Resolving only
+    /// against the visible list keeps Create in step with the selection — a `.mine` pick left behind when
+    /// a search starts, or a search pick after the box is cleared, no longer resolves, so Create disables
+    /// rather than silently creating a worktree for a PR that isn't shown. Pure/static so it's testable.
+    static func resolvePullRequest(
+        url: URL?, search: String,
+        mine: GitHubPullRequestsResult?, found: GitHubPullRequestsResult?
+    ) -> GitHubPullRequest? {
+        guard let url else { return nil }
+        let displayed = search.trimmingCharacters(in: .whitespaces).isEmpty ? mine : found
+        guard case .pullRequests(let prs)? = displayed else { return nil }
+        return prs.first { $0.url == url }
+    }
+
     /// Issues matching `search`: case-insensitive substring over the number and title. Blank search
     /// returns all. Pure/static so the filter is testable without a view.
     static func filterIssues(_ issues: [Issue], search: String) -> [Issue] {
@@ -687,13 +798,4 @@ struct NewWorktreeSheet: View {
         }
     }
 
-    /// Pull requests matching `search`: case-insensitive substring over the number and title. Blank
-    /// search returns all. Pure/static so the filter is testable without a view.
-    static func filterPullRequests(_ prs: [GitHubPullRequest], search: String) -> [GitHubPullRequest] {
-        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !query.isEmpty else { return prs }
-        return prs.filter {
-            "#\($0.number)".contains(query) || $0.title.lowercased().contains(query)
-        }
-    }
 }

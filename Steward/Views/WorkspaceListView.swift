@@ -622,6 +622,14 @@ struct WorkspaceListView: View {
                         filter: parent.resolvedPullRequestsFilter,
                         gh: parent.resolvedGhCommand)
                 },
+                // Server-side PR search (f-196): unlike the default list, it ignores the workspace filter
+                // so a PR by any author can be found and checked out.
+                searchPullRequests: { query in
+                    await GitHubPullRequestsReader.search(
+                        query: query,
+                        workspaceRoot: URL(fileURLWithPath: parent.expandedPath, isDirectory: true),
+                        gh: parent.resolvedGhCommand)
+                },
                 loadUsedNames: { await usedWorktreeNames(for: parent) },
                 // Linear worktree source (f-117): the personal API key lives in the Keychain (global, not
                 // per-workspace), and a looked-up issue resolves to a source-agnostic `Issue`, so Create

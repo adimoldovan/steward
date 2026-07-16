@@ -200,4 +200,33 @@ final class GitHubPullRequestsParserTests: XCTestCase {
         XCTAssertTrue(GitHubPullRequestsReader.reviewRequestedCommand(gh: "ghe").hasPrefix("ghe pr list"))
         XCTAssertFalse(GitHubPullRequestsReader.allCommand(gh: "ghe").contains("gh pr list"))
     }
+
+    // MARK: - search command (f-196)
+
+    /// The New Worktree sheet's search (f-196) lists open PRs across all authors matching the query — the
+    /// repo-scoped `gh pr list` with the user's text handed to `--search` (which matches number/title/body),
+    /// and no `@me` scoping, so it isn't limited to my involvement.
+    func testSearchCommandIsUnscopedOpenSearch() {
+        let command = GitHubPullRequestsReader.searchCommand(query: "login bug", gh: "gh")
+        XCTAssertTrue(command.contains("gh pr list"))
+        XCTAssertTrue(command.contains("--state open"))
+        XCTAssertTrue(command.contains("--search"))
+        XCTAssertTrue(command.contains("login bug"))
+        XCTAssertFalse(command.contains("@me"))
+        XCTAssertTrue(GitHubPullRequestsReader.searchCommand(query: "x", gh: "ghe").hasPrefix("ghe pr list"))
+    }
+
+    /// The query is single-quoted, so shell metacharacters the user types (quotes, `$(…)`, `;`) reach `gh`
+    /// verbatim as one argument and can't break out of the command string (`sh -c` runs it).
+    func testSearchCommandQuotesTheQuery() {
+        // A double quote and `;` have no special meaning inside single quotes, so the whole query is one
+        // single-quoted word after --search — asserted as a literal so a regression in the quoting rule fails.
+        let command = GitHubPullRequestsReader.searchCommand(query: "a\"; echo hi", gh: "gh")
+        XCTAssertTrue(command.contains("--search 'a\"; echo hi'"))
+
+        // An embedded single quote must be closed, escaped, and reopened (`'\''`) — the POSIX idiom — so it
+        // can't terminate the quoting early. `it's` → `'it'\''s'`.
+        let withApostrophe = GitHubPullRequestsReader.searchCommand(query: "it's", gh: "gh")
+        XCTAssertTrue(withApostrophe.contains("--search 'it'\\''s'"))
+    }
 }

@@ -55,6 +55,16 @@ enum GitHubPullRequestsReader {
         "\(gh) pr list --state open --search \"review-requested:@me\" --json \(jsonFields) --limit \(listLimit)"
     }
 
+    /// Open PRs on this repo matching the user's free-text `query`, regardless of author — the search
+    /// behind the New Worktree sheet's PR box (f-196), so a PR can be found even when the workspace filter
+    /// scopes the pane (and the sheet's default list) to `.mine`. GitHub's `--search` matches the query
+    /// against a PR's number, title, and body, so a number, `#number`, or title words all resolve. The
+    /// query is single-quoted (`sh -c` runs the command) so whatever the user types reaches `gh` as one
+    /// argument and can't break out of the shell string.
+    static func searchCommand(query: String, gh: String) -> String {
+        "\(gh) pr list --state open --search \(ShellQuoting.singleQuoted(query)) --json \(jsonFields) --limit \(listLimit)"
+    }
+
     /// One search's outcome: its PRs, or a one-line reason for the empty state. (A plain enum rather
     /// than `Result`, whose `Failure` must be an `Error` — here the failure is just a message.)
     private enum Fetch {
@@ -93,6 +103,20 @@ enum GitHubPullRequestsReader {
         }
 
         return .pullRequests(merge(primary: primaryPRs, reviewRequested: reviewPRs))
+    }
+
+    /// Search the repo `workspaceRoot` belongs to for open PRs matching `query`, across all authors
+    /// (f-196) — the New Worktree sheet uses this when its search box is non-empty so a PR can be checked
+    /// out even under a `.mine` filter. One `gh` query (no review-requested pass: the sheet's PR rows show
+    /// no review badge), sorted newest-updated first via `merge`. Runs off the main thread and resumes on
+    /// the caller's actor.
+    static func search(
+        query: String, workspaceRoot: URL, gh: String
+    ) async -> GitHubPullRequestsResult {
+        switch await fetch(searchCommand(query: query, gh: gh), workspaceRoot: workspaceRoot) {
+        case .success(let prs): return .pullRequests(merge(primary: prs, reviewRequested: []))
+        case .failure(let message): return .unavailable(message)
+        }
     }
 
     /// The primary `gh pr list` command for `filter` (#99): the whole open-PR list in `.all` mode, or the
