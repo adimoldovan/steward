@@ -57,13 +57,21 @@ struct GitFileStatus: Identifiable, Hashable {
         repositoryRoot.appendingPathComponent(path)
     }
 
-    /// Whether opening this entry in the viewer makes sense. A deleted file is gone; git reports an
-    /// untracked directory that embeds its own git repo as a single trailing-slash entry (`?? dir/`)
-    /// the viewer can't preview — it won't recurse into a nested repo even under `--untracked-files=all`,
-    /// which otherwise lists untracked files individually; and a path with non-UTF-8 bytes
-    /// (`pathIsValid == false`) can't resolve to its real on-disk URL (#36).
+    /// Whether opening this entry's **source** in the viewer makes sense. Everything `isDiffViewable`
+    /// already excludes (an untracked directory, a non-UTF-8 path) applies here too, plus one more: a
+    /// deleted file is gone, so there's no source to open — but its *diff* still opens, which is why
+    /// this is narrower than `isDiffViewable` rather than the same predicate (f-175).
     var isOpenable: Bool {
-        pathIsValid && kind != .deleted && !path.hasSuffix("/")
+        isDiffViewable && kind != .deleted
+    }
+
+    /// Whether this entry's **diff** can be shown (f-175). Broader than `isOpenable`: a deleted file
+    /// has no on-disk source but `git diff` renders its deletion fine, and inspecting that diff is
+    /// exactly what you want before discarding. Only two cases are genuinely un-diffable — an untracked
+    /// directory (a trailing-slash entry git can't diff as a single file) and a non-UTF-8 path
+    /// (`pathIsValid == false`, #36) that can't resolve to its real on-disk file.
+    var isDiffViewable: Bool {
+        pathIsValid && !path.hasSuffix("/")
     }
 
     /// The file (or collapsed directory) name to show in a row — the last component of the path,

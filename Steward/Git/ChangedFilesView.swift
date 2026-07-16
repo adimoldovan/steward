@@ -15,8 +15,9 @@ struct ChangedFilesView: View {
     let root: URL
 
     /// Single click on a row: open that file's **diff** in the viewer's preview tab (#37) — the
-    /// staged diff for a staged row, the working-tree diff for an unstaged one. A no-op for entries
-    /// that aren't openable (deleted files, untracked directories) — those rows don't fire it.
+    /// staged diff for a staged row, the working-tree diff for an unstaged one. A no-op only for
+    /// entries with no viewable diff (untracked directories, non-UTF-8 paths) — those rows don't fire
+    /// it. A deleted file's diff *does* open (f-175), even though its source can't (see `onOpenSource`).
     let onOpenDiff: (DiffSource) -> Void
 
     /// Right-click "Open Source" on a row (#111): open that file itself — the working-tree source, not
@@ -461,14 +462,15 @@ private struct ChangedFileRow: View {
             }
             Spacer(minLength: 0)
         }
-        // Dim rows that can't be opened (deleted files, untracked directories) so they don't look
-        // like a click target that silently does nothing.
-        .opacity(status.isOpenable ? 1 : 0.5)
+        // Dim rows whose diff can't be shown (untracked directories, non-UTF-8 paths) so they don't
+        // look like a click target that silently does nothing. A deleted file stays full-strength: its
+        // source is gone but its diff opens fine (f-175).
+        .opacity(status.isDiffViewable ? 1 : 0.5)
         .contentShape(Rectangle())
-        // Open this row's diff on single click. Skipped for entries with no openable file (deleted,
-        // or an untracked directory).
+        // Open this row's diff on single click. Skipped only for entries with no viewable diff (an
+        // untracked directory or a non-UTF-8 path); a deleted file's diff opens like any other (f-175).
         .onTapGesture {
-            guard status.isOpenable else { return }
+            guard status.isDiffViewable else { return }
             onOpenDiff(DiffSource(status: status, staged: staged, repositoryRoot: repositoryRoot))
         }
         .help(helpText)

@@ -24,7 +24,7 @@ final class GitFileStatusTests: XCTestCase {
         XCTAssertTrue(status(.renamed, "new.swift", original: "old.swift").isOpenable)
     }
 
-    /// A deleted file is gone, so it isn't openable.
+    /// A deleted file is gone, so its *source* isn't openable — even though its diff still is (f-175).
     func testDeletedIsNotOpenable() {
         XCTAssertFalse(status(.deleted, "gone.swift").isOpenable)
     }
@@ -40,6 +40,31 @@ final class GitFileStatusTests: XCTestCase {
         let status = GitFileStatus(kind: .modified, path: "caf\u{FFFD}.txt", originalPath: nil, pathIsValid: false)
 
         XCTAssertFalse(status.isOpenable)
+    }
+
+    /// Every kind that points at a resolvable path has a viewable diff (f-175) — including a deleted
+    /// file, whose source is gone but whose deletion `git diff` renders fine.
+    func testDiffViewableKinds() {
+        XCTAssertTrue(status(.modified, "a.swift").isDiffViewable)
+        XCTAssertTrue(status(.added, "a.swift").isDiffViewable)
+        XCTAssertTrue(status(.untracked, "a.swift").isDiffViewable)
+        XCTAssertTrue(status(.renamed, "new.swift", original: "old.swift").isDiffViewable)
+        XCTAssertTrue(status(.copied, "copy.swift", original: "orig.swift").isDiffViewable)
+        XCTAssertTrue(status(.typeChanged, "a.swift").isDiffViewable)
+        XCTAssertTrue(status(.conflicted, "a.swift").isDiffViewable)
+        XCTAssertTrue(status(.deleted, "gone.swift").isDiffViewable)
+    }
+
+    /// The two genuinely un-diffable cases (f-175): an untracked directory git can't diff as a single
+    /// file, and a non-UTF-8 path that can't resolve to its real on-disk file (#36).
+    func testUntrackedDirectoryIsNotDiffViewable() {
+        XCTAssertFalse(status(.untracked, "newdir/").isDiffViewable)
+    }
+
+    func testNonUTF8PathIsNotDiffViewable() {
+        let status = GitFileStatus(kind: .modified, path: "caf\u{FFFD}.txt", originalPath: nil, pathIsValid: false)
+
+        XCTAssertFalse(status.isDiffViewable)
     }
 
     /// `displayName` is the last path component.
