@@ -14,7 +14,7 @@ import Foundation
 enum GitStageService {
     /// A git command that ran but failed, carrying a human-readable message (git's own output, or a
     /// launch-failure note) for the pane to surface in an alert. Mirrors `GitWorktreeService.Failure`.
-    struct Failure: Error, Equatable {
+    struct Failure: GitActionFailure {
         let message: String
     }
 

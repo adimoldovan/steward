@@ -58,13 +58,16 @@ enum GitPullService {
             ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=15", "pull", "--ff-only"],
             in: repo, mergingStandardError: true, environment: Self.nonInteractiveEnvironment())
         guard let result else {
-            return .failed(Failure(message: "Could not auto-pull: could not launch git."))
+            return .failed(Failure(message: "Could not pull: could not launch git."))
         }
         if result.status == 0 { return .pulled }
         let output = String(decoding: result.stdout, as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let detail = output.isEmpty ? "git exited with status \(result.status)." : output
-        return .failed(Failure(message: "Could not auto-pull:\n\(detail)"))
+        // Neutral "Could not pull" framing (not "auto-pull"): this message is surfaced both by the
+        // auto-pull's sidebar tooltip and, verbatim, by the manual Pull's alert (f-176). The auto-pull
+        // indicator already conveys the "automatic" context on its own.
+        return .failed(Failure(message: "Could not pull:\n\(detail)"))
     }
 
     /// Environment overlay that forces git to fail fast instead of blocking on a prompt the app can't
@@ -78,7 +81,10 @@ enum GitPullService {
     /// it rather than replace it, and ssh honours the first value it sees for a repeated option, so an
     /// explicit `BatchMode`/`ConnectTimeout` the user set still wins. (This env var does still override a
     /// repo's `core.sshCommand` git config, an accepted edge for this personal-use auto-pull.)
-    private static func nonInteractiveEnvironment() -> [String: String] {
+    ///
+    /// Shared with `GitSyncService`'s manual fetch/push (f-176), which reach the network the same way and
+    /// must fail fast on a credential prompt rather than hang.
+    static func nonInteractiveEnvironment() -> [String: String] {
         // Fall back to plain `ssh` for both an unset *and* an empty inherited value — an empty string
         // would compose a command starting at `-o`, which `sh -c` can't run.
         let inheritedSSH = ProcessInfo.processInfo.environment["GIT_SSH_COMMAND"]

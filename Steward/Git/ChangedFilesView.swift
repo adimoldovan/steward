@@ -62,6 +62,12 @@ struct ChangedFilesView: View {
     /// spurious lock error.
     @State private var actionChain: Task<Void, Never>?
 
+    /// Whether a branch-header network action (fetch/pull/push) is running (f-176). Drives a spinner in
+    /// place of the ahead/behind badges and disables the header menu while one is in flight, so these
+    /// slow, network-bound actions give feedback and can't be re-triggered mid-run. The instant
+    /// row actions (stage/unstage/discard) don't set it.
+    @State private var branchActionInFlight = false
+
     /// Whether the Staged / Unstaged groups are expanded (#112). Session-local: a group collapsed here
     /// stays collapsed while the workspace is open (this view is stable per workspace; only the inner
     /// `List` is rebuilt as the tree changes), but resets to expanded on app restart. Both default to
@@ -180,7 +186,8 @@ struct ChangedFilesView: View {
     /// (`arrow.triangle.branch`, as in the workspace sidebar) and the `.bar` background of the
     /// terminal-pane headers so the pane reads as a titled panel. When the branch is ahead of its
     /// upstream, a trailing badge shows the count of un-pushed commits (#81); when it's behind, a
-    /// second badge shows the count of commits available to pull (#65).
+    /// second badge shows the count of commits available to pull (#65). A right-click menu offers
+    /// Fetch / Pull / Push (f-176) — see `BranchHeaderContextMenu`.
     private func branchHeader(_ label: String) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "arrow.triangle.branch")
@@ -191,11 +198,18 @@ struct ChangedFilesView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 0)
-            if result.aheadCount > 0 {
-                unpushedBadge(result.aheadCount)
-            }
-            if result.behindCount > 0 {
-                unpulledBadge(result.behindCount)
+            // A running fetch/pull/push shows a spinner where the counts sit; otherwise the badges.
+            if branchActionInFlight {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityIdentifier("changed-files-branch-progress")
+            } else {
+                if result.aheadCount > 0 {
+                    unpushedBadge(result.aheadCount)
+                }
+                if result.behindCount > 0 {
+                    unpulledBadge(result.behindCount)
+                }
             }
         }
         .padding(.horizontal, 10)
@@ -205,6 +219,14 @@ struct ChangedFilesView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(headerHelp(label))
         .accessibilityIdentifier("changed-files-branch")
+        // Fetch / Pull / Push on right-click, only for a named branch — pushing or pulling a
+        // "current branch" is meaningless on a detached HEAD (f-176). Disabled while one runs.
+        .modifier(BranchHeaderContextMenu(
+            enabled: isNamedBranch,
+            inFlight: branchActionInFlight,
+            onFetch: { performBranchAction { await GitSyncService.fetch(in: $0) } },
+            onPull: { performBranchAction { await GitSyncService.pull(in: $0) } },
+            onPush: { performBranchAction { await GitSyncService.push(in: $0) } }))
     }
 
     /// A pill showing how many local commits haven't been pushed to the upstream (#81): an up-arrow
@@ -257,6 +279,14 @@ struct ChangedFilesView: View {
         case .detached: return "detached HEAD"
         case .unknown: return nil
         }
+    }
+
+    /// Whether HEAD is on a named branch — the gate for the header's Fetch/Pull/Push menu (f-176).
+    /// Fetch works fine on a detached HEAD, but pull/push of the "current branch" don't, so the menu
+    /// is offered only here rather than splitting it per-item.
+    private var isNamedBranch: Bool {
+        if case .named = result.branch { return true }
+        return false
     }
 
     /// The two-section list. A section is shown only when it has entries, so a fully-staged or
@@ -374,18 +404,33 @@ struct ChangedFilesView: View {
         perform { await GitStageService.discard(pending.status, staged: pending.staged, in: $0) }
     }
 
+    /// Run a branch-header network action (fetch/pull/push, f-176), tracking its in-flight state so the
+    /// header shows a spinner and the menu disables while it runs.
+    private func performBranchAction<Failure: GitActionFailure>(
+        _ operation: @escaping (URL) async -> Result<Void, Failure>
+    ) {
+        perform(tracksProgress: true, operation)
+    }
+
     /// Run a git action against the repository root, then either force a status re-read (success) or
-    /// surface git's message (failure). A no-op if the root isn't known yet — actions only originate
-    /// from rows, which exist only once a status read has found the root.
-    private func perform(_ operation: @escaping (URL) async -> Result<Void, GitStageService.Failure>) {
+    /// surface its message (failure). A no-op if the root isn't known yet — actions only originate from
+    /// rows or the branch header, which exist only once a status read has found the root. Pass
+    /// `tracksProgress` for the slow network actions so `branchActionInFlight` drives the header spinner.
+    private func perform<Failure: GitActionFailure>(
+        tracksProgress: Bool = false,
+        _ operation: @escaping (URL) async -> Result<Void, Failure>
+    ) {
         guard let repositoryRoot = result.repositoryRoot else { return }
+        if tracksProgress { branchActionInFlight = true }
         // Chain behind any in-flight action so git writes run sequentially, not concurrently: two at
         // once would race for `.git/index.lock` and fail the loser with a spurious lock error. The
         // pane's own status read can't collide — it runs with `--no-optional-locks` (`GitStatusReader`).
         let previous = actionChain
         actionChain = Task { @MainActor in
             await previous?.value
-            switch await operation(repositoryRoot) {
+            let outcome = await operation(repositoryRoot)
+            if tracksProgress { branchActionInFlight = false }
+            switch outcome {
             case .success:
                 actionRefresh += 1
             case .failure(let failure):
@@ -411,6 +456,37 @@ struct ChangedFilesView: View {
             return "This restores “\(name)” to the last commit, discarding both its staged and unstaged changes. This can't be undone."
         }
         return "This reverts your uncommitted changes to “\(name)”. This can't be undone."
+    }
+}
+
+/// Attaches the branch header's Fetch / Pull / Push context menu (f-176) — but only for a named
+/// branch (`enabled`), leaving a detached HEAD menu-less rather than offering a push/pull of a branch
+/// that doesn't exist. The items disable while a network action is `inFlight` so a second can't be
+/// stacked mid-run. Packaged as a `ViewModifier`, mirroring `ChangedFileContextMenu`, to keep the
+/// conditional attach out of the header's builder.
+private struct BranchHeaderContextMenu: ViewModifier {
+    let enabled: Bool
+    let inFlight: Bool
+    let onFetch: () -> Void
+    let onPull: () -> Void
+    let onPush: () -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.contextMenu {
+                Button("Fetch", action: onFetch)
+                    .disabled(inFlight)
+                    .accessibilityIdentifier("changed-files-branch-fetch")
+                Button("Pull", action: onPull)
+                    .disabled(inFlight)
+                    .accessibilityIdentifier("changed-files-branch-pull")
+                Button("Push", action: onPush)
+                    .disabled(inFlight)
+                    .accessibilityIdentifier("changed-files-branch-push")
+            }
+        } else {
+            content
+        }
     }
 }
 
