@@ -329,6 +329,10 @@ struct WorkspaceListView: View {
                 store.workspaces,
                 pullRequests: pullRequestDetector.pullRequestByID)
         }
+        // When a poll reports I've approved a worktree's PR (f-198), clear any manual work-status pinned to
+        // it: the approval supersedes the "waiting on…" reminder, so the approved glyph replaces it on the
+        // model, not just visually. Keyed off the poll map so it fires as soon as approval detection lands.
+        .onChange(of: ciStatusDetector.pollByID) { clearWorkStatusForApprovedWorktrees() }
         // Tell the session manager which workspace is in the foreground so it can clear that
         // workspace's attention dot and ignore bells the user can already see (#33). Re-run
         // when the selection changes or the app moves between active and inactive.
@@ -490,7 +494,10 @@ struct WorkspaceListView: View {
                 // Manual work-status (f-199): set/cleared straight on the model. Nil (submenu hidden) while
                 // the config is unparseable, matching the other mutating menu items.
                 onSetWorkStatus: store.canMutate
-                    ? { store.setWorkStatus($0, for: worktree.id) } : nil
+                    ? { store.setWorkStatus($0, for: worktree.id) } : nil,
+                // "Approved by me" (f-198), from the same poll as the CI dot/badge — drives the approved
+                // glyph that replaces the manual status glyph.
+                isApprovedByViewer: poll?.approvedByViewer ?? false
             )
         }
     }
@@ -1062,6 +1069,21 @@ struct WorkspaceListView: View {
         }
     }
 
+    /// Clear the manual work-status (f-199) on every worktree whose PR I've now approved (f-198): once
+    /// approved, the "waiting on…" reminder is moot, so the card asks the approved glyph to *replace* it and
+    /// clear the stored status. Runs whenever the poll map changes. Guarded on `canMutate` (the same gate
+    /// `setWorkStatus` enforces); idempotent — clearing makes `workStatus` nil, so the next change won't
+    /// re-fire for the same worktree. Iterates a value-semantics snapshot of `store.workspaces`, so the
+    /// per-worktree `setWorkStatus` writes don't disturb the loop.
+    private func clearWorkStatusForApprovedWorktrees() {
+        guard store.canMutate else { return }
+        for workspace in store.workspaces
+        where workspace.workStatus != nil
+            && ciStatusDetector.pollByID[workspace.id]?.approvedByViewer == true {
+            store.setWorkStatus(nil, for: workspace.id)
+        }
+    }
+
     /// A generator-suggested, currently-unused worktree name for `parent`, used to prefill the sheet's
     /// Blank tab (f-104). Excludes existing worktree children and sibling-container folders — both read
     /// synchronously so the sheet opens without waiting. Local branches aren't consulted here (that
@@ -1371,6 +1393,12 @@ private struct WorktreeRow: View {
     /// no-op behind `canMutate`, so offering it would silently discard the choice.
     let onSetWorkStatus: ((WorkStatus?) -> Void)?
 
+    /// Whether I've already approved this worktree's (open) PR (f-198), from the same CI poll the dot/badge
+    /// come from. When true the row shows a green "approved" glyph in the status slot, taking precedence over
+    /// (and replacing) the manual work-status glyph — the manual status is auto-cleared once approval lands,
+    /// so in steady state only the approved glyph shows.
+    let isApprovedByViewer: Bool
+
     /// Observed so the status dot tracks this worktree's own session, exactly like `WorkspaceRow`.
     @ObservedObject private var sessions = TerminalSessionManager.shared
 
@@ -1451,13 +1479,19 @@ private struct WorktreeRow: View {
 
             Spacer(minLength: 8)
 
-            // The manual work-status glyph (f-199), shown only once a status is set. Sits outside the
-            // rename/recheck spinners so it stays visible through those, tinted so "waiting on author",
-            // "waiting on CI", and "later" read apart at a glance; the label carries the meaning for
-            // VoiceOver and the tooltip. When the config is mutable it doubles as a one-click "clear" —
-            // clicking it drops the status, the quickest way to dismiss a resolved reminder; while the
-            // config is unparseable (`onSetWorkStatus` nil) it stays a plain, display-only glyph.
-            if let workStatus = worktree.workStatus {
+            // The status glyph in the trailing slot. The detected "approved by me" glyph (f-198) wins over
+            // the manual work-status (f-199): once I've approved the PR the manual "waiting on…" reminder is
+            // moot, so the approved glyph replaces it (and the manual status is auto-cleared off-model, so in
+            // steady state only one is ever set). The approved glyph is display-only — it reflects GitHub,
+            // not a choice to clear here — while the manual glyph doubles as a one-click "clear" when the
+            // config is mutable.
+            if isApprovedByViewer {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+                    .help("You approved this pull request")
+                    .accessibilityLabel("Approved by you")
+            } else if let workStatus = worktree.workStatus {
                 if let onSetWorkStatus {
                     Button { onSetWorkStatus(nil) } label: {
                         workStatusGlyph(for: workStatus)
@@ -1499,8 +1533,10 @@ private struct WorktreeRow: View {
             // submenu of the fixed statuses, with "Clear Status" hoisted to the top level (next to it, not
             // buried in the submenu) so clearing is one click away, and shown only when a status is set.
             // Present only while the config is mutable (`setWorkStatus` no-ops behind `canMutate`, so a
-            // hidden save would silently drop the choice).
-            if let onSetWorkStatus {
+            // hidden save would silently drop the choice). Suppressed while I've approved the PR (f-198):
+            // the approved glyph replaces the manual status, so offering a "Set Status" that the approval
+            // supersedes (and the auto-clear would drop) would only let a hidden, doomed status be stored.
+            if let onSetWorkStatus, !isApprovedByViewer {
                 Divider()
                 Menu {
                     // An inline Picker renders the statuses as a radio group, so the active one carries a

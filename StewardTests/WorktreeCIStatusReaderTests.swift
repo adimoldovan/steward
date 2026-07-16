@@ -168,6 +168,93 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertNil(WorktreeCIStatusReader.parse(""))
     }
 
+    // MARK: - approvedByViewer (f-198: "PRs that I already approved")
+
+    /// My own latest review being an approval lights the flag — the "approved by me" glyph's signal.
+    func testApprovedByViewerWhenMyLatestReviewApproved() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "",
+            reviews: review(login: "me", state: "APPROVED")))
+
+        XCTAssertTrue(checks?.approvedByViewer(login: "me") ?? false)
+    }
+
+    /// Someone *else's* approval doesn't count — the card is "PRs that I already approved", so only my own
+    /// login's verdict lights the glyph.
+    func testNotApprovedWhenAnotherUserApproved() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "",
+            reviews: review(login: "someone-else", state: "APPROVED")))
+
+        XCTAssertFalse(checks?.approvedByViewer(login: "me") ?? true)
+    }
+
+    /// My latest verdict being a request-for-changes (not an approval) doesn't light the flag —
+    /// `latestReviews` is latest-per-author, so a superseded earlier approval wouldn't linger either.
+    func testNotApprovedWhenMyLatestReviewIsChangesRequested() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "",
+            reviews: review(login: "me", state: "CHANGES_REQUESTED")))
+
+        XCTAssertFalse(checks?.approvedByViewer(login: "me") ?? true)
+    }
+
+    /// A nil viewer login (couldn't resolve the authenticated user) reads as not-approved rather than
+    /// matching anyone — no glyph when we don't know who "I" am.
+    func testNotApprovedWhenViewerLoginUnknown() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "",
+            reviews: review(login: "me", state: "APPROVED")))
+
+        XCTAssertFalse(checks?.approvedByViewer(login: nil) ?? true)
+    }
+
+    /// A merged/closed PR doesn't light the glyph even if I approved it: its badge already marks it, so
+    /// (like the CI dot) the approval is gated on the PR still being open.
+    func testNotApprovedOnceMerged() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "MERGED", rollup: "",
+            reviews: review(login: "me", state: "APPROVED")))
+
+        XCTAssertFalse(checks?.approvedByViewer(login: "me") ?? true)
+    }
+
+    /// A PR with no reviews at all (the `latestReviews` field absent, the default output) reads as
+    /// not-approved and still decodes — older `gh` output without the field mustn't break the poll.
+    func testNotApprovedWhenNoReviewsField() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: ""))
+
+        XCTAssertNotNil(checks)
+        XCTAssertFalse(checks?.approvedByViewer(login: "me") ?? true)
+    }
+
+    /// One malformed review element (missing the required `state` key) is dropped by `Lenient`, not fatal:
+    /// my valid approval among them still lights the flag.
+    func testOneBadReviewElementIsSkipped() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "",
+            reviews: """
+            {"author": {"login": "half"}},
+            \(review(login: "me", state: "APPROVED"))
+            """))
+
+        XCTAssertTrue(checks?.approvedByViewer(login: "me") ?? false)
+    }
+
+    /// A review by a deleted ("ghost") account comes through with a null `author`; it decodes fine (the
+    /// author is optional) and simply can't match my login, so it's harmless — no crash, no false match.
+    func testNullAuthorReviewIsHarmless() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "",
+            reviews: """
+            {"author": null, "state": "APPROVED"}
+            """))
+
+        XCTAssertNotNil(checks)
+        XCTAssertFalse(checks?.approvedByViewer(login: "me") ?? true)
+    }
+
     // MARK: - command
 
     /// The command views one PR by number (`gh pr view <number>`, no `--repo`) and asks for the state and
@@ -181,6 +268,8 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("state"))
         // The poll republishes the row's PR, so it must re-read the title too (f-191).
         XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("title"))
+        // And the reviews the "approved by me" glyph reduces (f-198).
+        XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("latestReviews"))
         XCTAssertFalse(command.contains("--repo"))
         XCTAssertFalse(command.contains("pr list"))
     }
@@ -408,10 +497,13 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         WorktreeCIStatusDetector.Item(id: id, repoPath: "~/wt/\(id)", gh: "gh", number: number)
     }
 
-    /// A `WorktreeCIPoll` with the given PR state and dot status.
-    private func poll(number: Int, state: WorktreePullRequestState, ci: WorktreeCIStatus?) -> WorktreeCIPoll {
+    /// A `WorktreeCIPoll` with the given PR state and dot status (and, optionally, the approved-by-me flag).
+    private func poll(
+        number: Int, state: WorktreePullRequestState, ci: WorktreeCIStatus?, approved: Bool = false
+    ) -> WorktreeCIPoll {
         WorktreeCIPoll(
-            pullRequest: pr(number: number, head: "b\(number)", state: state), ciStatus: ci)
+            pullRequest: pr(number: number, head: "b\(number)", state: state),
+            ciStatus: ci, approvedByViewer: approved)
     }
 
     /// A GitHub Actions check run (non-empty `workflowName`) with the given lifecycle/result.
@@ -420,13 +512,23 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
     }
 
     /// A `gh pr view --json …` object with the given fields and a `statusCheckRollup` body (raw JSON
-    /// elements, comma-separated; empty for `[]`).
+    /// elements, comma-separated; empty for `[]`). `reviews` (raw `latestReviews` elements) is included only
+    /// when non-empty, so the default leaves the field *absent* — exercising the older/no-reviews output.
     private func viewJSON(
-        number: Int, headRef: String, state: String, rollup: String, title: String = "A PR"
+        number: Int, headRef: String, state: String, rollup: String, title: String = "A PR",
+        reviews: String = ""
     ) -> String {
-        """
+        let reviewsField = reviews.isEmpty ? "" : ", \"latestReviews\": [\(reviews)]"
+        return """
         {"number": \(number), "title": "\(title)", "url": "https://example.com/\(number)",
-         "headRefName": "\(headRef)", "state": "\(state)", "statusCheckRollup": [\(rollup)]}
+         "headRefName": "\(headRef)", "state": "\(state)", "statusCheckRollup": [\(rollup)]\(reviewsField)}
+        """
+    }
+
+    /// One `latestReviews` element (raw JSON) with the given author login and verdict.
+    private func review(login: String, state: String) -> String {
+        """
+        {"author": {"login": "\(login)"}, "state": "\(state)"}
         """
     }
 
