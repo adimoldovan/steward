@@ -92,6 +92,16 @@ struct FileViewerView: View {
     /// otherwise be ignored until the workspace is re-opened.
     private let browserURL: String
 
+    /// The second browser backing the pull-request tab (f-197), retained in the workspace's files
+    /// session for the same survive-a-switch reason as `browser`. Only forwarded to `BrowserPane` (which
+    /// observes it itself) and seeded below, so it needs no `@ObservedObject` here.
+    private let pullRequestBrowser: BrowserController
+
+    /// The worktree's pull-request URL (f-197), or `nil` when it has no detected PR. Drives both the PR
+    /// tab chip's visibility and the address the PR browser is seeded with; a `nil` hides the chip and
+    /// keeps the PR pane from ever showing.
+    private let pullRequestURL: URL?
+
     init(
         tabs: FileTabs,
         documents: FileDocumentStore,
@@ -99,7 +109,9 @@ struct FileViewerView: View {
         fileChanges: PassthroughSubject<Set<String>, Never>,
         focus: PaneFocusModel,
         browser: BrowserController,
-        browserURL: String
+        browserURL: String,
+        pullRequestBrowser: BrowserController,
+        pullRequestURL: URL?
     ) {
         _tabs = ObservedObject(wrappedValue: tabs)
         self.documents = documents
@@ -108,16 +120,23 @@ struct FileViewerView: View {
         self.focus = focus
         _browser = ObservedObject(wrappedValue: browser)
         self.browserURL = browserURL
+        self.pullRequestBrowser = pullRequestBrowser
+        self.pullRequestURL = pullRequestURL
     }
 
     var body: some View {
         VStack(spacing: 0) {
             // The tab bar is always present now that it carries the always-available Browser tab
             // (card-#131), even with no files open — so the browser is reachable from the empty state.
-            FileTabBar(tabs: tabs, documents: documents)
+            FileTabBar(tabs: tabs, documents: documents, showsPullRequestTab: pullRequestURL != nil)
             Divider()
             if tabs.isBrowserActive {
                 BrowserPane(controller: browser)
+            } else if tabs.isPullRequestActive, pullRequestURL != nil {
+                // The worktree's PR page (f-197), in its own retained browser. Guarded on the URL so a PR
+                // that vanished (merged/closed detection dropping it) falls back to the file view rather
+                // than showing a stale page; its chip is gone too, so nothing can re-select it.
+                BrowserPane(controller: pullRequestBrowser)
             } else {
                 previewContent
             }
@@ -144,6 +163,10 @@ struct FileViewerView: View {
             // was unmounted would otherwise be missed until app restart. A no-op once the browser has
             // loaded, so it never clobbers a page the user navigated to.
             browser.updateDefaultURLIfUnloaded(browserURL)
+            // Seed the PR browser with the worktree's PR URL (f-197) — the address isn't known when the
+            // files session (and its controller) is created, so it's reconciled here once detection has
+            // supplied it, the same seed-once-until-loaded model as the browser above.
+            seedPullRequestBrowser()
         }
         .onReceive(fileChanges) { changedPaths in
             // Refresh every clean cached buffer that changed on disk (the active editor and any
@@ -180,6 +203,40 @@ struct FileViewerView: View {
         // keeping any page the user navigated to.
         .onChange(of: browserURL) { _, newValue in
             browser.updateDefaultURLIfUnloaded(newValue)
+        }
+        // The PR URL usually changes *after* first appearance — detection runs off-main and republishes.
+        // Unlike `.onAppear` (which only seeds, so a workspace switch-back never reloads the page), a
+        // change here is a real detection update within this view's life, so reflect it fully.
+        .onChange(of: pullRequestURL) { _, newValue in
+            syncPullRequestBrowser(to: newValue)
+        }
+    }
+
+    /// Seed the PR browser's opening address (f-197) without ever reloading it — used from `.onAppear`,
+    /// which fires on every workspace switch-back, so it must not clobber a page the user navigated to.
+    /// A no-op when there's no PR or the browser has already loaded, matching the browser's seed-once model.
+    private func seedPullRequestBrowser() {
+        guard let pullRequestURL else { return }
+        pullRequestBrowser.updateDefaultURLIfUnloaded(pullRequestURL.absoluteString)
+    }
+
+    /// Reflect a *change* in the worktree's detected PR URL (f-197) onto the PR browser and tab. The URL
+    /// is detection-derived (not a user setting like the browser's), so — unlike `seedPullRequestBrowser`
+    /// — a genuine change is honoured even after the browser has loaded:
+    /// - `nil` (PR merged/closed, or its branch no longer maps to one): its chip is now hidden, so leave
+    ///   the PR view rather than stranding the column on it with no tab highlighted.
+    /// - a new URL before the PR browser has loaded: just seed it (loaded on first show).
+    /// - a new URL after it has loaded: it resolves to a *different* PR, so navigate there instead of
+    ///   keeping the old PR's page.
+    private func syncPullRequestBrowser(to url: URL?) {
+        guard let url else {
+            tabs.leavePullRequestIfActive()
+            return
+        }
+        if pullRequestBrowser.hasLoadedInitial {
+            pullRequestBrowser.load(url.absoluteString)
+        } else {
+            pullRequestBrowser.updateDefaultURLIfUnloaded(url.absoluteString)
         }
     }
 
@@ -582,6 +639,10 @@ private struct FileTabBar: View {
     @ObservedObject var tabs: FileTabs
     let documents: FileDocumentStore
 
+    /// Whether to show the pinned pull-request tab (f-197) — true only on a worktree whose branch has a
+    /// detected PR, so the chip appears exactly when there's a PR to open and is absent otherwise.
+    let showsPullRequestTab: Bool
+
     /// The close/confirm state machine (#48), extracted from this view so its decisions are
     /// unit-tested headlessly (`FileTabCloserTests`). Owned as `@StateObject` so the pending-alert
     /// state survives `body` re-evaluations; `WorkspaceView` keys the `WorkspaceSplit` subtree by
@@ -594,9 +655,10 @@ private struct FileTabBar: View {
     /// workspace they're never re-pointed, and a workspace switch changes identity (above).
     @StateObject private var closer: FileTabCloser
 
-    init(tabs: FileTabs, documents: FileDocumentStore) {
+    init(tabs: FileTabs, documents: FileDocumentStore, showsPullRequestTab: Bool) {
         self._tabs = ObservedObject(wrappedValue: tabs)
         self.documents = documents
+        self.showsPullRequestTab = showsPullRequestTab
         self._closer = StateObject(wrappedValue: FileTabCloser(tabs: tabs, documents: documents))
     }
 
@@ -618,13 +680,20 @@ private struct FileTabBar: View {
                 Divider().frame(height: 16)
                 MarkdownPreviewToggle(document: documents.document(for: url))
             }
-            // The always-present Browser tab (card-#135), pinned to the trailing edge *outside* the
-            // scroll view so it stays visible however many file tabs are open. Switches the column to the
-            // web browser; unlike file tabs it can't be closed, so the browser is always reachable. Its
-            // leading divider is drawn only when file tabs are open (the markdown toggle to its left, when
-            // shown, always implies an open tab) — with no files open it would otherwise float against the
-            // empty tab area.
+            // The pinned trailing tabs (card-#135), *outside* the scroll view so they stay visible
+            // however many file tabs are open: the pull-request tab (f-197) when this worktree has a PR,
+            // then the always-present Browser tab (card-#131). Neither can be closed. The leading divider
+            // is drawn only when file tabs are open (the markdown toggle to its left, when shown, always
+            // implies an open tab) — with no files open the first pinned tab would otherwise float against
+            // the empty tab area; the PR/Browser pair is always separated by its own divider.
             if !tabs.tabs.isEmpty {
+                Divider()
+            }
+            if showsPullRequestTab {
+                PullRequestTabChip(
+                    isActive: tabs.isPullRequestActive,
+                    onSelect: { tabs.showPullRequest() }
+                )
                 Divider()
             }
             BrowserTabChip(
@@ -688,8 +757,9 @@ private struct FileTabBar: View {
     /// names the `FileDocument` it binds to. A diff tab (or no tab) reads as `nil` from `activeURL`,
     /// so the toggle is hidden there.
     private var activeMarkdownURL: URL? {
-        // The toggle acts on the active file; it's meaningless while the browser is showing (card-#131).
-        guard !tabs.isBrowserActive,
+        // The toggle acts on the active file; it's meaningless while a special tab — the browser
+        // (card-#131) or the PR page (f-197) — is showing.
+        guard tabs.specialTab == nil,
               let url = tabs.activeURL, MarkdownPreview.isMarkdown(url: url) else { return nil }
         return url
     }
@@ -698,8 +768,9 @@ private struct FileTabBar: View {
     /// no buffer, so it renders the lighter `DiffTabChip` instead.
     @ViewBuilder
     private func chip(for tab: FileTabs.Tab) -> some View {
-        // No file tab is the active one while the browser is showing (card-#131) — the Browser tab is.
-        let isActive = !tabs.isBrowserActive && tab.content == tabs.active
+        // No file tab is the active one while a special tab is showing — the Browser (card-#131) or the
+        // PR page (f-197) is.
+        let isActive = tabs.specialTab == nil && tab.content == tabs.active
         switch tab.content {
         case .file(let url):
             FileTabChip(
@@ -849,6 +920,35 @@ private struct DiffTabChip: View {
         .simultaneousGesture(TapGesture(count: 2).onEnded { onPin() })
         .onHover { hovering = $0 }
         .accessibilityIdentifier("diff-tab-\(tab.content.title)")
+    }
+}
+
+/// The pinned "Pull Request" tab in `FileTabBar` (f-197): a pull-request glyph and the label, shown
+/// only on a worktree with a detected PR. Switches the file-viewer column to a browser pointed at the
+/// PR page. Like `BrowserTabChip` it's a persistent mode with no close button and no preview/pin
+/// distinction — the two share a shape, differing only in glyph, label, and accessibility id.
+private struct PullRequestTabChip: View {
+    let isActive: Bool
+    let onSelect: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.triangle.pull")
+                .font(.caption2)
+                .foregroundStyle(isActive ? .primary : .secondary)
+
+            Text("Pull Request")
+                .font(.callout)
+                .lineLimit(1)
+                .foregroundStyle(isActive ? .primary : .secondary)
+        }
+        .padding(.horizontal, 10)
+        .frame(maxHeight: .infinity)
+        .background(isActive ? Color.accentColor.opacity(0.18) : Color.clear)
+        .contentShape(Rectangle())
+        .onTapGesture { onSelect() }
+        .help("Pull request")
+        .accessibilityIdentifier("pull-request-tab")
     }
 }
 

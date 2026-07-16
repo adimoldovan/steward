@@ -69,6 +69,11 @@ struct WorkspaceView: View {
     /// is unparseable, which disables the pane's "+".
     var onOpenSettings: (() -> Void)?
 
+    /// The pull request tracked by this worktree's branch (f-197), or `nil` when it has none. Supplied
+    /// by `WorkspaceListView` from `WorktreePullRequestDetector`; drives the file viewer's pinned "Pull
+    /// Request" tab, which is shown only when this is non-nil and opens a browser at the PR's page.
+    var pullRequestURL: URL?
+
     /// The resolved session for `workspace`. Held in `@State` and populated from a `.task`
     /// rather than looked up in `body`: `session(for:)` lazily *creates and spawns* the
     /// session, which is a side effect that must not run during view-body evaluation (SwiftUI
@@ -115,6 +120,8 @@ struct WorkspaceView: View {
                     fizzyBoardID: fizzyBoardID,
                     gh: workspace.resolvedGhCommand,
                     browserDefaultURL: workspace.resolvedBrowserURL,
+                    pullRequestBrowser: files.pullRequestBrowser,
+                    pullRequestURL: pullRequestURL,
                     onOpenIssueInWorktree: onOpenIssueInWorktree,
                     onOpenPullRequestInWorktree: onOpenPullRequestInWorktree
                 ) {
@@ -340,6 +347,13 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// to reconcile a live setting edit against the already-created controller.
     let browserDefaultURL: String
 
+    /// The retained second browser backing the PR tab (f-197), from the workspace's files session so its
+    /// page survives switches like `browser`. Forwarded to `FileViewerView`, which seeds it with the PR URL.
+    let pullRequestBrowser: BrowserController
+
+    /// This worktree's pull-request URL (f-197), or `nil` when it has none — gates the file viewer's PR tab.
+    let pullRequestURL: URL?
+
     /// Issues-pane "open in a new worktree" action (#80, #96), forwarded to `IssuesView`; nil hides that
     /// context menu item. Shared by both sources — a Fizzy card opens in a worktree just like a GitHub
     /// issue (#96).
@@ -365,6 +379,8 @@ private struct WorkspaceSplit<Terminals: View>: View {
         fizzyBoardID: String?,
         gh: String,
         browserDefaultURL: String,
+        pullRequestBrowser: BrowserController,
+        pullRequestURL: URL?,
         onOpenIssueInWorktree: ((Issue) -> Void)?,
         onOpenPullRequestInWorktree: ((GitHubPullRequest) -> Void)?,
         @ViewBuilder terminals: () -> Terminals
@@ -384,6 +400,8 @@ private struct WorkspaceSplit<Terminals: View>: View {
         self.fizzyBoardID = fizzyBoardID
         self.gh = gh
         self.browserDefaultURL = browserDefaultURL
+        self.pullRequestBrowser = pullRequestBrowser
+        self.pullRequestURL = pullRequestURL
         self.onOpenIssueInWorktree = onOpenIssueInWorktree
         self.onOpenPullRequestInWorktree = onOpenPullRequestInWorktree
         self.terminals = terminals()
@@ -452,7 +470,9 @@ private struct WorkspaceSplit<Terminals: View>: View {
             fileChanges: watcher.fileChanges,
             focus: focus,
             browser: browser,
-            browserURL: browserDefaultURL
+            browserURL: browserDefaultURL,
+            pullRequestBrowser: pullRequestBrowser,
+            pullRequestURL: pullRequestURL
         )
         .paneHighlight(.editor, focus: focus)
     }

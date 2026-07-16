@@ -532,4 +532,118 @@ final class FileTabsTests: XCTestCase {
 
         XCTAssertTrue(tabs.isBrowserActive)
     }
+
+    // MARK: - Pull-request tab (f-197)
+
+    /// A fresh tab set shows no special tab — neither the browser nor the PR page.
+    func testPullRequestInactiveByDefault() {
+        let tabs = FileTabs()
+        XCTAssertFalse(tabs.isPullRequestActive)
+        XCTAssertNil(tabs.specialTab)
+    }
+
+    /// `showPullRequest` switches the column to the PR page while leaving the active file tab intact,
+    /// so switching back returns to it — the browser's behavior, for the PR.
+    func testShowPullRequestActivatesItKeepingActiveTab() {
+        let tabs = FileTabs()
+        tabs.open(a)
+        tabs.showPullRequest()
+
+        XCTAssertTrue(tabs.isPullRequestActive)
+        XCTAssertEqual(tabs.active, .file(a), "the active file tab is preserved behind the PR page")
+    }
+
+    /// The browser and PR page are mutually exclusive special views: showing one leaves the other.
+    func testShowPullRequestLeavesBrowser() {
+        let tabs = FileTabs()
+        tabs.showBrowser()
+        tabs.showPullRequest()
+
+        XCTAssertTrue(tabs.isPullRequestActive)
+        XCTAssertFalse(tabs.isBrowserActive)
+    }
+
+    /// The reverse: showing the browser leaves the PR page.
+    func testShowBrowserLeavesPullRequest() {
+        let tabs = FileTabs()
+        tabs.showPullRequest()
+        tabs.showBrowser()
+
+        XCTAssertTrue(tabs.isBrowserActive)
+        XCTAssertFalse(tabs.isPullRequestActive)
+    }
+
+    /// Opening a file leaves the PR page, same as it leaves the browser.
+    func testOpenLeavesPullRequest() {
+        let tabs = FileTabs()
+        tabs.showPullRequest()
+        tabs.open(a)
+
+        XCTAssertFalse(tabs.isPullRequestActive)
+        XCTAssertNil(tabs.specialTab)
+    }
+
+    /// Closing a background tab while the PR page is showing must NOT yank the user out of it — only
+    /// opening/selecting a file does.
+    func testCloseKeepsPullRequestActive() {
+        let tabs = FileTabs()
+        tabs.openInNewTab(a)
+        tabs.openInNewTab(b)
+        tabs.showPullRequest()
+        tabs.close(a)
+
+        XCTAssertTrue(tabs.isPullRequestActive)
+    }
+
+    /// Pinning a new tab (double click) leaves the PR page, same as it leaves the browser.
+    func testOpenInNewTabLeavesPullRequest() {
+        let tabs = FileTabs()
+        tabs.showPullRequest()
+        tabs.openInNewTab(a)
+
+        XCTAssertFalse(tabs.isPullRequestActive)
+    }
+
+    /// Clicking a file tab (activate) leaves the PR page and shows that tab.
+    func testActivateLeavesPullRequest() {
+        let tabs = FileTabs()
+        tabs.openInNewTab(a)
+        tabs.showPullRequest()
+        tabs.activate(.file(a))
+
+        XCTAssertFalse(tabs.isPullRequestActive)
+        XCTAssertEqual(tabs.active, .file(a))
+    }
+
+    /// `leavePullRequestIfActive` drops the PR page back to the active file/diff when it's showing —
+    /// the transition the viewer runs when the worktree's PR disappears (merged/closed) and its chip
+    /// is hidden, so the column doesn't strand on a special view with no tab highlighted.
+    func testLeavePullRequestIfActiveClearsWhenShowing() {
+        let tabs = FileTabs()
+        tabs.open(a)
+        tabs.showPullRequest()
+        tabs.leavePullRequestIfActive()
+
+        XCTAssertNil(tabs.specialTab)
+        XCTAssertEqual(tabs.active, .file(a), "falls back to the file that was active behind the PR page")
+    }
+
+    /// `leavePullRequestIfActive` must NOT pull the user out of the browser — it acts only on the PR page.
+    func testLeavePullRequestIfActiveKeepsBrowser() {
+        let tabs = FileTabs()
+        tabs.showBrowser()
+        tabs.leavePullRequestIfActive()
+
+        XCTAssertTrue(tabs.isBrowserActive)
+    }
+
+    /// `leavePullRequestIfActive` is a no-op when a file/diff is showing (no special tab).
+    func testLeavePullRequestIfActiveNoOpOnFile() {
+        let tabs = FileTabs()
+        tabs.open(a)
+        tabs.leavePullRequestIfActive()
+
+        XCTAssertNil(tabs.specialTab)
+        XCTAssertEqual(tabs.active, .file(a))
+    }
 }

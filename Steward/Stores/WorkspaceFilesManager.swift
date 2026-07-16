@@ -101,6 +101,13 @@ final class WorkspaceFilesSession {
     /// workspace switch (f-155) rather than resetting each time the `.id`-keyed viewer is rebuilt.
     let browser: BrowserController
 
+    /// A second browser controller backing the pull-request tab (f-197), retained for the same
+    /// survives-a-switch reason as `browser`. Independent of `browser` so the PR page and whatever the
+    /// user browsed to are two separate pages, not one that reloads as you switch chips. Its `WKWebView`
+    /// stays lazy, so a workspace whose PR tab is never opened pays no WebKit cost; `FileViewerView`
+    /// seeds its address with the detected PR URL when that lands.
+    let pullRequestBrowser = BrowserController()
+
     private let workspaceID: Workspace.ID
     private let defaults: UserDefaults?
     private var cancellable: AnyCancellable?

@@ -70,14 +70,28 @@ final class FileTabs: ObservableObject {
     /// The active tab's content — what the viewer shows. `nil` when no tabs are open.
     @Published private(set) var active: Content?
 
-    /// Whether the file-viewer column is showing the web browser (card-#131) instead of the active
-    /// file/diff. A transient view-mode flag that shares the tab bar's "pinned Browser tab" with the
-    /// file tabs — deliberately *not* a `Content` case, since a browser is neither a file nor a diff
-    /// and folding it into `Content` would wrongly ripple through `url`, persistence, and the browser
-    /// row highlight. Opening or activating any file leaves the browser (the mutators below clear it),
-    /// while closing a background tab does not — so a close can't yank you out of the browser. Not
-    /// persisted: a workspace always starts on the files, never the browser.
-    @Published var isBrowserActive = false
+    /// A non-file view the file-viewer column can show instead of the active file/diff tab: the web
+    /// browser (card-#131) or the pull-request page (f-197). Both are "pinned tabs" in the bar that are
+    /// neither a file nor a diff, so — like the original Browser flag — they're a transient view-mode
+    /// enum rather than `Content` cases: folding them into `Content` would wrongly ripple through
+    /// `url`, persistence, and the browser row highlight.
+    enum SpecialTab: Equatable {
+        case browser
+        case pullRequest
+    }
+
+    /// Which special (non-file) view the column is showing, or `nil` to show the active file/diff.
+    /// Opening or activating any file leaves it (the mutators below reset it to `nil`), while closing a
+    /// background tab does not — so a close can't yank you out of the browser or PR page. Not
+    /// persisted: a workspace always starts on the files, never a special tab.
+    @Published var specialTab: SpecialTab?
+
+    /// Whether the web browser (card-#131) is the shown special view. A computed accessor so the
+    /// browser call sites read unchanged now that the flag is the `specialTab` enum (f-197).
+    var isBrowserActive: Bool { specialTab == .browser }
+
+    /// Whether the pull-request page (f-197) is the shown special view.
+    var isPullRequestActive: Bool { specialTab == .pullRequest }
 
     /// The active tab's file URL — what the browser highlights. Computed over `active` so the file
     /// browser can keep binding to a `URL?` even though a tab may now hold a diff.
@@ -137,7 +151,7 @@ final class FileTabs: ObservableObject {
     /// is displaced and the edits stay reachable.
     private func replacePreview(with content: Content, keepingDisplaced shouldKeep: (Content) -> Bool) -> Content? {
         // Opening a file/diff always shows it — leave the browser (card-#131).
-        isBrowserActive = false
+        specialTab = nil
         if tabs.contains(where: { $0.content == content }) {
             active = content
             return nil
@@ -162,14 +176,30 @@ final class FileTabs: ObservableObject {
     /// is open.
     func activate(_ content: Content) {
         guard tabs.contains(where: { $0.content == content }) else { return }
-        isBrowserActive = false
+        specialTab = nil
         active = content
     }
 
     /// Show the web browser (card-#131) in the file-viewer column, keeping the active file tab so
     /// switching back returns to it. The tab bar's counterpart to clicking a file tab.
     func showBrowser() {
-        isBrowserActive = true
+        specialTab = .browser
+    }
+
+    /// Show the pull-request page (f-197) in the file-viewer column, keeping the active file tab so
+    /// switching back returns to it. Like `showBrowser`, but for the worktree's PR — its chip only
+    /// appears when the workspace has a detected PR, so this is only reachable then.
+    func showPullRequest() {
+        specialTab = .pullRequest
+    }
+
+    /// Leave the pull-request page if it's the shown special view (f-197) — called when the worktree's
+    /// PR disappears (merged/closed, or its branch no longer maps to one) so its now-hidden chip doesn't
+    /// strand the column on a special view with no tab highlighted. Falls back to the active file/diff.
+    /// A no-op when the PR page isn't showing, so it can't pull the user out of the browser or a file.
+    func leavePullRequestIfActive() {
+        guard isPullRequestActive else { return }
+        specialTab = nil
     }
 
     /// Double click on a tab: pin `content`'s tab as permanent (#71). Promotes the reusable preview
@@ -177,7 +207,7 @@ final class FileTabs: ObservableObject {
     /// browser row. A no-op if no such tab is open; already-pinned tabs just get activated.
     func pin(_ content: Content) {
         guard let index = tabs.firstIndex(where: { $0.content == content }) else { return }
-        isBrowserActive = false
+        specialTab = nil
         tabs[index].isPreview = false
         active = content
     }
@@ -185,7 +215,7 @@ final class FileTabs: ObservableObject {
     /// Double click: pin `url` as a permanent tab. If it's already open as the preview tab, promote
     /// it in place; if already pinned, just activate it; otherwise append a new pinned tab.
     func openInNewTab(_ url: URL) {
-        isBrowserActive = false
+        specialTab = nil
         let content = Content.file(url)
         if let index = tabs.firstIndex(where: { $0.content == content }) {
             tabs[index].isPreview = false

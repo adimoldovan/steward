@@ -927,7 +927,12 @@ struct WorkspaceListView: View {
                 // menu: nil while the config is unparseable disables the pane's "+" rather than
                 // opening a sheet whose edits the store's guard would drop.
                 onOpenSettings: store.canMutate
-                    ? { settingsWorkspace = workspace } : nil
+                    ? { settingsWorkspace = workspace } : nil,
+                // The PR on this worktree's branch (f-197), from the same detector the sidebar rows use.
+                // Drives the file viewer's pinned "Pull Request" tab; nil (no PR, or not yet detected)
+                // hides it. The `pullRequestByID` `onChange` above re-evaluates this view, so the tab
+                // appears once detection lands.
+                pullRequestURL: pullRequestDetector.pullRequestByID[workspace.id]?.url
             )
                 .id(workspace.id)
                 // The workspace name as the plain titlebar title (not inside a toolbar pill). Kept on
