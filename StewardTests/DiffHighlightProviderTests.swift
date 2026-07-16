@@ -193,4 +193,312 @@ final class DiffHighlightProviderTests: XCTestCase {
             )
         }
     }
+
+    // MARK: - Word-level highlighting (#194)
+
+    /// The text of every run colored with `role`, in document order.
+    private func runs(_ diff: String, _ role: DiffLineRole) -> [String] {
+        let text = diff as NSString
+        return DiffHighlightProvider
+            .coloredRanges(in: text, for: NSRange(location: 0, length: text.length))
+            .filter { $0.role == role }
+            .map { text.substring(with: $0.range) }
+    }
+
+    func testPairedLinesMuteSharedTextAndKeepTheEditAtFullColor() {
+        // #194: only `old`/`new` — and the markers — stay at the line color; the text both lines
+        // share is handed to the muted roles.
+        let diff = """
+        @@ -1,1 +1,1 @@
+        -let name = "old value here"
+        +let name = "new value here"
+        """
+        XCTAssertEqual(runs(diff, .deletion), ["-", "old"])
+        XCTAssertEqual(runs(diff, .deletionUnchanged), ["let name = \"", " value here\""])
+        XCTAssertEqual(runs(diff, .addition), ["+", "new"])
+        XCTAssertEqual(runs(diff, .additionUnchanged), ["let name = \"", " value here\""])
+    }
+
+    func testPureInsertionKeepsWholeLineColor() {
+        // No removed counterpart to diff against, so the pre-#194 whole-line coloring stands.
+        let diff = """
+        @@ -0,0 +1,2 @@
+        +import Foundation
+        +let answer = 42
+        """
+        XCTAssertEqual(runs(diff, .addition), ["+import Foundation", "+let answer = 42"])
+        XCTAssertEqual(runs(diff, .additionUnchanged), [])
+    }
+
+    func testDissimilarPairKeepsWholeLineColor() {
+        // The lines share no word text, so they aren't read as one edit and neither is split up.
+        let diff = """
+        @@ -1,1 +1,1 @@
+        -import Foundation
+        +let answer = 42
+        """
+        XCTAssertEqual(runs(diff, .deletion), ["-import Foundation"])
+        XCTAssertEqual(runs(diff, .addition), ["+let answer = 42"])
+        XCTAssertEqual(runs(diff, .deletionUnchanged), [])
+        XCTAssertEqual(runs(diff, .additionUnchanged), [])
+    }
+
+    func testLinesInABlockPairByPosition() {
+        let diff = """
+        @@ -1,2 +1,2 @@
+        -let first = "alpha one"
+        -let second = "beta two"
+        +let first = "alpha ONE"
+        +let second = "beta TWO"
+        """
+        XCTAssertEqual(runs(diff, .deletion), ["-", "one", "-", "two"])
+        XCTAssertEqual(runs(diff, .addition), ["+", "ONE", "+", "TWO"])
+    }
+
+    func testDeletionAfterAdditionStartsANewBlock() {
+        // Git writes each block's removed lines before its added ones, so the second `-` opens a new
+        // block and must pair with the `+` after it, not with the one before.
+        let diff = """
+        @@ -1,4 +1,4 @@
+        -let first = "alpha one"
+        +let first = "alpha ONE"
+        -let second = "beta two"
+        +let second = "beta TWO"
+        """
+        XCTAssertEqual(runs(diff, .deletion), ["-", "one", "-", "two"])
+        XCTAssertEqual(runs(diff, .addition), ["+", "ONE", "+", "TWO"])
+    }
+
+    func testNoNewlineMarkerBetweenPairedLinesDoesNotBreakPairing() {
+        // Editing the last line of a file with no trailing newline puts the `\` marker *between* the
+        // removed and added lines. It's metadata about the line before it, not a break in the block:
+        // the pair must still word-diff, and the marker must still be emitted in document order.
+        let diff = """
+        @@ -1 +1 @@
+        -let name = "old value here"
+        \\ No newline at end of file
+        +let name = "new value here"
+        \\ No newline at end of file
+        """
+        XCTAssertEqual(runs(diff, .deletion), ["-", "old"])
+        XCTAssertEqual(runs(diff, .addition), ["+", "new"])
+        XCTAssertEqual(runs(diff, .fileHeader).count, 2)
+        assertOrderedAndNonOverlapping(diff)
+    }
+
+    func testBlockPairingDoesNotDependOnTheQueriedChunk() {
+        // The editor queries in chunks that start and end anywhere. Every chunk must color its part
+        // of the document exactly as a whole-document query would — otherwise a line's color would
+        // depend on where the query happened to be cut, and would shift under the reader as they
+        // scrolled. Checked at *every* cut point, since the interesting ones are inside a block.
+        //
+        // Two blocks, so a cut can land with one block skipped (its span outside the query) and the
+        // other word-diffed — the arrangement the span-skip in `flushBlock` exists to handle. The
+        // second block holds two pairs, so a cut can also fall *between* pairs of one block, which is
+        // what the finer per-pair skip in `blockRanges` turns on.
+        assertChunkIndependent("""
+        @@ -1,6 +1,6 @@
+        -let name = "old value here"
+        +let name = "new value here"
+         unchanged
+        -let other = "first thing"
+        -let third = "alpha here"
+        +let other = "second thing"
+        +let third = "beta here"
+        """)
+
+        // The runs that never close: no context line ends these blocks, so they're what the early exit
+        // has to reason about rather than wait out (`blockIsSettled`).
+        assertChunkIndependent(
+            "@@ -0,0 +1,12 @@\n" + (0..<12).map { "+let line\($0) = \($0)" }.joined(separator: "\n")
+        )
+        assertChunkIndependent(
+            "@@ -1,12 +0,0 @@\n" + (0..<12).map { "-let line\($0) = \($0)" }.joined(separator: "\n")
+        )
+        // A block that settles and then runs on: everything past the last pair is unpaired addition.
+        assertChunkIndependent("""
+        @@ -1,8 +1,8 @@
+        -let a = "one value"
+        +let a = "1 value"
+        +let extra = "tail one"
+        +let more = "tail two"
+        """)
+    }
+
+    /// Assert that splitting a query in two colors exactly as the whole-document query does, for every
+    /// cut point in `diff`.
+    private func assertChunkIndependent(
+        _ diff: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let text = diff as NSString
+        let whole = DiffHighlightProvider.coloredRanges(
+            in: text, for: NSRange(location: 0, length: text.length)
+        )
+        for cut in 0...text.length {
+            let head = NSRange(location: 0, length: cut)
+            let tail = NSRange(location: cut, length: text.length - cut)
+            // The two halves together must reconstruct the whole-document coloring: each range
+            // clipped to the half it lands in, and nothing gained, lost or re-roled.
+            let rejoined = DiffHighlightProvider.coloredRanges(in: text, for: head)
+                + DiffHighlightProvider.coloredRanges(in: text, for: tail)
+            let expected = [head, tail].flatMap { half in
+                whole.compactMap { colored -> (range: NSRange, role: DiffLineRole)? in
+                    let clipped = NSIntersectionRange(colored.range, half)
+                    return clipped.length > 0 ? (clipped, colored.role) : nil
+                }
+            }
+            XCTAssertEqual(rejoined.map(\.range), expected.map(\.range), "cut at \(cut)", file: file, line: line)
+            XCTAssertEqual(rejoined.map(\.role), expected.map(\.role), "cut at \(cut)", file: file, line: line)
+        }
+    }
+
+    func testScanStopsAtTheQueryInsideAnUnbrokenAdditionRun() {
+        // A new file's diff (`--no-index`, for an untracked file) is one unbroken run of additions: no
+        // context line ever closes the block, so a rule that waited for the block to *end* would read
+        // the whole file on every query, however small. With no removed lines there is nothing to pair,
+        // so the scan owes the rest of the file nothing.
+        let diff = "@@ -0,0 +1,50 @@\n" + (0..<50).map { "+let line\($0) = \($0)" }.joined(separator: "\n")
+        let text = diff as NSString
+
+        let scan = DiffHighlightProvider.scan(in: text, for: NSRange(location: 0, length: 40))
+
+        XCTAssertLessThan(scan.scannedUpTo, 100, "the scan must stop at the query, not at EOF")
+        XCTAssertGreaterThan(text.length, 700, "…and the file it stopped short of is much longer")
+    }
+
+    func testScanStopsAsSoonAsTheAdditionsCatchUp() {
+        // The pairing is final the moment the additions match the removals — every line after that is
+        // an addition with no counterpart. So the scan stops there, not at the end of the block.
+        let pairs = """
+        @@ -1,32 +1,32 @@
+        -let a = "one value"
+        -let b = "two value"
+        +let a = "1 value"
+        +let b = "2 value"
+        """
+        let diff = pairs + "\n" + (0..<30).map { "+let extra\($0) = \($0)" }.joined(separator: "\n")
+        let text = diff as NSString
+
+        let scan = DiffHighlightProvider.scan(in: text, for: NSRange(location: 0, length: 40))
+
+        XCTAssertEqual(
+            scan.scannedUpTo, text.range(of: "+let b = \"2 value\"").upperBound + 1,
+            "the scan stops on the line that completed the last pair"
+        )
+    }
+
+    func testScanReadsOutADeletedFilesRunWhateverTheQuery() {
+        // The documented cost of the rule: all of a block's removals precede all of its additions, so a
+        // visible removed line's counterpart can be arbitrarily far ahead and there's no way to know it
+        // isn't coming. A deleted file's run is read out even for a query on its first line.
+        let diff = "@@ -1,50 +0,0 @@\n" + (0..<50).map { "-let line\($0) = \($0)" }.joined(separator: "\n")
+        let text = diff as NSString
+
+        let scan = DiffHighlightProvider.scan(in: text, for: NSRange(location: 0, length: 40))
+
+        XCTAssertEqual(scan.scannedUpTo, text.length, "a removal run has to be read to its end")
+    }
+
+    func testWordDiffedRangesNeverSplitAGraphemeCluster() {
+        // Ranges go straight to the text storage, so none may land inside a surrogate pair or a
+        // combining sequence — the marker is stripped, and the segments re-anchored, by the same
+        // UTF-16 unit precisely so the two can't drift apart.
+        let diffs = [
+            "@@ -1 +1 @@\n-let flag = \"🇬🇧 old\"\n+let flag = \"👨‍👩‍👧‍👦 new\"",
+            "@@ -1 +1 @@\n-let e\u{0301}tat = \"old value\"\n+let e\u{0301}tat = \"new value\"",
+        ]
+        for diff in diffs {
+            let text = diff as NSString
+            let ranges = DiffHighlightProvider.coloredRanges(
+                in: text, for: NSRange(location: 0, length: text.length)
+            )
+            for colored in ranges {
+                XCTAssertEqual(
+                    text.rangeOfComposedCharacterSequences(for: colored.range), colored.range,
+                    "\(colored.range) splits a grapheme cluster in \(diff)"
+                )
+            }
+        }
+    }
+
+    func testWordDiffedLineIsColoredEndToEnd() {
+        // Every unit of a word-diffed line must carry a color: a mis-anchored segment would leave a
+        // character uncolored at one end while the marker took the slack at the other.
+        let diff = "@@ -1 +1 @@\n-let name = \"old value here\"\n+let name = \"new value here\""
+        let text = diff as NSString
+        let ranges = DiffHighlightProvider.coloredRanges(
+            in: text, for: NSRange(location: 0, length: text.length)
+        )
+        for line in [text.range(of: "-let name = \"old value here\""),
+                     text.range(of: "+let name = \"new value here\"")] {
+            let covered = ranges
+                .map { NSIntersectionRange($0.range, line) }
+                .filter { $0.length > 0 }
+                .reduce(0) { $0 + $1.length }
+            XCTAssertEqual(covered, line.length, "the whole line must be colored")
+        }
+    }
+
+    func testCarriageReturnsDoNotBreakTheWordDiff() {
+        // A CRLF file's diff lines end with a stray `\r` before the `\n` the scan splits on. It must
+        // ride along as ordinary trailing whitespace, not derail the pairing (#96 is the neighbouring
+        // hazard: `\r` must not be treated as a line break).
+        let diff = "@@ -1 +1 @@\r\n-let name = \"old value here\"\r\n+let name = \"new value here\"\r\n"
+        XCTAssertEqual(runs(diff, .deletion), ["-", "old"])
+        XCTAssertEqual(runs(diff, .addition), ["+", "new"])
+    }
+
+    func testUnequalBlockPairsByPositionAndLeavesTheRestWholeLine() {
+        // Three removed lines against one added: only the first pair is word-diffed; the leftovers
+        // have no counterpart and keep the whole-line color.
+        let diff = """
+        @@ -1,3 +1,1 @@
+        -let first = "alpha one"
+        -let second = "beta two"
+        -let third = "gamma three"
+        +let first = "alpha ONE"
+        """
+        XCTAssertEqual(
+            runs(diff, .deletion),
+            ["-", "one", "-let second = \"beta two\"", "-let third = \"gamma three\""]
+        )
+        XCTAssertEqual(runs(diff, .deletionUnchanged), ["let first = \"alpha ", "\""])
+        XCTAssertEqual(runs(diff, .addition), ["+", "ONE"])
+    }
+
+    func testColoredRangesAreOrderedAndNonOverlapping() {
+        // `StyledRangeContainer` silently drops any highlight starting before the previous one ended.
+        assertOrderedAndNonOverlapping("""
+        diff --git a/Cart.swift b/Cart.swift
+        index 1111111..2222222 100644
+        --- a/Cart.swift
+        +++ b/Cart.swift
+        @@ -1,6 +1,6 @@ struct Cart {
+         let items: [Item]
+        -    var total = 0
+        -    var label = "old text here"
+        +    var total = 1
+        +    var label = "new text here"
+         }
+        """)
+    }
+
+    private func assertOrderedAndNonOverlapping(
+        _ diff: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let text = diff as NSString
+        let ranges = DiffHighlightProvider.coloredRanges(
+            in: text, for: NSRange(location: 0, length: text.length)
+        )
+        for (previous, next) in zip(ranges, ranges.dropFirst()) {
+            XCTAssertLessThanOrEqual(
+                previous.range.upperBound, next.range.location,
+                "\(previous.range) overlaps or precedes \(next.range)", file: file, line: line
+            )
+        }
+    }
 }

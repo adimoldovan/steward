@@ -46,12 +46,24 @@ extension EditorTheme {
     }
 
     /// A diff-specific theme (#39): `DiffHighlightProvider` repurposes the editor's capture slots as
-    /// unified-diff line colors — additions green, deletions red, hunk headers teal, and the
+    /// unified-diff colors — additions green, deletions red, hunk headers teal, and the
     /// `diff`/`index`/`+++`/`---` file-header lines a muted gray. Context lines carry no capture, so
     /// they fall back to the plain `text` color. Chrome (background/selection) matches `darkPlus` so
-    /// the diff sits in the same editor frame; the red/green line colors borrow VS Code's
-    /// `gitDecoration` added/deleted hues rather than a textmate scope (VS Code tints diff lines by
-    /// background, which has no foreground-color equivalent to copy here).
+    /// the diff sits in the same editor frame.
+    ///
+    /// The dimmed green/red are the word-level highlight (#194): where a removed line and its added
+    /// counterpart could be paired, the text they share is dimmed to these and only the edit itself
+    /// keeps the full color, so the eye lands on the actual change instead of the whole line. Each is
+    /// its line color at 60% over the background. VS Code marks the same distinction with a faint
+    /// line tint under a stronger word tint, which has no foreground-color equivalent to copy here,
+    /// since the editor's capture attributes carry no background
+    /// (`TextViewController.attributesFor` returns font, foreground and kern only).
+    ///
+    /// That pairing is why the deletion red is no longer VS Code's `gitDecoration` hue (#C74E39, kept
+    /// through #39): at 3.63:1 on this background it had no room to dim — a 60% blend of it lands at
+    /// 2.09:1, well under the 3:1 floor, and most of a removed line is that muted text. The lighter
+    /// red below is the same hue with the headroom to halve, so both sides dim by ~2.1x and stay
+    /// legible: full 6.92:1 / 7.27:1, muted 3.34:1 / 3.47:1 (red / green).
     static var darkPlusDiff: EditorTheme {
         EditorTheme(
             text: Attribute(color: hex(0xD4D4D4)),
@@ -61,14 +73,14 @@ extension EditorTheme {
             lineHighlight: hex(0x2A2A2A),
             selection: hex(0x264F78),
             keywords: Attribute(color: hex(0x4EC9B0)),   // hunk headers (`@@`)
-            commands: Attribute(color: hex(0x569CD6)),   // unused by diff captures
+            commands: Attribute(color: hex(0x569CD6)),   // unreachable from any capture
             types: Attribute(color: hex(0x858585)),      // file-header / metadata lines
-            attributes: Attribute(color: hex(0x9CDCFE)),
+            attributes: Attribute(color: hex(0x976258)), // deletions: text the addition kept
             variables: Attribute(color: hex(0xD4D4D4)),
-            values: Attribute(color: hex(0x569CD6)),
-            numbers: Attribute(color: hex(0xB5CEA8)),
-            strings: Attribute(color: hex(0xC74E39)),    // deletions (`-`)
-            characters: Attribute(color: hex(0xC74E39)),
+            values: Attribute(color: hex(0x569CD6)),     // unreachable from any capture
+            numbers: Attribute(color: hex(0x597A5F)),    // additions: text the deletion already had
+            strings: Attribute(color: hex(0xE8907E)),    // deletions (`-`)
+            characters: Attribute(color: hex(0xE8907E)), // unreachable from any capture
             comments: Attribute(color: hex(0x81B88B))    // additions (`+`)
         )
     }
