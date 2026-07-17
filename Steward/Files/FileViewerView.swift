@@ -664,12 +664,26 @@ private struct FileTabBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
-                    ForEach(Array(tabs.tabs.enumerated()), id: \.element.id) { index, tab in
-                        if index > 0 { Divider() }
-                        chip(for: tab)
+            // The tab strip scrolls horizontally once the tabs overflow, but a tab can be activated
+            // without a click on its chip — from the file browser, the command palette, or session
+            // restore (f-177). Without this, the newly active tab can sit off-screen with no hint the
+            // strip even overflows. `ScrollViewReader` + `scrollTo(active)` brings it into view; the
+            // chips are already keyed by `tab.id` (== `tab.content`), which is exactly what `active`
+            // holds. `initial: true` fires the scroll on first appearance too, so a restored session
+            // opens with its active tab visible. A special tab (Browser/PR) leaves `active` unchanged
+            // and lives outside the scroll view, so it needs no scroll.
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) {
+                        ForEach(Array(tabs.tabs.enumerated()), id: \.element.id) { index, tab in
+                            if index > 0 { Divider() }
+                            chip(for: tab)
+                        }
                     }
+                }
+                .onChange(of: tabs.active, initial: true) {
+                    guard let active = tabs.active else { return }
+                    proxy.scrollTo(active)
                 }
             }
             // The markdown-preview toggle (#42), shown only when the active tab is a markdown file — it's
