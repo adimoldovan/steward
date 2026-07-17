@@ -645,13 +645,17 @@ struct WorkspaceListView: View {
                 // Linear worktree source (f-117): the personal API key lives in the Keychain (global, not
                 // per-workspace), and a looked-up issue resolves to a source-agnostic `Issue`, so Create
                 // flows through the same `createWorktree(from:)` → `.issue` path as GitHub/Fizzy.
-                isLinearConfigured: { LinearKeychain.isConfigured },
+                linearKeyStatus: { LinearKeychain.status },
                 saveLinearKey: { LinearKeychain.save($0) },
                 fetchLinearIssue: { identifier in
-                    guard let apiKey = LinearKeychain.read() else {
+                    switch LinearKeychain.read() {
+                    case .key(let apiKey):
+                        return await LinearIssueReader.read(identifier: identifier, apiKey: apiKey)
+                    case .notConfigured:
                         return .unavailable("No Linear API key set.")
+                    case .denied:
+                        return .unavailable("macOS denied access to the stored Linear key.")
                     }
-                    return await LinearIssueReader.read(identifier: identifier, apiKey: apiKey)
                 },
                 onCreate: { source in worktrees.createWorktree(from: source, for: parent) }
             )

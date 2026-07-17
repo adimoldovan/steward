@@ -19,9 +19,23 @@ enum LinearKeychain {
     /// A single fixed account — there's one Linear key for the app, not one per user.
     private static let account = "api-key"
 
-    /// The stored API key, or nil when none is saved (or the read fails). Trimmed and empty-collapsed so a
-    /// blank item reads as "not configured".
-    static func read() -> String? {
+    /// The outcome of reading the stored key. Distinguishes "no key" from "a key is there but macOS won't
+    /// hand it over" (f-193) — the two used to both surface as `nil`, so a denied read masqueraded as a
+    /// fresh install and the sheet showed its first-run setup prompt for a key that was actually stored.
+    enum ReadResult: Equatable {
+        /// A non-empty key was read successfully.
+        case key(String)
+        /// No item is stored (`errSecItemNotFound`), or the stored item is blank.
+        case notConfigured
+        /// An item exists but macOS refused to return its data — e.g. `errSecUserCanceled` /
+        /// `errSecAuthFailed` / `errSecInteractionNotAllowed` when the ACL-trusted bundle was rebuilt.
+        case denied(OSStatus)
+    }
+
+    /// The stored API key, or why there's none. Trimmed and empty-collapsed so a blank item reads as
+    /// `.notConfigured`. Any read failure other than "not found" is surfaced as `.denied` rather than
+    /// swallowed, so callers can tell a Keychain denial apart from an unconfigured key.
+    static func read() -> ReadResult {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -30,17 +44,41 @@ enum LinearKeychain {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data,
-              let key = String(data: data, encoding: .utf8) else {
-            return nil
-        }
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        return classify(status: status, data: item as? Data)
     }
 
-    /// Whether a non-empty key is stored.
-    static var isConfigured: Bool { read() != nil }
+    /// Pure classification of a `SecItemCopyMatching` outcome — split out so the
+    /// denial-vs-not-configured decision (the heart of f-193) is unit-testable without the Keychain.
+    /// `errSecItemNotFound` and an empty/blank/undecodable payload are `.notConfigured`; any other failure
+    /// status is `.denied`; a non-empty decodable payload is `.key` (trimmed).
+    static func classify(status: OSStatus, data: Data?) -> ReadResult {
+        guard status == errSecSuccess else {
+            return status == errSecItemNotFound ? .notConfigured : .denied(status)
+        }
+        guard let data, let key = String(data: data, encoding: .utf8) else {
+            return .notConfigured
+        }
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? .notConfigured : .key(trimmed)
+    }
+
+    /// The stored key's readability, for UI that must tell "not set up yet" apart from "set up but macOS
+    /// won't hand the key over". Carries no secret, unlike `ReadResult`.
+    enum Status: Equatable {
+        case configured
+        case notConfigured
+        case denied
+    }
+
+    /// Classify the current read for the UI (drops the key payload and the specific `OSStatus`).
+    static var status: Status {
+        switch read() {
+        case .key: return .configured
+        case .notConfigured: return .notConfigured
+        case .denied: return .denied
+        }
+    }
 
     /// Save `key` (trimmed), replacing any existing item. A blank key deletes the item instead, so
     /// "clear the field and save" reverts to unconfigured. Returns whether the store now holds `key`.

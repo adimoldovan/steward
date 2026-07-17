@@ -47,10 +47,11 @@ struct NewWorktreeSheet: View {
     /// the editable blank/prompt names can be validated for collisions. Async (one git call); until it
     /// resolves the sheet validates format only.
     let loadUsedNames: () async -> Set<String>
-    /// Whether a Linear personal API key is stored (in the Keychain, see `LinearKeychain`) — the Linear
-    /// tab (f-117) shows its key-entry prompt when this is false, and the issue-ID lookup once it's true.
-    /// A closure (not a Bool) so it re-reads live after the tab saves a key.
-    let isLinearConfigured: () -> Bool
+    /// The stored Linear personal API key's readability (in the Keychain, see `LinearKeychain`) — the
+    /// Linear tab (f-117) shows the issue-ID lookup when `.configured`, its key-entry prompt when
+    /// `.notConfigured`, and a "macOS denied access" prompt when `.denied` (f-193). A closure (not a value)
+    /// so it re-reads live after the tab saves a key.
+    let linearKeyStatus: () -> LinearKeychain.Status
     /// Persist the Linear API key entered in the Linear tab (f-117). The caller writes it to the Keychain;
     /// a blank value clears it.
     let saveLinearKey: (String) -> Void
@@ -95,10 +96,11 @@ struct NewWorktreeSheet: View {
     @State private var promptAutoName = ""
     @State private var promptError: String?
 
-    // Linear tab (f-117). `linearConfigured` mirrors the Keychain key's presence, refreshed on entering
-    // the tab and after a save. `editingLinearKey` forces the key field back up (the "Change API key…"
-    // path) even when a key is already stored, so a revoked/mistyped key isn't a dead end.
-    @State private var linearConfigured = false
+    // Linear tab (f-117). `linearKeyStatusValue` mirrors the Keychain key's readability (configured /
+    // notConfigured / denied, f-193), refreshed on entering the tab and after a save. `editingLinearKey`
+    // forces the key field back up (the "Change API key…" path) even when a key is already stored, so a
+    // revoked/mistyped key isn't a dead end.
+    @State private var linearKeyStatusValue: LinearKeychain.Status = .notConfigured
     @State private var editingLinearKey = false
     @State private var linearKeyInput = ""
     @State private var linearIdentifier = ""
@@ -114,7 +116,7 @@ struct NewWorktreeSheet: View {
         fetchPullRequests: @escaping () async -> GitHubPullRequestsResult,
         searchPullRequests: @escaping (String) async -> GitHubPullRequestsResult,
         loadUsedNames: @escaping () async -> Set<String>,
-        isLinearConfigured: @escaping () -> Bool,
+        linearKeyStatus: @escaping () -> LinearKeychain.Status,
         saveLinearKey: @escaping (String) -> Void,
         fetchLinearIssue: @escaping (String) async -> LinearIssueResult,
         onCreate: @escaping (NewWorktreeSource) -> Void
@@ -127,15 +129,15 @@ struct NewWorktreeSheet: View {
         self.fetchPullRequests = fetchPullRequests
         self.searchPullRequests = searchPullRequests
         self.loadUsedNames = loadUsedNames
-        self.isLinearConfigured = isLinearConfigured
+        self.linearKeyStatus = linearKeyStatus
         self.saveLinearKey = saveLinearKey
         self.fetchLinearIssue = fetchLinearIssue
         self.onCreate = onCreate
         _blankName = State(initialValue: suggestedName)
-        // Seed from the stored key's presence so the Linear tab's first render shows the right view
+        // Seed from the stored key's status so the Linear tab's first render shows the right view
         // (lookup vs key-entry) rather than flashing the key prompt for one frame before the tab's
         // `.task` refreshes it.
-        _linearConfigured = State(initialValue: isLinearConfigured())
+        _linearKeyStatusValue = State(initialValue: linearKeyStatus())
     }
 
     var body: some View {
@@ -402,12 +404,14 @@ struct NewWorktreeSheet: View {
 
     // MARK: - Linear
 
-    /// The Linear tab (f-117): either the API-key prompt (no key stored yet, or the user chose to change
-    /// it) or the issue-ID lookup. Reuses the existing `.issue(Issue)` create path — a looked-up Linear
-    /// issue is lifted to a source-agnostic `Issue`, so Create emits `.issue` like the GitHub/Fizzy tab.
+    /// The Linear tab (f-117): the issue-ID lookup once a readable key is stored, otherwise the API-key
+    /// prompt — which also carries a "macOS denied access" banner when the key is present but unreadable
+    /// (f-193), or when the user chose to change it. Reuses the existing `.issue(Issue)` create path — a
+    /// looked-up Linear issue is lifted to a source-agnostic `Issue`, so Create emits `.issue` like the
+    /// GitHub/Fizzy tab.
     @ViewBuilder
     private var linearTab: some View {
-        if !linearConfigured || editingLinearKey {
+        if linearKeyStatusValue != .configured || editingLinearKey {
             linearKeyEntry
         } else {
             linearLookup
@@ -415,15 +419,26 @@ struct NewWorktreeSheet: View {
     }
 
     /// True exactly when the Linear key editor is showing its own cancel-role button — i.e. changing an
-    /// already-stored key. The footer Cancel yields Escape to it in that state (f-184).
+    /// already-stored, readable key. The footer Cancel yields Escape to it in that state (f-184).
     private var isEditingLinearKey: Bool {
-        tab == .linear && linearConfigured && editingLinearKey
+        tab == .linear && linearKeyStatusValue == .configured && editingLinearKey
     }
 
-    /// The API-key prompt: a secure field, a where-to-get-it hint, and Save. Shown until a key is stored,
-    /// and again whenever "Change API key…" is tapped (then a Cancel backs out to the lookup).
+    /// The API-key prompt: a secure field, a where-to-get-it hint, and Save. Shown until a readable key is
+    /// stored, again whenever "Change API key…" is tapped (then a Cancel backs out to the lookup), and when
+    /// a stored key is unreadable — where a banner explains the denial instead of implying no key (f-193).
     private var linearKeyEntry: some View {
         VStack(alignment: .leading, spacing: 8) {
+            // A stored-but-unreadable key (e.g. the ACL-trusted bundle was rebuilt) is not a fresh install:
+            // say so, rather than let the plain setup copy imply the key is missing. (`editingLinearKey`
+            // only rides on a `.configured` key, so it can't coincide with `.denied` here.)
+            if linearKeyStatusValue == .denied {
+                Label(
+                    "macOS denied access to the stored Linear key. It's still in your Keychain, but this build can't read it — re-enter it below to re-store it for this build.",
+                    systemImage: "lock.trianglebadge.exclamationmark"
+                )
+                .font(.caption).foregroundStyle(.orange)
+            }
             Text("Linear API Key").font(.subheadline).foregroundStyle(.secondary)
             SecureField("lin_api_…", text: $linearKeyInput)
                 .textFieldStyle(.roundedBorder)
@@ -431,8 +446,8 @@ struct NewWorktreeSheet: View {
             Text("A personal API key from Linear ▸ Settings ▸ Security & access ▸ Personal API keys. It's stored in your macOS Keychain, never in the app's config.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
-                if linearConfigured {
-                    // Changing an existing key — allow backing out without clearing it.
+                if editingLinearKey {
+                    // Changing an existing readable key — allow backing out without clearing it.
                     Button("Cancel") {
                         editingLinearKey = false
                         linearKeyInput = ""
@@ -506,7 +521,7 @@ struct NewWorktreeSheet: View {
         let key = linearKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return }
         saveLinearKey(key)
-        linearConfigured = isLinearConfigured()
+        linearKeyStatusValue = linearKeyStatus()
         editingLinearKey = false
         linearKeyInput = ""
     }
@@ -612,9 +627,13 @@ struct NewWorktreeSheet: View {
             guard !Task.isCancelled else { return }
             pullRequestResult = result
         case .linear:
-            // No auto-fetch (the lookup is on-submit); just refresh whether a key is stored, so a key
-            // saved on a prior visit — or in another window — is reflected when the tab opens.
-            linearConfigured = isLinearConfigured()
+            // No auto-fetch (the lookup is on-submit); just refresh the key's status, so a key saved on a
+            // prior visit — or in another window — is reflected when the tab opens. Also clear any lingering
+            // "change key" mode so re-entering the tab starts from the status-driven view (and never leaves
+            // two Escape-bound Cancels live, f-184).
+            linearKeyStatusValue = linearKeyStatus()
+            editingLinearKey = false
+            linearKeyInput = ""
         case .blank, .prompt:
             break
         }
