@@ -111,6 +111,38 @@ final class NewWorktreeSheetTests: XCTestCase {
         XCTAssertEqual(name, WorktreeNameGenerator.names.last)
     }
 
+    // MARK: - Linear key save outcome (f-192)
+
+    /// A successful store reports `.saved` and hands the trimmed key to the save closure.
+    func testLinearKeySaveOutcomeSavedOnSuccess() {
+        var received: String?
+        let outcome = NewWorktreeSheet.linearKeySaveOutcome(input: "  lin_api_abc  ") { key in
+            received = key
+            return true
+        }
+        XCTAssertEqual(outcome, .saved)
+        XCTAssertEqual(received, "lin_api_abc")
+    }
+
+    /// A failed store reports `.failed` — the caller keeps the entered text and shows an error rather than
+    /// clearing the field as if it worked (the f-192 bug).
+    func testLinearKeySaveOutcomeFailedWhenSaveReturnsFalse() {
+        let outcome = NewWorktreeSheet.linearKeySaveOutcome(input: "lin_api_abc") { _ in false }
+        XCTAssertEqual(outcome, .failed)
+    }
+
+    /// A blank entry is never handed to the Keychain (so it can't clear a stored key by accident) and
+    /// reports `.blank`.
+    func testLinearKeySaveOutcomeBlankSkipsSave() {
+        var called = false
+        let outcome = NewWorktreeSheet.linearKeySaveOutcome(input: "   \n ") { _ in
+            called = true
+            return true
+        }
+        XCTAssertEqual(outcome, .blank)
+        XCTAssertFalse(called, "a blank entry must not reach the save closure")
+    }
+
     // MARK: - Prompt name take-over rule (f-120)
 
     /// From the initial empty/empty state (the user hasn't touched the name), a prompt derives the name

@@ -53,8 +53,9 @@ struct NewWorktreeSheet: View {
     /// so it re-reads live after the tab saves a key.
     let linearKeyStatus: () -> LinearKeychain.Status
     /// Persist the Linear API key entered in the Linear tab (f-117). The caller writes it to the Keychain;
-    /// a blank value clears it.
-    let saveLinearKey: (String) -> Void
+    /// a blank value clears it. Returns whether the store now holds the key — a failed write (e.g. macOS
+    /// denying Keychain access, f-192) is surfaced to the user instead of silently pretending it worked.
+    let saveLinearKey: (String) -> Bool
     /// Look up a Linear issue by identifier (f-117), resolving it to a source-agnostic `Issue` or a reason
     /// there's none. Runs Linear's API with the stored key; injected so the sheet has no direct reader
     /// dependency, mirroring `fetchPullRequests`.
@@ -103,6 +104,9 @@ struct NewWorktreeSheet: View {
     @State private var linearKeyStatusValue: LinearKeychain.Status = .notConfigured
     @State private var editingLinearKey = false
     @State private var linearKeyInput = ""
+    // Set when a save fails (f-192): the Keychain write returned false, so the entered key wasn't stored.
+    // The field keeps its text and this banner explains the failure, instead of clearing and looking saved.
+    @State private var linearKeySaveError = false
     @State private var linearIdentifier = ""
     @State private var linearResult: LinearIssueResult?
     @State private var linearFetching = false
@@ -117,7 +121,7 @@ struct NewWorktreeSheet: View {
         searchPullRequests: @escaping (String) async -> GitHubPullRequestsResult,
         loadUsedNames: @escaping () async -> Set<String>,
         linearKeyStatus: @escaping () -> LinearKeychain.Status,
-        saveLinearKey: @escaping (String) -> Void,
+        saveLinearKey: @escaping (String) -> Bool,
         fetchLinearIssue: @escaping (String) async -> LinearIssueResult,
         onCreate: @escaping (NewWorktreeSource) -> Void
     ) {
@@ -443,6 +447,17 @@ struct NewWorktreeSheet: View {
             SecureField("lin_api_…", text: $linearKeyInput)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(saveLinearKeyEntry)
+                // Drop a stale "couldn't save" banner the moment the user changes the key to retry.
+                .onChange(of: linearKeyInput) { _, _ in linearKeySaveError = false }
+            // A failed write (f-192): macOS refused to store the key, so nothing was saved. Say so and keep
+            // the typed text, rather than clear the field and bounce back to the setup prompt as if it took.
+            if linearKeySaveError {
+                Label(
+                    "Couldn't save the key to your Keychain — macOS denied access, so it wasn't stored. Try again; if it keeps failing, delete the Steward Linear item in Keychain Access, then retry.",
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(.caption).foregroundStyle(.orange)
+            }
             Text("A personal API key from Linear ▸ Settings ▸ Security & access ▸ Personal API keys. It's stored in your macOS Keychain, never in the app's config.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
@@ -451,6 +466,7 @@ struct NewWorktreeSheet: View {
                     Button("Cancel") {
                         editingLinearKey = false
                         linearKeyInput = ""
+                        linearKeySaveError = false
                     }
                     .keyboardShortcut(.cancelAction)
                 }
@@ -515,15 +531,41 @@ struct NewWorktreeSheet: View {
         }
     }
 
-    /// Persist the typed key and drop back to the lookup. Guarded so a blank entry (which the button also
-    /// disables) can't clear a stored key by accident; the Change-key field starts empty deliberately.
+    /// The outcome of trying to save the entered Linear key. Split out (with the save injected) so the
+    /// keep-the-text-on-failure decision (f-192) is unit-testable without rendering the sheet or touching
+    /// the real Keychain.
+    enum LinearKeySaveOutcome: Equatable {
+        /// The trimmed entry was blank — nothing attempted (the Save button also disables this case).
+        case blank
+        /// The Keychain now holds the key.
+        case saved
+        /// The write failed (e.g. macOS denied access) — the key was not stored.
+        case failed
+    }
+
+    /// Trim the input and, unless it's blank, run the injected save. A blank entry is never handed to the
+    /// Keychain, so it can't clear a stored key by accident; the Change-key field starts empty deliberately.
+    static func linearKeySaveOutcome(input: String, save: (String) -> Bool) -> LinearKeySaveOutcome {
+        let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return .blank }
+        return save(key) ? .saved : .failed
+    }
+
+    /// Persist the typed key and drop back to the lookup — but only on a confirmed store. If the write
+    /// fails (f-192), keep the entered text and raise a banner instead of clearing the field and returning
+    /// to the setup prompt, which would look identical to a success.
     private func saveLinearKeyEntry() {
-        let key = linearKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return }
-        saveLinearKey(key)
-        linearKeyStatusValue = linearKeyStatus()
-        editingLinearKey = false
-        linearKeyInput = ""
+        switch Self.linearKeySaveOutcome(input: linearKeyInput, save: saveLinearKey) {
+        case .blank:
+            return
+        case .failed:
+            linearKeySaveError = true
+        case .saved:
+            linearKeySaveError = false
+            linearKeyStatusValue = linearKeyStatus()
+            editingLinearKey = false
+            linearKeyInput = ""
+        }
     }
 
     /// Fetch the entered identifier through the injected reader and publish the result — but only if the
