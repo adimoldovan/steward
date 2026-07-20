@@ -170,10 +170,11 @@ final class WorkspaceStore: ObservableObject {
     // MARK: - Archive (#89)
 
     /// Every archived worktree, most recently archived first — what the archive modal lists. Archiving
-    /// is an app-only soft delete: the entry stays in `workspaces` (so unarchive restores it and its
-    /// persisted session state) but is hidden from the sidebar via `worktrees(of:)`. Not scoped to a
-    /// parent: the modal shows the whole archive across all repos. Sorted by `archivedAt` descending so
-    /// the newest archive is on top; every entry here is archived, so `archivedAt` is non-nil.
+    /// is an app-only soft delete: the entry stays in `workspaces`, so unarchive restores it along with
+    /// the state that outlives its torn-down terminal session (see `WorktreeCoordinator.commitArchive`),
+    /// but is hidden from the sidebar via `worktrees(of:)`. Not scoped to a parent: the modal shows the
+    /// whole archive across all repos. Sorted by `archivedAt` descending so the newest archive is on
+    /// top; every entry here is archived, so `archivedAt` is non-nil.
     var archivedWorktrees: [Workspace] {
         workspaces
             .filter(\.isArchived)

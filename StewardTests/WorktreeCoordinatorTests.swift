@@ -11,14 +11,17 @@ import XCTest
 final class WorktreeCoordinatorTests: XCTestCase {
     private var tempDir: URL!
     private var configURL: URL!
-    private var claudeRoot: URL!
+    /// The space store every coordinator these tests build is handed — rooted in the throwaway temp dir,
+    /// so seeding and asserting on sidecars never reaches the real `~/.config/steward` one.
+    private var spaces: ClaudeSpaceStore!
 
     override func setUp() async throws {
         tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("steward-worktree-coord-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         configURL = tempDir.appendingPathComponent("workspaces.json")
-        claudeRoot = tempDir.appendingPathComponent("claude-spaces", isDirectory: true)
+        spaces = ClaudeSpaceStore(
+            root: tempDir.appendingPathComponent("claude-spaces", isDirectory: true))
     }
 
     override func tearDown() async throws {
@@ -81,7 +84,7 @@ final class WorktreeCoordinatorTests: XCTestCase {
         let coordinator = WorktreeCoordinator(
             store: store,
             git: git,
-            claudeSpaces: ClaudeSpaceStore(root: claudeRoot),
+            claudeSpaces: spaces,
             evictSession: { rec.evictedSessions.append($0) },
             seedClaudeInput: { rec.seededInput.append(($0.id, $1)) },
             confirmPermanentDelete: { _, _ in true },
@@ -358,6 +361,51 @@ final class WorktreeCoordinatorTests: XCTestCase {
         XCTAssertEqual(rec.evictedSessions, [plain.id])
     }
 
+    /// Archiving tears down only the *live* terminal session (f-174). Everything held outside it
+    /// survives: the persisted pane layout and open tabs (`evictPersistedState` runs on permanent delete
+    /// only) and, for a plain worktree, the `live-session` sidecar holding its Claude resume id — so
+    /// unarchive restores the layout and picks the same conversation back up. Terminal scrollback is
+    /// *not* in that set — it lives in the torn-down session's views — but that's the injected teardown's
+    /// doing, pinned by `testDefaultEvictSessionDropsTheSession` rather than here.
+    /// A plain worktree because only a space (plain worktree / non-git parent) has a sidecar at all — a
+    /// git-backed worktree has a unique cwd and resumes via `claude --continue`, untouched either way.
+    func testArchiveKeepsPersistedStateAndClaudeSpace() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store)
+        let plain = Workspace.forPlainWorktree(name: "p", parentPath: parent.path, parentID: parent.id)
+        store.addWorktree(plain)
+        let sessionID = UUID().uuidString
+        XCTAssertTrue(spaces.seedSpace(plain.id, sessionID: sessionID), "precondition: space seeded")
+
+        coordinator.archiveWorktree(store.workspaces.first { $0.id == plain.id }!)
+        await drain()
+
+        XCTAssertTrue(
+            store.workspaces.first { $0.id == plain.id }?.isArchived == true,
+            "precondition: the archive ran — the assertions below are vacuous without it")
+        XCTAssertTrue(rec.evictedState.isEmpty, "persisted layout/tabs survive the archive")
+        XCTAssertEqual(spaces.liveSessionID(plain.id), sessionID, "the Claude resume id survives")
+    }
+
+    /// The archive's *production* teardown is the full `evict` — the session is dropped, taking its
+    /// terminal views and their scrollback with it — and not the stop-only `sendToIdle` that would keep
+    /// them cached (f-174). Every other test here injects a recording stub for it, so without this the
+    /// default could be swapped to `sendToIdle` with the suite still green. Driven with a throwaway
+    /// manager; nothing spawns, since only `start()`/`restart()` do and neither runs here (the
+    /// nonexistent path is the same belt-and-suspenders sentinel `TerminalSessionManagerTests` uses).
+    func testDefaultEvictSessionDropsTheSession() {
+        let terminals = TerminalSessionManager()
+        let workspace = Workspace(id: "wt", name: "wt", path: "/steward-tests/does-not-exist/wt")
+        _ = terminals.session(for: workspace)
+        XCTAssertTrue(terminals.hasSession(for: "wt"), "precondition: a session to tear down")
+
+        WorktreeCoordinator.defaultEvictSession(terminals)("wt")
+
+        XCTAssertFalse(terminals.hasSession(for: "wt"), "dropped, not merely stopped")
+    }
+
     // MARK: - Permanent delete + purge
 
     /// The purge force-removes every expired archive and, on success, reclaims its state and drops the
@@ -379,6 +427,31 @@ final class WorktreeCoordinatorTests: XCTestCase {
         XCTAssertEqual(rec.didRemoveWorkspaces, 1)
     }
 
+    /// The counterpart to `testArchiveKeepsPersistedStateAndClaudeSpace`: what archiving spared, the
+    /// permanent delete reclaims — the persisted layout/tabs and the space's sidecar both go. And a plain
+    /// worktree (f-189) has no git worktree of its own, so it takes the early-return path that skips
+    /// `git worktree remove` entirely rather than aiming it at the parent's shared folder.
+    func testPermanentDeleteOfPlainWorktreeReclaimsStateAndSpace() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store)
+        let plain = Workspace.forPlainWorktree(name: "p", parentPath: parent.path, parentID: parent.id)
+        store.addWorktree(plain)
+        XCTAssertTrue(
+            spaces.seedSpace(plain.id, sessionID: UUID().uuidString), "precondition: space seeded")
+        store.archive(id: plain.id)
+
+        coordinator.permanentlyDeleteWorktree(
+            store.workspaces.first { $0.id == plain.id }!, force: false)
+        await drain()
+
+        XCTAssertNil(store.workspaces.first { $0.id == plain.id }, "entry dropped")
+        XCTAssertEqual(rec.evictedState, [plain.id], "persisted layout/tabs reclaimed")
+        XCTAssertFalse(spaces.hasSpace(plain.id), "the space's sidecar is gone")
+        XCTAssertTrue(rec.removeWorktreeCalls.isEmpty, "never git-removes the parent's shared folder")
+    }
+
     /// The interactive permanent delete is gated on confirmation: a declined prompt removes nothing.
     func testPermanentDeleteHonorsDeclinedConfirmation() async throws {
         let store = WorkspaceStore(configURL: configURL)
@@ -386,7 +459,7 @@ final class WorktreeCoordinatorTests: XCTestCase {
         let coordinator = WorktreeCoordinator(
             store: store,
             git: gitStub(rec: rec),
-            claudeSpaces: ClaudeSpaceStore(root: claudeRoot),
+            claudeSpaces: spaces,
             evictSession: { rec.evictedSessions.append($0) },
             confirmPermanentDelete: { _, _ in false },  // user cancels the discard
             evictPersistedState: { rec.evictedState.append($0) }
@@ -471,7 +544,6 @@ final class WorktreeCoordinatorTests: XCTestCase {
     func testQuickCreatePlainWorktreeAddsAndSelects() async throws {
         let store = WorkspaceStore(configURL: configURL)
         let rec = Recorder()
-        let spaces = ClaudeSpaceStore(root: claudeRoot)
         let coordinator = WorktreeCoordinator(
             store: store, git: gitStub(rec: rec), claudeSpaces: spaces,
             mostRecentClaudeSessionID: { _ in nil })

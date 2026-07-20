@@ -113,11 +113,24 @@ final class WorktreeCoordinator: ObservableObject {
     private let claudeSpaces: ClaudeSpaceStore
     private let mostRecentClaudeSessionID: (String) -> String?
 
+    /// The production session-teardown the archive paths run: the *full* `evict`, not the stop-only
+    /// `sendToIdle` — the distinction `commitArchive` documents. A named seam taking its manager rather
+    /// than an inline `{ TerminalSessionManager.shared.evict($0) }` default so a test can drive it with a
+    /// throwaway manager (`testDefaultEvictSessionDropsTheSession`); every test builds the coordinator
+    /// with a recording stub, so an inline closure's semantics would go unpinned. What stays unpinned is
+    /// the wiring below actually *using* this — checking that would mean building a coordinator against
+    /// the shared singleton, which this suite avoids; a one-line default argument is obvious enough.
+    static func defaultEvictSession(
+        _ terminals: TerminalSessionManager = .shared
+    ) -> (Workspace.ID) -> Void {
+        { terminals.evict($0) }
+    }
+
     init(
         store: WorkspaceStore,
         git: WorktreeGitOperations = .live,
         claudeSpaces: ClaudeSpaceStore = .shared,
-        evictSession: @escaping (Workspace.ID) -> Void = { TerminalSessionManager.shared.evict($0) },
+        evictSession: @escaping (Workspace.ID) -> Void = WorktreeCoordinator.defaultEvictSession(),
         seedClaudeInput: @escaping (Workspace, String) -> Void = {
             TerminalSessionManager.shared.session(for: $0).claude.seedInput($1)
         },
@@ -440,10 +453,25 @@ final class WorktreeCoordinator: ObservableObject {
         }
     }
 
-    /// Perform the archive (#89): stamp the store entry archived and stop its live terminal/shell session
-    /// so no process keeps running invisibly. Persisted session state (scrollback, the Claude resume id,
-    /// pane layout) is deliberately *kept* — only the running session is torn down — so unarchive drops
-    /// the user back where they left off. Shared by the clean path and the dirty confirmation.
+    /// Perform the archive (#89): stamp the store entry archived and `evict` its terminal session so no
+    /// process keeps running invisibly. Shared by the clean path and the dirty confirmation.
+    ///
+    /// Eviction is a *full* teardown, not the `sendToIdle` stop-only kind: it drops the cached session
+    /// along with its terminal NSViews, and **terminal scrollback lives only in those views** — nothing
+    /// persists it — so archiving loses it and unarchive comes back to blank terminals. That's the
+    /// intent (f-174): an archived worktree has no sidebar row to reach its panes through, so leaving
+    /// its `claude`/shell processes and ptys alive behind it — for the week until the purge — is exactly
+    /// what archiving should avoid. (Not a memory policy: the *files* session is deliberately left
+    /// resident, unsaved buffers and all — see `WorkspaceEvictor.confirmDeletingArchivedWorktree`.)
+    /// `TerminalSessionManagerTests.testEvictDropsSessionAndNextLookupRebuilds` pins the drop and
+    /// `testSendToIdleStopsRunningSessionAndKeepsItCached` the stop-only alternative.
+    ///
+    /// What *is* kept is everything stored outside the terminal session: the pane layout and the open
+    /// file tabs — reclaimed only by a permanent delete (`dropArchivedEntry`), or by deleting the parent
+    /// workspace, which cascades its archived children — plus the Claude conversation itself: a
+    /// git-backed worktree resumes it by cwd (`--continue`), a plain worktree by its `live-session`
+    /// sidecar, and Steward never touches either transcript. So unarchive restores the layout and picks
+    /// the conversation back up; only the terminals' visible history is gone.
     func commitArchive(_ worktree: Workspace) {
         store.archive(id: worktree.id)
         evictSession(worktree.id)
