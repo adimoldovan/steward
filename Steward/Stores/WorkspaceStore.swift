@@ -167,6 +167,19 @@ final class WorkspaceStore: ObservableObject {
         return workspaces.filter { $0.parentID == parentID }
     }
 
+    /// The workspace rooted at `path`, if the folder is already added — what "Add Workspace" resolves
+    /// a duplicate pick to (f-169). `path` is an expanded path, so a `~/…` entry and its absolute form
+    /// count as the same folder. Several rows can share one folder (a plain worktree shares its
+    /// parent's, f-189), so this prefers the row the user would expect to land on: a visible one over an
+    /// archived one, and a root over a worktree.
+    func workspace(atExpandedPath path: String) -> Workspace? {
+        let matches = workspaces.filter { $0.expandedPath == path }
+        return matches.first { !$0.isArchived && !isWorktree($0) }
+            ?? matches.first { !$0.isArchived }
+            ?? matches.first { !isWorktree($0) }
+            ?? matches.first
+    }
+
     // MARK: - Archive (#89)
 
     /// Every archived worktree, most recently archived first — what the archive modal lists. Archiving

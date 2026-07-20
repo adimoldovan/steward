@@ -194,6 +194,64 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(reloaded, [full, sparse])
     }
 
+    // MARK: - Folder lookup (f-169)
+
+    /// `workspace(atExpandedPath:)` matches on the expanded path, so a `~/…` entry and the absolute
+    /// form of the same folder resolve to one another — what lets "Add Workspace" recognize a folder
+    /// it already holds. An unrelated folder matches nothing.
+    func testWorkspaceAtExpandedPathMatchesTildeAndAbsoluteForms() {
+        let store = WorkspaceStore(configURL: configURL)
+        let home = NSHomeDirectory()
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
+        store.add(Workspace(id: "b", name: "Bravo", path: "\(home)/b"))
+
+        XCTAssertEqual(store.workspace(atExpandedPath: "\(home)/a")?.id, "a")
+        XCTAssertEqual(store.workspace(atExpandedPath: "\(home)/b")?.id, "b")
+        XCTAssertNil(store.workspace(atExpandedPath: "\(home)/nope"))
+    }
+
+    /// When several rows share one folder — a plain worktree (f-189) shares its parent's — the root
+    /// wins over the child, even in a hand-written config that lists the child first (the order
+    /// `addWorktree` never produces).
+    func testWorkspaceAtExpandedPathPrefersRootOverWorktreeSharingTheFolder() throws {
+        try writeConfig("""
+        {
+          "workspaces": [
+            { "id": "plain", "name": "Plain", "path": "~/repo", "parentID": "repo" },
+            { "id": "repo", "name": "Repo", "path": "~/repo" },
+          ],
+        }
+        """)
+        let store = WorkspaceStore(configURL: configURL)
+
+        XCTAssertEqual(
+            store.workspace(atExpandedPath: "\(NSHomeDirectory())/repo")?.id, "repo")
+    }
+
+    /// An archived row (#89) still matches its folder — so the pick can unarchive and select it —
+    /// but loses to a visible row on the same folder. Once every match is archived, the root wins
+    /// again, so the folder never resolves to a child while its parent is also archived.
+    func testWorkspaceAtExpandedPathPrefersVisibleOverArchived() throws {
+        // Child-first, as in the root-preference test: with the parent first, array order alone
+        // would satisfy the all-archived assertion below and the root preference wouldn't be tested.
+        try writeConfig("""
+        {
+          "workspaces": [
+            { "id": "plain", "name": "Plain", "path": "~/repo", "parentID": "repo" },
+            { "id": "repo", "name": "Repo", "path": "~/repo" },
+          ],
+        }
+        """)
+        let store = WorkspaceStore(configURL: configURL)
+        store.archive(id: "repo")
+
+        let path = "\(NSHomeDirectory())/repo"
+        XCTAssertEqual(store.workspace(atExpandedPath: path)?.id, "plain")
+
+        store.archive(id: "plain")
+        XCTAssertEqual(store.workspace(atExpandedPath: path)?.id, "repo")
+    }
+
     // MARK: - Custom commands (#29)
 
     /// `setCommands` replaces a workspace's commands and persists them, and the round-trip decodes
