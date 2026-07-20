@@ -139,6 +139,7 @@ struct WorkspaceView: View {
         // selected workspace's `WorkspaceView` is in the hierarchy (the detail is `.id`-keyed by
         // workspace), so these can't clash across workspaces.
         .background(shortcutButtons)
+        .background(paneFocusButtons)
         .onAppear { paneFocus.start() }
         .onDisappear { paneFocus.stop() }
         .task(id: workspace.id) {
@@ -175,7 +176,7 @@ struct WorkspaceView: View {
                 autosaveName: SplitView.terminalsAutosaveName(for: workspace.id),
                 panes: [
                     SplitView.Pane(minThickness: 120) {
-                        LabeledTerminalPane(title: "claude", controller: session.claude)
+                        LabeledTerminalPane(title: "claude", controller: session.claude, pane: .claude)
                             .paneHighlight(.claude, focus: paneFocus)
                             .onAppear {
                                 paneFocus.register(session.claude.terminalView, as: .claude)
@@ -190,7 +191,7 @@ struct WorkspaceView: View {
                         )
                     },
                     SplitView.Pane(minThickness: 120) {
-                        LabeledTerminalPane(title: "shell", controller: session.shell)
+                        LabeledTerminalPane(title: "shell", controller: session.shell, pane: .shell)
                             .paneHighlight(.shell, focus: paneFocus)
                             .onAppear { paneFocus.register(session.shell.terminalView, as: .shell) }
                     },
@@ -248,6 +249,28 @@ struct WorkspaceView: View {
                 .opacity(0)
                 .accessibilityHidden(true)
             }
+        }
+    }
+
+    /// Hidden buttons binding ⌘1 / ⌘2 / ⌘3 to focusing a pane (f-159) — the keyboard route between
+    /// the editor and the two terminals the app previously lacked (switching panes needed the mouse).
+    /// The table lives on ``PaneFocusShortcut``, which also renders the hints in the pane tooltips.
+    ///
+    /// Same zero-size, transparent-button pattern as `shortcutButtons` and the editor's ⌘S, so the
+    /// key equivalent registers window-wide even while a terminal holds focus. `localization: .custom`
+    /// pins the literal digit: the default `.automatic` lets AppKit remap the equivalent on layouts
+    /// where digits are shifted, which would silently move these off ⌘1–⌘3.
+    ///
+    /// A shortcut whose pane isn't focusable right now — the editor with no text file open, either
+    /// terminal before its session resolves — no-ops (`PaneFocusModel.focus(_:)` returns false).
+    @ViewBuilder
+    private var paneFocusButtons: some View {
+        ForEach(PaneFocusShortcut.all) { shortcut in
+            Button(shortcut.title) { paneFocus.focus(shortcut.pane) }
+                .keyboardShortcut(KeyboardShortcut(shortcut.key, modifiers: .command, localization: .custom))
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
         }
     }
 
@@ -667,6 +690,11 @@ private struct LabeledTerminalPane: View {
     let title: String
     @ObservedObject var controller: TerminalController
 
+    /// Which focusable pane this terminal is, used only to show its ⌘-digit focus shortcut (f-159) in
+    /// the header tooltip — those shortcuts are otherwise invisible, since they're carried by hidden
+    /// buttons rather than menu items.
+    let pane: FocusablePane
+
     /// A destructive header action awaiting confirmation (f-173). Restart and stop kill the running
     /// process immediately — on the claude pane that discards a live agent turn — so while the
     /// terminal is running they route through a confirmation instead of firing on the first click.
@@ -724,6 +752,9 @@ private struct LabeledTerminalPane: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background(.bar)
+        // Advertise the pane's focus shortcut (f-159) across the whole header strip — the buttons
+        // keep their own, more specific `.help`.
+        .help(PaneFocusShortcut.hint(for: pane))
         .confirmationDialog(
             confirmTitle,
             isPresented: $pendingAction.isPresent(),

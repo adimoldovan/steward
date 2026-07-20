@@ -55,10 +55,19 @@ final class CommandShortcutTests: XCTestCase {
         XCTAssertEqual(shortcut?.modifiers, [.command, .shift])
     }
 
-    /// Digits and punctuation are valid single-character keys.
+    /// Digits and punctuation are valid single-character keys. `4` rather than `1`: ⌘1–⌘3 are the
+    /// app's pane-focus shortcuts and so reserved at bare ⌘ (f-159).
     func testAcceptsDigitAndPunctuationKeys() {
-        XCTAssertEqual(CommandShortcut(parsing: "cmd+1")?.character, "1")
+        XCTAssertEqual(CommandShortcut(parsing: "cmd+4")?.character, "4")
         XCTAssertEqual(CommandShortcut(parsing: "cmd+/")?.character, "/")
+    }
+
+    /// A reserved digit is only reserved at *bare* ⌘ — adding a modifier makes it usable, the same
+    /// escape hatch the reserved letters have.
+    func testAcceptsReservedDigitWithExtraModifier() {
+        let shortcut = CommandShortcut(parsing: "cmd+shift+1")
+        XCTAssertEqual(shortcut?.character, "1")
+        XCTAssertEqual(shortcut?.modifiers, [.command, .shift])
     }
 
     // MARK: - Guards: ⌘ required, ⌘K reserved
@@ -167,7 +176,8 @@ final class CommandShortcutTests: XCTestCase {
     /// Every bare-⌘ reserved key reports `.reservedKey`, so the hint can say "reserved" rather than
     /// naming only ⌘K (#94).
     func testParseReportsReservedKey() {
-        for key in ["a", "c", "f", "h", "k", "m", "n", "o", "p", "q", "s", "t", "v", "w", "x", "z", ","] {
+        for key in ["a", "c", "f", "h", "k", "m", "n", "o", "p", "q", "s", "t", "v", "w", "x", "z", ",",
+                    "1", "2", "3"] {
             XCTAssertEqual(CommandShortcut.parse("cmd+\(key)"), .failure(.reservedKey),
                            "cmd+\(key) should report .reservedKey")
         }

@@ -29,8 +29,9 @@ import CodeEditTextView
 struct EditorPane: NSViewControllerRepresentable {
     @ObservedObject var document: FileDocument
 
-    /// Active-pane focus tracker. Used only to register the editor's root view as the `.editor`
-    /// pane so a click into the text view marks the editor active.
+    /// Active-pane focus tracker. Used only to register the editor as the `.editor` pane: its root
+    /// view so a click anywhere in the pane marks the editor active, and the text view inside it as
+    /// the target ⌘1 focuses (f-159).
     let focus: PaneFocusModel
 
     /// Whether the editor accepts input. `false` while the document is still `.loading` (#25): the
@@ -78,7 +79,10 @@ struct EditorPane: NSViewControllerRepresentable {
         controller.textView.setTextStorage(document.textStorage)
         // Touching `controller.view` forces `loadView()`, realizing `scrollView` (an
         // implicitly-unwrapped optional the controller only builds there) so it can be clipped below.
-        focus.register(controller.view, as: .editor)
+        // The controller's `view` is the pane's whole surface (scroll view, gutter, find bar), which is
+        // what the click-driven highlight must match against — but it's a plain container that ignores
+        // typing, so ⌘1 (f-159) has to target the text view inside it instead.
+        focus.register(controller.view, as: .editor, focusTarget: controller.textView)
         // Clip the scroll view to its bounds. CodeEditSourceEditor mounts the line-number gutter as a
         // *floating* subview of the scroll view, sized to the full document height and pinned at a
         // slightly-negative top. Since macOS 14 `NSView.clipsToBounds` defaults to **false**, so its

@@ -395,11 +395,11 @@ private extension View {
 /// Extracted from `FileViewerView` so it can `@ObservedObject` the focus model without re-rendering
 /// the whole viewer on every focus change — the viewer deliberately holds `focus` as a plain `let`.
 ///
-/// The gate rides on `PaneFocusModel` being current. That model recomputes on left-mouse-down and
-/// key-window changes only (see its `start()` boundary note): fine today, since focus moves no other
-/// way. But this shortcut now guards a *data-losing* action, so if pane-cycling or a focus-restoring
-/// shortcut is ever added, whatever moves focus must call `recompute()` — otherwise a stale `.editor`
-/// would let Cmd-S save while a terminal actually holds focus, reintroducing #24.
+/// The gate rides on `PaneFocusModel` being current. Its monitors recompute on left-mouse-down and
+/// key-window changes only (see its `start()` boundary note), so anything that moves focus
+/// *programmatically* must call `recompute()` itself — `PaneFocusModel.focus(_:)` (the ⌘1/⌘2/⌘3 pane
+/// shortcuts, f-159) and `WorkspaceView`'s workspace-switch focus both do. Without that, a stale
+/// `.editor` would let Cmd-S save while a terminal actually holds focus, reintroducing #24.
 private struct EditorSaveShortcut: View {
     @ObservedObject var focus: PaneFocusModel
     let save: () -> Void
@@ -771,6 +771,12 @@ private struct FileTabBar: View {
         }
         .frame(height: 30)
         .background(.bar)
+        // Advertise the editor pane's focus shortcut (f-159) on the bar itself — the editor has no
+        // header of its own to carry it the way the terminal panes do. The chips' own `.help`s (file
+        // paths, close buttons) are more specific and win over this, so it surfaces on the bar's empty
+        // space. Shown only while an editor is actually mounted, so the hint never advertises a ⌘1
+        // that would no-op.
+        .help(showsEditorFocusHint ? PaneFocusShortcut.hint(for: .editor) : "")
         // Closing a dirty tab would discard its buffer, so confirm first with the native
         // macOS save-changes prompt (#23). Clean tabs skip this and close immediately. The decision
         // logic lives in `closer`; this view just presents its `pendingClose` state.
@@ -824,6 +830,18 @@ private struct FileTabBar: View {
     private var saveConflictTitle: String {
         let name = closer.pendingSaveConflict?.url.lastPathComponent ?? "this file"
         return "“\(name)” changed on disk"
+    }
+
+    /// Whether to advertise ⌘1 on the bar (f-159): only while a *file* tab is active, since the editor
+    /// — the sole registrant of the `.editor` pane — is mounted for nothing else. A diff tab, the
+    /// browser or PR tab, and the no-tabs empty state all leave ⌘1 inert, so the hint stays hidden
+    /// there rather than promising a shortcut that does nothing.
+    ///
+    /// Deliberately doesn't consult the document's load state: reading it means creating/observing the
+    /// `FileDocument` from `body`, and the two states it would exclude are a fraction of a second of
+    /// loading and a QuickLook (image/PDF) tab — not worth that coupling for a tooltip.
+    private var showsEditorFocusHint: Bool {
+        tabs.specialTab == nil && tabs.activeURL != nil
     }
 
     /// The active tab's URL when it's a markdown file (#42) — gates the trailing preview toggle and

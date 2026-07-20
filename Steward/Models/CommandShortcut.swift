@@ -121,12 +121,18 @@ struct CommandShortcut: Equatable {
 
     /// Keys reserved at bare ⌘ (no other modifier) because macOS or the app already binds them, and
     /// shadowing them would break core interaction: `k` (this app's command palette,
-    /// `CommandPaletteView`) and `s` (the editor's Save, `FileViewerView`); the rest are the standard
-    /// system/menu commands — cut/copy/paste/select-all/undo, new/open/print, find, quit, close,
-    /// minimize, hide, new-tab, and Preferences (`,`). A shortcut wanting one of these letters must add
-    /// a modifier (e.g. ⌘⇧O) to be accepted.
+    /// `CommandPaletteView`), `s` (the editor's Save, `FileViewerView`), and `1`/`2`/`3` (the pane-focus
+    /// shortcuts, `WorkspaceView`, f-159); the rest are the standard system/menu commands —
+    /// cut/copy/paste/select-all/undo, new/open/print, find, quit, close, minimize, hide, new-tab, and
+    /// Preferences (`,`). A shortcut wanting one of these keys must add a modifier (e.g. ⌘⇧O) to be
+    /// accepted — the app's own shortcuts are all bare ⌘, so any extra modifier escapes the clash.
+    ///
+    /// Adding a key here disarms it in *existing* configs too: a stored `cmd+1` stops parsing, so its
+    /// command silently loses its shortcut (the button is skipped) until the user opens the command in
+    /// settings, where the reserved-key hint explains it. That's the intended trade — a shortcut that
+    /// fires unpredictably against an app binding is worse than one that plainly doesn't fire.
     private static let bareCommandReservedKeys: Set<Character> =
-        ["a", "c", "f", "h", "k", "m", "n", "o", "p", "q", "s", "t", "v", "w", "x", "z", ","]
+        ["a", "c", "f", "h", "k", "m", "n", "o", "p", "q", "s", "t", "v", "w", "x", "z", ",", "1", "2", "3"]
 
     /// Map a lowercased modifier token (name or mac symbol) to its `EventModifiers` flag, or nil if the
     /// token isn't a recognized modifier.

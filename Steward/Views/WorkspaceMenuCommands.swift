@@ -49,6 +49,11 @@ extension FocusedValues {
 /// equivalents: this is a terminal-heavy app, and a menu shortcut is captured app-wide before the
 /// focused terminal program ever sees it. Every item disables when no workspace window is focused.
 ///
+/// That's a rule about *these* actions, not an app-wide ban: the pane-focus ⌘1/⌘2/⌘3 (f-159), the ⌘K
+/// palette, and the editor's ⌘S deliberately *want* to be captured ahead of the terminal. They're
+/// carried by hidden window-scoped buttons (`WorkspaceView`, `FileViewerView`) rather than menu
+/// items, so they stay tied to the focused workspace window.
+///
 /// Named `…MenuCommands` (not `WorkspaceCommands`) to stay distinct from the unrelated
 /// `WorkspaceCommandsView` / `WorkspaceCommand` model — those are the user's shell-command button
 /// bar, not menu-bar commands.
