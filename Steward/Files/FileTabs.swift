@@ -119,6 +119,16 @@ final class FileTabs: ObservableObject {
         }
     }
 
+    /// The tab ⌘W acts on (f-161): the active file or diff tab, or `nil` while a special view is
+    /// showing. The browser and PR pages aren't documents you close and have no × of their own, so ⌘W
+    /// there keeps its standard "close the window" meaning rather than closing the tab hidden behind
+    /// them. Distinct from `activeURL`, which also drops diff tabs — a diff has no browser row to
+    /// highlight, but it does have a chip with a close button.
+    var closableActiveContent: Content? {
+        guard specialTab == nil else { return nil }
+        return active
+    }
+
     /// Single click on a file: show it in the reusable preview tab, replacing its prior content. If
     /// it's already open (preview or pinned), just activate that tab rather than duplicating it.
     ///

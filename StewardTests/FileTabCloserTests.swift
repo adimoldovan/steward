@@ -242,6 +242,22 @@ final class FileTabCloserTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "agent edit", "nothing was written")
     }
 
+    /// A close request raised *while the conflict alert is up* is ignored, like one raised during the
+    /// save-changes alert. Load-bearing since ⌘W (f-161) can fire a close from the keyboard, so this
+    /// can't lean on the alert's presentation swallowing the input.
+    func testCloseIsIgnoredWhileConflictPending() async throws {
+        let (url, document) = try await dirtyOpenTab("shared.swift", contents: "v1", edited: "my edits")
+        let (other, _) = try await dirtyOpenTab("other.md", contents: "b", edited: "b+")
+        try "agent edit".write(to: url, atomically: true, encoding: .utf8)
+        await closer.saveAndClose(document)
+        XCTAssertNotNil(closer.pendingSaveConflict)
+
+        closer.requestClose(other)
+
+        XCTAssertNil(closer.pendingClose, "no second alert is raised behind the conflict")
+        XCTAssertTrue(tabIsOpen(other), "the other tab stays open")
+    }
+
     /// The conflict alert's "Overwrite" force-writes the buffer over the external change and closes.
     func testOverwriteAndCloseWritesBufferAndCloses() async throws {
         let (url, document) = try await dirtyOpenTab("shared.swift", contents: "v1", edited: "my edits")

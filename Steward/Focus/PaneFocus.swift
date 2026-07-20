@@ -12,6 +12,17 @@ enum FocusablePane: Hashable, CaseIterable {
     case editor
     case claude
     case shell
+
+    /// Whether this pane is a terminal, i.e. a pane whose program should keep receiving the keys the
+    /// app would otherwise claim. What the file column's ⌘-shortcut gates are written against
+    /// (`FileColumnShortcut`), so adding a fourth pane forces a decision here rather than silently
+    /// widening or narrowing them.
+    var isTerminal: Bool {
+        switch self {
+        case .editor: return false
+        case .claude, .shell: return true
+        }
+    }
 }
 
 /// The ⌘-digit shortcut that moves keyboard focus to one pane (f-159).

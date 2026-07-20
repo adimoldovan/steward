@@ -58,11 +58,13 @@ final class FileTabCloser: ObservableObject {
         self.reportSaveFailure = reportSaveFailure
     }
 
-    /// Close request from a file tab's button. A dirty buffer would be discarded, so route it through
-    /// the confirmation alert; a clean tab closes straight away. Ignored while an alert is already
-    /// pending, so a second close can't retarget the one on screen.
+    /// Close request from a file tab's button, or ⌘W (f-161). A dirty buffer would be discarded, so
+    /// route it through the confirmation alert; a clean tab closes straight away. Ignored while
+    /// *either* alert is already pending — matching `requestCloseMany` — so a second close can't
+    /// retarget the one on screen. Both guards matter now that a keystroke, not just a hover ×, can
+    /// get here: it can't be assumed that an alert being up makes the request unreachable.
     func requestClose(_ url: URL) {
-        guard pendingClose == nil else { return }
+        guard pendingClose == nil, pendingSaveConflict == nil else { return }
         let document = documents.document(for: url)
         if document.isDirty {
             pendingClose = document

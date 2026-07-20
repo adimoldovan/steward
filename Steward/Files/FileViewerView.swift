@@ -133,6 +133,9 @@ struct FileViewerView: View {
                 tabs: tabs,
                 documents: documents,
                 showsPullRequestTab: pullRequestURL != nil,
+                // Only so the bar can gate its ⌘W (f-161) on the focused pane; the bar itself is
+                // never a focusable pane.
+                focus: focus,
                 // The tab bar's own save-on-close failures report here (f-165) rather than into a second
                 // published property of its own — see `saveFailureAlert`, mounted once below.
                 // `[saver]` so the closure holds the saver itself, not this whole view value: the bar
@@ -155,9 +158,10 @@ struct FileViewerView: View {
         .background {
             // Cmd-S saves the active file, but only while the *editor* pane holds focus (#24). A
             // zero-size button rather than an app-level command so the shortcut lives with the editor
-            // that owns the buffer; the focus gate lives in `EditorSaveShortcut` so Cmd-S in a
+            // that owns the buffer; the focus gate lives in `FileColumnShortcut` so Cmd-S in a
             // terminal pane reaches its pty instead of always saving the editor file window-wide.
-            EditorSaveShortcut(focus: focus, save: saveActiveDocument)
+            FileColumnShortcut(
+                focus: focus, key: "s", title: "Save", gate: .editorOnly, action: saveActiveDocument)
         }
         // Reconcile every open buffer against disk when this viewer (re)appears. The watcher is a
         // `@StateObject` on the `.id`-keyed `WorkspaceView`, so switching workspaces tears it down and
@@ -384,13 +388,43 @@ private extension View {
     }
 }
 
-/// The editor's hidden Cmd-S, scoped to when the editor pane actually holds keyboard focus (#24).
+/// Which focus states one of the file column's hidden ⌘-shortcuts is live in. A value (not a
+/// condition buried in a `body`) so the rule — and the reason the two shortcuts don't share one — is
+/// unit-tested directly (`FileColumnShortcutTests`).
+enum ShortcutFocusGate {
+    /// Live only while the editor pane holds focus — Cmd-S (#24). A save must land on the buffer the
+    /// user is typing in, and nothing else in the app claims ⌘S, so falling through when focus is
+    /// merely neutral (the file browser, the sidebar) costs nothing.
+    case editorOnly
+
+    /// Live unless a *terminal* holds focus — Cmd-W (f-161). Deliberately wider than `editorOnly`,
+    /// because the two shortcuts' fallthroughs aren't symmetric: an unclaimed ⌘S does nothing, while
+    /// ⌘W falls through to File ▸ Close and takes the whole workspace window with it. Focus lands on
+    /// neutral routinely — clicking a file browser row, and *every tab close*, since the closed tab's
+    /// text view leaves the window and its replacement registers without taking focus — so an
+    /// `editorOnly` ⌘W would close the window on the second consecutive press. The terminals still
+    /// keep ⌘W for their programs, which is the case the gate exists for.
+    case notATerminal
+
+    func allows(_ pane: FocusablePane?) -> Bool {
+        switch self {
+        case .editorOnly: return pane == .editor
+        case .notATerminal: return !(pane?.isTerminal ?? false)
+        }
+    }
+}
+
+/// A hidden ⌘-key equivalent for the file column, live only while `gate` admits the focused pane:
+/// Cmd-S saves the active file (#24), Cmd-W closes its tab (f-161).
 ///
 /// A zero-size, transparent button carries the key equivalent — the same pattern the workspace
-/// command shortcuts use — but it's `.disabled` unless `focus.active == .editor`. A disabled SwiftUI
-/// button doesn't fire its key equivalent, and AppKit's `performKeyEquivalent` returns false for a
-/// disabled item, so when a terminal pane is focused Cmd-S falls through the responder chain to its
-/// pty instead of saving the editor's active file window-wide (the pre-#24 behavior).
+/// command shortcuts use — but it's `.disabled` when the gate refuses. A disabled SwiftUI button
+/// doesn't fire its key equivalent, and AppKit's `performKeyEquivalent` returns false for a disabled
+/// item, so a gated-out Cmd-S falls through the responder chain to the focused terminal's pty instead
+/// of saving the editor's active file window-wide (the pre-#24 behavior).
+///
+/// `hasTarget` is an *extra* gate on top of focus, for a shortcut that also needs something to act on
+/// (Cmd-W's closable tab). It only ever narrows the enabled state, so the focus rule still holds.
 ///
 /// Extracted from `FileViewerView` so it can `@ObservedObject` the focus model without re-rendering
 /// the whole viewer on every focus change — the viewer deliberately holds `focus` as a plain `let`.
@@ -400,14 +434,22 @@ private extension View {
 /// *programmatically* must call `recompute()` itself — `PaneFocusModel.focus(_:)` (the ⌘1/⌘2/⌘3 pane
 /// shortcuts, f-159) and `WorkspaceView`'s workspace-switch focus both do. Without that, a stale
 /// `.editor` would let Cmd-S save while a terminal actually holds focus, reintroducing #24.
-private struct EditorSaveShortcut: View {
+private struct FileColumnShortcut: View {
     @ObservedObject var focus: PaneFocusModel
-    let save: () -> Void
+
+    /// The key, combined with ⌘. Non-user-facing along with `title` — the buttons are zero-size and
+    /// accessibility-hidden — but a non-empty title is what reliably materializes the backing AppKit
+    /// control that registers the key equivalent.
+    let key: KeyEquivalent
+    let title: String
+    let gate: ShortcutFocusGate
+    var hasTarget = true
+    let action: () -> Void
 
     var body: some View {
-        Button("Save", action: save)
-            .keyboardShortcut("s", modifiers: .command)
-            .disabled(focus.active != .editor)
+        Button(title, action: action)
+            .keyboardShortcut(key, modifiers: .command)
+            .disabled(!gate.allows(focus.active) || !hasTarget)
             .frame(width: 0, height: 0)
             .opacity(0)
             .accessibilityHidden(true)
@@ -689,6 +731,11 @@ private struct FileTabBar: View {
     /// detected PR, so the chip appears exactly when there's a PR to open and is absent otherwise.
     let showsPullRequestTab: Bool
 
+    /// Active-pane focus tracker, used only to gate ⌘W (f-161) — under `ShortcutFocusGate.notATerminal`,
+    /// which is deliberately *wider* than the rule Cmd-S follows; see that case's own note for why the
+    /// two can't be collapsed into one gate.
+    let focus: PaneFocusModel
+
     /// The close/confirm state machine (#48), extracted from this view so its decisions are
     /// unit-tested headlessly (`FileTabCloserTests`). Owned as `@StateObject` so the pending-alert
     /// state survives `body` re-evaluations; `WorkspaceView` keys the `WorkspaceSplit` subtree by
@@ -707,11 +754,13 @@ private struct FileTabBar: View {
         tabs: FileTabs,
         documents: FileDocumentStore,
         showsPullRequestTab: Bool,
+        focus: PaneFocusModel,
         reportSaveFailure: @escaping @MainActor (FileDocument.SaveFailure) -> Void
     ) {
         self._tabs = ObservedObject(wrappedValue: tabs)
         self.documents = documents
         self.showsPullRequestTab = showsPullRequestTab
+        self.focus = focus
         self._closer = StateObject(wrappedValue: FileTabCloser(
             tabs: tabs, documents: documents, reportSaveFailure: reportSaveFailure))
     }
@@ -771,6 +820,21 @@ private struct FileTabBar: View {
         }
         .frame(height: 30)
         .background(.bar)
+        .background {
+            // ⌘W closes the active tab (f-161) — until now the hover close button was the only way. It
+            // lives here rather than on the viewer because this is where the closer (and so the
+            // dirty-tab confirmation) is. `hasTarget` keeps ⌘W falling through to its standard "close
+            // the window" when there's nothing to close — the browser/PR page, or no tabs at all —
+            // rather than swallowing the shortcut into a no-op.
+            FileColumnShortcut(
+                focus: focus,
+                key: "w",
+                title: "Close Tab",
+                gate: .notATerminal,
+                hasTarget: tabs.closableActiveContent != nil,
+                action: closeActiveTab
+            )
+        }
         // Advertise the editor pane's focus shortcut (f-159) on the bar itself — the editor has no
         // header of its own to carry it the way the terminal panes do. The chips' own `.help`s (file
         // paths, close buttons) are more specific and win over this, so it surfaces on the bar's empty
@@ -888,6 +952,18 @@ private struct FileTabBar: View {
                 onCloseOthers: { closeOthers(keeping: tab.content) },
                 onCloseAll: closeAll
             )
+        }
+    }
+
+    /// ⌘W's target (f-161): close the active tab exactly as its chip's × does — a file through the
+    /// closer, so a dirty buffer raises the save-changes prompt rather than being dropped, and a diff
+    /// directly, since it holds no buffer to lose. A no-op when there's no closable tab, which the
+    /// shortcut is disabled for anyway.
+    private func closeActiveTab() {
+        guard let content = tabs.closableActiveContent else { return }
+        switch content {
+        case .file(let url): closer.requestClose(url)
+        case .diff: tabs.close(content)
         }
     }
 

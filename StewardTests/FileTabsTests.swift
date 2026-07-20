@@ -647,6 +647,48 @@ final class FileTabsTests: XCTestCase {
         XCTAssertEqual(tabs.active, .file(a))
     }
 
+    // MARK: - ⌘W's target (f-161)
+
+    /// With a file tab active, ⌘W targets that file — the tab the viewer is showing.
+    func testClosableActiveContentIsTheActiveFileTab() {
+        let tabs = FileTabs()
+        tabs.openInNewTab(a)
+        tabs.openInNewTab(b)
+
+        XCTAssertEqual(tabs.closableActiveContent, .file(b))
+    }
+
+    /// A diff tab has a close button like any other chip, so ⌘W targets it too — unlike `activeURL`,
+    /// which drops diffs because they map to no browser row.
+    func testClosableActiveContentIncludesADiffTab() {
+        let tabs = FileTabs()
+        let source = diff("a.txt", staged: false)
+        tabs.openDiff(source)
+
+        XCTAssertEqual(tabs.closableActiveContent, .diff(source))
+        XCTAssertNil(tabs.activeURL)
+    }
+
+    /// While a special tab shows, ⌘W must not close the tab hidden behind it — the browser and PR
+    /// pages aren't documents you close, so the shortcut falls through to the window instead.
+    func testClosableActiveContentIsNilWhileASpecialTabShows() {
+        let tabs = FileTabs()
+        tabs.openInNewTab(a)
+        tabs.showBrowser()
+        XCTAssertNil(tabs.closableActiveContent)
+
+        tabs.showPullRequest()
+        XCTAssertNil(tabs.closableActiveContent)
+
+        tabs.activate(.file(a))
+        XCTAssertEqual(tabs.closableActiveContent, .file(a), "leaving the special tab restores the target")
+    }
+
+    /// No tabs open, nothing to close.
+    func testClosableActiveContentIsNilWithNoTabs() {
+        XCTAssertNil(FileTabs().closableActiveContent)
+    }
+
     // MARK: - Display titles (f-179)
 
     /// A tab whose file name is unique among the open tabs shows just that name — no suffix.
