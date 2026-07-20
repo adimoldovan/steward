@@ -11,10 +11,11 @@ import WebKit
 ///
 /// `canGoBack`/`canGoForward`/`isLoading` are mirrored from the web view via KVO so the toolbar
 /// buttons enable/disable live, and `urlString` is kept in step with the web view's real URL as
-/// navigation happens — while still being editable so the user can type a new address. `loadError`
-/// captures a failed navigation so the pane can show why a page didn't load (a down dev server is the
-/// common case) instead of a silent blank. WebKit delivers KVO and delegate callbacks on the main
-/// thread, matching this `@MainActor` type.
+/// navigation happens — while still being editable so the user can type a new address. Two kinds of
+/// failure feed the pane's error overlay through `loadError`: a navigation that failed (a down dev server
+/// is the common case) instead of a silent blank, and an address the browser couldn't parse at all
+/// (f-170) instead of a submit that appears to do nothing. WebKit delivers KVO and delegate callbacks on
+/// the main thread, matching this `@MainActor` type.
 @MainActor
 final class BrowserController: NSObject, ObservableObject {
     /// The address bar's text. Two-way bound to the `TextField`: the user edits it and submits to
@@ -28,9 +29,45 @@ final class BrowserController: NSObject, ObservableObject {
     @Published private(set) var isLoading = false
 
     /// The last navigation failure's message, or `nil` when the current page loaded (or is loading).
-    /// Drives the pane's error overlay so a down `localhost` server or a bad address shows a reason
-    /// rather than a blank web view.
-    @Published private(set) var loadError: String?
+    /// A down dev server can come back, so the overlay offers "Try Again"; only a new load clears this.
+    @Published private(set) var navigationError: String?
+
+    /// Why the address bar's text couldn't be loaded at all (f-170), or `nil`. Kept apart from
+    /// `navigationError` because it says nothing about the page: a rejected address leaves whatever was
+    /// loaded on screen, and dismissing it must uncover — not swallow — a navigation failure underneath.
+    @Published private(set) var addressError: String?
+
+    /// What the error overlay shows, if anything. A rejected address takes precedence over a standing
+    /// navigation failure, being the more recent thing the user did; dismissing it re-surfaces the other.
+    var loadError: LoadFailure? {
+        if let addressError { return .address(addressError) }
+        return navigationError.map(LoadFailure.navigation)
+    }
+
+    /// A failure to show in the overlay. The case picks the wording and the action: a navigation failure
+    /// covers a page that isn't there and can be retried, while a rejected address covers one that still
+    /// is and can only be dismissed (retrying the same text would fail the same way).
+    enum LoadFailure {
+        case navigation(String)
+        case address(String)
+
+        var title: String {
+            switch self {
+            case .navigation: "Can’t Load Page"
+            case .address: "Not a Valid Address"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .navigation(let message), .address(let message): message
+            }
+        }
+
+        var isRetryable: Bool {
+            if case .navigation = self { true } else { false }
+        }
+    }
 
     /// The name of the currently applied User Agent preset (card-#131), for the nav bar's checkmark.
     /// `"Default"` uses WebKit's own UA (`customUserAgent == nil`).
@@ -64,6 +101,10 @@ final class BrowserController: NSObject, ObservableObject {
 
     /// KVO tokens for the mirrored web-view properties, held for the controller's lifetime.
     private var observations: [NSKeyValueObservation] = []
+
+    /// The address of the most recent load request. Unlike `webView.url` this survives a load that
+    /// failed, which is what makes it the right thing to restore into the field (see `dismissAddressError`).
+    private var requestedAddress: String?
 
     /// Whether `loadInitialIfNeeded` has already fired, so returning to the Browser tab doesn't reload
     /// over the user's current page. Internal for the idempotency test.
@@ -138,31 +179,65 @@ final class BrowserController: NSObject, ObservableObject {
     }
 
     /// Load `string` if it forms a usable URL, normalizing a missing scheme (`localhost:3000` →
-    /// `http://localhost:3000`) and accepting host-less `about:` URLs verbatim (`about:blank`, f-138). An
-    /// empty string, or a schemeless-hostless one, is ignored rather than loaded.
+    /// `http://localhost:3000`) and accepting host-less `about:` URLs verbatim (`about:blank`, f-138).
+    /// Input that can't be normalized surfaces in the error overlay (f-170) instead of failing silently.
+    /// A blank address has nothing to report — emptying the field is how you back out of a rejected
+    /// address — so it only drops a standing address error.
     func load(_ string: String) {
-        guard let url = Self.normalizedURL(from: string) else { return }
-        loadError = nil
+        guard let url = Self.normalizedURL(from: string) else {
+            let address = Self.quotableAddress(string)
+            addressError = address.isEmpty ? nil : "Steward can’t open “\(address)”."
+            return
+        }
+        addressError = nil
+        navigationError = nil
+        requestedAddress = url.absoluteString
         webView.load(URLRequest(url: url))
+    }
+
+    /// Drop an unparseable-address error once the user edits the address again (f-170) — a typo shouldn't
+    /// keep the page hidden behind an overlay any longer than it takes to correct it.
+    func clearAddressError() {
+        addressError = nil
+    }
+
+    /// The overlay's "Dismiss": drop the address error *and* put back the address the browser is actually
+    /// pointed at, so the bar doesn't keep advertising text that was never loaded. Falls back to the last
+    /// requested address because a load that failed outright leaves the web view with no URL at all —
+    /// which would otherwise wipe the field just as the navigation error it hid comes back into view.
+    func dismissAddressError() {
+        clearAddressError()
+        if let pointedAt = webView.url?.absoluteString ?? requestedAddress { urlString = pointedAt }
     }
 
     /// Apply a User Agent preset (card-#131) — Steward's counterpart to Safari's Develop → User Agent —
     /// via WKWebView's public `customUserAgent`, then reload so the site re-evaluates it. `Default`
     /// clears the override.
     func setUserAgent(_ preset: UserAgentPreset) {
+        clearAddressError()
         webView.customUserAgent = preset.userAgent
         userAgentName = preset.name
         webView.reload()
     }
 
-    func goBack() { webView.goBack() }
-    func goForward() { webView.goForward() }
+    // Navigating anywhere moves on from whatever address was rejected, so it takes the error with it.
+    // (Stopping a load, below, isn't navigation — it leaves the error standing.)
+    func goBack() {
+        clearAddressError()
+        webView.goBack()
+    }
+
+    func goForward() {
+        clearAddressError()
+        webView.goForward()
+    }
 
     /// Reload the current page, or stop an in-progress load (the toolbar button flips between the two).
     func reloadOrStop() {
         if isLoading {
             webView.stopLoading()
         } else {
+            clearAddressError()
             webView.reload()
         }
     }
@@ -171,7 +246,7 @@ final class BrowserController: NSObject, ObservableObject {
     /// bare `localhost:3000` or `example.com` works, and returns `nil` for empty input or a string that
     /// still has no host (nothing to load). Pure, so it's unit-tested directly.
     static func normalizedURL(from raw: String) -> URL? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = trimming(raw)
         guard !trimmed.isEmpty else { return nil }
         // `about:` URLs (notably the default `about:blank`, f-138) are schemed but host-less — WebKit
         // renders them natively — so accept them as-is rather than prefixing `http://` and then rejecting
@@ -190,12 +265,26 @@ final class BrowserController: NSObject, ObservableObject {
 
     /// Whether `raw` is usable as the workspace's browser Default URL setting (f-141). Blank is fine — it
     /// falls back to `about:blank` (f-138) — but any non-blank value must `normalizedURL` to something
-    /// loadable, since a value it rejects would otherwise be stored verbatim and then silently swallowed
-    /// (`load` no-ops on a nil), opening the Browser tab blank with no feedback. Backs the settings
-    /// sheet's inline validation so a malformed address is caught there instead.
+    /// loadable, since a value it rejects would otherwise be stored verbatim and only fail when the
+    /// Browser tab is opened. Backs the settings sheet's inline validation so a malformed address is
+    /// caught at the point it's typed instead.
     static func isValidDefaultURLSetting(_ raw: String) -> Bool {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = trimming(raw)
         return trimmed.isEmpty || normalizedURL(from: trimmed) != nil
+    }
+
+    /// The one trimming rule every address path shares, so the text that gets rejected is the same text
+    /// the error message quotes back.
+    private static func trimming(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A rejected address rendered for the error message: interior whitespace collapsed and the whole
+    /// thing capped, so a pasted multi-line blob can't shape the overlay. Empty when there was nothing
+    /// but whitespace to begin with.
+    private static func quotableAddress(_ raw: String, limit: Int = 80) -> String {
+        let collapsed = trimming(raw).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return collapsed.count > limit ? collapsed.prefix(limit) + "…" : collapsed
     }
 }
 
@@ -270,9 +359,11 @@ struct DeviceViewport: Identifiable, Hashable {
 }
 
 extension BrowserController: WKNavigationDelegate {
-    // A new load started — clear any prior error so the overlay doesn't linger over a fresh page.
+    // A new load started — clear the prior navigation error so the overlay doesn't linger over a fresh
+    // page. A standing address error is left alone: the page may be navigating itself (a live-reload dev
+    // server, a redirect), which says nothing about the text the user typed.
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        loadError = nil
+        navigationError = nil
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -288,7 +379,7 @@ extension BrowserController: WKNavigationDelegate {
     private func recordLoadFailure(_ error: Error) {
         let nsError = error as NSError
         guard !(nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled) else { return }
-        loadError = nsError.localizedDescription
+        navigationError = nsError.localizedDescription
     }
 }
 
@@ -367,8 +458,8 @@ struct BrowserPane: View {
                     .overlay(alignment: .bottomTrailing) {
                         if controller.viewport != nil { resizeHandle }
                     }
-                if let error = controller.loadError {
-                    loadErrorOverlay(error)
+                if let failure = controller.loadError {
+                    loadErrorOverlay(failure)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -380,6 +471,15 @@ struct BrowserPane: View {
         // Mirror the field's focus onto the controller so live navigation won't rewrite the address
         // while the user is typing in it.
         .onChange(of: addressFocused) { _, focused in controller.isAddressBarFocused = focused }
+        // Correcting a rejected address dismisses its error, so a typo doesn't leave the page buried
+        // under the overlay. Gated on focus so only the user's own edits count — a page that navigates
+        // itself says nothing about the text that was rejected.
+        .onChange(of: controller.urlString) { _, _ in
+            if addressFocused { controller.clearAddressError() }
+        }
+        // The controller outlives this view (f-155), so a rejected address left on screen would otherwise
+        // greet the user as an unexplained overlay whenever they came back to the Browser tab.
+        .onDisappear { controller.clearAddressError() }
     }
 
     private var navigationBar: some View {
@@ -519,13 +619,19 @@ struct BrowserPane: View {
         return DeviceViewport.preset(for: size)?.name ?? "\(Int(size.width)) × \(Int(size.height))"
     }
 
-    private func loadErrorOverlay(_ message: String) -> some View {
+    private func loadErrorOverlay(_ failure: BrowserController.LoadFailure) -> some View {
         ContentUnavailableView {
-            Label("Can’t Load Page", systemImage: "exclamationmark.triangle")
+            Label(failure.title, systemImage: "exclamationmark.triangle")
         } description: {
-            Text(message)
+            Text(failure.message)
         } actions: {
-            Button("Try Again") { controller.load(controller.urlString) }
+            if failure.isRetryable {
+                // Nothing to retry while the address that failed has since been emptied.
+                Button("Try Again") { controller.load(controller.urlString) }
+                    .disabled(BrowserController.normalizedURL(from: controller.urlString) == nil)
+            } else {
+                Button("Dismiss") { controller.dismissAddressError() }
+            }
         }
         .background(.background)
     }
