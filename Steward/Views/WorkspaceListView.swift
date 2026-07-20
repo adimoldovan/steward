@@ -507,7 +507,13 @@ struct WorkspaceListView: View {
     private var sidebar: some View {
         List(selection: $selection) {
             if let loadError = store.loadError {
-                loadErrorBanner(loadError)
+                errorBanner(loadError, systemImage: "exclamationmark.triangle.fill")
+            }
+            if let saveError = store.saveError {
+                // Its own symbol: both banners can be up at once, and "can't read the file" and
+                // "can't write the file" call for opposite fixes, so they mustn't read as one
+                // duplicated warning.
+                errorBanner(saveError, systemImage: "externaldrive.badge.exclamationmark")
             }
             // A single flat row per item — top-level workspaces each immediately followed by their
             // git worktrees as indented sub-rows (#55). One row per `ForEach` element (never a
@@ -532,14 +538,19 @@ struct WorkspaceListView: View {
                 ? .handled : .ignored
         }
         .overlay {
-            if store.loadError == nil {
-                if store.workspaces.isEmpty {
+            // Both states stay out of the way of a banner that explains the sidebar better than they
+            // would. The empty state also yields to a save error (card-#166) — removing the last
+            // workspace and failing to write lands on exactly that combination, and "add a workspace"
+            // is bad advice while writes are failing. `noActiveState` still shows in that case: the
+            // list under it isn't empty, so the filter really is why nothing is visible.
+            if store.workspaces.isEmpty {
+                if store.loadError == nil, store.saveError == nil {
                     emptyState
-                } else if showActiveOnly && sidebarItems.isEmpty {
-                    // The filter is on but nothing is active (f-102): show why the sidebar is blank rather
-                    // than an empty list, and point at the toggle. Distinct from the no-workspaces state.
-                    noActiveState
                 }
+            } else if store.loadError == nil, showActiveOnly, sidebarItems.isEmpty {
+                // The filter is on but nothing is active (f-102): show why the sidebar is blank rather
+                // than an empty list, and point at the toggle. Distinct from the no-workspaces state.
+                noActiveState
             }
         }
         // Surface worktree add/remove failures (e.g. git refusing to remove a dirty worktree #55).
@@ -724,14 +735,22 @@ struct WorkspaceListView: View {
         store.add(workspace)
     }
 
-    /// Inline banner shown when `workspaces.json` is present but unparseable. The store keeps
-    /// the last-known list and refuses to overwrite the file, so the app stays usable while
-    /// the user fixes it — this just makes the failure visible (PLAN.md, "Edge cases").
-    private func loadErrorBanner(_ message: String) -> some View {
-        Label(message, systemImage: "exclamationmark.triangle.fill")
+    /// Inline banner for a `workspaces.json` load or save failure (card-#166).
+    ///
+    /// A load failure means the file is present but unparseable: the store keeps the last-known
+    /// list and refuses to overwrite it, so the app stays usable while the user fixes it (PLAN.md,
+    /// "Edge cases"). A save failure means memory and disk have diverged — adds, reorders and
+    /// settings edits would silently vanish on the next launch — so it needs to be just as visible.
+    private func errorBanner(_ message: String, systemImage: String) -> some View {
+        Label(message, systemImage: systemImage)
             .font(.caption)
             .foregroundStyle(.orange)
+            // The message embeds a full path, which doesn't fit a narrow sidebar — cap the row and
+            // keep the whole text reachable from the tooltip.
+            .lineLimit(3)
+            .help(message)
             .listRowSeparator(.hidden)
+            .selectionDisabled()
     }
 
     /// First-run / no-workspaces guidance. Either use File ▸ Add Workspace to pick a folder, or

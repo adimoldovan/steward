@@ -31,7 +31,10 @@ final class WorkspaceStore: ObservableObject {
 
     /// Non-nil when the last `save()` failed to write the file (e.g. a permissions error).
     /// Unlike `loadError` this does not disable future saves — the file isn't the problem,
-    /// so a later mutation may well succeed. Cleared by the next successful save.
+    /// so a later mutation may well succeed. Cleared by the next successful save, or by a `load()`
+    /// that left memory agreeing with the file (including the missing-file branch, which empties the
+    /// list). The failing `load()` branches keep it: they preserve the unwritten in-memory mutation,
+    /// so the divergence it reports is still real. The sidebar renders it (card-#166).
     @Published private(set) var saveError: String?
 
     /// Absolute location of the config file. Injectable so tests can point at a temp dir.
@@ -61,6 +64,7 @@ final class WorkspaceStore: ObservableObject {
             workspaces = []
             idleEviction = nil
             loadError = nil
+            saveError = nil
             return
         }
 
@@ -76,6 +80,7 @@ final class WorkspaceStore: ObservableObject {
                 workspaces = []
                 idleEviction = nil
                 loadError = nil
+                saveError = nil
                 return
             }
 
@@ -99,6 +104,10 @@ final class WorkspaceStore: ObservableObject {
             workspaces = file.workspaces
             idleEviction = file.idleEviction
             loadError = nil
+            // Only the branches that actually resynced memory from disk clear `saveError`: on the
+            // failure branches (duplicate ids, and the `catch`) the never-written mutation is still
+            // in memory, so the banner (card-#166) must keep reporting the divergence.
+            saveError = nil
         } catch {
             // Keep the previous in-memory workspaces; do NOT touch the file.
             loadError = "Could not read \(configURL.path): \(error.localizedDescription)"

@@ -21,6 +21,9 @@ final class WorkspaceStoreTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        // Restore write permission first: a test that failed mid-way may have left the directory
+        // read-only (see `setConfigDirWritable`), which would block the cleanup.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tempDir.path)
         try? FileManager.default.removeItem(at: tempDir)
     }
 
@@ -192,6 +195,118 @@ final class WorkspaceStoreTests: XCTestCase {
 
         let reloaded = WorkspaceStore(configURL: configURL).workspaces
         XCTAssertEqual(reloaded, [full, sparse])
+    }
+
+    /// A failed write sets `saveError` — the sidebar renders it (card-#166) so a mutation that
+    /// never reached disk doesn't silently vanish on the next launch — and the next successful
+    /// save clears it again.
+    func testSaveErrorIsSetOnWriteFailureAndClearedOnSuccess() throws {
+        try writeConfig(#"{ "workspaces": [] }"#)
+        let store = WorkspaceStore(configURL: configURL)
+
+        try setConfigDirWritable(false)
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
+
+        // Memory and disk have diverged: the workspace is in the list but nothing was written.
+        XCTAssertEqual(store.workspaces.map(\.id), ["a"])
+        XCTAssertTrue(try XCTUnwrap(store.saveError).contains(configURL.path))
+
+        try setConfigDirWritable(true)
+        store.add(Workspace(id: "b", name: "Bravo", path: "~/b"))
+
+        XCTAssertNil(store.saveError)
+        XCTAssertEqual(WorkspaceStore(configURL: configURL).workspaces.map(\.id), ["a", "b"])
+    }
+
+    /// A reload that resyncs memory from disk clears a stale `saveError` — otherwise the banner
+    /// (card-#166) would be stuck, since a later `loadError` disables the saves that clear it.
+    func testSuccessfulReloadClearsSaveError() throws {
+        try writeConfig(#"{ "workspaces": [] }"#)
+        let store = WorkspaceStore(configURL: configURL)
+
+        try setConfigDirWritable(false)
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
+        XCTAssertNotNil(store.saveError)
+
+        try setConfigDirWritable(true)
+        store.load()
+
+        // The unwritten mutation is gone, so there's no divergence left to report.
+        XCTAssertTrue(store.workspaces.isEmpty)
+        XCTAssertNil(store.saveError)
+    }
+
+    /// A reload that *fails* keeps `saveError`: it leaves the unwritten mutation in memory, so the
+    /// divergence is still real — and `loadError` describes a different problem, not that one.
+    func testFailedReloadKeepsSaveError() throws {
+        try writeConfig(#"{ "workspaces": [] }"#)
+        let store = WorkspaceStore(configURL: configURL)
+
+        try setConfigDirWritable(false)
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
+        XCTAssertNotNil(store.saveError)
+
+        try setConfigDirWritable(true)
+        try writeConfig("{ not json at all")
+        store.load()
+
+        XCTAssertNotNil(store.loadError)
+        XCTAssertEqual(store.workspaces.map(\.id), ["a"])
+        XCTAssertNotNil(store.saveError)
+    }
+
+    /// The missing-file branch clears the flag too — it empties the list, so memory agrees with the
+    /// absent file and there's no divergence left to report.
+    func testReloadOfMissingFileClearsSaveError() throws {
+        try writeConfig(#"{ "workspaces": [] }"#)
+        let store = WorkspaceStore(configURL: configURL)
+
+        try setConfigDirWritable(false)
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
+        XCTAssertNotNil(store.saveError)
+
+        try setConfigDirWritable(true)
+        try FileManager.default.removeItem(at: configURL)
+        store.load()
+
+        XCTAssertTrue(store.workspaces.isEmpty)
+        XCTAssertNil(store.saveError)
+    }
+
+    /// Same as `testFailedReloadKeepsSaveError` for the other early return that must keep the flag:
+    /// duplicate ids, which are rejected by hand rather than by a thrown decode error.
+    func testReloadWithDuplicateIDsKeepsSaveError() throws {
+        try writeConfig(#"{ "workspaces": [] }"#)
+        let store = WorkspaceStore(configURL: configURL)
+
+        try setConfigDirWritable(false)
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
+        XCTAssertNotNil(store.saveError)
+
+        try setConfigDirWritable(true)
+        try writeConfig("""
+        {
+          "workspaces": [
+            { "id": "dupe", "name": "One", "path": "~/one" },
+            { "id": "dupe", "name": "Two", "path": "~/two" },
+          ],
+        }
+        """)
+        store.load()
+
+        XCTAssertNotNil(store.loadError)
+        XCTAssertEqual(store.workspaces.map(\.id), ["a"])
+        XCTAssertNotNil(store.saveError)
+    }
+
+    /// Flips the config directory's write permission. Read-only, the atomic write can't create its
+    /// temporary file, so `save()` fails while the config itself still reads back fine.
+    private func setConfigDirWritable(_ writable: Bool) throws {
+        // Permissions don't restrain root, so the write would succeed and the test would fail with a
+        // baffling "saveError was nil". Only relevant if the suite ever runs in a root CI container.
+        try XCTSkipIf(getuid() == 0, "0o500 doesn't stop root from writing")
+        try FileManager.default.setAttributes(
+            [.posixPermissions: writable ? 0o700 : 0o500], ofItemAtPath: tempDir.path)
     }
 
     // MARK: - Folder lookup (f-169)
