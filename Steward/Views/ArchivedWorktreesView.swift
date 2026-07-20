@@ -51,6 +51,19 @@ struct ArchivedWorktreesView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
+            // Scrollback lives only in the terminal views archiving evicts, so unarchive can't bring it
+            // back while everything else does (see `WorktreeCoordinator.commitArchive`) — f-201. Stated
+            // beside the Unarchive buttons rather than in the header, so it's absent from the empty
+            // state, where there's nothing to unarchive.
+            Text("Unarchiving restores the pane layout, open files, and the Claude conversation — "
+                 + "but not terminal history.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
             List(archived) { worktree in
                 ArchivedWorktreeRow(
                     worktree: worktree,

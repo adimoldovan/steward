@@ -687,7 +687,9 @@ struct WorkspaceListView: View {
                     Text(
                         "\"\(worktree.name)\" has uncommitted changes. It stays on disk while archived, "
                         + "but archived worktrees are permanently deleted after 1 week — discarding "
-                        + "those changes. Commit first if you want to keep them.")
+                        + "those changes. Commit first if you want to keep them.\n\n"
+                        + "Archiving also discards its terminal history. The pane layout, open files, "
+                        + "and the Claude conversation come back on unarchive.")
                 }
         }
     }
@@ -1610,9 +1612,11 @@ private struct WorktreeRow: View {
     /// `onArchive` is nil (config unparseable). Not `.destructive` — archiving is recoverable — so it
     /// reads as an ordinary action, not a delete. `.borderless` so the click hits only the button.
     ///
-    /// The tooltip spells out the 1-week auto-purge (f-95): a clean worktree archives with no prompt
-    /// (only a *dirty* one gets the confirmation), so without this the retention clock is invisible
-    /// until the archive modal — a surprise if the worktree is silently deleted a week later.
+    /// A clean worktree archives with no prompt (only a *dirty* one gets the confirmation), so the
+    /// tooltip is where its consequences get stated: the 1-week auto-purge (f-95), otherwise invisible
+    /// until the archive modal — a surprise if the worktree is silently deleted a week later — and the
+    /// discarded terminal history (f-201). The context-menu item archives just the same but has nowhere
+    /// to say so; macOS doesn't surface `.help` on a menu item.
     @ViewBuilder
     private var archiveButton: some View {
         if isArchiving {
@@ -1623,7 +1627,9 @@ private struct WorktreeRow: View {
                 Image(systemName: "archivebox")
             }
             .buttonStyle(.borderless)
-            .help("Archive this worktree. Archived worktrees are permanently deleted after 1 week.")
+            .help(
+                "Archive this worktree. Its terminal history is discarded. "
+                + "Archived worktrees are permanently deleted after 1 week.")
             .accessibilityLabel("Archive worktree \(worktree.name)")
         }
     }
