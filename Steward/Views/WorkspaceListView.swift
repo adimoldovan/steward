@@ -1582,6 +1582,12 @@ private struct WorktreeRow: View {
                 Divider()
                 Button("Check PR State", action: onRecheckPullRequest)
             }
+            // Copy the worktree root (f-203), tilde-expanded so it can be pasted straight into a shell.
+            // The row shows the branch, not the path — unlike a parent workspace row, which renders its
+            // path as the subtitle — so the menu is the only place it's reachable. For a plain worktree
+            // (f-189) that's the folder it shares with its parent.
+            Divider()
+            Button("Copy Path") { Clipboard.write(worktree.expandedPath) }
             if let onRename {
                 Divider()
                 Button("Rename Branch…", action: onRename)
