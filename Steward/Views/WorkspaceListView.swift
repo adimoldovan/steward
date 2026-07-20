@@ -504,7 +504,21 @@ struct WorkspaceListView: View {
 
     // MARK: - Sidebar
 
+    /// The sidebar column, wrapped so a *programmatic* selection change scrolls its row into view.
+    /// `List` doesn't do that on its own, and ⌃⌘[ / ⌃⌘] (f-160) can step onto — or wrap around to —
+    /// a row that's scrolled off, which would otherwise move an invisible highlight while the detail
+    /// changed under the user. A click-driven selection lands on a row already in view, so the scroll
+    /// is a no-op there — bar a half-clipped row, which it pulls fully into sight.
     private var sidebar: some View {
+        ScrollViewReader { proxy in
+            sidebarList
+                .onChange(of: selection) { if let selection { proxy.scrollTo(selection) } }
+        }
+    }
+
+    /// The sidebar's `List` itself, split out only so `sidebar` can wrap it in the `ScrollViewReader`
+    /// above without re-indenting this whole chain.
+    private var sidebarList: some View {
         List(selection: $selection) {
             if let loadError = store.loadError {
                 errorBanner(loadError, systemImage: "exclamationmark.triangle.fill")
@@ -824,14 +838,64 @@ struct WorkspaceListView: View {
     /// evaluates `selectedTopLevelWorkspace` one time.
     private var menuActions: WorkspaceMenuActions {
         let target = store.canMutate ? selectedTopLevelWorkspace : nil
+        // Step over the rendered row order (so ⌃⌘[ / ⌃⌘] follow what's on screen, filter and all),
+        // resolved once here rather than per item — `sidebarItems` rebuilds the list on each access.
+        let rowIDs = sidebarItems.map(\.id)
         return WorkspaceMenuActions(
             canAdd: store.canMutate,
             addWorkspace: addWorkspace,
             showArchived: { showingArchive = true },
             reload: store.load,
             openSettings: target.map { workspace in { settingsWorkspace = workspace } },
-            newWorktree: target.map { workspace in { addWorktree(for: workspace) } }
+            newWorktree: target.map { workspace in { addWorktree(for: workspace) } },
+            selectWorkspace: WorkspaceSidebarNavigation.Direction.allCases.reduce(into: [:]) {
+                actions, direction in
+                actions[direction] = selectAction(moving: direction, through: rowIDs)
+            }
         )
+    }
+
+    /// The closure that moves `selection` one row in `direction` (f-160), or nil — disabling the menu
+    /// item — when there's no row to move to.
+    ///
+    /// The gate is decided from the rows as rendered, but the closure resolves the destination again
+    /// when it fires, reading `selection` (a `@State`, so live even through this render's captured
+    /// `self`) and the rows as they are then. Otherwise a shortcut held down would step off a
+    /// destination baked in at the last render — and repeat presses arrive faster than the focused
+    /// value is republished.
+    private func selectAction(
+        moving direction: WorkspaceSidebarNavigation.Direction,
+        through rowIDs: [Workspace.ID]
+    ) -> (() -> Void)? {
+        // Also off while a modal is up. A *menu* key equivalent fires straight through one (unlike the
+        // window-scoped ⌘1/⌘2/⌘3 buttons, which a key sheet never forwards to), so without this ⌃⌘]
+        // would swap the sidebar selection and the whole detail column behind the open sheet or alert.
+        guard !isPresentingModal else { return nil }
+        guard WorkspaceSidebarNavigation.neighbor(
+            of: selection, in: rowIDs, moving: direction
+        ) != nil else { return nil }
+        return {
+            // Re-checked at fire time like the destination, and for a sharper reason: an alert can be
+            // raised by an async git completion rather than a user action, so the menu item can still
+            // be stale-enabled the moment one goes up.
+            guard !isPresentingModal else { return }
+            if let next = WorkspaceSidebarNavigation.neighbor(
+                of: selection, in: sidebarItems.map(\.id), moving: direction
+            ) {
+                selection = next
+            }
+        }
+    }
+
+    /// Whether any of the sidebar's own modals is up — its four sheets (archive, settings, New
+    /// Worktree, rename) *and* its alerts. Alerts count: a macOS SwiftUI `.alert` is a window-modal
+    /// sheet, not a modal run loop, so the main menu stays live and a key equivalent fires straight
+    /// through one. Each of these names or acts on a particular workspace, so the workspace-stepping
+    /// shortcuts stand down while one is open rather than swapping the view out from behind it.
+    private var isPresentingModal: Bool {
+        showingArchive || settingsWorkspace != nil || newWorktreeParent != nil
+            || renamingWorktree != nil || externalAppError != nil
+            || !worktrees.worktreeErrors.isEmpty || worktrees.confirmingDirtyArchive != nil
     }
 
     /// A workspace's root as a file URL, with any leading `~` expanded — the form the external-app

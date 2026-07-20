@@ -17,11 +17,12 @@ import SwiftUI
 /// - The modifiers **must include ⌘ (Command)**. A cmd-based combo is dispatched as an app key
 ///   equivalent, so it fires reliably even while a terminal pane holds focus, and it can't clobber
 ///   plain typing or a terminal's own ⌃-sequences the way a bare or ctrl-only key would.
-/// - **Bare-⌘ reserved keys are rejected**: a plain ⌘ combo whose key macOS or the app already owns
-///   (copy/paste, save, the ⌘K palette, … — see `bareCommandReservedKeys`) needs another modifier.
+/// - **Reserved combos are rejected**: a combo macOS or the app already owns — every bare-⌘ one
+///   (copy/paste, save, the ⌘K palette, … — see `bareCommandReservedKeys`) plus the handful of
+///   modified ones the app binds itself (see `reservedCombos`).
 ///
-/// Anything else — no key, two keys, an unknown token, a missing ⌘, or a reserved bare-⌘ key — is
-/// invalid and parses to `nil`.
+/// Anything else — no key, two keys, an unknown token, a missing ⌘, or a reserved combo — is invalid
+/// and parses to `nil`.
 struct CommandShortcut: Equatable {
     /// The key character, lowercased. `keyEquivalent` builds the SwiftUI value from it; ⇧ is carried
     /// in `modifiers`, so the character itself is always the unshifted form.
@@ -54,8 +55,8 @@ struct CommandShortcut: Equatable {
         case malformed
         /// A well-formed combo that's missing the required ⌘.
         case missingCommand
-        /// A well-formed bare-⌘ combo whose key is reserved by macOS or the app (see
-        /// `bareCommandReservedKeys`) — it needs another modifier to be usable.
+        /// A well-formed combo that macOS or the app already binds (see `bareCommandReservedKeys` and
+        /// `reservedCombos`) — it needs different modifiers or a different key to be usable.
         case reservedKey
     }
 
@@ -108,15 +109,21 @@ struct CommandShortcut: Equatable {
         guard let key else { return .failure(.malformed) }
         // A cmd-based combo is required (see the type doc).
         guard modifiers.contains(.command) else { return .failure(.missingCommand) }
-        // Reject the bare-⌘ shortcuts macOS and the app already own, so a command can't silently
-        // shadow copy/paste, save, close/quit, or the ⌘K palette. Only the *exact* ⌘+key is reserved:
-        // adding any other modifier (⌘⇧K, ⌥⌘C, …) escapes the reservation, matching how the app's own
-        // ⌘K and ⌘S live at bare ⌘. See `bareCommandReservedKeys`.
-        guard !(modifiers == .command && Self.bareCommandReservedKeys.contains(key)) else {
-            return .failure(.reservedKey)
-        }
+        let shortcut = CommandShortcut(character: key, modifiers: modifiers)
+        guard !shortcut.isReserved else { return .failure(.reservedKey) }
+        return .success(shortcut)
+    }
 
-        return .success(CommandShortcut(character: key, modifiers: modifiers))
+    /// Whether this combo is one macOS or the app already binds, and so can't be handed to a command.
+    /// Two tables, because most reservations are key-only: `bareCommandReservedKeys` reserves a *key*
+    /// but only at bare ⌘, while `reservedCombos` reserves whole combos whatever their modifiers.
+    /// Combos are matched by `display` for want of a `Hashable` conformance to build a set of shortcuts
+    /// from — it's a faithful stand-in, being derived from exactly `modifiers` and `character`. Both
+    /// tables are consulted (rather than one branch or the other): `reservedCombos` is derived from the
+    /// menu's own table, so retuning a menu shortcut to bare ⌘ must not slip past this.
+    private var isReserved: Bool {
+        Self.reservedCombos.contains(display)
+            || (modifiers == .command && Self.bareCommandReservedKeys.contains(character))
     }
 
     /// Keys reserved at bare ⌘ (no other modifier) because macOS or the app already binds them, and
@@ -125,7 +132,7 @@ struct CommandShortcut: Equatable {
     /// shortcuts, `WorkspaceView`, f-159); the rest are the standard system/menu commands —
     /// cut/copy/paste/select-all/undo, new/open/print, find, quit, close, minimize, hide, new-tab, and
     /// Preferences (`,`). A shortcut wanting one of these keys must add a modifier (e.g. ⌘⇧O) to be
-    /// accepted — the app's own shortcuts are all bare ⌘, so any extra modifier escapes the clash.
+    /// accepted — the app's own *bare*-⌘ shortcuts all live here, so an extra modifier escapes them.
     ///
     /// Adding a key here disarms it in *existing* configs too: a stored `cmd+1` stops parsing, so its
     /// command silently loses its shortcut (the button is skipped) until the user opens the command in
@@ -133,6 +140,19 @@ struct CommandShortcut: Equatable {
     /// fires unpredictably against an app binding is worse than one that plainly doesn't fire.
     private static let bareCommandReservedKeys: Set<Character> =
         ["a", "c", "f", "h", "k", "m", "n", "o", "p", "q", "s", "t", "v", "w", "x", "z", ",", "1", "2", "3"]
+
+    /// Whole combos reserved beyond bare ⌘, as `display` strings: the View menu's ⌃⌘[ / ⌃⌘] Previous
+    /// and Next Workspace (f-160). A *menu* key equivalent is dispatched ahead of any window's, so a
+    /// command bound to one of these would parse, register its hidden button, and then never fire —
+    /// with no feedback at all. Reserving them turns that silence into the settings sheet's
+    /// reserved-key hint.
+    ///
+    /// Derived from the menu's own table rather than spelled out again, so retuning those keys can't
+    /// leave a stale reservation behind.
+    private static let reservedCombos: Set<String> = Set(
+        WorkspaceSidebarNavigation.Direction.allCases.map {
+            CommandShortcut(character: $0.key, modifiers: $0.modifiers).display
+        })
 
     /// Map a lowercased modifier token (name or mac symbol) to its `EventModifiers` flag, or nil if the
     /// token isn't a recognized modifier.

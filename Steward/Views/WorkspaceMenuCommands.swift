@@ -27,6 +27,10 @@ struct WorkspaceMenuActions {
     /// Create a worktree for the selected workspace the way its sidebar "+" does (card-#164), or nil
     /// to disable the menu item under the same conditions as `openSettings`.
     var newWorktree: (() -> Void)?
+    /// Move the sidebar selection one row through the rendered list, wrapping (f-160), keyed by
+    /// direction. A missing entry disables that menu item — there's nowhere to go (no rows, or a
+    /// single row already selected).
+    var selectWorkspace: [WorkspaceSidebarNavigation.Direction: () -> Void]
 }
 
 private struct WorkspaceMenuActionsKey: FocusedValueKey {
@@ -45,14 +49,20 @@ extension FocusedValues {
 /// The menu-bar home for the workspace actions moved off the sidebar toolbar (card-#109). Add
 /// Workspace, New Worktree…, Workspace Settings… (the last two acting on the selected workspace,
 /// card-#164), and Reload Workspaces slot into the standard **File** menu (after its New/Open group);
-/// Show Archived Worktrees slots into the standard **View** menu (by the sidebar group). No key
-/// equivalents: this is a terminal-heavy app, and a menu shortcut is captured app-wide before the
-/// focused terminal program ever sees it. Every item disables when no workspace window is focused.
+/// Show Archived Worktrees and Previous/Next Workspace slot into the standard **View** menu (by the
+/// sidebar group). Every item disables when no workspace window is focused.
 ///
-/// That's a rule about *these* actions, not an app-wide ban: the pane-focus ⌘1/⌘2/⌘3 (f-159), the ⌘K
-/// palette, and the editor's ⌘S deliberately *want* to be captured ahead of the terminal. They're
-/// carried by hidden window-scoped buttons (`WorkspaceView`, `FileViewerView`) rather than menu
-/// items, so they stay tied to the focused workspace window.
+/// The management items carry no key equivalents: this is a terminal-heavy app, and a menu shortcut
+/// is captured app-wide before the focused terminal program ever sees it — not worth spending on
+/// actions reachable from the sidebar. That's a rule about *those* actions, not an app-wide ban: the
+/// pane-focus ⌘1/⌘2/⌘3 (f-159), the ⌘K palette, and the editor's ⌘S deliberately *want* to be
+/// captured ahead of the terminal. They're carried by hidden window-scoped buttons (`WorkspaceView`,
+/// `FileViewerView`) rather than menu items, so they stay tied to the focused workspace window.
+///
+/// Previous/Next Workspace (f-160) are the exception here — the sidebar had *no* keyboard route at
+/// all (its type-select is swallowed, card-#100), so app-wide capture is the point. They're safe to
+/// take: a terminal program never receives a ⌘ key, so ⌃⌘[ / ⌃⌘] can't shadow anything claude or the
+/// shell would have seen, and being real menu items is what makes them discoverable.
 ///
 /// Named `…MenuCommands` (not `WorkspaceCommands`) to stay distinct from the unrelated
 /// `WorkspaceCommandsView` / `WorkspaceCommand` model — those are the user's shell-command button
@@ -82,6 +92,18 @@ struct WorkspaceMenuCommands: Commands {
         CommandGroup(after: .sidebar) {
             Button("Show Archived Worktrees") { actions?.showArchived() }
                 .disabled(actions == nil)
+            Divider()
+            // Keyboard workspace switching (f-160), both wrapping. Titles and keys come from
+            // `WorkspaceSidebarNavigation.Direction`, the one table `CommandShortcut` also reserves
+            // against. Default (`.automatic`) shortcut localization, unlike the pane-focus ⌘1/⌘2/⌘3:
+            // these are punctuation, which sits somewhere different on every layout, so following the
+            // user's layout is what keeps them typeable at all.
+            ForEach(WorkspaceSidebarNavigation.Direction.allCases, id: \.self) { direction in
+                let select = actions?.selectWorkspace[direction]
+                Button(direction.menuTitle) { select?() }
+                    .keyboardShortcut(KeyEquivalent(direction.key), modifiers: direction.modifiers)
+                    .disabled(select == nil)
+            }
         }
     }
 }

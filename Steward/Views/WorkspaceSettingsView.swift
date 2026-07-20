@@ -439,7 +439,7 @@ private struct CommandEditorSheet: View {
         case .empty, .valid:
             return nil
         case .invalid(.reservedKey):
-            return "That key is reserved by the system or app. Add another modifier, e.g. cmd+shift+s."
+            return "That shortcut is reserved by the system or app. Try another key or modifiers, e.g. cmd+shift+s."
         case .invalid(.missingCommand):
             return "A shortcut must include ⌘, e.g. cmd+shift+b."
         case .invalid(.malformed):

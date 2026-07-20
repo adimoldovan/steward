@@ -183,6 +183,24 @@ final class CommandShortcutTests: XCTestCase {
         }
     }
 
+    /// The workspace-stepping menu shortcuts (f-160) are reserved as whole combos, not just by key: a
+    /// menu key equivalent beats a window's, so a command bound to one would parse and then never fire.
+    func testParseReportsReservedMenuCombos() {
+        for direction in WorkspaceSidebarNavigation.Direction.allCases {
+            XCTAssertEqual(CommandShortcut.parse("ctrl+cmd+\(direction.key)"), .failure(.reservedKey),
+                           "ctrl+cmd+\(direction.key) should report .reservedKey")
+        }
+    }
+
+    /// The reservation is on the exact combo: the same keys at bare ⌘, or with a different modifier,
+    /// stay available — nothing in the app binds those.
+    func testMenuComboKeysAreFreeWithOtherModifiers() {
+        for direction in WorkspaceSidebarNavigation.Direction.allCases {
+            XCTAssertNotNil(CommandShortcut(parsing: "cmd+\(direction.key)"))
+            XCTAssertNotNil(CommandShortcut(parsing: "cmd+shift+\(direction.key)"))
+        }
+    }
+
     /// Structural problems — no key, two keys, unknown or repeated tokens, stray `+` — report
     /// `.malformed`.
     func testParseReportsMalformed() {
@@ -192,7 +210,8 @@ final class CommandShortcutTests: XCTestCase {
         }
     }
 
-    /// A reserved key with an extra modifier parses successfully (the reservation is bare-⌘ only).
+    /// A bare-⌘ reserved key with an extra modifier parses successfully — that reservation is on the
+    /// key at bare ⌘ only.
     func testParseSucceedsForValidCombo() {
         XCTAssertEqual(CommandShortcut.parse("cmd+shift+s"), .success(CommandShortcut(parsing: "cmd+shift+s")!))
     }
