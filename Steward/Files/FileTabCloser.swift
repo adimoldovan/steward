@@ -34,15 +34,28 @@ final class FileTabCloser: ObservableObject {
     /// change. Held as the live `FileDocument` for the same reason as `pendingClose`.
     @Published var pendingSaveConflict: FileDocument?
 
+    /// Where a save-on-close write that threw is reported (Fizzy f-165). Handed out rather than held
+    /// here so the whole file column has **one** place a save failure surfaces (`ActiveFileSaver`, which
+    /// also owns Cmd-S's): two independently-published failures would be two alerts racing to present in
+    /// one window, and only one of them could win. The tab stays open and its buffer stays dirty either
+    /// way — this only makes the failure visible, since a lit dirty dot alone reads exactly like "you
+    /// forgot to save".
+    private let reportSaveFailure: @MainActor (FileDocument.SaveFailure) -> Void
+
     /// Dirty files still awaiting their save-changes prompt during a bulk close — Close Others / Close
     /// All (f-179). Walked one prompt at a time: each resolved close pops the next off the front, so the
     /// user answers "save?" per file exactly as with a single close. Empty outside a bulk close, which is
     /// why the single-close paths can call `advanceBulk()` unconditionally — it's a no-op then.
     private var pendingBulk: [URL] = []
 
-    init(tabs: FileTabs, documents: FileDocumentStore) {
+    init(
+        tabs: FileTabs,
+        documents: FileDocumentStore,
+        reportSaveFailure: @escaping @MainActor (FileDocument.SaveFailure) -> Void
+    ) {
         self.tabs = tabs
         self.documents = documents
+        self.reportSaveFailure = reportSaveFailure
     }
 
     /// Close request from a file tab's button. A dirty buffer would be discarded, so route it through
@@ -137,8 +150,11 @@ final class FileTabCloser: ObservableObject {
             }
         } catch {
             // Keep the tab open on save failure — closing now would lose the unsaved edits — and stop
-            // any bulk close here rather than pressing on past a file that wouldn't save (f-179).
+            // any bulk close here rather than pressing on past a file that wouldn't save (f-179). Report
+            // it (f-165): the user asked for this save explicitly, so a silent no-op that leaves the tab
+            // open is indistinguishable from the app ignoring the button.
             abortBulk()
+            reportSaveFailure(document.saveFailure(error))
         }
     }
 
@@ -168,8 +184,11 @@ final class FileTabCloser: ObservableObject {
             advanceBulk()
         } catch {
             // Keep the tab open on write failure — the unsaved edits aren't lost — and stop the bulk
-            // close here rather than pressing past a file that wouldn't save (f-179).
+            // close here rather than pressing past a file that wouldn't save (f-179). Reported like the
+            // plain save above (f-165), all the more so here: the user resolved a conflict expecting the
+            // overwrite to land.
             abortBulk()
+            reportSaveFailure(document.saveFailure(error))
         }
     }
 

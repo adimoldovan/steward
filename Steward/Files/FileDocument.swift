@@ -170,6 +170,89 @@ final class FileDocument: ObservableObject, Identifiable {
         case conflict
     }
 
+    /// A write that threw (Fizzy f-165) — a read-only file, a vanished directory, a full disk. Carries
+    /// the file it was for and the underlying error so the save paths can hand the view something to
+    /// alert with: before this, both Cmd-S and save-on-close swallowed the error and the only sign left
+    /// was the dirty dot staying lit.
+    ///
+    /// The buffer is untouched by a failed write — `save()` only advances `savedText` after the write
+    /// returns — so surfacing this is purely about telling the user; the edits are still there to retry,
+    /// which is what the message promises. Production code builds these only via
+    /// `FileDocument.saveFailure(_:)`, so no save site can pair an error with the wrong file's URL; the
+    /// memberwise init stays reachable for tests that need a failure without staging a document.
+    struct SaveFailure {
+        let url: URL
+        let error: Error
+
+        /// The alert title, naming the file that wouldn't save. Mirrors the conflict alert's shape, and
+        /// is shared by every surface that reports a failed save — the editor's alert, the quit guard
+        /// (#47) and the workspace-delete guard (f-82) — so the phrasing can't drift between them.
+        var title: String { "Couldn’t save “\(url.lastPathComponent)”" }
+
+        /// The system's reason for the failure (e.g. "You don't have permission…"), punctuated so
+        /// another sentence can follow it. Exposed separately from `message` because the guards follow
+        /// the reason with their own consequence ("Quitting was cancelled…").
+        ///
+        /// Cocoa's `localizedDescription` for a write says only *what* failed ("The file “x” couldn't be
+        /// saved in the folder “y”"), with the actionable part in the recovery suggestion — so that's
+        /// appended when there is one. Punctuation is checked rather than assumed, since a `POSIXError`
+        /// or a custom error may end without any: "Operation failed Your changes…" would read as one
+        /// broken sentence.
+        var reason: String {
+            let described = Self.terminated(error.localizedDescription)
+            guard let suggestion = recoverySuggestion else { return described }
+            return described + " " + suggestion
+        }
+
+        /// What the system says to *do* about the failure ("Remove some files from the volume, and then
+        /// try again."), when the error carries one. Read through the `NSError` bridge, which is where
+        /// Cocoa's own write errors put it — and which also surfaces a Swift `LocalizedError`'s
+        /// `recoverySuggestion`, so this one accessor covers both.
+        ///
+        /// Exposed because it's the part of a failure that's actually *shared* between files: two writes
+        /// into the same full volume produce different descriptions (each names its own file) but the
+        /// same suggestion, which is what lets the guards' multi-file alert say why (`SaveChangesGuard`).
+        /// Punctuated here, once, so every caller can append to it without repeating that check.
+        var recoverySuggestion: String? {
+            guard let suggestion = (error as NSError).localizedRecoverySuggestion,
+                  !suggestion.isEmpty else { return nil }
+            return Self.terminated(suggestion)
+        }
+
+        /// `text` with a sentence terminator, so another sentence can be appended after it. A trailing
+        /// bracket or quote is looked through — `NSError`'s generic description ends "…(Foo error 1.)",
+        /// which is already a finished sentence — and an empty string is left alone.
+        private static func terminated(_ text: String) -> String {
+            guard let last = text.last else { return text }
+            let significant = closingPunctuation.contains(last) ? text.dropLast().last : last
+            guard let significant, !sentenceTerminators.contains(significant) else { return text }
+            return text + "."
+        }
+
+        /// Characters that can trail a finished sentence, so `terminated` looks past them for the
+        /// terminator rather than appending a period after the bracket.
+        private static let closingPunctuation: Set<Character> = [")", "]", "”", "\"", "’", "'"]
+
+        /// The editor alert's body: the reason, then the reassurance that nothing was lost — the point
+        /// of showing this at all.
+        var message: String {
+            reason + " Your changes are still here, so you can fix the problem and save again."
+        }
+
+        /// Characters that already end a sentence, so nothing appends a period after one. Includes the
+        /// non-Latin full stops a localized reason can end with (CJK, Devanagari, Urdu, Arabic) and the
+        /// ellipsis. Not exhaustive across every script — a miss only costs a stray period, so the set is
+        /// the common cases rather than a Unicode survey.
+        private static let sentenceTerminators: Set<Character> =
+            [".", "!", "?", "…", "。", "！", "？", "।", "۔", "؟"]
+    }
+
+    /// Describe a failed write of *this* document's buffer (Fizzy f-165) — the only way a `SaveFailure`
+    /// is made, so the URL it reports is always the file whose save threw.
+    func saveFailure(_ error: Error) -> SaveFailure {
+        SaveFailure(url: url, error: error)
+    }
+
     /// Write the buffer back to disk (Cmd-S) off the main actor. No-op for non-text files. Marks the
     /// buffer clean against the bytes actually written (`savedText = snapshot`, not `= text`), so
     /// edits typed during the write correctly stay dirty.

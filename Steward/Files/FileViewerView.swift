@@ -72,11 +72,12 @@ struct FileViewerView: View {
     /// if several land before SwiftUI renders.
     @State private var reloadToken = 0
 
-    /// The document whose Cmd-S hit an external-edit conflict (Fizzy f-87), driving the save-conflict
-    /// alert. `nil` when no conflict is pending. Set when `save()` reports `.conflict` — the file
-    /// changed on disk under the unsaved buffer — so the user resolves it (overwrite / reload / cancel)
-    /// instead of silently clobbering the external change.
-    @State private var saveConflict: FileDocument?
+    /// The Cmd-S flow's outcomes: the document whose save hit an external-edit conflict (Fizzy f-87)
+    /// and the write that threw (Fizzy f-165), each driving its alert below. Owned as a `@StateObject`
+    /// so the decision logic is testable headlessly (`ActiveFileSaverTests`) while this view keeps only
+    /// the presentation. Per-view state, like the `@State` it replaced: `WorkspaceView` keys this
+    /// subtree by workspace, so a switch starts a fresh saver rather than carrying a stale alert over.
+    @StateObject private var saver = ActiveFileSaver()
 
     /// The in-column web browser (card-#131), shown when the Browser tab is active. Injected from the
     /// workspace's retained `WorkspaceFilesSession` rather than owned here, so its `WKWebView` — and the
@@ -128,7 +129,17 @@ struct FileViewerView: View {
         VStack(spacing: 0) {
             // The tab bar is always present now that it carries the always-available Browser tab
             // (card-#131), even with no files open — so the browser is reachable from the empty state.
-            FileTabBar(tabs: tabs, documents: documents, showsPullRequestTab: pullRequestURL != nil)
+            FileTabBar(
+                tabs: tabs,
+                documents: documents,
+                showsPullRequestTab: pullRequestURL != nil,
+                // The tab bar's own save-on-close failures report here (f-165) rather than into a second
+                // published property of its own — see `saveFailureAlert`, mounted once below.
+                // `[saver]` so the closure holds the saver itself, not this whole view value: the bar
+                // captures it once (`@StateObject`), and capturing the object makes it self-evident that
+                // the reports keep landing on the same one.
+                reportSaveFailure: { [saver] in saver.failure = $0 }
+            )
             Divider()
             if tabs.isBrowserActive {
                 BrowserPane(controller: browser)
@@ -185,18 +196,21 @@ struct FileViewerView: View {
         .alert(
             saveConflictTitle,
             isPresented: Binding(
-                get: { saveConflict != nil },
-                set: { if !$0 { saveConflict = nil } }
+                get: { saver.conflict != nil },
+                set: { if !$0 { saver.conflict = nil } }
             ),
-            presenting: saveConflict
+            presenting: saver.conflict
         ) { document in
-            Button("Overwrite") { Task { try? await document.save(force: true) } }
+            Button("Overwrite") { Task { await saver.overwrite(document) } }
             Button("Reload from Disk", role: .destructive) { document.discardEditsAndReloadFromDisk() }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("Its contents changed since you started editing. Overwriting replaces those changes "
                 + "with your version; reloading discards your edits and loads the version on disk.")
         }
+        // The write itself failed (Fizzy f-165) — read-only file, vanished directory, full disk. Report
+        // it rather than leaving the dirty dot as the only sign the save didn't happen.
+        .saveFailureAlert($saver.failure)
         // Reflect a default-URL edit made *while this viewer is mounted* immediately (f-138) — the
         // `.onAppear` reconcile above only fires on (re)appearance, so this catches an in-place edit to
         // the currently-open workspace. The controller ignores the change once it has already loaded,
@@ -242,28 +256,19 @@ struct FileViewerView: View {
 
     /// The save-conflict alert title, naming the file that changed under the buffer.
     private var saveConflictTitle: String {
-        let name = saveConflict?.url.lastPathComponent ?? "this file"
+        let name = saver.conflict?.url.lastPathComponent ?? "this file"
         return "“\(name)” changed on disk"
     }
 
     /// Save the active tab's buffer, if it's an editable file. A diff tab is read-only and has no
     /// buffer, so Cmd-S is a no-op there — guarding on `.file` also avoids lazily creating (and
-    /// writing back) a `FileDocument` for a diff's underlying path, which no tab tracks. A write
-    /// failure is surfaced via the dirty dot staying lit rather than an alert (a follow-up could add
-    /// reporting); a `.conflict` (the file changed on disk, Fizzy f-87) raises the resolution alert
-    /// instead of clobbering the external change.
+    /// writing back) a `FileDocument` for a diff's underlying path, which no tab tracks. Resolving the
+    /// active tab to a document is all this does; what the save then lands on — nothing, the conflict
+    /// alert (Fizzy f-87), or the failure alert (Fizzy f-165) — is `ActiveFileSaver`'s call.
     private func saveActiveDocument() {
         guard case .file(let url) = tabs.active else { return }
         let document = documents.document(for: url)
-        // Only a dirty buffer has anything to write; skip a clean one so Cmd-S on an unedited file is a
-        // true no-op and can't raise a spurious conflict alert (Fizzy f-87) for a change the user never
-        // made — a clean buffer already auto-reloads external edits via the watcher.
-        guard document.isDirty else { return }
-        Task {
-            if (try? await document.save()) == .conflict {
-                saveConflict = document
-            }
-        }
+        Task { await saver.save(document) }
     }
 
     @ViewBuilder
@@ -344,6 +349,38 @@ struct FileViewerView: View {
             return .empty
         }
         return isDirectory ? .folder(selection) : .file(selection)
+    }
+}
+
+/// The "couldn't save" alert (Fizzy f-165). Mounted **once**, on the viewer, and fed by both places a
+/// save can fail — Cmd-S / Overwrite here, and save-on-close in `FileTabBar`'s `FileTabCloser`, which
+/// reports through the same `ActiveFileSaver`. One alert over one property, so two failures landing
+/// together can't become two alerts racing to present in one window with only one able to win.
+///
+/// Informational, with a single OK: nothing was written and the buffer is untouched, so there's no
+/// choice to offer — the retry is just saving again once the cause is fixed.
+///
+/// Each site raises this *while another alert of its own is dismissing* (the conflict alert's Overwrite,
+/// the save-changes alert's Save). That's the hazard `FileTabCloser.scheduleAdvanceBulk` defers around —
+/// but only for the **synchronous** button actions, whose state write lands before SwiftUI's own
+/// `isPresented = false`. These paths all write after `await document.save(…)`, which suspends off the
+/// main actor, so the dismissal has already been written by the time the failure is set — the same
+/// ordering the existing `pendingSaveConflict` hand-off (f-87) relies on. Keep any future failure site
+/// on that side of an `await`, or defer it a turn.
+private extension View {
+    func saveFailureAlert(_ failure: Binding<FileDocument.SaveFailure?>) -> some View {
+        alert(
+            failure.wrappedValue?.title ?? "Couldn’t save this file",
+            isPresented: Binding(
+                get: { failure.wrappedValue != nil },
+                set: { if !$0 { failure.wrappedValue = nil } }
+            ),
+            presenting: failure.wrappedValue
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { failure in
+            Text(failure.message)
+        }
     }
 }
 
@@ -661,14 +698,22 @@ private struct FileTabBar: View {
     /// The `StateObject(wrappedValue:)` autoclosure runs once per identity, so the closer captures
     /// the *first* `tabs`/`documents` it's handed. That's safe because both are workspace-stable
     /// identities — the retained per-workspace `WorkspaceFilesSession` owns them, so within a
-    /// workspace they're never re-pointed, and a workspace switch changes identity (above).
+    /// workspace they're never re-pointed, and a workspace switch changes identity (above). The same
+    /// holds for `reportSaveFailure` (f-165): it writes into `FileViewerView`'s own `ActiveFileSaver`,
+    /// a `@StateObject` of the very view that builds this bar, so the two are born and die together.
     @StateObject private var closer: FileTabCloser
 
-    init(tabs: FileTabs, documents: FileDocumentStore, showsPullRequestTab: Bool) {
+    init(
+        tabs: FileTabs,
+        documents: FileDocumentStore,
+        showsPullRequestTab: Bool,
+        reportSaveFailure: @escaping @MainActor (FileDocument.SaveFailure) -> Void
+    ) {
         self._tabs = ObservedObject(wrappedValue: tabs)
         self.documents = documents
         self.showsPullRequestTab = showsPullRequestTab
-        self._closer = StateObject(wrappedValue: FileTabCloser(tabs: tabs, documents: documents))
+        self._closer = StateObject(wrappedValue: FileTabCloser(
+            tabs: tabs, documents: documents, reportSaveFailure: reportSaveFailure))
     }
 
     var body: some View {

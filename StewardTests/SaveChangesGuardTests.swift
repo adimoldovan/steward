@@ -71,7 +71,7 @@ final class SaveChangesGuardTests: XCTestCase {
         let first = try await dirtyDocument("a", edited: "a+", name: "first.txt")
         let second = try await dirtyDocument("b", edited: "b+", name: "second.txt")
 
-        var failures: [URL]?
+        var failures: [FileDocument.SaveFailure]?
         let reply = SaveChangesGuard.confirmTermination(
             dirtyDocuments: [first, second],
             present: { _ in .saveAll },
@@ -95,7 +95,7 @@ final class SaveChangesGuardTests: XCTestCase {
         // Removing the dir makes the atomic write fail for both files; assert the failure path.
         try FileManager.default.removeItem(at: tempDir)
 
-        var reported: [URL]?
+        var reported: [FileDocument.SaveFailure]?
         let reply = SaveChangesGuard.confirmTermination(
             dirtyDocuments: [ok, doomed],
             present: { _ in .saveAll },
@@ -103,14 +103,15 @@ final class SaveChangesGuardTests: XCTestCase {
         )
 
         XCTAssertEqual(reply, .terminateCancel, "a failed save must keep the app open")
-        XCTAssertEqual(Set(reported ?? []), [ok.url, doomed.url])
+        XCTAssertEqual(Set((reported ?? []).map(\.url)), [ok.url, doomed.url])
         XCTAssertTrue(ok.isDirty)
         XCTAssertTrue(doomed.isDirty, "a failed save leaves the buffer dirty so edits survive")
     }
 
-    /// `saveAll` reports the URLs whose writes failed — empty when every save succeeds — and never
-    /// flags a cancel when no conflict arose.
-    func testSaveAllReturnsFailedURLs() async throws {
+    /// `saveAll` reports the writes that failed — empty when every save succeeds — and never flags a
+    /// cancel when no conflict arose. Each failure carries its file *and* the error behind it (f-165),
+    /// so the alert can say why rather than just which.
+    func testSaveAllReturnsFailedWrites() async throws {
         let good = try await dirtyDocument("x", edited: "x+", name: "good.txt")
         let okResult = SaveChangesGuard.saveAll([good])
         XCTAssertTrue(okResult.failed.isEmpty)
@@ -118,7 +119,10 @@ final class SaveChangesGuardTests: XCTestCase {
 
         let bad = try await dirtyDocument("y", edited: "y+", name: "bad.txt")
         try FileManager.default.removeItem(at: tempDir)
-        XCTAssertEqual(SaveChangesGuard.saveAll([bad]).failed, [bad.url])
+        let failures = SaveChangesGuard.saveAll([bad]).failed
+        XCTAssertEqual(failures.map(\.url), [bad.url])
+        XCTAssertEqual(failures.first?.title, "Couldn’t save “bad.txt”")
+        XCTAssertFalse(failures.first?.reason.isEmpty ?? true, "the write's own error is carried through")
     }
 
     // MARK: - External-edit conflict on quit (Fizzy f-87)
@@ -195,7 +199,7 @@ final class SaveChangesGuardTests: XCTestCase {
 
         try FileManager.default.removeItem(at: subdir)   // doomed's write will now throw
 
-        var reported: [URL]?
+        var reported: [FileDocument.SaveFailure]?
         let reply = SaveChangesGuard.confirmTermination(
             dirtyDocuments: [doomed, conflicted],
             present: { _ in .saveAll },
@@ -204,7 +208,7 @@ final class SaveChangesGuardTests: XCTestCase {
         )
 
         XCTAssertEqual(reply, .terminateCancel)
-        XCTAssertEqual(reported, [doomedURL], "the earlier write failure is reported despite the cancel")
+        XCTAssertEqual(reported?.map(\.url), [doomedURL], "the earlier write failure is reported despite the cancel")
     }
 
     /// The alert wording adapts to the dirty-file count: a single file is named (mirroring #23),
@@ -217,5 +221,55 @@ final class SaveChangesGuardTests: XCTestCase {
         let two = try await dirtyDocument("b", edited: "b+", name: "Other.md")
         XCTAssertTrue(SaveChangesGuard.messageText(for: [one, two]).contains("2 files"))
         XCTAssertEqual(SaveChangesGuard.saveButtonTitle(for: [one, two]), "Save All")
+    }
+
+    // MARK: - Failed-save report wording (Fizzy f-165)
+
+    private func failure(_ name: String, error: Error) -> FileDocument.SaveFailure {
+        FileDocument.SaveFailure(url: tempDir.appendingPathComponent(name), error: error)
+    }
+
+    /// One failed write names the file and says why, so the user isn't left guessing between a
+    /// read-only file and a full disk — the whole point of f-165.
+    func testSingleSaveFailureReportNamesTheFileAndTheReason() {
+        let failed = failure("Notes.md", error: CocoaError(.fileWriteOutOfSpace))
+
+        let title = SaveChangesGuard.saveFailureMessageText(for: [failed])
+        let body = SaveChangesGuard.saveFailureInformativeText(for: [failed], consequence: "Quitting was cancelled.")
+
+        XCTAssertEqual(title, "Couldn’t save “Notes.md”.")
+        XCTAssertTrue(body.hasPrefix(failed.reason), "the reason leads")
+        XCTAssertTrue(body.contains("Quitting was cancelled."), "then what it stopped")
+        XCTAssertTrue(body.contains("Notes.md still has unsaved edits"), "then what's left unsaved")
+    }
+
+    /// Several failures are counted, and lead with the system's recovery suggestion when they share one
+    /// — the descriptions can't be shared, since Cocoa names each file inside its own.
+    func testMultipleSaveFailuresLeadWithTheSharedSuggestion() {
+        let outOfSpace = CocoaError(.fileWriteOutOfSpace)
+        let failures = [failure("a.md", error: outOfSpace), failure("b.md", error: outOfSpace)]
+        guard let suggestion = (outOfSpace as NSError).localizedRecoverySuggestion, !suggestion.isEmpty else {
+            return XCTFail("expected a recovery suggestion on a Cocoa out-of-space error")
+        }
+
+        let title = SaveChangesGuard.saveFailureMessageText(for: failures)
+        let body = SaveChangesGuard.saveFailureInformativeText(for: failures, consequence: "Quitting was cancelled.")
+
+        XCTAssertEqual(title, "Couldn’t save 2 files.")
+        XCTAssertTrue(body.hasPrefix(suggestion), "the shared suggestion leads")
+        XCTAssertTrue(body.hasSuffix("These files still have unsaved edits: a.md, b.md."))
+    }
+
+    /// Failures that *disagree* on the suggestion report none rather than singling one file's out.
+    func testMultipleSaveFailuresWithDifferentSuggestionsReportNone() {
+        let failures = [
+            failure("a.md", error: CocoaError(.fileWriteOutOfSpace)),
+            failure("b.md", error: NSError(domain: "Foo", code: 1))
+        ]
+
+        let body = SaveChangesGuard.saveFailureInformativeText(for: failures, consequence: "Quitting was cancelled.")
+
+        XCTAssertTrue(body.hasPrefix("Quitting was cancelled."), "no shared reason to lead with")
+        XCTAssertTrue(body.contains("a.md, b.md"))
     }
 }

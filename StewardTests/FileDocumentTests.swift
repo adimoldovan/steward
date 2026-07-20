@@ -622,6 +622,70 @@ final class FileDocumentTests: XCTestCase {
         XCTAssertFalse(doc.isDirty)
     }
 
+    /// A `SaveFailure` names the file in its title and reports the system's reason in its message,
+    /// alongside the reassurance that the edits survived (Fizzy f-165). Built from the document, so the
+    /// URL it reports is always the file whose save threw.
+    func testSaveFailureWording() async throws {
+        let url = try write("v1", to: "notes.md")
+        let doc = FileDocument(url: url)
+        await doc.settle()
+        let error = CocoaError(.fileWriteNoPermission)
+
+        let failure = doc.saveFailure(error)
+
+        XCTAssertEqual(failure.url, url, "the failure names the document's own file")
+        XCTAssertEqual(failure.title, "Couldn’t save “notes.md”")
+        XCTAssertTrue(failure.message.hasPrefix(error.localizedDescription), "the system's reason leads")
+        XCTAssertTrue(failure.message.contains("still here"), "and the edits are reported as safe")
+    }
+
+    /// The message joins the system's reason to the reassurance with a sentence break, whether or not
+    /// that reason ends in a period — "Operation failed Your changes…" would read as one broken sentence.
+    func testSaveFailureMessagePunctuatesEitherReason() {
+        struct Stated: LocalizedError { let errorDescription: String? }
+        let url = URL(fileURLWithPath: "/a/x.md")
+
+        let punctuated = FileDocument.SaveFailure(url: url, error: Stated(errorDescription: "Disk full."))
+        let question = FileDocument.SaveFailure(url: url, error: Stated(errorDescription: "Is the disk full?"))
+        let bare = FileDocument.SaveFailure(url: url, error: Stated(errorDescription: "Operation failed"))
+
+        XCTAssertTrue(punctuated.message.hasPrefix("Disk full. Your changes"), "an ended sentence isn't doubled")
+        XCTAssertTrue(question.message.hasPrefix("Is the disk full? Your changes"), "nor is a question")
+        XCTAssertTrue(bare.message.hasPrefix("Operation failed. Your changes"), "an unpunctuated one gains a period")
+    }
+
+    /// Cocoa's write errors describe only *what* failed ("The file couldn't be saved…") and put the
+    /// actionable why in the recovery suggestion, so the reason carries that too when there is one.
+    /// Driven with a **real** `CocoaError` — the suggestion reaches us through the `NSError` bridge, not
+    /// through `LocalizedError`, so a custom-error stand-in would exercise a path production never takes.
+    func testSaveFailureReasonIncludesRecoverySuggestion() {
+        let url = URL(fileURLWithPath: "/a/x.md")
+        let outOfSpace = CocoaError(.fileWriteOutOfSpace)
+        guard let suggestion = (outOfSpace as NSError).localizedRecoverySuggestion, !suggestion.isEmpty else {
+            return XCTFail("expected a recovery suggestion on a Cocoa out-of-space error")
+        }
+
+        let failure = FileDocument.SaveFailure(url: url, error: outOfSpace)
+
+        XCTAssertEqual(failure.recoverySuggestion, suggestion)
+        XCTAssertTrue(failure.reason.contains(outOfSpace.localizedDescription), "the description leads")
+        XCTAssertTrue(failure.reason.contains(suggestion), "and the actionable suggestion follows it")
+    }
+
+    /// An error with no recovery suggestion reports just its description, and a description that's
+    /// already a finished sentence — including `NSError`'s "…(Domain error 1.)" form — gains no period.
+    func testSaveFailureReasonWithoutSuggestion() {
+        struct Plain: LocalizedError { var errorDescription: String? { "The file couldn’t be saved." } }
+        let url = URL(fileURLWithPath: "/a/x.md")
+
+        let plain = FileDocument.SaveFailure(url: url, error: Plain())
+        let generic = FileDocument.SaveFailure(url: url, error: NSError(domain: "Foo", code: 1))
+
+        XCTAssertNil(plain.recoverySuggestion)
+        XCTAssertEqual(plain.reason, "The file couldn’t be saved.", "no suggestion ⇒ just the description")
+        XCTAssertFalse(generic.reason.hasSuffix(")."), "a bracketed sentence isn't re-punctuated")
+    }
+
     /// `isAffected` matches a file against its own path and any ancestor directory, but not an
     /// unrelated sibling path that merely shares a textual prefix (`/a/foo` vs `/a/foobar`).
     func testIsAffectedMatchesSelfAndAncestorsOnly() {

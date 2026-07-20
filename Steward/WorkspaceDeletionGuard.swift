@@ -41,7 +41,7 @@ enum WorkspaceDeletionGuard {
         summary: DeletionSummary,
         present: @MainActor ([FileDocument]) -> SaveChangesGuard.Choice = presentDeleteAlert,
         resolveConflict: @MainActor (FileDocument) -> SaveChangesGuard.ConflictChoice = presentConflictAlert,
-        onSaveFailure: @MainActor ([URL]) -> Void = presentSaveFailureAlert,
+        onSaveFailure: @MainActor ([FileDocument.SaveFailure]) -> Void = presentSaveFailureAlert,
         confirmClean: @MainActor (DeletionSummary) -> Bool = presentDeleteCleanAlert
     ) -> Bool {
         guard !dirtyDocuments.isEmpty else { return confirmClean(summary) }
@@ -249,19 +249,11 @@ enum WorkspaceDeletionGuard {
     }
 
     /// Report files whose save failed during a delete, so the aborted delete isn't silent. The
-    /// workspace stays in place with its dirty dots still lit. `fileprivate` like the other presenters.
-    fileprivate static func presentSaveFailureAlert(_ urls: [URL]) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        let names = urls.map(\.lastPathComponent).joined(separator: ", ")
-        alert.messageText = urls.count == 1
-            ? "Couldn’t save “\(names)”."
-            : "Couldn’t save \(urls.count) files."
-        alert.informativeText = urls.count == 1
-            ? "Deleting was cancelled so your changes aren’t lost. \(names) still has unsaved edits."
-            : "Deleting was cancelled so your changes aren’t lost. These files still have unsaved "
-                + "edits: \(names)."
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
+    /// workspace stays in place with its dirty dots still lit. Defers to `SaveChangesGuard`'s shared
+    /// presenter — the wording is the quit guard's with "Deleting" in place of "Quitting", so sharing it
+    /// keeps the two from drifting (and both now say *why* the save failed, Fizzy f-165).
+    fileprivate static func presentSaveFailureAlert(_ failures: [FileDocument.SaveFailure]) {
+        SaveChangesGuard.presentSaveFailureAlert(
+            failures, consequence: "Deleting was cancelled so your changes aren’t lost.")
     }
 }

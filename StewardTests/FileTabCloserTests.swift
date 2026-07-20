@@ -15,13 +15,21 @@ final class FileTabCloserTests: XCTestCase {
     private var documents: FileDocumentStore!
     private var closer: FileTabCloser!
 
+    /// The save failures the closer reported (Fizzy f-165). It no longer publishes them itself — they go
+    /// to whoever owns the window's one failure alert (`ActiveFileSaver` in production) — so the tests
+    /// capture them here through the same seam.
+    private var reportedFailures: [FileDocument.SaveFailure] = []
+
     override func setUp() async throws {
         tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("steward-tabcloser-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         tabs = FileTabs()
         documents = FileDocumentStore()
-        closer = FileTabCloser(tabs: tabs, documents: documents)
+        reportedFailures = []
+        closer = FileTabCloser(tabs: tabs, documents: documents) { [weak self] failure in
+            self?.reportedFailures.append(failure)
+        }
     }
 
     override func tearDown() async throws {
@@ -125,7 +133,8 @@ final class FileTabCloserTests: XCTestCase {
     }
 
     /// "Save" with a failing write keeps the tab open and leaves the buffer dirty, so the edits
-    /// aren't lost — the contract `FileDocument.save()`'s throw-on-failure underwrites.
+    /// aren't lost — the contract `FileDocument.save()`'s throw-on-failure underwrites — and reports
+    /// the failure (f-165) rather than leaving the still-lit dirty dot as the only sign.
     func testSaveFailureKeepsTabOpen() async throws {
         let (url, document) = try await dirtyOpenTab("doomed.md", contents: "a", edited: "a+")
         closer.requestClose(url)
@@ -139,6 +148,55 @@ final class FileTabCloserTests: XCTestCase {
         XCTAssertTrue(tabIsOpen(url), "a failed save keeps the tab open")
         XCTAssertTrue(document.isDirty, "the unsaved edits survive a failed save")
         XCTAssertNil(closer.pendingClose, "the alert is dismissed on the Save tap regardless of outcome")
+        XCTAssertEqual(reportedFailures.map(\.url), [url], "the failed write is surfaced for an alert (f-165)")
+    }
+
+    /// A successful "Save" reports no failure — the alert must not fire on the happy path.
+    func testSuccessfulSaveReportsNoFailure() async throws {
+        let (url, document) = try await dirtyOpenTab("fine.md", contents: "a", edited: "a+")
+        closer.requestClose(url)
+
+        await closer.saveAndClose(document)
+
+        XCTAssertTrue(reportedFailures.isEmpty, "a write that landed has nothing to report")
+    }
+
+    /// The conflict alert's "Overwrite" with a failing force-write also reports (f-165): the user
+    /// resolved the conflict expecting the write to land, so silence would read as a completed overwrite.
+    func testOverwriteFailureIsReported() async throws {
+        let (url, document) = try await dirtyOpenTab("shared.swift", contents: "v1", edited: "my edits")
+        try "agent edit".write(to: url, atomically: true, encoding: .utf8)
+        await closer.saveAndClose(document)
+        XCTAssertTrue(closer.pendingSaveConflict === document)
+        XCTAssertTrue(reportedFailures.isEmpty, "nothing has failed yet — the conflict skipped the write")
+
+        try FileManager.default.removeItem(at: tempDir)
+        await closer.overwriteAndClose(document)
+
+        XCTAssertEqual(reportedFailures.map(\.url), [url], "the failed overwrite is surfaced for an alert")
+        XCTAssertTrue(tabIsOpen(url), "a failed overwrite keeps the tab open")
+        XCTAssertTrue(document.isDirty, "the unsaved edits survive")
+    }
+
+    /// A save failure mid-bulk both reports and abandons the rest of the queue — the report must not
+    /// come at the cost of the f-179 rule that a bulk close stops at a file that wouldn't save.
+    func testSaveFailureDuringBulkReportsAndAbandonsTheRest() async throws {
+        let (dirtyA, documentA) = try await pinnedDirtyTab("a.md", contents: "a", edited: "a+")
+        let (dirtyB, _) = try await pinnedDirtyTab("b.md", contents: "b", edited: "b+")
+
+        closer.requestCloseMany(files: [dirtyA, dirtyB])
+        XCTAssertTrue(closer.pendingClose === documentA)
+
+        try FileManager.default.removeItem(at: tempDir)
+        await closer.saveAndClose(documentA)
+        // The failure path aborts rather than scheduling an advance, so draining here isn't needed to see
+        // the result — it's here to prove nothing surfaces the next dirty file's prompt a turn later.
+        await drainMainQueue()
+
+        XCTAssertEqual(reportedFailures.map(\.url), [dirtyA])
+        XCTAssertNil(closer.pendingClose, "the bulk close stops at the file that wouldn't save")
+        XCTAssertTrue(tabIsOpen(dirtyA))
+        XCTAssertTrue(tabIsOpen(dirtyB), "the rest of the bulk close is abandoned")
     }
 
     /// "Save" with a successful write persists the edits, closes the tab, and clears the alert.

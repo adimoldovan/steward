@@ -64,9 +64,10 @@ enum SaveChangesGuard {
     }
 
     /// The upshot of trying to save every dirty buffer on quit.
-    struct SaveAllResult: Equatable {
-        /// URLs whose writes errored (the atomic write threw). Empty ⇒ none failed.
-        var failed: [URL]
+    struct SaveAllResult {
+        /// The writes that errored (the atomic write threw), each carrying its file and the reason so
+        /// the alert can say *why* (Fizzy f-165). Empty ⇒ none failed.
+        var failed: [FileDocument.SaveFailure]
         /// The user hit **Cancel** in a conflict prompt (Fizzy f-87), vetoing the quit. `failed` may
         /// still hold writes that errored before the cancel — the caller reports those regardless.
         var cancelled: Bool
@@ -79,7 +80,7 @@ enum SaveChangesGuard {
         dirtyDocuments: [FileDocument],
         present: ([FileDocument]) -> Choice,
         resolveConflict: (FileDocument) -> ConflictChoice = { _ in .cancel },
-        onSaveFailure: ([URL]) -> Void = { _ in }
+        onSaveFailure: ([FileDocument.SaveFailure]) -> Void = { _ in }
     ) -> NSApplication.TerminateReply {
         confirmDiscarding(
             dirtyDocuments: dirtyDocuments, present: present,
@@ -102,7 +103,7 @@ enum SaveChangesGuard {
         dirtyDocuments: [FileDocument],
         present: ([FileDocument]) -> Choice,
         resolveConflict: (FileDocument) -> ConflictChoice = { _ in .cancel },
-        onSaveFailure: ([URL]) -> Void = { _ in }
+        onSaveFailure: ([FileDocument.SaveFailure]) -> Void = { _ in }
     ) -> Bool {
         guard !dirtyDocuments.isEmpty else { return true }
         switch present(dirtyDocuments) {
@@ -136,7 +137,7 @@ enum SaveChangesGuard {
         _ documents: [FileDocument],
         resolveConflict: (FileDocument) -> ConflictChoice = { _ in .cancel }
     ) -> SaveAllResult {
-        var failed: [URL] = []
+        var failed: [FileDocument.SaveFailure] = []
         for document in documents {
             do {
                 switch try document.saveSynchronously() {
@@ -146,7 +147,7 @@ enum SaveChangesGuard {
                     switch resolveConflict(document) {
                     case .overwrite:
                         do { try document.saveSynchronously(force: true) }
-                        catch { failed.append(document.url) }
+                        catch { failed.append(document.saveFailure(error)) }
                     case .keepDisk:
                         continue
                     case .cancel:
@@ -154,7 +155,7 @@ enum SaveChangesGuard {
                     }
                 }
             } catch {
-                failed.append(document.url)
+                failed.append(document.saveFailure(error))
             }
         }
         return SaveAllResult(failed: failed, cancelled: false)
@@ -215,19 +216,55 @@ enum SaveChangesGuard {
 
     /// Report files whose save failed during quit, so a vetoed quit isn't silent. The app stays open
     /// with their dirty dots still lit. `fileprivate` for the same reason as `presentQuitAlert`.
-    fileprivate static func presentSaveFailureAlert(_ urls: [URL]) {
+    fileprivate static func presentSaveFailureAlert(_ failures: [FileDocument.SaveFailure]) {
+        presentSaveFailureAlert(failures, consequence: "Quitting was cancelled so your changes aren’t lost.")
+    }
+
+    /// The shared body of the failed-save report, used by the quit guard above and the workspace-delete
+    /// guard (f-82) — same title, same reason, only `consequence` (what the failure stopped) differs.
+    ///
+    /// The wording is pure and `static` (like `messageText(for:)`) so the plural, punctuation, and
+    /// shared-reason decisions are unit-tested without a modal; only the `NSAlert` shell lives here.
+    static func presentSaveFailureAlert(_ failures: [FileDocument.SaveFailure], consequence: String) {
+        guard !failures.isEmpty else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        let names = urls.map(\.lastPathComponent).joined(separator: ", ")
-        alert.messageText = urls.count == 1
-            ? "Couldn’t save “\(names)”."
-            : "Couldn’t save \(urls.count) files."
-        alert.informativeText = urls.count == 1
-            ? "Quitting was cancelled so your changes aren’t lost. \(names) still has unsaved edits."
-            : "Quitting was cancelled so your changes aren’t lost. These files still have unsaved "
-                + "edits: \(names)."
+        alert.messageText = saveFailureMessageText(for: failures)
+        alert.informativeText = saveFailureInformativeText(for: failures, consequence: consequence)
         alert.addButton(withTitle: "OK")
         alert.runModal()
+    }
+
+    /// The failed-save alert title: name the single file, or count several. Takes `SaveFailure.title`
+    /// plus a period — these are `NSAlert`s, where every sibling message text in these guards ends in
+    /// one, unlike the SwiftUI alert the bare form is written for.
+    static func saveFailureMessageText(for failures: [FileDocument.SaveFailure]) -> String {
+        guard let first = failures.first else { return "" }
+        return failures.count == 1 ? "\(first.title)." : "Couldn’t save \(failures.count) files."
+    }
+
+    /// The failed-save alert body: why it failed, what that stopped, and which files still hold edits.
+    ///
+    /// A single failure says *why* (Fizzy f-165): before that, both guards reported only "Couldn't save
+    /// “x”." and dropped the error, leaving the user to guess between a read-only file and a full disk.
+    /// Several failures can't just concatenate their reasons — Cocoa names the file in each one, so a
+    /// folder that vanished yields "The folder “a.md” doesn't exist." *per file*, a wall of text saying
+    /// one thing. What genuinely is shared is the system's **recovery suggestion** ("Remove some files
+    /// from the volume, and then try again."), so that leads when every failure agrees on it, and is
+    /// dropped when they don't rather than singling one file's out.
+    static func saveFailureInformativeText(
+        for failures: [FileDocument.SaveFailure],
+        consequence: String
+    ) -> String {
+        guard let first = failures.first else { return "" }
+        let names = failures.map(\.url.lastPathComponent).joined(separator: ", ")
+        if failures.count == 1 {
+            return "\(first.reason) \(consequence) \(names) still has unsaved edits."
+        }
+        let suggestions = Set(failures.map { $0.recoverySuggestion ?? "" })
+        let shared = suggestions.count == 1 ? suggestions.first.flatMap { $0.isEmpty ? nil : $0 } : nil
+        let lead = shared.map { "\($0) " } ?? ""
+        return "\(lead)\(consequence) These files still have unsaved edits: \(names)."
     }
 
     /// The alert title: name the single file (mirroring #23) or count when several are dirty.

@@ -106,7 +106,7 @@ final class WorkspaceDeletionGuardTests: XCTestCase {
         let first = try await dirtyDocument("a", edited: "a+", name: "first.txt")
         let second = try await dirtyDocument("b", edited: "b+", name: "second.txt")
 
-        var failures: [URL]?
+        var failures: [FileDocument.SaveFailure]?
         let proceed = WorkspaceDeletionGuard.confirm(
             dirtyDocuments: [first, second],
             summary: summary,
@@ -130,7 +130,7 @@ final class WorkspaceDeletionGuardTests: XCTestCase {
         // Removing the dir makes the atomic write fail; assert the failure path aborts the delete.
         try FileManager.default.removeItem(at: tempDir)
 
-        var reported: [URL]?
+        var reported: [FileDocument.SaveFailure]?
         let proceed = WorkspaceDeletionGuard.confirm(
             dirtyDocuments: [doomed],
             summary: summary,
@@ -139,7 +139,8 @@ final class WorkspaceDeletionGuardTests: XCTestCase {
         )
 
         XCTAssertFalse(proceed, "a failed save must abort the delete so the buffer isn't evicted")
-        XCTAssertEqual(reported, [doomed.url])
+        XCTAssertEqual(reported?.map(\.url), [doomed.url])
+        XCTAssertEqual(reported?.first?.title, "Couldn’t save “doomed.txt”", "the report names the file (f-165)")
         XCTAssertTrue(doomed.isDirty, "a failed save leaves the buffer dirty so edits survive")
     }
 
