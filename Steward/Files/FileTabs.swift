@@ -241,6 +241,28 @@ final class FileTabs: ObservableObject {
         active = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].content
     }
 
+    // MARK: - Display titles (f-179)
+
+    /// The title `content`'s tab shows in the bar: its base name, plus a parent-directory suffix when
+    /// another open tab shares that base name (VS Code convention) — so two same-named files from
+    /// different folders (`docs/README.md`, `pkg/README.md`) read as different tabs at a glance, not
+    /// only on hover. One parent level is appended; a deeper collision (same filename *and* parent
+    /// folder name) is rare and still disambiguated by the tab's full-path tooltip.
+    func displayTitle(for content: Content) -> String {
+        Self.displayTitle(for: content, among: tabs)
+    }
+
+    /// Pure form of `displayTitle(for:)` over an explicit tab list, so the disambiguation is
+    /// unit-tested without a live tab set.
+    static func displayTitle(for content: Content, among tabs: [Tab]) -> String {
+        let base = content.title
+        let collides = tabs.contains { $0.content != content && $0.content.title == base }
+        guard collides else { return base }
+        let parent = content.url.deletingLastPathComponent().lastPathComponent
+        guard !parent.isEmpty, parent != "/" else { return base }
+        return "\(base) — \(parent)"
+    }
+
     // MARK: - Persistence (#38)
 
     /// The open *file* tabs, left-to-right, for persisting across an app restart. Diff tabs are

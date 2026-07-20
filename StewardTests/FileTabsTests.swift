@@ -646,4 +646,41 @@ final class FileTabsTests: XCTestCase {
         XCTAssertNil(tabs.specialTab)
         XCTAssertEqual(tabs.active, .file(a))
     }
+
+    // MARK: - Display titles (f-179)
+
+    /// A tab whose file name is unique among the open tabs shows just that name — no suffix.
+    func testDisplayTitleUniqueNameHasNoSuffix() {
+        let tabs = FileTabs()
+        tabs.open(a)
+        tabs.openInNewTab(b)
+
+        XCTAssertEqual(tabs.displayTitle(for: .file(a)), "a.txt")
+    }
+
+    /// Two open tabs sharing a file name are each suffixed with their parent directory (VS Code
+    /// convention), so `docs/README.md` and `pkg/README.md` read as different tabs.
+    func testDisplayTitleDisambiguatesSharedNameByParentDir() {
+        let docs = URL(fileURLWithPath: "/tmp/docs/README.md")
+        let pkg = URL(fileURLWithPath: "/tmp/pkg/README.md")
+        let tabs = FileTabs()
+        tabs.open(docs)
+        tabs.openInNewTab(pkg)
+
+        XCTAssertEqual(tabs.displayTitle(for: .file(docs)), "README.md — docs")
+        XCTAssertEqual(tabs.displayTitle(for: .file(pkg)), "README.md — pkg")
+    }
+
+    /// A diff tab already labels its side (`a.txt (Working Tree)`), so it doesn't collide with the
+    /// plain file tab for the same path — neither gets a parent-dir suffix.
+    func testDisplayTitleFileAndItsDiffDoNotCollide() {
+        let source = DiffSource(repositoryRoot: URL(fileURLWithPath: "/tmp"), path: "a.txt",
+                                staged: false, untracked: false)
+        let tabs = FileTabs()
+        tabs.open(a)
+        tabs.openDiff(source)
+
+        XCTAssertEqual(tabs.displayTitle(for: .file(a)), "a.txt")
+        XCTAssertEqual(tabs.displayTitle(for: .diff(source)), "a.txt (Working Tree)")
+    }
 }

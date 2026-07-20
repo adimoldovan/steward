@@ -866,6 +866,16 @@ private struct FileRow: View {
             Button("Rename…", action: onRename)
             Button("Reveal in Finder") { ExternalApps.revealInFinder(node.url) }
             Divider()
+            // Copy-path from the right-click menu (f-179), where users look for it — the hover-only
+            // copy button (which the ⇧ modifier splits into relative/absolute) is easy to miss. Same
+            // `FilePathFormatter` the button uses, so the two stay consistent.
+            Button("Copy Path") {
+                Clipboard.write(FilePathFormatter.copyText(for: node.url, relativeTo: root, absolute: true))
+            }
+            Button("Copy Relative Path") {
+                Clipboard.write(FilePathFormatter.copyText(for: node.url, relativeTo: root, absolute: false))
+            }
+            Divider()
             Button("Move to Trash", role: .destructive, action: onDelete)
         }
         // Drag source (f-125): this entry, carried as a `public.file-url` via an AppKit `NSItemProvider`

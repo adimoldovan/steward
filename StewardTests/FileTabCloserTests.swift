@@ -43,8 +43,44 @@ final class FileTabCloserTests: XCTestCase {
         return (url, document)
     }
 
+    /// Open `name` as a *pinned* clean tab, its buffer settled, and return its URL. Pinned (not the
+    /// reusable preview slot) so several tabs stay open at once — a bulk close acts on the genuinely
+    /// co-open tabs, which single-click preview semantics would otherwise collapse to just the last one.
+    @discardableResult
+    private func pinnedCleanTab(_ name: String, contents: String = "x") async throws -> URL {
+        let url = tempDir.appendingPathComponent(name)
+        try contents.write(to: url, atomically: true, encoding: .utf8)
+        tabs.openInNewTab(url)
+        await documents.document(for: url).settle()
+        return url
+    }
+
+    /// Open `name` as a *pinned* tab and dirty its (settled) buffer — the pinned counterpart to
+    /// `dirtyOpenTab`, so a bulk close can face several dirty tabs open at once.
+    @discardableResult
+    private func pinnedDirtyTab(_ name: String, contents: String, edited: String) async throws -> (URL, FileDocument) {
+        let url = tempDir.appendingPathComponent(name)
+        try contents.write(to: url, atomically: true, encoding: .utf8)
+        tabs.openInNewTab(url)
+        let document = documents.document(for: url)
+        await document.settle()
+        document.text = edited
+        XCTAssertTrue(document.isDirty, "the edited buffer should be dirty before a close is requested")
+        return (url, document)
+    }
+
     private func tabIsOpen(_ url: URL) -> Bool {
         tabs.tabs.contains { $0.content == .file(url) }
+    }
+
+    /// Let the closer's deferred bulk-advance run. `dontSaveAndClose` / `discardChangesAndClose` hop the
+    /// next dirty file's prompt onto the next main-loop turn (`scheduleAdvanceBulk`, so it can't race
+    /// SwiftUI's alert dismissal); enqueuing a continuation *behind* that block and awaiting it drains
+    /// it deterministically (main-queue FIFO), so a test sees the next prompt.
+    private func drainMainQueue() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
     }
 
     /// A clean tab closes straight away — no confirmation, no lingering alert state.
@@ -189,5 +225,123 @@ final class FileTabCloserTests: XCTestCase {
         XCTAssertNil(closer.pendingSaveConflict)
         XCTAssertTrue(tabIsOpen(url), "Cancel keeps the tab open")
         XCTAssertTrue(document.isDirty, "the buffer's edits are untouched")
+    }
+
+    // MARK: - Bulk close: Close Others / Close All (f-179)
+
+    /// A bulk close over only clean files closes them all at once, with no confirmation left pending.
+    func testRequestCloseManyClosesCleanFilesImmediately() async throws {
+        let a = try await pinnedCleanTab("a.txt")
+        let b = try await pinnedCleanTab("b.txt")
+        let c = try await pinnedCleanTab("c.txt")
+
+        closer.requestCloseMany(files: [a, b, c])
+
+        XCTAssertNil(closer.pendingClose, "no dirty file, so nothing to confirm")
+        XCTAssertFalse(tabIsOpen(a))
+        XCTAssertFalse(tabIsOpen(b))
+        XCTAssertFalse(tabIsOpen(c))
+    }
+
+    /// A bulk close closes the clean files right away but stops at the first dirty one, raising its
+    /// save-changes alert — the dirty tabs aren't dropped without a choice.
+    func testRequestCloseManyStopsAtFirstDirtyFile() async throws {
+        let clean = try await pinnedCleanTab("clean.txt")
+        let (dirtyA, documentA) = try await pinnedDirtyTab("a.md", contents: "a", edited: "a+")
+        let (dirtyB, _) = try await pinnedDirtyTab("b.md", contents: "b", edited: "b+")
+
+        closer.requestCloseMany(files: [clean, dirtyA, dirtyB])
+
+        XCTAssertFalse(tabIsOpen(clean), "the clean file closes immediately")
+        XCTAssertTrue(closer.pendingClose === documentA, "the first dirty file awaits confirmation")
+        XCTAssertTrue(tabIsOpen(dirtyA))
+        XCTAssertTrue(tabIsOpen(dirtyB), "the queue hasn't reached the second dirty file yet")
+    }
+
+    /// Resolving one dirty file's prompt advances the bulk queue to the next dirty file — the prompts
+    /// come one at a time until the queue drains.
+    func testResolvingOneDirtyFileAdvancesToTheNext() async throws {
+        let (dirtyA, documentA) = try await pinnedDirtyTab("a.md", contents: "a", edited: "a+")
+        let (dirtyB, documentB) = try await pinnedDirtyTab("b.md", contents: "b", edited: "b+")
+
+        closer.requestCloseMany(files: [dirtyA, dirtyB])
+        XCTAssertTrue(closer.pendingClose === documentA)
+
+        // "Don't Save" the first — the queue should surface the second on the next main-loop turn.
+        closer.dontSaveAndClose(dirtyA)
+        XCTAssertFalse(tabIsOpen(dirtyA), "the first dirty tab closed")
+        await drainMainQueue()
+
+        XCTAssertTrue(closer.pendingClose === documentB, "the next dirty file's prompt is up")
+        XCTAssertTrue(tabIsOpen(dirtyB))
+    }
+
+    /// A dirty file that hits an on-disk conflict mid-bulk (Fizzy f-87) still continues the queue once
+    /// resolved: "Keep Disk Version" closes it and the next dirty file's prompt comes up. (The view's
+    /// conflict-alert `isPresented` setter must stay bulk-safe for this to hold through the real UI —
+    /// see `FileViewerView`; a unit test can only cover the model continuation here.)
+    func testConflictResolutionDuringBulkAdvancesToNextDirtyFile() async throws {
+        let (dirtyA, documentA) = try await pinnedDirtyTab("a.md", contents: "a", edited: "a+")
+        let (dirtyB, documentB) = try await pinnedDirtyTab("b.md", contents: "b", edited: "b+")
+
+        closer.requestCloseMany(files: [dirtyA, dirtyB])
+        XCTAssertTrue(closer.pendingClose === documentA)
+
+        // A changed on disk under its buffer; "Save" surfaces the conflict alert instead of closing.
+        try "external".write(to: dirtyA, atomically: true, encoding: .utf8)
+        await closer.saveAndClose(documentA)
+        XCTAssertTrue(closer.pendingSaveConflict === documentA, "the bulk's first file hit a conflict")
+        XCTAssertTrue(tabIsOpen(dirtyB), "the queue still holds the second dirty file")
+
+        // "Keep Disk Version" resolves the conflict; the bulk continues on the next main-loop turn.
+        closer.discardChangesAndClose(documentA)
+        XCTAssertFalse(tabIsOpen(dirtyA), "the conflicted file closed")
+        await drainMainQueue()
+
+        XCTAssertTrue(closer.pendingClose === documentB, "the next dirty file's prompt is up")
+    }
+
+    /// A clean tab queued *behind* a dirty one still closes up front — the queue prompts only for the
+    /// dirty files (VS Code's Close All), it doesn't hold clean tabs open waiting on an earlier prompt.
+    func testRequestCloseManyClosesCleanFilesEvenAfterADirtyOne() async throws {
+        let (dirtyA, documentA) = try await pinnedDirtyTab("a.md", contents: "a", edited: "a+")
+        let cleanB = try await pinnedCleanTab("b.txt")
+
+        closer.requestCloseMany(files: [dirtyA, cleanB])
+
+        XCTAssertFalse(tabIsOpen(cleanB), "the clean tab closes even though it's behind a dirty one")
+        XCTAssertTrue(closer.pendingClose === documentA, "the dirty tab awaits its prompt")
+        XCTAssertTrue(tabIsOpen(dirtyA))
+    }
+
+    /// Cancelling one file's save-changes prompt abandons the rest of the bulk close: that tab and any
+    /// remaining dirty tabs stay open.
+    func testCancelDuringBulkCloseAbandonsTheRest() async throws {
+        let (dirtyA, documentA) = try await pinnedDirtyTab("a.md", contents: "a", edited: "a+")
+        let (dirtyB, _) = try await pinnedDirtyTab("b.md", contents: "b", edited: "b+")
+
+        closer.requestCloseMany(files: [dirtyA, dirtyB])
+        XCTAssertTrue(closer.pendingClose === documentA)
+
+        closer.cancelClose()
+
+        XCTAssertNil(closer.pendingClose, "the alert is dismissed")
+        XCTAssertTrue(tabIsOpen(dirtyA), "Cancel keeps the file it prompted for")
+        XCTAssertTrue(tabIsOpen(dirtyB), "and abandons the rest of the bulk close")
+    }
+
+    /// A bulk close is ignored while a single close's confirmation is already up — it can't jump an
+    /// in-flight prompt (matching `requestClose`'s re-entrancy guard).
+    func testRequestCloseManyIgnoredWhileConfirmationPending() async throws {
+        let (dirtyA, documentA) = try await pinnedDirtyTab("a.md", contents: "a", edited: "a+")
+        let b = try await pinnedCleanTab("b.txt")
+
+        closer.requestClose(dirtyA)
+        XCTAssertTrue(closer.pendingClose === documentA)
+
+        closer.requestCloseMany(files: [b])
+
+        XCTAssertTrue(closer.pendingClose === documentA, "the pending prompt is untouched")
+        XCTAssertTrue(tabIsOpen(b), "the bulk close didn't run behind the alert")
     }
 }

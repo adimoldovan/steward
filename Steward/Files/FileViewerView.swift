@@ -729,8 +729,8 @@ private struct FileTabBar: View {
             presenting: closer.pendingClose
         ) { document in
             Button("Save") { Task { await closer.saveAndClose(document) } }
-            Button("Don’t Save", role: .destructive) { closer.close(document.url) }
-            Button("Cancel", role: .cancel) {}
+            Button("Don’t Save", role: .destructive) { closer.dontSaveAndClose(document.url) }
+            Button("Cancel", role: .cancel) { closer.cancelClose() }
         } message: { _ in
             Text("Your changes will be lost if you don’t save them.")
         }
@@ -742,7 +742,12 @@ private struct FileTabBar: View {
             saveConflictTitle,
             isPresented: Binding(
                 get: { closer.pendingSaveConflict != nil },
-                set: { if !$0 { closer.cancelSaveConflict() } }
+                // Bulk-safe, like the save-changes setter above: just clear the flag. Overwrite / Keep
+                // Disk Version resolve a *conflicting* file mid-bulk and then continue the queue, and
+                // SwiftUI fires this setter as it dismisses — routing it through `cancelSaveConflict`
+                // (which aborts the bulk) would strand the remaining dirty files. Genuine cancels go
+                // through the Cancel button (and Escape maps to it), which does abort.
+                set: { if !$0 { closer.pendingSaveConflict = nil } }
             ),
             presenting: closer.pendingSaveConflict
         ) { document in
@@ -789,23 +794,55 @@ private struct FileTabBar: View {
         case .file(let url):
             FileTabChip(
                 tab: tab,
+                displayTitle: tabs.displayTitle(for: tab.content),
                 document: documents.document(for: url),
                 isActive: isActive,
                 onSelect: { tabs.activate(tab.content) },
                 onPin: { tabs.pin(tab.content) },
-                onClose: { closer.requestClose(url) }
+                onClose: { closer.requestClose(url) },
+                onCloseOthers: { closeOthers(keeping: tab.content) },
+                onCloseAll: closeAll
             )
         case .diff:
             DiffTabChip(
                 tab: tab,
+                displayTitle: tabs.displayTitle(for: tab.content),
                 isActive: isActive,
                 onSelect: { tabs.activate(tab.content) },
                 onPin: { tabs.pin(tab.content) },
                 // A diff tab holds no buffer; closing it must not drop a file tab's buffer for the
                 // same path, so nothing is forgotten here.
-                onClose: { tabs.close(tab.content) }
+                onClose: { tabs.close(tab.content) },
+                onCloseOthers: { closeOthers(keeping: tab.content) },
+                onCloseAll: closeAll
             )
         }
+    }
+
+    /// Close every tab but `content` — the tab context menu's "Close Others" (f-179). Keeps `content`
+    /// active first so the surviving tab is the selected one throughout, then closes the rest.
+    private func closeOthers(keeping content: FileTabs.Content) {
+        tabs.activate(content)
+        closeContents(tabs.tabs.map(\.content).filter { $0 != content })
+    }
+
+    /// Close every open tab — the tab context menu's "Close All" (f-179).
+    private func closeAll() {
+        closeContents(tabs.tabs.map(\.content))
+    }
+
+    /// Close a set of tabs (f-179): diff tabs carry no buffer, so they close directly; file tabs route
+    /// through the closer, which closes the clean ones at once and confirms the dirty ones one prompt at
+    /// a time, so no unsaved edit is dropped silently.
+    private func closeContents(_ contents: [FileTabs.Content]) {
+        var files: [URL] = []
+        for content in contents {
+            switch content {
+            case .file(let url): files.append(url)
+            case .diff: tabs.close(content)
+            }
+        }
+        closer.requestCloseMany(files: files)
     }
 }
 
@@ -837,22 +874,48 @@ private struct MarkdownPreviewToggle: View {
     }
 }
 
+/// The right-click menu shared by both tab chips (f-179): close this tab / the others / all, then copy
+/// its path or reveal it in Finder. Copy-path and reveal are self-contained (`Clipboard` /
+/// `ExternalApps`), so they act on `url` here; the three closes bubble up to `FileTabBar`, which owns
+/// the tab set and the dirty-close confirmation.
+@ViewBuilder
+private func tabContextMenu(
+    url: URL,
+    onClose: @escaping () -> Void,
+    onCloseOthers: @escaping () -> Void,
+    onCloseAll: @escaping () -> Void
+) -> some View {
+    Button("Close", action: onClose)
+    Button("Close Others", action: onCloseOthers)
+    Button("Close All", action: onCloseAll)
+    Divider()
+    Button("Copy Path") { Clipboard.write(url.path) }
+    Button("Reveal in Finder") { ExternalApps.revealInFinder(url) }
+}
+
 /// One file tab in `FileTabBar`: the file name, an unsaved-edits dot, and a close button. The close
 /// button shows on hover or when active; while not hovering, an unsaved file shows a dot in its
 /// place (VS Code convention). Observes its `FileDocument` so the dot tracks dirty state live.
 private struct FileTabChip: View {
     let tab: FileTabs.Tab
+
+    /// The bar title, disambiguated by parent directory when another open tab shares the file name
+    /// (f-179). Usually just the file name; falls back to that when unique.
+    let displayTitle: String
+
     @ObservedObject var document: FileDocument
     let isActive: Bool
     let onSelect: () -> Void
     let onPin: () -> Void
     let onClose: () -> Void
+    let onCloseOthers: () -> Void
+    let onCloseAll: () -> Void
 
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(tab.content.title)
+            Text(displayTitle)
                 .font(.callout)
                 .italic(tab.isPreview)
                 .lineLimit(1)
@@ -887,6 +950,13 @@ private struct FileTabChip: View {
         .simultaneousGesture(TapGesture(count: 1).onEnded { onSelect() })
         .simultaneousGesture(TapGesture(count: 2).onEnded { onPin() })
         .onHover { hovering = $0 }
+        // Full path on hover (f-179): the bar shows only the file name, so two same-named tabs are
+        // otherwise indistinguishable — the tooltip (and the parent-dir title suffix) tell them apart.
+        .help(tab.url.path)
+        .contextMenu {
+            tabContextMenu(
+                url: tab.url, onClose: onClose, onCloseOthers: onCloseOthers, onCloseAll: onCloseAll)
+        }
         .accessibilityIdentifier("file-tab-\(tab.url.lastPathComponent)")
     }
 }
@@ -896,10 +966,18 @@ private struct FileTabChip: View {
 /// unlike `FileTabChip` — there's no `FileDocument` to observe and no unsaved-edits dot.
 private struct DiffTabChip: View {
     let tab: FileTabs.Tab
+
+    /// The bar title, disambiguated by parent directory when another open tab shares it (f-179).
+    /// Diff titles already carry a side label (`Cart.swift (Staged)`), so this rarely differs from
+    /// the base title — but it's threaded through for consistency with `FileTabChip`.
+    let displayTitle: String
+
     let isActive: Bool
     let onSelect: () -> Void
     let onPin: () -> Void
     let onClose: () -> Void
+    let onCloseOthers: () -> Void
+    let onCloseAll: () -> Void
 
     @State private var hovering = false
 
@@ -909,7 +987,7 @@ private struct DiffTabChip: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
-            Text(tab.content.title)
+            Text(displayTitle)
                 .font(.callout)
                 .italic(tab.isPreview)
                 .lineLimit(1)
@@ -933,6 +1011,12 @@ private struct DiffTabChip: View {
         .simultaneousGesture(TapGesture(count: 1).onEnded { onSelect() })
         .simultaneousGesture(TapGesture(count: 2).onEnded { onPin() })
         .onHover { hovering = $0 }
+        // Full path on hover (f-179), matching `FileTabChip`.
+        .help(tab.url.path)
+        .contextMenu {
+            tabContextMenu(
+                url: tab.url, onClose: onClose, onCloseOthers: onCloseOthers, onCloseAll: onCloseAll)
+        }
         .accessibilityIdentifier("diff-tab-\(tab.content.title)")
     }
 }
