@@ -27,11 +27,54 @@ enum WorktreeCIStatus: Equatable, Sendable {
     /// even while others run; otherwise any unfinished check is yellow; otherwise green. Pure, so the
     /// precedence is unit-testable without shelling out to `gh`.
     static func reduce(_ checks: [CIStatusCheck]) -> WorktreeCIStatus? {
-        let actions = checks.filter(\.isGitHubActions)
+        let actions = latestAttempts(of: checks.filter(\.isGitHubActions))
         guard !actions.isEmpty else { return nil }
         if actions.contains(where: \.isFailure) { return .failed }
         if actions.contains(where: \.isRunning) { return .running }
         return .passed
+    }
+
+    /// Keep only the most recent attempt of each check. A PR's `statusCheckRollup` carries *every*
+    /// check run on the head commit, superseded ones included: one commit can get two runs of the same
+    /// workflow — a re-run, or a second triggering event (`labeled`, `ready_for_review`) — and the
+    /// workflow's concurrency group cancels the earlier while the later succeeds. Both stay in that
+    /// commit's rollup forever, so reducing the raw array pins the dot red on a PR GitHub itself shows
+    /// green.
+    ///
+    /// Identity is name + workflow — two *different* workflows can each define a job of the same name, and
+    /// those are separate checks, not attempts of one. Latest wins by `startedAt`; an attempt with no start
+    /// time is ordered by whether it finished (see `startOrder`), and one with no usable `name` can't be
+    /// keyed at all, so it's left alone rather than collapsed against its peers — dropping an attempt we
+    /// can't identify risks hiding a live failure, while keeping a stale one only costs a briefly-wrong dot
+    /// that the next poll corrects.
+    ///
+    /// `gh pr checks` deduplicates the same way but keys on name + workflow + *triggering event*, so a
+    /// workflow that runs on two events for one commit keeps both. This key is deliberately broader,
+    /// because it has to be: `gh pr view --json statusCheckRollup` doesn't export the event at all, and the
+    /// bug being fixed is exactly a second-event pair. The accepted consequence is that duplicates which
+    /// are *concurrently valid* rather than superseded — two live runs on one SHA from a workflow with no
+    /// concurrency group — collapse too, so an older failing one is hidden by a newer passing one even
+    /// though GitHub still counts both. Rare, and the alternative is the permanent false red this fixes.
+    private static func latestAttempts(of checks: [CIStatusCheck]) -> [CIStatusCheck] {
+        var latest: [AttemptKey: CIStatusCheck] = [:]
+        var unkeyed: [CIStatusCheck] = []
+        for check in checks {
+            guard let name = check.name, !name.isEmpty, let workflow = check.workflowName else {
+                unkeyed.append(check)
+                continue
+            }
+            let key = AttemptKey(name: name, workflow: workflow)
+            if let seen = latest[key], seen.supersedes(check) { continue }
+            latest[key] = check
+        }
+        return unkeyed + latest.values
+    }
+
+    /// What makes two rollup elements attempts of *the same* check. A struct rather than an interpolated
+    /// string so a name containing the separator can't collide with a different name/workflow pair.
+    private struct AttemptKey: Hashable {
+        let name: String
+        let workflow: String
     }
 }
 
@@ -58,9 +101,36 @@ struct CIStatusCheck: Decodable, Equatable, Sendable {
     /// `StatusContext` leave it empty/absent — so a non-empty value is the "GitHub Actions only" marker.
     let workflowName: String?
 
+    /// The check's display name (`gh`'s `name`). Together with `workflowName` it identifies *which* check
+    /// a rollup element is an attempt of, so superseded attempts can be dropped (see `latestAttempts`).
+    ///
+    /// `var`, unlike the `let`s above, on purpose: only a `var` optional gets an implicit `nil` default in
+    /// the synthesized memberwise initializer, which is what lets callers that predate this field keep
+    /// constructing a `CIStatusCheck` without naming it. Tidying it to `let` breaks them.
+    var name: String?
+
+    /// When this attempt started, as `gh`'s ISO-8601 Zulu timestamp — compared as text (that format sorts
+    /// chronologically) to pick the newest attempt. Read through `startTimestamp`, never directly: a check
+    /// run that hasn't started yet (`QUEUED`/`WAITING`) doesn't report this as null, it reports Go's *zero
+    /// time*. `var` for the same memberwise-default reason as `name`.
+    var startedAt: String?
+
+    /// `startedAt` with "hasn't started" normalized to nil, which is what the ordering reasons about.
+    ///
+    /// `gh` declares its `StartedAt` as a non-pointer `time.Time` and marshals it unconditionally, so a
+    /// check run GitHub reports no start time for comes out as `"0001-01-01T00:00:00Z"` rather than null or
+    /// absent. Left as-is that string is a *valid, very old* timestamp: a queued re-run would sort before
+    /// every real attempt and lose to the passing predecessor it supersedes, showing green while a run of
+    /// that check is pending — for as long as the queue lasts, which for a `WAITING` environment approval
+    /// is unbounded. Empty and missing are folded in too, so hand-built values behave the same.
+    var startTimestamp: String? {
+        guard let startedAt, !startedAt.isEmpty, !startedAt.hasPrefix("0001-01-01") else { return nil }
+        return startedAt
+    }
+
     enum CodingKeys: String, CodingKey {
         case typename = "__typename"
-        case status, conclusion, workflowName
+        case status, conclusion, workflowName, name, startedAt
     }
 
     /// A GitHub Actions check run: a `CheckRun` (not a legacy status) that carries a workflow name. The
@@ -86,5 +156,38 @@ struct CIStatusCheck: Decodable, Equatable, Sendable {
     /// for an Actions run) reads as running rather than silently passing.
     var isRunning: Bool {
         status != "COMPLETED"
+    }
+
+    /// Whether this already-kept attempt should win over `other`, another attempt of the same check (see
+    /// `WorktreeCIStatus.latestAttempts`). Later `startedAt` wins, with attempts that have no timestamp
+    /// placed by `startOrder`.
+    ///
+    /// `gh`'s timestamps are second-granularity, so a run cancelled by its workflow's concurrency group and
+    /// the re-run that replaced it can report the *same* start — and there the winner must not come down to
+    /// the order GitHub happened to return the two in. `tieBreak` settles that, making the comparison total:
+    /// the dot is a function of the rollup's contents alone, never of their order.
+    func supersedes(_ other: CIStatusCheck) -> Bool {
+        let mine = (startOrder, startTimestamp ?? "", tieBreak)
+        let theirs = (other.startOrder, other.startTimestamp ?? "", other.tieBreak)
+        return mine >= theirs
+    }
+
+    /// Where an attempt sits when it has no start time to compare, high is newer. A still-queued attempt
+    /// was just created, so it's newer than anything that has run — dropping it for an older *passing*
+    /// attempt would show green while a run is pending. One that reached a conclusion without ever starting
+    /// can only have been cancelled before it ran, so it's older than anything that did run. A timestamped
+    /// attempt sits between them and is ordered by its timestamp.
+    private var startOrder: Int {
+        guard startTimestamp == nil else { return 1 }
+        return isRunning ? 2 : 0
+    }
+
+    /// Which of two attempts that started in the same second to believe, high wins. A failure ranks last —
+    /// picking the cancelled half of a cancelled/re-run pair would reinstate the very red-dot bug the
+    /// deduplication exists to fix. An unfinished attempt outranks a passed one so a tie resolves toward the
+    /// more cautious dot (yellow, not green) rather than claiming a pass that may not hold.
+    private var tieBreak: Int {
+        if isFailure { return 0 }
+        return isRunning ? 2 : 1
     }
 }

@@ -94,6 +94,117 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertNil(WorktreeCIStatus.reduce([]))
     }
 
+    // MARK: - superseded attempts
+
+    /// The bug: a check auto-cancelled by its workflow's concurrency group stays in the rollup next to the
+    /// re-run that succeeded, so the raw array reduces red on a PR GitHub shows green. Only the newest
+    /// attempt of a given name+workflow counts.
+    func testReduceIgnoresCancelledAttemptSupersededByLaterSuccess() {
+        let checks = [
+            attempt(name: "label_project", startedAt: "2026-07-20T12:14:18Z", conclusion: "CANCELLED"),
+            attempt(name: "label_project", startedAt: "2026-07-20T11:57:49Z", conclusion: "SUCCESS"),
+            attempt(name: "label_project", startedAt: "2026-07-20T12:15:14Z", conclusion: "SUCCESS"),
+        ]
+        XCTAssertEqual(WorktreeCIStatus.reduce(checks), .passed)
+    }
+
+    /// Deduplication keeps the *newest* attempt whatever its outcome — a fresh failure after an earlier pass
+    /// is still red, so the fix can't mask a genuine break.
+    func testReduceKeepsLatestAttemptWhenItFails() {
+        let checks = [
+            attempt(name: "unit", startedAt: "2026-07-20T11:00:00Z", conclusion: "SUCCESS"),
+            attempt(name: "unit", startedAt: "2026-07-20T12:00:00Z", conclusion: "FAILURE"),
+        ]
+        XCTAssertEqual(WorktreeCIStatus.reduce(checks), .failed)
+    }
+
+    /// Same check name under two *different* workflows is two distinct checks, not two attempts of one:
+    /// each workflow can define a job of that name. Collapsing them would hide a real failure.
+    func testReduceKeepsSameNameAcrossDifferentWorkflows() {
+        let checks = [
+            attempt(name: "build", startedAt: "2026-07-20T12:00:00Z", conclusion: "SUCCESS"),
+            attempt(
+                name: "build", startedAt: "2026-07-20T11:00:00Z", conclusion: "FAILURE",
+                workflow: "Nightly"),
+        ]
+        XCTAssertEqual(WorktreeCIStatus.reduce(checks), .failed)
+    }
+
+    /// A superseding re-run that hasn't finished turns the dot yellow, not red — the old attempt's failure
+    /// is stale, and this is the interaction (red → running) deduplication most changes.
+    func testReduceLetsARunningRerunSupersedeAnEarlierFailure() {
+        let checks = [
+            attempt(name: "unit", startedAt: "2026-07-20T11:00:00Z", conclusion: "FAILURE"),
+            attempt(
+                name: "unit", startedAt: "2026-07-20T12:00:00Z", conclusion: nil,
+                status: "IN_PROGRESS"),
+        ]
+        XCTAssertEqual(WorktreeCIStatus.reduce(checks), .running)
+    }
+
+    /// `gh`'s timestamps are second-granularity, so a concurrency-cancelled run and the re-run that replaced
+    /// it can report the *same* `startedAt`. The tie must not be broken by array order — resolving it toward
+    /// the cancelled attempt would put the red dot straight back.
+    func testReduceBreaksAStartedAtTieAgainstTheFailedAttempt() {
+        let cancelled = attempt(
+            name: "label_project", startedAt: "2026-07-20T12:14:18Z", conclusion: "CANCELLED")
+        let succeeded = attempt(
+            name: "label_project", startedAt: "2026-07-20T12:14:18Z", conclusion: "SUCCESS")
+
+        XCTAssertEqual(WorktreeCIStatus.reduce([cancelled, succeeded]), .passed)
+        XCTAssertEqual(
+            WorktreeCIStatus.reduce([succeeded, cancelled]), .passed,
+            "the tiebreak must not depend on the order gh happened to return the attempts in")
+    }
+
+    /// The tie is broken *totally*, not just against failures: two non-failing attempts sharing a timestamp
+    /// must still resolve the same way whichever order they arrive in — and toward the more cautious dot.
+    func testReduceBreaksATieBetweenNonFailingAttemptsTowardTheUnfinishedOne() {
+        let running = attempt(
+            name: "unit", startedAt: "2026-07-20T12:00:00Z", conclusion: nil, status: "IN_PROGRESS")
+        let passed = attempt(name: "unit", startedAt: "2026-07-20T12:00:00Z", conclusion: "SUCCESS")
+
+        XCTAssertEqual(WorktreeCIStatus.reduce([running, passed]), .running)
+        XCTAssertEqual(WorktreeCIStatus.reduce([passed, running]), .running)
+    }
+
+    /// A *queued* attempt has no `startedAt` yet, but it's the newest one — it was only just created. It
+    /// must not be dropped in favour of an older passing attempt, which would show green while a run of
+    /// that check is pending.
+    func testReduceTreatsAQueuedAttemptAsNewest() {
+        let queuedRerun = CIStatusCheck(
+            typename: "CheckRun", status: "QUEUED", conclusion: nil, workflowName: "CI", name: "unit")
+        let earlierPass = attempt(name: "unit", startedAt: "2026-07-20T11:00:00Z", conclusion: "SUCCESS")
+
+        XCTAssertEqual(WorktreeCIStatus.reduce([queuedRerun, earlierPass]), .running)
+        XCTAssertEqual(WorktreeCIStatus.reduce([earlierPass, queuedRerun]), .running)
+    }
+
+    /// An attempt that reached a conclusion without ever starting sorts oldest instead: it can only have
+    /// been cancelled before it ran, so it's superseded, and keeping it would pin the dot red permanently —
+    /// the exact bug class this deduplication exists to fix.
+    func testReduceTreatsAnAttemptCancelledBeforeStartingAsOldest() {
+        let cancelledBeforeStarting = CIStatusCheck(
+            typename: "CheckRun", status: "COMPLETED", conclusion: "CANCELLED", workflowName: "CI",
+            name: "unit")
+        let rerun = attempt(name: "unit", startedAt: "2026-07-20T12:00:00Z", conclusion: "SUCCESS")
+
+        XCTAssertEqual(WorktreeCIStatus.reduce([cancelledBeforeStarting, rerun]), .passed)
+        XCTAssertEqual(WorktreeCIStatus.reduce([rerun, cancelledBeforeStarting]), .passed)
+    }
+
+    /// A check `gh` returns with no `name` can't be keyed to a check at all, so it's kept as-is rather than
+    /// collapsed against its peers: an attempt we can't identify might be the live one, so dropping it could
+    /// hide a real failure. Here the unidentifiable failure keeps the dot red.
+    func testReduceKeepsChecksMissingTheAttemptName() {
+        let noName = CIStatusCheck(
+            typename: "CheckRun", status: "COMPLETED", conclusion: "FAILURE", workflowName: "CI",
+            startedAt: "2026-07-20T11:00:00Z")
+        let fresh = attempt(name: "unit", startedAt: "2026-07-20T12:00:00Z", conclusion: "SUCCESS")
+
+        XCTAssertEqual(WorktreeCIStatus.reduce([noName, fresh]), .failed)
+    }
+
     // MARK: - parse (gh pr view object)
 
     /// A typical `gh pr view --json number,title,url,headRefName,state,statusCheckRollup` object decodes
@@ -109,6 +220,45 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertEqual(checks?.pullRequest.headRefName, "feature")
         XCTAssertEqual(checks?.pullRequest.state, .open)
         XCTAssertEqual(checks?.ciStatus, .failed)
+    }
+
+    /// Deduplication has to survive the *decode*: `name` and `startedAt` are keyed off `gh`'s own JSON field
+    /// names, and misspelling one would leave that field nil on every check, silently reducing the fix to a
+    /// no-op in production while the in-memory reducer tests all still pass. So both are asserted on the
+    /// decoded value directly — the reduced dot alone can't see a lost `startedAt`, since the tiebreak would
+    /// pick the same winner anyway. Real `gh` bytes, cancelled attempt plus its re-run — green.
+    func testParsesAttemptKeyFieldsFromRealGhKeys() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 66793, headRef: "storybook-nightly-build-broken", state: "OPEN", rollup: """
+            {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "CANCELLED", \
+            "workflowName": "Label Pull Request Project", "name": "label_project", \
+            "startedAt": "2026-07-20T12:14:18Z"},
+            {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS", \
+            "workflowName": "Label Pull Request Project", "name": "label_project", \
+            "startedAt": "2026-07-20T12:15:14Z"}
+            """))
+
+        let decoded = checks?.statusCheckRollup.decodedValues(of: "check").first
+        XCTAssertEqual(decoded?.name, "label_project")
+        XCTAssertEqual(decoded?.startedAt, "2026-07-20T12:14:18Z")
+        XCTAssertEqual(checks?.ciStatus, .passed)
+    }
+
+    /// `gh` never reports "hasn't started" as a null `startedAt`: its `StartedAt` is a non-pointer
+    /// `time.Time` marshalled unconditionally, so a queued run comes out as Go's zero time. Taken at face
+    /// value that's a valid year-1 timestamp, which would sort the queued re-run *behind* the passing
+    /// attempt it supersedes and show green while a run is pending. Real `gh` bytes, so the reducer's
+    /// in-memory `nil` fixtures can't paper over it.
+    func testParsesGoZeroTimeAsAnUnstartedAttempt() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 203, headRef: "queued-rerun", state: "OPEN", rollup: """
+            {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS", \
+            "workflowName": "CI", "name": "unit", "startedAt": "2026-07-20T11:00:00Z"},
+            {"__typename": "CheckRun", "status": "QUEUED", "conclusion": "", \
+            "workflowName": "CI", "name": "unit", "startedAt": "0001-01-01T00:00:00Z"}
+            """))
+
+        XCTAssertEqual(checks?.ciStatus, .running)
     }
 
     /// The poll's republished PR carries the title through (f-191). The row prefers the poll over the
@@ -509,6 +659,17 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
     /// A GitHub Actions check run (non-empty `workflowName`) with the given lifecycle/result.
     private func check(status: String?, conclusion: String?) -> CIStatusCheck {
         CIStatusCheck(typename: "CheckRun", status: status, conclusion: conclusion, workflowName: "CI")
+    }
+
+    /// An Actions check run carrying the identity fields deduplication keys off. Completed by default,
+    /// since that's the shape of a superseded attempt.
+    private func attempt(
+        name: String, startedAt: String, conclusion: String?, workflow: String = "CI",
+        status: String = "COMPLETED"
+    ) -> CIStatusCheck {
+        CIStatusCheck(
+            typename: "CheckRun", status: status, conclusion: conclusion, workflowName: workflow,
+            name: name, startedAt: startedAt)
     }
 
     /// A `gh pr view --json …` object with the given fields and a `statusCheckRollup` body (raw JSON
