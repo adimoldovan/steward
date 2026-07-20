@@ -138,6 +138,13 @@ struct MarkdownPreviewPane: View {
             // README resolve against the file's directory (RFC 3986 drops the last path segment).
             Markdown(rendered, baseURL: document.url)
                 .markdownTheme(Self.theme)
+                // Let the rendered text be selected and copied (f-200). MarkdownUI renders text into
+                // per-block `Text` views (per *cell* in tables), and SwiftUI selection never spans two
+                // of them, so this buys select-and-copy *within* one paragraph, heading, list item,
+                // table cell, or code block — not a drag across the whole document. Selecting the
+                // whole document would mean rendering into a single NSTextView instead of MarkdownUI's
+                // per-block views.
+                .textSelection(.enabled)
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

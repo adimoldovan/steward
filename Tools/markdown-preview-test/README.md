@@ -1,6 +1,8 @@
-# Markdown preview — local image test (f-181)
+# Markdown preview — manual checks
 
-Open this file in Steward's file viewer and turn on the **preview** toggle.
+Open this file in Steward's file viewer and turn on the **preview** toggle. Cases 1–10 cover local
+image resolution (f-181); case 11 covers text selection (f-200). Both are render-surface behaviour
+that `StewardTests` can't reach, so this file is the guard.
 
 Across this file and `nested/deep.md`, every image should render except the three cases marked
 **should NOT render**: two are deliberate negative controls (case 9 here, and one in `nested/deep.md`),
@@ -101,3 +103,30 @@ shouldn't.
 Open [nested/deep.md](nested/deep.md) too. It sits one directory deeper and reaches back up with
 `../images/icon.png`. It proves `baseURL` tracks **the file being previewed**, not the workspace root —
 the same `images/icon.png` string must resolve differently from each file.
+
+---
+
+## 11. Text selection (f-200)
+
+The preview is read-only but its text must still be selectable, so a snippet can be copied out of the
+rendered document rather than hunted down in the source pane. Drag across this paragraph and press
+**⌘C** — the clipboard should hold what you highlighted.
+
+What to expect, and why:
+
+- Selection **stops at block boundaries**. MarkdownUI renders text into one `Text` per block (one per
+  *cell* in a table), and SwiftUI selection never spans two `Text` views. So a drag from this paragraph
+  into the next one selects only the paragraph it started in. There is no select-all-and-copy for the
+  whole document; that would mean abandoning MarkdownUI for a single NSTextView.
+- **Links still click.** [This link to ../../AGENTS.md](../../AGENTS.md) must still open on a plain
+  click — inline links are a `Text` attribute, not a gesture, so selection doesn't shadow them.
+- **Code blocks** are selectable too, but they sit in a horizontally scrolling box, and a drag inside
+  one does not auto-scroll it — a line wider than the box can't be dragged over in full:
+
+  ```swift
+  let aVeryLongLineThatOverflowsTheCodeBlockHorizontally = "drag to the right edge and note it does not scroll"
+  ```
+
+- **Image-only paragraphs** hold no text at all (a lone image renders through `ImageView`, several
+  through `ImageFlow`), so there is nothing to select in case 1 or 2 above. That's expected, not a
+  regression.
