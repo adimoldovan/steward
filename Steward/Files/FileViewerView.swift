@@ -486,6 +486,15 @@ private struct FilePreviewPane: View {
                         onFractionChanged: { previewSplitFraction = Double($0) },
                         onReset: { previewSplitFraction = EditorPreferences.markdownPreviewSplitDefault }
                     )
+                    // Load-bearing (f-202): the divider's grab strip is wider than the rule and overhangs
+                    // both panes, but a stack hit-tests later siblings first, and the preview is a
+                    // `ScrollView` that takes hits across its whole frame. Without this the overhang on
+                    // the preview side is swallowed and only the editor-side half of the strip can be
+                    // grabbed — the editor side already works precisely because the divider is the *later*
+                    // sibling there. `zIndex` rather than reordering the children or hoisting the strip
+                    // into an overlay on the row: it reorders hit-testing only, leaving the layout and the
+                    // child identities the comment above depends on exactly as they are.
+                    .zIndex(1)
                     MarkdownPreviewPane(document: document)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
