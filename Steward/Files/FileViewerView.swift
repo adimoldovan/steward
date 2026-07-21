@@ -593,6 +593,13 @@ private struct FilePreviewPane: View {
                     // than reordering the children or hoisting the strip into an overlay on the row: it
                     // reorders hit-testing only, leaving the layout and the child identities the comment
                     // above depends on exactly as they are.
+                    //
+                    // That sibling is a `WKWebView` behind an `NSViewRepresentable` since f-206, hit-tested
+                    // by AppKit; a `zIndex` still outranks it, because a representable's platform view takes
+                    // its place in the SwiftUI order — a fact about hosting rather than anything the layout
+                    // says, so `MarkdownSplitDividerHitTestTests` checks it against a real web view. That
+                    // test pins the behaviour, not this line: deleting the `zIndex` leaves it green and
+                    // costs the strip its preview-side half in silence.
                     .zIndex(1)
                     MarkdownPreviewPane(document: document, root: root, onOpenFile: onOpenFile)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -609,7 +616,10 @@ private struct FilePreviewPane: View {
 /// is too narrow to leave a share worth choosing there is no drag to offer, so the strip — and with it the
 /// resize cursor — is dropped outright: a divider that offered them would both promise a resize it can't
 /// perform and, on the first nudge, overwrite the user's stored share with the even-split fallback.
-private struct MarkdownSplitDivider: View {
+///
+/// Internal rather than private only so `MarkdownSplitDividerHitTestTests` can mount the real divider
+/// beside the real preview and check the strip still catches the preview-side overhang (f-202).
+struct MarkdownSplitDivider: View {
     /// The editor's current share — where a starting drag is anchored.
     let fraction: CGFloat
     /// The row's width minus this divider; what a drag's translation is measured against.
