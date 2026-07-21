@@ -40,6 +40,10 @@ enum EditorPreferences {
 /// *active* tab. The browser lets a folder row be selected, but only files open, so a directory
 /// active tab shows a "this is a folder" empty state — and an empty tab set shows the no-file state.
 struct FileViewerView: View {
+    /// The workspace root. Only forwarded to the markdown preview (f-206), as the bound on what a
+    /// rendered document can reach: no image outside it is served, no link out of it opens.
+    let root: URL
+
     /// The open tabs and which is active, shared with `FileBrowserView`. Single-click opens/replaces
     /// the preview tab, double-click pins a new one (see `FileTabs`); clicking a tab here activates
     /// it, and its close button removes it.
@@ -66,6 +70,11 @@ struct FileViewerView: View {
     /// itself as the `.editor` pane. Only used for registration here; the highlight itself is applied
     /// to this whole column up in `WorkspaceSplit`.
     let focus: PaneFocusModel
+
+    /// Opens a file the markdown preview links to (f-206), as the browser's single-click would. Supplied
+    /// by `WorkspaceView` rather than called on `tabs` here, so the preview-slot and dirty-pin semantics
+    /// stay in the one place that already owns them.
+    let onOpenFile: (URL) -> Void
 
     /// Advanced whenever a `fileChanges` batch names the active file, signalling `QuickLookPreview`
     /// to reload. Driven from `.onReceive` (not coalesced), so no qualifying batch is missed even
@@ -109,16 +118,20 @@ struct FileViewerView: View {
         changeToken: Int,
         fileChanges: PassthroughSubject<Set<String>, Never>,
         focus: PaneFocusModel,
+        root: URL,
+        onOpenFile: @escaping (URL) -> Void,
         browser: BrowserController,
         browserURL: String,
         pullRequestBrowser: BrowserController,
         pullRequestURL: URL?
     ) {
+        self.root = root
         _tabs = ObservedObject(wrappedValue: tabs)
         self.documents = documents
         self.changeToken = changeToken
         self.fileChanges = fileChanges
         self.focus = focus
+        self.onOpenFile = onOpenFile
         _browser = ObservedObject(wrappedValue: browser)
         self.browserURL = browserURL
         self.pullRequestBrowser = pullRequestBrowser
@@ -299,7 +312,9 @@ struct FileViewerView: View {
             FilePreviewPane(
                 document: documents.document(for: url),
                 focus: focus,
-                reloadToken: reloadToken
+                reloadToken: reloadToken,
+                root: root,
+                onOpenFile: onOpenFile
             )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .folder(let url):
@@ -490,6 +505,11 @@ private struct FilePreviewPane: View {
     @ObservedObject var document: FileDocument
     let focus: PaneFocusModel
     let reloadToken: Int
+    /// The workspace root, the bound on what the markdown preview can reach (f-206).
+    let root: URL
+    /// Opens a file the markdown preview links to (f-206), forwarded to `FileTabs` by the viewer so the
+    /// tab semantics stay in one place.
+    let onOpenFile: (URL) -> Void
 
     /// The editor's share of the split when the markdown preview shows (f-195), app-wide and persisted.
     ///
@@ -566,15 +586,15 @@ private struct FilePreviewPane: View {
                         onReset: { previewSplitFraction = EditorPreferences.markdownPreviewSplitDefault }
                     )
                     // Load-bearing (f-202): the divider's grab strip is wider than the rule and overhangs
-                    // both panes, but a stack hit-tests later siblings first, and the preview is a
-                    // `ScrollView` that takes hits across its whole frame. Without this the overhang on
-                    // the preview side is swallowed and only the editor-side half of the strip can be
-                    // grabbed — the editor side already works precisely because the divider is the *later*
-                    // sibling there. `zIndex` rather than reordering the children or hoisting the strip
-                    // into an overlay on the row: it reorders hit-testing only, leaving the layout and the
-                    // child identities the comment above depends on exactly as they are.
+                    // both panes, but a stack hit-tests later siblings first, and the preview takes hits
+                    // across its whole frame. Without this the overhang on the preview side is swallowed
+                    // and only the editor-side half of the strip can be grabbed — the editor side already
+                    // works precisely because the divider is the *later* sibling there. `zIndex` rather
+                    // than reordering the children or hoisting the strip into an overlay on the row: it
+                    // reorders hit-testing only, leaving the layout and the child identities the comment
+                    // above depends on exactly as they are.
                     .zIndex(1)
-                    MarkdownPreviewPane(document: document)
+                    MarkdownPreviewPane(document: document, root: root, onOpenFile: onOpenFile)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }

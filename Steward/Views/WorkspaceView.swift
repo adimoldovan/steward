@@ -492,6 +492,10 @@ private struct WorkspaceSplit<Terminals: View>: View {
             changeToken: watcher.changeCount,
             fileChanges: watcher.fileChanges,
             focus: focus,
+            root: root,
+            // A link in the markdown preview opens like a browser single-click (f-206): the same reusable
+            // preview slot, with the same dirty-displaced pin.
+            onOpenFile: openInPreview,
             browser: browser,
             browserURL: browserDefaultURL,
             pullRequestBrowser: pullRequestBrowser,

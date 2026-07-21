@@ -1,28 +1,29 @@
 # Markdown preview — manual checks
 
 Open this file in Steward's file viewer and turn on the **preview** toggle. Cases 1–10 cover local
-image resolution (f-181); case 11 covers text selection (f-200). Both are render-surface behaviour
-that `StewardTests` can't reach, so this file is the guard.
+image resolution (f-181); cases 11–13 cover selection, links, and styling (f-206).
 
-Across this file and `nested/deep.md`, every image should render except the three cases marked
-**should NOT render**: two are deliberate negative controls (case 9 here, and one in `nested/deep.md`),
-and one is an upstream limitation we chose not to fork around (case 6 here, which is a row of two
-badges).
+Across this file and `nested/deep.md`, every image should render except the two marked
+**should NOT render** — deliberate negative controls (case 9 here, and one in `nested/deep.md`).
 
-Two separate bugs made local images fail, and both had the *same* invisible symptom — no broken-image
-glyph, no gap, nothing to suggest a load had even been attempted:
+Much less rides on this file than it used to. f-206 replaced the MarkdownUI preview with a `WKWebView`
+rendering cmark-gfm's HTML, and rendering to a *string* is testable: `MarkdownHTMLTests` covers the GFM
+syntax, the dangerous-tag filter, and the security policy, while `MarkdownPreviewWebViewTests` drives a
+real web view headlessly to prove local images are served and the re-render path works. What's left
+here is what only an eye can judge — that the page actually *looks* right beside the editor — plus the
+end-to-end wiring from a real file on disk.
 
-1. No `baseURL`, so relative paths never resolved at all.
-2. MarkdownUI loads images through NetworkImage, whose loader accepts a response only if it is an
-   `HTTPURLResponse` with a 2xx status. A `file://` load returns a plain `URLResponse`, so **every**
-   local image failed — absolute ones included.
+The history is still worth knowing, because two of these cases exist to catch specific past failures.
+Local images used to fail with an *invisible* symptom — no broken-image glyph, no gap, nothing to
+suggest a load had been attempted — for two independent reasons: no `baseURL`, so relative paths never
+resolved; and MarkdownUI's NetworkImage loader rejecting any response that wasn't an `HTTPURLResponse`
+with a 2xx status, which killed **every** `file://` load. Both are gone: the page carries a `<base
+href>` and images are served by the app's own URL scheme handler.
 
-So case 7 (a remote URL) is the only case here that worked before the fix. Everything else was blank.
-
-MarkdownUI also routes images down **two** paths — a paragraph holding only images goes one way, an
-image mixed with text goes another — and each needed its own fix. Cases 5 and 6 cover the second path;
-it was missed on the first attempt, so don't skip them. Case 6 also marks the one thing here that
-stays broken on purpose: MarkdownUI simply cannot draw a *linked* image inline with text.
+MarkdownUI also routed images down two paths — a paragraph of only images one way, an image mixed with
+text another — and *linked* images inline with text (case 6) could not be drawn at all. A web view has
+no such split, so case 6 now renders, and that inline images are no longer sized at their natural 128pt
+is the visible sign the whole two-path workaround is gone.
 
 ---
 
@@ -51,25 +52,22 @@ from this file:
 
 [Link to ../../AGENTS.md](../../AGENTS.md)
 
-## 5. Image inline with text — the *other* code path
+## 5. Image inline with text — formerly the *other* code path
 
-This paragraph mixes text and an image, so it renders through `InlineImageProvider` rather than
-`ImageProvider`. See the ![icon](images/icon.png) sitting in this sentence — it should appear. It
-embeds at the image's natural size (128pt), not scaled down to text height, so expect it to be large
-and to push this line's height out. That's stock MarkdownUI behaviour, not a defect.
+This paragraph mixes text and an image. Under MarkdownUI it took a separate rendering path that needed
+its own fix, and embedded at the image's natural size (128pt), pushing the line's height out. See the
+![icon](images/icon.png) sitting in this sentence — it should appear, and now at its natural size in
+normal page flow like any other HTML image.
 
-## 6. One-line *linked* badge row — should NOT render (upstream limitation)
+## 6. One-line *linked* badge row — fixed by f-206
 
-Badges wrapped in links, on one line, take the inline path — and MarkdownUI cannot draw them.
-`TextInlineRenderer` only draws a top-level image node; a link wrapping an image falls through to
-`AttributedStringInlineRenderer.renderImage`, which is an empty function ("AttributedString does not
-support images"). The images are fetched, then discarded. So this row stays blank, and no image
-provider can change that:
+Badges wrapped in links, on one line, are the case MarkdownUI **could not** draw: it discarded any
+image inside a link when rendering inline with text. It was marked "should NOT render" here for two
+cards. Both badges should now appear:
 
 [![Icon](sibling.png)](https://example.com) [![Dev icon](images/icon-dev.png)](https://example.com)
 
-The same two badges on **separate lines** *should* render — the line break lets them take the block
-path instead. This contrast is the actual test:
+The same two badges on **separate lines**, which used to be the only form that worked:
 
 [![Icon](sibling.png)](https://example.com)
 [![Dev icon](images/icon-dev.png)](https://example.com)
@@ -106,27 +104,76 @@ the same `images/icon.png` string must resolve differently from each file.
 
 ---
 
-## 11. Text selection (f-200)
+## 11. Selection and copy (f-206)
 
-The preview is read-only but its text must still be selectable, so a snippet can be copied out of the
-rendered document rather than hunted down in the source pane. Drag across this paragraph and press
-**⌘C** — the clipboard should hold what you highlighted.
+The point of the web view. f-200 got selection *within* one block; this must now span the document.
 
-What to expect, and why:
-
-- Selection **stops at block boundaries**. MarkdownUI renders text into one `Text` per block (one per
-  *cell* in a table), and SwiftUI selection never spans two `Text` views. So a drag from this paragraph
-  into the next one selects only the paragraph it started in. There is no select-all-and-copy for the
-  whole document; that would mean abandoning MarkdownUI for a single NSTextView.
-- **Links still click.** [This link to ../../AGENTS.md](../../AGENTS.md) must still open on a plain
-  click — inline links are a `Text` attribute, not a gesture, so selection doesn't shadow them.
-- **Code blocks** are selectable too, but they sit in a horizontally scrolling box, and a drag inside
-  one does not auto-scroll it — a line wider than the box can't be dragged over in full:
+- **Drag across blocks.** Start in this paragraph and drag down through the list and the table in case
+  13 — the selection must run continuously through all of them, including into table cells and code
+  blocks. Under MarkdownUI it stopped at the first block boundary.
+- **⌘A selects the whole document**, with the preview focused (click it first).
+- **⌘C keeps formatting.** Copy a range covering a heading, some **bold** text, a list, and a link,
+  then paste into TextEdit (in Rich Text mode), Notes, or a Google Doc: the structure and styling must
+  survive, because the clipboard carries HTML. Pasting into a plain-text editor gives plain text.
+- **Code blocks** are selectable, and a drag inside one that reaches the edge now auto-scrolls it —
+  the whole of this line can be dragged over:
 
   ```swift
-  let aVeryLongLineThatOverflowsTheCodeBlockHorizontally = "drag to the right edge and note it does not scroll"
+  let aVeryLongLineThatOverflowsTheCodeBlockHorizontally = "drag to the right edge; it should scroll"
   ```
 
-- **Image-only paragraphs** hold no text at all (a lone image renders through `ImageView`, several
-  through `ImageFlow`), so there is nothing to select in case 1 or 2 above. That's expected, not a
-  regression.
+## 12. Links (f-206)
+
+Each of these has a different destination, and clicking must never navigate the preview itself away
+from this document — if the pane ever shows another page, that's the bug.
+
+- **External** → opens in your default browser, outside Steward:
+  [example.com](https://example.com)
+- **Another file in the project** → opens as a *file tab* in the viewer, like a browser single-click:
+  [../../AGENTS.md](../../AGENTS.md)
+- **In-page anchor** → scrolls this preview to the heading, without opening anything:
+  [jump to case 1](#1-same-directory-relative)
+- **A file that does not exist** → does nothing at all, silently:
+  [nope.md](nope.md)
+- **A file outside the workspace** → also does nothing, even though it exists. The preview is bounded by
+  the workspace root, so this can't open an editable buffer over it:
+  [/etc/hosts](/etc/hosts)
+
+The document itself must not be able to move the pane either. This file carries a live
+`<meta http-equiv="refresh" content="0;url=https://example.com/">` right here — the tag filter doesn't
+strip it and CSP doesn't govern navigation, so the *only* thing refusing it is the navigation delegate.
+If this pane ever shows example.com, that's the bug.
+
+<meta http-equiv="refresh" content="0;url=https://example.com/">
+
+
+## 13. Styling and live update (f-206)
+
+The stylesheet is hand-written CSS, so this is the part only an eye can check. Beside the editor, the
+preview's background must be the *same* `#1E1E1E` — no seam at the divider — in both light and dark
+system appearance.
+
+| Element | What to look for |
+| --- | --- |
+| Table | This one: bordered, header row bold, alternating row background |
+| ~~Strikethrough~~ | Struck through |
+| `inline code` | Subtle rounded background, monospace |
+| Blockquote | The one below, with a left rule |
+
+> A blockquote: muted text with a vertical rule down its left edge.
+
+- [x] A checked task-list item — checkbox, no bullet
+- [ ] An unchecked one
+
+<details>
+<summary>A raw-HTML disclosure (click me)</summary>
+
+Raw HTML passes through, so this expands. `<script>` tags do not — they render as visible text, which
+is the point of the tag filter and the page's `script-src 'none'` policy.
+
+</details>
+
+**Live update:** type into the editor on the left and watch this pane. It should re-render about
+200 ms after you stop typing — *without* the scroll position jumping back to the top. Scroll down here
+first, then edit, to check that. Open the disclosure above first as well: it must still be open after
+the re-render, since a re-render that collapsed it would fight every keystroke.

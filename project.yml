@@ -25,15 +25,14 @@ packages:
   CodeEditLanguages:
     url: https://github.com/CodeEditApp/CodeEditLanguages
     exactVersion: 0.1.20
-  MarkdownUI:
-    url: https://github.com/gonzalezreal/swift-markdown-ui
-    exactVersion: 2.4.1
-  # MarkdownUI already pulls NetworkImage in transitively (its `DefaultImageProvider` renders through
-  # it); Steward depends on it directly to reach `.networkImageLoader(_:)`, the public seam it installs
-  # `LocalFileImageLoader` through so local markdown images render at all (f-181).
-  NetworkImage:
-    url: https://github.com/gonzalezreal/NetworkImage
-    exactVersion: 6.0.1
+  # cmark-gfm: the reference GitHub-flavored-markdown parser, used to render the markdown preview to
+  # HTML for its `WKWebView` (f-206). It replaces MarkdownUI, whose per-block SwiftUI `Text` views
+  # capped selection at one block; NetworkImage went with it (it existed only to reach MarkdownUI's
+  # image-loading seam). Already in the graph transitively before — MarkdownUI parsed with it too —
+  # so this only makes the dependency direct.
+  cmark-gfm:
+    url: https://github.com/swiftlang/swift-cmark
+    exactVersion: 0.8.0
 
 targets:
   Steward:
@@ -45,8 +44,10 @@ targets:
       - package: SwiftTerm
       - package: CodeEditSourceEditor
       - package: CodeEditLanguages
-      - package: MarkdownUI
-      - package: NetworkImage
+      - package: cmark-gfm
+        product: cmark-gfm
+      - package: cmark-gfm
+        product: cmark-gfm-extensions
       # Force the vendored CodeEditTextView into the graph so its identity overrides the remote
       # 0.12.1 that CodeEditSourceEditor depends on transitively (f-132 typesetter fix).
       - package: CodeEditTextView

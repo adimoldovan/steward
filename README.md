@@ -98,6 +98,45 @@ xcodebuild test -scheme StewardUITests -destination 'platform=macOS' -skipPackag
 
 `Packages/CodeEditTextView` is a local, patched copy of [CodeEditTextView](https://github.com/CodeEditApp/CodeEditTextView) 0.12.1 (upstream commit `d7ac3f11f22ec2e820187acce8f3a3fb7aa8ddec`, so the vendored files can be diffed against that exact base). Steward pulls CodeEditTextView in transitively through CodeEditSourceEditor; because the local package shares its package identity, SPM resolves it in place of the remote 0.12.1. The patch is a one-line fix to the word-wrap typesetter ([f-132](https://app.fizzy.do/6186238/cards/132)): upstream drew each wrapped fragment past its own range, so the next visual row's leading word appeared duplicated, clipped, at the end of the current row. When bumping CodeEditSourceEditor, check whether the fix has shipped upstream and drop this vendored package if so.
 
+## Markdown preview
+
+The preview beside the markdown editor is a **`WKWebView`** rendering HTML from
+[cmark-gfm](https://github.com/swiftlang/swift-cmark), the reference GitHub-flavored-markdown parser
+— not a native view tree. It used to be MarkdownUI, and the reason it isn't
+([f-206](https://app.fizzy.do/6186238/cards/206)) is selection: MarkdownUI drew every block into its own
+SwiftUI `Text` (one per *cell* in a table), and a SwiftUI selection never spans two views, so you could
+only ever select one paragraph at a time. A web view is a single document, which is how VS Code's
+preview works and what it buys: drag across the whole file, ⌘A, and a ⌘C that puts HTML on the
+pasteboard so pasting into another editor keeps the formatting.
+
+A markdown file is untrusted input — you clone a repo and open its README — so the interesting part is
+what the rendered document is *not* allowed to do. Four things are worth knowing:
+
+- **Raw HTML in a document is rendered**, so a README's `<details>` block behaves like it does on
+  GitHub. What makes that safe is two independent layers, the same pair GitHub uses: cmark's `tagfilter`
+  extension escapes dangerous tags (`script`, `iframe`, `style`, …), and the page carries a
+  `default-src 'none'; script-src 'none'` CSP — so script is dead even if a tag slipped past the filter,
+  and the page can't open a connection, a frame, or a font. The pane's own scripting (it swaps the
+  rendered body in place on each edit, rather than reloading, to keep the scroll position) runs in
+  `WKContentWorld.defaultClient`, which is exempt from the page's policy. `img-src` does allow `https:`,
+  a deliberate hole so a README's build badges render; a remote image URL is all a document can leak.
+- **The pane never navigates.** CSP governs neither where a page may go nor `form-action`, and
+  `tagfilter` doesn't strip `<meta http-equiv="refresh">` — so a document could otherwise replace the
+  preview with a live remote page inside the app window. The navigation delegate therefore *denies by
+  default* (`MarkdownPreviewLink.route`): only a click the reader made routes anywhere — an in-page
+  anchor scrolls, a web link goes to the browser, a link to a project file opens as a tab.
+- **Local images are served by the app**, through a `steward-markdown:` URL scheme handler, because
+  `WKWebView` refuses `file:` subresources of a page loaded from a string and the usual workaround would
+  mean granting the web view read access to most of the disk. This replaced the `NetworkImage` loader
+  workaround (f-181) entirely.
+- **Nothing outside the workspace is reachable.** The handler serves only files under the workspace root
+  (and only up to `maximumResourceBytes`), and link routing applies the same bound — so neither
+  `![](../../../../etc/passwd)` nor `[fix me](/Users/me/.ssh/config)` resolves to anything.
+
+`Tools/markdown-preview-test/README.md` is the manual harness — the rendering *decisions* are unit
+tested (`MarkdownHTMLTests`, `MarkdownPreviewWebViewTests`, which drives a real web view headlessly),
+so what's left there is what only an eye can judge.
+
 ## Terminal mouse behavior
 
 Mouse **clicks and drags are not forwarded to programs running in the terminal** (e.g.

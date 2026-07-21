@@ -3,8 +3,8 @@ import CodeEditLanguages
 @testable import Steward
 
 /// Unit tests for `MarkdownPreview`'s pure decisions (#42): which files count as markdown (the gate for
-/// the tab-bar preview toggle and the split), and whether the rendered-preview split should show. The
-/// MarkdownUI render surface itself is third-party UI and out of scope here.
+/// the tab-bar preview toggle and the split), and whether the rendered-preview split should show. What
+/// the preview *renders* is covered by `MarkdownHTMLTests` and `MarkdownPreviewWebViewTests`.
 final class MarkdownPreviewTests: XCTestCase {
     // MARK: - Markdown detection
 
