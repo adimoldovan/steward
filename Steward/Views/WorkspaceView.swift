@@ -778,8 +778,8 @@ private struct LabeledTerminalPane: View {
         return controller.isRunning ? .green : .secondary
     }
 
-    /// Spells out the status the dot's color conveys (f-184) for VoiceOver, matching the sidebar rows'
-    /// dots which are already labelled.
+    /// Spells out the status the dot's color conveys (f-184) for VoiceOver, like the sidebar rows, whose
+    /// own color-carried state is announced by `WorkspaceStatus.accessibilityLabel(for:)`.
     private var statusLabel: String {
         if controller.startupError != nil { return "Terminal unavailable" }
         return controller.isRunning ? "Terminal running" : "Terminal stopped"

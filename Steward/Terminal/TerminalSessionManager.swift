@@ -12,7 +12,7 @@ import Foundation
 /// `session(for:)` returns the *same* session on every later call — that identity is what
 /// keeps the running session alive across switches.
 ///
-/// `ObservableObject` drives the sidebar's per-row status dot (#7) via `openWorkspaceIDs`,
+/// `ObservableObject` drives the sidebar's per-row status indicator (#7) via `openWorkspaceIDs`,
 /// which is published as sessions are created and evicted.
 @MainActor
 final class TerminalSessionManager: ObservableObject {
@@ -35,8 +35,8 @@ final class TerminalSessionManager: ObservableObject {
 
     /// Ids of workspaces with at least one **running** pane (`claude` or shell process alive),
     /// the subset of `openWorkspaceIDs` that is actually consuming CPU/memory/tokens. This is
-    /// what the sidebar status dot reflects (#8): a workspace whose panes are all stopped drops
-    /// out of this set and goes gray even though its session stays cached. Maintained by
+    /// what the sidebar status indicator reflects (#8): a workspace whose panes are all stopped drops
+    /// out of this set and its row name mutes even though its session stays cached. Maintained by
     /// `runningObservers` (below), which republish each session's aggregate `isRunning`.
     @Published private(set) var runningWorkspaceIDs: Set<Workspace.ID> = []
 
@@ -46,11 +46,11 @@ final class TerminalSessionManager: ObservableObject {
     private var runningObservers: [Workspace.ID: AnyCancellable] = [:]
 
     /// Ids of workspaces whose claude pane has signaled — rang the terminal bell — since the
-    /// user last had them in the foreground. This is the orange "needs attention" sidebar dot
+    /// user last had them in the foreground. This is the orange "needs attention" sidebar row
     /// (#33): Claude Code rings the bell when a turn finishes or it needs an answer, so a
     /// workspace the user isn't looking at lights up until they return to it. A *subset shape*
     /// independent of `runningWorkspaceIDs`: a finished turn may still be "running" (claude
-    /// awaiting input) yet also need attention, so orange takes priority over green at the dot.
+    /// awaiting input) yet also need attention, so orange takes priority over the running style.
     @Published private(set) var attentionWorkspaceIDs: Set<Workspace.ID> = []
 
     /// The workspace the user is currently looking at: the selected workspace while the app is
@@ -113,7 +113,7 @@ final class TerminalSessionManager: ObservableObject {
         // Mirror the session's running state into `runningWorkspaceIDs`. `$isRunning` emits its
         // current value synchronously on subscribe, so a session spawned with a valid path lands
         // in the set immediately, while one that failed to spawn (invalid path) stays out — the
-        // dot is correct from the first frame, then tracks later stop/start/restart transitions.
+        // indicator is correct from the first frame, then tracks later stop/start/restart transitions.
         let id = workspace.id
         // Seed both idle clocks at creation: a background-spawned session was never foreground,
         // so its grace period runs from now (#17).
@@ -129,7 +129,7 @@ final class TerminalSessionManager: ObservableObject {
             if running { self.runningWorkspaceIDs.insert(id) }
             else { self.runningWorkspaceIDs.remove(id) }
         }
-        // Light the "needs attention" dot when *this workspace's* claude pane rings the bell
+        // Light the "needs attention" state when *this workspace's* claude pane rings the bell
         // (#33). Only the claude pane is wired — a bell from the free shell isn't a Claude
         // signal. The closure is retained by the terminal view (in turn owned by the session),
         // and the session is owned here, so `[weak self]` avoids the manager keeping itself alive.
@@ -195,7 +195,7 @@ final class TerminalSessionManager: ObservableObject {
         runningObservers[id] = nil
         runningWorkspaceIDs.remove(id)
         // Drop any pending attention for the evicted workspace: with no session left there's
-        // nothing for the user to return to, so a lingering orange dot would be stale (#33).
+        // nothing for the user to return to, so a lingering orange row would be stale (#33).
         attentionWorkspaceIDs.remove(id)
         // Drop idle-tracking state so an evicted id doesn't linger in the timestamp maps (#17).
         lastOutputAt[id] = nil
@@ -223,7 +223,7 @@ final class TerminalSessionManager: ObservableObject {
 
     /// Stop every cached session that is running and idle, reclaiming its processes/ptys while
     /// leaving the session cached (scrollback preserved). `stop()` drives the session out of
-    /// `runningWorkspaceIDs` via its running-state subscription, greying the sidebar dot.
+    /// `runningWorkspaceIDs` via its running-state subscription, muting the sidebar row.
     func evaluateIdleSessions() {
         guard idleEvictionConfig.enabled else { return }
         for (id, session) in sessions where session.isRunning && isSessionIdle(id) {
@@ -272,7 +272,7 @@ final class WorkspaceSession: ObservableObject {
     let shell: TerminalController
 
     /// True while **either** pane has a live process — the workspace-level running/stopped
-    /// signal the sidebar dot needs (#8). Derived from the two controllers' `isRunning` and
+    /// signal the sidebar row indicator needs (#8). Derived from the two controllers' `isRunning` and
     /// republished on every transition (stop/start/restart, or a natural shell exit) so a
     /// workspace whose panes are all stopped reads as stopped even while its session stays
     /// cached. `TerminalSessionManager` forwards this into `runningWorkspaceIDs`.

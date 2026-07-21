@@ -23,7 +23,7 @@ workspace path. Personal use only; no portability needed. Minimize long-term mai
 
 ```
 NavigationSplitView
-├── Sidebar: WorkspaceListView      (all workspaces, status dot, type badge, ⌘1..9)
+├── Sidebar: WorkspaceListView      (all workspaces, status via row color, type badge, ⌘1..9)
 └── Detail: WorkspaceView (HSplitView, three columns)
     ├── FileBrowserView              (lazy file tree, FileManager/OutlineGroup)
     ├── FileViewerView               (tabbed editor: SourceEditor for text,
@@ -63,8 +63,8 @@ away and back. SwiftUI recreates views freely, so the `NSView` terminal instance
   `claude` process to reclaim resources, not just restart.
 - Otherwise sessions are retained indefinitely, so N open workspaces = 2 ptys + a live
   `claude` each, running in the background (CPU, memory, ongoing token use). The sidebar
-  status dot reflects **running vs. stopped** so background sessions stay visible; an
-  idle-eviction policy is optional.
+  row name reflects **running vs. stopped** (muted when stopped) so background sessions
+  stay visible; an idle-eviction policy is optional.
 
 ### Workspace config
 Hand-editable JSON at `~/.config/steward/workspaces.json` (developer-friendly; readable

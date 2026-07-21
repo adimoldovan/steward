@@ -43,7 +43,7 @@ struct WorkspaceListView: View {
 
     /// Observed so the active-only filter (f-102) re-evaluates live as panes start/stop and bells fire —
     /// `sidebarItems` reads this manager's `runningWorkspaceIDs`/`attentionWorkspaceIDs`. The rows already
-    /// observe it for their status dots; the list observes it too so filtered rows appear and disappear
+    /// observe it for their status color; the list observes it too so filtered rows appear and disappear
     /// as their activity changes. A shared singleton this view doesn't own, so `@ObservedObject`.
     @ObservedObject private var sessions = TerminalSessionManager.shared
 
@@ -53,7 +53,7 @@ struct WorkspaceListView: View {
     @AppStorage(EditorPreferences.wrapLinesKey) private var wrapLines = EditorPreferences.wrapLinesDefault
 
     /// Whether the app/window is frontmost. Together with `selection` this defines the
-    /// "foreground" workspace the user is actually looking at, so its "needs attention" dot can
+    /// "foreground" workspace the user is actually looking at, so its "needs attention" state can
     /// be cleared and a bell while watching it suppressed (#33).
     ///
     /// `controlActiveState` (not `scenePhase`): on macOS `scenePhase` is unreliable for plain
@@ -334,7 +334,7 @@ struct WorkspaceListView: View {
         // model, not just visually. Keyed off the poll map so it fires as soon as approval detection lands.
         .onChange(of: ciStatusDetector.pollByID) { clearWorkStatusForApprovedWorktrees() }
         // Tell the session manager which workspace is in the foreground so it can clear that
-        // workspace's attention dot and ignore bells the user can already see (#33). Re-run
+        // workspace's attention state and ignore bells the user can already see (#33). Re-run
         // when the selection changes or the app moves between active and inactive.
         .onChange(of: selection) {
             updateForeground()
@@ -1315,7 +1315,7 @@ private struct AutoPullStatusIndicator: View {
     }
 }
 
-/// One sidebar row: a running-status dot, the workspace name + path, and — only for git
+/// One sidebar row: the workspace name (colored by its running status, f-204) + path, and — only for git
 /// repositories — a trailing git badge. Non-git folders show no trailing marker.
 private struct WorkspaceRow: View {
     let workspace: Workspace
@@ -1344,19 +1344,19 @@ private struct WorkspaceRow: View {
     /// show. A top-level git repo is auto-pulled on its own branch, so it carries the marker too.
     let autoPullStatus: AutoPullStatus?
 
-    /// Observed so the status dot tracks `runningWorkspaceIDs` as panes start and stop. The
+    /// Observed so the row's status color tracks `runningWorkspaceIDs` as panes start and stop. The
     /// manager is a shared singleton this row doesn't own, so `@ObservedObject` (not
     /// `@StateObject`) is correct.
     @ObservedObject private var sessions = TerminalSessionManager.shared
 
     var body: some View {
         HStack(spacing: 8) {
-            StatusDot(color: status.color, label: status.label)
-
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     Text(workspace.name)
                         .font(.body)
+                        .foregroundStyle(status.nameStyle.shapeStyle)
+                        .accessibilityLabel(status.accessibilityLabel(for: workspace.name))
                     AutoPullStatusIndicator(status: autoPullStatus)
                 }
                 Text(workspace.path)
@@ -1420,17 +1420,17 @@ private struct WorkspaceRow: View {
         }
     }
 
-    /// The running-status dot's color and label (#8, #33), from the shared session manager — see
-    /// `WorkspaceStatus`. Distinct from "a session is cached": stopping both panes frees their processes
-    /// but keeps the session, so this goes gray even though the workspace is still open.
+    /// The running status driving the row name's color and VoiceOver label (#8, #33, f-204), from the
+    /// shared session manager — see `WorkspaceStatus`. Distinct from "a session is cached": stopping both
+    /// panes frees their processes but keeps the session, so the name mutes even though it's still open.
     private var status: WorkspaceStatus {
         WorkspaceStatus(id: workspace.id, sessions: sessions)
     }
 }
 
 /// One indented sub-row for a git worktree (#55), shown beneath its parent workspace. Like
-/// `WorkspaceRow` it carries a running-status dot (a worktree runs its own claude/shell) and the
-/// branch name, plus a trailing archive button that moves the worktree to the archive (#89).
+/// `WorkspaceRow` its branch name is colored by its running status (a worktree runs its own
+/// claude/shell), plus a trailing archive button that moves the worktree to the archive (#89).
 /// Selecting the row opens the worktree in the detail view — it's a full `Workspace` rooted at the
 /// worktree path.
 private struct WorktreeRow: View {
@@ -1494,7 +1494,7 @@ private struct WorktreeRow: View {
     /// so in steady state only the approved glyph shows.
     let isApprovedByViewer: Bool
 
-    /// Observed so the status dot tracks this worktree's own session, exactly like `WorkspaceRow`.
+    /// Observed so the row's status color tracks this worktree's own session, like `WorkspaceRow`.
     @ObservedObject private var sessions = TerminalSessionManager.shared
 
     /// The row's PR/branch/directory lines — a `#NNN <title>` line when the branch has a PR (f-116,
@@ -1507,8 +1507,6 @@ private struct WorktreeRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            StatusDot(color: status.color, label: status.label)
-
             // A glyph marks the row as a worktree at a glance: a branch for a git worktree, next to its
             // branch name; stacked squares for a plain worktree (f-189), which has no branch and just
             // shares its parent's folder.
@@ -1517,8 +1515,9 @@ private struct WorktreeRow: View {
                 .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: 1) {
-                // The PR line (f-116) sits above the branch and shares its style — same font, not a
-                // colored link — so the two read as one identity block; only the directory is the caption.
+                // The PR line (f-116) sits above the branch and shares its style — same font, and the
+                // same running-status color (f-204), so the two read as one identity block that mutes
+                // or lights up together; only the directory is the caption.
                 // A merged/closed PR keeps the line and gains a tinted state badge (f-119) rather than
                 // vanishing. `labels.pullRequest` is non-nil exactly when `pullRequest` is, so the badge's
                 // inner `if let` on the state always resolves alongside it.
@@ -1542,15 +1541,21 @@ private struct WorktreeRow: View {
                         }
                         Text(pullRequestText)
                             .font(.callout)
+                            .foregroundStyle(status.nameStyle.shapeStyle)
                             .lineLimit(1)
                             .layoutPriority(1)
+                            // The state leads the row for VoiceOver too (f-204): with a PR this is the
+                            // first line read, so it carries the label the branch line carries otherwise.
+                            .accessibilityLabel(status.accessibilityLabel(for: pullRequestText))
                         // The title (f-191) says what the PR is *for*. It's the line's flexible part:
-                        // secondary and tail-truncated, so a long title gives way rather than squeezing
-                        // the number and indicator that identify the row.
+                        // tertiary and tail-truncated, so a long title gives way rather than squeezing
+                        // the number and indicator that identify the row. Tertiary, not secondary, so
+                        // it stays subordinate to the number even when an idle row mutes the number to
+                        // secondary (f-204).
                         if let title = labels.pullRequestTitle {
                             Text(title)
                                 .font(.callout)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.tertiary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
@@ -1559,8 +1564,13 @@ private struct WorktreeRow: View {
                 HStack(spacing: 4) {
                     Text(labels.primary)
                         .font(.callout)
+                        .foregroundStyle(status.nameStyle.shapeStyle)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        // Only when there's no PR line above to carry it — otherwise VoiceOver would
+                        // announce the state twice, and later than the row's first line.
+                        .accessibilityLabel(labels.pullRequest == nil
+                            ? status.accessibilityLabel(for: labels.primary) : labels.primary)
                     AutoPullStatusIndicator(status: autoPullStatus)
                 }
                 if let secondary = labels.secondary {
@@ -1729,8 +1739,8 @@ private struct WorktreeRow: View {
         }
     }
 
-    /// The running-status dot's color and label — a worktree runs its own claude/shell, so it tracks its
-    /// own id in the session manager exactly like `WorkspaceRow` (see `WorkspaceStatus`).
+    /// The running status coloring the row's branch/name line — a worktree runs its own claude/shell, so
+    /// it tracks its own id in the session manager exactly like `WorkspaceRow` (see `WorkspaceStatus`).
     private var status: WorkspaceStatus {
         WorkspaceStatus(id: worktree.id, sessions: sessions)
     }
@@ -1790,7 +1800,7 @@ private struct WorktreeRow: View {
 
 /// Trailing sidebar marker shown only for git repositories: a single branch glyph, with no
 /// label or capsule. Rendered `.secondary` (neutral) rather than git's brand orange
-/// on purpose — orange is already the row's "needs attention" status-dot color, and reusing
+/// on purpose — orange is already the row's "needs attention" status color, and reusing
 /// it here would blur the two signals.
 ///
 /// `arrow.triangle.branch` is the SF Symbol conventionally used for a git branch; there is no

@@ -103,7 +103,7 @@ final class TerminalSessionManagerTests: XCTestCase {
 
     /// A session whose panes never spawned (invalid path) is *open* but not *running*: it
     /// belongs to `openWorkspaceIDs` (cached) yet stays out of `runningWorkspaceIDs` (the
-    /// sidebar dot signal, #8), so the dot reads stopped while the session is still cached.
+    /// sidebar status signal, #8), so the row reads stopped while the session is still cached.
     func testOpenButStoppedSessionIsNotRunning() {
         let manager = TerminalSessionManager()
         let workspace = makeWorkspace(id: "a")
@@ -140,7 +140,7 @@ final class TerminalSessionManagerTests: XCTestCase {
 
         // Stopping ONE pane must keep the workspace running — the other pane is still alive,
         // still burning CPU/tokens. This exercises the aggregate `||` the feature hinges on:
-        // the dot stays green until *both* panes are down.
+        // the workspace counts as running until *both* panes are down.
         session.shell.stop()
         XCTAssertTrue(session.isRunning)
         XCTAssertTrue(manager.runningWorkspaceIDs.contains("live"))
@@ -152,7 +152,7 @@ final class TerminalSessionManagerTests: XCTestCase {
         XCTAssertFalse(manager.runningWorkspaceIDs.contains("live"))
         XCTAssertTrue(manager.openWorkspaceIDs.contains("live"))
 
-        // Restarting a stopped pane re-arms the dot: the start/restart transition puts the
+        // Restarting a stopped pane re-arms the indicator: the start/restart transition puts the
         // workspace back in the running set.
         session.claude.restart()
         XCTAssertTrue(session.isRunning)
@@ -167,7 +167,7 @@ final class TerminalSessionManagerTests: XCTestCase {
     // MARK: - Attention (#33)
 
     /// A bell from the claude pane flags the workspace as needing attention when it isn't the
-    /// one the user is looking at — the orange sidebar dot signal (#33).
+    /// one the user is looking at — the orange sidebar row signal (#33).
     func testClaudeBellFlagsAttentionWhenNotForeground() {
         let manager = TerminalSessionManager()
         let workspace = makeWorkspace(id: "a")
@@ -198,7 +198,7 @@ final class TerminalSessionManagerTests: XCTestCase {
     }
 
     /// A bell for the workspace the user is currently viewing (foreground) is ignored — they can
-    /// already see Claude finished, so the dot stays unlit.
+    /// already see Claude finished, so the row stays unlit.
     func testClaudeBellIgnoredWhenForeground() {
         let manager = TerminalSessionManager()
         let workspace = makeWorkspace(id: "a")
@@ -222,7 +222,7 @@ final class TerminalSessionManagerTests: XCTestCase {
         XCTAssertFalse(manager.attentionWorkspaceIDs.contains("a"))
     }
 
-    /// Returning to a flagged workspace (it becomes the foreground) clears its attention dot.
+    /// Returning to a flagged workspace (it becomes the foreground) clears its attention state.
     func testForegroundingClearsAttention() {
         let manager = TerminalSessionManager()
         let workspace = makeWorkspace(id: "a")
@@ -264,7 +264,7 @@ final class TerminalSessionManagerTests: XCTestCase {
         XCTAssertTrue(manager.attentionWorkspaceIDs.contains("a"))
     }
 
-    /// Eviction drops the workspace's pending attention so no stale orange dot survives a session
+    /// Eviction drops the workspace's pending attention so no stale orange row survives a session
     /// the user can no longer return to.
     func testEvictClearsAttention() {
         let manager = TerminalSessionManager()
