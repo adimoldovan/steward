@@ -1803,13 +1803,16 @@ private struct WorktreeRow: View {
 /// on purpose — orange is already the row's "needs attention" status color, and reusing
 /// it here would blur the two signals.
 ///
-/// `arrow.triangle.branch` is the SF Symbol conventionally used for a git branch; there is no
-/// trademarked Git logo in SF Symbols, and it keeps the badge consistent with the app's other
-/// symbol-based glyphs (no bundled asset).
+/// SF Symbols has no Git mark, so the glyph is a bundled template SVG (`GitLogo` in
+/// `Assets.xcassets`) — a redraw of the Git diamond, not the trademarked artwork. It's sized
+/// against the caption text style so it tracks the row's other glyphs.
 private struct GitBadge: View {
     var body: some View {
-        Image(systemName: "arrow.triangle.branch")
-            .font(.caption)
+        Image("GitLogo")
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 13, height: 13)
             .foregroundStyle(.secondary)
             .accessibilityLabel("Git repository")
     }
