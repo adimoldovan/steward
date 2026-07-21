@@ -434,7 +434,19 @@ private struct BrowserWebView: NSViewRepresentable {
 /// this view.
 struct BrowserPane: View {
     @ObservedObject var controller: BrowserController
+
+    /// The window's active-pane tracker, so ⌘L's *programmatic* focus move (f-162) re-reads it. Held as
+    /// a plain `let` — nothing here renders from it — the same way `FileViewerView` does.
+    let focus: PaneFocusModel
+
     @FocusState private var addressFocused: Bool
+
+    /// Set by ⌘L (f-162) so the address text is selected once focus actually *lands* in the field — a
+    /// flag rather than a select-all in the focus observer, since focus also arrives by clicking the
+    /// field, where selecting everything would fight the click's own caret placement. Nothing resets it
+    /// on the way out because nothing has to: a tab switch unmounts this pane (`FileViewerView`'s
+    /// if/else), taking its `@State` with it.
+    @State private var selectsAllOnFocus = false
 
     /// The viewport size at the start of a resize drag, so the drag is relative to where it began. `nil`
     /// between drags.
@@ -464,13 +476,33 @@ struct BrowserPane: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background {
+            // ⌘L focuses the address bar (f-162), the binding every browser has — until now the field
+            // was reachable only by clicking. A zero-size button carries the key equivalent, the same
+            // pattern the file column's ⌘S/⌘W use, and it needs no focus gate of its own: this pane is
+            // mounted only while its tab is showing, so the shortcut exists exactly when there's an
+            // address bar to focus and is gone (leaving ⌘L to the responder chain) otherwise. Nor does it
+            // want one: unlike ⌘S and ⌘W — gated because their action is wrong when another pane holds
+            // focus (saving a buffer you can't see, closing the window) — ⌘L means the same thing
+            // whichever pane the user came from: the file column is showing the browser, and ⌘L has no
+            // competing meaning in the terminals or the sidebar.
+            Button("Focus Address Bar", action: focusAddressBar)
+                .keyboardShortcut("l", modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
         // Kick off the initial load the first time the browser is shown, not when its controller is
         // created — so a workspace whose browser tab is never opened doesn't hit a (possibly absent)
         // dev server.
         .onAppear { controller.loadInitialIfNeeded() }
         // Mirror the field's focus onto the controller so live navigation won't rewrite the address
         // while the user is typing in it.
-        .onChange(of: addressFocused) { _, focused in controller.isAddressBarFocused = focused }
+        .onChange(of: addressFocused) { _, focused in
+            controller.isAddressBarFocused = focused
+            if focused, selectsAllOnFocus { selectAllAddressText() }
+            selectsAllOnFocus = false
+        }
         // Correcting a rejected address dismisses its error, so a typo doesn't leave the page buried
         // under the overlay. Gated on focus so only the user's own edits count — a page that navigates
         // itself says nothing about the text that was rejected.
@@ -510,6 +542,7 @@ struct BrowserPane: View {
                 .autocorrectionDisabled()
                 .focused($addressFocused)
                 .onSubmit { controller.submitAddress() }
+                .help("Address — ⌘L")
                 .accessibilityIdentifier("browser-address-bar")
 
             Menu {
@@ -562,6 +595,41 @@ struct BrowserPane: View {
         .padding(.horizontal, 10)
         .frame(height: 34)
         .background(.bar)
+    }
+
+    /// ⌘L's action (f-162): focus the address bar with its text selected, so the next keystroke replaces
+    /// the current address the way it does in every other browser. Pressing it again while the field is
+    /// already focused re-selects rather than doing nothing, since no focus change would follow to carry
+    /// the selection.
+    private func focusAddressBar() {
+        guard !addressFocused else {
+            selectAllAddressText()
+            return
+        }
+        selectsAllOnFocus = true
+        addressFocused = true
+    }
+
+    /// Select the whole address — SwiftUI offers no selection API for `TextField`, so this goes through
+    /// the field editor AppKit installs for the focused field. Deferred a turn because focus reaches
+    /// AppKit after SwiftUI has recorded it; addressed to the first responder *as an `NSTextView`*
+    /// rather than sent down the responder chain, so a hop that still lands early is a no-op instead of
+    /// select-all'ing the web view's whole page (`WKWebView` answers `selectAll:` too). The field editor
+    /// is the only text view in the window while this pane shows — the code editor is unmounted and the
+    /// terminals aren't `NSTextView`s.
+    ///
+    /// Recomputing the active pane rides along on the same hop: ⌘L is a programmatic focus move, and
+    /// those don't reach `PaneFocusModel`'s mouse/key-window monitors, so without it the pane the user
+    /// last clicked would keep the active-pane border while they type in the address bar.
+    private func selectAllAddressText() {
+        // `[focus]` so the hop holds the focus model itself rather than this whole view value (and its
+        // controller) for a turn — the same capture discipline `FileViewerView` uses for its saver.
+        DispatchQueue.main.async { [focus] in
+            MainActor.assumeIsolated {
+                (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectAll(nil)
+                focus.recompute()
+            }
+        }
     }
 
     /// A nav-bar menu label: just the icon when `value` is nil (the default state), or the icon plus the

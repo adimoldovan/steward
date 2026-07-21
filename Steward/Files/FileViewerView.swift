@@ -145,12 +145,12 @@ struct FileViewerView: View {
             )
             Divider()
             if tabs.isBrowserActive {
-                BrowserPane(controller: browser)
+                BrowserPane(controller: browser, focus: focus)
             } else if tabs.isPullRequestActive, pullRequestURL != nil {
                 // The worktree's PR page (f-197), in its own retained browser. Guarded on the URL so a PR
                 // that vanished (merged/closed detection dropping it) falls back to the file view rather
                 // than showing a stale page; its chip is gone too, so nothing can re-select it.
-                BrowserPane(controller: pullRequestBrowser)
+                BrowserPane(controller: pullRequestBrowser, focus: focus)
             } else {
                 previewContent
             }

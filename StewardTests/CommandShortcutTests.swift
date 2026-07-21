@@ -94,6 +94,14 @@ final class CommandShortcutTests: XCTestCase {
         }
     }
 
+    /// ⌘L focuses the browser's address bar (f-162), so it's reserved at bare ⌘ like ⌘K and ⌘S — a
+    /// command bound to it would fire only while the Browser tab is *not* showing.
+    func testRejectsReservedCommandL() {
+        XCTAssertEqual(CommandShortcut.parse("cmd+l"), .failure(.reservedKey))
+        XCTAssertNil(CommandShortcut(parsing: "CMD+L"))
+        XCTAssertEqual(CommandShortcut(parsing: "cmd+shift+l")?.character, "l", "an extra modifier escapes it")
+    }
+
     /// A bare-⌘ letter that isn't reserved is accepted.
     func testAllowsUnreservedBareCommandLetter() {
         XCTAssertEqual(CommandShortcut(parsing: "cmd+b")?.character, "b")
@@ -176,8 +184,8 @@ final class CommandShortcutTests: XCTestCase {
     /// Every bare-⌘ reserved key reports `.reservedKey`, so the hint can say "reserved" rather than
     /// naming only ⌘K (#94).
     func testParseReportsReservedKey() {
-        for key in ["a", "c", "f", "h", "k", "m", "n", "o", "p", "q", "s", "t", "v", "w", "x", "z", ",",
-                    "1", "2", "3"] {
+        for key in ["a", "c", "f", "h", "k", "l", "m", "n", "o", "p", "q", "s", "t", "v", "w", "x", "z",
+                    ",", "1", "2", "3"] {
             XCTAssertEqual(CommandShortcut.parse("cmd+\(key)"), .failure(.reservedKey),
                            "cmd+\(key) should report .reservedKey")
         }

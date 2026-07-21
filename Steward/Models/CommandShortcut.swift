@@ -128,8 +128,9 @@ struct CommandShortcut: Equatable {
 
     /// Keys reserved at bare ⌘ (no other modifier) because macOS or the app already binds them, and
     /// shadowing them would break core interaction: `k` (this app's command palette,
-    /// `CommandPaletteView`), `s` (the editor's Save, `FileViewerView`), and `1`/`2`/`3` (the pane-focus
-    /// shortcuts, `WorkspaceView`, f-159); the rest are the standard system/menu commands —
+    /// `CommandPaletteView`), `s` (the editor's Save, `FileViewerView`), `l` (the browser's address bar,
+    /// `BrowserPane`, f-162), and `1`/`2`/`3` (the pane-focus shortcuts, `WorkspaceView`, f-159); the
+    /// rest are the standard system/menu commands —
     /// cut/copy/paste/select-all/undo, new/open/print, find, quit, close, minimize, hide, new-tab, and
     /// Preferences (`,`). A shortcut wanting one of these keys must add a modifier (e.g. ⌘⇧O) to be
     /// accepted — the app's own *bare*-⌘ shortcuts all live here, so an extra modifier escapes them.
@@ -139,7 +140,8 @@ struct CommandShortcut: Equatable {
     /// settings, where the reserved-key hint explains it. That's the intended trade — a shortcut that
     /// fires unpredictably against an app binding is worse than one that plainly doesn't fire.
     private static let bareCommandReservedKeys: Set<Character> =
-        ["a", "c", "f", "h", "k", "m", "n", "o", "p", "q", "s", "t", "v", "w", "x", "z", ",", "1", "2", "3"]
+        ["a", "c", "f", "h", "k", "l", "m", "n", "o", "p", "q", "s", "t", "v", "w", "x", "z",
+         ",", "1", "2", "3"]
 
     /// Whole combos reserved beyond bare ⌘, as `display` strings: the View menu's ⌃⌘[ / ⌃⌘] Previous
     /// and Next Workspace (f-160). A *menu* key equivalent is dispatched ahead of any window's, so a
