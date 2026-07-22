@@ -189,7 +189,7 @@ enum MarkdownPreviewLink: Equatable {
             // A bare fragment resolves to the base itself plus a fragment; that's the in-page case, and
             // it must be checked before the file case — the base is a *directory*, so treating it as a
             // file to open would try to open the folder the document sits in.
-            if url.fragment != nil, strippingFragment(url) == baseURL?.absoluteString {
+            if url.fragment != nil, let base = baseURL?.absoluteString, strippingFragment(url) == base {
                 return .allow
             }
             // A fragment on *another* file is dropped: the tab opens at the top of that file, since the
