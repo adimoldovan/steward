@@ -207,15 +207,32 @@ final class FileSystemWatcher: ObservableObject {
     }
 
     /// Whether a delivered batch of resolved paths includes at least one entry the browser tree
-    /// lists — i.e. a path not confined to an ignored directory beneath `rootPath`. Pure and
-    /// `nonisolated static` so the tree-relevance decision is unit-testable without standing up a
-    /// real FSEvents stream.
+    /// lists — i.e. a path *strictly beneath* `rootPath` that isn't confined to an ignored
+    /// directory. Pure and `nonisolated static` so the tree-relevance decision is unit-testable
+    /// without standing up a real FSEvents stream.
+    ///
+    /// The "strictly beneath" part matters (Fizzy f-207): an FSEvents batch reports the *ancestor
+    /// directories* of a change up to the watched root, so the bare root path rides along in
+    /// essentially every batch — including one whose only real write is under `.git/`. The root node
+    /// is the tree's container, not a listed row, and it isn't "under an ignored directory", so
+    /// counting it would rebuild the tree on pure ignored-dir churn. As long as the batch names the
+    /// changed leaf — which it does per-file under `FileEvents` — a genuine change to a listed entry
+    /// still names that entry, so requiring a path below the root loses no signal. (The exception is a
+    /// batch coalesced down to *only* the root after an FSEvents scan-subdirs drop: this gate now
+    /// skips the rebuild that the old bare-root-counts behavior would have done there by accident.
+    /// The watcher already doesn't read `kFSEventStreamEventFlagMustScanSubDirs` — the real fix for
+    /// that case — and erring toward *not* rebuilding keeps f-85's promise that ignored-dir churn is
+    /// cheap, so the trade is deliberate.)
     nonisolated static func batchAffectsTree(
         _ paths: Set<String>,
         root rootPath: String,
         ignoredNames: Set<String>
     ) -> Bool {
-        paths.contains { !isUnderIgnoredDirectory($0, root: rootPath, ignoredNames: ignoredNames) }
+        let normalizedRoot = normalizedPrivatePrefix(rootPath)
+        return paths.contains { path in
+            guard normalizedPrivatePrefix(path).hasPrefix(normalizedRoot + "/") else { return false }
+            return !isUnderIgnoredDirectory(path, root: rootPath, ignoredNames: ignoredNames)
+        }
     }
 
     /// Whether `path` lies inside — or *is* — an ignored directory beneath `rootPath` (a batch can

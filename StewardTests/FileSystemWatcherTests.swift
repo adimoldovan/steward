@@ -252,6 +252,42 @@ final class FileSystemWatcherTests: XCTestCase {
         XCTAssertTrue(FileSystemWatcher.batchAffectsTree(paths, root: root, ignoredNames: ignored))
     }
 
+    func testBareRootPathAloneDoesNotAffectTree() {
+        // FSEvents reports every ancestor directory of a change up to the watched root, so the bare
+        // root path rides along in essentially every batch. It names the tree's *container*, not a
+        // listed row, so on its own it must not rebuild the tree (Fizzy f-207).
+        XCTAssertFalse(FileSystemWatcher.batchAffectsTree([root], root: root, ignoredNames: ignored))
+    }
+
+    func testBatchWithBareRootAndGitChurnDoesNotAffectTree() {
+        // The crux of f-207: a `.git/` write also surfaces the ancestor chain (`.git`, and the root
+        // itself). The root path isn't under an ignored dir, so before the fix it flipped the batch
+        // to tree-affecting and rebuilt the tree on pure git churn.
+        let paths: Set<String> = [root, "\(root)/.git", "\(root)/.git/index"]
+        XCTAssertFalse(FileSystemWatcher.batchAffectsTree(paths, root: root, ignoredNames: ignored))
+    }
+
+    func testBareRootUnderPrivateAliasWithGitChurnDoesNotAffectTree() {
+        // Mirrors the real FSEvents batch that made f-207 flaky: the root reported as `/var/…`, the
+        // atomic-write temp file left at `/private/var/…` (a deleted leaf), all under `.git`.
+        let resolvedRoot = "/var/f/project"
+        let paths: Set<String> = [
+            resolvedRoot,
+            "\(resolvedRoot)/.git",
+            "\(resolvedRoot)/.git/index",
+            "/private\(resolvedRoot)/.git/index.sb-tmp",
+        ]
+        XCTAssertFalse(FileSystemWatcher.batchAffectsTree(paths, root: resolvedRoot, ignoredNames: ignored))
+    }
+
+    func testBareRootAlongsideRealTopLevelChangeStillAffectsTree() {
+        // The other half of the f-207 guarantee: filtering the bare root must not swallow a genuine
+        // top-level change riding in the same batch as the root ancestor and git churn. A real
+        // create/delete directly under the root names that entry, so the batch still rebuilds.
+        let paths: Set<String> = [root, "\(root)/.git/index", "\(root)/newfile.txt"]
+        XCTAssertTrue(FileSystemWatcher.batchAffectsTree(paths, root: root, ignoredNames: ignored))
+    }
+
     func testIgnoredDirNestedDeepIsStillIgnored() {
         XCTAssertTrue(FileSystemWatcher.isUnderIgnoredDirectory(
             "\(root)/a/b/node_modules/c/d.js", root: root, ignoredNames: ignored
