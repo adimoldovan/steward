@@ -245,7 +245,9 @@ struct MarkdownWebView: NSViewRepresentable {
         // scripting is unaffected — it evaluates in `WKContentWorld.defaultClient`, which this doesn't
         // govern (pinned by `MarkdownPreviewWebViewTests`).
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        // A `WKWebView` subclass only so its stock right-click menu can be trimmed to what works in this
+        // pane (f-208) — macOS has no `WKUIDelegate` context-menu hook. See `MarkdownPreviewContextMenu`.
+        let webView = MarkdownPreviewWebKitView(frame: .zero, configuration: configuration)
         // The stylesheet's own page color, so the strip the web view paints outside the document (bounce
         // area, pre-first-paint) is the editor's `#1E1E1E` rather than white.
         webView.underPageBackgroundColor = NSColor(
