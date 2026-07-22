@@ -24,12 +24,6 @@ import Foundation
 /// focus would be intolerable) — a successful pull moves HEAD, which the `.git` `FileSystemWatcher`
 /// already picks up to refresh branch/status badges.
 enum GitPullService {
-    /// A `git pull` that ran but failed, carrying a human-readable message (git's own merged output,
-    /// or a launch-failure note). Mirrors `GitStageService.Failure`.
-    struct Failure: Error, Equatable {
-        let message: String
-    }
-
     /// The result of an auto-pull attempt: `.pulled` on a successful `git pull --ff-only` (including
     /// an already-up-to-date no-op), `.skipped` when the branch has no upstream / HEAD is detached
     /// (not eligible, not an error), and `.failed` when the pull ran but git refused (diverged tree,
@@ -37,7 +31,7 @@ enum GitPullService {
     enum Outcome: Equatable {
         case pulled
         case skipped
-        case failed(Failure)
+        case failed(GitActionError)
     }
 
     /// Fast-forward-pull `repo`'s current branch from its upstream. See the type doc for the
@@ -57,17 +51,15 @@ enum GitPullService {
         let result = await GitProcess.run(
             ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=15", "pull", "--ff-only"],
             in: repo, mergingStandardError: true, environment: Self.nonInteractiveEnvironment())
-        guard let result else {
-            return .failed(Failure(message: "Could not pull: could not launch git."))
-        }
-        if result.status == 0 { return .pulled }
-        let output = String(decoding: result.stdout, as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let detail = output.isEmpty ? "git exited with status \(result.status)." : output
         // Neutral "Could not pull" framing (not "auto-pull"): this message is surfaced both by the
         // auto-pull's sidebar tooltip and, verbatim, by the manual Pull's alert (f-176). The auto-pull
         // indicator already conveys the "automatic" context on its own.
-        return .failed(Failure(message: "Could not pull:\n\(detail)"))
+        switch GitActionError.outcome(of: result, context: "Could not pull") {
+        case .success:
+            return .pulled
+        case .failure(let failure):
+            return .failed(failure)
+        }
     }
 
     /// Environment overlay that forces git to fail fast instead of blocking on a prompt the app can't

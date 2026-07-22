@@ -56,10 +56,10 @@ final class GitWorktreeServiceTests: XCTestCase {
         tempDir.appendingPathComponent("repo-worktrees/\(name)", isDirectory: true)
     }
 
-    /// Assert a `Result<Void, Failure>` is `.success` — `Result<Void, _>` isn't `Equatable` (Void
+    /// Assert a `Result<Void, GitActionError>` is `.success` — `Result<Void, _>` isn't `Equatable` (Void
     /// isn't), so a plain `XCTAssertEqual(result, .success(()))` won't compile.
     private func assertSuccess(
-        _ result: Result<Void, GitWorktreeService.Failure>,
+        _ result: Result<Void, GitActionError>,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {

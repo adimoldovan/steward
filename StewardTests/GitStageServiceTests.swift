@@ -82,7 +82,7 @@ final class GitStageServiceTests: XCTestCase {
     }
 
     private func assertSuccess(
-        _ result: Result<Void, GitStageService.Failure>,
+        _ result: Result<Void, GitActionError>,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {

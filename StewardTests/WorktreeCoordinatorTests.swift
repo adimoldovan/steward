@@ -49,9 +49,9 @@ final class WorktreeCoordinatorTests: XCTestCase {
     /// Stubbed git ops with per-op result knobs; every call is recorded in `rec`.
     private func gitStub(
         rec: Recorder,
-        addResult: Result<Void, GitWorktreeService.Failure> = .success(()),
-        removeResult: Result<Void, GitWorktreeService.Failure> = .success(()),
-        renameResult: Result<Void, GitWorktreeService.Failure> = .success(()),
+        addResult: Result<Void, GitActionError> = .success(()),
+        removeResult: Result<Void, GitActionError> = .success(()),
+        renameResult: Result<Void, GitActionError> = .success(()),
         hasUncommitted: Bool = false,
         currentBranch: String? = "main",
         existingBranches: Set<String> = []

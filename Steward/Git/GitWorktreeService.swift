@@ -9,12 +9,6 @@ import Foundation
 /// `git worktree remove` refusing a worktree with uncommitted changes) comes back with git's own
 /// message for the UI to show rather than a bare exit code.
 enum GitWorktreeService {
-    /// A git command that ran but failed, carrying a human-readable message (git's own output, or a
-    /// launch-failure note) for the sidebar to surface in an alert.
-    struct Failure: Error, Equatable {
-        let message: String
-    }
-
     /// Create a worktree at `worktreePath` on branch `branch`, from the repo at `repo`. When
     /// `newBranch` is true (the default) it runs `git worktree add -b <branch> <path>`, making a fresh
     /// branch — so `branch` must not already exist (the caller picks an unused name). When false it
@@ -27,7 +21,7 @@ enum GitWorktreeService {
         at worktreePath: URL,
         in repo: URL,
         newBranch: Bool = true
-    ) async -> Result<Void, Failure> {
+    ) async -> Result<Void, GitActionError> {
         let container = worktreePath.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
         let arguments = newBranch
@@ -38,7 +32,7 @@ enum GitWorktreeService {
             in: repo,
             mergingStandardError: true
         )
-        let outcome = outcome(result, context: "Could not create worktree")
+        let outcome = GitActionError.outcome(of: result, context: "Could not create worktree")
         // On failure (e.g. an unborn HEAD in a freshly `git init`-ed repo), drop the container we
         // just made if it's still empty, so a repeatedly-failing "+" doesn't leave stray
         // `<repo>-worktrees/` dirs behind. Never touches a container that already holds worktrees.
@@ -80,7 +74,7 @@ enum GitWorktreeService {
         at worktreePath: URL,
         in repo: URL,
         gh: String
-    ) async -> Result<Void, Failure> {
+    ) async -> Result<Void, GitActionError> {
         let container = worktreePath.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
 
@@ -91,7 +85,7 @@ enum GitWorktreeService {
             in: repo,
             mergingStandardError: true
         )
-        let added = outcome(addResult, context: "Could not create worktree")
+        let added = GitActionError.outcome(of: addResult, context: "Could not create worktree")
         if case .failure = added {
             removeContainerIfEmpty(container)
             return added
@@ -108,13 +102,13 @@ enum GitWorktreeService {
             await rollBackWorktree(at: worktreePath, in: repo)
             let detail = LoginShellCLI.failureMessage(
                 stderr: stderr, fallback: "gh pr checkout exited with an error.")
-            return .failure(Failure(message: "Could not check out PR #\(number):\n\(detail)"))
+            return .failure(GitActionError(message: "Could not check out PR #\(number):\n\(detail)"))
         case .launchFailed:
             await rollBackWorktree(at: worktreePath, in: repo)
-            return .failure(Failure(message: "Could not check out PR #\(number): could not launch gh."))
+            return .failure(GitActionError(message: "Could not check out PR #\(number): could not launch gh."))
         case .timedOut:
             await rollBackWorktree(at: worktreePath, in: repo)
-            return .failure(Failure(message: "Could not check out PR #\(number): gh timed out."))
+            return .failure(GitActionError(message: "Could not check out PR #\(number): gh timed out."))
         }
     }
 
@@ -129,7 +123,7 @@ enum GitWorktreeService {
         at worktreePath: URL,
         in repo: URL,
         force: Bool = false
-    ) async -> Result<Void, Failure> {
+    ) async -> Result<Void, GitActionError> {
         let arguments = force
             ? ["worktree", "remove", "--force", worktreePath.path]
             : ["worktree", "remove", worktreePath.path]
@@ -138,7 +132,7 @@ enum GitWorktreeService {
             in: repo,
             mergingStandardError: true
         )
-        return outcome(result, context: "Could not remove worktree")
+        return GitActionError.outcome(of: result, context: "Could not remove worktree")
     }
 
     /// Whether the worktree at `worktreePath` has uncommitted work — any staged, unstaged, or
@@ -172,23 +166,23 @@ enum GitWorktreeService {
         from oldName: String,
         to newName: String,
         in repo: URL
-    ) async -> Result<Void, Failure> {
+    ) async -> Result<Void, GitActionError> {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            return .failure(Failure(message: "The branch name can't be empty."))
+            return .failure(GitActionError(message: "The branch name can't be empty."))
         }
         if trimmed == oldName {
             return .success(())
         }
         if await existingBranchNames(in: repo).contains(trimmed) {
-            return .failure(Failure(message: "A branch named \"\(trimmed)\" already exists."))
+            return .failure(GitActionError(message: "A branch named \"\(trimmed)\" already exists."))
         }
         let result = await GitProcess.run(
             ["branch", "-m", oldName, trimmed],
             in: repo,
             mergingStandardError: true
         )
-        return outcome(result, context: "Could not rename branch")
+        return GitActionError.outcome(of: result, context: "Could not rename branch")
     }
 
     /// The short name of the branch checked out in the worktree at `worktreePath`
@@ -240,22 +234,5 @@ enum GitWorktreeService {
            entries.isEmpty {
             try? FileManager.default.removeItem(at: container)
         }
-    }
-
-    /// Map a `GitProcess` result to success/failure: a nil result is a launch failure, a non-zero
-    /// status is a git error whose merged output becomes the message (falling back to the exit code
-    /// when git said nothing).
-    private static func outcome(
-        _ result: (status: Int32, stdout: Data)?,
-        context: String
-    ) -> Result<Void, Failure> {
-        guard let result else {
-            return .failure(Failure(message: "\(context): could not launch git."))
-        }
-        if result.status == 0 { return .success(()) }
-        let output = String(decoding: result.stdout, as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let detail = output.isEmpty ? "git exited with status \(result.status)." : output
-        return .failure(Failure(message: "\(context):\n\(detail)"))
     }
 }

@@ -8,20 +8,20 @@ import Foundation
 struct WorktreeGitOperations: Sendable {
     /// `git worktree add` — creating branch `branch` when `newBranch`, else attaching that branch.
     var addWorktree: @Sendable (_ branch: String, _ at: URL, _ repo: URL, _ newBranch: Bool) async
-        -> Result<Void, GitWorktreeService.Failure>
+        -> Result<Void, GitActionError>
     /// `git worktree add --detach` + `gh pr checkout <number>`.
     var addPullRequestWorktree: @Sendable (_ number: Int, _ at: URL, _ repo: URL, _ gh: String) async
-        -> Result<Void, GitWorktreeService.Failure>
+        -> Result<Void, GitActionError>
     /// `git worktree remove` (with `--force` when `force`).
     var removeWorktree: @Sendable (_ at: URL, _ repo: URL, _ force: Bool) async
-        -> Result<Void, GitWorktreeService.Failure>
+        -> Result<Void, GitActionError>
     /// Whether the worktree has staged/unstaged/untracked changes (`git status --porcelain` non-empty).
     var hasUncommittedChanges: @Sendable (_ at: URL) async -> Bool
     /// The worktree's checked-out branch, or nil on a detached HEAD.
     var currentBranch: @Sendable (_ at: URL) async -> String?
     /// `git branch -m <old> <new>` in the parent repo.
     var renameBranch: @Sendable (_ from: String, _ to: String, _ repo: URL) async
-        -> Result<Void, GitWorktreeService.Failure>
+        -> Result<Void, GitActionError>
     /// The repo's local branch names, for the issue-branch attach-vs-create decision.
     var existingBranchNames: @Sendable (_ repo: URL) async -> Set<String>
 
@@ -356,7 +356,7 @@ final class WorktreeCoordinator: ObservableObject {
     /// Returns nil on any failure (git error, or couldn't be added).
     @discardableResult
     private func insertWorktree(
-        _ result: Result<Void, GitWorktreeService.Failure>,
+        _ result: Result<Void, GitActionError>,
         named name: String, for parent: Workspace, at worktreeURL: URL
     ) -> Workspace? {
         switch result {

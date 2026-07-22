@@ -12,23 +12,17 @@ import Foundation
 /// with a `--` guard, so a path that begins with `-` can't be read as an option and there's no shell
 /// metacharacter to escape.
 enum GitStageService {
-    /// A git command that ran but failed, carrying a human-readable message (git's own output, or a
-    /// launch-failure note) for the pane to surface in an alert. Mirrors `GitWorktreeService.Failure`.
-    struct Failure: GitActionFailure {
-        let message: String
-    }
-
     /// Stage `path` — `git add -- <path>`. Handles every unstaged kind the pane offers this on:
     /// a modification, an addition, a deletion (modern `git add` stages deletions of tracked files),
     /// an untracked file, and a type change.
-    static func stage(path: String, in repo: URL) async -> Result<Void, Failure> {
+    static func stage(path: String, in repo: URL) async -> Result<Void, GitActionError> {
         await run(["add", "--", path], context: "Could not stage file", in: repo)
     }
 
     /// Unstage `path` — `git restore --staged -- <path>`. Removes the entry from the index while
     /// leaving the working tree untouched, so nothing on disk changes; the file simply moves back to
     /// the Unstaged group (or disappears from the pane if the index now matches HEAD).
-    static func unstage(path: String, in repo: URL) async -> Result<Void, Failure> {
+    static func unstage(path: String, in repo: URL) async -> Result<Void, GitActionError> {
         await run(["restore", "--staged", "--", path], context: "Could not unstage file", in: repo)
     }
 
@@ -49,7 +43,7 @@ enum GitStageService {
     ///   resolves the conflict by resetting the path to HEAD.
     /// - **Unstaged, anything else**: `git restore -- <path>` restores the working tree from the
     ///   index, dropping the unstaged edits while *keeping* any staged changes (the `MM` case).
-    static func discard(_ status: GitFileStatus, staged: Bool, in repo: URL) async -> Result<Void, Failure> {
+    static func discard(_ status: GitFileStatus, staged: Bool, in repo: URL) async -> Result<Void, GitActionError> {
         let context = "Could not discard changes"
         let path = status.path
 
@@ -81,23 +75,15 @@ enum GitStageService {
         }
     }
 
-    /// Run a git command in `repo` with stderr merged into stdout, mapping the result to
-    /// success/failure the same way `GitWorktreeService` does: a nil result is a launch failure, a
-    /// non-zero status is a git error whose merged output becomes the message (falling back to the
-    /// exit code when git said nothing).
+    /// Run a git command in `repo` with stderr merged into stdout, mapped to success/failure by
+    /// `GitActionError.outcome`.
     private static func run(
         _ arguments: [String],
         context: String,
         in repo: URL
-    ) async -> Result<Void, Failure> {
-        let result = await GitProcess.run(arguments, in: repo, mergingStandardError: true)
-        guard let result else {
-            return .failure(Failure(message: "\(context): could not launch git."))
-        }
-        if result.status == 0 { return .success(()) }
-        let output = String(decoding: result.stdout, as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let detail = output.isEmpty ? "git exited with status \(result.status)." : output
-        return .failure(Failure(message: "\(context):\n\(detail)"))
+    ) async -> Result<Void, GitActionError> {
+        GitActionError.outcome(
+            of: await GitProcess.run(arguments, in: repo, mergingStandardError: true),
+            context: context)
     }
 }

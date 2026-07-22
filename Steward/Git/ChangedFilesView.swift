@@ -406,8 +406,8 @@ struct ChangedFilesView: View {
 
     /// Run a branch-header network action (fetch/pull/push, f-176), tracking its in-flight state so the
     /// header shows a spinner and the menu disables while it runs.
-    private func performBranchAction<Failure: GitActionFailure>(
-        _ operation: @escaping (URL) async -> Result<Void, Failure>
+    private func performBranchAction(
+        _ operation: @escaping (URL) async -> Result<Void, GitActionError>
     ) {
         perform(tracksProgress: true, operation)
     }
@@ -416,9 +416,9 @@ struct ChangedFilesView: View {
     /// surface its message (failure). A no-op if the root isn't known yet — actions only originate from
     /// rows or the branch header, which exist only once a status read has found the root. Pass
     /// `tracksProgress` for the slow network actions so `branchActionInFlight` drives the header spinner.
-    private func perform<Failure: GitActionFailure>(
+    private func perform(
         tracksProgress: Bool = false,
-        _ operation: @escaping (URL) async -> Result<Void, Failure>
+        _ operation: @escaping (URL) async -> Result<Void, GitActionError>
     ) {
         guard let repositoryRoot = result.repositoryRoot else { return }
         if tracksProgress { branchActionInFlight = true }
