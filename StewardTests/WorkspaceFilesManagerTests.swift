@@ -151,7 +151,7 @@ final class WorkspaceFilesManagerTests: XCTestCase {
         manager.session(for: "ws").expansion.folder(for: dir).isExpanded = true
 
         // Switching away and back resolves the same retained session.
-        XCTAssertTrue(manager.session(for: "ws").expansion.expandedDirectories.contains(dir))
+        XCTAssertTrue(manager.session(for: "ws").expansion.folder(for: dir).isExpanded)
     }
 
     /// Folder expansion is *not* persisted across an app restart: a fresh manager builds a new
@@ -160,11 +160,12 @@ final class WorkspaceFilesManagerTests: XCTestCase {
     func testExpansionIsNotPersistedAcrossRelaunch() {
         let manager = WorkspaceFilesManager(defaults: defaults)
         let session = manager.session(for: "ws")
-        session.expansion.folder(for: tempDir.appendingPathComponent("src")).isExpanded = true
+        let dir = tempDir.appendingPathComponent("src")
+        session.expansion.folder(for: dir).isExpanded = true
         session.tabs.openInNewTab(fileA) // a file, which *is* persisted
 
         let relaunched = WorkspaceFilesManager(defaults: defaults).session(for: "ws")
-        XCTAssertTrue(relaunched.expansion.expandedDirectories.isEmpty, "expansion is in-memory only")
+        XCTAssertFalse(relaunched.expansion.folder(for: dir).isExpanded, "expansion is in-memory only")
         XCTAssertEqual(relaunched.tabs.tabs.map(\.url), [fileA], "open files still persist across the relaunch")
     }
 

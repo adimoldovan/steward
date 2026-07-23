@@ -41,13 +41,6 @@ final class BrowserExpansion {
     /// kept for the manager's lifetime so a folder's expanded state outlives any one `FileNode`.
     private var folders: [URL: FolderExpansion] = [:]
 
-    /// URLs of the directories currently expanded — derived from the per-folder states. A folder
-    /// that's been realized as a row but never expanded has an entry whose `isExpanded` is `false`,
-    /// so it's excluded here: membership still means "expanded", matching the old `Set<URL>`.
-    var expandedDirectories: Set<URL> {
-        Set(folders.filter { $0.value.isExpanded }.keys)
-    }
-
     /// The retained `FolderExpansion` for `url`, created collapsed on first request. Returns the
     /// *same* instance on every later call for the same URL, so a row that captured it keeps
     /// observing the one object whose `isExpanded` the tree's binding writes — the identity that

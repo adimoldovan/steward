@@ -7,25 +7,9 @@ import XCTest
 final class BrowserExpansionTests: XCTestCase {
     private let dir = URL(fileURLWithPath: "/tmp/project/src", isDirectory: true)
 
-    /// A fresh expansion has no folders open.
-    func testStartsEmpty() {
-        XCTAssertTrue(BrowserExpansion().expandedDirectories.isEmpty)
-    }
-
-    /// A folder is collapsed until its state is set; expanding it adds it to `expandedDirectories`,
-    /// collapsing removes it.
-    func testFolderTogglesMembership() {
-        let expansion = BrowserExpansion()
-        let folder = expansion.folder(for: dir)
-
-        XCTAssertFalse(folder.isExpanded, "a freshly vended folder starts collapsed")
-        XCTAssertFalse(expansion.expandedDirectories.contains(dir))
-
-        folder.isExpanded = true
-        XCTAssertTrue(expansion.expandedDirectories.contains(dir))
-
-        folder.isExpanded = false
-        XCTAssertFalse(expansion.expandedDirectories.contains(dir))
+    /// A folder is collapsed until its state is set.
+    func testFolderStartsCollapsed() {
+        XCTAssertFalse(BrowserExpansion().folder(for: dir).isExpanded, "a freshly vended folder starts collapsed")
     }
 
     /// Each folder's state is independent — expanding one doesn't expand another.
