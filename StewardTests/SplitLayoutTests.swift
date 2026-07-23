@@ -10,7 +10,8 @@ final class SplitLayoutTests: XCTestCase {
 
     func testEqualWeightsSplitEvenly() {
         // Two equal panes in 100pt (1pt divider) → 49.5 of content each, divider at 49.5.
-        let positions = SplitLayout.defaultPositions(total: 100, weights: [1, 1], dividerThickness: divider)
+        let positions = SplitLayout.defaultPositions(
+            total: 100, weights: [1, 1], fixedThicknesses: [nil, nil], dividerThickness: divider)
         XCTAssertEqual(positions.count, 1)
         XCTAssertEqual(positions.first ?? .nan, 49.5, accuracy: 0.001)
     }
@@ -19,7 +20,8 @@ final class SplitLayoutTests: XCTestCase {
         // The workspace columns: browser/viewer/terminals with weights [1, 2, 2]. The viewer and
         // terminals panes must come out equal — the second half of issue #26.
         let total: CGFloat = 1205
-        let positions = SplitLayout.defaultPositions(total: total, weights: [1, 2, 2], dividerThickness: divider)
+        let positions = SplitLayout.defaultPositions(
+            total: total, weights: [1, 2, 2], fixedThicknesses: [nil, nil, nil], dividerThickness: divider)
         XCTAssertEqual(positions.count, 2)
 
         let browserWidth = positions[0]
@@ -30,7 +32,8 @@ final class SplitLayoutTests: XCTestCase {
     }
 
     func testThreeEqualPanesSplitIntoEvenThirdsAndIncreaseMonotonically() {
-        let positions = SplitLayout.defaultPositions(total: 300, weights: [1, 1, 1], dividerThickness: divider)
+        let positions = SplitLayout.defaultPositions(
+            total: 300, weights: [1, 1, 1], fixedThicknesses: [nil, nil, nil], dividerThickness: divider)
         XCTAssertEqual(positions.count, 2)
         XCTAssertLessThan(positions[0], positions[1], "Divider coordinates must increase across the axis")
 
@@ -42,23 +45,37 @@ final class SplitLayoutTests: XCTestCase {
     }
 
     func testSinglePaneHasNoDividers() {
-        XCTAssertEqual(SplitLayout.defaultPositions(total: 100, weights: [1], dividerThickness: divider), [])
+        XCTAssertEqual(
+            SplitLayout.defaultPositions(total: 100, weights: [1], fixedThicknesses: [nil], dividerThickness: divider),
+            [])
     }
 
     func testZeroWeightsAreSafe() {
-        XCTAssertEqual(SplitLayout.defaultPositions(total: 100, weights: [0, 0], dividerThickness: divider), [])
+        XCTAssertEqual(
+            SplitLayout.defaultPositions(
+                total: 100, weights: [0, 0], fixedThicknesses: [nil, nil], dividerThickness: divider),
+            [])
     }
 
     func testNonPositiveWeightIsRejected() {
         // A partial zero or a negative weight is malformed — no positions, so the caller leaves
         // AppKit's default layout in place rather than placing zero-width or out-of-order panes.
-        XCTAssertEqual(SplitLayout.defaultPositions(total: 100, weights: [0, 1], dividerThickness: divider), [])
-        XCTAssertEqual(SplitLayout.defaultPositions(total: 100, weights: [2, -1], dividerThickness: divider), [])
+        XCTAssertEqual(
+            SplitLayout.defaultPositions(
+                total: 100, weights: [0, 1], fixedThicknesses: [nil, nil], dividerThickness: divider),
+            [])
+        XCTAssertEqual(
+            SplitLayout.defaultPositions(
+                total: 100, weights: [2, -1], fixedThicknesses: [nil, nil], dividerThickness: divider),
+            [])
     }
 
     func testTotalTooSmallForDividersYieldsNoPositions() {
         // Two panes need one 1pt divider; a 0.5pt total leaves no usable room.
-        XCTAssertEqual(SplitLayout.defaultPositions(total: 0.5, weights: [1, 1], dividerThickness: divider), [])
+        XCTAssertEqual(
+            SplitLayout.defaultPositions(
+                total: 0.5, weights: [1, 1], fixedThicknesses: [nil, nil], dividerThickness: divider),
+            [])
     }
 
     // MARK: - Pinned panes (#85)
@@ -125,16 +142,6 @@ final class SplitLayoutTests: XCTestCase {
         let b = SplitLayout.defaultPositions(
             total: 500, weights: [1, 99, 1], fixedThicknesses: [nil, 44, nil], dividerThickness: divider)
         XCTAssertEqual(a, b)
-    }
-
-    /// The no-fixed overload equals the fixed-aware call with all-nil thicknesses — the flexible path
-    /// is unchanged by the #85 addition.
-    func testUnpinnedOverloadMatchesAllNilFixedThicknesses() {
-        let weights: [CGFloat] = [1, 2, 2]
-        let plain = SplitLayout.defaultPositions(total: 1205, weights: weights, dividerThickness: divider)
-        let explicit = SplitLayout.defaultPositions(
-            total: 1205, weights: weights, fixedThicknesses: [nil, nil, nil], dividerThickness: divider)
-        XCTAssertEqual(plain, explicit)
     }
 
     /// An all-pinned split has no flexible pane to absorb the remainder, so there's no weighted layout

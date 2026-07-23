@@ -381,19 +381,6 @@ final class SplitViewController: NSSplitViewController {
 /// Pure geometry for `SplitView`'s default layout, split out so it can be unit-tested without an
 /// `NSSplitView`. All values are in points along the split axis.
 enum SplitLayout {
-    /// Divider coordinates that split `total` between panes in proportion to `weights`, accounting
-    /// for the space the dividers themselves occupy. Returns one coordinate per divider
-    /// (`weights.count - 1` of them). All panes are flexible — a convenience overload of the
-    /// fixed-aware variant below with no pinned panes.
-    static func defaultPositions(total: CGFloat, weights: [CGFloat], dividerThickness: CGFloat) -> [CGFloat] {
-        defaultPositions(
-            total: total,
-            weights: weights,
-            fixedThicknesses: Array(repeating: nil, count: weights.count),
-            dividerThickness: dividerThickness
-        )
-    }
-
     /// Divider coordinates for a split where some panes are *pinned* to a fixed thickness (#85) and
     /// the rest share the remaining space by `weight`. `fixedThicknesses[i]` is the pinned extent of
     /// pane `i`, or nil when it flexes. Pinned panes reserve their exact thickness up front so a fixed
