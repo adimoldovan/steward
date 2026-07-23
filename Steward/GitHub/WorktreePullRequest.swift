@@ -4,9 +4,9 @@ import Foundation
 /// sidebar row (f-116): `#NNN <title>` (f-191), above the branch and directory lines, led by a CI dot
 /// or — once the PR is no longer open — a `Merged`/`Closed` state badge (f-118, f-119).
 ///
-/// Decoded from `gh pr list --state all --json number,title,url,headRefName,state` — the field names
-/// match `gh`'s JSON keys so a plain `JSONDecoder` maps them. `headRefName` is the PR's head branch, the
-/// key a worktree is matched on (its checked-out branch). Kept a plain, `Sendable` value (no view or
+/// Decoded from `gh pr list --state all --head <branch> --json number,title,url,headRefName,state` —
+/// the field names match `gh`'s JSON keys so a plain `JSONDecoder` maps them. `headRefName` is the PR's
+/// head branch (the worktree's checked-out branch). Kept a plain, `Sendable` value (no view or
 /// process coupling) so the off-main detector can carry it across actors and the parser tests can
 /// assert on it.
 struct WorktreePullRequest: Equatable, Decodable, Sendable {

@@ -111,28 +111,22 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
         XCTAssertNil(WorktreePullRequestsReader.parse(""))
     }
 
-    // MARK: - mapByHead tiebreak
+    // MARK: - best tiebreak
 
-    /// One PR per branch is the common case: it maps straight through, keyed by head branch.
-    func testMapByHeadKeysOnHeadBranch() {
-        let prs = WorktreePullRequestsReader.parse("""
-        [
-          {"number": 1, "title": "One", "url": "https://example.com/1",
-           "headRefName": "a", "state": "OPEN"},
-          {"number": 2, "title": "Two", "url": "https://example.com/2",
-           "headRefName": "b", "state": "MERGED"}
-        ]
-        """)!
+    /// One PR on the branch is the common case: it's picked straight through; none yields nil (no PR
+    /// line).
+    func testBestPicksSinglePullRequest() {
+        let pr = WorktreePullRequest(
+            number: 1, title: "One", url: URL(string: "https://example.com/1")!,
+            headRefName: "a", state: .open)
 
-        let map = WorktreePullRequestsReader.mapByHead(prs)
-
-        XCTAssertEqual(map["a"]?.number, 1)
-        XCTAssertEqual(map["b"]?.number, 2)
+        XCTAssertEqual(WorktreePullRequestsReader.best([pr]), pr)
+        XCTAssertNil(WorktreePullRequestsReader.best([]))
     }
 
     /// When a reused branch has an open PR older than a later closed one, the open PR wins regardless of
     /// input order — the row must link the live PR, not the newer closed one (the f-119 edge case).
-    func testMapByHeadPrefersOpenOverNewerClosed() {
+    func testBestPrefersOpenOverNewerClosed() {
         let openOlder = WorktreePullRequest(
             number: 5, title: "Open older", url: URL(string: "https://example.com/5")!,
             headRefName: "reused", state: .open)
@@ -140,12 +134,27 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
             number: 10, title: "Closed newer", url: URL(string: "https://example.com/10")!,
             headRefName: "reused", state: .closed)
 
-        XCTAssertEqual(WorktreePullRequestsReader.mapByHead([closedNewer, openOlder])["reused"], openOlder)
-        XCTAssertEqual(WorktreePullRequestsReader.mapByHead([openOlder, closedNewer])["reused"], openOlder)
+        XCTAssertEqual(WorktreePullRequestsReader.best([closedNewer, openOlder]), openOlder)
+        XCTAssertEqual(WorktreePullRequestsReader.best([openOlder, closedNewer]), openOlder)
+    }
+
+    /// Two *open* PRs on one head (different bases — GitHub's constraint is one open PR per head+base
+    /// pair): the highest number wins, order-independently, so the pick doesn't lean on `gh`'s result
+    /// ordering.
+    func testBestPrefersHighestNumberAmongOpen() {
+        let openOlder = WorktreePullRequest(
+            number: 5, title: "Open older", url: URL(string: "https://example.com/5")!,
+            headRefName: "reused", state: .open)
+        let openNewer = WorktreePullRequest(
+            number: 9, title: "Open newer", url: URL(string: "https://example.com/9")!,
+            headRefName: "reused", state: .open)
+
+        XCTAssertEqual(WorktreePullRequestsReader.best([openOlder, openNewer]), openNewer)
+        XCTAssertEqual(WorktreePullRequestsReader.best([openNewer, openOlder]), openNewer)
     }
 
     /// With no open PR on a reused branch, the highest number (most recent) wins, order-independently.
-    func testMapByHeadPrefersHighestNumberAmongNonOpen() {
+    func testBestPrefersHighestNumberAmongNonOpen() {
         let merged = WorktreePullRequest(
             number: 3, title: "Merged", url: URL(string: "https://example.com/3")!,
             headRefName: "reused", state: .merged)
@@ -153,8 +162,8 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
             number: 8, title: "Closed newer", url: URL(string: "https://example.com/8")!,
             headRefName: "reused", state: .closed)
 
-        XCTAssertEqual(WorktreePullRequestsReader.mapByHead([merged, closedNewer])["reused"], closedNewer)
-        XCTAssertEqual(WorktreePullRequestsReader.mapByHead([closedNewer, merged])["reused"], closedNewer)
+        XCTAssertEqual(WorktreePullRequestsReader.best([merged, closedNewer]), closedNewer)
+        XCTAssertEqual(WorktreePullRequestsReader.best([closedNewer, merged]), closedNewer)
     }
 
     // MARK: - state badge
@@ -168,14 +177,16 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
 
     // MARK: - command
 
-    /// The list is repo-scoped (`gh pr list`, no `--repo`), spans all states (so a merged/closed PR is
-    /// badged rather than dropped, f-119), and asks for the head branch and state it's matched/badged on,
-    /// plus the title the row shows after the number (f-191).
+    /// The list is branch-scoped via `--head` (never a repo-wide window a high-churn repo's PRs fall
+    /// out of), spans all states (so a merged/closed PR is badged rather than dropped, f-119), and asks
+    /// for the head branch and state it's matched/badged on, plus the title the row shows after the
+    /// number (f-191).
     func testListCommandScopeAndFields() {
-        let command = WorktreePullRequestsReader.listCommand(gh: "gh")
+        let command = WorktreePullRequestsReader.listCommand(gh: "gh", branch: "my-branch")
 
         XCTAssertTrue(command.contains("gh pr list"))
         XCTAssertTrue(command.contains("--state all"))
+        XCTAssertTrue(command.contains("--head 'my-branch'"))
         XCTAssertTrue(command.contains("headRefName"))
         // The `state` JSON field specifically (not just the `--state` flag) — it drives the badge.
         XCTAssertTrue(command.contains("--json \(WorktreePullRequestsReader.jsonFields)"))
@@ -184,10 +195,18 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
         XCTAssertFalse(command.contains("--repo"))
     }
 
+    /// The branch is single-quoted (`sh -c` runs the command), so a name with shell metacharacters
+    /// reaches `gh` as one argument and can't break out of the command string.
+    func testListCommandQuotesTheBranch() {
+        let command = WorktreePullRequestsReader.listCommand(gh: "gh", branch: "a b'; echo x")
+
+        XCTAssertTrue(command.contains("--head 'a b'\\''; echo x'"))
+    }
+
     /// A per-workspace gh override (e.g. `ghe` for enterprise) leads the command — it replaces the `gh`
     /// prefix rather than being appended — so the workspace's aliased CLI runs.
     func testListCommandUsesTheGivenGhOverride() {
-        let command = WorktreePullRequestsReader.listCommand(gh: "ghe")
+        let command = WorktreePullRequestsReader.listCommand(gh: "ghe", branch: "b")
 
         XCTAssertTrue(command.hasPrefix("ghe pr list"))
         XCTAssertFalse(command.contains("gh pr list"))

@@ -13,8 +13,9 @@ import Foundation
 ///
 /// Matching is by branch: a PR belongs to a worktree when the PR's head branch equals the worktree's
 /// checked-out branch, so `refresh` takes the branch map `WorktreeBranchDetector` already computed
-/// rather than re-reading it. One `gh pr list` runs per parent repo (worktrees of one repo share a
-/// remote), not one per worktree.
+/// rather than re-reading it. One `gh pr list --head <branch>` runs per worktree — not one repo-wide
+/// list per parent repo, whose `--limit` window a high-churn repo's PRs fall out of (see
+/// `WorktreePullRequestsReader`).
 @MainActor
 final class WorktreePullRequestDetector: ObservableObject {
     /// The PR per worktree id. A missing id means "no PR on this worktree's branch" (or not yet
@@ -26,52 +27,41 @@ final class WorktreePullRequestDetector: ObservableObject {
     /// against `refresh` on the same clock via `tick`/`isCurrent`.
     private let refresher = GenerationalRefresh()
 
-    /// One repo's worktrees to resolve in a single `gh pr list`: where to run `gh`, which alias, and the
-    /// (id, branch) pairs to match against the head branches it returns.
-    private struct RepoGroup: Sendable {
-        let repoPath: String
+    /// One worktree's `gh pr list --head` query: where to run `gh`, which alias, and the branch to
+    /// resolve for which worktree id.
+    private struct Item: Sendable {
+        let id: Workspace.ID
+        let path: String
         let gh: String
-        let items: [(id: Workspace.ID, branch: String)]
+        let branch: String
     }
 
     /// Recompute each worktree's PR from `branches` (the live branch per worktree id, from
     /// `WorktreeBranchDetector`) and republish. Worktrees whose branch isn't known yet are skipped —
-    /// there's nothing to match a PR head against — and picked up on the next refresh once their branch
-    /// lands. `gh` runs off the main thread, one call per parent repo, concurrently so a slow repo can't
+    /// there's nothing to look a PR up by — and picked up on the next refresh once their branch lands.
+    /// `gh` runs off the main thread, one `--head` call per worktree, concurrently so a slow query can't
     /// serialize the rest; the result replaces the map wholesale on the main actor, dropping ids for
     /// worktrees that no longer exist.
     func refresh(_ workspaces: [Workspace], branches: [Workspace.ID: String]) {
-        // Group worktrees (those with a parentID) by their parent repo, keeping one representative path
-        // and gh alias per repo. Only worktrees whose branch is known can match a PR head.
-        var repoByParent: [String: (path: String, gh: String)] = [:]
-        var itemsByParent: [String: [(id: Workspace.ID, branch: String)]] = [:]
-        for worktree in workspaces {
-            guard let parentID = worktree.parentID, let branch = branches[worktree.id] else { continue }
-            if repoByParent[parentID] == nil {
-                repoByParent[parentID] = (worktree.expandedPath, worktree.resolvedGhCommand)
-            }
-            itemsByParent[parentID, default: []].append((worktree.id, branch))
-        }
-        let groups = repoByParent.map { parentID, repo in
-            RepoGroup(repoPath: repo.path, gh: repo.gh, items: itemsByParent[parentID] ?? [])
+        let items = workspaces.compactMap { worktree -> Item? in
+            guard worktree.parentID != nil, let branch = branches[worktree.id] else { return nil }
+            return Item(
+                id: worktree.id, path: worktree.expandedPath,
+                gh: worktree.resolvedGhCommand, branch: branch)
         }
 
         refresher.run {
             var computed: [Workspace.ID: WorktreePullRequest] = [:]
-            await withTaskGroup(of: [Workspace.ID: WorktreePullRequest].self) { group in
-                for repo in groups {
+            await withTaskGroup(of: (Workspace.ID, WorktreePullRequest?).self) { group in
+                for item in items {
                     group.addTask {
-                        let url = URL(fileURLWithPath: repo.repoPath, isDirectory: true)
-                        let prsByHead = await WorktreePullRequestsReader.read(repoRoot: url, gh: repo.gh)
-                        var mapped: [Workspace.ID: WorktreePullRequest] = [:]
-                        for item in repo.items {
-                            if let pr = prsByHead[item.branch] { mapped[item.id] = pr }
-                        }
-                        return mapped
+                        let url = URL(fileURLWithPath: item.path, isDirectory: true)
+                        return (item.id, await WorktreePullRequestsReader.read(
+                            repoRoot: url, gh: item.gh, branch: item.branch))
                     }
                 }
-                for await mapped in group {
-                    computed.merge(mapped) { _, new in new }
+                for await (id, pr) in group {
+                    if let pr { computed[id] = pr }
                 }
             }
             return computed
@@ -82,18 +72,19 @@ final class WorktreePullRequestDetector: ObservableObject {
         }
     }
 
-    /// Manually re-discover one worktree's PR now (the row's "Check PR state" override): re-list its repo
-    /// and update just this id's entry, so a PR opened/reopened/closed since the last lifecycle refresh is
-    /// picked up on demand rather than waiting for a foreground pass. Ticks the shared clock so an
-    /// in-flight bulk `refresh` can't clobber this targeted result.
+    /// Manually re-discover one worktree's PR now (the row's "Check PR state" override): re-query its
+    /// branch and update just this id's entry, so a PR opened/reopened/closed since the last lifecycle
+    /// refresh is picked up on demand rather than waiting for a foreground pass. Ticks the shared clock so
+    /// an in-flight bulk `refresh` can't clobber this targeted result.
     func recheck(_ worktree: Workspace, branch: String) async {
         let token = refresher.tick()
         let url = URL(fileURLWithPath: worktree.expandedPath, isDirectory: true)
-        let prsByHead = await WorktreePullRequestsReader.read(repoRoot: url, gh: worktree.resolvedGhCommand)
+        let pr = await WorktreePullRequestsReader.read(
+            repoRoot: url, gh: worktree.resolvedGhCommand, branch: branch)
         // A bulk `refresh` (or a later recheck) started during our `await` has superseded us — drop this
         // stale result rather than clobbering the newer map.
         guard refresher.isCurrent(token) else { return }
-        if let pr = prsByHead[branch] {
+        if let pr {
             pullRequestByID[worktree.id] = pr
         } else {
             pullRequestByID.removeValue(forKey: worktree.id)

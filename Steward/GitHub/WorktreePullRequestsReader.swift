@@ -1,11 +1,19 @@
 import Foundation
 
-/// Lists a repo's pull requests keyed by head branch (f-116), so a worktree row can show the PR its
-/// checked-out branch belongs to — open, or merged/closed with a state badge (f-119). One `gh pr list`
-/// per repo — not per worktree — via `LoginShellCLI`, the shared runner used by the other GitHub readers.
+/// Reads the pull request a worktree's checked-out branch belongs to (f-116), so its sidebar row can
+/// show a `#NNN <title>` line — open, or merged/closed with a state badge (f-119). One
+/// `gh pr list --head <branch>` per worktree branch, via `LoginShellCLI`, the shared runner used by the
+/// other GitHub readers.
 ///
-/// The pure pieces (`listCommand`, `parse`) are static and isolation-free so they're unit-testable
-/// without spawning `gh`; `read` shells out and folds the result into a `[headRefName: PR]` map.
+/// Queries the specific branch rather than listing the whole repo's PRs and matching by head: a
+/// repo-wide list needs a `--limit`, and on a high-churn repo (woocommerce creates ~100 PRs in under a
+/// week) any affordable limit is a recency window that even *open* PRs on live worktrees fall out of —
+/// silently blanking every worktree's PR line. A `--head` query returns exactly the branch's PRs
+/// regardless of repo churn. Same shape as `WorktreeCIStatusReader`, which queries one PR by number for
+/// the same reason.
+///
+/// The pure pieces (`listCommand`, `parse`, `best`) are static and isolation-free so they're
+/// unit-testable without spawning `gh`.
 ///
 /// Scope is the repo's *own* PRs (`gh` auto-detects it from the git remote in the working directory),
 /// all authors — so a worktree checked out on any branch with a PR is matched, not only PRs I'm
@@ -14,50 +22,51 @@ import Foundation
 /// rather than a wrong one.
 enum WorktreePullRequestsReader {
     /// The fields the list requests. `--json` makes `gh` emit the machine-readable array
-    /// `WorktreePullRequestsParser` decodes; without it `gh` prints a human table instead. `state` drives
+    /// `parse` decodes; without it `gh` prints a human table instead. `state` drives
     /// the row's merged/closed badge (f-119); `title` is shown after the number on the PR line (f-191).
     static let jsonFields = "number,title,url,headRefName,state"
 
-    /// Every PR on this repo, with the head branch and state each is on. `--state all` (rather than
-    /// `open`) keeps a merged/closed PR in the result so its worktree row shows a state badge instead of
-    /// dropping the line (f-119); `gh` is the per-workspace `resolvedGhCommand` (e.g. `ghe` for
-    /// enterprise). Pure, so it's unit-testable without shelling out.
-    ///
-    /// `--limit 100` is a *recency* window, not a cap on open PRs (which it effectively was under
-    /// `--state open`, where 100 open PRs on one repo is unheard of). Across all states it's the 100
-    /// most recent PRs, so a long-lived worktree whose merged/closed PR has scrolled past that window
-    /// simply shows no PR line again — the pre-f-119 behavior, and an acceptable, graceful fade for a
-    /// stale branch. A just-merged PR on a live worktree is high-numbered, so it stays well inside it.
-    static func listCommand(gh: String) -> String {
-        "\(gh) pr list --state all --json \(jsonFields) --limit 100"
+    /// The PRs whose head is `branch`, with the state each is on. `--state all` (rather than `open`)
+    /// keeps a merged/closed PR in the result so its worktree row shows a state badge instead of
+    /// dropping the line (f-119). `--head` scopes the list to the one branch, so `--limit 100` is a
+    /// formality — a single branch carries at most a handful of PRs across states, so the limit can
+    /// never window one out the way a repo-wide list's could (the woocommerce bug). The branch is
+    /// single-quoted (`sh -c` runs the command) so any branch name reaches `gh` as one argument. `gh` is
+    /// the per-workspace `resolvedGhCommand` (e.g. `ghe` for enterprise). Pure, so it's unit-testable
+    /// without shelling out.
+    static func listCommand(gh: String, branch: String) -> String {
+        "\(gh) pr list --state all --head \(ShellQuoting.singleQuoted(branch)) " +
+        "--json \(jsonFields) --limit 100"
     }
 
-    /// List `repoRoot`'s PRs and fold them into a `[headRefName: PR]` map the detector looks a worktree's
-    /// branch up in. Any failure (not a GitHub repo, `gh` missing/unauthenticated, timeout, unparseable
-    /// output) yields an empty map — the row simply shows no PR line, never an error. Runs `gh` off the
-    /// main thread and resumes on the caller's actor.
-    static func read(repoRoot: URL, gh: String) async -> [String: WorktreePullRequest] {
-        switch await LoginShellCLI.run(listCommand(gh: gh), workingDirectory: repoRoot) {
+    /// Read the PR `repoRoot`'s `branch` belongs to, or nil when it has none. Any failure (not a GitHub
+    /// repo, `gh` missing/unauthenticated, timeout, unparseable output) also yields nil — the row simply
+    /// shows no PR line, never an error. Runs `gh` off the main thread and resumes on the caller's actor.
+    static func read(repoRoot: URL, gh: String, branch: String) async -> WorktreePullRequest? {
+        switch await LoginShellCLI.run(listCommand(gh: gh, branch: branch), workingDirectory: repoRoot) {
         case .launchFailed, .timedOut:
-            return [:]
+            return nil
         case .completed(let status, let stdout, _):
-            guard status == 0 else { return [:] }
+            guard status == 0 else { return nil }
             // Raw stdout first (the clean case), then a bracket-slice fallback for a login-interactive
             // shell that prepends rc-file chatter on stdout (see `LoginShellCLI.jsonSlice`).
             let prs = parse(stdout) ?? parse(LoginShellCLI.jsonSlice(of: stdout)) ?? []
-            return mapByHead(prs)
+            return best(prs)
         }
     }
 
-    /// Fold PRs into the `[headRefName: PR]` map the detector matches a worktree's branch in. A reused
-    /// branch can carry several PRs across states (GitHub allows only one *open* PR per head branch, but
-    /// an open one can predate a later closed/merged one), so per branch prefer the open PR — the live
-    /// one the row should link — else the highest-numbered (most recent). Deterministic, so it doesn't
-    /// lean on `gh`'s undocumented result ordering. Pure, so the tiebreak is unit-testable.
-    static func mapByHead(_ prs: [WorktreePullRequest]) -> [String: WorktreePullRequest] {
-        Dictionary(prs.map { ($0.headRefName, $0) }) { existing, next in
-            if existing.state == .open { return existing }
-            if next.state == .open { return next }
+    /// Pick the one PR the row should show from a branch's PRs. A reused branch can carry several PRs
+    /// across states (GitHub allows one open PR per head+*base* pair, so an open one can coexist with
+    /// closed/merged ones — or, rarely, with another open one targeting a different base), so prefer an
+    /// open PR — the live one the row should link — and among equals the highest-numbered (most recent).
+    /// Deterministic, so it doesn't lean on `gh`'s undocumented result ordering. Pure, so the tiebreak
+    /// is unit-testable.
+    static func best(_ prs: [WorktreePullRequest]) -> WorktreePullRequest? {
+        prs.reduce(nil) { existing, next in
+            guard let existing else { return next }
+            if (existing.state == .open) != (next.state == .open) {
+                return existing.state == .open ? existing : next
+            }
             return next.number > existing.number ? next : existing
         }
     }
