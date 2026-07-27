@@ -339,8 +339,7 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertFalse(checks?.approvedByViewer(login: "me") ?? true)
     }
 
-    /// My latest verdict being a request-for-changes (not an approval) doesn't light the flag —
-    /// `latestReviews` is latest-per-author, so a superseded earlier approval wouldn't linger either.
+    /// My latest verdict being a request-for-changes (not an approval) doesn't light the flag.
     func testNotApprovedWhenMyLatestReviewIsChangesRequested() {
         let checks = WorktreeCIStatusReader.parse(viewJSON(
             number: 1, headRef: "b", state: "OPEN", rollup: "",
@@ -369,8 +368,8 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertFalse(checks?.approvedByViewer(login: "me") ?? true)
     }
 
-    /// A PR with no reviews at all (the `latestReviews` field absent, the default output) reads as
-    /// not-approved and still decodes — older `gh` output without the field mustn't break the poll.
+    /// A PR with no reviews at all (the `reviews` field absent, the default output) reads as not-approved
+    /// and still decodes — older `gh` output without the field mustn't break the poll.
     func testNotApprovedWhenNoReviewsField() {
         let checks = WorktreeCIStatusReader.parse(viewJSON(
             number: 1, headRef: "b", state: "OPEN", rollup: ""))
@@ -405,6 +404,58 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertFalse(checks?.approvedByViewer(login: "me") ?? true)
     }
 
+    /// The fork-PR regression: my `APPROVED` review sits in the full `reviews` history alongside another
+    /// author's `COMMENTED`. GitHub's `latestReviews` dropped my approval on such PRs (only the comment came
+    /// back) so the glyph never lit; reducing the full `reviews` list catches it.
+    func testApprovedWhenMyApprovalSharesHistoryWithAnotherComment() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "",
+            reviews: """
+            \(review(login: "bot", state: "COMMENTED", submittedAt: "2026-07-25T18:03:34Z")),
+            \(review(login: "me", state: "APPROVED", submittedAt: "2026-07-27T15:54:11Z"))
+            """))
+
+        XCTAssertTrue(checks?.approvedByViewer(login: "me") ?? false)
+    }
+
+    /// A later plain `COMMENTED` reply of mine doesn't undo my earlier approval — only opinionated reviews
+    /// move the verdict, mirroring GitHub's `latestOpinionatedReviews`.
+    func testApprovedWhenALaterCommentFollowsMyApproval() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "",
+            reviews: """
+            \(review(login: "me", state: "APPROVED", submittedAt: "2026-07-27T10:00:00Z")),
+            \(review(login: "me", state: "COMMENTED", submittedAt: "2026-07-27T11:00:00Z"))
+            """))
+
+        XCTAssertTrue(checks?.approvedByViewer(login: "me") ?? false)
+    }
+
+    /// But a later request-for-changes of mine *does* supersede my earlier approval — the glyph goes dark.
+    func testNotApprovedWhenMyApprovalIsSupersededByLaterChangesRequested() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "",
+            reviews: """
+            \(review(login: "me", state: "APPROVED", submittedAt: "2026-07-27T10:00:00Z")),
+            \(review(login: "me", state: "CHANGES_REQUESTED", submittedAt: "2026-07-27T12:00:00Z"))
+            """))
+
+        XCTAssertFalse(checks?.approvedByViewer(login: "me") ?? true)
+    }
+
+    /// A dismissal of my earlier approval also darkens the glyph: `DISMISSED` is opinionated, so once it's my
+    /// latest opinionated verdict the approval no longer counts.
+    func testNotApprovedWhenMyApprovalWasDismissed() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "",
+            reviews: """
+            \(review(login: "me", state: "APPROVED", submittedAt: "2026-07-27T10:00:00Z")),
+            \(review(login: "me", state: "DISMISSED", submittedAt: "2026-07-27T13:00:00Z"))
+            """))
+
+        XCTAssertFalse(checks?.approvedByViewer(login: "me") ?? true)
+    }
+
     // MARK: - command
 
     /// The command views one PR by number (`gh pr view <number>`, no `--repo`) and asks for the state and
@@ -418,8 +469,10 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("state"))
         // The poll republishes the row's PR, so it must re-read the title too (f-191).
         XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("title"))
-        // And the reviews the "approved by me" glyph reduces (f-198).
-        XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("latestReviews"))
+        // And the full review history the "approved by me" glyph reduces (f-198) — `reviews`, not
+        // `latestReviews`, which omits fork-PR approvals.
+        XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("reviews"))
+        XCTAssertFalse(WorktreeCIStatusReader.jsonFields.contains("latestReviews"))
         XCTAssertFalse(command.contains("--repo"))
         XCTAssertFalse(command.contains("pr list"))
     }
@@ -673,23 +726,25 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
     }
 
     /// A `gh pr view --json …` object with the given fields and a `statusCheckRollup` body (raw JSON
-    /// elements, comma-separated; empty for `[]`). `reviews` (raw `latestReviews` elements) is included only
-    /// when non-empty, so the default leaves the field *absent* — exercising the older/no-reviews output.
+    /// elements, comma-separated; empty for `[]`). `reviews` (raw `reviews` elements) is included only when
+    /// non-empty, so the default leaves the field *absent* — exercising the older/no-reviews output.
     private func viewJSON(
         number: Int, headRef: String, state: String, rollup: String, title: String = "A PR",
         reviews: String = ""
     ) -> String {
-        let reviewsField = reviews.isEmpty ? "" : ", \"latestReviews\": [\(reviews)]"
+        let reviewsField = reviews.isEmpty ? "" : ", \"reviews\": [\(reviews)]"
         return """
         {"number": \(number), "title": "\(title)", "url": "https://example.com/\(number)",
          "headRefName": "\(headRef)", "state": "\(state)", "statusCheckRollup": [\(rollup)]\(reviewsField)}
         """
     }
 
-    /// One `latestReviews` element (raw JSON) with the given author login and verdict.
-    private func review(login: String, state: String) -> String {
-        """
-        {"author": {"login": "\(login)"}, "state": "\(state)"}
+    /// One `reviews` element (raw JSON) with the given author login and verdict, optionally stamped with a
+    /// `submittedAt` so tests can order a reviewer's successive verdicts.
+    private func review(login: String, state: String, submittedAt: String? = nil) -> String {
+        let stamp = submittedAt.map { ", \"submittedAt\": \"\($0)\"" } ?? ""
+        return """
+        {"author": {"login": "\(login)"}, "state": "\(state)"\(stamp)}
         """
     }
 

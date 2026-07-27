@@ -18,12 +18,18 @@ import Foundation
 /// are re-read here (via `WorktreeCIStatusDetector`) rather than waiting for the next discovery pass.
 enum WorktreeCIStatusReader {
     /// The fields the view requests. `statusCheckRollup` is `gh`'s per-PR array of check runs and legacy
-    /// statuses (reduced to the dot); `state` drives the Merged/Closed badge; `latestReviews` carries each
-    /// reviewer's latest verdict, reduced to the "approved by me" glyph (f-198); `number`/`title`/`url`/
-    /// `headRefName` let the poll republish a complete, fresher `WorktreePullRequest` — the row prefers the
-    /// poll's PR over the discovered one, so dropping `title` here would blank the title (f-191) on the
-    /// next tick. `--json` makes `gh` emit the machine-readable object `parse` decodes.
-    static let jsonFields = "number,title,url,headRefName,state,statusCheckRollup,latestReviews"
+    /// statuses (reduced to the dot); `state` drives the Merged/Closed badge; `reviews` carries the PR's full
+    /// review history, reduced to the "approved by me" glyph (f-198); `number`/`title`/`url`/`headRefName` let
+    /// the poll republish a complete, fresher `WorktreePullRequest` — the row prefers the poll's PR over the
+    /// discovered one, so dropping `title` here would blank the title (f-191) on the next tick. `--json` makes
+    /// `gh` emit the machine-readable object `parse` decodes.
+    ///
+    /// `reviews` (full history), not `latestReviews`: on a **cross-repo (fork) PR** GitHub's GraphQL
+    /// `latestReviews`/`latestOpinionatedReviews` silently omit a genuine approval (observed on a WordPress
+    /// fork PR — `reviews` listed the reviewer's `APPROVED`, but `latestReviews` returned only an unrelated
+    /// `COMMENTED`), so the glyph never lit. The full `reviews` list carries the approval reliably; we reduce
+    /// it to the viewer's own latest verdict ourselves (see `PullRequestChecks.approvedByViewer`).
+    static let jsonFields = "number,title,url,headRefName,state,statusCheckRollup,reviews"
 
     /// View PR `number`'s state and check rollup. `gh` is the per-workspace `resolvedGhCommand` (e.g.
     /// `ghe` for enterprise). Pure, so it's unit-testable without shelling out.
@@ -99,11 +105,11 @@ struct PullRequestChecks: Decodable {
     let state: WorktreePullRequestState
     let statusCheckRollup: [Lenient<CIStatusCheck>]
 
-    /// Each reviewer's *latest* verdict (`gh`'s `latestReviews`), reduced to "did I approve" (f-198).
-    /// Per-element-lenient so one malformed review (e.g. a ghost author) is dropped, not fatal. Optional
-    /// because a `gh pr view` that didn't request the field (or older output) simply omits it — decoding
-    /// then leaves it nil, which reads as no approval.
-    let latestReviews: [Lenient<PullRequestReview>]?
+    /// The PR's full review history (`gh`'s `reviews`), reduced to "did I approve" (f-198). Per-element-
+    /// lenient so one malformed review (e.g. a ghost author) is dropped, not fatal. Optional because a
+    /// `gh pr view` that didn't request the field (or older output) simply omits it — decoding then leaves it
+    /// nil, which reads as no approval.
+    let reviews: [Lenient<PullRequestReview>]?
 
     /// The fresh PR value for the row (`#NNN <title>` line, Merged/Closed badge, "Open Pull Request" menu).
     var pullRequest: WorktreePullRequest {
@@ -122,19 +128,28 @@ struct PullRequestChecks: Decodable {
     /// Whether the authenticated user (`login`) has an *approving* latest review on this PR (f-198). Gated
     /// on the PR being **open**, mirroring `ciStatus`: a merged/closed PR is already marked by its badge, so
     /// its historical approval shouldn't add a second "approved" glyph. A nil `login` (couldn't resolve the
-    /// viewer) reads as not-approved. `latestReviews` is *latest per author*, so a stale approval later
-    /// superseded by a request-for-changes doesn't count.
+    /// viewer) reads as not-approved.
+    ///
+    /// We reduce the *full* `reviews` history to the viewer's own latest *opinionated* verdict — the most
+    /// recent of their `APPROVED`/`CHANGES_REQUESTED`/`DISMISSED` reviews by `submittedAt` — and light the
+    /// glyph only when that is `APPROVED`. Filtering to opinionated reviews mirrors GitHub's own
+    /// `latestOpinionatedReviews`: a later `COMMENTED` reply doesn't undo an approval, but a later
+    /// request-for-changes (or a dismissal) does. Doing this ourselves off `reviews` is what fixes the
+    /// fork-PR case where `latestReviews` omits the approval entirely (see `jsonFields`).
     func approvedByViewer(login: String?) -> Bool {
         guard state == .open, let login else { return false }
-        return (latestReviews?.decodedValues(of: "review") ?? []).contains {
-            $0.author?.login == login && $0.state == "APPROVED"
+        let mine = (reviews?.decodedValues(of: "review") ?? [])
+            .filter { $0.author?.login == login && $0.isOpinionated }
+        guard let latest = mine.max(by: { ($0.submittedAt ?? "") < ($1.submittedAt ?? "") }) else {
+            return false
         }
+        return latest.state == "APPROVED"
     }
 }
 
-/// One element of a PR's `gh` `latestReviews` array (f-198): a reviewer's latest verdict. Only the fields
-/// the "approved by me" reduction needs are decoded; the rest are ignored. Field names match `gh`'s JSON
-/// keys so a plain `JSONDecoder` maps them.
+/// One element of a PR's `gh` `reviews` array (f-198): a single review. Only the fields the "approved by me"
+/// reduction needs are decoded; the rest are ignored. Field names match `gh`'s JSON keys so a plain
+/// `JSONDecoder` maps them.
 struct PullRequestReview: Decodable, Equatable, Sendable {
     /// The reviewer. Optional because `gh` reports a null author for a review left by a deleted ("ghost")
     /// account — such a review just can't match my login, so it's harmless rather than a decode failure.
@@ -144,6 +159,19 @@ struct PullRequestReview: Decodable, Equatable, Sendable {
     /// `PENDING`. Kept a raw `String` (not an enum) so a token GitHub adds later can't fail the decode; only
     /// `"APPROVED"` is meaningful here.
     let state: String
+
+    /// When the review was submitted, as `gh`'s ISO-8601 UTC string (e.g. `2026-07-27T15:54:11Z`). Used to
+    /// pick the viewer's *latest* verdict when they've reviewed more than once; fixed-format UTC timestamps
+    /// order chronologically under a plain string compare. Optional only so older/partial output without the
+    /// field still decodes — a submitted review always carries it, so in practice the `max` never sees a nil.
+    let submittedAt: String?
+
+    /// Whether this review carries a stance (as opposed to a plain `COMMENTED`/`PENDING`). Only opinionated
+    /// reviews move the viewer's verdict, so a later comment can't undo an earlier approval — mirroring
+    /// GitHub's `latestOpinionatedReviews`.
+    var isOpinionated: Bool {
+        state == "APPROVED" || state == "CHANGES_REQUESTED" || state == "DISMISSED"
+    }
 
     /// The reviewer's GitHub login, matched against the authenticated user's to spot *my* approval.
     struct Author: Decodable, Equatable, Sendable {
