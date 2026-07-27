@@ -50,6 +50,13 @@ final class FizzyCardsParserTests: XCTestCase {
         XCTAssertEqual(FizzyCardsParser.parse(json), .apiError("Fizzy returned an error."))
     }
 
+    /// An `error` that isn't the expected object still reads as a reported failure (with the generic
+    /// message) rather than as malformed output — `success:false` is `fizzy` telling us it failed.
+    func testErrorEnvelopeWithUnexpectedErrorShapeFallsBack() {
+        XCTAssertEqual(FizzyCardsParser.parse(#"{ "success": false, "error": "boom" }"#),
+                       .apiError("Fizzy returned an error."))
+    }
+
     /// Non-envelope bytes (malformed / non-JSON noise) parse to nil so the reader can tell that apart
     /// from a genuine empty board or a reported error and show a generic parse-error state.
     func testMalformedOutputReturnsNil() {
@@ -80,6 +87,12 @@ final class FizzyCardsParserTests: XCTestCase {
             FizzyCard(number: 1, title: "good", closed: false,
                       url: URL(string: "https://app.fizzy.do/c/1")!)
         ]))
+    }
+
+    /// Leniency is strictly per *element*: a `data` that isn't an array at all still fails the outer
+    /// decode to nil (the parse-error state), rather than being smoothed into an empty card list.
+    func testNonArrayDataReturnsNil() {
+        XCTAssertNil(FizzyCardsParser.parse(#"{ "success": true, "data": { "url": "https://x/1" } }"#))
     }
 
     // MARK: - LoginShellCLI.jsonObjectSlice

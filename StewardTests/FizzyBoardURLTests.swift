@@ -35,6 +35,14 @@ final class FizzyBoardURLTests: XCTestCase {
         XCTAssertNil(FizzyBoardURL.parse(json))
     }
 
+    /// A success envelope carrying an unexpected `error` shape (a bare string rather than the usual
+    /// object) still yields the board URL — the shared `FizzyEnvelope` decodes `error` leniently, so the
+    /// key the board path doesn't even read can't make the link disappear.
+    func testUnexpectedErrorShapeDoesNotSinkSuccessEnvelope() {
+        let json = #"{"success":true,"data":{"url":"https://app.fizzy.do/1/boards/x"},"error":"heads up"}"#
+        XCTAssertEqual(FizzyBoardURL.parse(json), URL(string: "https://app.fizzy.do/1/boards/x"))
+    }
+
     /// The command single-quote-escapes the board id (it's user-entered and run through a shell), so a
     /// quote in the id can't break out of the quoting.
     func testCommandEscapesBoardID() {

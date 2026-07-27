@@ -37,7 +37,7 @@ enum FizzyBoardURL {
     /// (`{"success":true,"data":{"url":…}}`), or nil when the bytes aren't that envelope or it carries
     /// no usable url (an error envelope, malformed output).
     static func parse(_ output: Data) -> URL? {
-        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: output),
+        guard let envelope = try? JSONDecoder().decode(FizzyEnvelope<Board>.self, from: output),
               envelope.success else {
             return nil
         }
@@ -49,13 +49,8 @@ enum FizzyBoardURL {
         parse(Data(output.utf8))
     }
 
-    /// The `fizzy board show` response envelope — only the board `url` is needed; the many other keys
-    /// `fizzy` emits are ignored by `Decodable`.
-    private struct Envelope: Decodable {
-        let success: Bool
-        let data: Board?
-        struct Board: Decodable {
-            let url: URL
-        }
+    /// The `data` payload of `fizzy board show` — only the board `url` is needed.
+    private struct Board: Decodable {
+        let url: URL
     }
 }

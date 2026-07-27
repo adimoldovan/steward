@@ -19,48 +19,20 @@ enum FizzyCardsParser {
         case apiError(String)
     }
 
-    /// The `fizzy` response envelope. Only the fields the pane needs are declared; the rich
-    /// `breadcrumbs`/`meta`/`summary` keys `fizzy` also emits are ignored by `Decodable`.
-    ///
-    /// A hand-written `init(from:)` (rather than the synthesized one) so `data` decodes *leniently* via
-    /// the shared `Lenient` wrapper — a single card missing a required key is dropped instead of failing
-    /// the whole array. Unlike the GitHub reader, which pins its field set with `gh --json number,title,…`,
-    /// `fizzy card list` has no field selection, so the pane can't guarantee every card carries every key
-    /// it reads; without this, one odd card would collapse the entire board to a parse-error state.
-    /// `success` stays *required* so genuinely non-envelope output (a JSON object without it) still fails
-    /// to `nil` — the "malformed output" contract `parse` relies on.
-    private struct Envelope: Decodable {
-        let success: Bool
-        /// The successfully-decoded cards (malformed elements already dropped); empty on an error
-        /// envelope or a board with no cards.
-        let cards: [FizzyCard]
-        /// `fizzy`'s error message on a handled failure (`success:false`); nil otherwise.
-        let errorMessage: String?
-
-        private enum CodingKeys: String, CodingKey {
-            case success, data, error
-        }
-
-        init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: CodingKeys.self)
-            success = try container.decode(Bool.self, forKey: .success)
-            let lenient = try container.decodeIfPresent([Lenient<FizzyCard>].self, forKey: .data) ?? []
-            cards = lenient.decodedValues(of: "card")
-            errorMessage = try container.decodeIfPresent(APIError.self, forKey: .error)?.message
-        }
-
-        struct APIError: Decodable {
-            let message: String?
-        }
-    }
-
     /// Parse `fizzy`'s JSON envelope. Returns the outcome, or `nil` if the bytes weren't a decodable
     /// envelope (malformed output / non-JSON noise), so the caller can tell that apart from a genuine
     /// empty board (`success:true, data:[]` → `.cards([])`) or a reported error.
+    ///
+    /// The cards decode *leniently* via the shared `Lenient` wrapper — a single card missing a required
+    /// key is dropped instead of failing the whole array. Unlike the GitHub reader, which pins its field
+    /// set with `gh --json number,title,…`, `fizzy card list` has no field selection, so the pane can't
+    /// guarantee every card carries every key it reads; without this, one odd card would collapse the
+    /// entire board to a parse-error state.
     static func parse(_ output: Data) -> Outcome? {
-        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: output) else { return nil }
+        guard let envelope = try? JSONDecoder().decode(FizzyEnvelope<[Lenient<FizzyCard>]>.self, from: output)
+        else { return nil }
         if envelope.success {
-            return .cards(envelope.cards)
+            return .cards(envelope.data?.decodedValues(of: "card") ?? [])
         }
         return .apiError(envelope.errorMessage ?? "Fizzy returned an error.")
     }
