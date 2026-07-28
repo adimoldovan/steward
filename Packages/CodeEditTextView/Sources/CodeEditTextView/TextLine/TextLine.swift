@@ -15,6 +15,10 @@ public final class TextLine: Identifiable, Equatable {
     var maxWidth: CGFloat?
     private(set) var typesetter: Typesetter = Typesetter()
 
+    // Steward patch: make the compiler-synthesized init `public` so the out-of-bounds
+    // `prepareForDisplay` regression (`EditorLineRangeClampTests`) can construct a `TextLine` directly.
+    public init() {}
+
     /// The line fragments contained by this text line.
     public var lineFragments: TextLineStorage<LineFragment> {
         typesetter.lineFragments
@@ -54,6 +58,19 @@ public final class TextLine: Identifiable, Equatable {
         markedRanges: MarkedRanges?,
         attachments: [AnyTextAttachment]
     ) {
+        // Steward patch: clamp to the storage bounds. When a shared, long-lived `NSTextStorage`
+        // (Steward's per-file editor model, f-190) is re-bound to a freshly-mounted layout manager
+        // while a full-buffer reload is in flight, a line's stored range can briefly extend past the
+        // storage. `attributedSubstring(from:)` then throws an uncaught `NSRangeException` mid-layout
+        // (SIGTRAP crash `Steward-2026-07-28-114552`). The manager re-lays out once ranges re-sync, so
+        // typesetting the clamped (possibly short) substring is a self-correcting no-op, not a crash.
+        //
+        // Only the substring below is clamped, not `markedRanges`/`attachments` — the typesetter would
+        // throw the same way if either referenced the truncated tail (`Typesetter` addAttributes /
+        // attributedSubstring). Safe today because Steward passes no attachments and marked ranges exist
+        // only mid-IME-composition; a future inline-attachment/annotation feature would need to clamp
+        // those inputs here too.
+        let range = NSIntersectionRange(range, NSRange(location: 0, length: stringRef.length))
         let string = stringRef.attributedSubstring(from: range)
         let maxWidth = typesetter.typeset(
             string,
