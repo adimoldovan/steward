@@ -53,12 +53,6 @@ enum AppRelauncher {
     /// LaunchServices no longer sees us running, so this starts a fresh process rather than
     /// activating the dying one.
     static func relaunchCommand(pid: Int32, bundlePath: String) -> String {
-        "while /bin/kill -0 \(pid) 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \(shellQuote(bundlePath))"
-    }
-
-    /// Single-quote a string for `/bin/sh`, escaping any embedded single quotes, so a bundle path
-    /// with spaces or shell metacharacters can't break or inject into the command.
-    private static func shellQuote(_ string: String) -> String {
-        "'" + string.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        "while /bin/kill -0 \(pid) 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \(ShellQuoting.singleQuoted(bundlePath))"
     }
 }

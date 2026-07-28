@@ -14,8 +14,7 @@ enum FizzyBoardURL {
     /// (it's user-entered and run through a shell) exactly as `FizzyCardsReader.command` does, so a
     /// bogus id just yields a clean "not found" — surfaced here as a nil URL (the link is hidden).
     static func command(boardID: String) -> String {
-        let escaped = boardID.replacingOccurrences(of: "'", with: "'\\''")
-        return "fizzy board show '\(escaped)'"
+        "fizzy board show \(ShellQuoting.singleQuoted(boardID))"
     }
 
     /// The board's web URL, or nil when it can't be resolved (fizzy missing, not authenticated, unknown
