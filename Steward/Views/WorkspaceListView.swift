@@ -263,10 +263,7 @@ struct WorkspaceListView: View {
         // Surface external-app bridge failures (#12) — e.g. the `code` CLI or iTerm2 not installed.
         .alert(
             "Couldn't Open External App",
-            isPresented: Binding(
-                get: { externalAppError != nil },
-                set: { if !$0 { externalAppError = nil } }
-            )
+            isPresented: $externalAppError.isPresent()
         ) {
             Button("OK", role: .cancel) { externalAppError = nil }
         } message: {
