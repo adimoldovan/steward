@@ -11,7 +11,7 @@ Built with SwiftUI + [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm).
 ## Known issues
 
 - **No horizontal scroll in the code editor when word-wrap is off** ([#69](https://github.com/adimoldovan/steward/issues/69)) — an unfixed one-line upstream bug in CodeEditTextView 0.12.1 keeps the text view from growing past the viewport, so long lines can't be scrolled to. Fix deferred (would need a dependency fork); see the issue for details.
-- **Diff view doesn't fold** — stock CodeEditSourceEditor 0.15.2's fold calculator crashes when the document grows *while it's mid-walk*, and `DiffPane` replaces its whole text on every git refresh (a growth that can land mid-walk). So the diff view installs `NoLineFoldProvider` and hides its ribbon. The editor (`EditorPane`) does fold — it's mounted only after the file has loaded (`FilePreviewPane` shows a spinner until then), so it binds an already-full buffer and the first fold walk sees a complete document, which is safe. Reproducers in `EditorFoldCalculatorTests`.
+- **Code folding is disabled** — stock CodeEditSourceEditor 0.15.2's fold calculator crashes when the document grows *while it's mid-walk*. Both panes bind it to a buffer that can grow after the first walk: `DiffPane` replaces its whole text on every git refresh, and `EditorPane` takes external reloads (an agent rewriting the open file) and live typing. Mounting the editor only after load (`FilePreviewPane` shows a spinner until then) fixed the empty→full *launch* race but not these later growths (crash `Steward-2026-07-28-204703`), so both panes install `NoLineFoldProvider` and hide the ribbon. Reproducers in `EditorFoldCalculatorTests`.
 
 ## Plain worktrees (non-git workspaces)
 

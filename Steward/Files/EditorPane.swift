@@ -11,12 +11,14 @@ import CodeEditTextView
 ///
 /// That shared-storage-per-file model — CodeEdit's own — is what let Steward drop the vendored,
 /// patched CodeEditSourceEditor. Two stock crashers remain, handled here rather than by patching the
-/// package: (1) the fold calculator traps if the buffer grows *while a fold walk is in flight*, which
-/// Steward's async load did every launch by binding an empty buffer and ballooning it to full (the
-/// 2026-07-14 crash loop). The fix is upstream of this view — `FilePreviewPane` waits for the load to
-/// finish before mounting the editor, so it binds an already-full buffer and the first walk sees a
-/// complete document, exactly as a synchronous-load editor (CodeEdit) does. Folding is therefore left
-/// **on**. (2) The bracket matcher's pre-layout `NSRange` underflow is an independent bug (a deep caret
+/// package: (1) the fold calculator traps if the buffer grows *while a fold walk is in flight*.
+/// Mounting only after load (`FilePreviewPane` waits for `.loading` to finish) fixed the empty→full
+/// launch race (the 2026-07-14 crash loop), but not *later* growth — an external reload
+/// (`FileDocument.reloadFromDisk`, i.e. an agent rewriting the file you have open) or rapid typing can
+/// still grow the bound buffer mid-walk and trap (`Steward-2026-07-28-204703`). Folding over a live,
+/// externally-mutated buffer is fundamentally exposed, so folding is turned **off** via
+/// `NoLineFoldProvider` (the same never-folds provider `DiffPane` uses). (2) The bracket matcher's
+/// pre-layout `NSRange` underflow is an independent bug (a deep caret
 /// set outside the visible range underflows it), and its synchronous pre-scroll timing defeats any
 /// caret-restore reordering, so bracket-pair emphasis is turned **off** in `configuration` (see there).
 ///
@@ -65,11 +67,14 @@ struct EditorPane: NSViewControllerRepresentable {
             // incl. fenced blocks in markdown) and merges in `MarkdownHighlightProvider`'s spans for
             // markdown files — leaving exactly one `RangeStore` (#70).
             highlightProviders: [MarkdownCompositeHighlightProvider()],
-            // Folding on (stock indentation provider — no `foldProvider:` override). Safe because this
-            // editor is only mounted once the document has loaded (`FilePreviewPane` shows a spinner
-            // while `.loading`), so it binds an already-full `NSTextStorage` and the first fold walk
-            // runs over a complete document. That's CodeEdit's precondition; the stock fold calculator
-            // crashes only when the buffer grows *mid-walk*, which the empty→full async load used to do.
+            // Folding **off** (`NoLineFoldProvider`, shared with `DiffPane`). The stock fold calculator
+            // traps whenever the buffer grows *while a fold walk is in flight*. Mounting only after load
+            // (`FilePreviewPane`) fixed the empty→full launch race, but not later growth: an external
+            // reload (`FileDocument.reloadFromDisk` → `replaceCharacters` on the bound storage, the core
+            // "an agent rewrote the file you have open" case) or rapid typing can still grow the buffer
+            // mid-walk and trap (crash `Steward-2026-07-28-204703`). Folding an editor over a live,
+            // externally-mutated buffer is fundamentally exposed, so it takes the never-folds provider.
+            foldProvider: NoLineFoldProvider(),
             coordinators: [context.coordinator]
         )
         // Bind the document's shared storage: the editor now edits *this* instance in place, so a
@@ -197,10 +202,9 @@ struct EditorPane: NSViewControllerRepresentable {
                 // Breathing room around the code so the first line isn't jammed against the tab-bar
                 // divider and the text isn't flush to the gutter / right edge.
                 layout: .init(additionalTextInsets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)),
-                // Minimap disabled entirely (Fizzy f-68); folding ribbon on (folding is enabled — see
-                // the `TextViewController` init — now that the editor mounts against a fully-loaded
-                // buffer, so the fold calculator never sees the empty→full mid-walk growth that crashed).
-                peripherals: .init(showMinimap: false, showFoldingRibbon: true)
+                // Minimap disabled entirely (Fizzy f-68); folding ribbon hidden to match the
+                // `NoLineFoldProvider` in the `TextViewController` init (nothing to fold).
+                peripherals: .init(showMinimap: false, showFoldingRibbon: false)
             )
             cachedConfiguration = configuration
             cachedIsEditable = isEditable
