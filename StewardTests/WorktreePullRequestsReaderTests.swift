@@ -211,4 +211,35 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
         XCTAssertTrue(command.hasPrefix("ghe pr list"))
         XCTAssertFalse(command.contains("gh pr list"))
     }
+
+    // MARK: - classify (failed vs absent vs found — f-227)
+
+    private func classify(status: Int32, _ stdout: String) -> WorktreePullRequestsReader.ReadResult {
+        WorktreePullRequestsReader.classify(status: status, stdout: Data(stdout.utf8))
+    }
+
+    /// A non-zero exit is a failure, not "no PR" — the freshness guard must retry it, not cache it.
+    func testClassifyNonZeroStatusIsFailed() {
+        XCTAssertEqual(classify(status: 1, "[]"), .failed)
+    }
+
+    /// Status 0 with an empty array is a definitive "no PR" — clear the row.
+    func testClassifyEmptyArrayIsAbsent() {
+        XCTAssertEqual(classify(status: 0, "[]"), .absent)
+    }
+
+    /// Status 0 whose output decodes as neither raw JSON nor a bracket-slice is a failure, not absent —
+    /// this is the regression the fix closed (garbage no longer masquerades as "no PR").
+    func testClassifyUnparseableIsFailed() {
+        XCTAssertEqual(classify(status: 0, "not json at all"), .failed)
+    }
+
+    /// Status 0 with a real PR array is `.found` carrying the branch's best PR.
+    func testClassifyFoundReturnsBestPullRequest() {
+        let json = """
+        [{"number": 7, "title": "T", "url": "https://x/7", "headRefName": "b", "state": "OPEN"}]
+        """
+        XCTAssertEqual(classify(status: 0, json), .found(WorktreePullRequest(
+            number: 7, title: "T", url: URL(string: "https://x/7")!, headRefName: "b", state: .open)))
+    }
 }

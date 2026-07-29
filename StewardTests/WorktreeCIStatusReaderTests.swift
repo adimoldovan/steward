@@ -693,6 +693,17 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertEqual(WorktreeCIStatusDetector.dueItems(tick: 10, items: items, pollByID: [:]).map(\.id), ["fresh"])
     }
 
+    /// A zero sweep period (which `StewardSettings` normally floors at 1) must not trap the modulo — the
+    /// `max(1, …)` guard makes every tick a sweep instead of crashing.
+    func testDueItemsZeroSweepDoesNotTrap() {
+        let items = [item(id: "fresh", number: 1)]
+
+        XCTAssertEqual(
+            WorktreeCIStatusDetector.dueItems(
+                tick: 1, items: items, pollByID: [:], settledSweepEveryTicks: 0).map(\.id),
+            ["fresh"])
+    }
+
     // MARK: - helpers
 
     /// A poll item for the given id/number (repo path and gh alias don't matter to `applyPoll`).

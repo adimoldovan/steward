@@ -56,6 +56,35 @@ final class WorktreeCIStatusDetector: ObservableObject {
     /// timer; reset to 0 only after a *full* read re-establishes the baseline (`refresh`, `setActive`).
     private var pollTick = 0
 
+    /// When each worktree was last polled — the freshness clock for the immediate reads. `refresh` and
+    /// `setActive` skip an immediate `gh pr view` for a worktree polled within `freshnessThreshold`, so a
+    /// worktree add or a quick app-refocus doesn't re-poll every open-PR worktree (f-227). The periodic
+    /// timer is deliberately *not* gated by this — its tick/sweep cadence is the throttle there.
+    private var lastReadByID: [Workspace.ID: Date] = [:]
+
+    /// The timer's base tick, the settled-sweep period, and the immediate-read freshness window — all from
+    /// `StewardSettings`, injected so the cadence is configurable (and unit-testable).
+    private let baseTick: Double
+    private let settledSweepEveryTicks: Int
+    private let freshnessThreshold: TimeInterval
+
+    init(
+        baseTick: Double = StewardSettings.default.ciPollBaseTickSeconds,
+        settledSweepEveryTicks: Int = StewardSettings.default.ciSettledSweepEveryTicks,
+        freshnessThreshold: TimeInterval = StewardSettings.default.worktreeScanFreshnessSeconds
+    ) {
+        self.baseTick = baseTick
+        self.settledSweepEveryTicks = settledSweepEveryTicks
+        self.freshnessThreshold = freshnessThreshold
+    }
+
+    /// The open-PR worktrees among `items` not polled within `freshnessThreshold` — the ones an immediate
+    /// read should actually hit. Items polled recently keep their last poll (merge semantics in
+    /// `applyPoll`), so a fresh refocus re-polls nothing.
+    private func staleItems(among items: [Item], now: Date = Date()) -> [Item] {
+        items.filter { now.timeIntervalSince(lastReadByID[$0.id] ?? .distantPast) >= freshnessThreshold }
+    }
+
     /// The authenticated GitHub login per gh command (f-198), used to spot *my* approving review on a PR.
     /// Resolved with one `gh api user` per host and reused across every poll — the login rarely changes, so
     /// caching it keeps the poll to the one `gh pr view` per PR it already made. Keyed by the gh command
@@ -85,8 +114,13 @@ final class WorktreeCIStatusDetector: ObservableObject {
         let pruned = pollByID.filter { ids.contains($0.key) }
         if pruned != pollByID { pollByID = pruned }
         appliedGeneration = appliedGeneration.filter { ids.contains($0.key) }
-        performRead(latestItems)
-        pollTick = 0 // full read above re-established the baseline: restart the sweep clock
+        lastReadByID = lastReadByID.filter { ids.contains($0.key) }
+        // Read only the worktrees gone stale, not every open-PR worktree, so a worktree add doesn't re-poll
+        // the rest (f-227). `pollTick` still resets: even a partial immediate read re-establishes the sweep
+        // baseline, and the ones skipped were polled recently anyway.
+        let stale = staleItems(among: latestItems)
+        if !stale.isEmpty { performRead(stale) }
+        pollTick = 0
         reschedulePolling()
     }
 
@@ -97,8 +131,11 @@ final class WorktreeCIStatusDetector: ObservableObject {
         guard active != isActive else { return }
         isActive = active
         if active {
-            if !latestItems.isEmpty { performRead(latestItems) }
-            pollTick = 0 // resumed with a fresh full read: restart the sweep clock
+            // Re-poll only the worktrees gone stale since they were last read, so a quick app refocus
+            // doesn't re-poll every open-PR worktree (f-227); a long absence ages them all past the window.
+            let stale = staleItems(among: latestItems)
+            if !stale.isEmpty { performRead(stale) }
+            pollTick = 0 // resumed with a fresh read: restart the sweep clock
             reschedulePolling()
         } else {
             pollTask?.cancel()
@@ -186,6 +223,11 @@ final class WorktreeCIStatusDetector: ObservableObject {
     /// gh host, off-main — before handing the resolved logins to the detached read, so it can tell *my*
     /// approving review from anyone's.
     private func performRead(_ items: [Item]) {
+        // Stamp the freshness clock at dispatch for everything this read covers — both the immediate reads
+        // and the timer's due subset — so the next immediate read skips what was just polled. Safe at
+        // dispatch (not landing) because the per-worktree staleness gate keeps a slow read from clobbering.
+        let now = Date()
+        for item in items { lastReadByID[item.id] = now }
         generation &+= 1
         let token = generation
         Task { [weak self] in
@@ -291,7 +333,7 @@ final class WorktreeCIStatusDetector: ObservableObject {
     }
 
     /// (Re)start the poll timer, or stop it when there's nothing to poll or the app is inactive. The loop
-    /// wakes every `baseTickSeconds` and polls only the `dueItems` for that tick — nothing on the idle
+    /// wakes every `baseTick` and polls only the `dueItems` for that tick — nothing on the idle
     /// ticks, so a wake with no running PR issues no `gh` calls. Cancelled and replaced whenever the item
     /// set changes so a newly-idle app stops calling `gh`. `pollTick` persists across restarts (it's reset
     /// only after a full read), so rebuilding the timer here doesn't lose sweep progress.
@@ -301,12 +343,16 @@ final class WorktreeCIStatusDetector: ObservableObject {
             pollTask = nil
             return
         }
+        let baseTick = self.baseTick
+        let sweepEvery = self.settledSweepEveryTicks
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(Self.baseTickSeconds))
+                try? await Task.sleep(for: .seconds(baseTick))
                 guard !Task.isCancelled, let self, self.isActive, !self.latestItems.isEmpty else { return }
                 self.pollTick += 1
-                let due = Self.dueItems(tick: self.pollTick, items: self.latestItems, pollByID: self.pollByID)
+                let due = Self.dueItems(
+                    tick: self.pollTick, items: self.latestItems, pollByID: self.pollByID,
+                    settledSweepEveryTicks: sweepEvery)
                 if !due.isEmpty { self.performRead(due) }
             }
         }
@@ -320,15 +366,12 @@ final class WorktreeCIStatusDetector: ObservableObject {
     nonisolated static func dueItems(
         tick: Int,
         items: [Item],
-        pollByID: [Workspace.ID: WorktreeCIPoll]
+        pollByID: [Workspace.ID: WorktreeCIPoll],
+        settledSweepEveryTicks: Int = StewardSettings.default.ciSettledSweepEveryTicks
     ) -> [Item] {
-        if tick % settledSweepEveryTicks == 0 { return items }
+        // `max(1, …)` keeps the invariant local: `StewardSettings` already validates `>= 1`, but this is an
+        // internal/testable entry point, so guard against a 0 that would trap the modulo.
+        if tick % max(1, settledSweepEveryTicks) == 0 { return items }
         return items.filter { pollByID[$0.id]?.ciStatus == .running }
     }
-
-    /// The fixed base tick: the timer wakes this often and decides per-PR who's due (`dueItems`).
-    nonisolated static let baseTickSeconds: Double = 30
-
-    /// A settled-but-open PR is re-polled once every this-many ticks (a full sweep). 10 × 30s = 5 min.
-    nonisolated static let settledSweepEveryTicks = 10
 }

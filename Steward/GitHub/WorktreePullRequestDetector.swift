@@ -8,8 +8,10 @@ import Foundation
 /// loading/changing, the app returning to the foreground, and after a real branch change — off the main
 /// thread, publishing a plain `[Workspace.ID: WorktreePullRequest]` the rows read for free. There is
 /// deliberately *no* periodic polling: a PR is a rarely-changing fact, and re-reading on foreground
-/// catches a merge/close (which now flips the badge rather than dropping the line), so a timer would
-/// only add `gh`/API rate-limit pressure.
+/// catches a merge/close (which flips the badge rather than dropping the line), so a timer would
+/// only add `gh`/API rate-limit pressure. Since f-227 a per-worktree freshness window (`freshnessThreshold`)
+/// throttles those re-reads: a foreground return *within* the window skips the re-query for a worktree
+/// scanned recently, so a merge/close is caught on the first refresh past the window rather than instantly.
 ///
 /// Matching is by branch: a PR belongs to a worktree when the PR's head branch equals the worktree's
 /// checked-out branch, so `refresh` takes the branch map `WorktreeBranchDetector` already computed
@@ -26,6 +28,35 @@ final class WorktreePullRequestDetector: ObservableObject {
     /// newer result. Same guard as `WorktreeBranchDetector` — see `GenerationalRefresh`. `recheck` orders
     /// against `refresh` on the same clock via `tick`/`isCurrent`.
     private let refresher = GenerationalRefresh()
+
+    /// When each worktree was last scanned, and on which branch. `refresh` skips a re-query for a worktree
+    /// whose branch is unchanged and whose scan is younger than `freshnessThreshold`, so adding one
+    /// worktree — or returning to the app — doesn't re-run `gh pr list` for every worktree (f-227).
+    private var lastScanByID: [Workspace.ID: ScanStamp] = [:]
+
+    /// A worktree's last scan: the branch queried and when. Internal so `shouldRescan` and its tests can
+    /// build one.
+    struct ScanStamp: Equatable {
+        let branch: String
+        let at: Date
+    }
+
+    /// Seconds a scan stays fresh before `refresh` re-queries the worktree. From `StewardSettings`.
+    private let freshnessThreshold: TimeInterval
+
+    init(freshnessThreshold: TimeInterval = StewardSettings.default.worktreeScanFreshnessSeconds) {
+        self.freshnessThreshold = freshnessThreshold
+    }
+
+    /// Whether a worktree should be re-queried now: no prior scan, a branch change since it, or a scan
+    /// older than `threshold`. Pure, so the freshness policy is unit-testable without a clock.
+    nonisolated static func shouldRescan(
+        _ last: ScanStamp?, branch: String, now: Date, threshold: TimeInterval
+    ) -> Bool {
+        guard let last else { return true }
+        if last.branch != branch { return true }
+        return now.timeIntervalSince(last.at) >= threshold
+    }
 
     /// One worktree's `gh pr list --head` query: where to run `gh`, which alias, and the branch to
     /// resolve for which worktree id.
@@ -49,27 +80,71 @@ final class WorktreePullRequestDetector: ObservableObject {
                 id: worktree.id, path: worktree.expandedPath,
                 gh: worktree.resolvedGhCommand, branch: branch)
         }
+        let currentIDs = Set(items.map(\.id))
+        let now = Date()
+        // Only re-query the worktrees that changed branch or aged past the freshness window; the rest keep
+        // their known PR (carried forward in `apply`), so a worktree add or foreground return doesn't
+        // re-run `gh pr list` for all of them (f-227).
+        let stale = items.filter {
+            Self.shouldRescan(lastScanByID[$0.id], branch: $0.branch, now: now, threshold: freshnessThreshold)
+        }
 
         refresher.run {
-            var computed: [Workspace.ID: WorktreePullRequest] = [:]
-            await withTaskGroup(of: (Workspace.ID, WorktreePullRequest?).self) { group in
-                for item in items {
+            var computed: [Workspace.ID: WorktreePullRequestsReader.ReadResult] = [:]
+            await withTaskGroup(of: (Workspace.ID, WorktreePullRequestsReader.ReadResult).self) { group in
+                for item in stale {
                     group.addTask {
                         let url = URL(fileURLWithPath: item.path, isDirectory: true)
                         return (item.id, await WorktreePullRequestsReader.read(
                             repoRoot: url, gh: item.gh, branch: item.branch))
                     }
                 }
-                for await (id, pr) in group {
-                    if let pr { computed[id] = pr }
-                }
+                for await (id, result) in group { computed[id] = result }
             }
             return computed
         } apply: { computed in
+            let merged = Self.merge(
+                current: self.pullRequestByID, currentIDs: currentIDs, results: computed)
+            // Stamp the scan clock only for worktrees *definitively* scanned (found/absent, not failed), and
+            // only here — on the winning apply — so an in-flight refresh never marks a worktree fresh before
+            // its result lands, and a transient `gh` failure stays stale for a prompt retry. Prune to live
+            // ids so the clock never outlives its worktrees.
+            for item in stale where merged.scanned.contains(item.id) {
+                self.lastScanByID[item.id] = ScanStamp(branch: item.branch, at: now)
+            }
+            self.lastScanByID = self.lastScanByID.filter { currentIDs.contains($0.key) }
             // Skip a no-op publish so refresh ticks that change nothing don't churn the sidebar.
-            guard computed != self.pullRequestByID else { return }
-            self.pullRequestByID = computed
+            guard merged.map != self.pullRequestByID else { return }
+            self.pullRequestByID = merged.map
         }
+    }
+
+    /// Fold a queried batch into the PR map. Rebuilds from `current` — keeping worktrees not in `results`
+    /// (the fresh-skipped ones) and dropping any no longer in `currentIDs` (removed worktrees) — then
+    /// applies each queried result: a `found` PR updates, a definitive `absent` clears the row, and a
+    /// `failed` read leaves the last-known value so a transient `gh` error doesn't blank the line. Returns
+    /// the new map plus the ids `found`/`absent` (definitively scanned), so the caller stamps only those
+    /// fresh. Pure, so the merge is unit-testable without the detached task or a clock.
+    nonisolated static func merge(
+        current: [Workspace.ID: WorktreePullRequest],
+        currentIDs: Set<Workspace.ID>,
+        results: [Workspace.ID: WorktreePullRequestsReader.ReadResult]
+    ) -> (map: [Workspace.ID: WorktreePullRequest], scanned: Set<Workspace.ID>) {
+        var next = current.filter { currentIDs.contains($0.key) }
+        var scanned: Set<Workspace.ID> = []
+        for (id, result) in results {
+            switch result {
+            case .found(let pr):
+                next[id] = pr
+                scanned.insert(id)
+            case .absent:
+                next.removeValue(forKey: id)
+                scanned.insert(id)
+            case .failed:
+                break // keep the carried-forward value; leave it stale so the next refresh retries
+            }
+        }
+        return (next, scanned)
     }
 
     /// Manually re-discover one worktree's PR now (the row's "Check PR state" override): re-query its
@@ -79,15 +154,20 @@ final class WorktreePullRequestDetector: ObservableObject {
     func recheck(_ worktree: Workspace, branch: String) async {
         let token = refresher.tick()
         let url = URL(fileURLWithPath: worktree.expandedPath, isDirectory: true)
-        let pr = await WorktreePullRequestsReader.read(
+        let result = await WorktreePullRequestsReader.read(
             repoRoot: url, gh: worktree.resolvedGhCommand, branch: branch)
         // A bulk `refresh` (or a later recheck) started during our `await` has superseded us — drop this
         // stale result rather than clobbering the newer map.
         guard refresher.isCurrent(token) else { return }
-        if let pr {
+        switch result {
+        case .found(let pr):
             pullRequestByID[worktree.id] = pr
-        } else {
+        case .absent:
             pullRequestByID.removeValue(forKey: worktree.id)
+        case .failed:
+            return // a failed manual re-check leaves the row as-is rather than blanking it
         }
+        // A definitive re-check is a fresh scan, so a refresh right after doesn't immediately re-query it.
+        lastScanByID[worktree.id] = ScanStamp(branch: branch, at: Date())
     }
 }

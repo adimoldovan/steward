@@ -11,6 +11,15 @@ import Foundation
 /// `PATH`, the same reason and mechanism `ExternalApps` launches `code` that way — a GUI-launched macOS
 /// app otherwise inherits only a minimal `PATH` that excludes Homebrew's `/opt/homebrew/bin`.
 ///
+/// The interactive flag (`-i`) is load-bearing and can't be dropped: many setups add Homebrew to `PATH`
+/// (`brew shellenv`) — or define a tool as a shell function/alias (`fizzy`, an aliased `gh`) — only in
+/// `.zshrc`, which a non-interactive login shell doesn't source, so without `-i` the tool comes back
+/// "command not found" (f-227). Sourcing `.zshrc` is the cost that made this the "entering a worktree
+/// lags typing" hot path: ~0.2s of CPU per spawn, fanned out one process per worktree. That's addressed
+/// upstream instead — the per-worktree freshness guard (`StewardSettings.worktreeScanFreshnessSeconds`)
+/// keeps a worktree add / app-refocus from re-spawning `gh` for every worktree — not by trimming this
+/// shell. (The rc chatter `-i` can print on stdout is why `jsonSlice` exists.)
+///
 /// The command runs with the workspace as its working directory, so a repo-aware tool (`gh`) discovers
 /// the repo itself — no remote URL parsing here. Nothing in this type is GitHub-specific; it's a plain
 /// login-shell runner (formerly `GitHubCLI`, generalized in #95).

@@ -78,13 +78,17 @@ struct WorkspaceListView: View {
     /// list loading/changing, the app returning to the foreground, and after a real branch change — but
     /// never on the noisy `.git` watcher (a `gh` call is network-heavy) and never on a timer. Matched by
     /// branch, so it's fed `branchDetector.branchByID`.
-    @StateObject private var pullRequestDetector = WorktreePullRequestDetector()
+    @StateObject private var pullRequestDetector = WorktreePullRequestDetector(
+        freshnessThreshold: StewardSettings.current.worktreeScanFreshnessSeconds)
 
     /// Polls the GitHub Actions CI status of each worktree whose branch has an *open* PR (f-118) so its
     /// row can show a green/yellow/red dot leading the PR line. Unlike the PR detector this one runs
     /// a timer (CI changes during a run); it's fed the branch map and the PR map so it only polls open-PR
     /// worktrees, and it's paused while the app is inactive.
-    @StateObject private var ciStatusDetector = WorktreeCIStatusDetector()
+    @StateObject private var ciStatusDetector = WorktreeCIStatusDetector(
+        baseTick: StewardSettings.current.ciPollBaseTickSeconds,
+        settledSweepEveryTicks: StewardSettings.current.ciSettledSweepEveryTicks,
+        freshnessThreshold: StewardSettings.current.worktreeScanFreshnessSeconds)
 
     /// Watches each top-level repo's `.git` so a branch renamed/switched in a terminal *inside the
     /// app* refreshes the sidebar labels — the lifecycle refresh points above miss it because the
@@ -95,7 +99,8 @@ struct WorkspaceListView: View {
     /// Fast-forward-pulls a workspace's branch from origin when it becomes active (f-103). Driven from
     /// the same `onAppear`/selection/foreground hooks that refresh git status; it throttles and runs the
     /// pull off-main itself, so calling `activate` on every tick is cheap.
-    @StateObject private var autoPull = AutoPullCoordinator()
+    @StateObject private var autoPull = AutoPullCoordinator(
+        minInterval: StewardSettings.current.autoPullMinIntervalSeconds)
 
     /// The worktree whose branch the rename sheet is editing (#72), or nil when the sheet is closed.
     /// Drives the `.sheet(item:)` presentation; `RenameBranchSheet` owns the field's live text itself.

@@ -39,20 +39,41 @@ enum WorktreePullRequestsReader {
         "--json \(jsonFields) --limit 100"
     }
 
-    /// Read the PR `repoRoot`'s `branch` belongs to, or nil when it has none. Any failure (not a GitHub
-    /// repo, `gh` missing/unauthenticated, timeout, unparseable output) also yields nil — the row simply
-    /// shows no PR line, never an error. Runs `gh` off the main thread and resumes on the caller's actor.
-    static func read(repoRoot: URL, gh: String, branch: String) async -> WorktreePullRequest? {
+    /// The three outcomes a read can have, kept distinct so a caller can tell "this branch genuinely has
+    /// no PR" (clear the row) from "the query failed" (keep the last-known PR rather than blanking it on a
+    /// transient `gh` error). The freshness guard (f-227) relies on this: only a *definitive* scan
+    /// (`found`/`absent`) marks the worktree fresh, so a `failed` read is retried on the next refresh
+    /// instead of being cached as "no PR" for the whole window.
+    enum ReadResult: Equatable {
+        /// Queried OK; the branch has this PR.
+        case found(WorktreePullRequest)
+        /// Queried OK; the branch has no PR.
+        case absent
+        /// Couldn't determine (not a GitHub repo, `gh` missing/unauthenticated, timeout, non-zero exit, or
+        /// unparseable output).
+        case failed
+    }
+
+    /// Read the PR `repoRoot`'s `branch` belongs to. Runs `gh` off the main thread and resumes on the
+    /// caller's actor. See `ReadResult` for why failure is distinguished from a genuinely-absent PR.
+    static func read(repoRoot: URL, gh: String, branch: String) async -> ReadResult {
         switch await LoginShellCLI.run(listCommand(gh: gh, branch: branch), workingDirectory: repoRoot) {
         case .launchFailed, .timedOut:
-            return nil
+            return .failed
         case .completed(let status, let stdout, _):
-            guard status == 0 else { return nil }
-            // Raw stdout first (the clean case), then a bracket-slice fallback for a login-interactive
-            // shell that prepends rc-file chatter on stdout (see `LoginShellCLI.jsonSlice`).
-            let prs = parse(stdout) ?? parse(LoginShellCLI.jsonSlice(of: stdout)) ?? []
-            return best(prs)
+            return classify(status: status, stdout: stdout)
         }
+    }
+
+    /// Turn a completed `gh` run into a `ReadResult`. A non-zero exit is `.failed`; status-0 output that
+    /// decodes as neither raw JSON nor the bracket-slice fallback (a shell that prepends rc-file chatter,
+    /// see `LoginShellCLI.jsonSlice`) is also `.failed` — don't let garbage masquerade as "no PR" and clear
+    /// the row; a clean parse is `.found` when it has a best PR, else `.absent`. Pure, so the classification
+    /// is unit-testable without shelling out.
+    static func classify(status: Int32, stdout: Data) -> ReadResult {
+        guard status == 0 else { return .failed }
+        guard let prs = parse(stdout) ?? parse(LoginShellCLI.jsonSlice(of: stdout)) else { return .failed }
+        return best(prs).map(ReadResult.found) ?? .absent
     }
 
     /// Pick the one PR the row should show from a branch's PRs. A reused branch can carry several PRs

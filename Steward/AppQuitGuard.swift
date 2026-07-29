@@ -11,6 +11,16 @@ import AppKit
 /// dropped edits without asking.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// On first launch, drop a documented default `settings.json` (f-227) so the polling knobs are visible
+    /// and editable rather than an invisible defaults-only config. Idempotent — skipped once the file
+    /// exists. Skipped entirely when a throwaway config path is set (UI tests, via `STEWARD_CONFIG_PATH`),
+    /// so a test run never writes the user's real `~/.config/steward`.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if ProcessInfo.processInfo.environment["STEWARD_CONFIG_PATH"]?.isEmpty ?? true {
+            StewardSettings.createFileIfAbsent()
+        }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let reply = SaveChangesGuard.confirmTermination(
             dirtyDocuments: WorkspaceFilesManager.shared.dirtyDocuments,
