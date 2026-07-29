@@ -21,15 +21,16 @@ enum WorktreeCIStatusReader {
     /// statuses (reduced to the dot); `state` drives the Merged/Closed badge; `reviews` carries the PR's full
     /// review history, reduced to the "approved by me" glyph (f-198); `number`/`title`/`url`/`headRefName` let
     /// the poll republish a complete, fresher `WorktreePullRequest` — the row prefers the poll's PR over the
-    /// discovered one, so dropping `title` here would blank the title (f-191) on the next tick. `--json` makes
-    /// `gh` emit the machine-readable object `parse` decodes.
+    /// discovered one, so dropping `title` here would blank the title (f-191) on the next tick, and dropping
+    /// `author` would blank the caption's author (f-237) the same way. `--json` makes `gh` emit the
+    /// machine-readable object `parse` decodes.
     ///
     /// `reviews` (full history), not `latestReviews`: on a **cross-repo (fork) PR** GitHub's GraphQL
     /// `latestReviews`/`latestOpinionatedReviews` silently omit a genuine approval (observed on a WordPress
     /// fork PR — `reviews` listed the reviewer's `APPROVED`, but `latestReviews` returned only an unrelated
     /// `COMMENTED`), so the glyph never lit. The full `reviews` list carries the approval reliably; we reduce
     /// it to the viewer's own latest verdict ourselves (see `PullRequestChecks.approvedByViewer`).
-    static let jsonFields = "number,title,url,headRefName,state,statusCheckRollup,reviews"
+    static let jsonFields = "number,title,url,headRefName,state,author,statusCheckRollup,reviews"
 
     /// View PR `number`'s state and check rollup. `gh` is the per-workspace `resolvedGhCommand` (e.g.
     /// `ghe` for enterprise). Pure, so it's unit-testable without shelling out.
@@ -103,6 +104,8 @@ struct PullRequestChecks: Decodable {
     let url: URL
     let headRefName: String
     let state: WorktreePullRequestState
+    /// Who opened the PR (f-237). Optional like the pane's: `gh` emits a null author for a ghost user.
+    let author: GitHubPullRequest.Author?
     let statusCheckRollup: [Lenient<CIStatusCheck>]
 
     /// The PR's full review history (`gh`'s `reviews`), reduced to "did I approve" (f-198). Per-element-
@@ -114,7 +117,8 @@ struct PullRequestChecks: Decodable {
     /// The fresh PR value for the row (`#NNN <title>` line, Merged/Closed badge, "Open Pull Request" menu).
     var pullRequest: WorktreePullRequest {
         WorktreePullRequest(
-            number: number, title: title, url: url, headRefName: headRefName, state: state)
+            number: number, title: title, url: url, headRefName: headRefName, state: state,
+            author: author)
     }
 
     /// The GitHub Actions dot status, or nil for no dot. Only an *open* PR gets a dot: a merged/closed
@@ -139,7 +143,8 @@ struct PullRequestChecks: Decodable {
     func approvedByViewer(login: String?) -> Bool {
         guard state == .open, let login else { return false }
         let mine = (reviews?.decodedValues(of: "review") ?? [])
-            .filter { $0.author?.login == login && $0.isOpinionated }
+            // Case-insensitively: GitHub logins are, and `gh api user`'s casing needn't match the review's.
+            .filter { $0.author?.login.caseInsensitiveCompare(login) == .orderedSame && $0.isOpinionated }
         guard let latest = mine.max(by: { ($0.submittedAt ?? "") < ($1.submittedAt ?? "") }) else {
             return false
         }
@@ -151,9 +156,11 @@ struct PullRequestChecks: Decodable {
 /// reduction needs are decoded; the rest are ignored. Field names match `gh`'s JSON keys so a plain
 /// `JSONDecoder` maps them.
 struct PullRequestReview: Decodable, Equatable, Sendable {
-    /// The reviewer. Optional because `gh` reports a null author for a review left by a deleted ("ghost")
-    /// account — such a review just can't match my login, so it's harmless rather than a decode failure.
-    let author: Author?
+    /// The reviewer, matched against the authenticated user's login to spot *my* approval. Optional because
+    /// `gh` reports a null author for a review left by a deleted ("ghost") account — such a review just
+    /// can't match my login, so it's harmless rather than a decode failure. Same one-key `{login}` shape
+    /// `gh` gives a PR's author, so it shares that type.
+    let author: GitHubPullRequest.Author?
 
     /// The verdict, as `gh`'s uppercase token — `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, `DISMISSED`,
     /// `PENDING`. Kept a raw `String` (not an enum) so a token GitHub adds later can't fail the decode; only
@@ -171,10 +178,5 @@ struct PullRequestReview: Decodable, Equatable, Sendable {
     /// GitHub's `latestOpinionatedReviews`.
     var isOpinionated: Bool {
         state == "APPROVED" || state == "CHANGES_REQUESTED" || state == "DISMISSED"
-    }
-
-    /// The reviewer's GitHub login, matched against the authenticated user's to spot *my* approval.
-    struct Author: Decodable, Equatable, Sendable {
-        let login: String
     }
 }

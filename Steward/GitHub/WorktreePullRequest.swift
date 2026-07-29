@@ -28,6 +28,12 @@ struct WorktreePullRequest: Equatable, Decodable, Sendable {
     /// Whether the PR is open, merged, or closed — drives the state badge leading the PR line
     /// (none for open, `Merged`, or `Closed`) so a merged PR is marked rather than hidden (f-119).
     let state: WorktreePullRequestState
+
+    /// Who opened the PR (f-237), shown on the row's caption line beside the directory — so a worktree
+    /// checked out on someone else's PR says whose. Nil for a ghost/deleted user (`gh` emits a null
+    /// author then). Reuses the pane model's `Author` — same `gh` JSON shape, same one decoded key. A
+    /// `var` so the memberwise init defaults it to nil for callers that don't carry an author.
+    var author: GitHubPullRequest.Author?
 }
 
 /// A worktree PR's lifecycle state, decoded from `gh`'s uppercase `state` key. An open PR needs no

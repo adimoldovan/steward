@@ -94,4 +94,81 @@ final class WorktreeLabelsTests: XCTestCase {
         XCTAssertNil(labels.pullRequest)
         XCTAssertNil(labels.pullRequestTitle)
     }
+
+    // MARK: - Pull request author (f-237)
+
+    /// Someone else's PR names its author on the caption line, beside the directory — kept a separate
+    /// field from `secondary` so the row can truncate the folder name without cutting the login.
+    func testAuthorAccompaniesTheDirectoryCaption() {
+        let labels = WorktreeLabels(
+            pullRequestNumber: 237, pullRequestTitle: "Add the PR author", pullRequestAuthor: "octocat",
+            viewerLogin: "adimoldovan", branch: "add-pr-author", directory: "pr-237")
+
+        XCTAssertEqual(labels.secondary, "pr-237")
+        XCTAssertEqual(labels.pullRequestAuthor, "octocat")
+    }
+
+    /// With the directory line collapsed (branch == folder) the author still shows — it's the caption on
+    /// its own, not a suffix to a folder name that happens to differ.
+    func testAuthorShowsWhenDirectoryCollapses() {
+        let labels = WorktreeLabels(
+            pullRequestNumber: 237, pullRequestAuthor: "octocat", viewerLogin: "adimoldovan",
+            branch: "happy-otter", directory: "happy-otter")
+
+        XCTAssertNil(labels.secondary)
+        XCTAssertEqual(labels.pullRequestAuthor, "octocat")
+    }
+
+    /// My own PR — nearly every worktree — doesn't name me. GitHub logins are case-insensitive, so a
+    /// differently-cased login is still me.
+    func testOwnAuthorIsDropped() {
+        for login in ["adimoldovan", "AdiMoldovan"] {
+            let labels = WorktreeLabels(
+                pullRequestNumber: 237, pullRequestAuthor: login, viewerLogin: "adimoldovan",
+                branch: "add-pr-author", directory: "pr-237")
+
+            XCTAssertNil(labels.pullRequestAuthor, "expected \(login) to read as me")
+            XCTAssertEqual(labels.secondary, "pr-237")
+        }
+    }
+
+    /// While the viewer login is unresolved the author is withheld, not shown: "is this me?" can't be
+    /// answered yet, and showing every author on launch only to retract my own a tick later would flicker
+    /// a name onto every row.
+    func testUnknownViewerWithholdsTheAuthor() {
+        let labels = WorktreeLabels(
+            pullRequestNumber: 237, pullRequestAuthor: "octocat", branch: "b", directory: "d")
+
+        XCTAssertNil(labels.pullRequestAuthor)
+        XCTAssertEqual(labels.secondary, "d")
+    }
+
+    /// A blank author (which `gh` shouldn't return) is dropped rather than rendering as a stray separator.
+    func testBlankAuthorIsDropped() {
+        for blank in ["", "   ", "\n"] {
+            let labels = WorktreeLabels(
+                pullRequestNumber: 237, pullRequestAuthor: blank, viewerLogin: "adimoldovan",
+                branch: "b", directory: "d")
+
+            XCTAssertNil(labels.pullRequestAuthor, "expected \(blank.debugDescription) to be dropped")
+        }
+    }
+
+    /// An author login is trimmed, like the title.
+    func testAuthorIsTrimmed() {
+        let labels = WorktreeLabels(
+            pullRequestNumber: 237, pullRequestAuthor: "  octocat\n", viewerLogin: "adimoldovan",
+            branch: "b", directory: "d")
+
+        XCTAssertEqual(labels.pullRequestAuthor, "octocat")
+    }
+
+    /// An author without a number has no PR to belong to, so it's ignored — matching how a bare title is.
+    func testAuthorWithoutNumberIsIgnored() {
+        let labels = WorktreeLabels(
+            pullRequestAuthor: "octocat", viewerLogin: "adimoldovan", branch: "b", directory: "d")
+
+        XCTAssertNil(labels.pullRequestAuthor)
+        XCTAssertEqual(labels.secondary, "d")
+    }
 }

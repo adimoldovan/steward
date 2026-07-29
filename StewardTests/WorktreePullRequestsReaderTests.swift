@@ -111,6 +111,24 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
         XCTAssertNil(WorktreePullRequestsReader.parse(""))
     }
 
+    // MARK: - author (f-237)
+
+    /// The author decodes off `gh`'s nested object, so the row can name whoever opened the PR. A null
+    /// author (a deleted "ghost" account) decodes to nil rather than dropping the element — the PR line
+    /// still shows, just without a name.
+    func testParsesAuthorIncludingGhost() {
+        let json = """
+        [
+          {"number": 1, "title": "One", "url": "https://example.com/1",
+           "headRefName": "a", "state": "OPEN", "author": {"login": "octocat"}},
+          {"number": 2, "title": "Two", "url": "https://example.com/2",
+           "headRefName": "b", "state": "OPEN", "author": null}
+        ]
+        """
+
+        XCTAssertEqual(WorktreePullRequestsReader.parse(json)?.map { $0.author?.login }, ["octocat", nil])
+    }
+
     // MARK: - best tiebreak
 
     /// One PR on the branch is the common case: it's picked straight through; none yields nil (no PR
@@ -192,6 +210,7 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
         XCTAssertTrue(command.contains("--json \(WorktreePullRequestsReader.jsonFields)"))
         XCTAssertTrue(WorktreePullRequestsReader.jsonFields.contains("state"))
         XCTAssertTrue(WorktreePullRequestsReader.jsonFields.contains("title"))
+        XCTAssertTrue(WorktreePullRequestsReader.jsonFields.contains("author"))
         XCTAssertFalse(command.contains("--repo"))
     }
 

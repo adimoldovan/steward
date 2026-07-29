@@ -499,7 +499,11 @@ struct WorkspaceListView: View {
                     ? { store.setWorkStatus($0, for: worktree.id) } : nil,
                 // "Approved by me" (f-198), from the same poll as the CI dot/badge — drives the approved
                 // glyph that replaces the manual status glyph.
-                isApprovedByViewer: poll?.approvedByViewer ?? false
+                isApprovedByViewer: poll?.approvedByViewer ?? false,
+                // My login on this worktree's GitHub host, so the row can drop the PR author when the PR
+                // is my own (f-237). Nil until the host's `gh api user` lands (primed by the CI detector's
+                // refresh for every host with a PR-carrying worktree), which withholds the author meanwhile.
+                viewerLogin: ciStatusDetector.viewerLoginByGh[worktree.resolvedGhCommand]
             )
         }
     }
@@ -1496,14 +1500,20 @@ private struct WorktreeRow: View {
     /// so in steady state only the approved glyph shows.
     let isApprovedByViewer: Bool
 
+    /// The authenticated GitHub login on this worktree's host, or nil while it's unresolved — used only to
+    /// keep my *own* login off the caption (f-237), since almost every worktree carries my own PR.
+    let viewerLogin: String?
+
     /// Observed so the row's status color tracks this worktree's own session, like `WorkspaceRow`.
     @ObservedObject private var sessions = TerminalSessionManager.shared
 
     /// The row's PR/branch/directory lines — a `#NNN <title>` line when the branch has a PR (f-116,
-    /// f-191), the branch, plus the directory name only when it differs (#72).
+    /// f-191), the branch, plus the directory name only when it differs (#72) and the PR's author when
+    /// it isn't me (f-237).
     private var labels: WorktreeLabels {
         WorktreeLabels(
             pullRequestNumber: pullRequest?.number, pullRequestTitle: pullRequest?.title,
+            pullRequestAuthor: pullRequest?.author?.login, viewerLogin: viewerLogin,
             branch: branch, directory: worktree.name)
     }
 
@@ -1519,7 +1529,7 @@ private struct WorktreeRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 // The PR line (f-116) sits above the branch and shares its style — same font, and the
                 // same running-status color (f-204), so the two read as one identity block that mutes
-                // or lights up together; only the directory is the caption.
+                // or lights up together; only the caption line below (directory, author) is smaller.
                 // A merged/closed PR keeps the line and gains a tinted state badge (f-119) rather than
                 // vanishing. `labels.pullRequest` is non-nil exactly when `pullRequest` is, so the badge's
                 // inner `if let` on the state always resolves alongside it.
@@ -1575,12 +1585,43 @@ private struct WorktreeRow: View {
                             ? status.accessibilityLabel(for: labels.primary) : labels.primary)
                     AutoPullStatusIndicator(status: autoPullStatus)
                 }
-                if let secondary = labels.secondary {
-                    Text(secondary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                // The caption: the directory name when it differs from the branch (#72), and the PR's
+                // author when the PR isn't mine (f-237) — either can stand alone. Two `Text`s rather than
+                // one joined string so the folder name keeps its middle truncation without the login being
+                // cut through the middle too. The author holds layout priority: it's the less guessable of
+                // the two (the folder is also on the row's "Copy Path"), so a narrow sidebar should eat the
+                // folder name first — even in the rare case of a login long enough (`github-actions[bot]`)
+                // to leave it an ellipsis.
+                if labels.secondary != nil || labels.pullRequestAuthor != nil {
+                    HStack(spacing: 4) {
+                        if let secondary = labels.secondary {
+                            Text(secondary)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        if let author = labels.pullRequestAuthor {
+                            if labels.secondary != nil {
+                                Text("·")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                                    // Priority with the author it introduces, so compression eats the
+                                    // folder name rather than ellipsizing the separator itself.
+                                    .layoutPriority(1)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(author)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .layoutPriority(1)
+                                // A bare login reads as a second folder name otherwise — to VoiceOver
+                                // always, and to the eye when the directory line collapsed.
+                                .accessibilityLabel("Opened by \(author)")
+                                .help("Pull request opened by \(author)")
+                        }
+                    }
                 }
             }
 

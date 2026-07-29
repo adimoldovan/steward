@@ -272,6 +272,21 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertEqual(checks?.pullRequest.title, "Pull PR title with the PR number")
     }
 
+    /// The poll's republished PR carries the author through (f-237), for the same reason as the title:
+    /// the row prefers the poll, so an author dropped here would blank the caption on the next tick.
+    /// Output without the field (an older poll) leaves it nil rather than failing the decode.
+    func testPolledPullRequestCarriesTheAuthor() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 237, headRef: "pr-author", state: "OPEN", rollup: "", author: "octocat"))
+
+        XCTAssertEqual(checks?.pullRequest.author?.login, "octocat")
+
+        let withoutAuthor = WorktreeCIStatusReader.parse(viewJSON(
+            number: 237, headRef: "pr-author", state: "OPEN", rollup: ""))
+
+        XCTAssertNil(withoutAuthor?.pullRequest.author)
+    }
+
     /// A merged (or closed) PR gets no dot even with a failing check: its CI is historical and the row
     /// shows a badge instead (f-118/f-119). `ciStatus` is nil while `state` still decodes for the badge.
     func testMergedPRHasNoDot() {
@@ -356,6 +371,16 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
             reviews: review(login: "me", state: "APPROVED")))
 
         XCTAssertFalse(checks?.approvedByViewer(login: nil) ?? true)
+    }
+
+    /// My review matches my login case-insensitively — GitHub logins are, and `gh api user`'s casing needn't
+    /// match the review's, which would otherwise silently drop the glyph.
+    func testApprovedMatchesLoginCaseInsensitively() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "",
+            reviews: review(login: "AdiMoldovan", state: "APPROVED")))
+
+        XCTAssertTrue(checks?.approvedByViewer(login: "adimoldovan") ?? false)
     }
 
     /// A merged/closed PR doesn't light the glyph even if I approved it: its badge already marks it, so
@@ -467,8 +492,9 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertTrue(command.contains("--json \(WorktreeCIStatusReader.jsonFields)"))
         XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("statusCheckRollup"))
         XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("state"))
-        // The poll republishes the row's PR, so it must re-read the title too (f-191).
+        // The poll republishes the row's PR, so it must re-read the title (f-191) and author (f-237) too.
         XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("title"))
+        XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("author"))
         // And the full review history the "approved by me" glyph reduces (f-198) — `reviews`, not
         // `latestReviews`, which omits fork-PR approvals.
         XCTAssertTrue(WorktreeCIStatusReader.jsonFields.contains("reviews"))
@@ -538,6 +564,82 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertEqual(items.map(\.id).sorted(), ["wt-a", "wt-b"])
         XCTAssertEqual(Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.number) }),
                        ["wt-a": 1, "wt-b": 2])
+    }
+
+    // MARK: - loginHosts scoping (f-237: the sidebar needs my login wherever a PR shows)
+
+    /// The viewer login is resolved for every host with a PR-carrying worktree, *including* merged/closed
+    /// ones — wider than the open-PR poll set. Without a login the row can't tell my own PR from someone
+    /// else's, so a workspace whose PRs have all merged would otherwise name me on every row forever. One
+    /// entry per gh command, keyed exactly as the sidebar looks it up (`resolvedGhCommand`).
+    func testLoginHostsCoversSettledPRsAndDedupesByGhCommand() {
+        let merged = worktree(id: "wt-merged", parent: "repo")
+        let settledOnly = WorktreeCIStatusDetector.loginHosts(
+            [merged], pullRequests: ["wt-merged": pr(number: 2, head: "m", state: .merged)])
+
+        // The whole point: a workspace with no *open* PR left — nothing to poll — still resolves a login.
+        XCTAssertEqual(settledOnly, [merged.resolvedGhCommand: merged.expandedPath])
+
+        let workspaces = [merged, worktree(id: "wt-open", parent: "repo"),
+                          worktree(id: "wt-nopr", parent: "repo")]
+        let prs = [
+            "wt-merged": pr(number: 2, head: "merged-branch", state: .merged),
+            "wt-open": pr(number: 11, head: "open-branch", state: .open),
+        ]
+
+        // Two PR-carrying worktrees on one host is still one `gh api user`; a PR-less one adds nothing.
+        XCTAssertEqual(
+            Array(WorktreeCIStatusDetector.loginHosts(workspaces, pullRequests: prs).keys),
+            [merged.resolvedGhCommand])
+    }
+
+    /// A host resolves in an *open*-PR worktree's directory when it has one: that's the path the poll is
+    /// about to run `gh pr view` in, so it's the one with evidence of still existing — a settled worktree
+    /// removed outside the app would leave a stale path whose `gh api user` can only fail.
+    func testLoginHostsPrefersAnOpenPRWorktreePath() {
+        let settled = worktree(id: "wt-merged", parent: "repo")
+        let open = worktree(id: "wt-open", parent: "repo")
+        let prs = [
+            "wt-merged": pr(number: 2, head: "merged-branch", state: .merged),
+            "wt-open": pr(number: 11, head: "open-branch", state: .open),
+        ]
+
+        // Both orders: the open one is picked whether or not it comes first.
+        for workspaces in [[settled, open], [open, settled]] {
+            let hosts = WorktreeCIStatusDetector.loginHosts(workspaces, pullRequests: prs)
+
+            XCTAssertEqual(hosts[open.resolvedGhCommand], open.expandedPath)
+        }
+    }
+
+    /// A plain worktree (f-189) is skipped like it is in the poll set: it shares a non-git folder, so
+    /// there's no repo there to ask who I am.
+    func testLoginHostsSkipsPlainWorktrees() {
+        var plain = worktree(id: "wt-plain", parent: "repo")
+        plain.plainWorktree = true
+        let prs = ["wt-plain": pr(number: 1, head: "a", state: .open)]
+
+        XCTAssertTrue(WorktreeCIStatusDetector.loginHosts([plain], pullRequests: prs).isEmpty)
+    }
+
+    /// A per-workspace gh override (e.g. `ghe`) is its own host with its own login, so an enterprise
+    /// worktree resolves separately from a github.com one. A parentless workspace is skipped, like the
+    /// poll set — it isn't a worktree.
+    func testLoginHostsSeparatesGhOverridesAndSkipsParentless() {
+        var enterprise = worktree(id: "wt-ghe", parent: "repo")
+        enterprise.ghCommand = "ghe"
+        let workspaces = [worktree(id: "wt", parent: "repo"), enterprise,
+                          Workspace(id: "repo", name: "Repo", path: "~/repo")]
+        let prs = [
+            "wt": pr(number: 1, head: "a", state: .open),
+            "wt-ghe": pr(number: 2, head: "b", state: .open),
+            "repo": pr(number: 3, head: "main", state: .open),
+        ]
+
+        let hosts = WorktreeCIStatusDetector.loginHosts(workspaces, pullRequests: prs)
+
+        XCTAssertEqual(hosts.keys.sorted(), ["gh", "ghe"])
+        XCTAssertEqual(hosts["ghe"], enterprise.expandedPath)
     }
 
     // MARK: - applyPoll (stop-on-settle + snapshot retention)
@@ -741,12 +843,14 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
     /// non-empty, so the default leaves the field *absent* — exercising the older/no-reviews output.
     private func viewJSON(
         number: Int, headRef: String, state: String, rollup: String, title: String = "A PR",
-        reviews: String = ""
+        author: String? = nil, reviews: String = ""
     ) -> String {
         let reviewsField = reviews.isEmpty ? "" : ", \"reviews\": [\(reviews)]"
+        let authorField = author.map { ", \"author\": {\"login\": \"\($0)\"}" } ?? ""
         return """
         {"number": \(number), "title": "\(title)", "url": "https://example.com/\(number)",
-         "headRefName": "\(headRef)", "state": "\(state)", "statusCheckRollup": [\(rollup)]\(reviewsField)}
+         "headRefName": "\(headRef)", "state": "\(state)", \
+        "statusCheckRollup": [\(rollup)]\(authorField)\(reviewsField)}
         """
     }
 

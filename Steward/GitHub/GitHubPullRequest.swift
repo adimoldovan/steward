@@ -41,8 +41,9 @@ struct GitHubPullRequest: Identifiable, Equatable, Decodable {
     var reference: String { "#\(number)" }
 
     /// A PR's author. Only `login` is decoded — the id/type/url `gh` also emits aren't shown, and
-    /// extra JSON keys are ignored by `Decodable`.
-    struct Author: Equatable, Decodable {
+    /// extra JSON keys are ignored by `Decodable`. `Sendable` because `WorktreePullRequest` reuses it
+    /// and is carried across actors by the off-main worktree readers.
+    struct Author: Equatable, Decodable, Sendable {
         let login: String
     }
 
