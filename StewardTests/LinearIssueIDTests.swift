@@ -24,5 +24,7 @@ final class LinearIssueIDTests: XCTestCase {
         XCTAssertFalse(LinearIssueID.isValid("ENG-12-3")) // extra hyphen in the number
         XCTAssertFalse(LinearIssueID.isValid("EN G-1"))   // space in the key
         XCTAssertFalse(LinearIssueID.isValid("ENG-12a"))  // non-digit in the number
+        XCTAssertFalse(LinearIssueID.isValid("ENGÉ-12"))  // non-ASCII letter in the key
+        XCTAssertFalse(LinearIssueID.isValid("ENG-١٢"))   // non-ASCII digits in the number
     }
 }

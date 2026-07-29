@@ -18,16 +18,10 @@ enum LinearIssueID {
     /// key, a single hyphen, then one or more digits (`ENG-123`, `ABC2-45`). Rejects blanks, a missing
     /// number, extra hyphens, and stray characters — so the tab's Look Up / Create stays disabled until
     /// the entry is plausibly an id. Not a guarantee the issue exists; only the fetch tells us that.
+    /// Both segments stay ASCII-only, matching real Linear team keys — so a non-ASCII letter or digit
+    /// doesn't slip through this pre-filter. Hence `[0-9]` and not `\d`, which is Unicode-aware and would
+    /// accept `ENG-١٢`; the key is `A-Z` because it's matched against the upper-cased `normalized(_:)`.
     static func isValid(_ identifier: String) -> Bool {
-        let value = normalized(identifier)
-        guard let hyphen = value.firstIndex(of: "-") else { return false }
-        let key = value[value.startIndex..<hyphen]
-        let number = value[value.index(after: hyphen)...]
-        guard !key.isEmpty, !number.isEmpty else { return false }
-        // ASCII-only, matching real Linear team keys (and the ASCII-digit number check below) — so a
-        // non-ASCII letter/digit doesn't slip through this pre-filter.
-        guard key.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return false }
-        // The number segment must be all digits — which also rules out a second hyphen landing here.
-        return number.allSatisfy { $0.isASCII && $0.isNumber }
+        normalized(identifier).wholeMatch(of: /[A-Z0-9]+-[0-9]+/) != nil
     }
 }
