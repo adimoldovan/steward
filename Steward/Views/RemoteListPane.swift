@@ -16,11 +16,126 @@ struct RemoteListMessage: Equatable {
     let message: String
 }
 
+/// Caches what a `RemoteListPane` learned from a CLI, per source identity, so re-entering a workspace
+/// within the freshness window renders from memory instead of re-running `gh`/`git`/`fizzy`. Both of the
+/// pane's reads go through it: the item list, and the header's browse-link target.
+/// Switching selection rebuilds `WorkspaceView` from scratch (`.id(workspace.id)` in `WorkspaceListView`),
+/// which resets the pane's `@State` and re-runs its `.task` — so without this every visit to a workspace
+/// re-ran the CLI. Same policy as the sidebar's per-worktree scan guard (f-227), on its own window
+/// (`remoteListFreshnessSeconds`): these are repo-wide lists refreshed by hand, so they go stale slower
+/// than the sidebar's per-worktree badges.
+///
+/// A failed read (`.unavailable`) isn't cached and *drops* any entry for that source, so a transient `gh`
+/// error retries on the next visit — and a stale success can't paper over the failure the pane is showing.
+/// A manual refresh (and the throttled foreground refresh) bypasses the cache by `evict`ing the source's
+/// entry before re-running the read, so the pane never has to decide, mid-read, whether it was asked for a
+/// fresh one.
+///
+/// The window is absolute, not sliding: a hit doesn't re-date the entry, so bouncing between two
+/// workspaces can't keep a list alive indefinitely — it still ages out and re-reads.
+///
+/// There's no size eviction (no LRU, no cap). The key space is bounded by the panes that exist — they're
+/// hidden on linked worktrees and non-git workspaces (`WorkspaceView.middleColumn`) — so it's a handful of
+/// lists per process, each capped by its reader's `--limit`. An archived workspace's list is the only
+/// thing that lingers, and only for the process lifetime.
+@MainActor
+enum RemoteListCache {
+    private static var entries: [Key: (at: Date, value: Any)] = [:]
+
+    /// A source identity plus the stored value's type — `[Item]` for a list, `URL` for a browse link. The
+    /// panes build their identity strings independently and in different formats (`IssuesViewSource` /
+    /// `GitHubPullRequestsView`), so the type is what keeps a future pane that happens to pick a colliding
+    /// string out of another's entries, and what lets one identity hold both of its reads. The `as?` cast
+    /// alone can't do the first job: an *empty* array casts to any element type, and an empty list ("no
+    /// open issues") is exactly what's worth caching.
+    private struct Key: Hashable {
+        let identity: String
+        let valueType: ObjectIdentifier
+    }
+
+    private static func key<Value>(_ identity: String, _: Value.Type) -> Key {
+        Key(identity: identity, valueType: ObjectIdentifier(Value.self))
+    }
+
+    /// The stored value for `identity` when the entry is younger than `threshold`, else nil (read again).
+    /// A zero `threshold` disables the cache outright.
+    private static func fresh<Value>(
+        _ identity: String, _ type: Value.Type, now: Date, threshold: TimeInterval
+    ) -> Value? {
+        guard threshold > 0,
+              let entry = entries[key(identity, type)],
+              now.timeIntervalSince(entry.at) < threshold,
+              let value = entry.value as? Value else { return nil }
+        return value
+    }
+
+    /// How long a resolved browse-link target stays fresh. Far longer than the list's window because the
+    /// value barely changes: a repo's `origin` remote, or a Fizzy board's account-scoped URL. Neither is
+    /// in the identity — the board *id* is, but a rename or an account change isn't, and `origin` isn't at
+    /// all — so this window, not the key, is what eventually picks up a `git remote set-url`. An hour of
+    /// linking the old repo after a remote edit is worth not spawning a login shell per workspace visit.
+    /// Not a settings knob: there's nothing here worth tuning.
+    static let browseURLFreshnessSeconds: TimeInterval = 3600
+
+    /// The cached items for `identity`, or nil to fetch.
+    static func items<Item>(
+        for identity: String,
+        now: Date = Date(),
+        threshold: TimeInterval = StewardSettings.current.remoteListFreshnessSeconds
+    ) -> [Item]? {
+        fresh(identity, [Item].self, now: now, threshold: threshold)
+    }
+
+    /// Record a completed read: a successful list (empty or not) becomes the entry; a failed one clears it,
+    /// so the next visit re-reads rather than resurrecting a list from before the failure.
+    static func record<Item>(_ result: RemoteListResult<Item>, for identity: String, now: Date = Date()) {
+        switch result {
+        case .items(let items): entries[key(identity, [Item].self)] = (now, items)
+        case .unavailable: entries[key(identity, [Item].self)] = nil
+        }
+    }
+
+    /// Drop the cached list for a source, so the next read goes to the CLI. This is how a refresh bypasses
+    /// the cache: the pane evicts before advancing its token, rather than the read having to work out
+    /// whether it was asked for. A no-op when nothing is cached; leaves the browse URL alone, which a
+    /// refresh doesn't re-resolve either.
+    static func evict<Item>(_ identity: String, _: Item.Type) {
+        entries[key(identity, [Item].self)] = nil
+    }
+
+    /// The cached browse-link target for `identity`, or nil to resolve it.
+    static func browseURL(
+        for identity: String,
+        now: Date = Date(),
+        threshold: TimeInterval = browseURLFreshnessSeconds
+    ) -> URL? {
+        fresh(identity, URL.self, now: now, threshold: threshold)
+    }
+
+    /// Record a resolved browse-link target. An *unresolved* one (nil: no origin remote, `fizzy` not
+    /// authenticated or pointed at a bad board) clears the entry instead of replacing it — the same policy
+    /// as a failed list read, so the link comes back on the next visit once the cause is fixed rather than
+    /// staying missing for the hour.
+    ///
+    /// The cost of that choice: a workspace whose link *never* resolves re-runs the resolve on every visit,
+    /// which for a misconfigured Fizzy board is a login-shell spawn. Accepted rather than adding a negative
+    /// TTL — the alternative hides a fixed board id or a fresh `fizzy` login for an hour, and the case only
+    /// arises while a workspace is misconfigured.
+    static func recordBrowseURL(_ url: URL?, for identity: String, now: Date = Date()) {
+        guard let url else {
+            entries[key(identity, URL.self)] = nil
+            return
+        }
+        entries[key(identity, URL.self)] = (now, url)
+    }
+}
+
 /// The shared shell for the workspace's bottom-row "list of remote things" panes: the issues pane (#34,
 /// #95, #96) and the pull-requests pane (#76). Both list items that live on a remote service (GitHub /
 /// Fizzy), not the local filesystem, so neither refreshes off the `FileSystemWatcher`: the pane loads once
-/// when it appears, refreshes on the header button (which advances `refreshToken`), and refetches when the
-/// app returns to the foreground (f-184).
+/// when it appears (or from `RemoteListCache`, when a recent visit already read it), refreshes on the
+/// header button (which advances `refreshToken`), and refetches when the app returns to the foreground
+/// (f-184).
 ///
 /// Everything that used to be copy-pasted between the two views lives here once — the header (icon, title,
 /// count badge, browse link, spinner, refresh button), the load/empty/unavailable content switch, the
@@ -104,27 +219,67 @@ struct RemoteListPane<Item: Identifiable, Row: View>: View {
             // Not configured (#95, Fizzy with no board): fetch nothing. The identity is part of the id, so
             // entering a board id re-runs this and fetches.
             guard let fetch else { return }
+            // A cancelled task's body still runs, so check before writing anything. Task order alone
+            // happens to save us today — bodies enqueue in creation order and the cache branch has no
+            // suspension point — but that branch returns without a fetch, so a superseded hit landing last
+            // would leave the wrong source's list on screen with nothing following to correct it. Cheaper
+            // to guard than to depend on the executor.
+            guard !Task.isCancelled else { return }
+            // A recent visit's list renders straight away rather than re-running the CLI. A refresh doesn't
+            // have to be detected here: `refresh()` has already evicted this source's entry, so the read
+            // below is the only thing left to do.
+            if let cached: [Item] = RemoteListCache.items(for: presentation.identity) {
+                result = .items(cached)
+                loaded = true
+                // An older read for the superseded source may still be in flight (an in-place source
+                // change, #99, doesn't cancel-and-wait). Its result is no longer wanted, so drop the
+                // header's loading state with it rather than leaving the refresh button disabled until
+                // the stale CLI call returns.
+                isLoading = false
+                return
+            }
             isLoading = true
             // Reset the spinner on every exit, including the cancelled early-return below, so a
             // superseded read never leaves `isLoading` stuck true.
             defer { isLoading = false }
             let read = await fetch()
             guard !Task.isCancelled else { return }
+            // Past the cancellation guard, so this is the live source: the identity the closure captured
+            // and the result just read belong together, and a superseded read never gets here to write the
+            // new source's key.
+            RemoteListCache.record(read, for: presentation.identity)
             result = read
             loaded = true
         }
         // Resolve the header's browse URL separately from the fetch (keyed on identity, not the refresh
         // token), so it's resolved once per source and a refresh click doesn't re-run the CLI for it.
         .task(id: presentation.identity) {
-            let url = await browseURL?()
+            // Same cancellation guard as the fetch task, and for the same reason: a cancelled body still
+            // runs, and the cached branch returns without a resolve to correct it.
+            guard !Task.isCancelled else { return }
+            // A source with nothing to link (unconfigured Fizzy) has no link, cached or not — checked
+            // before the cache so the two can't disagree if a future source is non-browsable at an
+            // identity another source browses.
+            guard let browseURL else {
+                resolvedBrowseURL = nil
+                return
+            }
+            // A resolve costs a CLI spawn of its own — cheap for GitHub (`git remote get-url`), a full
+            // login shell for a Fizzy board — so it's cached like the list, on its own long window.
+            if let cached = RemoteListCache.browseURL(for: presentation.identity) {
+                resolvedBrowseURL = cached
+                return
+            }
+            let url = await browseURL()
             // The CLI runners resume even after cancellation (see the fetch task above), so guard against a
             // superseded resolve — an in-place source change — writing the old source's URL over the new.
             guard !Task.isCancelled else { return }
+            RemoteListCache.recordBrowseURL(url, for: presentation.identity)
             resolvedBrowseURL = url
         }
-        // Refetch when the app returns to the foreground (f-184), throttled. Bumping the token supersedes
-        // any in-flight read, exactly like the refresh button.
-        .refreshOnActivation { refreshToken += 1 }
+        // Refetch when the app returns to the foreground (f-184), throttled — the same path as the refresh
+        // button, so it likewise reads past the cache.
+        .refreshOnActivation(refresh)
     }
 
     private var header: some View {
@@ -212,8 +367,11 @@ struct RemoteListPane<Item: Identifiable, Row: View>: View {
         .listStyle(.sidebar)
     }
 
-    /// Re-run the fetch — the refresh button's action. Advancing the token restarts the `.task`.
+    /// Re-run the fetch — the refresh button's action, and the foreground return's. Advancing the token
+    /// restarts the `.task`; evicting first is what makes that restart go to the CLI instead of serving
+    /// the list it's being asked to replace.
     private func refresh() {
+        RemoteListCache.evict(presentation.identity, Item.self)
         refreshToken += 1
     }
 

@@ -1,18 +1,26 @@
 import Foundation
 
-/// App-wide tunables for the sidebar's background git/GitHub polling, stored as
-/// `~/.config/steward/settings.json` — a file separate from `workspaces.json` so the workspace list and
-/// these knobs are hand-edited independently. Every field is optional in the file and falls back to a
-/// sane default, so an absent file (the common case), a partial one, or a hand-edited one still yields a
-/// complete config. Read once at launch (`current`); edits take effect on the next launch.
+/// App-wide tunables for the background git/GitHub work — the sidebar's polling and the workspace panes'
+/// remote lists — stored as `~/.config/steward/settings.json`, a file separate from `workspaces.json` so
+/// the workspace list and these knobs are hand-edited independently. Every field is optional in the file
+/// and falls back to a sane default, so an absent file (the common case), a partial one, or a hand-edited
+/// one still yields a complete config. Read once at launch (`current`); edits take effect on the next
+/// launch.
 ///
-/// These bound how hard the sidebar works when many worktrees are open. The freshness window is the one
-/// that stops a worktree add — or an app-foreground return — from re-querying `gh` for *every* worktree:
-/// a worktree scanned within the window keeps its known PR/CI result instead of being re-scanned.
+/// These bound how often Steward shells out to `gh`. The two freshness windows are the ones that stop the
+/// same fact being re-queried on every trigger: `worktreeScanFreshnessSeconds` keeps a worktree add — or
+/// an app-foreground return — from re-querying `gh` for *every* worktree, and `remoteListFreshnessSeconds`
+/// keeps re-entering a workspace from re-listing its issues and pull requests.
 struct StewardSettings: Equatable {
     /// Seconds a worktree's PR/CI discovery result stays "fresh": within this window a refresh skips the
     /// `gh` query for that worktree and keeps its last result. Zero disables the guard (always re-scan).
     var worktreeScanFreshnessSeconds: TimeInterval
+    /// Seconds a workspace's issues / pull-requests *pane* list stays "fresh": re-entering a workspace
+    /// within this window renders the cached list instead of re-running `gh`/`fizzy` (`RemoteListCache`).
+    /// The panes' refresh button and the foreground refresh always re-read. Zero disables the cache.
+    /// Separate from `worktreeScanFreshnessSeconds` because these are repo-wide lists a person reads and
+    /// refreshes by hand, not the sidebar's per-worktree badges — so they tolerate a much longer window.
+    var remoteListFreshnessSeconds: TimeInterval
     /// Minimum seconds between auto-pulls of the same worktree (f-103).
     var autoPullMinIntervalSeconds: TimeInterval
     /// The CI poll timer's base tick in seconds — a PR with a running check is re-polled this often.
@@ -29,6 +37,7 @@ struct StewardSettings: Equatable {
     /// The values used when no file is present, matching the constants these knobs replaced.
     static let `default` = StewardSettings(
         worktreeScanFreshnessSeconds: 60,
+        remoteListFreshnessSeconds: 300,
         autoPullMinIntervalSeconds: 60,
         ciPollBaseTickSeconds: 30,
         ciSettledSweepEveryTicks: 10,
@@ -49,13 +58,18 @@ struct StewardSettings: Equatable {
     /// asserted in `WorktreeScanFreshnessTests`).
     static let defaultFileContents = """
     {
-      // Steward tunables for the sidebar's background git/GitHub polling (read once at launch).
+      // Steward tunables for its background git/GitHub work (read once at launch).
       // Every key is optional; a missing or invalid value falls back to the default shown here.
       // These values ARE the defaults — edit a number to override it.
 
       // Seconds a worktree's PR/CI scan stays "fresh": within this window, adding a worktree or
       // refocusing the app won't re-run `gh` for a worktree already scanned. 0 = always re-scan.
       "worktreeScanFreshnessSeconds": 60,
+
+      // Seconds the issues / pull-requests panes' lists stay "fresh": within this window, re-entering a
+      // workspace shows the list already read instead of re-running `gh`/`fizzy`. The panes' refresh
+      // button and returning to the app still re-read. 0 = fetch on every visit.
+      "remoteListFreshnessSeconds": 300,
 
       // Minimum seconds between auto-pulls of the same worktree.
       "autoPullMinIntervalSeconds": 60,
@@ -115,6 +129,9 @@ extension StewardSettings: Codable {
         worktreeScanFreshnessSeconds = Self.atLeast(
             0, try c.decodeIfPresent(TimeInterval.self, forKey: .worktreeScanFreshnessSeconds),
             default: d.worktreeScanFreshnessSeconds)
+        remoteListFreshnessSeconds = Self.atLeast(
+            0, try c.decodeIfPresent(TimeInterval.self, forKey: .remoteListFreshnessSeconds),
+            default: d.remoteListFreshnessSeconds)
         autoPullMinIntervalSeconds = Self.atLeast(
             0, try c.decodeIfPresent(TimeInterval.self, forKey: .autoPullMinIntervalSeconds),
             default: d.autoPullMinIntervalSeconds)

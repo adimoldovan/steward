@@ -115,6 +115,7 @@ final class WorktreeScanFreshnessTests: XCTestCase {
         let url = try write(#"""
         {
           "worktreeScanFreshnessSeconds": 0,
+          "remoteListFreshnessSeconds": -1,
           "autoPullMinIntervalSeconds": -5,
           "ciPollBaseTickSeconds": 0,
           "ciSettledSweepEveryTicks": 0,
@@ -123,10 +124,19 @@ final class WorktreeScanFreshnessTests: XCTestCase {
         """#)
         let s = StewardSettings.load(from: url)
         XCTAssertEqual(s.worktreeScanFreshnessSeconds, 0)
+        XCTAssertEqual(
+            s.remoteListFreshnessSeconds, StewardSettings.default.remoteListFreshnessSeconds)
         XCTAssertEqual(s.autoPullMinIntervalSeconds, StewardSettings.default.autoPullMinIntervalSeconds)
         XCTAssertEqual(s.ciPollBaseTickSeconds, StewardSettings.default.ciPollBaseTickSeconds)
         XCTAssertEqual(s.ciSettledSweepEveryTicks, StewardSettings.default.ciSettledSweepEveryTicks)
         XCTAssertEqual(s.maxConcurrentShellQueries, StewardSettings.default.maxConcurrentShellQueries)
+    }
+
+    /// Zero is a valid choice for the pane freshness too — the template documents it as "fetch on every
+    /// visit", so it must decode as 0 rather than folding back to the default like a negative does.
+    func testZeroRemoteListFreshnessIsKept() throws {
+        let url = try write(#"{ "remoteListFreshnessSeconds": 0 }"#)
+        XCTAssertEqual(StewardSettings.load(from: url).remoteListFreshnessSeconds, 0)
     }
 
     /// A sub-second base tick would busy-loop the poll timer, so it folds back to the default rather than
@@ -153,8 +163,9 @@ final class WorktreeScanFreshnessTests: XCTestCase {
         let url = try write(StewardSettings.defaultFileContents)
         XCTAssertEqual(StewardSettings.load(from: url), .default)
 
-        for key in ["worktreeScanFreshnessSeconds", "autoPullMinIntervalSeconds",
-                    "ciPollBaseTickSeconds", "ciSettledSweepEveryTicks", "maxConcurrentShellQueries"] {
+        for key in ["worktreeScanFreshnessSeconds", "remoteListFreshnessSeconds",
+                    "autoPullMinIntervalSeconds", "ciPollBaseTickSeconds", "ciSettledSweepEveryTicks",
+                    "maxConcurrentShellQueries"] {
             XCTAssertTrue(
                 StewardSettings.defaultFileContents.contains("\"\(key)\""),
                 "template is missing key \(key)")
