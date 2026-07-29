@@ -481,6 +481,177 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertFalse(checks?.approvedByViewer(login: "me") ?? true)
     }
 
+    // MARK: - approval (f-236: "approved badge for PRs I authored")
+
+    /// A PR I opened that a reviewer approved lights the same glyph, labelled as my PR's approval rather
+    /// than as a review of mine.
+    func testApprovalOfMyPullRequestWhenAnotherUserApproved() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "", author: "me",
+            reviews: review(login: "reviewer", state: "APPROVED")))
+
+        XCTAssertEqual(checks?.approval(viewerLogin: "me"), .ofViewersPullRequest)
+    }
+
+    /// My own approving review still reads as `.byViewer` — the f-198 case keeps its own label.
+    func testApprovalByViewerTakesTheReviewLabel() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "", author: "someone-else",
+            reviews: review(login: "me", state: "APPROVED")))
+
+        XCTAssertEqual(checks?.approval(viewerLogin: "me"), .byViewer)
+    }
+
+    /// Someone else's PR that a third party approved stays dark: it says nothing about what I have left to
+    /// do, and the glyph would read as my own sign-off.
+    func testNoApprovalWhenAnotherUserApprovedSomeoneElsesPullRequest() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "", author: "someone-else",
+            reviews: review(login: "reviewer", state: "APPROVED")))
+
+        XCTAssertNil(checks?.approval(viewerLogin: "me"))
+    }
+
+    /// Authorship matches case-insensitively too, so `gh api user`'s casing needn't match the PR's author.
+    func testApprovalMatchesAuthorLoginCaseInsensitively() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "", author: "AdiMoldovan",
+            reviews: review(login: "reviewer", state: "APPROVED")))
+
+        XCTAssertEqual(checks?.approval(viewerLogin: "adimoldovan"), .ofViewersPullRequest)
+    }
+
+    /// A reviewer's *latest* verdict is what counts on my PR too: their later request-for-changes supersedes
+    /// their earlier approval.
+    func testNoApprovalWhenTheReviewerLaterRequestedChanges() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "", author: "me",
+            reviews: """
+            \(review(login: "reviewer", state: "APPROVED", submittedAt: "2026-07-27T10:00:00Z")),
+            \(review(login: "reviewer", state: "CHANGES_REQUESTED", submittedAt: "2026-07-27T12:00:00Z"))
+            """))
+
+        XCTAssertNil(checks?.approval(viewerLogin: "me"))
+    }
+
+    /// One reviewer's approval doesn't clear *another's* outstanding request for changes: GitHub summarizes
+    /// that PR as "Changes requested" and blocks the merge under branch protection, so the glyph stays dark.
+    func testNoApprovalWhileAnotherReviewerRequestedChanges() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "", author: "me",
+            reviews: """
+            \(review(login: "blocker", state: "CHANGES_REQUESTED", submittedAt: "2026-07-27T12:00:00Z")),
+            \(review(login: "reviewer", state: "APPROVED", submittedAt: "2026-07-27T10:00:00Z"))
+            """))
+
+        XCTAssertNil(checks?.approval(viewerLogin: "me"))
+    }
+
+    /// Once that blocker withdraws their request (their latest verdict becoming an approval of their own),
+    /// the PR is approved — the reduction tracks each reviewer's *current* stance, not their history.
+    func testApprovalOnceTheBlockingReviewerApproves() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "", author: "me",
+            reviews: """
+            \(review(login: "blocker", state: "CHANGES_REQUESTED", submittedAt: "2026-07-27T12:00:00Z")),
+            \(review(login: "blocker", state: "APPROVED", submittedAt: "2026-07-27T14:00:00Z"))
+            """))
+
+        XCTAssertEqual(checks?.approval(viewerLogin: "me"), .ofViewersPullRequest)
+    }
+
+    /// A reviewer's approval that was dismissed (a fresh push under "dismiss stale reviews") no longer counts
+    /// — `DISMISSED` is opinionated, so it supersedes their approval without blocking the PR either. Written
+    /// as a *single* review whose `state` reads `DISMISSED`, which is how GitHub reports it: the dismissal
+    /// mutates the existing review in place rather than appending a second one.
+    func testNoApprovalWhenTheReviewersApprovalWasDismissed() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "", author: "me",
+            reviews: review(login: "reviewer", state: "DISMISSED", submittedAt: "2026-07-27T10:00:00Z")))
+
+        XCTAssertNil(checks?.approval(viewerLogin: "me"))
+    }
+
+    /// And a dismissal doesn't *block* either — one reviewer's approval stands while another's review sits
+    /// dismissed, which is what GitHub shows too.
+    func testApprovalWhenOneReviewerApprovedAndAnothersWasDismissed() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "", author: "me",
+            reviews: """
+            \(review(login: "reviewer", state: "APPROVED", submittedAt: "2026-07-27T10:00:00Z")),
+            \(review(login: "dismissed", state: "DISMISSED", submittedAt: "2026-07-27T12:00:00Z"))
+            """))
+
+        XCTAssertEqual(checks?.approval(viewerLogin: "me"), .ofViewersPullRequest)
+    }
+
+    /// My own approval still wins the label on someone else's PR even while another reviewer blocks it: the
+    /// `.byViewer` reading is about *my* verdict, so the blocking rule (which governs my own PRs) doesn't
+    /// reach it.
+    func testApprovalByViewerWinsWhileAnotherReviewerBlocks() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "", author: "someone-else",
+            reviews: """
+            \(review(login: "me", state: "APPROVED", submittedAt: "2026-07-27T10:00:00Z")),
+            \(review(login: "blocker", state: "CHANGES_REQUESTED", submittedAt: "2026-07-27T12:00:00Z"))
+            """))
+
+        XCTAssertEqual(checks?.approval(viewerLogin: "me"), .byViewer)
+    }
+
+    /// A ghost *author* (`gh` emits a null author for a deleted account) can't be matched to my login, so an
+    /// approved PR of theirs stays dark rather than reading as mine.
+    func testNoApprovalWhenThePullRequestAuthorIsAGhost() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "",
+            reviews: review(login: "reviewer", state: "APPROVED")))
+
+        XCTAssertNotNil(checks)
+        XCTAssertNil(checks?.approval(viewerLogin: "me"))
+    }
+
+    /// A merged/closed PR of mine doesn't light the glyph either — its badge already marks it, matching the
+    /// f-198 gate.
+    func testNoApprovalOfMyPullRequestOnceMerged() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "MERGED", rollup: "", author: "me",
+            reviews: review(login: "reviewer", state: "APPROVED")))
+
+        XCTAssertNil(checks?.approval(viewerLogin: "me"))
+    }
+
+    /// An unresolved viewer login reads as no approval: neither "did I approve this" nor "is this mine" is
+    /// answerable without knowing who I am.
+    func testNoApprovalWhenViewerLoginUnknown() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "", author: "me",
+            reviews: review(login: "reviewer", state: "APPROVED")))
+
+        XCTAssertNil(checks?.approval(viewerLogin: nil))
+    }
+
+    /// A ghost *reviewer* (`"author": null` on the review) can't be attributed to anyone, so their verdict is
+    /// dropped rather than counted as an approval of my PR — and it must not crash the reduction.
+    func testNoApprovalFromAGhostReviewer() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "", author: "me",
+            reviews: """
+            {"author": null, "state": "APPROVED"}
+            """))
+
+        XCTAssertNotNil(checks)
+        XCTAssertNil(checks?.approval(viewerLogin: "me"))
+    }
+
+    /// A PR of mine with only comments (no opinionated verdict) isn't approved.
+    func testNoApprovalWhenMyPullRequestOnlyHasComments() {
+        let checks = WorktreeCIStatusReader.parse(viewJSON(
+            number: 1, headRef: "b", state: "OPEN", rollup: "", author: "me",
+            reviews: review(login: "reviewer", state: "COMMENTED")))
+
+        XCTAssertNil(checks?.approval(viewerLogin: "me"))
+    }
+
     // MARK: - command
 
     /// The command views one PR by number (`gh pr view <number>`, no `--repo`) and asks for the state and
@@ -813,13 +984,14 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         WorktreeCIStatusDetector.Item(id: id, repoPath: "~/wt/\(id)", gh: "gh", number: number)
     }
 
-    /// A `WorktreeCIPoll` with the given PR state and dot status (and, optionally, the approved-by-me flag).
+    /// A `WorktreeCIPoll` with the given PR state and dot status. Unapproved: the scheduling these polls
+    /// feed (`dueItems`) keys off the dot, never the approval.
     private func poll(
-        number: Int, state: WorktreePullRequestState, ci: WorktreeCIStatus?, approved: Bool = false
+        number: Int, state: WorktreePullRequestState, ci: WorktreeCIStatus?
     ) -> WorktreeCIPoll {
         WorktreeCIPoll(
             pullRequest: pr(number: number, head: "b\(number)", state: state),
-            ciStatus: ci, approvedByViewer: approved)
+            ciStatus: ci, approval: nil)
     }
 
     /// A GitHub Actions check run (non-empty `workflowName`) with the given lifecycle/result.
