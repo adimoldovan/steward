@@ -224,9 +224,9 @@ struct ChangedFilesView: View {
         .modifier(BranchHeaderContextMenu(
             enabled: isNamedBranch,
             inFlight: branchActionInFlight,
-            onFetch: { performBranchAction { await GitSyncService.fetch(in: $0) } },
-            onPull: { performBranchAction { await GitSyncService.pull(in: $0) } },
-            onPush: { performBranchAction { await GitSyncService.push(in: $0) } }))
+            onFetch: { perform(tracksProgress: true) { await GitSyncService.fetch(in: $0) } },
+            onPull: { perform(tracksProgress: true) { await GitSyncService.pull(in: $0) } },
+            onPush: { perform(tracksProgress: true) { await GitSyncService.push(in: $0) } }))
     }
 
     /// A pill showing how many local commits haven't been pushed to the upstream (#81): an up-arrow
@@ -404,18 +404,11 @@ struct ChangedFilesView: View {
         perform { await GitStageService.discard(pending.status, staged: pending.staged, in: $0) }
     }
 
-    /// Run a branch-header network action (fetch/pull/push, f-176), tracking its in-flight state so the
-    /// header shows a spinner and the menu disables while it runs.
-    private func performBranchAction(
-        _ operation: @escaping (URL) async -> Result<Void, GitActionError>
-    ) {
-        perform(tracksProgress: true, operation)
-    }
-
     /// Run a git action against the repository root, then either force a status re-read (success) or
     /// surface its message (failure). A no-op if the root isn't known yet — actions only originate from
     /// rows or the branch header, which exist only once a status read has found the root. Pass
-    /// `tracksProgress` for the slow network actions so `branchActionInFlight` drives the header spinner.
+    /// `tracksProgress` for the slow branch-header network actions (fetch/pull/push, f-176) so
+    /// `branchActionInFlight` drives the header spinner and disables the menu while one runs.
     private func perform(
         tracksProgress: Bool = false,
         _ operation: @escaping (URL) async -> Result<Void, GitActionError>
