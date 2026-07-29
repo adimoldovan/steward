@@ -719,7 +719,13 @@ private struct LabeledTerminalPane: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            StatusDot(color: statusColor, label: statusLabel)
+            // The header keeps a status dot even though the sidebar rows traded theirs for a colored
+            // row name (f-204): it reports this one pane's own process, including a startup failure,
+            // next to that pane's start/stop controls — not the workspace-level state.
+            Circle()
+                .fill(statusColor)
+                .frame(width: 8, height: 8)
+                .accessibilityLabel(statusLabel)
             Text(title)
                 .font(.callout.weight(.semibold))
             // The program's OSC-set title (f-184) as secondary context — e.g. the shell's cwd or a
