@@ -219,7 +219,9 @@ final class SaveChangesGuardTests: XCTestCase {
         XCTAssertEqual(SaveChangesGuard.saveButtonTitle(for: [one]), "Save")
 
         let two = try await dirtyDocument("b", edited: "b+", name: "Other.md")
-        XCTAssertTrue(SaveChangesGuard.messageText(for: [one, two]).contains("2 files"))
+        let message = SaveChangesGuard.messageText(for: [one, two])
+        XCTAssertTrue(message.contains("2 files"))
+        XCTAssertTrue(message.contains("before quitting?"), "the default action is quit-specific")
         XCTAssertEqual(SaveChangesGuard.saveButtonTitle(for: [one, two]), "Save All")
     }
 

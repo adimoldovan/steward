@@ -40,7 +40,8 @@ enum WorkspaceDeletionGuard {
         dirtyDocuments: [FileDocument],
         summary: DeletionSummary,
         present: @MainActor ([FileDocument]) -> SaveChangesGuard.Choice = presentDeleteAlert,
-        resolveConflict: @MainActor (FileDocument) -> SaveChangesGuard.ConflictChoice = presentConflictAlert,
+        resolveConflict: @MainActor (FileDocument) -> SaveChangesGuard.ConflictChoice
+            = SaveChangesGuard.presentConflictAlert,
         onSaveFailure: @MainActor ([FileDocument.SaveFailure]) -> Void = presentSaveFailureAlert,
         confirmClean: @MainActor (DeletionSummary) -> Bool = presentDeleteCleanAlert
     ) -> Bool {
@@ -81,21 +82,12 @@ enum WorkspaceDeletionGuard {
 
     // MARK: - Wording
 
-    /// The alert title: name the single file (mirroring #23 and the quit alert) or count when several
-    /// dirty buffers belong to the workspace being deleted. Pure/`static` so it's testable headlessly.
+    /// The delete alert title: the quit guard's wording with "deleting" in place of "quitting" — the
+    /// only thing that ever differed. No "the workspace" in the plural form: a root delete cascades to
+    /// its worktree children (each its own workspace with its own buffers), so the dirty set can span
+    /// several workspaces. Pure/`static` so it's testable headlessly.
     static func messageText(for documents: [FileDocument]) -> String {
-        if documents.count == 1 {
-            return "Do you want to save the changes you made to \(documents[0].url.lastPathComponent)?"
-        }
-        // No "the workspace" here: a root delete cascades to its worktree children (each its own
-        // workspace with its own buffers), so the dirty set can span several workspaces.
-        return "You have unsaved changes in \(documents.count) files. Do you want to save them before "
-            + "deleting?"
-    }
-
-    /// "Save" for one file, "Save All" for several — matching the message wording.
-    static func saveButtonTitle(for documents: [FileDocument]) -> String {
-        documents.count == 1 ? "Save" : "Save All"
+        SaveChangesGuard.messageText(for: documents, action: "deleting")
     }
 
     /// The clean-removal prompt title (f-172): name the single workspace and its worktree count, or count
@@ -141,7 +133,7 @@ enum WorkspaceDeletionGuard {
         alert.messageText = messageText(for: documents)
         alert.informativeText = "Deleting the workspace will discard your changes if you don’t save them."
         // Order matters: the first button is the default (Return) and the last we add is leftmost.
-        alert.addButton(withTitle: saveButtonTitle(for: documents))
+        alert.addButton(withTitle: SaveChangesGuard.saveButtonTitle(for: documents))
         alert.addButton(withTitle: "Cancel")
         let discard = alert.addButton(withTitle: "Don’t Save")
         // Tag "Don't Save" as destructive so it reads as the dangerous choice (matches #23 / the quit alert).
@@ -221,30 +213,6 @@ enum WorkspaceDeletionGuard {
         switch alert.runModal() {
         case .alertSecondButtonReturn: return true
         default: return false
-        }
-    }
-
-    /// Show the native conflict alert for one file that changed on disk during a delete save (Fizzy
-    /// f-87) and map the clicked button to a `ConflictChoice`. Action-neutral wording, so it reads the
-    /// same as the quit conflict alert. `fileprivate` for the same reason as `presentDeleteAlert`.
-    fileprivate static func presentConflictAlert(for document: FileDocument) -> SaveChangesGuard.ConflictChoice {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        let name = document.url.lastPathComponent
-        alert.messageText = "“\(name)” changed on disk."
-        alert.informativeText = "Its contents changed since you started editing. Overwrite it with "
-            + "your version, or keep the version on disk and discard your edits?"
-        // Order matters: the first button is the default (Return) and the last we add is leftmost.
-        alert.addButton(withTitle: "Overwrite")
-        alert.addButton(withTitle: "Cancel")
-        let keepDisk = alert.addButton(withTitle: "Keep Disk Version")
-        // Tag "Keep Disk Version" as destructive — it drops the buffer's unsaved edits.
-        keepDisk.hasDestructiveAction = true
-
-        switch alert.runModal() {
-        case .alertFirstButtonReturn: return .overwrite
-        case .alertThirdButtonReturn: return .keepDisk
-        default: return .cancel
         }
     }
 

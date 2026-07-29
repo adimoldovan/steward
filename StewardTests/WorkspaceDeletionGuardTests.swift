@@ -165,17 +165,15 @@ final class WorkspaceDeletionGuardTests: XCTestCase {
     }
 
     /// The alert wording adapts to the dirty-file count: a single file is named, several are counted,
-    /// the copy speaks of *deleting* (not quitting), and the save button label matches.
+    /// and the copy speaks of *deleting* (not quitting) even though it reuses the quit guard's helper.
     func testAlertWordingAdaptsToCount() async throws {
         let one = try await dirtyDocument("a", edited: "a+", name: "Notes.md")
         XCTAssertTrue(WorkspaceDeletionGuard.messageText(for: [one]).contains("Notes.md"))
-        XCTAssertEqual(WorkspaceDeletionGuard.saveButtonTitle(for: [one]), "Save")
 
         let two = try await dirtyDocument("b", edited: "b+", name: "Other.md")
         let message = WorkspaceDeletionGuard.messageText(for: [one, two])
         XCTAssertTrue(message.contains("2 files"))
         XCTAssertTrue(message.contains("before deleting?"), "wording is delete-specific, not quit")
-        XCTAssertEqual(WorkspaceDeletionGuard.saveButtonTitle(for: [one, two]), "Save All")
     }
 
     /// The clean-removal wording (f-172) names the single workspace, pluralizes its worktree count, and

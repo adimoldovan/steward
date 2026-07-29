@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let reply = SaveChangesGuard.confirmTermination(
             dirtyDocuments: WorkspaceFilesManager.shared.dirtyDocuments,
             present: SaveChangesGuard.presentQuitAlert,
-            resolveConflict: SaveChangesGuard.presentQuitConflictAlert,
+            resolveConflict: SaveChangesGuard.presentConflictAlert,
             onSaveFailure: SaveChangesGuard.presentSaveFailureAlert
         )
         // A vetoed quit clears any pending restart (card-#115): if the user hit Restart then cancelled
@@ -64,17 +64,18 @@ enum SaveChangesGuard {
         case cancel
     }
 
-    /// What the user picked in a per-file save-conflict alert during a quit save — the file changed on
-    /// disk under its unsaved buffer (Fizzy f-87).
+    /// What the user picked in a per-file save-conflict alert during a Save All — the file changed on
+    /// disk under its unsaved buffer (Fizzy f-87). Shared by every guard that saves before a
+    /// destructive action: quit here, and deleting a workspace (f-82).
     enum ConflictChoice {
         /// Write the buffer over the external change.
         case overwrite
-        /// Keep the on-disk version and let the quit proceed for this file. The in-memory buffer isn't
-        /// rewritten (a synchronous quit can't run the async disk-reload), so it stays dirty — moot once
-        /// the process exits, and left for the user to reconcile only if a *later* file's conflict
-        /// cancels the quit.
+        /// Keep the on-disk version and stop blocking the action on this file. The in-memory buffer
+        /// isn't rewritten (a synchronous save can't run the async disk-reload), so it stays dirty —
+        /// moot on quit once the process exits, and left for the user to reconcile only if a *later*
+        /// file's conflict aborts the action.
         case keepDisk
-        /// Stop and veto the quit, leaving everything as-is.
+        /// Stop and abort the action, leaving everything as-is.
         case cancel
     }
 
@@ -182,9 +183,9 @@ enum SaveChangesGuard {
     /// `Choice`. Run modally from `applicationShouldTerminate`, the standard synchronous pattern for
     /// a quit guard (simpler than `.terminateLater` + a sheet, and the app isn't mid-document-edit).
     ///
-    /// `fileprivate`, not `static func` exposed to tests: these two methods *are* the AppKit UI shell
-    /// and can't run headlessly, so the tested contract is the pure helpers above (`confirmTermination`,
-    /// `saveAll`, `messageText`, `saveButtonTitle`). Only `AppDelegate` — in this file — calls them.
+    /// `fileprivate`, not `static func` exposed to tests: this method *is* the AppKit UI shell and
+    /// can't run headlessly, so the tested contract is the pure helpers (`confirmTermination`,
+    /// `saveAll`, `messageText`, `saveButtonTitle`). Only `AppDelegate` — in this file — calls it.
     fileprivate static func presentQuitAlert(for documents: [FileDocument]) -> Choice {
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -204,11 +205,12 @@ enum SaveChangesGuard {
         }
     }
 
-    /// Show the native conflict alert for one file that changed on disk during a quit save (Fizzy
-    /// f-87) and map the clicked button to a `ConflictChoice`. Run modally, like `presentQuitAlert`.
-    /// `fileprivate` for the same reason: it's the AppKit UI shell, tested only through the pure
-    /// `saveAll`/`confirmTermination` helpers above.
-    fileprivate static func presentQuitConflictAlert(for document: FileDocument) -> ConflictChoice {
+    /// Show the native conflict alert for one file that changed on disk during a save (Fizzy f-87) and
+    /// map the clicked button to a `ConflictChoice`. Run modally, like `presentQuitAlert`. The wording
+    /// is action-neutral, so the workspace-delete guard (f-82) uses it as-is rather than keeping a
+    /// byte-identical copy. Not `fileprivate` for that reason; it's still the AppKit UI shell, tested
+    /// only through the pure `saveAll`/`confirmTermination` helpers above.
+    static func presentConflictAlert(for document: FileDocument) -> ConflictChoice {
         let alert = NSAlert()
         alert.alertStyle = .warning
         let name = document.url.lastPathComponent
@@ -282,12 +284,14 @@ enum SaveChangesGuard {
         return "\(lead)\(consequence) These files still have unsaved edits: \(names)."
     }
 
-    /// The alert title: name the single file (mirroring #23) or count when several are dirty.
-    static func messageText(for documents: [FileDocument]) -> String {
+    /// The alert title: name the single file (mirroring #23) or count when several are dirty. `action`
+    /// is the destructive action about to drop the edits — "quitting" here, "deleting" for the
+    /// workspace-delete guard (f-82), which is the only thing that differed between the two copies.
+    static func messageText(for documents: [FileDocument], action: String = "quitting") -> String {
         if documents.count == 1 {
             return "Do you want to save the changes you made to \(documents[0].url.lastPathComponent)?"
         }
-        return "You have unsaved changes in \(documents.count) files. Do you want to save them before quitting?"
+        return "You have unsaved changes in \(documents.count) files. Do you want to save them before \(action)?"
     }
 
     /// "Save" for one file, "Save All" for several — matching the message wording.
