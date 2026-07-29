@@ -53,6 +53,7 @@ final class WorktreeBranchDetector: ObservableObject {
         } apply: { computed in
             // Skip a no-op publish so refresh ticks that change nothing don't churn the sidebar.
             guard computed != self.branchByID else { return }
+            Diag.log.debug("publish branch n=\(computed.count, privacy: .public)")
             self.branchByID = computed
         }
     }

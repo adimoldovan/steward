@@ -15,10 +15,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// and editable rather than an invisible defaults-only config. Idempotent — skipped once the file
     /// exists. Skipped entirely when a throwaway config path is set (UI tests, via `STEWARD_CONFIG_PATH`),
     /// so a test run never writes the user's real `~/.config/steward`.
+    /// Logs a `warning` whenever the main thread goes unresponsive long enough to drop terminal frames
+    /// (f-227) — cheap enough to leave on, and the first thing to check if UI-lag reports recur. See `Diag`.
+    private let stallMonitor = MainThreadStallMonitor()
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if ProcessInfo.processInfo.environment["STEWARD_CONFIG_PATH"]?.isEmpty ?? true {
             StewardSettings.createFileIfAbsent()
         }
+        stallMonitor.start()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

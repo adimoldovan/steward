@@ -15,10 +15,12 @@ import Foundation
 /// (`brew shellenv`) — or define a tool as a shell function/alias (`fizzy`, an aliased `gh`) — only in
 /// `.zshrc`, which a non-interactive login shell doesn't source, so without `-i` the tool comes back
 /// "command not found" (f-227). Sourcing `.zshrc` is the cost that made this the "entering a worktree
-/// lags typing" hot path: ~0.2s of CPU per spawn, fanned out one process per worktree. That's addressed
-/// upstream instead — the per-worktree freshness guard (`StewardSettings.worktreeScanFreshnessSeconds`)
-/// keeps a worktree add / app-refocus from re-spawning `gh` for every worktree — not by trimming this
-/// shell. (The rc chatter `-i` can print on stdout is why `jsonSlice` exists.)
+/// lags typing" hot path: ~0.2s of CPU per spawn, fanned out one process per worktree. Rather than trim
+/// the shell, three things bound that cost so it can't starve the main-thread terminal: the per-worktree
+/// freshness guard (`StewardSettings.worktreeScanFreshnessSeconds`) stops a worktree add / app-refocus
+/// from re-spawning for every worktree; `limiter` caps how many spawn at once (the first scan, where the
+/// guard can't help because nothing is fresh yet); and each runs at `.utility` so it yields to the UI.
+/// (The rc chatter `-i` can print on stdout is why `jsonSlice` exists.)
 ///
 /// The command runs with the workspace as its working directory, so a repo-aware tool (`gh`) discovers
 /// the repo itself — no remote URL parsing here. Nothing in this type is GitHub-specific; it's a plain
@@ -41,11 +43,26 @@ enum LoginShellCLI {
     /// reader's timeout message can name the same figure.
     static let timeout: TimeInterval = 30
 
-    /// Run `command` through a login-interactive shell in `workingDirectory`. Runs off the main thread
-    /// and resumes on the caller's actor, so the result can drive UI directly.
+    /// Caps how many login shells run concurrently across all callers, sized from `StewardSettings`
+    /// (f-227). The sidebar detectors fan out one `gh` per worktree, and each spawn is a login-interactive
+    /// shell that sources `.zshrc` (~0.2s CPU); without a cap the first scan after launch starts one for
+    /// every worktree at once and starves the main-thread terminal. Read once — a setting change needs a
+    /// relaunch, like the other tunables.
+    ///
+    /// The budget is shared by *every* caller, including the user-facing issues/PR panes — so opening a
+    /// pane mid-first-scan can queue its `gh` read behind a few detector reads (a sub-second wait at the
+    /// default cap). That's deliberate: a single global cap is what bounds total CPU; a pane read jumping
+    /// the queue would need a priority tier that isn't worth the complexity here.
+    private static let limiter = AsyncSemaphore(StewardSettings.current.maxConcurrentShellQueries)
+
+    /// Run `command` through a login-interactive shell in `workingDirectory`, holding one of the limited
+    /// concurrency slots for the duration. Runs off the main thread and resumes on the caller's actor, so
+    /// the result can drive UI directly.
     static func run(_ command: String, workingDirectory: URL) async -> Run {
-        let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
-        return await runShell(shell: shell, command: command, workingDirectory: workingDirectory)
+        await limiter.withSlot {
+            let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+            return await runShell(shell: shell, command: command, workingDirectory: workingDirectory)
+        }
     }
 
     /// Turn a CLI's stderr (on a non-zero exit) into a one-line empty-state message. The tools write a
@@ -107,7 +124,10 @@ enum LoginShellCLI {
             arguments: ["-l", "-i", "-c", command],
             directory: workingDirectory,
             timeout: timeout,
-            standardInput: .null
+            standardInput: .null,
+            // Background sidebar decoration — spawn below the UI so the shell's `.zshrc` CPU yields to the
+            // main-thread terminal rather than competing with it (f-227).
+            qos: .utility
         ))
         switch outcome {
         case .launchFailed:

@@ -115,6 +115,7 @@ final class WorktreePullRequestDetector: ObservableObject {
             self.lastScanByID = self.lastScanByID.filter { currentIDs.contains($0.key) }
             // Skip a no-op publish so refresh ticks that change nothing don't churn the sidebar.
             guard merged.map != self.pullRequestByID else { return }
+            Diag.log.debug("publish pr n=\(merged.map.count, privacy: .public)")
             self.pullRequestByID = merged.map
         }
     }

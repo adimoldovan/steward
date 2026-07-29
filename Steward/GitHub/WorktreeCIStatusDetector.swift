@@ -253,7 +253,10 @@ final class WorktreeCIStatusDetector: ObservableObject {
                 guard !gated.fresh.isEmpty else { return }
                 let next = Self.applyPoll(computed: gated.fresh, into: self.pollByID, items: self.latestItems)
                 self.latestItems = next.items
-                if next.pollByID != self.pollByID { self.pollByID = next.pollByID }
+                if next.pollByID != self.pollByID {
+                    Diag.log.debug("publish ci n=\(next.pollByID.count, privacy: .public)")
+                    self.pollByID = next.pollByID
+                }
             }
         }
     }

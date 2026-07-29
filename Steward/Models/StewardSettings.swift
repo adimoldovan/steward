@@ -21,12 +21,18 @@ struct StewardSettings: Equatable {
     /// 10 × 30s = 5 min.
     var ciSettledSweepEveryTicks: Int
 
+    /// How many `gh`/`fizzy` login-shell spawns may run at once across all the sidebar detectors. Bounds
+    /// the first-scan burst (one login-interactive shell per worktree, ~0.2s CPU each) so it doesn't
+    /// saturate the cores the terminal renders on. Kept small deliberately.
+    var maxConcurrentShellQueries: Int
+
     /// The values used when no file is present, matching the constants these knobs replaced.
     static let `default` = StewardSettings(
         worktreeScanFreshnessSeconds: 60,
         autoPullMinIntervalSeconds: 60,
         ciPollBaseTickSeconds: 30,
-        ciSettledSweepEveryTicks: 10)
+        ciSettledSweepEveryTicks: 10,
+        maxConcurrentShellQueries: 4)
 
     /// Default file location: `~/.config/steward/settings.json`, alongside `workspaces.json`.
     static var defaultURL: URL {
@@ -59,7 +65,11 @@ struct StewardSettings: Equatable {
       "ciPollBaseTickSeconds": 30,
 
       // A settled-but-open PR is re-polled once every this-many base ticks (10 x 30s = 5 min).
-      "ciSettledSweepEveryTicks": 10
+      "ciSettledSweepEveryTicks": 10,
+
+      // How many `gh`/`fizzy` login-shell spawns may run at once across the sidebar detectors. Bounds
+      // the first-scan burst so it doesn't saturate the cores the terminal renders on.
+      "maxConcurrentShellQueries": 4
     }
 
     """
@@ -116,6 +126,11 @@ extension StewardSettings: Codable {
         ciSettledSweepEveryTicks = Self.atLeastInt(
             1, try c.decodeIfPresent(Int.self, forKey: .ciSettledSweepEveryTicks),
             default: d.ciSettledSweepEveryTicks)
+        // Floor at 1, ceil at 32: below 1 is nonsense, and a value in the dozens already reinstates the
+        // unbounded burst this cap exists to prevent — so a fat-fingered `1000` can't defeat it.
+        maxConcurrentShellQueries = min(32, Self.atLeastInt(
+            1, try c.decodeIfPresent(Int.self, forKey: .maxConcurrentShellQueries),
+            default: d.maxConcurrentShellQueries))
     }
 
     /// `value` when present and `>= minimum`, else `fallback`. Folds the missing-key and invalid-value

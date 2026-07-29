@@ -117,7 +117,8 @@ final class WorktreeScanFreshnessTests: XCTestCase {
           "worktreeScanFreshnessSeconds": 0,
           "autoPullMinIntervalSeconds": -5,
           "ciPollBaseTickSeconds": 0,
-          "ciSettledSweepEveryTicks": 0
+          "ciSettledSweepEveryTicks": 0,
+          "maxConcurrentShellQueries": 0
         }
         """#)
         let s = StewardSettings.load(from: url)
@@ -125,6 +126,7 @@ final class WorktreeScanFreshnessTests: XCTestCase {
         XCTAssertEqual(s.autoPullMinIntervalSeconds, StewardSettings.default.autoPullMinIntervalSeconds)
         XCTAssertEqual(s.ciPollBaseTickSeconds, StewardSettings.default.ciPollBaseTickSeconds)
         XCTAssertEqual(s.ciSettledSweepEveryTicks, StewardSettings.default.ciSettledSweepEveryTicks)
+        XCTAssertEqual(s.maxConcurrentShellQueries, StewardSettings.default.maxConcurrentShellQueries)
     }
 
     /// A sub-second base tick would busy-loop the poll timer, so it folds back to the default rather than
@@ -136,6 +138,13 @@ final class WorktreeScanFreshnessTests: XCTestCase {
             StewardSettings.default.ciPollBaseTickSeconds)
     }
 
+    /// An absurd concurrency cap is clamped to the ceiling, so a fat-fingered value can't reinstate the
+    /// unbounded first-scan burst the cap exists to prevent.
+    func testMaxConcurrentShellQueriesClampedToCeiling() throws {
+        let url = try write(#"{ "maxConcurrentShellQueries": 1000 }"#)
+        XCTAssertEqual(StewardSettings.load(from: url).maxConcurrentShellQueries, 32)
+    }
+
     /// The auto-created file (first-launch template) must parse back to exactly `.default` — the guard
     /// that its commented values don't drift from the constants they document. The value check alone
     /// wouldn't catch a *dropped* key (lenient decode fills it from `.default`), so also assert every key
@@ -145,7 +154,7 @@ final class WorktreeScanFreshnessTests: XCTestCase {
         XCTAssertEqual(StewardSettings.load(from: url), .default)
 
         for key in ["worktreeScanFreshnessSeconds", "autoPullMinIntervalSeconds",
-                    "ciPollBaseTickSeconds", "ciSettledSweepEveryTicks"] {
+                    "ciPollBaseTickSeconds", "ciSettledSweepEveryTicks", "maxConcurrentShellQueries"] {
             XCTAssertTrue(
                 StewardSettings.defaultFileContents.contains("\"\(key)\""),
                 "template is missing key \(key)")

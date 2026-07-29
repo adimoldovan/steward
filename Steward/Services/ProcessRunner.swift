@@ -56,6 +56,11 @@ enum ProcessRunner {
         var standardInput: StandardInput = .inherit
         var standardOutput: StandardOutput = .capture
         var standardError: StandardError = .capture
+        /// Priority for the launch: the queue the process is spawned/awaited on, its pipe drains, and the
+        /// child's own `qualityOfService`. Defaults to `.userInitiated` (a user is usually waiting on a git
+        /// read); the background discovery fan-out passes `.utility` so its many `gh` spawns yield to the
+        /// main-thread terminal rather than starving it (f-227).
+        var qos: DispatchQoS.QoSClass = .userInitiated
 
         init(
             executableURL: URL,
@@ -65,7 +70,8 @@ enum ProcessRunner {
             timeout: TimeInterval? = nil,
             standardInput: StandardInput = .inherit,
             standardOutput: StandardOutput = .capture,
-            standardError: StandardError = .capture
+            standardError: StandardError = .capture,
+            qos: DispatchQoS.QoSClass = .userInitiated
         ) {
             self.executableURL = executableURL
             self.arguments = arguments
@@ -75,6 +81,7 @@ enum ProcessRunner {
             self.standardInput = standardInput
             self.standardOutput = standardOutput
             self.standardError = standardError
+            self.qos = qos
         }
     }
 
@@ -103,7 +110,7 @@ enum ProcessRunner {
         let handle = ProcessHandle()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Outcome, Never>) in
-                DispatchQueue.global(qos: .userInitiated).async {
+                DispatchQueue.global(qos: configuration.qos).async {
                     continuation.resume(returning: execute(configuration, handle: handle))
                 }
             }
@@ -122,6 +129,9 @@ enum ProcessRunner {
         process.executableURL = configuration.executableURL
         process.arguments = configuration.arguments
         process.currentDirectoryURL = configuration.directory
+        // Hint the child's scheduling priority so a `.utility` discovery spawn's CPU (a login shell
+        // sourcing `.zshrc` is ~0.2s) is scheduled below the main-thread terminal, not level with it.
+        process.qualityOfService = serviceLevel(for: configuration.qos)
         if let environment = configuration.environment {
             process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
         }
@@ -158,6 +168,21 @@ enum ProcessRunner {
             process.standardError = outPipe ?? FileHandle.nullDevice
         }
 
+        // Bracket the whole launch→reap in a signpost interval and log start/end (f-227), so the log
+        // timeline shows how many git/gh spawns overlap a main-thread stall and how long each takes.
+        // `debug` level, so it's collected only when someone's watching — free in normal running.
+        let exe = configuration.executableURL.lastPathComponent
+        let arg = configuration.arguments.first ?? ""
+        let spawnState = Diag.signposter.beginInterval(
+            "spawn", id: Diag.signposter.makeSignpostID(), "\(exe) \(arg, privacy: .public)")
+        let startedAt = DispatchTime.now()
+        Diag.log.debug("spawn+ \(exe, privacy: .public) \(arg, privacy: .public) qos=\(String(describing: configuration.qos), privacy: .public)")
+        defer {
+            let ms = Double(DispatchTime.now().uptimeNanoseconds &- startedAt.uptimeNanoseconds) / 1_000_000
+            Diag.log.debug("spawn- \(exe, privacy: .public) \(arg, privacy: .public) \(ms, format: .fixed(precision: 0), privacy: .public)ms")
+            Diag.signposter.endInterval("spawn", spawnState)
+        }
+
         do {
             try process.run()
         } catch {
@@ -170,8 +195,8 @@ enum ProcessRunner {
         // Drain each captured pipe on its own queue so neither a large stdout nor a chatty stderr can
         // fill its (bounded) buffer and block the other read or the wait. Bytes travel through
         // `Sendable` boxes rather than captured `var`s (Swift 6 `#SendableClosureCaptures`).
-        let outDrain = outPipe.map(drain)
-        let errDrain = errPipe.map(drain)
+        let outDrain = outPipe.map { drain($0, qos: configuration.qos) }
+        let errDrain = errPipe.map { drain($0, qos: configuration.qos) }
 
         // Arm the timeout, if any. The kill goes through `handle`, sharing the one lock with
         // cancellation and reap so it can't signal a pid the OS may have recycled after exit.
@@ -204,14 +229,26 @@ enum ProcessRunner {
 
     /// Start reading `pipe` to EOF on a background queue, returning a handle whose `take(within:)`
     /// yields the collected bytes once the read finishes (or `Data()` if it hasn't within the grace).
-    private static func drain(_ pipe: Pipe) -> Drain {
+    private static func drain(_ pipe: Pipe, qos: DispatchQoS.QoSClass) -> Drain {
         let box = ByteBox()
         let done = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: qos).async {
             box.set(pipe.fileHandleForReading.readDataToEndOfFile())
             done.signal()
         }
         return Drain(box: box, done: done)
+    }
+
+    /// Map the launch's `DispatchQoS.QoSClass` to the `QualityOfService` a `Process` accepts, so the child
+    /// inherits the same priority band as the queue that spawns it.
+    private static func serviceLevel(for qos: DispatchQoS.QoSClass) -> QualityOfService {
+        switch qos {
+        case .userInteractive: return .userInteractive
+        case .userInitiated: return .userInitiated
+        case .utility: return .utility
+        case .background: return .background
+        default: return .default // `.unspecified` and any future case
+        }
     }
 
     /// A pipe read in progress on a background queue.
