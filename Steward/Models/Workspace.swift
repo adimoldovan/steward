@@ -26,8 +26,6 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// user authors in their own config). Absent in older/hand-written configs → decodes to nil → reads
     /// as `gh`; read `resolvedGhCommand` for the nil/blank-collapsed value.
     var ghCommand: String?
-    /// Optional external editor for the "open in…" bridges (M4).
-    var editor: Editor?
     /// The id of the workspace this one is a git worktree of, or nil for a top-level workspace
     /// (#55). A worktree is modeled as an ordinary `Workspace` rooted at the worktree path — it
     /// gets its own terminal/files session and git badge for free — nested under its parent in
@@ -124,7 +122,6 @@ struct Workspace: Identifiable, Codable, Hashable {
         path: String,
         claudeCommand: String? = nil,
         ghCommand: String? = nil,
-        editor: Editor? = nil,
         parentID: String? = nil,
         commands: [WorkspaceCommand]? = nil,
         issuesEnabled: Bool? = nil,
@@ -143,7 +140,6 @@ struct Workspace: Identifiable, Codable, Hashable {
         self.path = path
         self.claudeCommand = claudeCommand
         self.ghCommand = ghCommand
-        self.editor = editor
         self.parentID = parentID
         self.commands = commands
         self.issuesEnabled = issuesEnabled
@@ -383,10 +379,10 @@ enum IssueSource: String, Codable, CaseIterable {
 /// (`"all"`/`"mine"`/`"none"`), so the hand-edited `workspaces.json` reads naturally; `CaseIterable`
 /// feeds the settings-sheet picker.
 ///
-/// The disabled case is `noPullRequests`, not `none`, on purpose — the same trap `Editor.noEditor`
-/// documents: `pullRequestsFilter` is `PullRequestFilter?`, and a case named `none` would make
-/// `pullRequestsFilter == .none` resolve to `Optional.none` (nil) rather than this case. The raw value
-/// stays `"none"` so the config token matches the card's `all | mine | none`.
+/// The disabled case is `noPullRequests`, not `none`, on purpose: `pullRequestsFilter` is
+/// `PullRequestFilter?`, and a case named `none` would make `pullRequestsFilter == .none` resolve to
+/// `Optional.none` (nil) rather than this case. The raw value stays `"none"` so the config token
+/// matches the card's `all | mine | none`.
 enum PullRequestFilter: String, Codable, CaseIterable {
     case all
     case mine
@@ -403,26 +399,11 @@ enum PullRequestFilter: String, Codable, CaseIterable {
     }
 }
 
-/// External editor a workspace opens in via the toolbar bridges (M4). `noEditor` (config
-/// value `"none"`) means no external editor; the in-app QuickLook viewer is still
-/// available.
-///
-/// The case is `noEditor`, not `none`, on purpose: `editor` is `Editor?`, and a case
-/// literally named `none` would make `editor == .none` resolve to `Optional.none` (i.e.
-/// `nil`) rather than this case — a silent wrong-branch bug. The raw value stays `"none"`
-/// so the hand-edited config keeps reading naturally.
-enum Editor: String, Codable, CaseIterable {
-    case vscode
-    case obsidian
-    case textmate
-    case noEditor = "none"
-}
-
 /// A manual work-status a user pins to a worktree from its right-click menu (f-199): a reminder of what
 /// that worktree is blocked on or parked for, set by hand rather than detected. `waitingForAuthorReply`
 /// (blocked on the PR author responding), `waitingForCI` (blocked on checks finishing), `workOnItLater`
 /// (parked, come back to it). Clearing the status is modelled as `nil` on `Workspace.workStatus`, not a
-/// case here — the same `Optional.none` trap `PullRequestFilter`/`Editor` document.
+/// case here — the same `Optional.none` trap `PullRequestFilter` documents.
 ///
 /// The raw values are lowercase config tokens (`"waiting-for-author-reply"` …), so the hand-edited
 /// `workspaces.json` reads naturally; `CaseIterable` feeds the "Set Status" menu. `displayName` and

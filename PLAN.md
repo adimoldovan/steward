@@ -84,8 +84,7 @@ external change, or treat hand-edits as "app closed only" so the app never clobb
       "id": "steward",
       "name": "Steward",
       "path": "~/code/ghcom/adimoldovan/steward",
-      "claudeCommand": "claude", // optional override
-      "editor": "vscode"         // optional: vscode | obsidian | textmate | none
+      "claudeCommand": "claude" // optional override
     }
   ]
 }

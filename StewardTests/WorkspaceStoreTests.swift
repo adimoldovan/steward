@@ -48,7 +48,7 @@ final class WorkspaceStoreTests: XCTestCase {
               "path": "~/code/ghcom/adimoldovan/steward",
               "type": "code",            // legacy key: no longer modeled, ignored on load
               "claudeCommand": "claude",
-              "editor": "vscode",        // trailing comma below is legal in JSON5
+              "ghCommand": "ghe",        // trailing comma below is legal in JSON5
             },
             {
               "id": "notes",
@@ -68,13 +68,13 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(steward.id, "steward")
         XCTAssertEqual(steward.name, "Steward")
         XCTAssertEqual(steward.claudeCommand, "claude")
-        XCTAssertEqual(steward.editor, .vscode)
+        XCTAssertEqual(steward.ghCommand, "ghe")
 
         let notes = store.workspaces[1]
         XCTAssertEqual(notes.name, "Notes")
         // Optionals absent in the file decode to nil, not a crash.
         XCTAssertNil(notes.claudeCommand)
-        XCTAssertNil(notes.editor)
+        XCTAssertNil(notes.ghCommand)
     }
 
     /// The broader JSON5 surface a hand-editor may lean on — block comments, single-quoted
@@ -89,7 +89,7 @@ final class WorkspaceStoreTests: XCTestCase {
               name: 'Steward',
               path: '~/code/steward',
               type: 'code',
-              editor: 'none',
+              pullRequestsFilter: 'none',
             },
           ],
         }
@@ -100,7 +100,7 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(store.workspaces.count, 1)
         XCTAssertEqual(store.workspaces[0].id, "steward")
         // `"none"` decodes to the renamed case, not nil.
-        XCTAssertEqual(store.workspaces[0].editor, .noEditor)
+        XCTAssertEqual(store.workspaces[0].pullRequestsFilter, .noPullRequests)
     }
 
     /// `~` in a stored path expands for use, while the raw stored value is preserved.
@@ -125,7 +125,6 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(workspace.path, "~/projects/my-app")
         XCTAssertEqual(workspace.expandedPath, "\(home.path)/projects/my-app")
         XCTAssertNil(workspace.claudeCommand)
-        XCTAssertNil(workspace.editor)
         XCTAssertNotNil(UUID(uuidString: workspace.id), "id should be a generated UUID")
     }
 
@@ -187,7 +186,8 @@ final class WorkspaceStoreTests: XCTestCase {
         let store = WorkspaceStore(configURL: configURL)
         let full = Workspace(
             id: "full", name: "Full", path: "~/full",
-            claudeCommand: "/usr/local/bin/claude", editor: .obsidian
+            claudeCommand: "/usr/local/bin/claude", ghCommand: "ghe",
+            pullRequestsFilter: .noPullRequests
         )
         let sparse = Workspace(id: "sparse", name: "Sparse", path: "~/sparse")
         store.add(full)
@@ -748,13 +748,13 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(onDisk, contents)
     }
 
-    /// Valid JSON5 syntax but an unknown value for a modeled enum (here `editor`) is still a
-    /// decode failure, and gets the same no-clobber protection. (An unknown value for a key
+    /// Valid JSON5 syntax but an unknown value for a modeled enum (here `pullRequestsFilter`) is
+    /// still a decode failure, and gets the same no-clobber protection. (An unknown value for a key
     /// Steward no longer models, like the legacy `type`, is simply ignored — that's covered
     /// by `testLoadsJSON5WithCommentsAndTrailingCommas`, whose fixture still carries `type`.)
     func testUnknownEnumValueIsTreatedAsMalformed() throws {
         let contents = """
-        { "workspaces": [ { "id": "x", "name": "X", "path": "~/x", "editor": "emacs" } ] }
+        { "workspaces": [ { "id": "x", "name": "X", "path": "~/x", "pullRequestsFilter": "everything" } ] }
         """
         try writeConfig(contents)
 
