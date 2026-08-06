@@ -1053,7 +1053,7 @@ private struct MarkdownPreviewToggle: View {
 }
 
 /// The right-click menu shared by both tab chips (f-179): close this tab / the others / all, then copy
-/// its path or reveal it in Finder. Copy-path and reveal are self-contained (`Clipboard` /
+/// its path or name, or reveal it in Finder. The copies and reveal are self-contained (`Clipboard` /
 /// `ExternalApps`), so they act on `url` here; the three closes bubble up to `FileTabBar`, which owns
 /// the tab set and the dirty-close confirmation.
 @ViewBuilder
@@ -1068,6 +1068,7 @@ private func tabContextMenu(
     Button("Close All", action: onCloseAll)
     Divider()
     Button("Copy Path") { Clipboard.write(url.path) }
+    Button("Copy Name") { Clipboard.write(url.lastPathComponent) }
     Button("Reveal in Finder") { ExternalApps.revealInFinder(url) }
 }
 

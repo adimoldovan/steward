@@ -875,6 +875,7 @@ private struct FileRow: View {
             Button("Copy Relative Path") {
                 Clipboard.write(FilePathFormatter.copyText(for: node.url, relativeTo: root, absolute: false))
             }
+            Button("Copy Name") { Clipboard.write(node.name) }
             Divider()
             Button("Move to Trash", role: .destructive, action: onDelete)
         }
