@@ -101,10 +101,6 @@ final class WorktreeCoordinator: ObservableObject {
     /// the `.git` watcher to tick. Wired to `branchDetector.refresh(store.workspaces)` in `onAppear`.
     var onBranchRenamed: () -> Void = {}
 
-    /// Reclaim throttle/detector bookkeeping keyed to workspaces this coordinator removed (the auto-pull
-    /// clock only ever grows). Wired to `autoPull.prune(keeping:)` in `onAppear`.
-    var onWorkspacesRemoved: () -> Void = {}
-
     private let git: WorktreeGitOperations
     private let evictSession: (Workspace.ID) -> Void
     private let seedClaudeInput: (Workspace, String) -> Void
@@ -564,7 +560,6 @@ final class WorktreeCoordinator: ObservableObject {
         // has none. The shared transcript store is never touched.
         claudeSpaces.removeSpace(id)
         store.remove(ids: [id])
-        onWorkspacesRemoved()
     }
 
     /// Permanently delete every archived worktree past its 1-week retention (#89). Run on appear and on

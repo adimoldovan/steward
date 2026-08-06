@@ -85,6 +85,21 @@ final class WorktreeScanFreshnessTests: XCTestCase {
         XCTAssertEqual(merged.scanned, [id])
     }
 
+    // MARK: - liveWorktreeIDs
+
+    /// The PR map's retention scope is "still exists", independent of any branch map: a worktree whose
+    /// branch is momentarily unknown stays in scope and keeps its PR. Plain worktrees (no git, no PR) and
+    /// top-level workspaces are out.
+    func testLiveWorktreeIDsCoverEveryGitBackedWorktree() {
+        let root = Workspace(id: "root", name: "root", path: "/tmp/root")
+        let worktree = Workspace(id: "wt", name: "wt", path: "/tmp/root/wt", parentID: root.id)
+        let plain = Workspace(
+            id: "plain", name: "plain", path: "/tmp/root", parentID: root.id, plainWorktree: true)
+
+        let ids = WorktreePullRequestDetector.liveWorktreeIDs([root, worktree, plain])
+        XCTAssertEqual(ids, [worktree.id])
+    }
+
     // MARK: - StewardSettings loading
 
     private func write(_ json: String) throws -> URL {

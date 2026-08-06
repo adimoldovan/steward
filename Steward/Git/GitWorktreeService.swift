@@ -185,18 +185,54 @@ enum GitWorktreeService {
         return GitActionError.outcome(of: result, context: "Could not rename branch")
     }
 
-    /// The short name of the branch checked out in the worktree at `worktreePath`
-    /// (`git symbolic-ref --short HEAD`), or nil when there's no branch — a detached HEAD, or a
-    /// launch/parse failure. The sidebar reads this live so a renamed branch shows without any stored
-    /// state, and falls back to the directory name when it's nil (#72).
-    static func currentBranch(at worktreePath: URL) async -> String? {
+    /// The outcome of reading a worktree's checked-out branch. Mirrors
+    /// `WorktreePullRequestsReader.ReadResult`: a caller that *caches* the answer needs "there is no
+    /// branch" and "I couldn't find out" kept apart, so a definitive answer clears a stale entry while an
+    /// unreadable one keeps it (`WorktreeBranchDetector.merge`).
+    enum BranchRead: Equatable, Sendable {
+        case found(String)
+        /// A definitive "no branch": git answered and had none to name (a detached HEAD — mid-rebase,
+        /// mid-bisect, a checked-out tag), or the worktree's directory is gone, so there's nothing left
+        /// to answer for.
+        case absent
+        /// git couldn't be run at all while the directory is still there — the branch is unknown *this
+        /// tick*, not gone.
+        case failed
+    }
+
+    /// The branch checked out in the worktree at `worktreePath` (`git symbolic-ref --short HEAD`), as the
+    /// three-way `BranchRead`. `symbolic-ref` exits non-zero on a detached HEAD, which is a definitive
+    /// "no branch"; only a *launch* failure is transient — and a launch failure whose directory no longer
+    /// exists (a `git worktree remove` run in a terminal, an unmounted volume) is definitive too, so a
+    /// dead worktree's cached branch isn't retained forever.
+    static func readBranch(at worktreePath: URL) async -> BranchRead {
         guard let result = await GitProcess.run(
             ["symbolic-ref", "--short", "HEAD"],
             in: worktreePath
-        ), result.status == 0 else { return nil }
+        ) else {
+            // git couldn't be launched. That's transient only while the worktree is still a directory —
+            // if the path is gone (or has been replaced by a file), the worktree is, so say so definitively
+            // rather than pinning its last-known branch for the life of the process.
+            var isDirectory: ObjCBool = false
+            let exists = FileManager.default.fileExists(
+                atPath: worktreePath.path, isDirectory: &isDirectory)
+            return exists && isDirectory.boolValue ? .failed : .absent
+        }
+        // Any non-zero exit is git *answering*. That's true of every reachable caller today; were this ever
+        // awaited inside a cancellable task, note `GitProcess.run` reports a signalled git as a completed
+        // non-zero status, which would read here as a definitive "no branch".
+        guard result.status == 0 else { return .absent }
         let name = String(decoding: result.stdout, as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? nil : name
+        return name.isEmpty ? .absent : .found(name)
+    }
+
+    /// The short name of the branch checked out at `worktreePath`, or nil when there's no branch — a
+    /// detached HEAD, or a launch/parse failure. For callers that act on the branch once (the rename
+    /// guard) rather than caching it; `readBranch` keeps the two nil cases apart for those that cache.
+    static func currentBranch(at worktreePath: URL) async -> String? {
+        guard case .found(let name) = await readBranch(at: worktreePath) else { return nil }
+        return name
     }
 
     /// The short names of every local branch in `repo` (`refs/heads`), used to keep a generated

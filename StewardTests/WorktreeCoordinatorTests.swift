@@ -41,7 +41,6 @@ final class WorktreeCoordinatorTests: XCTestCase {
         var evictedSessions: [Workspace.ID] = []
         var evictedState: [Workspace.ID] = []
         var seededInput: [(id: Workspace.ID, text: String)] = []
-        var didRemoveWorkspaces = 0
         var didRenameBranch = 0
         var selected: [Workspace.ID] = []
     }
@@ -93,7 +92,6 @@ final class WorktreeCoordinatorTests: XCTestCase {
         )
         coordinator.onSelect = { rec.selected.append($0) }
         coordinator.onBranchRenamed = { rec.didRenameBranch += 1 }
-        coordinator.onWorkspacesRemoved = { rec.didRemoveWorkspaces += 1 }
         return coordinator
     }
 
@@ -424,7 +422,6 @@ final class WorktreeCoordinatorTests: XCTestCase {
         XCTAssertEqual(rec.removeWorktreeCalls.map(\.force), [true])
         XCTAssertNil(store.workspaces.first { $0.id == "wt" }, "entry dropped after successful remove")
         XCTAssertEqual(rec.evictedState, ["wt"])
-        XCTAssertEqual(rec.didRemoveWorkspaces, 1)
     }
 
     /// The counterpart to `testArchiveKeepsPersistedStateAndClaudeSpace`: what archiving spared, the
@@ -464,7 +461,6 @@ final class WorktreeCoordinatorTests: XCTestCase {
             confirmPermanentDelete: { _, _ in false },  // user cancels the discard
             evictPersistedState: { rec.evictedState.append($0) }
         )
-        coordinator.onWorkspacesRemoved = { rec.didRemoveWorkspaces += 1 }
         let parent = repoParent(in: store)
         let child = gitWorktree(id: "wt", of: parent, in: store)
         store.archive(id: child.id)
@@ -474,7 +470,6 @@ final class WorktreeCoordinatorTests: XCTestCase {
 
         XCTAssertTrue(rec.removeWorktreeCalls.isEmpty)
         XCTAssertNotNil(store.workspaces.first { $0.id == "wt" })
-        XCTAssertEqual(rec.didRemoveWorkspaces, 0)
     }
 
     /// A `git worktree remove` failure on the interactive Delete, while the worktree is still on disk,

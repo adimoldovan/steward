@@ -194,7 +194,7 @@ final class WorktreeCIStatusDetector: ObservableObject {
         pullRequests: [Workspace.ID: WorktreePullRequest]
     ) -> [Item] {
         workspaces.compactMap { worktree in
-            guard worktree.parentID != nil, !worktree.isPlainWorktree,
+            guard worktree.isGitBackedWorktree,
                   let pr = pullRequests[worktree.id], pr.state == .open else { return nil }
             return Item(
                 id: worktree.id, repoPath: worktree.expandedPath,
@@ -347,8 +347,7 @@ final class WorktreeCIStatusDetector: ObservableObject {
         pullRequests: [Workspace.ID: WorktreePullRequest]
     ) -> [String: String] {
         let hosts = workspaces.compactMap { worktree -> (gh: String, path: String, isOpen: Bool)? in
-            guard worktree.parentID != nil, !worktree.isPlainWorktree,
-                  let pr = pullRequests[worktree.id] else { return nil }
+            guard worktree.isGitBackedWorktree, let pr = pullRequests[worktree.id] else { return nil }
             return (worktree.resolvedGhCommand, worktree.expandedPath, pr.state == .open)
         }
         // Open-PR entries first, then everything (the dedupe keeps the earliest per host), so a host with an

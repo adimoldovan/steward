@@ -279,7 +279,6 @@ struct WorkspaceListView: View {
             // not at init, since they touch view-owned `@State`/`@StateObject`s, matching `autoPull` below.
             worktrees.onSelect = { selection = $0 }
             worktrees.onBranchRenamed = { branchDetector.refresh(store.workspaces) }
-            worktrees.onWorkspacesRemoved = { autoPull.prune(keeping: Set(store.workspaces.map(\.id))) }
             syncSelection()
             updateForeground()
             applyIdleEvictionConfig()
@@ -305,11 +304,13 @@ struct WorkspaceListView: View {
         }
         .onChange(of: store.workspaces) {
             syncSelection()
+            pruneDetectors()
             gitDetector.refresh(store.workspaces)
             branchDetector.refresh(store.workspaces)
-            // No PR refresh here: `branchDetector.branchByID` above hasn't updated yet (its read is
-            // async), and any worktree the store added/removed lands in that map, so the branch-map hook
-            // below re-matches PRs once — without spawning a network `gh` call on every reorder/edit.
+            // No PR *refresh* here (the prune above is not one): `branchDetector.branchByID` hasn't
+            // updated yet (its read is async), and any worktree the store added/removed lands in that map,
+            // so the branch-map hook below re-matches PRs once — without spawning a network `gh` call on
+            // every reorder/edit.
             branchWatcher.sync(watchedRepoGitDirs)
         }
         // A branch renamed/switched in a terminal bumps the `.git` watcher's token; reread the
@@ -1142,7 +1143,21 @@ struct WorkspaceListView: View {
         // plain children's; a no-op for ids that never had one. Transcripts are left untouched.
         for id in idsToRemove { ClaudeSpaceStore.shared.removeSpace(id) }
         store.remove(ids: idsToRemove)
-        autoPull.prune(keeping: Set(store.workspaces.map(\.id)))
+    }
+
+    /// Reclaim the per-workspace bookkeeping the detectors cache, for every id that just left the store.
+    /// Driven off `store.workspaces` rather than the delete paths so it covers all of them at once — this
+    /// view's delete, the coordinator's permanent worktree delete, and a hand-edited `workspaces.json`
+    /// reloaded from the sidebar. Both prunes are filtered dictionaries, so a change that removed nothing
+    /// (a reorder, a rename) is a no-op.
+    ///
+    /// The PR map needs this because a refresh alone no longer clears it: a PR now outlives an unknown
+    /// branch, so deleting a worktree that was mid-rebase changes neither the branch map nor this one, and
+    /// its PR — plus the CI poll scoped to it — would otherwise survive until the next foreground return.
+    private func pruneDetectors() {
+        let live = Set(store.workspaces.map(\.id))
+        autoPull.prune(keeping: live)
+        pullRequestDetector.prune(keeping: live)
     }
 
     // MARK: - Worktrees (#55)

@@ -71,16 +71,16 @@ final class WorktreePullRequestDetector: ObservableObject {
     /// `WorktreeBranchDetector`) and republish. Worktrees whose branch isn't known yet are skipped —
     /// there's nothing to look a PR up by — and picked up on the next refresh once their branch lands.
     /// `gh` runs off the main thread, one `--head` call per worktree, concurrently so a slow query can't
-    /// serialize the rest; the result replaces the map wholesale on the main actor, dropping ids for
-    /// worktrees that no longer exist.
+    /// serialize the rest; the results are folded into the map on the main actor by `merge`, which drops
+    /// only the ids of worktrees that no longer exist.
     func refresh(_ workspaces: [Workspace], branches: [Workspace.ID: String]) {
         let items = workspaces.compactMap { worktree -> Item? in
-            guard worktree.parentID != nil, let branch = branches[worktree.id] else { return nil }
+            guard worktree.isGitBackedWorktree, let branch = branches[worktree.id] else { return nil }
             return Item(
                 id: worktree.id, path: worktree.expandedPath,
                 gh: worktree.resolvedGhCommand, branch: branch)
         }
-        let currentIDs = Set(items.map(\.id))
+        let currentIDs = Self.liveWorktreeIDs(workspaces)
         let now = Date()
         // Only re-query the worktrees that changed branch or aged past the freshness window; the rest keep
         // their known PR (carried forward in `apply`), so a worktree add or foreground return doesn't
@@ -108,7 +108,9 @@ final class WorktreePullRequestDetector: ObservableObject {
             // Stamp the scan clock only for worktrees *definitively* scanned (found/absent, not failed), and
             // only here — on the winning apply — so an in-flight refresh never marks a worktree fresh before
             // its result lands, and a transient `gh` failure stays stale for a prompt retry. Prune to live
-            // ids so the clock never outlives its worktrees.
+            // ids so the clock never outlives its worktrees — "live" here meaning "still exists", so a
+            // worktree whose branch is momentarily unknown keeps its stamp along with its PR rather than
+            // being re-queried the moment the branch reappears.
             for item in stale where merged.scanned.contains(item.id) {
                 self.lastScanByID[item.id] = ScanStamp(branch: item.branch, at: now)
             }
@@ -118,6 +120,21 @@ final class WorktreePullRequestDetector: ObservableObject {
             Diag.log.debug("publish pr n=\(merged.map.count, privacy: .public)")
             self.pullRequestByID = merged.map
         }
+    }
+
+    /// The worktrees a PR may be *held* for: every git-backed worktree that still exists, whether or not
+    /// its branch is currently known. `merge` drops everything outside this set, so scoping it to the
+    /// worktrees actually queried (which needs a branch to look a PR up by) would mean a worktree whose
+    /// branch momentarily read blank lost its PR — the row's PR line, its CI dot, and the workspace's
+    /// pinned "Pull Request" tab with it. Only a worktree removed *from the store* clears a known PR: one
+    /// whose directory is deleted under the app (a `git worktree remove` run in a terminal) keeps its
+    /// stale PR line — and its 5-minute CI poll — until the row itself is deleted. Threading the read kind
+    /// down from the branch detector to distinguish the two is more machinery than a dead row the user is
+    /// about to clean up anyway is worth. (Archiving doesn't end it either: an archived worktree stays in
+    /// the store, so it keeps its PR and its poll while showing no row — that predates this and is equally
+    /// true of `WorktreeCIStatusDetector.buildItems`.)
+    nonisolated static func liveWorktreeIDs(_ workspaces: [Workspace]) -> Set<Workspace.ID> {
+        Set(workspaces.filter(\.isGitBackedWorktree).map(\.id))
     }
 
     /// Fold a queried batch into the PR map. Rebuilds from `current` — keeping worktrees not in `results`
@@ -133,7 +150,7 @@ final class WorktreePullRequestDetector: ObservableObject {
     ) -> (map: [Workspace.ID: WorktreePullRequest], scanned: Set<Workspace.ID>) {
         var next = current.filter { currentIDs.contains($0.key) }
         var scanned: Set<Workspace.ID> = []
-        for (id, result) in results {
+        for (id, result) in results where currentIDs.contains(id) {
             switch result {
             case .found(let pr):
                 next[id] = pr
@@ -146,6 +163,23 @@ final class WorktreePullRequestDetector: ObservableObject {
             }
         }
         return (next, scanned)
+    }
+
+    /// Drop every worktree not in `keeping`, for the permanent-delete path — which the lifecycle
+    /// refreshes no longer cover on their own. `refresh` only runs when the branch map changes, and since
+    /// a PR now survives an unknown branch, deleting a worktree that was mid-rebase mutates neither map:
+    /// its PR would linger (and the CI poller would keep `gh pr view`-ing a directory that's gone) until
+    /// the next foreground return. Publishing here also re-scopes that poller, via the view's
+    /// `pullRequestByID` hook.
+    func prune(keeping ids: Set<Workspace.ID>) {
+        lastScanByID = lastScanByID.filter { ids.contains($0.key) }
+        let next = pullRequestByID.filter { ids.contains($0.key) }
+        guard next != pullRequestByID else { return }
+        // A refresh already in flight captured its scope *before* this removal, so its `apply` would put
+        // the pruned PR straight back. Tick the shared clock to supersede it — only when the prune really
+        // drops something, so a reorder or rename can't cost an in-flight `gh` batch.
+        _ = refresher.tick()
+        pullRequestByID = next
     }
 
     /// Manually re-discover one worktree's PR now (the row's "Check PR state" override): re-query its

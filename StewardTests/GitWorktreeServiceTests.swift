@@ -273,16 +273,61 @@ final class GitWorktreeServiceTests: XCTestCase {
         XCTAssertEqual(branch, "ember")
     }
 
-    /// A detached HEAD (no branch) yields nil, so the sidebar falls back to the directory name.
-    func testCurrentBranchNilWhenDetached() async throws {
-        let path = worktreeURL(named: "flint")
-        _ = await GitWorktreeService.addWorktree(branch: "flint", at: path, in: repo)
-        // Detach HEAD onto the current commit so there's no symbolic branch ref.
+    // MARK: - readBranch (found / absent / failed)
+
+    // The three-way behind `currentBranch`, which collapses the last two to nil.
+    // `WorktreeBranchDetector` needs them apart: `absent` clears a cached branch, `failed` keeps it (see
+    // its `merge`), so which side of that line each real failure falls on is what these pin down.
+
+    /// A detached HEAD is git *answering* — definitive, so the cached branch clears rather than pinning a
+    /// branch the worktree isn't on.
+    func testReadBranchDetachedHeadIsAbsent() async throws {
+        let path = worktreeURL(named: "quartz")
+        _ = await GitWorktreeService.addWorktree(branch: "quartz", at: path, in: repo)
         try git(["checkout", "-q", "--detach", "HEAD"], in: path)
 
-        let branch = await GitWorktreeService.currentBranch(at: path)
+        let read = await GitWorktreeService.readBranch(at: path)
 
-        XCTAssertNil(branch)
+        XCTAssertEqual(read, .absent)
+    }
+
+    /// A worktree whose directory is gone (a `git worktree remove` run in a terminal, an unmounted
+    /// volume) can't launch git at all — definitive too, so its branch isn't retained forever.
+    func testReadBranchMissingDirectoryIsAbsent() async throws {
+        let read = await GitWorktreeService.readBranch(at: worktreeURL(named: "never-created"))
+
+        XCTAssertEqual(read, .absent)
+    }
+
+    /// …and so is a path that exists but isn't a directory: git fails to launch there too (`ENOTDIR`), so
+    /// a bare existence check would read it as "still there" and keep the stale branch.
+    func testReadBranchPathReplacedByAFileIsAbsent() async throws {
+        let path = worktreeURL(named: "not-a-dir")
+        try FileManager.default.createDirectory(
+            at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "not a worktree\n".write(to: path, atomically: true, encoding: .utf8)
+
+        let read = await GitWorktreeService.readBranch(at: path)
+
+        XCTAssertEqual(read, .absent)
+    }
+
+    /// The retention case the fix turns on: the directory is there but git couldn't be run in it, so the
+    /// branch is unknown *this tick* — not gone — and the detector keeps the last-known one.
+    func testReadBranchUnreadableDirectoryIsFailed() async throws {
+        let path = worktreeURL(named: "sealed")
+        _ = await GitWorktreeService.addWorktree(branch: "sealed", at: path, in: repo)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: path.path)
+        }
+        // Running as root would defeat the permission bits and make this assert the wrong thing.
+        try XCTSkipIf(getuid() == 0, "root ignores the directory permissions this case relies on")
+
+        let read = await GitWorktreeService.readBranch(at: path)
+
+        XCTAssertEqual(read, .failed)
     }
 
     // MARK: - Branch names

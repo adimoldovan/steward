@@ -4,8 +4,8 @@ import Foundation
 /// per-workspace map off the main thread (`GitRepositoryDetector`, `WorktreeBranchDetector`,
 /// `WorktreePullRequestDetector`).
 ///
-/// Each of those detectors fires refreshes concurrently and replaces its published map wholesale, so a
-/// slower older refresh could otherwise land last and clobber a newer result (dropping a just-added
+/// Each of those detectors fires refreshes concurrently and republishes its whole map from one snapshot,
+/// so a slower older refresh could otherwise land last and clobber a newer result (dropping a just-added
 /// workspace's badge). The guard is always the same: stamp each started refresh with a monotonic token,
 /// run the compute off the main thread, and — back on the main actor — apply it only if no newer refresh
 /// has started since. This holds that generation bookkeeping in one place and injects the per-detector

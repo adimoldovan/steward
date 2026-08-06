@@ -105,12 +105,18 @@ final class AutoPullCoordinator: ObservableObject {
         }
     }
 
-    /// Drop throttle-clock entries for deleted workspaces. The detectors self-prune by replacing their
-    /// maps wholesale on each refresh, but this map only ever grows (an entry is added per activation and
-    /// never removed), so without this a deleted workspace's timestamp would linger forever. Called from
-    /// the delete sites so the clock never outlives the workspaces it tracks.
+    /// Drop throttle-clock entries for deleted workspaces: this map only ever grows (an entry is added per
+    /// activation and never removed), so without this a deleted workspace's timestamp would linger forever.
+    /// Called from `WorkspaceListView.pruneDetectors` — on any `store.workspaces` change, not just the
+    /// delete sites — so the clock never outlives the workspaces it tracks. The sidebar's other per-workspace
+    /// caches need the same treatment unless a refresh already rebuilds them from the live workspace list:
+    /// the branch detector does, and `WorktreePullRequestDetector` (which since the stale-data fix keeps a
+    /// PR through an unknown branch) has its own `prune` there too.
     func prune(keeping ids: Set<Workspace.ID>) {
         lastPullByID = lastPullByID.filter { ids.contains($0.key) }
-        statusByID = statusByID.filter { ids.contains($0.key) }
+        // Assign only on a real change: this now runs on every workspace edit, and `statusByID` is
+        // `@Published`, so an unconditional write would publish on each reorder or rename.
+        let nextStatus = statusByID.filter { ids.contains($0.key) }
+        if nextStatus != statusByID { statusByID = nextStatus }
     }
 }
