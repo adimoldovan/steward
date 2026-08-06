@@ -1,12 +1,34 @@
 import XCTest
 @testable import Steward
 
-/// `WorktreeBranchDetector.merge` — the fold that decides what a batch of branch reads does to the map.
-/// That map is the root of the sidebar's GitHub chain (branch → PR → CI poll → the pinned "Pull Request"
-/// tab), so a *failed* read must never blank it, while a definitive "no branch" still must clear it.
-/// Which real git failure lands on which is pinned by `GitWorktreeServiceTests.readBranch…` instead.
+/// `WorktreeBranchDetector`'s two pure statics: `scanTargets` (who gets a `git symbolic-ref` at all) and
+/// `merge` (the fold that decides what a batch of branch reads does to the map). That map is the root of
+/// the sidebar's GitHub chain (branch → PR → CI poll → the pinned "Pull Request" tab), so a *failed* read
+/// must never blank it, while a definitive "no branch" still must clear it. Which real git failure lands
+/// on which is pinned by `GitWorktreeServiceTests.readBranch…` instead.
 /// `WorktreePullRequestDetector`'s own statics live in `WorktreeScanFreshnessTests`.
 final class WorktreeBranchDetectorTests: XCTestCase {
+    // MARK: - scanTargets
+
+    /// Only *live* git worktrees are read: a top-level workspace has no branch row, a plain worktree
+    /// (f-189) has no git to ask, and an archived one (#89) draws no row — reading it would fork
+    /// `git symbolic-ref` for its whole retention week, and keeping it in the map would hold the `gh`
+    /// chain scoped to it open (f-239).
+    func testScanTargetsCoverOnlyLiveGitWorktrees() {
+        let root = Workspace(id: "root", name: "root", path: "/tmp/root")
+        let live = Workspace(id: "live", name: "live", path: "/tmp/root/live", parentID: root.id)
+        let plain = Workspace(
+            id: "plain", name: "plain", path: "/tmp/root", parentID: root.id, plainWorktree: true)
+        var archived = Workspace(
+            id: "archived", name: "archived", path: "/tmp/root/archived", parentID: root.id)
+        archived.archivedAt = Date()
+
+        let targets = WorktreeBranchDetector.scanTargets([root, live, plain, archived])
+
+        XCTAssertEqual(targets.map(\.id), [live.id])
+        XCTAssertEqual(targets.map(\.path), ["/tmp/root/live"])
+    }
+
     // MARK: - merge
 
     /// The three result kinds: `found` updates, `absent` clears, `failed` keeps the last-known branch.

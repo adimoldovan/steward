@@ -1145,19 +1145,29 @@ struct WorkspaceListView: View {
         store.remove(ids: idsToRemove)
     }
 
-    /// Reclaim the per-workspace bookkeeping the detectors cache, for every id that just left the store.
-    /// Driven off `store.workspaces` rather than the delete paths so it covers all of them at once — this
-    /// view's delete, the coordinator's permanent worktree delete, and a hand-edited `workspaces.json`
-    /// reloaded from the sidebar. Both prunes are filtered dictionaries, so a change that removed nothing
-    /// (a reorder, a rename) is a no-op.
+    /// Reclaim the per-workspace bookkeeping the detectors cache, for every id that just left the store —
+    /// or, for the PR map, left the *sidebar*. Driven off `store.workspaces` rather than the delete paths
+    /// so it covers all of them at once — this view's delete, the coordinator's permanent worktree delete,
+    /// and a hand-edited `workspaces.json` reloaded from the sidebar. Both prunes are filtered
+    /// dictionaries, so a change that removed nothing (a reorder, a rename) is a no-op.
     ///
     /// The PR map needs this because a refresh alone no longer clears it: a PR now outlives an unknown
     /// branch, so deleting a worktree that was mid-rebase changes neither the branch map nor this one, and
     /// its PR — plus the CI poll scoped to it — would otherwise survive until the next foreground return.
+    ///
+    /// Archiving (#89) is the same shape and pruned the same way (f-239): the archived worktree keeps its
+    /// id in the store, so only the `isArchived` scope drops it. Going through `prune` rather than relying
+    /// on the branch map to change is what makes it *unconditional* — an archived worktree whose branch
+    /// read `absent` (detached HEAD, mid-rebase) has no branch entry to lose, so the
+    /// `branchByID` → PR → CI chain would never fire for it and its 5-minute `gh pr view` would run on
+    /// until the next foreground return. `prune` republishes, which re-scopes the CI poll through this
+    /// view's `pullRequestByID` hook, with no `gh` call of its own. An unarchive is not the mirror of this
+    /// — nothing to prune — and re-enters through the branch map, which restores the id.
     private func pruneDetectors() {
-        let live = Set(store.workspaces.map(\.id))
-        autoPull.prune(keeping: live)
-        pullRequestDetector.prune(keeping: live)
+        autoPull.prune(keeping: Set(store.workspaces.map(\.id)))
+        // Reuse the detector's own retention scope rather than re-spelling it, so the prune can't drift
+        // from what `merge` would have kept.
+        pullRequestDetector.prune(keeping: WorktreePullRequestDetector.liveWorktreeIDs(store.workspaces))
     }
 
     // MARK: - Worktrees (#55)

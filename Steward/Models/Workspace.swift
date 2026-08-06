@@ -172,6 +172,14 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// never touched by git. Kept here as a named seam so a test locks the disk-safety decision.
     var isGitBackedWorktree: Bool { parentID != nil && !isPlainWorktree }
 
+    /// Whether this is a git-backed worktree the sidebar actually *draws* — i.e. not archived (f-239).
+    /// The background detectors scope themselves on this rather than `isGitBackedWorktree`: an archived
+    /// worktree stays in the store for its retention week, so branch/PR/CI detection would otherwise go
+    /// on forking `git` and `gh` forever for a row that no longer exists on screen. Distinct from
+    /// `isGitBackedWorktree`, which the archive and permanent-delete paths gate on and which must stay
+    /// true *while* a worktree is archived — that's exactly when they run.
+    var isLiveGitWorktree: Bool { isGitBackedWorktree && !isArchived }
+
     /// The custom commands as a plain array, treating an absent block as empty (#29) — the form the
     /// command bar iterates. Keeps every reader from re-spelling the `?? []` collapse.
     var commandList: [WorkspaceCommand] {

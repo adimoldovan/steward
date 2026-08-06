@@ -187,14 +187,17 @@ final class WorktreeCIStatusDetector: ObservableObject {
 
     /// The open-PR worktrees to poll: those with a parent repo whose discovered PR is **open**. A
     /// merged/closed PR gets no dot (it shows a badge instead), and a parent-less top-level workspace isn't
-    /// a worktree. Keyed by the PR number, so no branch is needed here — discovery already matched the
-    /// branch to find that number. `nonisolated static` and pure, so it's unit-testable off the main actor.
+    /// a worktree. An archived worktree (#89) draws no row, so polling it burns a `gh pr view` every sweep
+    /// for a dot nobody sees — excluded here as well as upstream in discovery (f-239), so the poll set is
+    /// archive-free on its own rather than only as long as the PR map is. Keyed by the PR number, so no
+    /// branch is needed here — discovery already matched the branch to find that number.
+    /// `nonisolated static` and pure, so it's unit-testable off the main actor.
     nonisolated static func buildItems(
         _ workspaces: [Workspace],
         pullRequests: [Workspace.ID: WorktreePullRequest]
     ) -> [Item] {
         workspaces.compactMap { worktree in
-            guard worktree.isGitBackedWorktree,
+            guard worktree.isLiveGitWorktree,
                   let pr = pullRequests[worktree.id], pr.state == .open else { return nil }
             return Item(
                 id: worktree.id, repoPath: worktree.expandedPath,
@@ -334,8 +337,16 @@ final class WorktreeCIStatusDetector: ObservableObject {
 
     /// The gh host → repo path map to resolve a viewer login for: one entry per distinct gh command among
     /// worktrees that have a PR *in any state* (f-237), since the row hides the author of my own PR whether
-    /// it's open, merged, or closed. Wider than `buildItems`, which is the open-PR *poll* set, but scoped the
-    /// same way otherwise — a plain worktree (f-189) shares a non-git folder, so there's no repo to ask.
+    /// it's open, merged, or closed. Wider than `buildItems`, which is the open-PR *poll* set — a plain
+    /// worktree (f-189) shares a non-git folder, so there's no repo to ask, but any PR state qualifies.
+    ///
+    /// Deliberately still on `isGitBackedWorktree` where `buildItems` moved to `isLiveGitWorktree` (f-239):
+    /// this is gated on the worktree having a PR *in the map*, which no longer holds archived ids. The two
+    /// can only disagree when a discovery `refresh` — or a `recheck` — is already in flight as the archive
+    /// lands: it captured the pre-archive scope, and the sidebar's prune doesn't tick the refresher when
+    /// the map held no entry to drop, so its `apply` can briefly re-insert an archived id. Harmless: the poll
+    /// is blocked by `buildItems` regardless, and the archived worktree's directory is still on disk, so
+    /// it's a perfectly good place to run `gh api user`. Nothing worth excluding, so nothing is.
     ///
     /// A host with an open-PR worktree resolves *in that worktree's* directory: the poll is about to run
     /// `gh pr view` there, so it's the path with the strongest evidence of still existing. A host whose PRs

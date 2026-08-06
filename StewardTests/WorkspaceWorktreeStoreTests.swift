@@ -636,6 +636,23 @@ final class WorkspaceWorktreeStoreTests: XCTestCase {
         XCTAssertTrue(worktree(id: "wt", of: "repo").isGitBackedWorktree)
     }
 
+    /// `isLiveGitWorktree` is the *detection* seam (f-239): the background branch/PR/CI detectors scope
+    /// themselves on it, so an archived worktree — still in the store for its retention week, but drawing
+    /// no sidebar row — stops costing a `git` or `gh` fork. It has to be distinct from
+    /// `isGitBackedWorktree`, which stays true while archived because that's exactly when the archive and
+    /// permanent-delete paths run git against it.
+    func testIsLiveGitWorktreeExcludesArchived() {
+        var archived = worktree(id: "wt", of: "repo")
+        archived.archivedAt = Date()
+
+        XCTAssertFalse(archived.isLiveGitWorktree)
+        XCTAssertTrue(archived.isGitBackedWorktree, "archive/delete still needs to run git against it")
+        XCTAssertTrue(worktree(id: "live", of: "repo").isLiveGitWorktree)
+        XCTAssertFalse(Workspace(id: "repo", name: "Repo", path: "~/repo").isLiveGitWorktree)
+        XCTAssertFalse(
+            Workspace.forPlainWorktree(name: "d", parentPath: "~/a", parentID: "a").isLiveGitWorktree)
+    }
+
     /// A plain worktree round-trips through the store: it persists its `plainWorktree` flag and shared
     /// path, and reloading preserves both — while an ordinary git worktree emits no `plainWorktree` key.
     func testPlainWorktreePersistsAndReloads() throws {

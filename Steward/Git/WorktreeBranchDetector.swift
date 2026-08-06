@@ -22,21 +22,16 @@ final class WorktreeBranchDetector: ObservableObject {
     /// `GenerationalRefresh`.
     private let refresher = GenerationalRefresh()
 
-    /// Recompute the branch name for every git worktree in `workspaces` (those with a `parentID` that
-    /// aren't plain non-git worktrees) and republish. Top-level workspaces are skipped — only worktree
-    /// rows are labelled by branch — as are plain worktrees (f-189), which have no branch. The
-    /// `git symbolic-ref` reads run off the main thread and concurrently (each is a process fork, so a
-    /// task group keeps a slow one from serializing the rest — matching the "don't block on slow git"
-    /// intent); the results are folded into the map on the main actor by `merge`, so ids for worktrees
-    /// that no longer exist are dropped while a worktree whose read *failed* keeps its last-known branch.
+    /// Recompute the branch name for every *live* git worktree in `workspaces` (those with a `parentID`
+    /// that aren't plain non-git worktrees and aren't archived) and republish. Top-level workspaces are
+    /// skipped — only worktree rows are labelled by branch — as are plain worktrees (f-189), which have
+    /// no branch. The `git symbolic-ref` reads run off the main thread and concurrently (each is a
+    /// process fork, so a task group keeps a slow one from serializing the rest — matching the "don't
+    /// block on slow git" intent); the results are folded into the map on the main actor by `merge`, so
+    /// ids for worktrees that no longer exist are dropped while a worktree whose read *failed* keeps its
+    /// last-known branch.
     func refresh(_ workspaces: [Workspace]) {
-        // Capture the plain (id, path) pairs — Sendable value types — so the detached task group
-        // doesn't close over the `Workspace` structs.
-        // Plain (non-git) worktrees (f-189) share a non-git folder with no branch to read, so a
-        // `git symbolic-ref` there would just fork a process to fail — skip them.
-        let worktrees = workspaces
-            .filter(\.isGitBackedWorktree)
-            .map { (id: $0.id, path: $0.expandedPath) }
+        let worktrees = Self.scanTargets(workspaces)
         let liveIDs = Set(worktrees.map(\.id))
         refresher.run {
             var computed: [Workspace.ID: GitWorktreeService.BranchRead] = [:]
@@ -57,6 +52,26 @@ final class WorktreeBranchDetector: ObservableObject {
             Diag.log.debug("publish branch n=\(next.count, privacy: .public)")
             self.branchByID = next
         }
+    }
+
+    /// The worktrees to read a branch for, as plain (id, path) pairs — Sendable value types, so the
+    /// detached task group doesn't close over the `Workspace` structs. Two exclusions:
+    ///
+    /// - **Plain (non-git) worktrees** (f-189) share a non-git folder with no branch to read, so a
+    ///   `git symbolic-ref` there would just fork a process to fail.
+    /// - **Archived worktrees** (#89) draw no sidebar row, so nothing reads their branch — and dropping
+    ///   them is what stops the `gh` chain hanging off this map (f-239): the archive removes the id from
+    ///   `branchByID`, which re-runs PR discovery, which re-scopes the CI poll; an unarchive walks the
+    ///   same path back. (The sidebar prunes the PR map on the store change too, so that re-scope doesn't
+    ///   *depend* on this read landing — see `WorkspaceListView.pruneDetectors`.) The one thing this
+    ///   costs is the rename sheet's collision hint: an archived worktree's branch no longer appears in
+    ///   `usedBranchNames`, so renaming onto it is caught by `git branch -m` refusing an existing name
+    ///   rather than inline (f-182) — best-effort by design, since the cache never covered untracked
+    ///   local branches either.
+    ///
+    /// Pure, so the scoping is unit-testable without git.
+    nonisolated static func scanTargets(_ workspaces: [Workspace]) -> [(id: Workspace.ID, path: String)] {
+        workspaces.filter(\.isLiveGitWorktree).map { (id: $0.id, path: $0.expandedPath) }
     }
 
     /// Fold a batch of `git symbolic-ref` reads into the branch map, the same three-way way

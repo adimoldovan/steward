@@ -100,6 +100,20 @@ final class WorktreeScanFreshnessTests: XCTestCase {
         XCTAssertEqual(ids, [worktree.id])
     }
 
+    /// An archived worktree drops out of the PR map (f-239). It stays in the store for its retention week
+    /// but draws no row, so holding its PR would only keep the CI poller running `gh pr view` against
+    /// something invisible — the retention scope is "still exists *and* still shown".
+    func testLiveWorktreeIDsExcludeArchivedWorktrees() {
+        let root = Workspace(id: "root", name: "root", path: "/tmp/root")
+        let live = Workspace(id: "live", name: "live", path: "/tmp/root/live", parentID: root.id)
+        var archived = Workspace(
+            id: "archived", name: "archived", path: "/tmp/root/archived", parentID: root.id)
+        archived.archivedAt = Date()
+
+        let ids = WorktreePullRequestDetector.liveWorktreeIDs([root, live, archived])
+        XCTAssertEqual(ids, [live.id])
+    }
+
     // MARK: - StewardSettings loading
 
     private func write(_ json: String) throws -> URL {

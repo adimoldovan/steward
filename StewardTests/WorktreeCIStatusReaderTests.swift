@@ -718,6 +718,23 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         XCTAssertTrue(WorktreeCIStatusDetector.buildItems(workspaces, pullRequests: prs).isEmpty)
     }
 
+    /// An archived worktree is never polled (f-239), even while its open PR is still in the map: it draws
+    /// no sidebar row, so a poll would spend a `gh pr view` every sweep — for the whole archive retention
+    /// week — on a dot nobody can see.
+    func testBuildItemsSkipsArchived() {
+        var archived = worktree(id: "wt-archived", parent: "repo")
+        archived.archivedAt = Date()
+        let workspaces = [worktree(id: "wt-live", parent: "repo"), archived]
+        let prs = [
+            "wt-live": pr(number: 1, head: "live-branch", state: .open),
+            "wt-archived": pr(number: 2, head: "archived-branch", state: .open),
+        ]
+
+        let items = WorktreeCIStatusDetector.buildItems(workspaces, pullRequests: prs)
+
+        XCTAssertEqual(items.map(\.id), ["wt-live"])
+    }
+
     /// Two open-PR worktrees of the same repo each become their own item (one `gh pr view` per PR), each
     /// carrying its own number.
     func testBuildItemsOnePerOpenPRWorktree() {
