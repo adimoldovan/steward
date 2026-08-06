@@ -2,7 +2,7 @@ import XCTest
 @testable import Steward
 
 /// Unit tests for the editable worktree-name rules introduced with the New Worktree sheet (f-104):
-/// `WorktreeName` validation and prompt-text derivation.
+/// `WorktreeName` validation and name derivation from a prompt's text or its file name.
 final class WorktreeNameTests: XCTestCase {
 
     // MARK: - WorktreeName.isValid
@@ -125,6 +125,38 @@ final class WorktreeNameTests: XCTestCase {
             if !name.isEmpty {
                 XCTAssertTrue(WorktreeName.isValid(name), "suggestion for \(text) should be valid")
             }
+        }
+    }
+
+    // MARK: - WorktreeName.suggestedName(forFileName:)
+
+    /// A prompt file names the worktree after its basename, extension dropped and slugged (f-240).
+    func testSuggestedNameFromFileNameSlugsTheStem() {
+        XCTAssertEqual(WorktreeName.suggestedName(forFileName: "Fix Login.md"), "fix-login")
+        XCTAssertEqual(WorktreeName.suggestedName(forFileName: "add_export.txt"), "add-export")
+        XCTAssertEqual(WorktreeName.suggestedName(forFileName: "notes"), "notes")
+    }
+
+    /// A generic `prompt-N` file name says nothing about the change, so it yields no suggestion and the
+    /// caller falls back to the prompt text — the same rule `suggestedName(forPromptText:)` applies to a
+    /// marker line.
+    func testSuggestedNameFromFileNameSkipsGenericMarkers() {
+        XCTAssertEqual(WorktreeName.suggestedName(forFileName: "prompt.md"), "")
+        XCTAssertEqual(WorktreeName.suggestedName(forFileName: "Prompt 1.md"), "")
+        XCTAssertEqual(WorktreeName.suggestedName(forFileName: "prompt-2.txt"), "")
+        XCTAssertEqual(WorktreeName.suggestedName(forFileName: "prompt-fix-login.md"), "prompt-fix-login")
+    }
+
+    /// Unusable file names (punctuation only, no stem) yield no suggestion; anything non-empty is a valid
+    /// worktree name, including a long or dotted stem.
+    func testSuggestedNameFromFileNameIsEmptyOrValid() {
+        XCTAssertEqual(WorktreeName.suggestedName(forFileName: "!!!.md"), "")
+        XCTAssertEqual(WorktreeName.suggestedName(forFileName: ".prompt.md"), "")
+        for fileName in ["Fix Login.md", "v1.2 release notes.markdown", String(repeating: "x", count: 300) + ".md"] {
+            let name = WorktreeName.suggestedName(forFileName: fileName)
+            XCTAssertFalse(name.isEmpty, "\(fileName) should suggest a name")
+            XCTAssertLessThanOrEqual(name.count, 40, "suggestion for \(fileName) should be capped")
+            XCTAssertTrue(WorktreeName.isValid(name), "suggestion for \(fileName) should be valid")
         }
     }
 }

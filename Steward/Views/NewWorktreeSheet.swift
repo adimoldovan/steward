@@ -90,8 +90,9 @@ struct NewWorktreeSheet: View {
     @State private var loadAttempt = 0
 
     // The Prompt tab (f-120) is one editable prompt: typed or pasted directly, or loaded from a file
-    // (which just fills the editor). `promptName` auto-derives from the prompt's first line while it
-    // still equals `promptAutoName` — i.e. until the user edits the name, after which their choice sticks.
+    // (which fills the editor and names the worktree itself, f-240). `promptName` auto-derives from the
+    // prompt's first line while it still equals `promptAutoName` — i.e. until the user edits the name,
+    // after which their choice sticks.
     @State private var promptContents = ""
     @State private var promptName = ""
     @State private var promptAutoName = ""
@@ -386,9 +387,9 @@ struct NewWorktreeSheet: View {
     }
 
     /// The editable prompt box (the textarea, f-120). SwiftUI's `TextEditor` has no placeholder, so an
-    /// overlaid hint shows while it's empty. Each edit re-derives the auto-name (in `refreshPromptName`)
+    /// overlaid hint shows while it's empty. Each edit re-derives the auto-name (in `promptContentsChanged`)
     /// so the worktree name tracks the first line as you type — until you edit the name yourself. Loading
-    /// a file writes into this same `promptContents`, so it flows through the identical path.
+    /// a file writes into this same `promptContents` but names the worktree itself (see `choosePromptFile`).
     private var promptEditor: some View {
         TextEditor(text: $promptContents)
             .font(.system(.body, design: .monospaced))
@@ -703,9 +704,9 @@ struct NewWorktreeSheet: View {
         pullRequestSearchResult = result
     }
 
-    /// Load a chosen file's contents into the prompt editor (f-120). It's just a convenience prefill for
-    /// the textarea: writing `promptContents` fires the editor's `onChange`, which re-derives the name
-    /// from the loaded text — the same path typing takes — so there's no separate file/name handling.
+    /// Load a chosen file's contents into the prompt editor (f-120) and name the worktree after the
+    /// file (f-240). The name is resolved here rather than left to the editor's `onChange`, which
+    /// doesn't fire when the loaded text matches what's already in the box.
     private func choosePromptFile() {
         promptError = nil
         let panel = NSOpenPanel()
@@ -715,7 +716,11 @@ struct NewWorktreeSheet: View {
         panel.prompt = "Choose"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            promptContents = try String(contentsOf: url, encoding: .utf8)
+            let contents = try String(contentsOf: url, encoding: .utf8)
+            let next = Self.promptNameAfterFileLoad(fileName: url.lastPathComponent, contents: contents)
+            promptContents = contents
+            promptName = next.name
+            promptAutoName = next.auto
         } catch {
             promptError = "Couldn't read that file as text."
         }
@@ -819,6 +824,18 @@ struct NewWorktreeSheet: View {
         guard current == auto else { return (current, auto) }
         let derived = WorktreeName.suggestedName(forPromptText: contents)
         return (derived, derived)
+    }
+
+    /// The prompt tab's `(name, auto)` pair after a file is loaded into the editor (f-240). Loading a file
+    /// replaces the whole prompt, so it always renames — after the file's own name when that carries signal
+    /// (a picked file names the change better than its first line does), otherwise after the loaded text.
+    /// A file-derived name is stored as a take-over (`auto` empty, so it differs from the non-empty name),
+    /// which is what carries it past the re-derivation the new text triggers; the fallback is literally
+    /// that re-derivation. So the editor's `onChange` is a no-op on either result.
+    static func promptNameAfterFileLoad(fileName: String, contents: String) -> (name: String, auto: String) {
+        let fromFileName = WorktreeName.suggestedName(forFileName: fileName)
+        guard fromFileName.isEmpty else { return (fromFileName, "") }
+        return nextPromptName(contents: contents, current: "", auto: "")
     }
 
     /// A fresh worktree-name suggestion for the blank tab's refresh button (f-121): a generator pick that

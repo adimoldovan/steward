@@ -178,4 +178,39 @@ final class NewWorktreeSheetTests: XCTestCase {
         XCTAssertEqual(next.name, "")
         XCTAssertEqual(next.auto, "fix-login")
     }
+
+    // MARK: - NewWorktreeSheet.promptNameAfterFileLoad
+
+    /// A loaded file names the worktree after itself, not after the prompt's first line (f-240), and
+    /// stores it as a take-over so the re-derivation the loaded text triggers leaves it alone.
+    func testPromptNameAfterFileLoadUsesTheFileName() {
+        let next = NewWorktreeSheet.promptNameAfterFileLoad(fileName: "Add Export.md", contents: "Fix login")
+        XCTAssertEqual(next.name, "add-export")
+        XCTAssertEqual(next.auto, "")
+        XCTAssertEqual(
+            NewWorktreeSheet.nextPromptName(contents: "Fix login", current: next.name, auto: next.auto).name,
+            "add-export")
+    }
+
+    /// A generic `prompt-N` file name says nothing, so the name falls back to the prompt text — and stays
+    /// auto, so further typing in the editor keeps re-deriving.
+    func testPromptNameAfterFileLoadFallsBackToTheTextForAGenericFileName() {
+        let next = NewWorktreeSheet.promptNameAfterFileLoad(fileName: "prompt-1.md", contents: "Fix login")
+        XCTAssertEqual(next.name, "fix-login")
+        XCTAssertEqual(next.auto, "fix-login")
+        XCTAssertEqual(
+            NewWorktreeSheet.nextPromptName(contents: "Fix login", current: next.name, auto: next.auto).name,
+            "fix-login")
+    }
+
+    /// A file name whose text derives nothing leaves the name empty and *auto* — so typing into the
+    /// editor afterwards starts suggesting again rather than leaving the field stuck blank.
+    func testPromptNameAfterFileLoadLeavesNothingDerivableAuto() {
+        let next = NewWorktreeSheet.promptNameAfterFileLoad(fileName: "prompt.md", contents: "!!!")
+        XCTAssertEqual(next.name, "")
+        XCTAssertEqual(next.auto, "")
+        XCTAssertEqual(
+            NewWorktreeSheet.nextPromptName(contents: "Fix login", current: next.name, auto: next.auto).name,
+            "fix-login")
+    }
 }

@@ -5,7 +5,8 @@ import Foundation
 /// (`<repo>-worktrees/<name>`), so it must be legal as each. `WorktreeNameGenerator` and the issue/PR
 /// naming (`issue-gh-N`, `card-fz-N`, `pr-N`) already guarantee that shape; this validates the *editable*
 /// names the New Worktree sheet introduces (the blank tab and the prompt tab's derived default)
-/// against the same rules, and derives a safe default name from a prompt's text (f-120).
+/// against the same rules, and derives a safe default name from a prompt's text (f-120) or from the
+/// name of the file it was loaded from (f-240).
 ///
 /// Kept a pure namespace so the rules are unit-testable without a view or a git process.
 enum WorktreeName {
@@ -50,6 +51,17 @@ enum WorktreeName {
             return slug
         }
         return ""
+    }
+
+    /// A default worktree name derived from a prompt *file's* name (f-240): the basename with its last
+    /// dot-suffix dropped, slugged like a prompt line. A file the user picked deliberately names the
+    /// change better than its first line does. Yields `""` when the stem slugs to nothing or to a generic
+    /// `prompt-N` marker — the boilerplate name a prompt file usually carries — so the caller falls
+    /// back to `suggestedName(forPromptText:)`. A non-empty result always satisfies `isValid`.
+    static func suggestedName(forFileName fileName: String) -> String {
+        let stem = (fileName as NSString).deletingPathExtension
+        let slug = slug(from: stem)
+        return isGenericPromptMarker(slug) ? "" : slug
     }
 
     /// Whether `slug` (already lower-cased and slugged) is a generic prompt marker — the bare word
