@@ -24,9 +24,21 @@ final class DiffGutterView: NSView {
     var rows: [Int: DiffLineNumbers.Row] = [:] {
         didSet {
             columnWidth = Self.columnWidth(for: rows, font: textFont)
+            claimWidthFromText()
             needsLayout = true
             needsDisplay = true
         }
+    }
+
+    /// Inset the text by this strip's width, so it sits beside the numbers rather than under them.
+    ///
+    /// Driven by the rows rather than from `layout()`: the width only ever changes when the numbers
+    /// do, and writing `edgeInsets` re-enters the editor's layout (it re-lays out every line and
+    /// resizes the text view, which the controller answers by dirtying the scroll view again) — worth
+    /// keeping out of the scroll view's own layout pass.
+    private func claimWidthFromText() {
+        guard let textView, textView.edgeInsets.left != thickness else { return }
+        textView.edgeInsets.left = thickness
     }
 
     private let textFont: NSFont
@@ -71,6 +83,13 @@ final class DiffGutterView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
+        // The whole of the f-241 regression. macOS 14 flipped `clipsToBounds` to default *false*, so
+        // `draw(_:)` was handed a dirty rect covering the exposed scroll view and its background fill
+        // ran across the entire pane — painting the editor's own background over the document, which
+        // read as "the diff is missing" while the numbers on top kept rendering. `GutterView` sets
+        // this too, and `DiffPane` already sets it on the scroll view for the same macOS-14 reason
+        // (#88). Verified by `DiffPaneUITests`: removing this line alone reproduces the blank pane.
+        clipsToBounds = true
 
         // Both flags are already set by the controller, but not by anything this view can see — so
         // they're set again here rather than left as a silent dependency on where upstream sets them.
@@ -89,6 +108,7 @@ final class DiffGutterView: NSView {
                 $0.needsLayout = true
             },
         ]
+        claimWidthFromText()
         needsLayout = true
     }
 
@@ -115,18 +135,12 @@ final class DiffGutterView: NSView {
     /// Y grows downward, matching the text view and the y positions its layout manager reports.
     override var isFlipped: Bool { true }
 
-    /// Size the strip to the widest number it has to fit, align it with the document, and claim its
-    /// width back from the text.
+    /// Size the strip to the widest number it has to fit and align it with the document. The width
+    /// claim on the text is made by `claimWidthFromText()`, not here.
     override func layout() {
         super.layout()
         guard let textView, let scrollView else { return }
 
-        // Claimed before the frame is read, not after: assigning it re-wraps the document
-        // synchronously, so a target computed from the old height would be short by whatever the
-        // re-wrap adds — most visibly on first display, when the claim goes 0 to the full width.
-        if textView.edgeInsets.left != thickness {
-            textView.edgeInsets.left = thickness
-        }
         // The extra height is what `GutterView` uses, so the strip still covers the document's last
         // line once the text view has grown into a pending relayout.
         let target = NSRect(
@@ -150,21 +164,16 @@ final class DiffGutterView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         // Before the guard: the document scrolls under this view, so an unpainted strip shows the
-        // text through the numbers.
+        // text through the numbers. Safe to fill the whole dirty rect only because `clipsToBounds`
+        // bounds it to this strip — see `init`.
         fillColor.setFill()
         dirtyRect.fill()
 
-        guard let textView,
-              let layoutManager = textView.layoutManager,
-              let context = NSGraphicsContext.current?.cgContext else { return }
+        guard let textView, let layoutManager = textView.layoutManager else { return }
 
         // This view doesn't scroll with the document, so the two share no origin.
         let originY = convert(NSPoint.zero, from: textView).y
         let attributes: [NSAttributedString.Key: Any] = [.font: textFont, .foregroundColor: textColor]
-
-        context.saveGState()
-        context.clip(to: dirtyRect)
-        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
 
         let lines = layoutManager.linesStartingAt(
             max(dirtyRect.minY - originY, 0), until: dirtyRect.maxY - originY
@@ -176,39 +185,36 @@ final class DiffGutterView: NSView {
             // Center the number on the first fragment's baseline the way `GutterView` does, so a
             // wrapped line numbers at its top and a stretched line height doesn't drift.
             let fontHeightDifference = ((fragment?.height ?? 0) - fontLineHeight) / 4
-            let baseline = originY + position.yPos + (fragment?.heightDifference ?? 0) / 2 + fontHeightDifference
+            let top = originY + position.yPos + (fragment?.heightDifference ?? 0) / 2 + fontHeightDifference
 
-            draw(row.old, rightEdgeAt: oldColumnRightEdge, baseline: baseline,
-                 attributes: attributes, in: context)
-            draw(row.new, rightEdgeAt: newColumnRightEdge, baseline: baseline,
-                 attributes: attributes, in: context)
+            draw(row.old, rightEdgeAt: oldColumnRightEdge, top: top, attributes: attributes)
+            draw(row.new, rightEdgeAt: newColumnRightEdge, top: top, attributes: attributes)
         }
-
-        context.restoreGState()
     }
 
     /// Draw one number right-aligned to `rightEdgeAt`. A `nil` number — the line doesn't exist on that
     /// side of the diff — leaves the column blank.
+    ///
+    /// Drawn through `NSAttributedString` rather than `CTLineDraw`, which would mean setting the
+    /// context's `textMatrix` to flip it for this view. `textMatrix` is *not* part of the state
+    /// `saveGState`/`restoreGState` restores, so that write can only be undone by hand — a latent
+    /// hazard worth not carrying. `draw(at:)` reads `isFlipped` and leaves the context alone.
+    /// (It did not cause f-241; that was the strip stretching over the document. See `init`.)
     private func draw(
         _ number: Int?,
         rightEdgeAt: CGFloat,
-        baseline: CGFloat,
-        attributes: [NSAttributedString.Key: Any],
-        in context: CGContext
+        top: CGFloat,
+        attributes: [NSAttributedString.Key: Any]
     ) {
         guard let number else { return }
-        let ctLine = CTLineCreateWithAttributedString(
-            NSAttributedString(string: String(number), attributes: attributes)
-        )
-        var ascent: CGFloat = 0
-        let width = CTLineGetTypographicBounds(ctLine, &ascent, nil, nil)
-        context.textPosition = CGPoint(x: rightEdgeAt - width, y: baseline + ascent)
-        CTLineDraw(ctLine, context)
+        let text = NSAttributedString(string: String(number), attributes: attributes)
+        text.draw(at: NSPoint(x: rightEdgeAt - text.size().width, y: top))
     }
 
+    /// Measured the same way the numbers are actually placed (`NSAttributedString.size()`), so the
+    /// reserved column and the drawn glyphs can't disagree about where the right edge is.
     private static func width(of string: String, font: NSFont) -> CGFloat {
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: [.font: font]))
-        return CTLineGetTypographicBounds(line, nil, nil, nil)
+        NSAttributedString(string: string, attributes: [.font: font]).size().width
     }
 
     private static func lineHeight(of font: NSFont) -> CGFloat {

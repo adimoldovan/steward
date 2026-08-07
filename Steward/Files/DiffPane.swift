@@ -172,6 +172,11 @@ private struct DiffTextView: NSViewControllerRepresentable {
         // realizes `scrollView`, which the controller only builds in `loadView()`.
         controller.loadViewIfNeeded()
         controller.scrollView.clipsToBounds = true
+        // Named so `DiffPaneUITests` can screenshot exactly this pane: whether the diff *renders* is
+        // a pixel question, and the accessibility tree answers it wrong — it reports the text even
+        // when nothing is drawn (f-241). The *scroll* view, not the text view: the latter is sized to
+        // the whole document, so a screenshot of it spills past the pane onto whatever is below.
+        controller.scrollView.setAccessibilityIdentifier("diff-pane")
 
         let gutter = DiffGutterView(
             scrollView: controller.scrollView,

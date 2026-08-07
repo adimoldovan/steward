@@ -9,9 +9,9 @@ import XCTest
 ///
 /// The numbers themselves are `DiffLineNumbers`' job and tested there. What only a render can check is
 /// that each line's numbers land in the right *columns* on the right *line band* — an inverted y axis,
-/// or a row read off the wrong line, still produces numbers, just the wrong ones. (The rig's clip view
-/// isn't scrolled and carries no content inset, so the origin conversion in `draw` is a no-op here;
-/// what's pinned is the banding and the two-column split, not that conversion.)
+/// or a row read off the wrong line, still produces numbers, just the wrong ones. (The rig isn't
+/// scrolled, so what's pinned is the banding and the two-column split rather than the scroll-offset
+/// half of the origin conversion in `draw`.)
 @MainActor
 final class DiffGutterViewTests: XCTestCase {
     /// Every line role in one hunk: context (both columns), deletion (old only), addition (new only),
@@ -35,6 +35,7 @@ final class DiffGutterViewTests: XCTestCase {
             configuration: .init(
                 appearance: .init(theme: .darkPlusDiff, font: font, wrapLines: false),
                 behavior: .init(isEditable: false),
+                layout: .init(additionalTextInsets: NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)),
                 peripherals: .init(showGutter: false, showFoldingRibbon: false)
             ),
             cursorPositions: [],
@@ -139,6 +140,16 @@ final class DiffGutterViewTests: XCTestCase {
         XCTAssertNil(controller.scrollView.subviews.first { $0 is DiffGutterView })
     }
 
+    /// The strip must clip to its bounds. It fills with the *editor's own background*, so unclipped
+    /// it paints that background across the whole exposed pane and the diff disappears behind it
+    /// while the numbers keep drawing — the f-241 regression. macOS 14 made `false` the default, so
+    /// this is an opt-in that a future edit could silently drop. (`DiffPaneUITests` catches the
+    /// rendering end to end; this fails in milliseconds and names the reason.)
+    func testTheStripClipsToItsBounds() throws {
+        let (gutter, _) = try makeGutter()
+        XCTAssertTrue(gutter.clipsToBounds, "an unclipped gutter paints over the diff")
+    }
+
     /// The text is inset by the gutter's width, so it sits beside the numbers rather than under them.
     /// The claim goes into `edgeInsets` rather than `textInsets` precisely because the controller
     /// overwrites the latter from the gutter it thinks is off — on `viewWillAppear`, on every resize,
@@ -149,6 +160,11 @@ final class DiffGutterViewTests: XCTestCase {
         XCTAssertEqual(controller.textView.edgeInsets.left, gutter.frame.width, accuracy: 0.5)
 
         controller.viewWillAppear()
+        XCTAssertEqual(controller.textView.edgeInsets.left, gutter.frame.width, accuracy: 0.5)
+
+        // The word-wrap toggle (#68) reassigns the whole configuration, which runs the controller's
+        // inset recalculation again. The claim is made once, at `rows`, so nothing would re-apply it.
+        controller.configuration.appearance.wrapLines.toggle()
         XCTAssertEqual(controller.textView.edgeInsets.left, gutter.frame.width, accuracy: 0.5)
     }
 }
