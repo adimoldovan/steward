@@ -135,8 +135,17 @@ struct DiffPane: View {
 /// with the `darkPlusDiff` theme. Unlike `EditorPane`, it needs no write-back coordinator or
 /// shared-controller reuse: a diff is transient and read-only, so letting SwiftUI recreate the view
 /// on a switch is fine.
+///
+/// The editor's own gutter is off, replaced by a `DiffGutterView` showing the old and new *file* line
+/// numbers from the hunk headers (f-241) — the built-in one numbers the diff document itself, which
+/// for a diff is a count of nothing.
 private struct DiffTextView: NSViewControllerRepresentable {
     let text: String
+
+    private var lineNumbers: [Int: DiffLineNumbers.Row] { DiffLineNumbers.rows(in: text) }
+
+    /// The editor font, shared with the gutter so its numbers sit on the text's line metrics.
+    private static let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
 
     /// App-wide soft-wrap setting (#68), shared with `EditorPane` via the same `@AppStorage` key so
     /// the toolbar toggle wraps the diff view too. A change re-evaluates this representable; the live
@@ -163,7 +172,27 @@ private struct DiffTextView: NSViewControllerRepresentable {
         // realizes `scrollView`, which the controller only builds in `loadView()`.
         controller.loadViewIfNeeded()
         controller.scrollView.clipsToBounds = true
+
+        let gutter = DiffGutterView(
+            scrollView: controller.scrollView,
+            textView: controller.textView,
+            theme: .darkPlusDiff,
+            font: Self.font
+        )
+        gutter.rows = lineNumbers
+        // Floating, so it stays put while the text scrolls under it and draws above the document.
+        controller.scrollView.addFloatingSubview(gutter, for: .horizontal)
+        context.coordinator.gutter = gutter
+
         return controller
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    /// Holds the gutter for `updateNSViewController`. It can't be found again from the scroll view:
+    /// `addFloatingSubview` reparents it into a private container, not into `subviews`.
+    final class Coordinator {
+        var gutter: DiffGutterView?
     }
 
     func updateNSViewController(_ controller: TextViewController, context: Context) {
@@ -178,6 +207,7 @@ private struct DiffTextView: NSViewControllerRepresentable {
         // directly — the layout manager still re-lays out and the diff highlighter re-colors.
         if controller.text != text, let storage = controller.textView.textStorage {
             storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
+            context.coordinator.gutter?.rows = lineNumbers
         }
         // The `darkPlusDiff` theme is appearance-independent, but `wrapLines` tracks the app-wide
         // toggle (#68), so reconcile the configuration when it flips. Gate on the cheap `wrapLines`
@@ -192,7 +222,7 @@ private struct DiffTextView: NSViewControllerRepresentable {
         SourceEditorConfiguration(
             appearance: .init(
                 theme: .darkPlusDiff,
-                font: .monospacedSystemFont(ofSize: 12, weight: .regular),
+                font: Self.font,
                 wrapLines: wrapLines,
                 // Bracket-pair emphasis off, matching `EditorPane` (f-190): its matcher underflows an
                 // `NSRange` for a caret outside the visible range, and un-vendoring dropped the guard.
@@ -200,10 +230,14 @@ private struct DiffTextView: NSViewControllerRepresentable {
             ),
             // Read-only but still selectable, so the diff can be copied.
             behavior: .init(isEditable: false),
-            layout: .init(additionalTextInsets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)),
-            // Folding ribbon hidden to match the `NoLineFoldProvider` above (nothing to fold);
-            // minimap left at its default, as before.
-            peripherals: .init(showFoldingRibbon: false)
+            // The editor reads only the vertical halves of `additionalTextInsets`; the leading gap is
+            // part of `DiffGutterView`'s own width.
+            layout: .init(additionalTextInsets: NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)),
+            // The built-in gutter is off because it numbers the diff document rather than the file
+            // (f-241); `DiffGutterView` takes its place. The folding ribbon lives in that gutter and
+            // had nothing to fold anyway (see `NoLineFoldProvider` above); minimap left at its
+            // default, as before.
+            peripherals: .init(showGutter: false, showFoldingRibbon: false)
         )
     }
 }
