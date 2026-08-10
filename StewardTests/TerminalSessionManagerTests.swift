@@ -586,6 +586,39 @@ final class TerminalSessionManagerTests: XCTestCase {
         XCTAssertTrue(manager.openWorkspaceIDs.isEmpty)
     }
 
+    func testRemoteWorkspacePrefixesBothPanes() {
+        let workspace = Workspace(
+            name: "r", path: "/Users/x/OrbStack/dev-vm/home/x/proj",
+            remoteCommand: "orb -m dev-vm")
+        let session = WorkspaceSession(workspace: workspace)
+        defer { session.stop() }
+
+        // The prefixed command's first token isn't `claude`, so resolveClaudeCommand passes it
+        // through verbatim — no Mac-side ~/.claude/projects lookup (the VM keeps its own store).
+        XCTAssertEqual(session.claude.commandProvider?(), "orb -m dev-vm claude")
+        XCTAssertEqual(session.shell.commandProvider?(), "orb -m dev-vm")
+        XCTAssertEqual(session.shell.commandRoot, "/home/x/proj")
+    }
+
+    func testRemoteWorkspaceKeepsClaudeCommandOverride() {
+        let workspace = Workspace(
+            name: "r", path: "/Users/x/OrbStack/dev-vm/home/x/proj",
+            claudeCommand: "claude --model opus", remoteCommand: "orb -m dev-vm")
+        let session = WorkspaceSession(workspace: workspace)
+        defer { session.stop() }
+
+        XCTAssertEqual(session.claude.commandProvider?(), "orb -m dev-vm claude --model opus")
+    }
+
+    func testLocalWorkspaceShellHasNoProviderOrCommandRoot() {
+        let workspace = Workspace(name: "l", path: "/tmp")
+        let session = WorkspaceSession(workspace: workspace)
+        defer { session.stop() }
+
+        XCTAssertNil(session.shell.commandProvider)
+        XCTAssertNil(session.shell.commandRoot)
+    }
+
     /// Holds the one manager whose session spawns real shells so the `defer`ed cleanup can tear
     /// it down even if the test exits early — guarding against leaking the child processes.
     private var managerCleanup: TerminalSessionManager?

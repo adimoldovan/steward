@@ -294,7 +294,14 @@ final class WorkspaceSession: ObservableObject {
         // shared cwd. Resolved per spawn: a plain worktree always ensures its sidecar exists, then any
         // registered space launches pinned + with the recording hook; everything else keeps `--continue`.
         // See `ClaudeSpaceStore` and `resolveClaudeCommand`.
-        let base = workspace.claudeCommand ?? "claude"
+        // A remote workspace prefixes both panes with its remote command (e.g. `orb -m dev-vm`):
+        // the claude pane runs claude inside the VM, the shell pane drops into a VM shell. The
+        // prefixed command's first token is no longer `claude`, so `resolveClaudeCommand` returns
+        // it verbatim — no Mac-side session lookup, by design (the VM keeps its own store; the
+        // user resumes with /resume in-pane).
+        let remote = workspace.resolvedRemoteCommand
+        let claudeBase = workspace.claudeCommand ?? "claude"
+        let base = remote.map { "\($0) \(claudeBase)" } ?? claudeBase
         let claudePath = workspace.expandedPath
         let id = workspace.id
         let isPlainWorktree = workspace.isPlainWorktree
@@ -307,7 +314,17 @@ final class WorkspaceSession: ObservableObject {
                     base: base, path: claudePath, space: spaces.launch(for: id))
             }
         )
-        shell = TerminalController(path: workspace.expandedPath)
+        // The shell pane of a remote workspace auto-types the remote command into its local login
+        // shell, landing in a VM shell at the translated cwd; command buttons then cd to the VM
+        // path (`commandRoot`), since the bridge path doesn't exist inside the VM. A remote
+        // workspace whose path isn't a bridge path keeps the Mac root — the cd then fails visibly
+        // in-pane rather than running the command in the wrong directory.
+        shell = TerminalController(
+            path: workspace.expandedPath,
+            commandProvider: remote.map { command in { command } },
+            commandRoot: remote != nil
+                ? TerminalController.vmWorkspaceRoot(forBridgePath: workspace.expandedPath) : nil
+        )
 
         // `@Published` emits the current value on subscribe, so `combineLatest` fires once both
         // controllers have reported in — synchronously, during init — leaving `isRunning` at the
