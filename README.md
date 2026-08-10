@@ -66,6 +66,23 @@ All under `~/.config/steward/claude-sessions/` (alongside `workspaces.json`):
   at worktree creation, updated by the hook, and removed when the worktree is permanently deleted. The
   shared transcript store (`~/.claude/projects/…`) is never touched by Steward.
 
+## Remote workspaces (OrbStack VMs)
+
+A workspace with a **remote command** set (per-workspace settings, e.g. `orb -m dev-vm`) runs
+everything that *executes* inside an OrbStack Linux VM, while the file-based panes stay local:
+the workspace path is the OrbStack bridge (`~/OrbStack/<machine>/…`), which the file browser,
+editor, diff, and FSEvents watcher treat as an ordinary folder. The claude pane prepends the
+prefix to its command (so `claude` runs in the VM, against the VM's own `~/.claude` — separate
+account, history, and memory), the shell pane auto-types the prefix to drop into a VM shell, and
+command buttons `cd` to the *translated* VM path since the bridge path doesn't exist inside the
+VM. Built for keeping two Claude/GitHub identities fully apart (work Mac, personal VM); design
+and threat model in `docs/superpowers/specs/2026-08-10-remote-vm-workspaces-design.md`.
+
+Deliberate limits: auto-pull and the worktree "+" are disabled for remote workspaces (both would
+run Mac-side git — with the Mac's credentials — against the VM's repo over the bridge), the
+branch menu's Fetch/Pull/Push still run Mac-side git (push/pull from the VM shell instead), and
+there is no auto-resume — Claude's session store lives in the VM, so use `/resume` in-pane.
+
 ## Tests
 
 The project (generated from `project.yml` via [XcodeGen](https://github.com/yonaskolb/XcodeGen)) has two test schemes:
