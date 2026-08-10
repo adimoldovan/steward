@@ -281,6 +281,27 @@ final class TerminalControllerTests: XCTestCase {
         XCTAssertEqual(line, "( cd '/a'\\''b' && ls )")
     }
 
+    /// A remote pane `cd`s on the *far* side of the prefix. `orb` ignores the caller's working
+    /// directory — it lands in the VM user's home whatever the Mac cwd, even when that cwd is the
+    /// bridge path into the very same VM — so without this the claude pane would run against the
+    /// wrong tree entirely. `exec` so the wrapping `sh` doesn't linger between the pane and its
+    /// program.
+    func testRemoteRootedCommandCDsOnTheFarSideOfThePrefix() {
+        let line = TerminalController.remoteRootedCommand(
+            "claude", remote: "orb -m dev-vm", workspaceRoot: "/home/x/proj")
+
+        XCTAssertEqual(line, #"orb -m dev-vm sh -c 'cd '\''/home/x/proj'\'' && exec claude'"#)
+    }
+
+    /// The whole far-side script is one single-quoted word, so a path with a quote in it can't break
+    /// out of either level of quoting — the inner `cd` escape survives being re-quoted.
+    func testRemoteRootedCommandEscapesQuotesAtBothLevels() {
+        let line = TerminalController.remoteRootedCommand(
+            "ls", remote: "orb", workspaceRoot: "/a'b")
+
+        XCTAssertEqual(line, #"orb sh -c 'cd '\''/a'\''\'\'''\''b'\'' && exec ls'"#)
+    }
+
     /// `run(_:)` on a stopped controller (invalid path, so nothing is running) queues the line and
     /// attempts a start rather than dropping it. The start fails on the bad path, but the call must
     /// not crash and must leave the controller not running — the deferred-send bookkeeping is exercised

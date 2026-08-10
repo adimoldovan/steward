@@ -315,8 +315,23 @@ final class WorkspaceSession: ObservableObject {
         // user resumes with /resume in-pane).
         let remote = workspace.resolvedRemoteCommand
         remoteCommand = remote
+        // The VM-side path of the workspace folder, and nil when the path isn't an OrbStack bridge
+        // path. Both panes cd to it on the far side of the prefix, since `orb` ignores the Mac-side
+        // cwd and would otherwise land in the VM user's home — claude against the wrong tree, the
+        // shell nowhere near the project. Without a translatable path there's nowhere to cd, so the
+        // prefix goes on bare, as before: the pane lands in `$HOME` visibly rather than silently
+        // running somewhere unintended.
+        let vmRoot = remote.flatMap {
+            _ in TerminalController.vmWorkspaceRoot(forBridgePath: workspace.expandedPath)
+        }
         let claudeBase = workspace.claudeCommand ?? "claude"
-        let base = remote.map { "\($0) \(claudeBase)" } ?? claudeBase
+        let base =
+            remote.map { command in
+                vmRoot.map {
+                    TerminalController.remoteRootedCommand(
+                        claudeBase, remote: command, workspaceRoot: $0)
+                } ?? "\(command) \(claudeBase)"
+            } ?? claudeBase
         let claudePath = workspace.expandedPath
         let id = workspace.id
         let isPlainWorktree = workspace.isPlainWorktree
@@ -330,15 +345,23 @@ final class WorkspaceSession: ObservableObject {
             }
         )
         // The shell pane of a remote workspace auto-types the remote command into its local login
-        // shell, landing in a VM shell at the translated cwd; command buttons then cd to the VM
-        // path (`commandRoot`), since the bridge path doesn't exist inside the VM. A remote
-        // workspace whose path isn't a bridge path keeps the Mac root — the cd then fails visibly
-        // in-pane rather than running the command in the wrong directory.
+        // shell, landing in an interactive VM shell already at the workspace root. `$SHELL` is the VM
+        // user's own login shell, resolved there rather than assumed here (a `/bin/sh` fallback keeps
+        // the pane alive on a VM that leaves it unset). Command buttons still cd to the VM path
+        // (`commandRoot`), since they run whatever the shell's cwd has since become — and since the
+        // bridge path doesn't exist inside the VM. A remote workspace whose path isn't a bridge path
+        // keeps the Mac root — the cd then fails visibly in-pane rather than running the command in
+        // the wrong directory.
+        let shellCommand = remote.map { command in
+            vmRoot.map {
+                TerminalController.remoteRootedCommand(
+                    #""${SHELL:-/bin/sh}" -l"#, remote: command, workspaceRoot: $0)
+            } ?? command
+        }
         shell = TerminalController(
             path: workspace.expandedPath,
-            commandProvider: remote.map { command in { command } },
-            commandRoot: remote != nil
-                ? TerminalController.vmWorkspaceRoot(forBridgePath: workspace.expandedPath) : nil
+            commandProvider: shellCommand.map { command in { command } },
+            commandRoot: vmRoot
         )
 
         // `@Published` emits the current value on subscribe, so `combineLatest` fires once both

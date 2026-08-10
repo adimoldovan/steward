@@ -73,9 +73,14 @@ everything that *executes* inside an OrbStack Linux VM, while the file-based pan
 the workspace path is the OrbStack bridge (`~/OrbStack/<machine>/…`), which the file browser,
 editor, diff, and FSEvents watcher treat as an ordinary folder. The claude pane prepends the
 prefix to its command (so `claude` runs in the VM, against the VM's own `~/.claude` — separate
-account, history, and memory), the shell pane auto-types the prefix to drop into a VM shell, and
-command buttons `cd` to the *translated* VM path since the bridge path doesn't exist inside the
-VM. Built for keeping two Claude/GitHub identities fully apart (work Mac, personal VM).
+account, history, and memory) and the shell pane auto-types the prefix to drop into a VM shell.
+
+Everything that crosses over is rooted at the *translated* VM path (`~/OrbStack/<machine>/srv/app`
+→ `/srv/app`), because the bridge path doesn't exist inside the VM — and because `orb` ignores the
+caller's working directory entirely: it starts in the VM user's home whatever the Mac-side cwd is,
+even when that cwd is the bridge path into the same VM. So both panes launch as
+`<prefix> sh -c 'cd <vm-path> && exec …'` rather than bare, and command buttons `cd` the same way.
+Built for keeping two Claude/GitHub identities fully apart (work Mac, personal VM).
 
 Deliberate limits: auto-pull and the worktree "+" are disabled for remote workspaces (both would
 run Mac-side git — with the Mac's credentials — against the VM's repo over the bridge), the

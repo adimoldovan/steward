@@ -595,9 +595,29 @@ final class TerminalSessionManagerTests: XCTestCase {
 
         // The prefixed command's first token isn't `claude`, so resolveClaudeCommand passes it
         // through verbatim — no Mac-side ~/.claude/projects lookup (the VM keeps its own store).
+        // Both panes cd on the far side: `orb` starts in the VM user's home regardless of the
+        // Mac-side cwd, so without it claude would run against the wrong tree.
+        XCTAssertEqual(
+            session.claude.commandProvider?(),
+            #"orb -m dev-vm sh -c 'cd '\''/home/x/proj'\'' && exec claude'"#)
+        XCTAssertEqual(
+            session.shell.commandProvider?(),
+            #"orb -m dev-vm sh -c 'cd '\''/home/x/proj'\'' && exec "${SHELL:-/bin/sh}" -l'"#)
+        XCTAssertEqual(session.shell.commandRoot, "/home/x/proj")
+    }
+
+    /// A remote workspace whose path isn't an OrbStack bridge path has no VM-side root to cd to, so
+    /// the prefix goes on bare — the panes land in the VM user's home, visibly, rather than being
+    /// sent to a path that doesn't exist over there.
+    func testRemoteWorkspaceWithoutABridgePathKeepsTheBarePrefix() {
+        let workspace = Workspace(
+            name: "r", path: "/steward-tests/does-not-exist/r", remoteCommand: "orb -m dev-vm")
+        let session = WorkspaceSession(workspace: workspace)
+        defer { session.stop() }
+
         XCTAssertEqual(session.claude.commandProvider?(), "orb -m dev-vm claude")
         XCTAssertEqual(session.shell.commandProvider?(), "orb -m dev-vm")
-        XCTAssertEqual(session.shell.commandRoot, "/home/x/proj")
+        XCTAssertNil(session.shell.commandRoot)
     }
 
     func testRemoteWorkspaceKeepsClaudeCommandOverride() {
@@ -607,7 +627,9 @@ final class TerminalSessionManagerTests: XCTestCase {
         let session = WorkspaceSession(workspace: workspace)
         defer { session.stop() }
 
-        XCTAssertEqual(session.claude.commandProvider?(), "orb -m dev-vm claude --model opus")
+        XCTAssertEqual(
+            session.claude.commandProvider?(),
+            #"orb -m dev-vm sh -c 'cd '\''/home/x/proj'\'' && exec claude --model opus'"#)
     }
 
     func testLocalWorkspaceShellHasNoProviderOrCommandRoot() {
