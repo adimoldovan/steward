@@ -255,6 +255,21 @@ final class TerminalController: ObservableObject {
         "( cd \(ShellQuoting.singleQuoted(workspaceRoot)) && \(command) )"
     }
 
+    /// Translate an OrbStack bridge path — `/Users/<user>/OrbStack/<machine>/<vmPath>` — to the
+    /// path the same directory has *inside* the VM (`/<vmPath>`), or nil when `path` isn't a
+    /// bridge path. Remote workspaces root their command buttons at the translated path: the
+    /// buttons type into a VM shell, where the Mac-side bridge path doesn't exist. Expects an
+    /// already-expanded path (both `TerminalController.path` and `Workspace.expandedPath` are).
+    /// Pure and static so the string surgery is unit-testable, like `rootedCommand`.
+    static func vmWorkspaceRoot(forBridgePath path: String) -> String? {
+        let components = (path as NSString).pathComponents
+        // ["/", "Users", "<user>", "OrbStack", "<machine>", <vmPath components...>]
+        guard components.count >= 5, components.first == "/",
+            components[1] == "Users", components[3] == "OrbStack"
+        else { return nil }
+        return "/" + components.dropFirst(5).joined(separator: "/")
+    }
+
     /// Validate the path and shell, arm the first-output one-shot, and spawn the shell.
     private func spawn() {
         // A fresh spawn is under way: this is no longer an explicit-stop, and the shell hasn't

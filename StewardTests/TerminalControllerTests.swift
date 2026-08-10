@@ -322,6 +322,25 @@ final class TerminalControllerTests: XCTestCase {
         XCTAssertNil(controller.startupError)
     }
 
+    func testVMWorkspaceRootTranslatesBridgePath() {
+        XCTAssertEqual(
+            TerminalController.vmWorkspaceRoot(
+                forBridgePath: "/Users/adi/OrbStack/dev-vm/home/adi/code/proj"),
+            "/home/adi/code/proj")
+    }
+
+    func testVMWorkspaceRootMachineRootTranslatesToVMRoot() {
+        XCTAssertEqual(
+            TerminalController.vmWorkspaceRoot(forBridgePath: "/Users/adi/OrbStack/dev-vm"), "/")
+    }
+
+    func testVMWorkspaceRootNilForNonBridgePaths() {
+        XCTAssertNil(TerminalController.vmWorkspaceRoot(forBridgePath: "/Users/adi/code/proj"))
+        XCTAssertNil(TerminalController.vmWorkspaceRoot(forBridgePath: "/opt/OrbStack/dev-vm/home"))
+        XCTAssertNil(TerminalController.vmWorkspaceRoot(forBridgePath: "/Users/adi/OrbStackX/vm/p"))
+        XCTAssertNil(TerminalController.vmWorkspaceRoot(forBridgePath: ""))
+    }
+
     /// Holds the one controller that spawns a real shell so a thrown assertion can't leak it.
     private var controllerCleanup: TerminalController?
 }
