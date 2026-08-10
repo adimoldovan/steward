@@ -621,6 +621,43 @@ final class TerminalSessionManagerTests: XCTestCase {
         XCTAssertNil(session.shell.commandRoot)
     }
 
+    /// A session captures the remote prefix at init — in both `commandProvider` closures and in
+    /// `commandRoot` — so a cached one can't be updated in place. Changing the workspace's remote
+    /// command must therefore hand back a *rebuilt* session, or the panes keep running where they
+    /// were: locally after setting the prefix, and in the VM after clearing it.
+    func testSessionRebuildsWhenTheRemoteCommandChanges() {
+        let manager = TerminalSessionManager()
+        let local = Workspace(id: "w", name: "W", path: "/steward-tests/does-not-exist/w")
+        let first = manager.session(for: local)
+        XCTAssertNil(first.shell.commandProvider)
+
+        var remote = local
+        remote.remoteCommand = "orb -m dev-vm"
+        let second = manager.session(for: remote)
+
+        XCTAssertFalse(first === second)
+        XCTAssertEqual(second.shell.commandProvider?(), "orb -m dev-vm")
+        // Back to local: the prefix must not survive on the rebuilt session.
+        XCTAssertNil(manager.session(for: local).shell.commandProvider)
+    }
+
+    /// An unchanged remote command keeps the cached session — the rebuild is keyed on the value, not
+    /// on merely being asked again, so an ordinary revisit doesn't drop a running `claude`.
+    func testSessionIsReusedWhenTheRemoteCommandIsUnchanged() {
+        let manager = TerminalSessionManager()
+        let workspace = Workspace(
+            id: "w", name: "W", path: "/steward-tests/does-not-exist/w",
+            remoteCommand: " orb -m dev-vm ")
+        let first = manager.session(for: workspace)
+
+        var retrimmed = workspace
+        retrimmed.remoteCommand = "orb -m dev-vm"
+
+        XCTAssertTrue(first === manager.session(for: workspace))
+        // Whitespace-only difference collapses to the same resolved value, so still no rebuild.
+        XCTAssertTrue(first === manager.session(for: retrimmed))
+    }
+
     /// Holds the one manager whose session spawns real shells so the `defer`ed cleanup can tear
     /// it down even if the test exits early — guarding against leaking the child processes.
     private var managerCleanup: TerminalSessionManager?

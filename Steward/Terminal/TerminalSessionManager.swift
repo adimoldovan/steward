@@ -106,7 +106,16 @@ final class TerminalSessionManager: ObservableObject {
     /// overwrite of `sessions[id]` would leak (a dropped `WorkspaceSession` cannot terminate
     /// its children from `deinit`, since `stop()` is main-actor isolated).
     func session(for workspace: Workspace) -> WorkspaceSession {
-        if let existing = sessions[workspace.id] { return existing }
+        // A session captures the remote prefix at init — inside both `commandProvider` closures and
+        // in `commandRoot` — so it can't be updated in place: a changed remote command has to rebuild.
+        // Done here, at the one lookup every caller routes through, rather than by evicting from the
+        // settings sheet: the detail view holds its session in `@State` from a `.task` keyed on the
+        // workspace, so an external evict would stop the *visible* panes while the view kept the dead
+        // session, and the next command button would spawn a second, invisible one.
+        if let existing = sessions[workspace.id] {
+            guard existing.remoteCommand != workspace.resolvedRemoteCommand else { return existing }
+            evict(workspace.id)
+        }
         let session = WorkspaceSession(workspace: workspace)
         sessions[workspace.id] = session
         openWorkspaceIDs.insert(workspace.id)
@@ -280,6 +289,11 @@ final class WorkspaceSession: ObservableObject {
 
     private var cancellable: AnyCancellable?
 
+    /// The remote prefix this session was built with (nil for a local workspace). Both panes bake it
+    /// in at init, so `TerminalSessionManager.session(for:)` compares against this to decide whether a
+    /// cached session still matches its workspace or has to be rebuilt.
+    let remoteCommand: String?
+
     init(workspace: Workspace) {
         // Resolve the claude command at spawn time, not once here: if a resumable Claude
         // session already exists for this path, launch `claude --continue` so the pane picks
@@ -300,6 +314,7 @@ final class WorkspaceSession: ObservableObject {
         // it verbatim — no Mac-side session lookup, by design (the VM keeps its own store; the
         // user resumes with /resume in-pane).
         let remote = workspace.resolvedRemoteCommand
+        remoteCommand = remote
         let claudeBase = workspace.claudeCommand ?? "claude"
         let base = remote.map { "\($0) \(claudeBase)" } ?? claudeBase
         let claudePath = workspace.expandedPath

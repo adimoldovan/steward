@@ -646,24 +646,16 @@ struct WorkspaceListView: View {
         // — two focused writes that the store publishes, so the detail's panes react immediately.
         .sheet(item: $settingsWorkspace) { workspace in
             WorkspaceSettingsView(workspace: workspace) { settings, commands in
-                let remoteChanged = settings.remoteCommand != workspace.remoteCommand
                 store.setWorkspaceSettings(settings, for: workspace.id)
                 // Only rewrite commands when they actually changed, so a settings-only Done doesn't
                 // trigger a second file write and detail re-publish for an untouched command list.
                 if commands != workspace.commandList {
                     store.setCommands(commands, for: workspace.id)
                 }
-                // A live session captured the remote prefix at init — in both `commandProvider`
-                // closures and in `commandRoot` — so changing it can't reach a cached session, and
-                // even Restart would re-run a closure that still returns the old value. Evict so the
-                // next request rebuilds both panes: otherwise setting the prefix leaves them running
-                // Mac-side, and *clearing* it leaves them typing a prefix and cd-ing into the VM.
-                // The store cascades the command to worktrees, so their sessions go too.
-                if remoteChanged {
-                    for id in [workspace.id] + store.allWorktrees(of: workspace.id).map(\.id) {
-                        sessions.evict(id)
-                    }
-                }
+                // A changed remote command needs the session rebuilt (the prefix is baked in at
+                // init), but that's `TerminalSessionManager.session(for:)`'s job — evicting from here
+                // would stop the panes the detail view still holds. It re-resolves on the store's
+                // republish, and every other caller gets the rebuilt session on its next lookup.
             }
         }
         // The New Worktree sheet (f-104): pick a source — blank, an issue (the workspace's configured

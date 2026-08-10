@@ -555,6 +555,39 @@ final class WorkspaceStoreTests: XCTestCase {
             WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "w" }?.remoteCommand)
     }
 
+    /// A worktree may carry its own remote command, so the cascade only runs when the *parent's*
+    /// command actually changed — otherwise saving an unrelated parent setting (toggling Issues)
+    /// would silently wipe the child's.
+    func testUnrelatedParentSettingsSaveKeepsAWorktreeRemoteCommand() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "p", name: "Parent", path: "~/p"))
+        store.add(Workspace(id: "w", name: "Worktree", path: "~/p-worktrees/w", parentID: "p"))
+        store.setWorkspaceSettings(remoteSettings("orb -m dev-vm"), for: "w")
+
+        var parentSettings = remoteSettings(nil)
+        parentSettings.issuesEnabled = false
+        store.setWorkspaceSettings(parentSettings, for: "p")
+
+        XCTAssertEqual(
+            WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "w" }?.remoteCommand,
+            "orb -m dev-vm")
+    }
+
+    /// Plain worktrees (f-189) are left out of the cascade: they share their parent's folder and rely
+    /// on Claude session pinning, which a prefixed command silently drops — the same reason the
+    /// sidebar refuses to create one under a remote workspace.
+    func testRemoteCascadeSkipsPlainWorktrees() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "p", name: "Parent", path: "~/p"))
+        store.add(
+            Workspace(id: "w", name: "Plain", path: "~/p", parentID: "p", plainWorktree: true))
+
+        store.setWorkspaceSettings(remoteSettings("orb -m dev-vm"), for: "p")
+
+        XCTAssertNil(
+            WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "w" }?.remoteCommand)
+    }
+
     /// Settings on a worktree never reach back up to its parent or across to its siblings.
     func testSetWorkspaceSettingsOnWorktreeDoesNotTouchParent() {
         let store = WorkspaceStore(configURL: configURL)

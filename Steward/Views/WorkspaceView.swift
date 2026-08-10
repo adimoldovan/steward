@@ -142,7 +142,10 @@ struct WorkspaceView: View {
         .background(paneFocusButtons)
         .onAppear { paneFocus.start() }
         .onDisappear { paneFocus.stop() }
-        .task(id: workspace.id) {
+        // Keyed on the remote command as well as the id: it's baked into the session at init, so a
+        // change has to re-resolve here or the panes on screen would keep the session built for the
+        // old one (the manager rebuilds it; this is what re-binds the view to the replacement).
+        .task(id: "\(workspace.id)\u{0}\(workspace.resolvedRemoteCommand ?? "")") {
             // Resolve the files session always — the file-browser UI tests need it, and it spawns
             // nothing (just restores persisted tabs).
             files = WorkspaceFilesManager.shared.session(
