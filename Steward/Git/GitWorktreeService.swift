@@ -42,6 +42,88 @@ enum GitWorktreeService {
         return outcome
     }
 
+    /// What a bridge probe learned (f-244). Only `.ready` lets a worktree be created; `.missing` and
+    /// `.unreachable` both refuse it but call for different words — `.missing` hands the user a `ln -s`
+    /// to run, while `.unreachable` means the probe never got an answer, so naming the symlink would be
+    /// a guess (and a misleading one for a machine that's asleep, renamed, or gone). Its payload is the
+    /// far side's own first line of stderr, when there was one.
+    enum BridgeProbe: Equatable {
+        case ready
+        case missing
+        case unreachable(detail: String?)
+    }
+
+    /// What the far side echoes for each answer. Distinctive enough not to collide with shell chatter,
+    /// and neither is a substring of the other. Shared by the script and its reader so they can't drift.
+    private static let bridgeReadyToken = "steward-bridge-ok"
+    private static let bridgeMissingToken = "steward-bridge-absent"
+
+    /// The far-side script that answers whether the repo at `macPath` is visible inside the remote
+    /// machine. Pure, so both the quoting and the shape are unit-testable (`pullRequestCheckoutCommand`'s
+    /// reason).
+    ///
+    /// It answers on **stdout** and lets the exit status fall where it may, because the status can't
+    /// carry the answer: `orb` exits 1 for a machine that doesn't exist, which is the same 1 a false
+    /// `test` produces — so a status-based reading tells a user whose VM was renamed to go create a
+    /// symlink that already exists. A token that only the far side can print has no such ambiguity: no
+    /// token at all means the script never ran.
+    ///
+    /// What it looks for is the repo's `.git`, not merely a directory at `macPath`: that proves the far
+    /// side is seeing *this repository* through the symlink, where a bare directory test also passes for
+    /// a half-done setup (the `sudo mkdir -p` run with the full path, so the machine holds a real, empty
+    /// `…/OrbStack/<machine>/…` tree and no symlink at all).
+    ///
+    /// `macPath` is single-quoted, so a path carrying a quote or a space can't break out of the script.
+    static func bridgeProbeCommand(macPath: String) -> String {
+        let gitPath = (macPath as NSString).appendingPathComponent(".git")
+        return "if test -e \(ShellQuoting.singleQuoted(gitPath)); then echo \(bridgeReadyToken); "
+            + "else echo \(bridgeMissingToken); fi"
+    }
+
+    /// Read a probe run's answer: the token the far side printed, or `.unreachable` when neither is
+    /// there — the transport failed, the shell couldn't be launched, or the 30s timeout elapsed. Split
+    /// out from `remoteBridgeProbe` so the classification is testable without a machine to talk to.
+    ///
+    /// Matched against whole *lines* — a line that merely contains a token isn't an answer. The probe's
+    /// own command line carries both tokens, so a login shell that echoes what it runs (a `preexec`
+    /// hook, a wrapper) would otherwise hand back `.ready`, the one answer that lets a broken worktree
+    /// be created, off nothing but shell chatter. The refusing token is checked first for the same
+    /// reason: ambiguity has to land on the refusing side.
+    static func bridgeProbeResult(of run: LoginShellCLI.Run) -> BridgeProbe {
+        guard case .completed(_, let stdout, let stderr) = run else { return .unreachable(detail: nil) }
+        let lines = String(decoding: stdout, as: UTF8.self)
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        if lines.contains(bridgeMissingToken) { return .missing }
+        if lines.contains(bridgeReadyToken) { return .ready }
+        let detail = LoginShellCLI.failureMessage(stderr: stderr, fallback: "")
+        return .unreachable(detail: detail.isEmpty ? nil : detail)
+    }
+
+    /// Whether the Mac-side path `macPath` also resolves *inside* the machine `remote` points at — the
+    /// precondition for creating a worktree of a remote workspace (f-244).
+    ///
+    /// `git worktree add` runs Mac-side and writes absolute paths into the worktree's `.git` and the
+    /// repo's `.git/worktrees/<name>/gitdir`; the VM's git reads those same files, so the Mac's bridge
+    /// path has to mean something there. It does exactly when the VM carries
+    /// `/Users/<user>/OrbStack/<machine>` as a symlink to `/` (see `RemoteShell.bridgeRoot`). Probing
+    /// for the repo itself is the whole test — the symlink is the only thing that can make it resolve,
+    /// since the bridge directory doesn't otherwise exist inside the VM.
+    ///
+    /// The remote line is built here rather than handed to `LoginShellCLI.run`'s own `remote:` — it
+    /// still runs through a login shell, which is how `orb` resolves on `PATH` — because this is a
+    /// *script*, and `RemoteShell.rooted` would put it behind an `exec` that a leading `if` is a syntax
+    /// error for. Costs one login-shell spawn and a `LoginShellCLI.limiter` slot before each creation,
+    /// so a wedged machine leaves the row's "+" spinning until the 30s timeout.
+    static func remoteBridgeProbe(macPath: String, remote: String) async -> BridgeProbe {
+        let run = await LoginShellCLI.run(
+            RemoteShell.script(bridgeProbeCommand(macPath: macPath), remote: remote),
+            workingDirectory: URL(fileURLWithPath: macPath, isDirectory: true),
+            remote: nil
+        )
+        return bridgeProbeResult(of: run)
+    }
+
     /// The `gh pr checkout` command that switches a detached worktree to PR `number`'s own head
     /// branch. Deliberately carries no `--branch`, so `gh` names the local branch after the PR's head
     /// ref — the PR's *actual* branch — rather than a synthetic `pr-N` (#82: the folder is `pr-N`, but
@@ -69,11 +151,19 @@ enum GitWorktreeService {
     /// `gh` step fails, the just-created worktree is rolled back so a half-checked-out `pr-N` folder
     /// isn't left behind. When the PR's branch already exists locally (a prior checkout), `gh` reuses
     /// and updates it — so no separate attach path is needed.
+    ///
+    /// `remote` is the workspace's remote prefix, or nil for a local one. `git worktree add` always runs
+    /// Mac-side — it's purely local file surgery, and the worktree has to be readable by the Mac-side
+    /// diff/branch panes — while `gh pr checkout` runs wherever f-243 puts every other `gh` call: inside
+    /// the VM for a remote workspace, so the PR is fetched with the VM's account rather than attributing
+    /// the personal repo's traffic to the work identity. The VM reaches the just-created worktree through
+    /// the bridge symlink `WorktreeCoordinator` checks before any of this runs (f-244).
     static func addPullRequestWorktree(
         number: Int,
         at worktreePath: URL,
         in repo: URL,
-        gh: String
+        gh: String,
+        remote: String?
     ) async -> Result<Void, GitActionError> {
         let container = worktreePath.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
@@ -91,12 +181,10 @@ enum GitWorktreeService {
             return added
         }
 
-        // Always Mac-side (f-243): this pairs `gh pr checkout` with a local `git worktree add`, and the
-        // whole New Worktree flow is disabled for a remote workspace, so there's no VM to route to.
         let checkout = await LoginShellCLI.run(
             pullRequestCheckoutCommand(number: number, gh: gh),
             workingDirectory: worktreePath,
-            remote: nil
+            remote: remote
         )
         switch checkout {
         case .completed(let status, _, _) where status == 0:

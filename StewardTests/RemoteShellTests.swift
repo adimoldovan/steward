@@ -47,6 +47,33 @@ final class RemoteShellTests: XCTestCase {
         XCTAssertNil(RemoteShell.vmWorkspaceRoot(forBridgePath: ""))
     }
 
+    /// `script` is `rooted` without the `cd`/`exec`, for a far side that runs a shell script rather than
+    /// a program — `exec if …` is a syntax error, which is why the bridge probe (f-244) uses this.
+    func testScriptWrapsWithoutCdOrExec() {
+        let line = RemoteShell.script("if test -d '/a b'; then echo yes; fi", remote: "orb -m vm")
+
+        XCTAssertEqual(line, #"orb -m vm sh -c 'if test -d '\''/a b'\''; then echo yes; fi'"#)
+        XCTAssertFalse(line.contains("exec"))
+        XCTAssertFalse(line.contains("cd "))
+    }
+
+    /// The prefix a remote workspace's worktrees need symlinked to `/` inside the VM (f-244) — what the
+    /// "set this up" message names.
+    func testBridgeRootIsTheMachinePrefix() {
+        XCTAssertEqual(
+            RemoteShell.bridgeRoot(forBridgePath: "/Users/adi/OrbStack/dev-vm/home/adi/code/proj"),
+            "/Users/adi/OrbStack/dev-vm")
+        XCTAssertEqual(
+            RemoteShell.bridgeRoot(forBridgePath: "/Users/adi/OrbStack/dev-vm"),
+            "/Users/adi/OrbStack/dev-vm")
+    }
+
+    func testBridgeRootNilForNonBridgePaths() {
+        XCTAssertNil(RemoteShell.bridgeRoot(forBridgePath: "/Users/adi/code/proj"))
+        XCTAssertNil(RemoteShell.bridgeRoot(forBridgePath: "/opt/OrbStack/dev-vm/home"))
+        XCTAssertNil(RemoteShell.bridgeRoot(forBridgePath: ""))
+    }
+
     // MARK: - command (translate, or fall back to a bare prefix)
 
     /// The whole point for f-243: a `gh` call from a remote workspace runs in the VM, rooted at the

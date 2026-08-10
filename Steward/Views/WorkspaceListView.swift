@@ -450,13 +450,7 @@ struct WorkspaceListView: View {
                 // quick-creates a blank, random-named worktree (f-122) — the pre-sheet fast path. A
                 // *non-git* workspace instead quick-creates a "plain" worktree (f-189) — a parallel
                 // session sharing its folder, with no branch and no sheet — on any click.
-                // Remote workspaces get no worktree affordance. A *git* worktree would run Mac-side
-                // `git worktree add` against the bridge; a *plain* worktree runs no git at all, but
-                // its Claude session pinning silently stops working — the prefixed command's first
-                // token isn't `claude`, so `resolveClaudeCommand` returns it verbatim and drops
-                // `STEWARD_SPACE_ID`/`--settings`/the session id, which is exactly what keeps two
-                // panes sharing a folder from cross-loading each other's conversation (f-189).
-                onAddWorktree: store.canMutate && !workspace.isRemote
+                onAddWorktree: store.canMutate && canAddWorktree(workspace)
                     ? { shiftHeld in
                         if shiftHeld && workspace.isGitRepository {
                             // ⇧-click on a git repo skips the sheet and quick-creates a blank worktree
@@ -595,9 +589,17 @@ struct WorkspaceListView: View {
                 set: { if !$0 { worktrees.worktreeErrors = [] } }
             )
         ) {
+            // An alert's message is `NSAlert.informativeText`, which isn't selectable — and some of
+            // these messages exist to hand over a command to run (the remote bridge's `ln -s`, f-244,
+            // and git's own `git worktree remove` line). Unconditional rather than sniffing the text
+            // for something command-shaped.
+            Button("Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(worktreeErrorText, forType: .string)
+            }
             Button("OK", role: .cancel) { worktrees.worktreeErrors = [] }
         } message: {
-            Text(worktrees.worktreeErrors.joined(separator: "\n\n"))
+            Text(worktreeErrorText)
         }
         // Rename a worktree's branch (#72), promoted from a text-field alert to a sheet (f-182) so the
         // name is validated inline — a malformed or already-taken name is caught at the disabled Rename
@@ -871,12 +873,40 @@ struct WorkspaceListView: View {
     /// pre-detection window a real repo would read as non-git and wrongly create a plain worktree in the
     /// repo's own folder. A one-shot user action can afford the synchronous stat (f-189).
     private func addWorktree(for workspace: Workspace) {
-        guard !workspace.isRemote else { return }
         if workspace.isGitRepository {
             newWorktreeParent = workspace
+        } else if workspace.isRemote {
+            // The only way here is the cached detection and this live stat disagreeing — the "+" was
+            // drawn for a repo that isn't one now (the VM stopped, the bridge went unreadable, the repo
+            // was re-cloned). A remote workspace has no plain-worktree fallback to take instead, so say
+            // so rather than letting the click do nothing.
+            worktrees.worktreeErrors.append(
+                "Can't create a worktree of \(workspace.name): there's no git repository at "
+                + "\(workspace.expandedPath).")
         } else {
             worktrees.quickCreatePlainWorktree(for: workspace)
         }
+    }
+
+    /// The queued worktree failures as one block of text — what the alert shows and what its Copy
+    /// button puts on the pasteboard, so the two can't drift.
+    private var worktreeErrorText: String {
+        worktrees.worktreeErrors.joined(separator: "\n\n")
+    }
+
+    /// Whether `workspace` can host a new worktree — the gate behind the row's "+" and the File menu's
+    /// "New Worktree…", so both answer the question the same way.
+    ///
+    /// A remote workspace can host a *git* worktree (f-244): `git worktree add` is purely local, and the
+    /// paths it records reach into the VM through the bridge symlink `WorktreeCoordinator` checks before
+    /// creating one. It can't host a *plain* worktree (f-189), which shares its parent's folder and
+    /// relies on Claude session pinning — dropped behind a remote prefix, so the two panes would
+    /// cross-load each other's conversation. Reads the cached detection (safe from `body`), so a remote
+    /// repo's "+" appears once the first off-main refresh lands rather than at the first render; the
+    /// dispatch behind it re-stats live and `quickCreatePlainWorktree` re-checks `isRemote`, so no
+    /// disagreement between the two can produce a plain worktree of a remote workspace.
+    private func canAddWorktree(_ workspace: Workspace) -> Bool {
+        !workspace.isRemote || isGitRepository(workspace)
     }
 
     /// The workspace-management actions published to the menu bar (card-#109, card-#164). "Workspace
@@ -895,11 +925,10 @@ struct WorkspaceListView: View {
             showArchived: { showingArchive = true },
             reload: store.load,
             openSettings: target.map { workspace in { settingsWorkspace = workspace } },
-            // Disabled for a remote workspace, like the sidebar "+" — built from the selection rather
-            // than `repoParent`, so without this the item would stay enabled and `addWorktree`'s guard
-            // would make it a silent no-op instead.
+            // Gated exactly like the sidebar "+" — built from the selection rather than `repoParent`,
+            // so without this the item would stay enabled where the row offers nothing.
             newWorktree: target.flatMap { workspace in
-                workspace.isRemote ? nil : { addWorktree(for: workspace) }
+                canAddWorktree(workspace) ? { addWorktree(for: workspace) } : nil
             },
             selectWorkspace: WorkspaceSidebarNavigation.Direction.allCases.reduce(into: [:]) {
                 actions, direction in
@@ -1350,7 +1379,7 @@ struct WorkspaceListView: View {
         } else {
             parent = workspace
         }
-        guard parent.parentID == nil, !parent.isRemote, isGitRepository(parent) else { return nil }
+        guard parent.parentID == nil, isGitRepository(parent) else { return nil }
         return parent
     }
 

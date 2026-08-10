@@ -263,9 +263,10 @@ struct Workspace: Identifiable, Codable, Hashable {
         return (trimmed?.isEmpty ?? true) ? nil : trimmed
     }
 
-    /// Whether this workspace runs its terminals on a remote machine. Gates the automatic git
-    /// machinery (auto-pull, the worktree "+") that would otherwise run Mac-side git — with the
-    /// Mac's credentials — against the personal repo over the bridge path.
+    /// Whether this workspace runs its terminals on a remote machine. Gates auto-pull, which would
+    /// otherwise run Mac-side git — with the Mac's credentials — against the personal repo over the
+    /// bridge path, and plain worktrees (f-189), whose Claude session pinning a prefixed command drops.
+    /// *Git* worktrees are allowed, behind the bridge check `WorktreeCoordinator` runs (f-244).
     var isRemote: Bool { resolvedRemoteCommand != nil }
 
     /// `path` with a leading `~` expanded — the form to hand to the shell/FileManager.

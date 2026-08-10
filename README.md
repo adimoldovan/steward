@@ -93,10 +93,41 @@ even when that cwd is the bridge path into the same VM. So both panes launch as
 by the panes and the CLI runner), and command buttons and `gh` `cd` the same way.
 Built for keeping two Claude/GitHub identities fully apart (work Mac, personal VM).
 
-Deliberate limits: auto-pull and the worktree "+" are disabled for remote workspaces (both would
-run Mac-side git — with the Mac's credentials — against the VM's repo over the bridge), the
-branch menu's Fetch/Pull/Push still run Mac-side git (push/pull from the VM shell instead), and
-there is no auto-resume — Claude's session store lives in the VM, so use `/resume` in-pane.
+### Worktrees need one symlink inside the VM
+
+Git worktrees work for remote workspaces (f-244), with a one-time setup step. `git worktree add`
+runs Mac-side — it makes no network call, and the Mac-side diff/branch/PR panes have to be able to
+read the result — but it records **absolute paths** in two files: the worktree's `.git` (`gitdir: …`)
+and the repo's `.git/worktrees/<name>/gitdir`. Created Mac-side those hold the bridge path, which
+doesn't exist inside the VM; created VM-side they'd hold the VM path, which doesn't exist on the Mac.
+One absolute path can't serve both namespaces — so instead the Mac's path is made valid inside the VM:
+
+```sh
+sudo mkdir -p /Users/<user>/OrbStack
+sudo ln -sfn / /Users/<user>/OrbStack/<machine>
+```
+
+`/Users/adi/OrbStack/dev-vm/home/adi/…` then resolves inside the VM to the same file, and both sides
+read and write one worktree with no flags and no repository extension (verified with git 2.39.5 in
+the VM and 2.50.1 on the Mac). It's a plain symlink: no mount, no performance cost. `git worktree add
+--relative-paths` was the obvious alternative and doesn't work — it sets an
+`extensions.relativeWorktrees` repository extension that git before 2.48 refuses *the whole repository*
+over, and Debian bookworm ships 2.39.5.
+
+Steward doesn't create the symlink (it's root-owned inside the VM, and a `sudo` spawned from the app
+has no terminal to ask for a password on). It checks for it instead: creating a worktree of a remote
+workspace first probes whether the Mac-side path resolves in the VM, and if it doesn't, the creation
+is refused with the two commands above — pre-filled with that workspace's user and machine — rather
+than leaving a worktree that looks fine on the Mac and is dead in every VM pane. The check is
+create-time only: rebuilding the VM drops the symlink and silently breaks the worktrees that already
+exist (VM-side git reports "not a git repository"), so re-run the `ln -s` after an `orb delete`.
+
+Deliberate limits: auto-pull is disabled for remote workspaces (it would run Mac-side git, with the
+Mac's credentials, against the VM's repo over the bridge), the branch menu's Fetch/Pull/Push still run
+Mac-side git (push/pull from the VM shell instead), plain worktrees (the non-git "+", above) stay off —
+they share their parent's folder and depend on Claude session pinning, which a prefixed command drops,
+so two panes would cross-load each other's conversation — and there is no auto-resume, since Claude's
+session store lives in the VM: use `/resume` in-pane.
 
 ## Tests
 

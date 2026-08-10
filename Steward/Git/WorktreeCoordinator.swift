@@ -9,9 +9,14 @@ struct WorktreeGitOperations: Sendable {
     /// `git worktree add` — creating branch `branch` when `newBranch`, else attaching that branch.
     var addWorktree: @Sendable (_ branch: String, _ at: URL, _ repo: URL, _ newBranch: Bool) async
         -> Result<Void, GitActionError>
-    /// `git worktree add --detach` + `gh pr checkout <number>`.
-    var addPullRequestWorktree: @Sendable (_ number: Int, _ at: URL, _ repo: URL, _ gh: String) async
+    /// `git worktree add --detach` + `gh pr checkout <number>` (the latter through `remote`, f-243).
+    var addPullRequestWorktree:
+        @Sendable (_ number: Int, _ at: URL, _ repo: URL, _ gh: String, _ remote: String?) async
         -> Result<Void, GitActionError>
+    /// Whether the Mac-side path `macPath` also resolves *inside* `remote` — i.e. the VM carries the
+    /// bridge symlink a remote workspace's worktrees need (f-244).
+    var remoteBridgeProbe:
+        @Sendable (_ macPath: String, _ remote: String) async -> GitWorktreeService.BridgeProbe
     /// `git worktree remove` (with `--force` when `force`).
     var removeWorktree: @Sendable (_ at: URL, _ repo: URL, _ force: Bool) async
         -> Result<Void, GitActionError>
@@ -28,8 +33,10 @@ struct WorktreeGitOperations: Sendable {
     static let live = WorktreeGitOperations(
         addWorktree: { await GitWorktreeService.addWorktree(branch: $0, at: $1, in: $2, newBranch: $3) },
         addPullRequestWorktree: {
-            await GitWorktreeService.addPullRequestWorktree(number: $0, at: $1, in: $2, gh: $3)
+            await GitWorktreeService.addPullRequestWorktree(
+                number: $0, at: $1, in: $2, gh: $3, remote: $4)
         },
+        remoteBridgeProbe: { await GitWorktreeService.remoteBridgeProbe(macPath: $0, remote: $1) },
         removeWorktree: { await GitWorktreeService.removeWorktree(at: $0, in: $1, force: $2) },
         hasUncommittedChanges: { await GitWorktreeService.hasUncommittedChanges(at: $0) },
         currentBranch: { await GitWorktreeService.currentBranch(at: $0) },
@@ -217,7 +224,13 @@ final class WorktreeCoordinator: ObservableObject {
     func quickCreatePlainWorktree(for parent: Workspace) {
         // Live `.git` stat, not the cached detector, so this can't be fooled by the pre-detection window
         // into creating a plain worktree inside a real repo's folder (matches the view's dispatch, f-189).
-        guard store.canMutate, parent.parentID == nil, !parent.isGitRepository else { return }
+        // Remote workspaces are excluded (f-244 lifted the gate for *git* worktrees only): a plain
+        // worktree's whole isolation rests on Claude session pinning, and a remote pane's command starts
+        // with the prefix, not `claude`, so `resolveClaudeCommand` returns it verbatim and the two panes
+        // sharing the folder would cross-load each other's conversation. `WorkspaceStore`'s cascade
+        // refuses the same combination from the other direction.
+        guard store.canMutate, parent.parentID == nil, !parent.isGitRepository, !parent.isRemote
+        else { return }
         // Register the parent as a Claude "space" before it starts sharing its cwd (f-189): once plain
         // children live in the same folder, the parent's default `--continue` would resume whichever of
         // them ran most recently instead of the parent's own chat. Adopt the parent's *current* most-
@@ -312,12 +325,57 @@ final class WorktreeCoordinator: ObservableObject {
     /// Run a worktree-creation `body` under `parent`'s spinner gate (#55): a no-op if a creation is
     /// already in flight for this repo — so a double click, or two quick issue/PR right-clicks, can't
     /// spawn duplicates — otherwise mark it in flight, run `body`, and clear the gate when it finishes.
+    ///
+    /// For a *remote* parent the VM's bridge symlink is checked first (f-244), here rather than in each
+    /// of the four creation flows since they all pass through this. A worktree created without it looks
+    /// fine on the Mac and is broken inside the VM — every git command in its panes fails — so the
+    /// creation is refused with the two commands that fix it instead.
     private func runWorktreeCreation(for parent: Workspace, _ body: @escaping () async -> Void) {
         guard !creatingWorktreeParentIDs.contains(parent.id) else { return }
         creatingWorktreeParentIDs.insert(parent.id)
         Task {
             defer { creatingWorktreeParentIDs.remove(parent.id) }
+            guard await ensureRemoteBridge(for: parent) else { return }
             await body()
+        }
+    }
+
+    /// Whether `parent`'s worktrees can be created: true for a local workspace, and for a remote one
+    /// only when the Mac's path also resolves inside its VM. Pushes the reason into the error alert
+    /// otherwise — with, for the one cause that has a user-runnable fix, the `ln -s` itself. Steward
+    /// names that command rather than running it: it's a one-time, root-owned setup step inside the VM,
+    /// and a `sudo` spawned from here has no terminal to ask for a password on.
+    private func ensureRemoteBridge(for parent: Workspace) async -> Bool {
+        guard let remote = parent.resolvedRemoteCommand else { return true }
+        let refusal = "Can't create a worktree of \(parent.name): "
+        guard let bridge = RemoteShell.bridgeRoot(forBridgePath: parent.expandedPath) else {
+            worktreeErrors.append(
+                refusal + "its path (\(parent.expandedPath)) isn't an OrbStack bridge path, so the "
+                + "worktree git creates here has no counterpart inside \(remote). Point the workspace "
+                + "at the machine's bridge path (~/OrbStack/<machine>/…) instead.")
+            return false
+        }
+        switch await git.remoteBridgeProbe(parent.expandedPath, remote) {
+        case .ready:
+            return true
+        case .missing:
+            // The two commands are shown for the user to paste into a root shell, so the path is
+            // quoted like any other interpolation into a command line — one with a space would
+            // otherwise read as two arguments and make `ln` do something else entirely.
+            worktreeErrors.append(
+                refusal + "\(bridge) doesn't resolve inside \(remote), so git's worktree links — "
+                + "written with this Mac's paths — would be dead there. Run this once in the VM, then "
+                + "try again:\n"
+                + "sudo mkdir -p "
+                + ShellQuoting.singleQuoted((bridge as NSString).deletingLastPathComponent) + "\n"
+                + "sudo ln -sfn / \(ShellQuoting.singleQuoted(bridge))")
+            return false
+        case .unreachable(let detail):
+            worktreeErrors.append(
+                refusal + "couldn't check whether \(bridge) resolves inside \(remote) — the machine "
+                + "didn't answer. Is it running, and is the remote command on your PATH?"
+                + (detail.map { "\n\($0)" } ?? ""))
+            return false
         }
     }
 
@@ -340,7 +398,8 @@ final class WorktreeCoordinator: ObservableObject {
         number: Int, named name: String, for parent: Workspace, repoURL: URL, container: URL
     ) async {
         let worktreeURL = container.appendingPathComponent(name, isDirectory: true)
-        let result = await git.addPullRequestWorktree(number, worktreeURL, repoURL, parent.resolvedGhCommand)
+        let result = await git.addPullRequestWorktree(
+            number, worktreeURL, repoURL, parent.resolvedGhCommand, parent.resolvedRemoteCommand)
         insertWorktree(result, named: name, for: parent, at: worktreeURL)
     }
 

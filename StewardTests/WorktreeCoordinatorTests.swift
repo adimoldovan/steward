@@ -35,7 +35,8 @@ final class WorktreeCoordinatorTests: XCTestCase {
     /// safe — the git closures the coordinator holds are `@Sendable`, which is what forces the marker.
     private final class Recorder: @unchecked Sendable {
         var addWorktreeCalls: [(branch: String, newBranch: Bool)] = []
-        var addPullRequestCalls: [Int] = []
+        var addPullRequestCalls: [(number: Int, remote: String?)] = []
+        var bridgeProbes: [(path: String, remote: String)] = []
         var removeWorktreeCalls: [(path: String, force: Bool)] = []
         var renameCalls: [(from: String, to: String)] = []
         var evictedSessions: [Workspace.ID] = []
@@ -53,16 +54,21 @@ final class WorktreeCoordinatorTests: XCTestCase {
         renameResult: Result<Void, GitActionError> = .success(()),
         hasUncommitted: Bool = false,
         currentBranch: String? = "main",
-        existingBranches: Set<String> = []
+        existingBranches: Set<String> = [],
+        bridge: GitWorktreeService.BridgeProbe = .ready
     ) -> WorktreeGitOperations {
         WorktreeGitOperations(
             addWorktree: { branch, _, _, newBranch in
                 await MainActor.run { rec.addWorktreeCalls.append((branch, newBranch)) }
                 return addResult
             },
-            addPullRequestWorktree: { number, _, _, _ in
-                await MainActor.run { rec.addPullRequestCalls.append(number) }
+            addPullRequestWorktree: { number, _, _, _, remote in
+                await MainActor.run { rec.addPullRequestCalls.append((number, remote)) }
                 return addResult
+            },
+            remoteBridgeProbe: { path, remote in
+                await MainActor.run { rec.bridgeProbes.append((path, remote)) }
+                return bridge
             },
             removeWorktree: { url, _, force in
                 await MainActor.run { rec.removeWorktreeCalls.append((url.path, force)) }
@@ -203,6 +209,142 @@ final class WorktreeCoordinatorTests: XCTestCase {
         let child = try XCTUnwrap(store.worktrees(of: parent.id).first)
         XCTAssertEqual(rec.seededInput.map(\.id), [child.id])
         XCTAssertEqual(rec.seededInput.first?.text, "do the thing")
+    }
+
+    // MARK: - Remote parents (f-244)
+
+    private func pullRequest(number: Int) -> GitHubPullRequest {
+        GitHubPullRequest(
+            number: number, title: "PR \(number)",
+            url: URL(string: "https://example.com/pull/\(number)")!,
+            author: nil, isDraft: false, updatedAt: "2026-08-10T00:00:00Z")
+    }
+
+    /// A remote workspace rooted at an OrbStack bridge path, added to `store`.
+    private func remoteParent(
+        in store: WorkspaceStore, path: String = "/Users/x/OrbStack/dev-vm/srv/app"
+    ) -> Workspace {
+        let repo = Workspace(id: "remote", name: "remote", path: path, remoteCommand: "orb -m dev-vm")
+        store.add(repo)
+        return repo
+    }
+
+    /// Creating a worktree of a remote workspace first checks that the Mac's path resolves inside the
+    /// VM — the bridge symlink git's worktree links depend on — and proceeds when it does.
+    func testRemoteCreationProbesTheBridgeThenCreates() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = remoteParent(in: store)
+
+        coordinator.createBlankWorktree(named: "alpha", for: parent)
+        await drain()
+
+        XCTAssertEqual(rec.bridgeProbes.map(\.path), ["/Users/x/OrbStack/dev-vm/srv/app"])
+        XCTAssertEqual(rec.bridgeProbes.first?.remote, "orb -m dev-vm")
+        XCTAssertEqual(rec.addWorktreeCalls.map(\.branch), ["alpha"])
+    }
+
+    /// Without the symlink the worktree would be created Mac-side and dead inside the VM, so nothing is
+    /// created and the error names the exact `ln -s` that fixes it.
+    func testRemoteCreationWithoutTheBridgeRefusesAndNamesTheSymlink() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(
+            store: store, git: gitStub(rec: rec, bridge: .missing), rec: rec)
+        let parent = remoteParent(in: store)
+
+        coordinator.createBlankWorktree(named: "alpha", for: parent)
+        await drain()
+
+        XCTAssertTrue(rec.addWorktreeCalls.isEmpty)
+        XCTAssertTrue(store.worktrees(of: parent.id).isEmpty)
+        // Quoted: the two commands are meant to be pasted into a root shell, so a path with a space
+        // can't turn `ln -sfn / <bridge>` into a three-argument `ln`.
+        let error = try XCTUnwrap(coordinator.worktreeErrors.first)
+        XCTAssertTrue(error.contains("sudo mkdir -p '/Users/x/OrbStack'"))
+        XCTAssertTrue(error.contains("sudo ln -sfn / '/Users/x/OrbStack/dev-vm'"))
+    }
+
+    /// A probe that never got an answer (the machine is asleep, renamed, or gone) still refuses — but
+    /// must not claim the symlink is missing and send the user to fix a thing that isn't broken. The far
+    /// side's own complaint rides along, since it usually names the real cause.
+    func testRemoteCreationWithAnUnreachableMachineRefusesWithoutBlamingTheSymlink() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(
+            store: store,
+            git: gitStub(rec: rec, bridge: .unreachable(detail: "machine not found: 'dev-vm'")),
+            rec: rec)
+        let parent = remoteParent(in: store)
+
+        coordinator.createBlankWorktree(named: "alpha", for: parent)
+        await drain()
+
+        XCTAssertTrue(rec.addWorktreeCalls.isEmpty)
+        let error = try XCTUnwrap(coordinator.worktreeErrors.first)
+        XCTAssertTrue(error.contains("didn't answer"))
+        XCTAssertTrue(error.contains("machine not found: 'dev-vm'"))
+        XCTAssertFalse(error.contains("ln -sfn"))
+    }
+
+    /// A remote workspace whose path isn't a bridge path has no VM-side counterpart at all — there's no
+    /// symlink that would make one — so creation is refused without probing.
+    func testRemoteCreationOutsideTheBridgeRefusesWithoutProbing() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = remoteParent(in: store, path: "/tmp/elsewhere")
+
+        coordinator.createBlankWorktree(named: "alpha", for: parent)
+        await drain()
+
+        XCTAssertTrue(rec.bridgeProbes.isEmpty)
+        XCTAssertTrue(rec.addWorktreeCalls.isEmpty)
+        XCTAssertTrue(coordinator.worktreeErrors.first?.contains("bridge path") == true)
+    }
+
+    /// A local workspace pays nothing for the check: no probe, straight to `git worktree add`.
+    func testLocalCreationSkipsTheBridgeProbe() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store)
+
+        coordinator.createBlankWorktree(named: "alpha", for: parent)
+        await drain()
+
+        XCTAssertTrue(rec.bridgeProbes.isEmpty)
+        XCTAssertEqual(rec.addWorktreeCalls.map(\.branch), ["alpha"])
+    }
+
+    /// A PR worktree of a remote parent checks out through the VM's `gh` (f-243's rule), not the Mac's —
+    /// otherwise the personal repo would be fetched with the work identity's token.
+    func testPullRequestWorktreeCheckoutCarriesTheRemotePrefix() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = remoteParent(in: store)
+
+        coordinator.openPullRequestInWorktree(pullRequest(number: 12), under: parent)
+        await drain()
+
+        XCTAssertEqual(rec.addPullRequestCalls.map(\.number), [12])
+        XCTAssertEqual(rec.addPullRequestCalls.first?.remote, "orb -m dev-vm")
+    }
+
+    /// Plain worktrees stay off for remote workspaces: they share the parent's folder and rely on Claude
+    /// session pinning, which a prefixed command drops — so the two panes would cross-load conversations.
+    func testPlainWorktreeIsRefusedForARemoteParent() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = remoteParent(in: store)
+
+        coordinator.quickCreatePlainWorktree(for: parent)
+
+        XCTAssertTrue(store.worktrees(of: parent.id).isEmpty)
+        XCTAssertTrue(rec.selected.isEmpty)
     }
 
     // MARK: - Issue worktrees

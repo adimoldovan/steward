@@ -134,7 +134,7 @@ final class GitWorktreeServiceTests: XCTestCase {
         let path = container.appendingPathComponent("pr-7", isDirectory: true)
 
         let result = await GitWorktreeService.addPullRequestWorktree(
-            number: 7, at: path, in: unborn, gh: "gh")
+            number: 7, at: path, in: unborn, gh: "gh", remote: nil)
 
         guard case .failure(let failure) = result else {
             return XCTFail("expected failure creating a worktree from an unborn HEAD")
@@ -160,6 +160,98 @@ final class GitWorktreeServiceTests: XCTestCase {
         XCTAssertEqual(
             GitWorktreeService.pullRequestCheckoutCommand(number: 7, gh: "ghe"),
             "ghe pr checkout 7")
+    }
+
+    // MARK: - Bridge probe (f-244)
+
+    /// The probe (f-244) answers on stdout with one of two tokens, looks for the repo's `.git` rather
+    /// than any directory at the path, and single-quotes what it tests — it's interpolated into a
+    /// far-side `sh -c` script, so a path carrying a quote or a space must not break out of it.
+    func testBridgeProbeCommandQuotesThePathAndAnswersOnStdout() {
+        XCTAssertEqual(
+            GitWorktreeService.bridgeProbeCommand(macPath: "/Users/x/OrbStack/dev-vm/srv/app"),
+            "if test -e '/Users/x/OrbStack/dev-vm/srv/app/.git'; then echo steward-bridge-ok; "
+                + "else echo steward-bridge-absent; fi")
+        XCTAssertTrue(
+            GitWorktreeService.bridgeProbeCommand(macPath: "/Users/x/OrbStack/dev-vm/a b/it's")
+                .contains(#"test -e '/Users/x/OrbStack/dev-vm/a b/it'\''s/.git'"#))
+    }
+
+    /// The generated script really does print one token or the other, and only for a *repository* — run
+    /// through a real shell, so the quoting is checked by `sh` rather than by eye. Wrapped in
+    /// `RemoteShell.script` first (with `sh` standing in for the remote prefix), which is the second
+    /// level of quoting the far side actually receives.
+    func testBridgeProbeCommandRunsAndPrintsTheMatchingToken() throws {
+        let present = try runLocally(remoteProbeLine(macPath: repo.path))
+        XCTAssertEqual(present, "steward-bridge-ok")
+
+        // A directory that exists but holds no repo — the half-done setup (`mkdir -p` with the full
+        // path, no symlink) a bare directory test would call ready.
+        let empty = tempDir.appendingPathComponent("empty dir/it's", isDirectory: true)
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        XCTAssertEqual(try runLocally(remoteProbeLine(macPath: empty.path)), "steward-bridge-absent")
+
+        XCTAssertEqual(
+            try runLocally(remoteProbeLine(macPath: tempDir.appendingPathComponent("gone").path)),
+            "steward-bridge-absent")
+    }
+
+    /// The probe as the far side receives it: the script wrapped by `RemoteShell.script`, with `env`
+    /// standing in for the remote prefix so both quoting levels are exercised. `env` passes its argv
+    /// through untouched, which is what `orb` does with `sh -c <script>`.
+    private func remoteProbeLine(macPath: String) -> String {
+        RemoteShell.script(GitWorktreeService.bridgeProbeCommand(macPath: macPath), remote: "env")
+    }
+
+    /// The answer is read from the token, never from the exit status: `orb` exits 1 for a machine that
+    /// doesn't exist, exactly as a false `test -e` does, so a status-based reading would tell a user
+    /// whose VM was renamed to create a symlink that's already there. Output with neither token — and a
+    /// launch failure or timeout, where there's no output at all — is `.unreachable`, carrying the far
+    /// side's own first stderr line so the alert can say what went wrong.
+    func testBridgeProbeResultReadsTheTokenNotTheStatus() {
+        func completed(_ status: Int32, _ stdout: String, stderr: String = "") -> LoginShellCLI.Run {
+            .completed(status: status, stdout: Data(stdout.utf8), stderr: stderr)
+        }
+
+        XCTAssertEqual(
+            GitWorktreeService.bridgeProbeResult(of: completed(1, "steward-bridge-ok\n")), .ready)
+        // A login shell that echoes what it runs puts a line carrying *both* tokens on stdout (the
+        // command line contains them). Only a line that *is* a token answers, so this reads as no answer
+        // rather than as ready — the one reading that would let a broken worktree be created.
+        XCTAssertEqual(
+            GitWorktreeService.bridgeProbeResult(
+                of: completed(0, GitWorktreeService.bridgeProbeCommand(macPath: "/p") + "\n")),
+            .unreachable(detail: nil))
+        // …and the same noise alongside a real answer still resolves to that answer.
+        XCTAssertEqual(
+            GitWorktreeService.bridgeProbeResult(
+                of: completed(
+                    0, GitWorktreeService.bridgeProbeCommand(macPath: "/p") + "\nsteward-bridge-ok\n")),
+            .ready)
+        XCTAssertEqual(
+            GitWorktreeService.bridgeProbeResult(of: completed(0, "steward-bridge-absent\n")), .missing)
+        XCTAssertEqual(
+            GitWorktreeService.bridgeProbeResult(
+                of: completed(1, "", stderr: "\n[-32098] machine not found: 'gone'\n")),
+            .unreachable(detail: "[-32098] machine not found: 'gone'"))
+        XCTAssertEqual(
+            GitWorktreeService.bridgeProbeResult(of: completed(0, "")), .unreachable(detail: nil))
+        XCTAssertEqual(GitWorktreeService.bridgeProbeResult(of: .launchFailed), .unreachable(detail: nil))
+        XCTAssertEqual(GitWorktreeService.bridgeProbeResult(of: .timedOut), .unreachable(detail: nil))
+    }
+
+    /// Run `script` through `/bin/sh -c`, returning its trimmed stdout.
+    private func runLocally(_ script: String) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", script]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - Remove

@@ -139,7 +139,7 @@ struct WorkspaceSettingsView: View {
                 } header: {
                     Text("Remote")
                 } footer: {
-                    Text("Prefix that runs this workspace's terminals on a remote machine, e.g. orb -m dev-vm for an OrbStack VM (with the workspace path on the ~/OrbStack bridge). Leave blank for a local workspace. gh and fizzy run on that machine too, so both must be installed and signed in there as real executables on PATH — a shell alias defined in the machine's rc file won't resolve. Auto-pull and worktrees are disabled while set, and the branch menu's Fetch/Pull/Push still run Mac-side git — push and pull from the VM shell instead.")
+                    Text("Prefix that runs this workspace's terminals on a remote machine, e.g. orb -m dev-vm for an OrbStack VM (with the workspace path on the ~/OrbStack bridge). Leave blank for a local workspace. gh and fizzy run on that machine too, so both must be installed and signed in there as real executables on PATH — a shell alias defined in the machine's rc file won't resolve. Worktrees need the machine to carry /Users/<you>/OrbStack/<machine> as a symlink to /, so the paths git records here also resolve there — Steward checks for it before creating one and tells you the command if it's missing. Auto-pull is disabled while set, and the branch menu's Fetch/Pull/Push still run Mac-side git — push and pull from the VM shell instead.")
                 }
 
                 // Auto-pull (f-103): its own section, not scoped to the GitHub/issues controls — it acts
