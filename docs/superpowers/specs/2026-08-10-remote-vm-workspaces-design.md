@@ -71,12 +71,14 @@ non-blank `remoteCommand` is a *remote workspace*.
 
 ### 2. Claude pane
 
-In `WorkspaceSession.init`, when the workspace is remote the command provider
-returns `"<remoteCommand> <base>"` (base = `claudeCommand ?? "claude"`) and
-**skips `ClaudeSessionStore.resolveClaudeCommand` entirely** — its
-`~/.claude/projects` lookup reads the Mac's store, which is meaningless for a
-VM session. No `--continue`/`--resume` flags are added; the user resumes with
-`/resume` in-pane (accepted in Phase 0).
+In `WorkspaceSession.init`, when the workspace is remote the base command
+becomes `"<remoteCommand> <base>"` (base = `claudeCommand ?? "claude"`) and is
+passed through the **existing** provider unchanged:
+`ClaudeSessionStore.resolveClaudeCommand` already returns any command whose
+first token isn't exactly `claude` verbatim, so the prefixed command bypasses
+the Mac-side `~/.claude/projects` lookup for free — no explicit skip needed.
+No `--continue`/`--resume` flags are added; the user resumes with `/resume`
+in-pane (accepted in Phase 0).
 
 ### 3. Shell pane
 
@@ -94,20 +96,45 @@ exiting the VM shell drops to the Mac shell rather than ending the pane.
 `( cd '<workspaceRoot>' && <cmd> )`. Inside a VM shell the Mac bridge path
 doesn't exist, so for a remote workspace the root must be translated:
 
-`~/OrbStack/<machine>/<vmPath>` → `/<vmPath>`
+`/Users/<user>/OrbStack/<machine>/<vmPath>` → `/<vmPath>`
 
-One pure static helper (unit-tested string surgery, alongside
-`rootedCommand`), applied only when the workspace is remote. Commands then run
-in the VM because they're typed into the VM shell — no other change.
+(The input is the *expanded* path — `TerminalController` tilde-expands `path`
+at init, and `Workspace.expandedPath` does the same — never the literal `~`
+form.) One pure static helper (unit-tested string surgery, alongside
+`rootedCommand`), applied only when the workspace is remote. The controller's
+stored `path` must stay the bridge path (it's also the spawn cwd), so the
+translated root arrives via a separate injection point — an init parameter or
+transform closure — not by rewriting `path`. Commands then run in the VM
+because they're typed into the VM shell.
 
-### 5. Explicitly out of scope
+### 5. Gate the automatic git machinery
 
-- **Plain worktrees on remote workspaces** — `ClaudeSpaceStore`'s session-pinning
-  hook passes a Mac-side `--settings` path that doesn't exist in the VM.
-  Disable the "+" for plain worktrees on remote workspaces rather than ship a
-  broken combination.
-- **Git worktrees on remote workspaces** — `git worktree add` would run
-  Mac-side git against the bridge; untested. Defer until wanted.
+Two behaviors fire automatically for any workspace whose path looks like a
+git repo — which a bridge path does (`.git` resolves over the bridge) — and
+both would run **Mac-side git with the Mac's credentials against the personal
+remote**:
+
+- **Auto-pull-on-activate** (`AutoPullCoordinator`, default on): hard-gate it
+  off for remote workspaces — not just a default the user can flip, since a
+  work-identity network call to the personal remote on every activation is
+  exactly the mixing this feature exists to prevent.
+- **The worktree "+"** (sidebar button and shift-click shortcut, gated today
+  on `isGitRepository`): disable for remote workspaces. This covers both the
+  plain-worktree case (`ClaudeSpaceStore`'s pinning hook passes a Mac-side
+  `--settings` path that doesn't exist in the VM) and the git-worktree case
+  (Mac-side `git worktree add` on the bridge, untested; also f-104 prompt
+  seeding would launch the Mac's claude), and sidesteps the question of
+  whether a child inherits `remoteCommand`.
+
+The manual branch-header Fetch/Pull/Push menu stays: it's user-initiated and
+explicit. Known limitation, documented: it runs Mac-side git, so it uses the
+Mac's credentials (it will typically just fail for a private personal remote
+— push/pull from the VM shell instead).
+
+### 6. Explicitly out of scope
+
+- **Worktrees on remote workspaces** (both kinds) — gated off above; defer
+  until wanted.
 - **`gh`-backed panes (PRs/CI/issues)** — they run the Mac's `gh` with the
   Mac's auth. They already work or don't based on the Mac's gh account; per-
   workspace gh identity is a separate concern. Users can disable the panes
@@ -127,7 +154,12 @@ in the VM because they're typed into the VM shell — no other change.
 
 - Unit: the path-translation helper (bridge path → VM path, non-bridge paths
   unchanged); command-provider composition for remote workspaces (prefix
-  applied, `ClaudeSessionStore` bypassed); `runInWorkspaceRoot` root selection
-  for remote vs local workspaces.
+  applied; `resolveClaudeCommand` passes the prefixed command through
+  verbatim); `runInWorkspaceRoot` root selection for remote vs local
+  workspaces; auto-pull gate off for remote workspaces.
 - Manual: the Phase 0 table, re-run once against a workspace configured via
-  the new field instead of hand-set commands.
+  the new field instead of hand-set commands. Plus one new row: click a
+  workspace command button immediately after Restart — the queued command
+  rides tty type-ahead behind the `orb` prefix and must execute in the VM
+  shell (and safely no-op if `orb` fails, since the `cd` to a `/home/...`
+  path fails Mac-side).
