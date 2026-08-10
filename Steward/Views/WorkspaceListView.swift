@@ -537,6 +537,9 @@ struct WorkspaceListView: View {
                         }
                     } : nil,
                 isCreatingWorktree: worktrees.creatingWorktreeParentIDs.contains(workspace.id),
+                // Right-click "Open on GitHub" (f-248) — offered on any git repo, since whether the
+                // origin is a GitHub remote is only known after resolving it, which happens on click.
+                onOpenOnGitHub: isRepo ? { openOnGitHub(workspace) } : nil,
                 // Right-click "Workspace Settings…" (#94), or nil (no menu) while the config is
                 // unparseable — `setWorkspaceSettings` would no-op behind `canMutate`, so offering the sheet
                 // would silently discard the change.
@@ -573,6 +576,9 @@ struct WorkspaceListView: View {
                 branch: branch,
                 pullRequest: poll?.pullRequest ?? pullRequestDetector.pullRequestByID[worktree.id],
                 ciStatus: poll?.ciStatus,
+                // Right-click "Open on GitHub" (f-248): a git-backed worktree resolves the same origin as
+                // its parent. A plain worktree (f-189) shares a non-git folder, so it has none — nil.
+                onOpenOnGitHub: worktree.isGitBackedWorktree ? { openOnGitHub(worktree) } : nil,
                 // "Check PR State" manual override: re-discover the PR number/state and re-poll its actions
                 // on demand. Needs the branch to discover the PR, so nil (menu item hidden) until it's read.
                 onRecheckPullRequest: branch != nil ? { recheckPullRequest(worktree) } : nil,
@@ -1113,6 +1119,25 @@ struct WorkspaceListView: View {
         Task { externalAppError = await ExternalApps.openInITerm(url) }
     }
 
+    /// Open the workspace's repository page on GitHub (f-248), resolved from its `origin` remote on
+    /// click — not precomputed per row, since that would spawn a `git` per workspace on every refresh
+    /// for a menu item that's rarely used. A worktree resolves through the same call, from its own root:
+    /// it shares its parent's origin. The rows only offer this on a git repo, so the one way to land
+    /// here empty is an origin that's missing or not `owner/repo`-shaped; that reuses the
+    /// external-app alert rather than failing silently. The host comes from origin (see
+    /// `GitHubRemoteURL`), so a non-GitHub origin opens its own forge.
+    private func openOnGitHub(_ workspace: Workspace) {
+        let root = rootURL(of: workspace)
+        Task {
+            guard let url = await GitHubRemoteURL.repoURL(workspaceRoot: root) else {
+                externalAppError =
+                    "No repository URL could be resolved from \(workspace.name)'s origin remote."
+                return
+            }
+            ExternalApps.openWebURL(url)
+        }
+    }
+
     /// Run a palette-selected command (#87) in `workspace`'s shell pane, from the workspace root —
     /// the same effect as clicking it in the commands bar. Reaches the shell through the shared
     /// `TerminalSessionManager` (which returns the already-spawned session for the open workspace),
@@ -1631,6 +1656,10 @@ private struct WorkspaceRow: View {
     /// and is disabled so a second click can't spawn a duplicate.
     let isCreatingWorktree: Bool
 
+    /// Right-click "Open on GitHub" action (f-248), or nil to omit the item — nil for a workspace that
+    /// isn't a git repo, since there'd be no remote to resolve.
+    let onOpenOnGitHub: (() -> Void)?
+
     /// Right-click "Workspace Settings…" action (#94) opening the per-workspace settings sheet, or nil to
     /// omit that item — nil while the config is unparseable, where committing an edit would silently
     /// discard it.
@@ -1692,12 +1721,17 @@ private struct WorkspaceRow: View {
         }
         .padding(.vertical, 2)
         // Always-present "Set to Idle" (f-72) means the menu is never empty, so it's attached
-        // unconditionally; "Group" (f-249), "Workspace Settings…" (#94) and "Remove from Steward…"
-        // (f-247) each get their own divider and appear only when their action exists (all nil while the
-        // config is unparseable, where the mutation would be silently discarded).
+        // unconditionally; "Open on GitHub" (f-248), "Group" (f-249), "Workspace Settings…" (#94) and
+        // "Remove from Steward…" (f-247) each get their own divider and appear only when their action
+        // exists (all but the first are nil while the config is unparseable, where the mutation would be
+        // silently discarded).
         .contextMenu {
             Button("Set to Idle", action: sendToIdle)
                 .disabled(!status.isRunning)
+            if let onOpenOnGitHub {
+                Divider()
+                Button("Open on GitHub", action: onOpenOnGitHub)
+            }
             if let onSetGroup {
                 Divider()
                 Menu("Group") {
@@ -1796,6 +1830,10 @@ private struct WorktreeRow: View {
     /// `WorktreeCIStatusDetector` — nil when there's no open PR or it has no Actions checks. Drives a
     /// green/yellow/red dot leading the PR line.
     let ciStatus: WorktreeCIStatus?
+
+    /// Right-click "Open on GitHub" action (f-248) — the repository page, alongside the PR item's single
+    /// pull request. Nil (item omitted) for a plain worktree (f-189), which has no git repo behind it.
+    let onOpenOnGitHub: (() -> Void)?
 
     /// The row's "Check PR State" manual override (f-118/f-119): re-discover the PR number/state and
     /// re-poll its Actions status on demand. Nil (menu item hidden) until the branch is known, since
@@ -2059,14 +2097,20 @@ private struct WorktreeRow: View {
                     Button("Clear Status") { onSetWorkStatus(nil) }
                 }
             }
-            // The PR "link" (f-116): opens the pull request in the browser. A menu item rather than a
-            // clickable label keeps the PR line's style identical to the branch's and out of the way of
-            // row selection. Present only when the branch has an open PR.
-            if let pullRequest {
+            // The browser links, sharing one divider: the PR "link" (f-116) — a menu item rather than a
+            // clickable label, which keeps the PR line's style identical to the branch's and out of the
+            // way of row selection, present only when the branch has an open PR — and the repository
+            // page (f-248), which a worktree reaches through the origin it shares with its parent.
+            if pullRequest != nil || onOpenOnGitHub != nil {
                 Divider()
+            }
+            if let pullRequest {
                 Button("Open Pull Request #\(pullRequest.number)") {
                     ExternalApps.openWebURL(pullRequest.url)
                 }
+            }
+            if let onOpenOnGitHub {
+                Button("Open on GitHub", action: onOpenOnGitHub)
             }
             // Manual override (f-118/f-119): re-check the PR number/state and its CI status now, for a
             // settled PR that stopped polling, a just-opened PR, or CI that finished since the last tick.
