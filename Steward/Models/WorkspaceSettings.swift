@@ -22,4 +22,7 @@ struct WorkspaceSettings: Equatable {
     var autoPullOnActivate: Bool
     /// The in-workspace browser's default URL (f-138); nil (blank field) reverts to `about:blank`.
     var browserURL: String?
+    /// The remote prefix that runs this workspace's terminals in a VM (remote workspaces), e.g.
+    /// `orb -m dev-vm`; nil (blank field) means a local workspace.
+    var remoteCommand: String? = nil
 }

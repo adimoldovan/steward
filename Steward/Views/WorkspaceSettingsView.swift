@@ -41,6 +41,10 @@ struct WorkspaceSettingsView: View {
     /// enterprise instance). Seeded from the stored value; empty means "use the default `gh`".
     @State private var ghCommand: String
 
+    /// The remote-command field (remote workspaces): the prefix that runs this workspace's terminals
+    /// on a remote machine, e.g. `orb -m dev-vm`. Seeded from the stored value; empty means local.
+    @State private var remoteCommand: String
+
     /// Live auto-pull toggle (f-103), seeded from `autoPullsOnActivate` (on for an untouched
     /// workspace). When on, the workspace fast-forward-pulls its branch from origin on activation.
     @State private var autoPullOnActivate: Bool
@@ -69,6 +73,7 @@ struct WorkspaceSettingsView: View {
         _issueSource = State(initialValue: workspace.resolvedIssueSource)
         _fizzyBoardID = State(initialValue: workspace.fizzyBoardID ?? "")
         _ghCommand = State(initialValue: workspace.ghCommand ?? "")
+        _remoteCommand = State(initialValue: workspace.remoteCommand ?? "")
         _autoPullOnActivate = State(initialValue: workspace.autoPullsOnActivate)
         _browserURL = State(initialValue: workspace.browserURL ?? "")
         _commands = State(initialValue: workspace.commandList)
@@ -125,6 +130,16 @@ struct WorkspaceSettingsView: View {
                     Text("GitHub CLI")
                 } footer: {
                     Text("Command run for this workspace's GitHub issues, pull requests, and PR checkout. Leave blank for the default gh; set an alias like ghe to reach an enterprise GitHub instance.")
+                }
+
+                // The remote prefix (remote workspaces): its own section — it changes where the
+                // terminals *execute*, orthogonal to the GitHub/git behavior above.
+                Section {
+                    TextField("Remote command", text: $remoteCommand, prompt: Text("orb -m dev-vm"))
+                } header: {
+                    Text("Remote")
+                } footer: {
+                    Text("Prefix that runs this workspace's terminals on a remote machine, e.g. orb -m dev-vm for an OrbStack VM (with the workspace path on the ~/OrbStack bridge). Leave blank for a local workspace. Auto-pull and worktrees are disabled while set, and the branch menu's Fetch/Pull/Push still run Mac-side git — push and pull from the VM shell instead.")
                 }
 
                 // Auto-pull (f-103): its own section, not scoped to the GitHub/issues controls — it acts
@@ -195,7 +210,8 @@ struct WorkspaceSettingsView: View {
                             fizzyBoardID: trimmedBoardID,
                             ghCommand: trimmedGhCommand,
                             autoPullOnActivate: autoPullOnActivate,
-                            browserURL: trimmedBrowserURL),
+                            browserURL: trimmedBrowserURL,
+                            remoteCommand: trimmedRemoteCommand),
                         commands)
                     dismiss()
                 }
@@ -277,6 +293,13 @@ struct WorkspaceSettingsView: View {
     /// `ghCommand` key (reverting to the default `gh`) rather than persisting `""` or a stray space.
     private var trimmedGhCommand: String? {
         let trimmed = ghCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// The remote command trimmed and collapsed to nil when blank — so an emptied field drops the
+    /// `remoteCommand` key (back to a local workspace) rather than persisting `""` or a stray space.
+    private var trimmedRemoteCommand: String? {
+        let trimmed = remoteCommand.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
 

@@ -369,6 +369,7 @@ final class WorkspaceStore: ObservableObject {
         workspaces[index].ghCommand = settings.ghCommand
         workspaces[index].autoPullOnActivate = settings.autoPullOnActivate
         workspaces[index].browserURL = settings.browserURL
+        workspaces[index].remoteCommand = settings.remoteCommand
         save()
     }
 

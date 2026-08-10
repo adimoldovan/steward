@@ -509,6 +509,33 @@ final class WorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(a?.resolvedPullRequestsFilter, .mine)
     }
 
+    /// `setWorkspaceSettings` persists the remote command (remote workspaces) and it round-trips
+    /// through a reload; setting it back to nil clears the key.
+    func testSetWorkspaceSettingsPersistsRemoteCommand() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "a", name: "Alpha", path: "~/a"))
+
+        store.setWorkspaceSettings(
+            WorkspaceSettings(
+                issuesEnabled: true, pullRequestsFilter: .mine,
+                issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
+                browserURL: nil, remoteCommand: "orb -m dev-vm"),
+            for: "a")
+
+        let reloaded = WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "a" }
+        XCTAssertEqual(reloaded?.remoteCommand, "orb -m dev-vm")
+        XCTAssertTrue(reloaded?.isRemote ?? false)
+
+        store.setWorkspaceSettings(
+            WorkspaceSettings(
+                issuesEnabled: true, pullRequestsFilter: .mine,
+                issueSource: .github, fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true,
+                browserURL: nil, remoteCommand: nil),
+            for: "a")
+        XCTAssertNil(
+            WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "a" }?.remoteCommand)
+    }
+
     /// `setWorkspaceSettings` persists the Fizzy source and board id (#95), and they round-trip through a
     /// reload into `resolvedIssueSource` / `fizzyBoard`.
     func testSetIssueSettingsPersistsFizzySourceAndBoard() {
