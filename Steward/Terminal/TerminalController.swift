@@ -24,6 +24,15 @@ final class TerminalController: ObservableObject {
     /// The login shell to spawn.
     let shell: String
 
+    /// Root used for `runInWorkspaceRoot` when it must differ from the spawn cwd. Remote
+    /// workspaces set this to the translated VM path: their command buttons type into a VM shell,
+    /// where the Mac-side bridge `path` (which must stay the spawn cwd) doesn't exist. Nil — every
+    /// local workspace — falls back to `path`.
+    let commandRoot: String?
+
+    /// The root command buttons cd to: the injected VM path for a remote workspace, else `path`.
+    var workspaceRootForCommands: String { commandRoot ?? path }
+
     /// Called on the main actor each time the running program rings the terminal bell
     /// (BEL, `0x07`). Claude Code rings it when a turn finishes or it needs input, which
     /// `TerminalSessionManager` turns into the sidebar "needs attention" highlight (#33) for
@@ -78,10 +87,14 @@ final class TerminalController: ObservableObject {
     /// spawn failure, and re-armed on each spawn so a restart re-seeds. Nil when nothing is pending.
     private var pendingSeedText: String?
 
-    init(path: String, commandProvider: (() -> String?)? = nil, shell: String? = nil) {
+    init(
+        path: String, commandProvider: (() -> String?)? = nil, shell: String? = nil,
+        commandRoot: String? = nil
+    ) {
         self.path = (path as NSString).expandingTildeInPath
         self.commandProvider = commandProvider
         self.shell = shell ?? ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+        self.commandRoot = commandRoot
         self.terminalView = ReadyDetectingTerminalView(frame: .zero)
         // Don't forward mouse events to the running program. Full-screen TUIs like Claude
         // Code enable any-event mouse tracking (DEC 1003) to highlight the item under the
@@ -163,7 +176,7 @@ final class TerminalController: ObservableObject {
     /// user works by hand, so a button press shouldn't move them. The command targets whichever shell
     /// this controller drives (the shell pane for command buttons).
     func runInWorkspaceRoot(_ command: String) {
-        run(Self.rootedCommand(command, workspaceRoot: path))
+        run(Self.rootedCommand(command, workspaceRoot: workspaceRootForCommands))
     }
 
     /// Send `line` to the shell as if typed, followed by a newline so it executes. If the shell isn't

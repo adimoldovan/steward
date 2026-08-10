@@ -341,6 +341,16 @@ final class TerminalControllerTests: XCTestCase {
         XCTAssertNil(TerminalController.vmWorkspaceRoot(forBridgePath: ""))
     }
 
+    func testCommandRootOverridesWorkspaceRootForCommands() {
+        let overridden = TerminalController(path: "/", commandRoot: "/home/adi/proj")
+        XCTAssertEqual(overridden.workspaceRootForCommands, "/home/adi/proj")
+        overridden.stop()
+
+        let plain = TerminalController(path: "/")
+        XCTAssertEqual(plain.workspaceRootForCommands, "/")
+        plain.stop()
+    }
+
     /// Holds the one controller that spawns a real shell so a thrown assertion can't leak it.
     private var controllerCleanup: TerminalController?
 }
