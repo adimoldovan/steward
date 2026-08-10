@@ -18,6 +18,13 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// Optional override for the command launched in the claude pane (defaults to
     /// `claude` at the call site). May be an absolute path if `claude` isn't on PATH.
     var claudeCommand: String?
+    /// Optional prefix that runs this workspace's terminal work on a remote machine — an OrbStack
+    /// VM, e.g. `orb -m dev-vm` (remote workspaces). The claude pane prepends it to its command and
+    /// the shell pane auto-types it, so everything that *executes* happens in the VM while the
+    /// file-based panes keep reading the local `~/OrbStack` bridge `path`. Free-form shell text at
+    /// the same trust level as `claudeCommand`. Absent in older configs → decodes to nil (a local
+    /// workspace); read `resolvedRemoteCommand` for the nil/blank-collapsed value.
+    var remoteCommand: String?
     /// Optional override for the CLI run in place of `gh` for this workspace's GitHub operations —
     /// issues (#34), pull requests (#76), and PR checkout (#82). Defaults to `gh`; set it to an alias
     /// like `ghe` for a repo on an enterprise GitHub instance the plain `gh` can't reach. Interpreted
@@ -121,6 +128,7 @@ struct Workspace: Identifiable, Codable, Hashable {
         name: String,
         path: String,
         claudeCommand: String? = nil,
+        remoteCommand: String? = nil,
         ghCommand: String? = nil,
         parentID: String? = nil,
         commands: [WorkspaceCommand]? = nil,
@@ -139,6 +147,7 @@ struct Workspace: Identifiable, Codable, Hashable {
         self.name = name
         self.path = path
         self.claudeCommand = claudeCommand
+        self.remoteCommand = remoteCommand
         self.ghCommand = ghCommand
         self.parentID = parentID
         self.commands = commands
@@ -245,6 +254,19 @@ struct Workspace: Identifiable, Codable, Hashable {
         let trimmed = fizzyBoardID?.trimmingCharacters(in: .whitespacesAndNewlines)
         return (trimmed?.isEmpty ?? true) ? nil : trimmed
     }
+
+    /// The remote prefix (remote workspaces), trimmed and collapsed to nil when unset or blank —
+    /// so a field cleared with spaces reads the same as "local workspace". Keeps every reader from
+    /// re-spelling the trim.
+    var resolvedRemoteCommand: String? {
+        let trimmed = remoteCommand?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (trimmed?.isEmpty ?? true) ? nil : trimmed
+    }
+
+    /// Whether this workspace runs its terminals on a remote machine. Gates the automatic git
+    /// machinery (auto-pull, the worktree "+") that would otherwise run Mac-side git — with the
+    /// Mac's credentials — against the personal repo over the bridge path.
+    var isRemote: Bool { resolvedRemoteCommand != nil }
 
     /// `path` with a leading `~` expanded — the form to hand to the shell/FileManager.
     /// PLAN.md, "Edge cases": expand `~` before any use.
