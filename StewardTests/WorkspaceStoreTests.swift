@@ -614,7 +614,33 @@ final class WorkspaceStoreTests: XCTestCase {
         store.add(Workspace(id: "p", name: "Parent", path: "~/p"))
         store.add(Workspace(id: "w", name: "Worktree", path: "~/p-worktrees/w", parentID: "p"))
 
-        XCTAssertEqual(store.setWorkspaceSettings(remoteSettings("orb -m dev-vm"), for: "p"), ["w"])
+        XCTAssertEqual(
+            store.setWorkspaceSettings(remoteSettings("orb -m dev-vm"), for: "p"), ["p", "w"])
+    }
+
+    /// The edited workspace is reported alongside its worktrees. The sheet is routinely opened for a
+    /// workspace that isn't the selected one — a right-clicked row, or the File menu, which resolves a
+    /// selected worktree up to its parent — and only the selected one is ever looked up again.
+    func testSetWorkspaceSettingsReportsTheEditedWorkspaceItself() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "p", name: "Parent", path: "~/p"))
+
+        XCTAssertEqual(store.setWorkspaceSettings(remoteSettings("orb -m dev-vm"), for: "p"), ["p"])
+    }
+
+    /// A child is reported only when its *resolved* command changed, matching how the parent's own
+    /// change is detected. A hand-edited stray space resolves to the same prefix, so rewriting it
+    /// would evict a session that the detail view — keyed on the resolved value — never re-resolves,
+    /// leaving dead panes on screen.
+    func testRemoteCascadeSkipsAWorktreeThatOnlyDiffersByWhitespace() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "p", name: "Parent", path: "~/p"))
+        store.add(
+            Workspace(
+                id: "w", name: "Worktree", path: "~/p-worktrees/w",
+                remoteCommand: "orb -m dev-vm ", parentID: "p"))
+
+        XCTAssertEqual(store.setWorkspaceSettings(remoteSettings("orb -m dev-vm"), for: "p"), ["p"])
     }
 
     /// A save that leaves the remote command alone cascades to nothing, so it evicts nothing either.

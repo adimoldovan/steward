@@ -360,8 +360,10 @@ final class WorkspaceStore: ObservableObject {
     /// `autoPullOnActivate` (f-103) is whether this workspace fast-forward-pulls from origin when it
     /// becomes active; stored as a plain bool from the sheet's toggle.
     ///
-    /// Returns the ids of the worktrees the remote command cascaded to, so the caller can evict their
-    /// sessions — nothing else looks a worktree's session up unless it's the selected workspace.
+    /// Returns the ids whose remote command changed — this workspace and any worktree it cascaded to —
+    /// so the caller can evict their sessions. A session bakes the prefix in at init, and only the
+    /// *selected* workspace is ever looked up again; the sheet is routinely opened for another one (a
+    /// right-clicked row, or the File menu, which resolves a selected worktree up to its parent).
     @discardableResult
     func setWorkspaceSettings(
         _ settings: WorkspaceSettings, for id: Workspace.ID
@@ -396,16 +398,19 @@ final class WorkspaceStore: ObservableObject {
             save()
             return []
         }
-        var cascaded: [Workspace.ID] = []
+        // Resolved on both sides, like the parent's own check: a child differing only by a stray space
+        // resolves to the same prefix, so rewriting it would evict a session the detail view — keyed
+        // on the resolved value — never re-resolves, leaving stopped panes on screen.
+        var changed: [Workspace.ID] = [id]
         for child in allWorktrees(of: id) where remote == nil || !child.isPlainWorktree {
             guard let childIndex = workspaces.firstIndex(where: { $0.id == child.id }),
-                workspaces[childIndex].remoteCommand != settings.remoteCommand
+                workspaces[childIndex].resolvedRemoteCommand != remote
             else { continue }
             workspaces[childIndex].remoteCommand = settings.remoteCommand
-            cascaded.append(child.id)
+            changed.append(child.id)
         }
         save()
-        return cascaded
+        return changed
     }
 
     // MARK: - Saving

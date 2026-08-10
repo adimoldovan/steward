@@ -646,20 +646,21 @@ struct WorkspaceListView: View {
         // — two focused writes that the store publishes, so the detail's panes react immediately.
         .sheet(item: $settingsWorkspace) { workspace in
             WorkspaceSettingsView(workspace: workspace) { settings, commands in
-                let cascaded = store.setWorkspaceSettings(settings, for: workspace.id)
+                let remoteChanged = store.setWorkspaceSettings(settings, for: workspace.id)
                 // Only rewrite commands when they actually changed, so a settings-only Done doesn't
                 // trigger a second file write and detail re-publish for an untouched command list.
                 if commands != workspace.commandList {
                     store.setCommands(commands, for: workspace.id)
                 }
                 // A changed remote command needs the session rebuilt, since the prefix is baked in at
-                // init. For *this* workspace that's `TerminalSessionManager.session(for:)`'s job — it
-                // re-resolves when the detail view's `.task` re-keys on the new command. Its worktrees
-                // are evicted here instead: only the selected workspace is ever looked up again, so an
-                // open-but-unselected one would keep its Mac-side claude and shell alive for as long as
-                // the app is. Evicting a cascaded child that *is* selected is safe — its own remote
-                // command changed too, so its `.task` re-fires and spawns the replacement.
-                for id in cascaded { TerminalSessionManager.shared.evict(id) }
+                // init, and only the *selected* workspace is ever looked up again — this sheet is
+                // routinely opened for another one (a right-clicked row, or the File menu, which
+                // resolves a selected worktree up to its parent). So evict every id the store reports,
+                // rather than leaving any to `session(for:)`: an unselected workspace would otherwise
+                // keep its Mac-side claude and shell running for as long as the app is up. Evicting the
+                // selected one is safe — its resolved command changed, so the detail view's `.task`
+                // re-keys, spawns the replacement, and remounts the panes onto it.
+                for id in remoteChanged { TerminalSessionManager.shared.evict(id) }
             }
         }
         // The New Worktree sheet (f-104): pick a source — blank, an issue (the workspace's configured
