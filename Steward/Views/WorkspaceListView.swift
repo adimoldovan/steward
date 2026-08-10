@@ -1720,11 +1720,11 @@ private struct WorkspaceRow: View {
             }
         }
         .padding(.vertical, 2)
-        // Always-present "Set to Idle" (f-72) means the menu is never empty, so it's attached
-        // unconditionally; "Open on GitHub" (f-248), "Group" (f-249), "Workspace Settings…" (#94) and
-        // "Remove from Steward…" (f-247) each get their own divider and appear only when their action
-        // exists (all but the first are nil while the config is unparseable, where the mutation would be
-        // silently discarded).
+        // Always-present "Set to Idle" (f-72) and "Copy Path" (f-245) mean the menu is never empty, so
+        // it's attached unconditionally; "Open on GitHub" (f-248), "Group" (f-249), "Workspace Settings…"
+        // (#94) and "Remove from Steward…" (f-247) each get their own divider and appear only when their
+        // action exists (all but the first are nil while the config is unparseable, where the mutation
+        // would be silently discarded).
         .contextMenu {
             Button("Set to Idle", action: sendToIdle)
                 .disabled(!status.isRunning)
@@ -1732,6 +1732,11 @@ private struct WorkspaceRow: View {
                 Divider()
                 Button("Open on GitHub", action: onOpenOnGitHub)
             }
+            // Copy the workspace root (f-245), tilde-expanded — the subtitle above shows the path as
+            // configured, which may still be the `~/…` form. It's the Mac-side path: for a remote
+            // workspace that's the OrbStack bridge path, not the path the VM's own shell would take.
+            Divider()
+            Button("Copy Path") { Clipboard.write(workspace.expandedPath) }
             if let onSetGroup {
                 Divider()
                 Menu("Group") {
