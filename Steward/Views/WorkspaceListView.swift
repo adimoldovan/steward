@@ -450,7 +450,9 @@ struct WorkspaceListView: View {
                 // quick-creates a blank, random-named worktree (f-122) — the pre-sheet fast path. A
                 // *non-git* workspace instead quick-creates a "plain" worktree (f-189) — a parallel
                 // session sharing its folder, with no branch and no sheet — on any click.
-                onAddWorktree: store.canMutate
+                // Remote workspaces get no worktree affordance: both worktree kinds would run
+                // Mac-side machinery against the VM bridge (see the remote-workspaces spec).
+                onAddWorktree: store.canMutate && !workspace.isRemote
                     ? { shiftHeld in
                         if shiftHeld && workspace.isGitRepository {
                             // ⇧-click on a git repo skips the sheet and quick-creates a blank worktree
@@ -831,6 +833,7 @@ struct WorkspaceListView: View {
     /// pre-detection window a real repo would read as non-git and wrongly create a plain worktree in the
     /// repo's own folder. A one-shot user action can afford the synchronous stat (f-189).
     private func addWorktree(for workspace: Workspace) {
+        guard !workspace.isRemote else { return }
         if workspace.isGitRepository {
             newWorktreeParent = workspace
         } else {
@@ -1290,7 +1293,7 @@ struct WorkspaceListView: View {
         } else {
             parent = workspace
         }
-        guard parent.parentID == nil, isGitRepository(parent) else { return nil }
+        guard parent.parentID == nil, !parent.isRemote, isGitRepository(parent) else { return nil }
         return parent
     }
 
