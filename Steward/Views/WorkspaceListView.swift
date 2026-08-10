@@ -646,16 +646,20 @@ struct WorkspaceListView: View {
         // — two focused writes that the store publishes, so the detail's panes react immediately.
         .sheet(item: $settingsWorkspace) { workspace in
             WorkspaceSettingsView(workspace: workspace) { settings, commands in
-                store.setWorkspaceSettings(settings, for: workspace.id)
+                let cascaded = store.setWorkspaceSettings(settings, for: workspace.id)
                 // Only rewrite commands when they actually changed, so a settings-only Done doesn't
                 // trigger a second file write and detail re-publish for an untouched command list.
                 if commands != workspace.commandList {
                     store.setCommands(commands, for: workspace.id)
                 }
-                // A changed remote command needs the session rebuilt (the prefix is baked in at
-                // init), but that's `TerminalSessionManager.session(for:)`'s job — evicting from here
-                // would stop the panes the detail view still holds. It re-resolves on the store's
-                // republish, and every other caller gets the rebuilt session on its next lookup.
+                // A changed remote command needs the session rebuilt, since the prefix is baked in at
+                // init. For *this* workspace that's `TerminalSessionManager.session(for:)`'s job — it
+                // re-resolves when the detail view's `.task` re-keys on the new command. Its worktrees
+                // are evicted here instead: only the selected workspace is ever looked up again, so an
+                // open-but-unselected one would keep its Mac-side claude and shell alive for as long as
+                // the app is. Evicting a cascaded child that *is* selected is safe — its own remote
+                // command changed too, so its `.task` re-fires and spawns the replacement.
+                for id in cascaded { TerminalSessionManager.shared.evict(id) }
             }
         }
         // The New Worktree sheet (f-104): pick a source — blank, an issue (the workspace's configured

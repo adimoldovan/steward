@@ -200,6 +200,15 @@ struct WorkspaceView: View {
                     },
                 ]
             )
+            // Identity tied to the session object, not just the workspace: `TerminalPaneView` hands
+            // AppKit its controller's cached `NSView` from `makeNSView` and does nothing in
+            // `updateNSView`, so under a stable identity a *replacement* session (the manager rebuilds
+            // one when the remote command changes) would never reach the screen — the panes would keep
+            // showing the terminals it just stopped while the header and command buttons drove the new
+            // one. Re-identifying remounts both panes, which also re-runs the `.onAppear` that
+            // registers them for pane focus. Stable for the life of a session, so the common path
+            // (no remote change) rebuilds nothing.
+            .id(ObjectIdentifier(session))
         } else {
             Color.clear
         }

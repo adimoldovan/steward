@@ -588,6 +588,47 @@ final class WorkspaceStoreTests: XCTestCase {
             WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "w" }?.remoteCommand)
     }
 
+    /// Clearing the parent *does* reach plain worktrees, unlike setting. The skip exists so a prefix
+    /// is never pushed onto a shared folder; applied to a clear it would strand one already there —
+    /// left by an earlier build's unconditional cascade or a hand-edit — with no way back.
+    func testRemoteCascadeClearsAPlainWorktreeThatCarriesACommand() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "p", name: "Parent", path: "~/p"))
+        store.add(
+            Workspace(
+                id: "w", name: "Plain", path: "~/p", remoteCommand: "orb -m dev-vm", parentID: "p",
+                plainWorktree: true))
+        store.setWorkspaceSettings(remoteSettings("orb -m dev-vm"), for: "p")
+
+        store.setWorkspaceSettings(remoteSettings(nil), for: "p")
+
+        XCTAssertNil(
+            WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "w" }?.remoteCommand)
+    }
+
+    /// The cascade reports which children it rewrote, so the caller can evict their sessions. Nothing
+    /// else looks a worktree's session up unless it's the selected workspace, so an unselected one
+    /// would otherwise keep its Mac-side claude and shell running for as long as the app is up.
+    func testSetWorkspaceSettingsReturnsTheCascadedWorktreeIDs() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "p", name: "Parent", path: "~/p"))
+        store.add(Workspace(id: "w", name: "Worktree", path: "~/p-worktrees/w", parentID: "p"))
+
+        XCTAssertEqual(store.setWorkspaceSettings(remoteSettings("orb -m dev-vm"), for: "p"), ["w"])
+    }
+
+    /// A save that leaves the remote command alone cascades to nothing, so it evicts nothing either.
+    func testSetWorkspaceSettingsReturnsNoIDsWhenTheRemoteCommandIsUnchanged() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "p", name: "Parent", path: "~/p"))
+        store.add(Workspace(id: "w", name: "Worktree", path: "~/p-worktrees/w", parentID: "p"))
+        store.setWorkspaceSettings(remoteSettings("orb -m dev-vm"), for: "p")
+
+        var settings = remoteSettings("orb -m dev-vm")
+        settings.issuesEnabled = false
+        XCTAssertEqual(store.setWorkspaceSettings(settings, for: "p"), [])
+    }
+
     /// Settings on a worktree never reach back up to its parent or across to its siblings.
     func testSetWorkspaceSettingsOnWorktreeDoesNotTouchParent() {
         let store = WorkspaceStore(configURL: configURL)

@@ -359,8 +359,14 @@ final class WorkspaceStore: ObservableObject {
     ///
     /// `autoPullOnActivate` (f-103) is whether this workspace fast-forward-pulls from origin when it
     /// becomes active; stored as a plain bool from the sheet's toggle.
-    func setWorkspaceSettings(_ settings: WorkspaceSettings, for id: Workspace.ID) {
-        guard canMutate, let index = workspaces.firstIndex(where: { $0.id == id }) else { return }
+    ///
+    /// Returns the ids of the worktrees the remote command cascaded to, so the caller can evict their
+    /// sessions — nothing else looks a worktree's session up unless it's the selected workspace.
+    @discardableResult
+    func setWorkspaceSettings(
+        _ settings: WorkspaceSettings, for id: Workspace.ID
+    ) -> [Workspace.ID] {
+        guard canMutate, let index = workspaces.firstIndex(where: { $0.id == id }) else { return [] }
         workspaces[index].issuesEnabled = settings.issuesEnabled
         workspaces[index].pullRequestsFilter = settings.pullRequestsFilter
         workspaces[index].pullRequestsEnabled = nil
@@ -378,18 +384,28 @@ final class WorkspaceStore: ObservableObject {
         //
         // Only when it actually changed, since a worktree may carry its own: an unrelated save on the
         // parent (toggling Issues) must not wipe the child's. Compares the resolved values so a
-        // hand-edited stray space doesn't read as a change. Plain worktrees (f-189) are left out —
-        // they share their parent's folder and depend on Claude session pinning, which a prefixed
-        // command silently drops, so a cascade would produce the state the sidebar refuses to create.
+        // hand-edited stray space doesn't read as a change.
+        //
+        // Plain worktrees (f-189) are left out of a *set* — they share their parent's folder and
+        // depend on Claude session pinning, which a prefixed command silently drops, so pushing one
+        // down would produce the state the sidebar refuses to create. A *clear* still reaches them,
+        // or a prefix already there (an earlier build's cascade, a hand-edit) could never be undone.
         // Only ever cascades *down*: `allWorktrees` returns nothing for a worktree's own id.
-        if workspaces[index].resolvedRemoteCommand != previousRemote {
-            for child in allWorktrees(of: id) where !child.isPlainWorktree {
-                guard let childIndex = workspaces.firstIndex(where: { $0.id == child.id })
-                else { continue }
-                workspaces[childIndex].remoteCommand = settings.remoteCommand
-            }
+        let remote = workspaces[index].resolvedRemoteCommand
+        guard remote != previousRemote else {
+            save()
+            return []
+        }
+        var cascaded: [Workspace.ID] = []
+        for child in allWorktrees(of: id) where remote == nil || !child.isPlainWorktree {
+            guard let childIndex = workspaces.firstIndex(where: { $0.id == child.id }),
+                workspaces[childIndex].remoteCommand != settings.remoteCommand
+            else { continue }
+            workspaces[childIndex].remoteCommand = settings.remoteCommand
+            cascaded.append(child.id)
         }
         save()
+        return cascaded
     }
 
     // MARK: - Saving
