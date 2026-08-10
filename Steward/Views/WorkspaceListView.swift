@@ -450,8 +450,12 @@ struct WorkspaceListView: View {
                 // quick-creates a blank, random-named worktree (f-122) — the pre-sheet fast path. A
                 // *non-git* workspace instead quick-creates a "plain" worktree (f-189) — a parallel
                 // session sharing its folder, with no branch and no sheet — on any click.
-                // Remote workspaces get no worktree affordance: both worktree kinds would run
-                // Mac-side machinery against the VM bridge (see the remote-workspaces spec).
+                // Remote workspaces get no worktree affordance. A *git* worktree would run Mac-side
+                // `git worktree add` against the bridge; a *plain* worktree runs no git at all, but
+                // its Claude session pinning silently stops working — the prefixed command's first
+                // token isn't `claude`, so `resolveClaudeCommand` returns it verbatim and drops
+                // `STEWARD_SPACE_ID`/`--settings`/the session id, which is exactly what keeps two
+                // panes sharing a folder from cross-loading each other's conversation (f-189).
                 onAddWorktree: store.canMutate && !workspace.isRemote
                     ? { shiftHeld in
                         if shiftHeld && workspace.isGitRepository {
@@ -642,11 +646,23 @@ struct WorkspaceListView: View {
         // — two focused writes that the store publishes, so the detail's panes react immediately.
         .sheet(item: $settingsWorkspace) { workspace in
             WorkspaceSettingsView(workspace: workspace) { settings, commands in
+                let remoteChanged = settings.remoteCommand != workspace.remoteCommand
                 store.setWorkspaceSettings(settings, for: workspace.id)
                 // Only rewrite commands when they actually changed, so a settings-only Done doesn't
                 // trigger a second file write and detail re-publish for an untouched command list.
                 if commands != workspace.commandList {
                     store.setCommands(commands, for: workspace.id)
+                }
+                // A live session captured the remote prefix at init — in both `commandProvider`
+                // closures and in `commandRoot` — so changing it can't reach a cached session, and
+                // even Restart would re-run a closure that still returns the old value. Evict so the
+                // next request rebuilds both panes: otherwise setting the prefix leaves them running
+                // Mac-side, and *clearing* it leaves them typing a prefix and cd-ing into the VM.
+                // The store cascades the command to worktrees, so their sessions go too.
+                if remoteChanged {
+                    for id in [workspace.id] + store.allWorktrees(of: workspace.id).map(\.id) {
+                        sessions.evict(id)
+                    }
                 }
             }
         }
@@ -857,7 +873,12 @@ struct WorkspaceListView: View {
             showArchived: { showingArchive = true },
             reload: store.load,
             openSettings: target.map { workspace in { settingsWorkspace = workspace } },
-            newWorktree: target.map { workspace in { addWorktree(for: workspace) } },
+            // Disabled for a remote workspace, like the sidebar "+" — built from the selection rather
+            // than `repoParent`, so without this the item would stay enabled and `addWorktree`'s guard
+            // would make it a silent no-op instead.
+            newWorktree: target.flatMap { workspace in
+                workspace.isRemote ? nil : { addWorktree(for: workspace) }
+            },
             selectWorkspace: WorkspaceSidebarNavigation.Direction.allCases.reduce(into: [:]) {
                 actions, direction in
                 actions[direction] = selectAction(moving: direction, through: rowIDs)

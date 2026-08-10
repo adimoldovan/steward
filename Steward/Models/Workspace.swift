@@ -319,11 +319,13 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// (nil stays nil → the default `gh`); the worktree then owns and can edit it like any other setting.
     static func forWorktree(
         name: String, at url: URL, parentID: String,
-        commands: [WorkspaceCommand]? = nil, ghCommand: String? = nil
+        commands: [WorkspaceCommand]? = nil, ghCommand: String? = nil,
+        remoteCommand: String? = nil
     ) -> Workspace {
         Workspace(
             name: name,
             path: (url.path as NSString).abbreviatingWithTildeInPath,
+            remoteCommand: remoteCommand,
             ghCommand: ghCommand,
             parentID: parentID,
             commands: commands

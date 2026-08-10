@@ -359,7 +359,8 @@ final class WorktreeCoordinator: ObservableObject {
         case .success:
             let child = Workspace.forWorktree(
                 name: name, at: worktreeURL, parentID: parent.id,
-                commands: parent.commands, ghCommand: parent.ghCommand)
+                commands: parent.commands, ghCommand: parent.ghCommand,
+                remoteCommand: parent.remoteCommand)
             if store.addWorktree(child) {
                 onSelect(child.id)
                 return child

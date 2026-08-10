@@ -370,6 +370,15 @@ final class WorkspaceStore: ObservableObject {
         workspaces[index].autoPullOnActivate = settings.autoPullOnActivate
         workspaces[index].browserURL = settings.browserURL
         workspaces[index].remoteCommand = settings.remoteCommand
+        // A worktree runs in the same place as the repo it branched from, so the remote command
+        // cascades to this workspace's existing worktrees. `forWorktree` copies it for children made
+        // later; without this, worktrees that already existed when the parent was marked remote would
+        // keep auto-pulling and running claude Mac-side — the leak the remote gate exists to stop.
+        // Only ever cascades *down*: `allWorktrees` returns nothing for a worktree's own id.
+        for child in allWorktrees(of: id) {
+            guard let childIndex = workspaces.firstIndex(where: { $0.id == child.id }) else { continue }
+            workspaces[childIndex].remoteCommand = settings.remoteCommand
+        }
         save()
     }
 

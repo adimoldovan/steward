@@ -536,6 +536,46 @@ final class WorkspaceStoreTests: XCTestCase {
             WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "a" }?.remoteCommand)
     }
 
+    /// Marking a parent remote marks its existing worktrees remote too. Inheritance at creation only
+    /// covers children made *after* the switch; a repo that already had worktrees would otherwise keep
+    /// auto-pulling and running claude Mac-side on every one of them — the leak the gate exists to stop.
+    func testSetWorkspaceSettingsPropagatesRemoteCommandToWorktrees() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "p", name: "Parent", path: "~/p"))
+        store.add(Workspace(id: "w", name: "Worktree", path: "~/p-worktrees/w", parentID: "p"))
+
+        store.setWorkspaceSettings(remoteSettings("orb -m dev-vm"), for: "p")
+        XCTAssertEqual(
+            WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "w" }?.remoteCommand,
+            "orb -m dev-vm")
+
+        // Clearing the parent clears the children too, so they don't strand a stale prefix.
+        store.setWorkspaceSettings(remoteSettings(nil), for: "p")
+        XCTAssertNil(
+            WorkspaceStore(configURL: configURL).workspaces.first { $0.id == "w" }?.remoteCommand)
+    }
+
+    /// Settings on a worktree never reach back up to its parent or across to its siblings.
+    func testSetWorkspaceSettingsOnWorktreeDoesNotTouchParent() {
+        let store = WorkspaceStore(configURL: configURL)
+        store.add(Workspace(id: "p", name: "Parent", path: "~/p"))
+        store.add(Workspace(id: "w", name: "Worktree", path: "~/p-worktrees/w", parentID: "p"))
+
+        store.setWorkspaceSettings(remoteSettings("orb -m dev-vm"), for: "w")
+
+        let reloaded = WorkspaceStore(configURL: configURL).workspaces
+        XCTAssertEqual(reloaded.first { $0.id == "w" }?.remoteCommand, "orb -m dev-vm")
+        XCTAssertNil(reloaded.first { $0.id == "p" }?.remoteCommand)
+    }
+
+    /// Default settings carrying just a remote command, so the remote tests don't re-spell the struct.
+    private func remoteSettings(_ remoteCommand: String?) -> WorkspaceSettings {
+        WorkspaceSettings(
+            issuesEnabled: true, pullRequestsFilter: .mine, issueSource: .github,
+            fizzyBoardID: "", ghCommand: nil, autoPullOnActivate: true, browserURL: nil,
+            remoteCommand: remoteCommand)
+    }
+
     /// `setWorkspaceSettings` persists the Fizzy source and board id (#95), and they round-trip through a
     /// reload into `resolvedIssueSource` / `fizzyBoard`.
     func testSetIssueSettingsPersistsFizzySourceAndBoard() {

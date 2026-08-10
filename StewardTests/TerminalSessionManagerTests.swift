@@ -611,7 +611,9 @@ final class TerminalSessionManagerTests: XCTestCase {
     }
 
     func testLocalWorkspaceShellHasNoProviderOrCommandRoot() {
-        let workspace = Workspace(name: "l", path: "/tmp")
+        // A non-existent path like the other session tests use, so `spawn()` bails at the directory
+        // check instead of starting real login shells (and arming the claude pane's auto-run).
+        let workspace = Workspace(name: "l", path: "/steward-tests/does-not-exist/l")
         let session = WorkspaceSession(workspace: workspace)
         defer { session.stop() }
 
