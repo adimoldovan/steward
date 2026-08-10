@@ -68,12 +68,14 @@ final class AutoPullCoordinator: ObservableObject {
     }
 
     /// Auto-pull `workspace` if it is eligible and not throttled. No-op for a nil workspace (nothing
-    /// active), a workspace with the setting off, a non-repo or archived worktree, one already pulling,
-    /// or one pulled within `minInterval`. Stamps the throttle clock *before* the pull starts so a
-    /// second activation while it runs is throttled even before the in-flight guard would catch it.
+    /// active), a workspace with the setting off, a remote workspace, a non-repo or archived worktree,
+    /// one already pulling, or one pulled within `minInterval`. Stamps the throttle clock *before* the
+    /// pull starts so a second activation while it runs is throttled even before the in-flight guard
+    /// would catch it.
     func activate(_ workspace: Workspace?) {
         guard let workspace,
               workspace.autoPullsOnActivate,
+              !workspace.isRemote,
               workspace.isGitRepository,
               !workspace.isArchived,
               !inFlight.contains(workspace.id) else { return }

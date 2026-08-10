@@ -34,13 +34,15 @@ final class AutoPullCoordinatorTests: XCTestCase {
     /// A workspace rooted at a fresh temp dir made to look like a git repo (a `.git` entry exists, which
     /// is all `Workspace.isGitRepository` checks), so the repo gate passes without a real clone.
     private func makeRepoWorkspace(
-        id: String = "a", autoPull: Bool? = true, archivedAt: Date? = nil
+        id: String = "a", autoPull: Bool? = true, archivedAt: Date? = nil,
+        remoteCommand: String? = nil
     ) throws -> Workspace {
         let dir = tempDir.appendingPathComponent(id, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Data().write(to: dir.appendingPathComponent(".git"))
         return Workspace(
-            id: id, name: id, path: dir.path, archivedAt: archivedAt, autoPullOnActivate: autoPull)
+            id: id, name: id, path: dir.path, remoteCommand: remoteCommand,
+            archivedAt: archivedAt, autoPullOnActivate: autoPull)
     }
 
     /// A coordinator whose puller records each call in `box`, returns `outcome`, and — when `suspend`
@@ -107,6 +109,18 @@ final class AutoPullCoordinatorTests: XCTestCase {
         let coordinator = makeCoordinator(box: box)
         let workspace = try makeRepoWorkspace(autoPull: false)
         coordinator.activate(workspace)
+        await drain()
+        XCTAssertTrue(box.pulls.isEmpty)
+    }
+
+    /// A remote workspace never auto-pulls, even with the toggle on: the pull would run Mac-side
+    /// git — with the Mac's credentials — against the personal repo over the bridge path, the
+    /// exact account mixing remote workspaces exist to prevent. A hard gate, not a default.
+    func testRemoteWorkspaceSkips() async throws {
+        let box = Box()
+        let coordinator = makeCoordinator(box: box)
+        coordinator.activate(
+            try makeRepoWorkspace(autoPull: true, remoteCommand: "orb -m dev-vm"))
         await drain()
         XCTAssertTrue(box.pulls.isEmpty)
     }
