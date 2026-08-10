@@ -108,10 +108,10 @@ final class TerminalSessionManager: ObservableObject {
     func session(for workspace: Workspace) -> WorkspaceSession {
         // A session captures the remote prefix at init — inside both `commandProvider` closures and
         // in `commandRoot` — so it can't be updated in place: a changed remote command has to rebuild.
-        // Done here, at the one lookup every caller routes through, rather than by evicting from the
-        // settings sheet: the detail view holds its session in `@State` from a `.task` keyed on the
-        // workspace, so an external evict would stop the *visible* panes while the view kept the dead
-        // session, and the next command button would spawn a second, invisible one.
+        // Enforced here, at the one lookup every caller routes through, so a cached session can never
+        // outlive the prefix it was built with however the workspace changed (the settings sheet, a
+        // hand-edit to `workspaces.json` picked up by Reload). The sheet also evicts up front, since a
+        // session only rebuilds on its *next* lookup and nothing looks an unselected workspace up.
         if let existing = sessions[workspace.id] {
             guard existing.remoteCommand != workspace.resolvedRemoteCommand else { return existing }
             evict(workspace.id)
