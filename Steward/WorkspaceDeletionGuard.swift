@@ -12,8 +12,8 @@ import AppKit
 ///
 /// The alert presentation is injected so the orchestration is unit-testable without a real `NSAlert`,
 /// exactly as `SaveChangesGuard` is. `@MainActor` because saving a `FileDocument` and presenting an
-/// `NSAlert` are both main-thread work, and the only caller (`WorkspaceListView.deleteWorkspaces`)
-/// already runs there.
+/// `NSAlert` are both main-thread work, and the only caller (`WorkspaceListView.deleteRoots`, reached
+/// from both the Delete key and the row's "Remove from Steward…", f-247) already runs there.
 @MainActor
 enum WorkspaceDeletionGuard {
     /// What a workspace delete removes, for the clean-confirm wording: the names of the root
@@ -92,7 +92,7 @@ enum WorkspaceDeletionGuard {
 
     /// The clean-removal prompt title (f-172): name the single workspace and its worktree count, or count
     /// the workspaces when several roots are removed at once (not reachable from the single-selection
-    /// sidebar today, but `deleteWorkspaces` loops over offsets). Pure/`static` so it's testable headlessly.
+    /// sidebar today, but `deleteRoots` takes a list). Pure/`static` so it's testable headlessly.
     static func cleanDeleteMessageText(for summary: DeletionSummary) -> String {
         if summary.rootNames.count == 1 {
             let name = summary.rootNames[0]
@@ -124,8 +124,9 @@ enum WorkspaceDeletionGuard {
     // MARK: - Alert presentation
 
     /// Show the native save-changes alert for the workspace's dirty buffers and map the clicked button
-    /// to a `Choice`. Run modally from `deleteWorkspaces`, the standard synchronous pattern for a
-    /// destructive-action guard (as with the quit alert). `fileprivate`: this is the AppKit UI shell,
+    /// to a `Choice`. Run modally from the delete path (via `WorkspaceEvictor.confirmAndEvict`), the
+    /// standard synchronous pattern for a destructive-action guard (as with the quit alert).
+    /// `fileprivate`: this is the AppKit UI shell,
     /// tested only through `WorkspaceDeletionGuard.confirm` / `SaveChangesGuard`'s pure helpers.
     fileprivate static func presentDeleteAlert(for documents: [FileDocument]) -> SaveChangesGuard.Choice {
         let alert = NSAlert()

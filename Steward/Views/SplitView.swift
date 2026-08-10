@@ -207,7 +207,7 @@ extension SplitView {
 
     /// Drop every split-layout key the workspace left in `UserDefaults` — each split's autosave
     /// frame blob and its seed flag — so deleting a workspace fully reclaims its persisted state
-    /// rather than leaking keys forever (#30). Called from `WorkspaceListView.deleteWorkspaces`
+    /// rather than leaking keys forever (#30). Called from `WorkspaceEvictor.evictPersistedState`
     /// alongside the session evictions.
     nonisolated static func evictPersistedLayout(for id: Workspace.ID, from defaults: UserDefaults = .standard) {
         let names = persistedAutosaveNames(for: id)

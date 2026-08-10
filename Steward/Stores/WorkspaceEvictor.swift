@@ -2,10 +2,11 @@ import Foundation
 
 /// The per-workspace cleanup that runs when a workspace is deleted: tear down its live terminal
 /// session and its files session (reclaiming detached child processes and persisted open files),
-/// and reclaim its persisted split-layout keys. Extracted from `WorkspaceListView.deleteWorkspaces`
+/// and reclaim its persisted split-layout keys. Extracted from `WorkspaceListView.deleteRoots`
 /// into this single seam so the *full set* of evictions is unit-testable — the delete path itself is
-/// only reachable through the sidebar's delete-row interaction, so a regression that dropped or
-/// reordered one of these calls would otherwise slip straight past the unit tests (#53).
+/// only reachable through the sidebar (the Delete key, or the row's "Remove from Steward…", f-247), so
+/// a regression that dropped or reordered one of these calls would otherwise slip straight past the
+/// unit tests (#53).
 enum WorkspaceEvictor {
     /// Confirm-then-evict for the whole set of workspaces a delete removes (f-82, f-172). Deleting evicts
     /// each workspace's files session, dropping every open editor buffer — and, even with nothing dirty,

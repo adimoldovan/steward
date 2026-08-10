@@ -472,6 +472,12 @@ struct WorkspaceListView: View {
                 // unparseable — `setWorkspaceSettings` would no-op behind `canMutate`, so offering the sheet
                 // would silently discard the change.
                 onOpenSettings: store.canMutate ? { settingsWorkspace = workspace } : nil,
+                // Right-click "Remove from Steward…" (f-247): the same confirmed, disk-preserving delete
+                // the Delete key runs through `.onDelete` — which the sidebar never surfaced, so in
+                // practice a hand-edit of `workspaces.json` was the only way to drop one. Nil (item
+                // omitted) while the config is unparseable, like the settings item above; the row itself
+                // disables it while a worktree creation is in flight.
+                onRemove: store.canMutate ? { deleteRoots([workspace]) } : nil,
                 autoPullStatus: autoPull.statusByID[workspace.id]
             )
         case .worktree(let worktree):
@@ -546,7 +552,7 @@ struct WorkspaceListView: View {
             // git worktrees as indented sub-rows (#55). One row per `ForEach` element (never a
             // nested `ForEach`) is what keeps `onMove`/`onDelete` well-defined: their offsets index
             // this exact `sidebarItems` array, and the handlers translate them (worktrees aren't
-            // reorderable; deleting a worktree row routes through `git worktree remove`).
+            // reorderable; deleting a worktree row archives it instead, #89).
             ForEach(sidebarItems) { item in
                 sidebarRow(for: item)
                     .tag(item.id)
@@ -1140,34 +1146,44 @@ struct WorkspaceListView: View {
         store.moveRoots(fromOffsets: IndexSet(sourceOrdinals), toOffset: destinationOrdinal)
     }
 
-    /// Delete rows at `offsets` (into `sidebarItems`). A workspace row cascades to its worktrees
-    /// (#55): the parent and its worktree children are removed together, each one's persisted state
-    /// (live terminal/files sessions and split-layout keys) reclaimed via `WorkspaceEvictor` first —
-    /// the store mutation alone would drop the rows but leave that state orphaned with no UI to reach
-    /// (#53). The git worktrees themselves are left on disk here: deleting a whole workspace
-    /// shouldn't run a destructive `git worktree remove` that could fail on (or discard) uncommitted
-    /// work. A worktree row instead *archives* (#89) — the same soft, recoverable move as its archive
-    /// button — so the Delete key never runs an irreversible `git worktree remove` either.
+    /// Delete rows at `offsets` (into `sidebarItems`). Workspace rows are removed through `deleteRoots`;
+    /// a worktree row instead *archives* (#89) — the same soft, recoverable move as its archive button —
+    /// so the Delete key never runs an irreversible `git worktree remove`.
     private func deleteWorkspaces(_ offsets: IndexSet) {
         let items = sidebarItems
-        var idsToRemove = Set<Workspace.ID>()
-        var rootNames: [String] = []
-        var worktreeCount = 0
+        var roots: [Workspace] = []
         for offset in offsets where offset < items.count {
             switch items[offset] {
             case .workspace(let root):
-                idsToRemove.insert(root.id)
-                // Cascade over *all* children including archived (#89): an archived worktree stays in
-                // the store, so if it isn't reclaimed here it's stranded with a parentID that no longer
-                // resolves — its state leaked and its archive-modal Delete/purge dead (both need the
-                // parent).
-                let children = store.allWorktrees(of: root.id)
-                for child in children { idsToRemove.insert(child.id) }
-                rootNames.append(root.name)
-                worktreeCount += children.count
+                roots.append(root)
             case .worktree(let worktree):
                 worktrees.archiveWorktree(worktree)
             }
+        }
+        deleteRoots(roots)
+    }
+
+    /// Remove top-level workspaces from Steward, cascading to their worktrees (#55): each parent and its
+    /// worktree children go together, every one's persisted state (live terminal/files sessions and
+    /// split-layout keys) reclaimed via `WorkspaceEvictor` first — the store mutation alone would drop the
+    /// rows but leave that state orphaned with no UI to reach (#53). The git worktrees themselves are left
+    /// on disk: deleting a whole workspace shouldn't run a destructive `git worktree remove` that could
+    /// fail on (or discard) uncommitted work.
+    ///
+    /// Reached from the Delete key (`deleteWorkspaces`) and from the row's right-click "Remove from
+    /// Steward…" (f-247) — the latter being the only *discoverable* way to drop a top-level workspace.
+    private func deleteRoots(_ roots: [Workspace]) {
+        var idsToRemove = Set<Workspace.ID>()
+        var worktreeCount = 0
+        for root in roots {
+            idsToRemove.insert(root.id)
+            // Cascade over *all* children including archived (#89): an archived worktree stays in
+            // the store, so if it isn't reclaimed here it's stranded with a parentID that no longer
+            // resolves — its state leaked and its archive-modal Delete/purge dead (both need the
+            // parent).
+            let children = store.allWorktrees(of: root.id)
+            for child in children { idsToRemove.insert(child.id) }
+            worktreeCount += children.count
         }
         guard !idsToRemove.isEmpty else { return }
         // Confirm-then-evict the subtree (root + its worktree children). Deleting evicts each files
@@ -1177,7 +1193,7 @@ struct WorkspaceListView: View {
         // its worktree count) when clean (f-172). A Cancel / failed-save aborts before anything is
         // evicted, and returns false so the rows stay in the store.
         let summary = WorkspaceDeletionGuard.DeletionSummary(
-            rootNames: rootNames, worktreeCount: worktreeCount)
+            rootNames: roots.map(\.name), worktreeCount: worktreeCount)
         guard WorkspaceEvictor.confirmAndEvict(ids: idsToRemove, summary: summary) else { return }
         // Drop any Claude live-session sidecars in the deleted subtree (f-189) — the parent's and its
         // plain children's; a no-op for ids that never had one. Transcripts are left untouched.
@@ -1413,9 +1429,15 @@ private struct WorkspaceRow: View {
     let isCreatingWorktree: Bool
 
     /// Right-click "Workspace Settings…" action (#94) opening the per-workspace settings sheet, or nil to
-    /// omit the menu — nil while the config is unparseable. When nil no context menu is attached at all,
-    /// so a right-click doesn't pop an empty menu.
+    /// omit that item — nil while the config is unparseable, where committing an edit would silently
+    /// discard it.
     let onOpenSettings: (() -> Void)?
+
+    /// Right-click "Remove from Steward…" action (f-247) — the confirmed, app-only delete that leaves the
+    /// folder on disk. Named *remove*, not delete, because the distinction is the whole feature: the
+    /// archive modal's Delete really does erase a worktree from disk, this never touches it. Nil to omit
+    /// the item, while the config is unparseable.
+    let onRemove: (() -> Void)?
 
     /// This workspace's auto-pull state (f-171) for the branch-header glyph — nil when there's nothing to
     /// show. A top-level git repo is auto-pulled on its own branch, so it carries the marker too.
@@ -1455,14 +1477,27 @@ private struct WorkspaceRow: View {
         }
         .padding(.vertical, 2)
         // Always-present "Set to Idle" (f-72) means the menu is never empty, so it's attached
-        // unconditionally; "Workspace Settings…" (#94) is added below a divider only when its action
-        // exists (nil while the config is unparseable — offering it would silently discard the edit).
+        // unconditionally; "Workspace Settings…" (#94) and "Remove from Steward…" (f-247) each get their
+        // own divider and appear only when their action exists (both nil while the config is unparseable,
+        // where the mutation would be silently discarded).
         .contextMenu {
             Button("Set to Idle", action: sendToIdle)
                 .disabled(!status.isRunning)
             if let onOpenSettings {
                 Divider()
                 Button("Workspace Settings…", action: onOpenSettings)
+            }
+            // Last, past its own divider, and marked `.destructive`: it tears down this workspace's
+            // sessions, tabs, and layout with no undo (f-247). It confirms first, and nothing leaves the
+            // disk — hence the ellipsis and "Remove", not "Delete". Disabled (not hidden, matching the
+            // worktree row's rename/archive items) while a worktree creation is in flight: removing the
+            // parent mid-`git worktree add` leaves the new worktree on disk with no row to reach it from —
+            // recoverable (the coordinator reports the path and the `git worktree remove` to run) but
+            // pointless to walk into.
+            if let onRemove {
+                Divider()
+                Button("Remove from Steward…", role: .destructive, action: onRemove)
+                    .disabled(isCreatingWorktree)
             }
         }
     }
