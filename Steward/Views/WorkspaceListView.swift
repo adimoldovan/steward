@@ -510,7 +510,7 @@ struct WorkspaceListView: View {
                 // My login on this worktree's GitHub host, so the row can drop the PR author when the PR
                 // is my own (f-237). Nil until the host's `gh api user` lands (primed by the CI detector's
                 // refresh for every host with a PR-carrying worktree), which withholds the author meanwhile.
-                viewerLogin: ciStatusDetector.viewerLoginByGh[worktree.resolvedGhCommand]
+                viewerLogin: ciStatusDetector.viewerLoginByHost[.init(worktree)]
             )
         }
     }
@@ -661,6 +661,23 @@ struct WorkspaceListView: View {
                 // selected one is safe — its resolved command changed, so the detail view's `.task`
                 // re-keys, spawns the replacement, and remounts the panes onto it.
                 for id in remoteChanged { TerminalSessionManager.shared.evict(id) }
+                // The discovered PR and its CI dot came from the *old* machine's GitHub account
+                // (f-243), so drop them for every id that switched rather than letting the freshness
+                // window show another account's PR number on the row. The CI poller re-scopes off the
+                // published `pullRequestByID`, so pruning the one map settles both.
+                if !remoteChanged.isEmpty {
+                    let changed = Set(remoteChanged)
+                    pullRequestDetector.prune(
+                        keeping: WorktreePullRequestDetector.liveWorktreeIDs(store.workspaces)
+                            .subtracting(changed))
+                    // Re-discover straight away, under the new prefix. Nothing else would: a prefix edit
+                    // moves no branch, so the `branchByID` hook that normally drives discovery never
+                    // fires, and the rows would sit blank until the next foreground return. It also
+                    // supersedes a batch still in flight from the old machine — `prune` ticks the
+                    // generational clock only when it actually drops something, so a worktree whose PR
+                    // hadn't landed yet would otherwise take the old account's result and mark it fresh.
+                    pullRequestDetector.refresh(store.workspaces, branches: branchDetector.branchByID)
+                }
             }
         }
         // The New Worktree sheet (f-104): pick a source — blank, an issue (the workspace's configured
@@ -678,7 +695,8 @@ struct WorkspaceListView: View {
                     await GitHubPullRequestsReader.read(
                         workspaceRoot: URL(fileURLWithPath: parent.expandedPath, isDirectory: true),
                         filter: parent.resolvedPullRequestsFilter,
-                        gh: parent.resolvedGhCommand)
+                        gh: parent.resolvedGhCommand,
+                        remote: parent.resolvedRemoteCommand)
                 },
                 // Server-side PR search (f-196): unlike the default list, it ignores the workspace filter
                 // so a PR by any author can be found and checked out.
@@ -686,7 +704,8 @@ struct WorkspaceListView: View {
                     await GitHubPullRequestsReader.search(
                         query: query,
                         workspaceRoot: URL(fileURLWithPath: parent.expandedPath, isDirectory: true),
-                        gh: parent.resolvedGhCommand)
+                        gh: parent.resolvedGhCommand,
+                        remote: parent.resolvedRemoteCommand)
                 },
                 loadUsedNames: { await usedWorktreeNames(for: parent) },
                 // Linear worktree source (f-117): the personal API key lives in the Keychain (global, not
@@ -1265,8 +1284,12 @@ struct WorkspaceListView: View {
     private func issueSource(for parent: Workspace) -> IssuesView.Source {
         let root = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
         switch parent.resolvedIssueSource {
-        case .github: return .github(root: root, gh: parent.resolvedGhCommand)
-        case .fizzy: return .fizzy(root: root, boardID: parent.fizzyBoard)
+        case .github:
+            return .github(
+                root: root, gh: parent.resolvedGhCommand, remote: parent.resolvedRemoteCommand)
+        case .fizzy:
+            return .fizzy(
+                root: root, boardID: parent.fizzyBoard, remote: parent.resolvedRemoteCommand)
         }
     }
 

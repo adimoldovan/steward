@@ -322,15 +322,13 @@ final class WorkspaceSession: ObservableObject {
         // prefix goes on bare, as before: the pane lands in `$HOME` visibly rather than silently
         // running somewhere unintended.
         let vmRoot = remote.flatMap {
-            _ in TerminalController.vmWorkspaceRoot(forBridgePath: workspace.expandedPath)
+            _ in RemoteShell.vmWorkspaceRoot(forBridgePath: workspace.expandedPath)
         }
         let claudeBase = workspace.claudeCommand ?? "claude"
         let base =
-            remote.map { command in
-                vmRoot.map {
-                    TerminalController.remoteRootedCommand(
-                        claudeBase, remote: command, workspaceRoot: $0)
-                } ?? "\(command) \(claudeBase)"
+            remote.map {
+                RemoteShell.command(
+                    claudeBase, remote: $0, workspaceRoot: workspace.expandedPath)
             } ?? claudeBase
         let claudePath = workspace.expandedPath
         let id = workspace.id
@@ -352,10 +350,13 @@ final class WorkspaceSession: ObservableObject {
         // bridge path doesn't exist inside the VM. A remote workspace whose path isn't a bridge path
         // keeps the Mac root — the cd then fails visibly in-pane rather than running the command in
         // the wrong directory.
+        // Not `RemoteShell.command`: its bare-prefix fallback would leave `${SHELL}` to expand on the
+        // *Mac* (only the rooted form single-quotes the far-side script), so a non-bridge path falls
+        // back to the prefix alone — which opens the VM's own login shell anyway.
         let shellCommand = remote.map { command in
             vmRoot.map {
-                TerminalController.remoteRootedCommand(
-                    #""${SHELL:-/bin/sh}" -l"#, remote: command, workspaceRoot: $0)
+                RemoteShell.rooted(
+                    #""${SHELL:-/bin/sh}" -l"#, remote: command, vmRoot: $0)
             } ?? command
         }
         shell = TerminalController(

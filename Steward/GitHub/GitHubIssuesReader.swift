@@ -15,10 +15,13 @@ enum GitHubIssuesReader {
     }
 
     /// List the issues for the repo `workspaceRoot` belongs to, mapped to the source-agnostic `Issue`
-    /// (#96). `gh` is the workspace's `resolvedGhCommand`. Runs off the main thread and resumes on the
-    /// caller's actor, so the result can drive UI directly.
-    static func read(workspaceRoot: URL, gh: String) async -> IssuesResult {
-        switch await LoginShellCLI.run(command(gh: gh), workingDirectory: workspaceRoot) {
+    /// (#96). `gh` is the workspace's `resolvedGhCommand`, and `remote` its remote prefix — non-nil for
+    /// a remote workspace, whose `gh` runs inside the VM with the VM's own GitHub account (f-243). Runs
+    /// off the main thread and resumes on the caller's actor, so the result can drive UI directly.
+    static func read(workspaceRoot: URL, gh: String, remote: String?) async -> IssuesResult {
+        switch await LoginShellCLI.run(
+            command(gh: gh), workingDirectory: workspaceRoot, remote: remote
+        ) {
         case .launchFailed:
             return .unavailable("Couldn't run gh. Is the GitHub CLI installed?")
         case .timedOut:

@@ -75,11 +75,22 @@ editor, diff, and FSEvents watcher treat as an ordinary folder. The claude pane 
 prefix to its command (so `claude` runs in the VM, against the VM's own `~/.claude` — separate
 account, history, and memory) and the shell pane auto-types the prefix to drop into a VM shell.
 
+The **external CLIs run there too** (f-243): every `gh` and `fizzy` call Steward makes on the
+workspace's behalf — the issues pane, the cards pane, the PRs pane, CI status, per-worktree PR
+detection — goes through one runner (`LoginShellCLI`), and a remote workspace prefixes all of them.
+One rule, no per-tool judgement. It matters most for `gh`, which discovers the repo from the git
+remote in the bridge directory: unprefixed, it queried the *personal* repo's API with the *work*
+token on every pane refresh — the exact account mixing remote workspaces exist to prevent. The
+prerequisite is that the tool is installed and authenticated **inside the VM**; a missing `fizzy`
+there reads as the pane's ordinary "is the CLI installed?" empty state. The extra hop costs ~50ms
+per call and no Mac CPU, so it doesn't change the spawn budget f-227 set.
+
 Everything that crosses over is rooted at the *translated* VM path (`~/OrbStack/<machine>/srv/app`
 → `/srv/app`), because the bridge path doesn't exist inside the VM — and because `orb` ignores the
 caller's working directory entirely: it starts in the VM user's home whatever the Mac-side cwd is,
 even when that cwd is the bridge path into the same VM. So both panes launch as
-`<prefix> sh -c 'cd <vm-path> && exec …'` rather than bare, and command buttons `cd` the same way.
+`<prefix> sh -c 'cd <vm-path> && exec …'` rather than bare (`RemoteShell` builds that line, shared
+by the panes and the CLI runner), and command buttons and `gh` `cd` the same way.
 Built for keeping two Claude/GitHub identities fully apart (work Mac, personal VM).
 
 Deliberate limits: auto-pull and the worktree "+" are disabled for remote workspaces (both would

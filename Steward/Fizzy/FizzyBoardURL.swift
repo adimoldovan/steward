@@ -19,11 +19,13 @@ enum FizzyBoardURL {
 
     /// The board's web URL, or nil when it can't be resolved (fizzy missing, not authenticated, unknown
     /// board, malformed output) — the header simply hides the link then. Runs `fizzy` off the main
-    /// thread and resumes on the caller's actor.
-    static func read(boardID: String, workspaceRoot: URL) async -> URL? {
+    /// thread and resumes on the caller's actor, inside the workspace's VM when `remote` is set (f-243)
+    /// so the link resolves against the same account the cards came from.
+    static func read(boardID: String, workspaceRoot: URL, remote: String?) async -> URL? {
         guard case let .completed(_, stdout, _) = await LoginShellCLI.run(
             command(boardID: boardID),
-            workingDirectory: workspaceRoot
+            workingDirectory: workspaceRoot,
+            remote: remote
         ) else {
             return nil
         }

@@ -85,30 +85,47 @@ final class WorktreeCIStatusDetector: ObservableObject {
         items.filter { now.timeIntervalSince(lastReadByID[$0.id] ?? .distantPast) >= freshnessThreshold }
     }
 
-    /// The authenticated GitHub login per gh command (f-198), used to spot *my* approving review on a PR.
+    /// What selects a GitHub *account* in this app's model, and so the unit a viewer login is cached per:
+    /// the gh command (default `gh` → github.com, an alias like `ghe` → an enterprise host) plus the
+    /// workspace's remote prefix, since a remote workspace runs `gh` inside its VM against that machine's
+    /// own account (f-243) — the whole reason remote workspaces exist. Keying on the alias alone would let
+    /// the Mac's login answer for the VM's PRs and mislabel whose they are.
+    struct Host: Hashable, Sendable {
+        let gh: String
+        let remote: String?
+
+        init(gh: String, remote: String?) {
+            self.gh = gh
+            self.remote = remote
+        }
+
+        init(_ workspace: Workspace) {
+            self.init(gh: workspace.resolvedGhCommand, remote: workspace.resolvedRemoteCommand)
+        }
+    }
+
+    /// The authenticated GitHub login per `Host` (f-198), used to spot *my* approving review on a PR.
     /// Resolved with one `gh api user` per host and reused across every poll — the login rarely changes, so
-    /// caching it keeps the poll to the one `gh pr view` per PR it already made. Keyed by the gh command
-    /// because that's what selects the host in this app's model (default `gh` → github.com, an alias like
-    /// `ghe` → an enterprise host with its own login). Not invalidated (an account switch needs a relaunch);
-    /// concurrent resolutions share one fetch via `loginTasks`, and a failed fetch isn't cached, so it's
-    /// retried on the next refresh/poll.
+    /// caching it keeps the poll to the one `gh pr view` per PR it already made. Not invalidated (an account
+    /// switch needs a relaunch); concurrent resolutions share one fetch via `loginTasks`, and a failed fetch
+    /// isn't cached, so it's retried on the next refresh/poll.
     ///
     /// Published because the sidebar row reads it too (f-237): it hides a PR's author when that author is
     /// me, and must re-render once the cache resolves. `refresh` fills it for every host with a PR-carrying
     /// worktree — not just the polled *open*-PR ones — so a workspace whose PRs have all merged still
     /// resolves a login and doesn't end up naming me on every row.
-    @Published private(set) var viewerLoginByGh: [String: String] = [:]
+    @Published private(set) var viewerLoginByHost: [Host: String] = [:]
 
     /// The in-flight `gh api user` per host, so concurrent resolutions share one fetch instead of racing two.
-    /// Entries live only for the duration of a fetch; the resolved logins live in `viewerLoginByGh`.
-    private var loginTasks: [String: Task<String?, Never>] = [:]
+    /// Entries live only for the duration of a fetch; the resolved logins live in `viewerLoginByHost`.
+    private var loginTasks: [Host: Task<String?, Never>] = [:]
 
-    /// One open-PR worktree to poll by number: where to run `gh`, which alias, and the PR number to view.
-    /// Internal (not private) so `buildItems`' "open PRs only" scoping is unit-testable.
+    /// One open-PR worktree to poll by number: where to run `gh`, which account it reaches, and the PR
+    /// number to view. Internal (not private) so `buildItems`' "open PRs only" scoping is unit-testable.
     struct Item: Sendable {
         let id: Workspace.ID
         let repoPath: String
-        let gh: String
+        let host: Host
         let number: Int
     }
 
@@ -159,14 +176,15 @@ final class WorktreeCIStatusDetector: ObservableObject {
     /// retained snapshot. Bumps `generation` so an in-flight periodic poll can't clobber this result.
     func recheck(_ worktree: Workspace, number: Int) async {
         let url = URL(fileURLWithPath: worktree.expandedPath, isDirectory: true)
-        let gh = worktree.resolvedGhCommand
+        let host = Host(worktree)
         // Resolve the viewer login (cached) before stamping the generation, so a slow first `gh api user`
         // doesn't hold a token that a concurrent poll could then leapfrog under the staleness gate.
-        let login = await viewerLogin(gh: gh, repoPath: worktree.expandedPath)
+        let login = await viewerLogin(host: host, repoPath: worktree.expandedPath)
         generation &+= 1
         let token = generation
         guard let poll = await WorktreeCIStatusReader.read(
-            repoRoot: url, gh: gh, number: number, viewerLogin: login) else { return }
+            repoRoot: url, gh: host.gh, remote: host.remote, number: number, viewerLogin: login)
+        else { return }
         // A refresh or a later recheck that started during our `await` has already superseded us — drop
         // this now-stale result rather than clobbering the newer one (and re-arming a PR it just settled).
         guard token == generation else { return }
@@ -177,7 +195,7 @@ final class WorktreeCIStatusDetector: ObservableObject {
         if poll.pullRequest.state == .open {
             if !latestItems.contains(where: { $0.id == worktree.id }) {
                 latestItems.append(Item(
-                    id: worktree.id, repoPath: worktree.expandedPath, gh: gh, number: number))
+                    id: worktree.id, repoPath: worktree.expandedPath, host: host, number: number))
             }
         } else {
             latestItems.removeAll { $0.id == worktree.id }
@@ -201,7 +219,7 @@ final class WorktreeCIStatusDetector: ObservableObject {
                   let pr = pullRequests[worktree.id], pr.state == .open else { return nil }
             return Item(
                 id: worktree.id, repoPath: worktree.expandedPath,
-                gh: worktree.resolvedGhCommand, number: pr.number)
+                host: Host(worktree), number: pr.number)
         }
     }
 
@@ -233,7 +251,7 @@ final class WorktreeCIStatusDetector: ObservableObject {
     ///
     /// Stamps the read's `generation` at call time (so tokens order by call, keeping the per-worktree
     /// staleness gate correct), then resolves any unknown viewer logins (f-198) — a cached `gh api user` per
-    /// gh host, off-main — before handing the resolved logins to the detached read, so it can tell *my*
+    /// `Host`, off-main — before handing the resolved logins to the detached read, so it can tell *my*
     /// approving review from anyone's.
     private func performRead(_ items: [Item]) {
         // Stamp the freshness clock at dispatch for everything this read covers — both the immediate reads
@@ -246,7 +264,8 @@ final class WorktreeCIStatusDetector: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             let logins = await self.resolvedViewerLogins(
-                for: Dictionary(items.map { ($0.gh, $0.repoPath) }, uniquingKeysWith: { first, _ in first }))
+                for: Dictionary(
+                    items.map { ($0.host, $0.repoPath) }, uniquingKeysWith: { first, _ in first }))
             self.startPoll(items, token: token, viewerLogins: logins)
         }
     }
@@ -254,7 +273,7 @@ final class WorktreeCIStatusDetector: ObservableObject {
     /// The detached poll itself: one `gh pr view` per item with the resolved viewer logins, folded in under
     /// the per-worktree staleness gate. Split from `performRead` so login resolution (main-actor cache) runs
     /// before the off-main read; the `token` was stamped by `performRead` at call time.
-    private func startPoll(_ items: [Item], token: Int, viewerLogins: [String: String]) {
+    private func startPoll(_ items: [Item], token: Int, viewerLogins: [Host: String]) {
         Task.detached(priority: .utility) {
             let computed = await Self.compute(items, viewerLogins: viewerLogins)
             await MainActor.run {
@@ -295,10 +314,10 @@ final class WorktreeCIStatusDetector: ObservableObject {
     }
 
     /// One `gh pr view` per item, concurrent, folded into a `[Workspace.ID: WorktreeCIPoll]`. Each read is
-    /// passed the viewer login for its gh host (f-198) so the poll can flag *my* approving review. Static
+    /// passed the viewer login for its `Host` (f-198) so the poll can flag *my* approving review. Static
     /// and isolation-free so it runs entirely off the main actor.
     private static func compute(
-        _ items: [Item], viewerLogins: [String: String]
+        _ items: [Item], viewerLogins: [Host: String]
     ) async -> [Workspace.ID: WorktreeCIPoll] {
         var computed: [Workspace.ID: WorktreeCIPoll] = [:]
         await withTaskGroup(of: (Workspace.ID, WorktreeCIPoll?).self) { group in
@@ -306,7 +325,8 @@ final class WorktreeCIStatusDetector: ObservableObject {
                 group.addTask {
                     let url = URL(fileURLWithPath: item.repoPath, isDirectory: true)
                     let poll = await WorktreeCIStatusReader.read(
-                        repoRoot: url, gh: item.gh, number: item.number, viewerLogin: viewerLogins[item.gh])
+                        repoRoot: url, gh: item.host.gh, remote: item.host.remote,
+                        number: item.number, viewerLogin: viewerLogins[item.host])
                     return (item.id, poll)
                 }
             }
@@ -317,25 +337,25 @@ final class WorktreeCIStatusDetector: ObservableObject {
         return computed
     }
 
-    /// Resolve the authenticated login for each gh host (f-198), keyed host → a repo path to run it in, and
+    /// Resolve the authenticated login for each `Host` (f-198), keyed host → a repo path to run it in, and
     /// return the full login map. Taking hosts rather than poll items is what lets `refresh` prime the cache
     /// for hosts with no *open* PR to poll (f-237: the row hides my own login, and a workspace whose PRs have
     /// all merged would otherwise never resolve one). Hosts resolve one after another rather than
     /// concurrently — there is essentially always exactly one, and a second is a `gh api user` this app can
     /// afford to wait a beat for.
     @discardableResult
-    private func resolvedViewerLogins(for hosts: [String: String]) async -> [String: String] {
-        for (gh, repoPath) in hosts { _ = await viewerLogin(gh: gh, repoPath: repoPath) }
-        return viewerLoginByGh
+    private func resolvedViewerLogins(for hosts: [Host: String]) async -> [Host: String] {
+        for (host, repoPath) in hosts { _ = await viewerLogin(host: host, repoPath: repoPath) }
+        return viewerLoginByHost
     }
 
     /// Fire-and-forget cache prime for the sidebar's own use of the login (f-237), with no poll attached.
     /// Cheap when everything's cached: `viewerLogin` returns without touching `gh`.
-    private func primeViewerLogins(for hosts: [String: String]) {
+    private func primeViewerLogins(for hosts: [Host: String]) {
         Task { [weak self] in await self?.resolvedViewerLogins(for: hosts) }
     }
 
-    /// The gh host → repo path map to resolve a viewer login for: one entry per distinct gh command among
+    /// The `Host` → repo path map to resolve a viewer login for: one entry per distinct gh command/remote among
     /// worktrees that have a PR *in any state* (f-237), since the row hides the author of my own PR whether
     /// it's open, merged, or closed. Wider than `buildItems`, which is the open-PR *poll* set — a plain
     /// worktree (f-189) shares a non-git folder, so there's no repo to ask, but any PR state qualifies.
@@ -356,18 +376,18 @@ final class WorktreeCIStatusDetector: ObservableObject {
     nonisolated static func loginHosts(
         _ workspaces: [Workspace],
         pullRequests: [Workspace.ID: WorktreePullRequest]
-    ) -> [String: String] {
-        let hosts = workspaces.compactMap { worktree -> (gh: String, path: String, isOpen: Bool)? in
+    ) -> [Host: String] {
+        let hosts = workspaces.compactMap { worktree -> (host: Host, path: String, isOpen: Bool)? in
             guard worktree.isGitBackedWorktree, let pr = pullRequests[worktree.id] else { return nil }
-            return (worktree.resolvedGhCommand, worktree.expandedPath, pr.state == .open)
+            return (Host(worktree), worktree.expandedPath, pr.state == .open)
         }
         // Open-PR entries first, then everything (the dedupe keeps the earliest per host), so a host with an
         // open PR resolves in that worktree's directory.
         let ordered = hosts.filter(\.isOpen) + hosts
-        return Dictionary(ordered.map { ($0.gh, $0.path) }, uniquingKeysWith: { first, _ in first })
+        return Dictionary(ordered.map { ($0.host, $0.path) }, uniquingKeysWith: { first, _ in first })
     }
 
-    /// One gh host's authenticated login (f-198), cached. Returns the cached value without a fetch when
+    /// One `Host`'s authenticated login (f-198), cached. Returns the cached value without a fetch when
     /// known, nil when the fetch fails — an unresolved host is *not* cached, so it's retried on a later
     /// refresh/poll rather than caching a wrong answer (its PRs read as not-approved and their author stays
     /// hidden meanwhile).
@@ -376,22 +396,23 @@ final class WorktreeCIStatusDetector: ObservableObject {
     /// resolution back to back, so without `loginTasks` every cold refresh would spawn `gh api user` twice
     /// per host — the spawn burst f-227 exists to keep bounded. The map also collapses the repeated retries
     /// of a host that can't authenticate into one in-flight attempt at a time.
-    private func viewerLogin(gh: String, repoPath: String) async -> String? {
-        if let cached = viewerLoginByGh[gh] { return cached }
-        if let inFlight = loginTasks[gh] { return await inFlight.value }
+    private func viewerLogin(host: Host, repoPath: String) async -> String? {
+        if let cached = viewerLoginByHost[host] { return cached }
+        if let inFlight = loginTasks[host] { return await inFlight.value }
         // A `Task` (rather than a bare `await`) is what the dedup above joins on; detached at `.utility`
         // like the poll's own reads, so background `gh` work doesn't inherit the main actor's priority.
         let task = Task.detached(priority: .utility) {
             await GitHubViewerReader.read(
-                repoRoot: URL(fileURLWithPath: repoPath, isDirectory: true), gh: gh)
+                repoRoot: URL(fileURLWithPath: repoPath, isDirectory: true),
+                gh: host.gh, remote: host.remote)
         }
-        loginTasks[gh] = task
+        loginTasks[host] = task
         let login = await task.value
-        loginTasks[gh] = nil
+        loginTasks[host] = nil
         // Only a resolved login is stored, and only here — the cache-hit return above means this runs on the
-        // cold path alone. That matters because `viewerLoginByGh` is `@Published`: a write publishes whether
+        // cold path alone. That matters because `viewerLoginByHost` is `@Published`: a write publishes whether
         // or not the value changed, and republishing a known login would rebuild the sidebar for nothing.
-        if let login { viewerLoginByGh[gh] = login }
+        if let login { viewerLoginByHost[host] = login }
         return login
     }
 

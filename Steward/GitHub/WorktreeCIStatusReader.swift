@@ -48,8 +48,12 @@ enum WorktreeCIStatusReader {
     /// `viewerLogin` is the authenticated user's login (from `GitHubViewerReader`), used to tell *my* own
     /// approving review — and *my* own PR — from anyone else's; nil (login unresolved) reads as
     /// not-approved. Runs `gh` off the main thread.
-    static func read(repoRoot: URL, gh: String, number: Int, viewerLogin: String?) async -> WorktreeCIPoll? {
-        switch await LoginShellCLI.run(viewCommand(gh: gh, number: number), workingDirectory: repoRoot) {
+    static func read(
+        repoRoot: URL, gh: String, remote: String?, number: Int, viewerLogin: String?
+    ) async -> WorktreeCIPoll? {
+        switch await LoginShellCLI.run(
+            viewCommand(gh: gh, number: number), workingDirectory: repoRoot, remote: remote
+        ) {
         case .launchFailed, .timedOut:
             return nil
         case .completed(let status, let stdout, _):

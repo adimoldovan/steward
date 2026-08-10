@@ -23,6 +23,10 @@ struct GitHubPullRequestsView: View {
     /// enterprise instance). Part of the fetch's `RefreshKey`, so editing it in settings refetches.
     let gh: String
 
+    /// The workspace's remote prefix, or nil when it's local. Non-nil runs `gh` inside the VM, against
+    /// that machine's GitHub account (f-243). Part of the fetch's `RefreshKey` like `gh`.
+    let remote: String?
+
     /// Right-click action to create a git worktree that checks out a PR (#82), or nil to hide that
     /// context menu item — nil when the open workspace has no top-level git repo to branch from, or
     /// while the config is unparseable. Supplied from `WorkspaceListView` (which owns the store and
@@ -39,7 +43,7 @@ struct GitHubPullRequestsView: View {
             presentation: RemoteListPane<GitHubPullRequest, GitHubPullRequestRow>.Presentation(
                 symbol: "arrow.triangle.branch",
                 title: "Pull Requests",
-                identity: "\(root.path)|\(gh)|\(filter)",
+                identity: "\(root.path)|\(gh)|\(remote ?? "")|\(filter)",
                 refreshNoun: "pull requests",
                 browseHelp: "Open pull requests on GitHub",
                 // A distinct title from the genuine-empty case, so an auth/loading failure reads as a
@@ -56,7 +60,8 @@ struct GitHubPullRequestsView: View {
             ),
             fetch: {
                 await Self.mapResult(
-                    GitHubPullRequestsReader.read(workspaceRoot: root, filter: filter, gh: gh))
+                    GitHubPullRequestsReader.read(
+                        workspaceRoot: root, filter: filter, gh: gh, remote: remote))
             },
             browseURL: {
                 await GitHubRemoteURL.repoURL(workspaceRoot: root)?.appendingPathComponent("pulls")

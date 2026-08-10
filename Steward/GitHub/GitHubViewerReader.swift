@@ -19,8 +19,10 @@ enum GitHubViewerReader {
     /// Read the authenticated login in `repoRoot`, or nil when the read fails (not a GitHub repo, `gh`
     /// missing/unauthenticated, timeout, unparseable output) — the caller then treats every PR as
     /// not-approved-by-me rather than showing a wrong glyph. Runs `gh` off the main thread.
-    static func read(repoRoot: URL, gh: String) async -> String? {
-        switch await LoginShellCLI.run(viewCommand(gh: gh), workingDirectory: repoRoot) {
+    static func read(repoRoot: URL, gh: String, remote: String?) async -> String? {
+        switch await LoginShellCLI.run(
+            viewCommand(gh: gh), workingDirectory: repoRoot, remote: remote
+        ) {
         case .launchFailed, .timedOut:
             return nil
         case .completed(let status, let stdout, _):

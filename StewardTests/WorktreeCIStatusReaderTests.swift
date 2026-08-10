@@ -759,14 +759,14 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
     /// The viewer login is resolved for every host with a PR-carrying worktree, *including* merged/closed
     /// ones — wider than the open-PR poll set. Without a login the row can't tell my own PR from someone
     /// else's, so a workspace whose PRs have all merged would otherwise name me on every row forever. One
-    /// entry per gh command, keyed exactly as the sidebar looks it up (`resolvedGhCommand`).
+    /// entry per host, keyed exactly as the sidebar looks it up (`Host(worktree)`).
     func testLoginHostsCoversSettledPRsAndDedupesByGhCommand() {
         let merged = worktree(id: "wt-merged", parent: "repo")
         let settledOnly = WorktreeCIStatusDetector.loginHosts(
             [merged], pullRequests: ["wt-merged": pr(number: 2, head: "m", state: .merged)])
 
         // The whole point: a workspace with no *open* PR left — nothing to poll — still resolves a login.
-        XCTAssertEqual(settledOnly, [merged.resolvedGhCommand: merged.expandedPath])
+        XCTAssertEqual(settledOnly, [.init(merged): merged.expandedPath])
 
         let workspaces = [merged, worktree(id: "wt-open", parent: "repo"),
                           worktree(id: "wt-nopr", parent: "repo")]
@@ -778,7 +778,7 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         // Two PR-carrying worktrees on one host is still one `gh api user`; a PR-less one adds nothing.
         XCTAssertEqual(
             Array(WorktreeCIStatusDetector.loginHosts(workspaces, pullRequests: prs).keys),
-            [merged.resolvedGhCommand])
+            [.init(merged)])
     }
 
     /// A host resolves in an *open*-PR worktree's directory when it has one: that's the path the poll is
@@ -796,7 +796,7 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
         for workspaces in [[settled, open], [open, settled]] {
             let hosts = WorktreeCIStatusDetector.loginHosts(workspaces, pullRequests: prs)
 
-            XCTAssertEqual(hosts[open.resolvedGhCommand], open.expandedPath)
+            XCTAssertEqual(hosts[.init(open)], open.expandedPath)
         }
     }
 
@@ -826,8 +826,27 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
 
         let hosts = WorktreeCIStatusDetector.loginHosts(workspaces, pullRequests: prs)
 
-        XCTAssertEqual(hosts.keys.sorted(), ["gh", "ghe"])
-        XCTAssertEqual(hosts["ghe"], enterprise.expandedPath)
+        XCTAssertEqual(hosts.keys.map(\.gh).sorted(), ["gh", "ghe"])
+        XCTAssertEqual(hosts[.init(enterprise)], enterprise.expandedPath)
+    }
+
+    /// A remote workspace (f-243) runs `gh` inside its VM, against that machine's own GitHub account —
+    /// so it's a separate host from a local worktree on the same `gh` alias. Keying on the alias alone
+    /// would let the Mac's login answer for the VM's PRs and mislabel whose they are.
+    func testLoginHostsSeparatesRemoteWorkspacesFromLocalOnes() {
+        var remote = worktree(id: "wt-remote", parent: "repo")
+        remote.remoteCommand = "orb -m dev-vm"
+        let local = worktree(id: "wt-local", parent: "repo")
+        let prs = [
+            "wt-remote": pr(number: 1, head: "a", state: .open),
+            "wt-local": pr(number: 2, head: "b", state: .open),
+        ]
+
+        let hosts = WorktreeCIStatusDetector.loginHosts([remote, local], pullRequests: prs)
+
+        XCTAssertEqual(hosts.count, 2)
+        XCTAssertEqual(hosts[.init(remote)], remote.expandedPath)
+        XCTAssertEqual(hosts[.init(local)], local.expandedPath)
     }
 
     // MARK: - applyPoll (stop-on-settle + snapshot retention)
@@ -996,9 +1015,11 @@ final class WorktreeCIStatusReaderTests: XCTestCase {
 
     // MARK: - helpers
 
-    /// A poll item for the given id/number (repo path and gh alias don't matter to `applyPoll`).
+    /// A poll item for the given id/number (repo path and host don't matter to `applyPoll`).
     private func item(id: Workspace.ID, number: Int) -> WorktreeCIStatusDetector.Item {
-        WorktreeCIStatusDetector.Item(id: id, repoPath: "~/wt/\(id)", gh: "gh", number: number)
+        WorktreeCIStatusDetector.Item(
+            id: id, repoPath: "~/wt/\(id)",
+            host: WorktreeCIStatusDetector.Host(gh: "gh", remote: nil), number: number)
     }
 
     /// A `WorktreeCIPoll` with the given PR state and dot status. Unapproved: the scheduling these polls

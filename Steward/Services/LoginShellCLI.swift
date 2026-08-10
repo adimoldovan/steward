@@ -23,8 +23,11 @@ import Foundation
 /// (The rc chatter `-i` can print on stdout is why `jsonSlice` exists.)
 ///
 /// The command runs with the workspace as its working directory, so a repo-aware tool (`gh`) discovers
-/// the repo itself — no remote URL parsing here. Nothing in this type is GitHub-specific; it's a plain
-/// login-shell runner (formerly `GitHubCLI`, generalized in #95).
+/// the repo itself — no remote URL parsing here. A *remote* workspace runs it inside its VM instead
+/// (f-243, see `run`), rooted at the translated path so the discovery still works; the far side is a
+/// plain non-interactive `sh -c`, so it adds no rc chatter of its own to the stdout `jsonSlice` guards
+/// against. Nothing in this type is GitHub-specific; it's a plain login-shell runner (formerly
+/// `GitHubCLI`, generalized in #95).
 enum LoginShellCLI {
     /// The result of running the shell command, before it's turned into a reader's own result type.
     /// Separated so a reader can tell a launch failure ("is the tool installed?") apart from a timeout
@@ -58,10 +61,29 @@ enum LoginShellCLI {
     /// Run `command` through a login-interactive shell in `workingDirectory`, holding one of the limited
     /// concurrency slots for the duration. Runs off the main thread and resumes on the caller's actor, so
     /// the result can drive UI directly.
-    static func run(_ command: String, workingDirectory: URL) async -> Run {
-        await limiter.withSlot {
+    ///
+    /// `remote` is the workspace's remote prefix (`Workspace.resolvedRemoteCommand`), or nil for a local
+    /// workspace. When set, the command runs *inside* that machine instead of on the Mac (f-243) — one
+    /// blanket rule for every tool this runs, so `gh` queries the VM's repo with the VM's account rather
+    /// than attributing the personal repo's traffic to the work identity the remote workspace exists to
+    /// keep separate. `workingDirectory` still applies to the Mac-side shell (harmless: `orb` ignores it),
+    /// while the far side `cd`s to the translated VM path — see `RemoteShell`.
+    ///
+    /// The extra hop costs ~50ms of wall clock per call and no measurable Mac CPU, so it doesn't change
+    /// what `limiter` has to bound (f-227's login-shell spawn is still the expensive part).
+    ///
+    /// The far side is a plain `sh -c`, not a login-interactive shell, so the `-l -i` reasoning above
+    /// doesn't carry across: on the remote machine the tool has to be a real executable on `PATH`, not
+    /// an rc-file alias or function. A far-side login shell wouldn't help anyway (`bash -l` sources
+    /// `.bash_profile`, not the `.bashrc` where aliases live), so this is documented in the settings
+    /// sheet rather than worked around.
+    static func run(_ command: String, workingDirectory: URL, remote: String?) async -> Run {
+        let line = remote.map {
+            RemoteShell.command(command, remote: $0, workspaceRoot: workingDirectory.path)
+        } ?? command
+        return await limiter.withSlot {
             let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
-            return await runShell(shell: shell, command: command, workingDirectory: workingDirectory)
+            return await runShell(shell: shell, command: line, workingDirectory: workingDirectory)
         }
     }
 

@@ -119,6 +119,7 @@ struct WorkspaceView: View {
                     issueSource: issueSource,
                     fizzyBoardID: fizzyBoardID,
                     gh: workspace.resolvedGhCommand,
+                    remote: workspace.resolvedRemoteCommand,
                     browserDefaultURL: workspace.resolvedBrowserURL,
                     pullRequestBrowser: files.pullRequestBrowser,
                     pullRequestURL: pullRequestURL,
@@ -376,6 +377,11 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// and pull-requests panes; the Fizzy issues source ignores it.
     let gh: String
 
+    /// The workspace's remote prefix (`resolvedRemoteCommand`), or nil when it's local. Forwarded to both
+    /// panes, which run their CLI inside that machine instead of on the Mac (f-243) — so a remote
+    /// workspace's issues, cards, and PRs come from the VM's own GitHub/Fizzy accounts.
+    let remote: String?
+
     /// The address the in-workspace browser opens at for this workspace (f-138) — the workspace's
     /// `resolvedBrowserURL` (`about:blank` unless configured). The retained `BrowserController` is seeded
     /// from it when the files session is first created (f-155); this is forwarded to `FileViewerView` only
@@ -413,6 +419,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         issueSource: IssueSource,
         fizzyBoardID: String?,
         gh: String,
+        remote: String?,
         browserDefaultURL: String,
         pullRequestBrowser: BrowserController,
         pullRequestURL: URL?,
@@ -434,6 +441,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
         self.issueSource = issueSource
         self.fizzyBoardID = fizzyBoardID
         self.gh = gh
+        self.remote = remote
         self.browserDefaultURL = browserDefaultURL
         self.pullRequestBrowser = pullRequestBrowser
         self.pullRequestURL = pullRequestURL
@@ -555,6 +563,7 @@ private struct WorkspaceSplit<Terminals: View>: View {
             root: root,
             filter: pullRequestsFilter,
             gh: gh,
+            remote: remote,
             onOpenInWorktree: onOpenPullRequestInWorktree
         )
     }
@@ -583,8 +592,8 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// board (which may be unconfigured when `fizzyBoardID` is nil) for `.fizzy`.
     private var issuesViewSource: IssuesView.Source {
         switch issueSource {
-        case .github: .github(root: root, gh: gh)
-        case .fizzy: .fizzy(root: root, boardID: fizzyBoardID)
+        case .github: .github(root: root, gh: gh, remote: remote)
+        case .fizzy: .fizzy(root: root, boardID: fizzyBoardID, remote: remote)
         }
     }
 

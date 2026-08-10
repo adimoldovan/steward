@@ -132,14 +132,14 @@ struct WorkspaceSettingsView: View {
                     Text("Command run for this workspace's GitHub issues, pull requests, and PR checkout. Leave blank for the default gh; set an alias like ghe to reach an enterprise GitHub instance.")
                 }
 
-                // The remote prefix (remote workspaces): its own section — it changes where the
-                // terminals *execute*, orthogonal to the GitHub/git behavior above.
+                // The remote prefix (remote workspaces): its own section — it changes where everything
+                // *executes*, terminals and CLIs alike (f-243), orthogonal to the GitHub/git behavior above.
                 Section {
                     TextField("Remote command", text: $remoteCommand, prompt: Text("orb -m dev-vm"))
                 } header: {
                     Text("Remote")
                 } footer: {
-                    Text("Prefix that runs this workspace's terminals on a remote machine, e.g. orb -m dev-vm for an OrbStack VM (with the workspace path on the ~/OrbStack bridge). Leave blank for a local workspace. Auto-pull and worktrees are disabled while set, and the branch menu's Fetch/Pull/Push still run Mac-side git — push and pull from the VM shell instead.")
+                    Text("Prefix that runs this workspace's terminals on a remote machine, e.g. orb -m dev-vm for an OrbStack VM (with the workspace path on the ~/OrbStack bridge). Leave blank for a local workspace. gh and fizzy run on that machine too, so both must be installed and signed in there as real executables on PATH — a shell alias defined in the machine's rc file won't resolve. Auto-pull and worktrees are disabled while set, and the branch menu's Fetch/Pull/Push still run Mac-side git — push and pull from the VM shell instead.")
                 }
 
                 // Auto-pull (f-103): its own section, not scoped to the GitHub/issues controls — it acts

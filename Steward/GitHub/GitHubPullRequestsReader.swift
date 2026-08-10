@@ -77,13 +77,15 @@ enum GitHubPullRequestsReader {
     /// isn't built when the filter is none — but it's treated as `.mine` defensively.) Runs `gh` off the
     /// main thread and resumes on the caller's actor, so the result can drive UI directly.
     static func read(
-        workspaceRoot: URL, filter: PullRequestFilter, gh: String
+        workspaceRoot: URL, filter: PullRequestFilter, gh: String, remote: String?
     ) async -> GitHubPullRequestsResult {
         // Run both searches concurrently: they're independent, so a stuck call can't serialize two
         // 30s timeouts, and the happy path pays one round-trip's latency rather than two. On the
         // early return below, structured concurrency cancels the still-running review fetch.
-        async let primaryFetch = fetch(primaryCommand(for: filter, gh: gh), workspaceRoot: workspaceRoot)
-        async let reviewFetch = fetch(reviewRequestedCommand(gh: gh), workspaceRoot: workspaceRoot)
+        async let primaryFetch = fetch(
+            primaryCommand(for: filter, gh: gh), workspaceRoot: workspaceRoot, remote: remote)
+        async let reviewFetch = fetch(
+            reviewRequestedCommand(gh: gh), workspaceRoot: workspaceRoot, remote: remote)
 
         // The primary query drives the pane: its failure (no repo, no gh, not authenticated) is
         // what the empty state should explain.
@@ -111,9 +113,11 @@ enum GitHubPullRequestsReader {
     /// no review badge), sorted newest-updated first via `merge`. Runs off the main thread and resumes on
     /// the caller's actor.
     static func search(
-        query: String, workspaceRoot: URL, gh: String
+        query: String, workspaceRoot: URL, gh: String, remote: String?
     ) async -> GitHubPullRequestsResult {
-        switch await fetch(searchCommand(query: query, gh: gh), workspaceRoot: workspaceRoot) {
+        switch await fetch(
+            searchCommand(query: query, gh: gh), workspaceRoot: workspaceRoot, remote: remote
+        ) {
         case .success(let prs): return .pullRequests(merge(primary: prs, reviewRequested: []))
         case .failure(let message): return .unavailable(message)
         }
@@ -156,9 +160,10 @@ enum GitHubPullRequestsReader {
     /// failure message for the empty state. Mirrors `GitHubIssuesReader.read`'s per-command handling.
     private static func fetch(
         _ command: String,
-        workspaceRoot: URL
+        workspaceRoot: URL,
+        remote: String?
     ) async -> Fetch {
-        switch await LoginShellCLI.run(command, workingDirectory: workspaceRoot) {
+        switch await LoginShellCLI.run(command, workingDirectory: workspaceRoot, remote: remote) {
         case .launchFailed:
             return .failure("Couldn't run gh. Is the GitHub CLI installed?")
         case .timedOut:

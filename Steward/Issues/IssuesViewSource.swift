@@ -63,9 +63,10 @@ extension IssuesView {
 extension IssuesView.Source {
     /// GitHub issues (#34) for the repo `root` belongs to. Always configured — the repo is discovered
     /// from its git remote — so `fetch` is always present and `unconfiguredState` is nil. `gh` is the
-    /// workspace's `resolvedGhCommand` (e.g. `ghe` for an enterprise instance); it's part of `identity`
-    /// so changing it in settings refetches.
-    static func github(root: URL, gh: String) -> Self {
+    /// workspace's `resolvedGhCommand` (e.g. `ghe` for an enterprise instance) and `remote` its remote
+    /// prefix, which runs `gh` inside the VM (f-243); both are part of `identity` so changing either in
+    /// settings refetches.
+    static func github(root: URL, gh: String, remote: String?) -> Self {
         IssuesView.Source(
             title: "Issues",
             symbol: "smallcircle.filled.circle",
@@ -79,8 +80,8 @@ extension IssuesView.Source {
             unavailableTitle: "Issues Unavailable",
             unavailableSymbol: "exclamationmark.bubble",
             unconfiguredState: nil,
-            identity: "github:\(root.path):\(gh)",
-            fetch: { await GitHubIssuesReader.read(workspaceRoot: root, gh: gh) },
+            identity: "github:\(root.path):\(gh):\(remote ?? "")",
+            fetch: { await GitHubIssuesReader.read(workspaceRoot: root, gh: gh, remote: remote) },
             browseURL: {
                 await GitHubRemoteURL.repoURL(workspaceRoot: root)?.appendingPathComponent("issues")
             },
@@ -89,9 +90,10 @@ extension IssuesView.Source {
     }
 
     /// Fizzy board cards (#95). A nil/blank `boardID` means "not configured": `fetch` is nil and the pane
-    /// shows the "configure a board" prompt instead of reading. The board id is part of `identity`, so
-    /// editing it in settings refetches.
-    static func fizzy(root: URL, boardID: String?) -> Self {
+    /// shows the "configure a board" prompt instead of reading. The board id and `remote` (which runs
+    /// `fizzy` inside the workspace's VM, f-243) are part of `identity`, so editing either in settings
+    /// refetches.
+    static func fizzy(root: URL, boardID: String?, remote: String?) -> Self {
         // Collapse a blank id to nil so "not configured" is a single case: callers already pass
         // `Workspace.fizzyBoard` (blank-collapsed), but normalising here keeps the "nil/blank means
         // unconfigured" contract true regardless of caller, so a blank id can't fetch against `--board ""`.
@@ -115,13 +117,13 @@ extension IssuesView.Source {
                 symbol: "rectangle.stack.badge.plus",
                 message: "Set a Fizzy board ID in the workspace settings to list its cards here."
             ),
-            identity: "fizzy:\(root.path):\(boardID ?? "")",
+            identity: "fizzy:\(root.path):\(boardID ?? ""):\(remote ?? "")",
             fetch: boardID.map { id in
-                { await FizzyCardsReader.read(boardID: id, workspaceRoot: root) }
+                { await FizzyCardsReader.read(boardID: id, workspaceRoot: root, remote: remote) }
             },
             // Nil (no link) when unconfigured — same board id that gates `fetch` gates the board link.
             browseURL: boardID.map { id in
-                { await FizzyBoardURL.read(boardID: id, workspaceRoot: root) }
+                { await FizzyBoardURL.read(boardID: id, workspaceRoot: root, remote: remote) }
             },
             browseHelp: "Open board in Fizzy"
         )

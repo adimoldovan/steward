@@ -268,39 +268,6 @@ final class TerminalController: ObservableObject {
         "( cd \(ShellQuoting.singleQuoted(workspaceRoot)) && \(command) )"
     }
 
-    /// Build the line that runs `command` at `workspaceRoot` on the far side of `remote`:
-    /// `<remote> sh -c 'cd '\''<root>'\'' && exec <command>'`.
-    ///
-    /// The `cd` has to happen *inside* the VM. `orb` ignores the caller's working directory — it lands
-    /// in the VM user's home whatever the Mac-side cwd is, even when that cwd is the bridge path into
-    /// the very same VM — so a bare `<remote> claude` would run the agent against the wrong tree, and
-    /// a bare `<remote>` would drop the shell pane in `$HOME`. The whole far-side script is one
-    /// single-quoted word, so the Mac shell passes it through untouched; `exec` leaves the pane
-    /// talking to the program rather than to a `sh` wrapping it.
-    ///
-    /// Pure and static so the two levels of quoting are unit-testable, like `rootedCommand`.
-    static func remoteRootedCommand(
-        _ command: String, remote: String, workspaceRoot: String
-    ) -> String {
-        let script = "cd \(ShellQuoting.singleQuoted(workspaceRoot)) && exec \(command)"
-        return "\(remote) sh -c \(ShellQuoting.singleQuoted(script))"
-    }
-
-    /// Translate an OrbStack bridge path — `/Users/<user>/OrbStack/<machine>/<vmPath>` — to the
-    /// path the same directory has *inside* the VM (`/<vmPath>`), or nil when `path` isn't a
-    /// bridge path. Remote workspaces root their command buttons at the translated path: the
-    /// buttons type into a VM shell, where the Mac-side bridge path doesn't exist. Expects an
-    /// already-expanded path (both `TerminalController.path` and `Workspace.expandedPath` are).
-    /// Pure and static so the string surgery is unit-testable, like `rootedCommand`.
-    static func vmWorkspaceRoot(forBridgePath path: String) -> String? {
-        let components = (path as NSString).pathComponents
-        // ["/", "Users", "<user>", "OrbStack", "<machine>", <vmPath components...>]
-        guard components.count >= 5, components.first == "/",
-            components[1] == "Users", components[3] == "OrbStack"
-        else { return nil }
-        return "/" + components.dropFirst(5).joined(separator: "/")
-    }
-
     /// Validate the path and shell, arm the first-output one-shot, and spawn the shell.
     private func spawn() {
         // A fresh spawn is under way: this is no longer an explicit-stop, and the shell hasn't

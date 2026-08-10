@@ -23,8 +23,13 @@ enum FizzyCardsReader {
     /// resumes on the caller's actor, so the result can drive UI directly. The caller only invokes this
     /// with a non-empty board id (the "no board configured" prompt is handled in the view). The open
     /// cards are mapped to the source-agnostic `Issue` (#96).
-    static func read(boardID: String, workspaceRoot: URL) async -> IssuesResult {
-        switch await LoginShellCLI.run(command(boardID: boardID), workingDirectory: workspaceRoot) {
+    ///
+    /// A remote workspace passes its prefix as `remote`, so `fizzy` runs — and authenticates — inside
+    /// the VM (f-243); the CLI has to be installed there for the pane to load at all.
+    static func read(boardID: String, workspaceRoot: URL, remote: String?) async -> IssuesResult {
+        switch await LoginShellCLI.run(
+            command(boardID: boardID), workingDirectory: workspaceRoot, remote: remote
+        ) {
         case .launchFailed:
             return .unavailable("Couldn't run fizzy. Is the Fizzy CLI installed?")
         case .timedOut:

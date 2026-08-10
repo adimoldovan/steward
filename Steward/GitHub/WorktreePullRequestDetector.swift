@@ -58,12 +58,13 @@ final class WorktreePullRequestDetector: ObservableObject {
         return now.timeIntervalSince(last.at) >= threshold
     }
 
-    /// One worktree's `gh pr list --head` query: where to run `gh`, which alias, and the branch to
-    /// resolve for which worktree id.
+    /// One worktree's `gh pr list --head` query: where to run `gh`, which alias, whether it runs in a
+    /// remote workspace's VM (f-243), and the branch to resolve for which worktree id.
     private struct Item: Sendable {
         let id: Workspace.ID
         let path: String
         let gh: String
+        let remote: String?
         let branch: String
     }
 
@@ -82,7 +83,8 @@ final class WorktreePullRequestDetector: ObservableObject {
             guard worktree.isLiveGitWorktree, let branch = branches[worktree.id] else { return nil }
             return Item(
                 id: worktree.id, path: worktree.expandedPath,
-                gh: worktree.resolvedGhCommand, branch: branch)
+                gh: worktree.resolvedGhCommand, remote: worktree.resolvedRemoteCommand,
+                branch: branch)
         }
         let currentIDs = Self.liveWorktreeIDs(workspaces)
         let now = Date()
@@ -100,7 +102,7 @@ final class WorktreePullRequestDetector: ObservableObject {
                     group.addTask {
                         let url = URL(fileURLWithPath: item.path, isDirectory: true)
                         return (item.id, await WorktreePullRequestsReader.read(
-                            repoRoot: url, gh: item.gh, branch: item.branch))
+                            repoRoot: url, gh: item.gh, remote: item.remote, branch: item.branch))
                     }
                 }
                 for await (id, result) in group { computed[id] = result }
@@ -201,7 +203,8 @@ final class WorktreePullRequestDetector: ObservableObject {
         let token = refresher.tick()
         let url = URL(fileURLWithPath: worktree.expandedPath, isDirectory: true)
         let result = await WorktreePullRequestsReader.read(
-            repoRoot: url, gh: worktree.resolvedGhCommand, branch: branch)
+            repoRoot: url, gh: worktree.resolvedGhCommand,
+            remote: worktree.resolvedRemoteCommand, branch: branch)
         // A bulk `refresh` (or a later recheck) started during our `await` has superseded us — drop this
         // stale result rather than clobbering the newer map.
         guard refresher.isCurrent(token) else { return }

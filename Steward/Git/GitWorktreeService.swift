@@ -91,9 +91,12 @@ enum GitWorktreeService {
             return added
         }
 
+        // Always Mac-side (f-243): this pairs `gh pr checkout` with a local `git worktree add`, and the
+        // whole New Worktree flow is disabled for a remote workspace, so there's no VM to route to.
         let checkout = await LoginShellCLI.run(
             pullRequestCheckoutCommand(number: number, gh: gh),
-            workingDirectory: worktreePath
+            workingDirectory: worktreePath,
+            remote: nil
         )
         switch checkout {
         case .completed(let status, _, _) where status == 0:

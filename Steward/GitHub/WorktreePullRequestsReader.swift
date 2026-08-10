@@ -57,8 +57,10 @@ enum WorktreePullRequestsReader {
 
     /// Read the PR `repoRoot`'s `branch` belongs to. Runs `gh` off the main thread and resumes on the
     /// caller's actor. See `ReadResult` for why failure is distinguished from a genuinely-absent PR.
-    static func read(repoRoot: URL, gh: String, branch: String) async -> ReadResult {
-        switch await LoginShellCLI.run(listCommand(gh: gh, branch: branch), workingDirectory: repoRoot) {
+    static func read(repoRoot: URL, gh: String, remote: String?, branch: String) async -> ReadResult {
+        switch await LoginShellCLI.run(
+            listCommand(gh: gh, branch: branch), workingDirectory: repoRoot, remote: remote
+        ) {
         case .launchFailed, .timedOut:
             return .failed
         case .completed(let status, let stdout, _):
