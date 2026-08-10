@@ -1720,11 +1720,11 @@ private struct WorkspaceRow: View {
             }
         }
         .padding(.vertical, 2)
-        // Always-present "Set to Idle" (f-72) and "Copy Path" (f-245) mean the menu is never empty, so
-        // it's attached unconditionally; "Open on GitHub" (f-248), "Group" (f-249), "Workspace Settings…"
-        // (#94) and "Remove from Steward…" (f-247) each get their own divider and appear only when their
-        // action exists (all but the first are nil while the config is unparseable, where the mutation
-        // would be silently discarded).
+        // Always-present "Set to Idle" (f-72), "Copy Path" (f-245) and "Reveal in Finder" (f-246) mean
+        // the menu is never empty, so it's attached unconditionally; "Open on GitHub" (f-248), "Group"
+        // (f-249), "Workspace Settings…" (#94) and "Remove from Steward…" (f-247) each get their own
+        // divider and appear only when their action exists (all but the first are nil while the config
+        // is unparseable, where the mutation would be silently discarded).
         .contextMenu {
             Button("Set to Idle", action: sendToIdle)
                 .disabled(!status.isRunning)
@@ -1732,11 +1732,16 @@ private struct WorkspaceRow: View {
                 Divider()
                 Button("Open on GitHub", action: onOpenOnGitHub)
             }
-            // Copy the workspace root (f-245), tilde-expanded — the subtitle above shows the path as
-            // configured, which may still be the `~/…` form. It's the Mac-side path: for a remote
-            // workspace that's the OrbStack bridge path, not the path the VM's own shell would take.
+            // Copy the workspace root (f-245) or reveal it in Finder (f-246). Both take the expanded
+            // path — the subtitle above shows it as configured, which may still be the `~/…` form. It's
+            // the Mac-side path: for a remote workspace that's the OrbStack bridge path, not the path
+            // the VM's own shell would take — and the bridge path is the only one of the two Finder can
+            // open.
             Divider()
             Button("Copy Path") { Clipboard.write(workspace.expandedPath) }
+            Button("Reveal in Finder") {
+                ExternalApps.revealInFinder(URL(fileURLWithPath: workspace.expandedPath, isDirectory: true))
+            }
             if let onSetGroup {
                 Divider()
                 Menu("Group") {
@@ -2124,12 +2129,16 @@ private struct WorktreeRow: View {
                 Divider()
                 Button("Check PR State", action: onRecheckPullRequest)
             }
-            // Copy the worktree root (f-203), tilde-expanded so it can be pasted straight into a shell.
-            // The row shows the branch, not the path — unlike a parent workspace row, which renders its
-            // path as the subtitle — so the menu is the only place it's reachable. For a plain worktree
-            // (f-189) that's the folder it shares with its parent.
+            // Copy the worktree root (f-203) or reveal it in Finder (f-246). Both take the expanded
+            // path, so the copy pastes straight into a shell. The row shows the branch, not the path —
+            // unlike a parent workspace row, which renders its path as the subtitle — so the menu is
+            // the only place it's reachable. For a plain worktree (f-189) that's the folder it shares
+            // with its parent.
             Divider()
             Button("Copy Path") { Clipboard.write(worktree.expandedPath) }
+            Button("Reveal in Finder") {
+                ExternalApps.revealInFinder(URL(fileURLWithPath: worktree.expandedPath, isDirectory: true))
+            }
             if let onRename {
                 Divider()
                 Button("Rename Branch…", action: onRename)
