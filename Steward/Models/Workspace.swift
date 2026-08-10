@@ -40,6 +40,14 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// workspace) without a format migration.
     var parentID: String?
 
+    /// The collapsible sidebar group this workspace sits in (f-249), or nil for an ungrouped row. A
+    /// free-form name shared by every member: there is no group *object* to keep in sync, so a group
+    /// exists exactly as long as some workspace names it, and it disappears when the last one leaves.
+    /// Only read on top-level workspaces — a worktree is drawn under its parent, which carries the
+    /// group. Absent in hand-written/older configs, so it decodes to nil (ungrouped) without a format
+    /// migration; read `resolvedGroup` for the trimmed, blank-collapsed value.
+    var group: String?
+
     /// The workspace's custom command buttons (#29): each a name + shell command the user can run
     /// in the shell pane with one click, always from the workspace root. Absent in hand-written or
     /// older configs, so it decodes to nil (no buttons) without a format migration. Read
@@ -131,6 +139,7 @@ struct Workspace: Identifiable, Codable, Hashable {
         remoteCommand: String? = nil,
         ghCommand: String? = nil,
         parentID: String? = nil,
+        group: String? = nil,
         commands: [WorkspaceCommand]? = nil,
         issuesEnabled: Bool? = nil,
         pullRequestsEnabled: Bool? = nil,
@@ -150,6 +159,7 @@ struct Workspace: Identifiable, Codable, Hashable {
         self.remoteCommand = remoteCommand
         self.ghCommand = ghCommand
         self.parentID = parentID
+        self.group = group
         self.commands = commands
         self.issuesEnabled = issuesEnabled
         self.pullRequestsEnabled = pullRequestsEnabled
@@ -253,6 +263,26 @@ struct Workspace: Identifiable, Codable, Hashable {
     var fizzyBoard: String? {
         let trimmed = fizzyBoardID?.trimmingCharacters(in: .whitespacesAndNewlines)
         return (trimmed?.isEmpty ?? true) ? nil : trimmed
+    }
+
+    /// This workspace's sidebar group (f-249), normalized — trimmed and collapsed to nil when unset or
+    /// blank, so a name cleared to spaces reads the same as ungrouped rather than forming a group headed
+    /// by "".
+    var resolvedGroup: String? { Workspace.normalizedGroup(group) }
+
+    /// A sidebar group name as it is matched and stored (f-249): interior newlines flattened to spaces,
+    /// surrounding whitespace trimmed, and blank collapsed to nil (ungrouped).
+    ///
+    /// The newline flattening is what keeps a *hand-written* `"group": "a\nb"` from breaking the
+    /// sidebar's newline-separated record of which groups are folded shut — a group whose name spans
+    /// lines could otherwise never be collapsed, while collapsing it folded unrelated groups named `a`
+    /// and `b`. Owned here rather than at the one UI that writes a name, since the config is the other
+    /// writer.
+    static func normalizedGroup(_ name: String?) -> String? {
+        guard let name else { return nil }
+        let flattened = name.split(whereSeparator: \.isNewline).joined(separator: " ")
+        let trimmed = flattened.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     /// The remote prefix (remote workspaces), trimmed and collapsed to nil when unset or blank —

@@ -170,9 +170,9 @@ final class WorkspaceStoreTests: XCTestCase {
 
         XCTAssertEqual(WorkspaceStore(configURL: configURL).workspaces.map(\.id), ["a", "b", "c"])
 
-        // Reorder: move "c" (index 2) to the front. All three are top-level roots, so `moveRoots`
+        // Reorder: move "c" in front of "a". All three are ungrouped top-level roots, so `moveRoots`
         // reorders them exactly like a flat move.
-        store.moveRoots(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        store.moveRoots(ids: ["c"], before: "a", group: nil)
         XCTAssertEqual(WorkspaceStore(configURL: configURL).workspaces.map(\.id), ["c", "a", "b"])
 
         // Remove the middle one by id.
@@ -186,7 +186,7 @@ final class WorkspaceStoreTests: XCTestCase {
         let store = WorkspaceStore(configURL: configURL)
         let full = Workspace(
             id: "full", name: "Full", path: "~/full",
-            claudeCommand: "/usr/local/bin/claude", ghCommand: "ghe",
+            claudeCommand: "/usr/local/bin/claude", ghCommand: "ghe", group: "Work",
             pullRequestsFilter: .noPullRequests
         )
         let sparse = Workspace(id: "sparse", name: "Sparse", path: "~/sparse")

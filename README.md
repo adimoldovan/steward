@@ -66,6 +66,25 @@ All under `~/.config/steward/claude-sessions/` (alongside `workspaces.json`):
   at worktree creation, updated by the hook, and removed when the worktree is permanently deleted. The
   shared transcript store (`~/.claude/projects/…`) is never touched by Steward.
 
+## Workspace groups
+
+Top-level workspaces can be filed into collapsible sidebar groups ([f-249](https://app.fizzy.do/6186238/cards/249)),
+like folders in a file browser. A group is nothing but a **name** on the member workspaces (`"group": "Work"`
+in `workspaces.json`) — there is no group object, so a group exists exactly as long as some workspace names
+it and disappears when the last one leaves. It's set from a row's right-click ▸ Group (an existing group,
+None, or New Group…), or by dragging a workspace onto a group's block, which joins it in the same gesture.
+
+A drop takes the group of the nearest row above the insertion line, so dragging can move a workspace
+*into* a group but not out of the last one — below the final group there's nothing but that group. Use
+right-click ▸ Group ▸ None to leave one.
+
+`WorkspaceGrouping` places a group where its *first* member sits and gathers every later member into it, so
+grouping never rewrites the hand-ordered config, and worktrees stay under their parent inside the group.
+The header is an ordinary row with a chevron, not a native collapsible `Section` — for the reasons the
+changed-files pane documents (a `.badge` breaks a sidebar section's disclosure outright), and because it
+keeps the sidebar on the single `ForEach` that makes drag-reorder and delete well-defined. Which groups are
+folded shut is remembered in `UserDefaults`, not in the config.
+
 ## Remote workspaces (OrbStack VMs)
 
 A workspace with a **remote command** set (per-workspace settings, e.g. `orb -m dev-vm`) runs

@@ -296,20 +296,60 @@ final class WorkspaceStore: ObservableObject {
         save()
     }
 
-    /// Reorder the *top-level* workspaces (the sidebar's draggable rows) while keeping each one's
-    /// worktrees grouped beneath it. `source`/`destination` index into `rootWorkspaces`, matching
-    /// what SwiftUI's `onMove` reports for the root `ForEach`. The flat array is rebuilt as each
-    /// root followed by its worktrees; any workspace the one-level regroup wouldn't place (e.g. a
-    /// hand-edited deeper nesting) is appended so no row is ever dropped. No-op while `canMutate`
-    /// is false.
-    func moveRoots(fromOffsets source: IndexSet, toOffset destination: Int) {
-        guard canMutate else { return }
-        var roots = rootWorkspaces
-        roots.move(fromOffsets: source, toOffset: destination)
-        var regrouped = roots.flatMap { [$0] + worktrees(of: $0.id) }
+    /// Move the top-level workspaces `ids` so they sit immediately before `beforeID` — or last, when
+    /// it's nil — and put them in the sidebar group `group` (f-249), persisting once. This is what a
+    /// sidebar drag commits: `beforeID` is the row the drop landed above and `group` the section it
+    /// landed in, so a workspace dragged into a group's block joins it in the same gesture.
+    ///
+    /// Ordering is applied to the *display* order (`WorkspaceGrouping`), not the raw stored order, so a
+    /// drop lands where the user saw the insertion line even when a group gathers members that aren't
+    /// adjacent in the file — and the stored order converges on the displayed one. The flat array is
+    /// then rebuilt as each root followed by its worktrees; any workspace the one-level regroup wouldn't
+    /// place (e.g. a hand-edited deeper nesting) is appended so no row is ever dropped. No-op while
+    /// `canMutate` is false.
+    func moveRoots(ids: [Workspace.ID], before beforeID: Workspace.ID?, group: String?) {
+        // Only *roots* can be reordered here. Anything else — a worktree id, an id that has since gone —
+        // would be inserted into the root order and then emitted twice by the regroup below (once from
+        // its parent's block), writing a file the next `load()` rejects for duplicate ids. The caller
+        // never passes one; this keeps a future one from corrupting the config rather than misbehaving.
+        let rootIDs = Set(rootWorkspaces.map(\.id))
+        let ids = ids.filter(rootIDs.contains)
+        guard canMutate, !ids.isEmpty else { return }
+        let moved = Set(ids)
+        var order = WorkspaceGrouping.displayOrder(roots: rootWorkspaces)
+            .map(\.id)
+            .filter { !moved.contains($0) }
+        // A `beforeID` that was itself dragged (or has since gone) falls back to the end, matching the
+        // nil case, rather than dropping the move.
+        let insertion = beforeID.flatMap { order.firstIndex(of: $0) } ?? order.count
+        order.insert(contentsOf: ids, at: insertion)
+
+        // Normalized like `setGroup`, so both ways into a group store the name in the one form the
+        // sidebar matches on.
+        let group = Workspace.normalizedGroup(group)
+        for id in ids {
+            guard let index = workspaces.firstIndex(where: { $0.id == id }) else { continue }
+            workspaces[index].group = group
+        }
+        let byID = Dictionary(workspaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var regrouped = order.compactMap { byID[$0] }.flatMap { [$0] + worktrees(of: $0.id) }
         let placed = Set(regrouped.map(\.id))
         regrouped.append(contentsOf: workspaces.filter { !placed.contains($0.id) })
         workspaces = regrouped
+        save()
+    }
+
+    /// Set (or, with `nil`, clear) the sidebar group of the workspace with `id` (f-249) and persist —
+    /// the row's "Group" menu. No-op if the id isn't present, or while `canMutate` is false (the
+    /// unparseable-config guard the other mutations share). The workspace keeps its place in the stored
+    /// order; `WorkspaceGrouping` gathers it into its group's block when the sidebar renders.
+    ///
+    /// The name is stored normalized, so what's written is exactly what the sidebar matches on. Only a
+    /// top-level workspace is grouped — the sidebar draws a worktree under its parent — but setting one
+    /// on a worktree is merely inert, not corrupting, so it isn't refused here.
+    func setGroup(_ group: String?, for id: Workspace.ID) {
+        guard canMutate, let index = workspaces.firstIndex(where: { $0.id == id }) else { return }
+        workspaces[index].group = Workspace.normalizedGroup(group)
         save()
     }
 

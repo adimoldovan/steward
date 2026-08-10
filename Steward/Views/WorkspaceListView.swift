@@ -102,6 +102,17 @@ struct WorkspaceListView: View {
     @StateObject private var autoPull = AutoPullCoordinator(
         minInterval: StewardSettings.current.autoPullMinIntervalSeconds)
 
+    /// The sidebar groups that are folded shut (f-249), stored newline-separated in `UserDefaults` so a
+    /// collapsed group stays collapsed across launches (like a folder in a file browser). A set of *names*
+    /// rather than the expanded ones, so a group created later starts open, and a name that stops existing
+    /// simply never matches. Group names are single-line (the naming sheet strips newlines), so the
+    /// separator can't be part of one. Read through `collapsedGroups`.
+    @AppStorage("sidebar.collapsedGroups") private var collapsedGroupsRaw = ""
+
+    /// The workspace whose "New Group…" naming sheet (f-249) is open, or nil when closed. Set from a
+    /// row's Group submenu; drives a `.sheet(item:)` so it survives the row re-rendering underneath it.
+    @State private var newGroupWorkspace: Workspace?
+
     /// The worktree whose branch the rename sheet is editing (#72), or nil when the sheet is closed.
     /// Drives the `.sheet(item:)` presentation; `RenameBranchSheet` owns the field's live text itself.
     @State private var renamingWorktree: Workspace?
@@ -281,6 +292,7 @@ struct WorkspaceListView: View {
             worktrees.onBranchRenamed = { branchDetector.refresh(store.workspaces) }
             syncSelection()
             updateForeground()
+            pruneCollapsedGroups()
             applyIdleEvictionConfig()
             worktrees.purgeExpiredArchives()
             gitDetector.refresh(store.workspaces)
@@ -305,6 +317,7 @@ struct WorkspaceListView: View {
         .onChange(of: store.workspaces) {
             syncSelection()
             pruneDetectors()
+            pruneCollapsedGroups()
             gitDetector.refresh(store.workspaces)
             branchDetector.refresh(store.workspaces)
             // No PR *refresh* here (the prune above is not one): `branchDetector.branchByID` hasn't
@@ -382,27 +395,6 @@ struct WorkspaceListView: View {
 
     // MARK: - Sidebar rows
 
-    /// One rendered sidebar row: a top-level workspace or one of its worktrees (#55). Flattening the
-    /// two-level tree into a single sequence of these — one row each — is what lets the sidebar use a
-    /// single `ForEach` with well-defined `onMove`/`onDelete`.
-    private enum SidebarItem: Identifiable {
-        case workspace(Workspace)
-        case worktree(Workspace)
-
-        /// The row's id is its workspace id (worktrees are `Workspace`s too), so `List` selection and
-        /// `.tag` line up with the ids the rest of the view uses.
-        var id: Workspace.ID {
-            switch self {
-            case .workspace(let workspace), .worktree(let workspace): return workspace.id
-            }
-        }
-
-        var isWorktree: Bool {
-            if case .worktree = self { return true }
-            return false
-        }
-    }
-
     /// The flat, ordered list the sidebar renders: each top-level workspace immediately followed by
     /// its worktrees. Rebuilt from the store on each access; cheap for the handful of workspaces this
     /// app holds.
@@ -427,18 +419,101 @@ struct WorkspaceListView: View {
         } else {
             isActive = { _ in true }
         }
-        return ActiveWorkspaceFilter.visible(
+        let entries = ActiveWorkspaceFilter.visible(
             roots: store.rootWorkspaces,
             worktrees: { store.worktrees(of: $0) },
             isActive: isActive
-        ).flatMap { entry in
-            [SidebarItem.workspace(entry.root)] + entry.worktrees.map(SidebarItem.worktree)
+        )
+        // `uniquingKeysWith` rather than `uniqueKeysWithValues`, which *traps* on a duplicate key: this
+        // runs in `body`, and duplicate ids are rejected at load rather than being impossible, so a path
+        // that ever let one through should glitch a row, not crash the app.
+        let worktreesByRoot = Dictionary(
+            entries.map { ($0.root.id, $0.worktrees) }, uniquingKeysWith: { first, _ in first })
+        func rows(under root: Workspace) -> [SidebarItem] {
+            [.workspace(root)] + (worktreesByRoot[root.id] ?? []).map(SidebarItem.worktree)
         }
+        // Grouping runs on the *filtered* roots so a group's header counts only what's on screen, and a
+        // group left with no visible member disappears with its rows rather than heading an empty block.
+        return WorkspaceGrouping.sections(roots: entries.map(\.root)).flatMap { section in
+            guard let name = section.name, let firstRoot = section.roots.first else {
+                return section.roots.flatMap(rows(under:))
+            }
+            let memberIDs = section.roots.flatMap {
+                [$0.id] + (worktreesByRoot[$0.id] ?? []).map(\.id)
+            }
+            let header = SidebarItem.group(
+                name: name,
+                count: section.roots.count,
+                needsAttention: memberIDs.contains(where: sessions.attentionWorkspaceIDs.contains),
+                firstRootID: firstRoot.id)
+            // A collapsed group folds its workspaces *and* their worktrees away — except the row holding
+            // the current selection, which stays for the same reason the active-only filter keeps it: a
+            // `List` whose selected row disappears can null the selection binding, collapsing the detail
+            // out from under the user, and the workspace-stepping shortcuts (f-160) would lose their
+            // place in the list.
+            guard !collapsedGroups.contains(name) else {
+                return [header] + section.roots.filter(holdsSelection(worktreesByRoot)).flatMap(rows(under:))
+            }
+            return [header] + section.roots.flatMap(rows(under:))
+        }
+    }
+
+    /// Whether the current selection is `root` itself or one of the worktrees drawn under it — the row a
+    /// collapsed group keeps visible (see `sidebarItems`).
+    private func holdsSelection(
+        _ worktreesByRoot: [Workspace.ID: [Workspace]]
+    ) -> (Workspace) -> Bool {
+        { root in
+            root.id == selection || (worktreesByRoot[root.id] ?? []).contains { $0.id == selection }
+        }
+    }
+
+    /// The names of the groups currently folded shut (f-249), decoded from the stored string and dropped
+    /// to the groups that still exist — so a stale name can never fold a row shut. `pruneCollapsedGroups`
+    /// writes the same filtering back, so it's forgotten rather than only filtered.
+    private var collapsedGroups: Set<String> {
+        WorkspaceGrouping.collapsedNames(
+            stored: collapsedGroupsRaw, existing: WorkspaceGrouping.names(roots: store.rootWorkspaces))
+    }
+
+    /// Write the pruned set back, so a group that stopped existing is *forgotten* rather than merely
+    /// filtered out on read — otherwise the name comes back the moment a new group takes it, folding the
+    /// workspace just filed into it out of sight. Run whenever the workspace list changes (which is when
+    /// a group can lose its last member) and on appear, for a set left stale by an earlier build or a
+    /// hand-edited config. A no-op when nothing was dropped, so it doesn't write on every list change.
+    private func pruneCollapsedGroups() {
+        let pruned = collapsedGroups.sorted().joined(separator: "\n")
+        if pruned != collapsedGroupsRaw { collapsedGroupsRaw = pruned }
+    }
+
+    /// Fold `name` open or shut and persist, animating the rows in and out like the changed-files pane's
+    /// sections (#112).
+    private func toggleGroup(_ name: String) {
+        withAnimation(.snappy(duration: 0.15)) {
+            collapsedGroupsRaw = WorkspaceGrouping.togglingCollapse(
+                of: name, stored: collapsedGroupsRaw,
+                existing: WorkspaceGrouping.names(roots: store.rootWorkspaces))
+        }
+    }
+
+    /// The rows a selection can land on — every row but the group headers (f-249). Backs the keyboard
+    /// workspace-stepping (f-160), which would otherwise step onto a header that can't be selected and
+    /// leave the detail showing the previous workspace.
+    private var selectableRowIDs: [Workspace.ID] {
+        sidebarItems.filter { !$0.isGroupHeader }.map(\.id)
     }
 
     @ViewBuilder
     private func sidebarRow(for item: SidebarItem) -> some View {
         switch item {
+        case .group(let name, let count, let needsAttention, _):
+            WorkspaceGroupRow(
+                name: name,
+                count: count,
+                needsAttention: needsAttention,
+                isExpanded: !collapsedGroups.contains(name),
+                onToggle: { toggleGroup(name) }
+            )
         case .workspace(let workspace):
             let isRepo = isGitRepository(workspace)
             WorkspaceRow(
@@ -472,8 +547,21 @@ struct WorkspaceListView: View {
                 // omitted) while the config is unparseable, like the settings item above; the row itself
                 // disables it while a worktree creation is in flight.
                 onRemove: store.canMutate ? { deleteRoots([workspace]) } : nil,
-                autoPullStatus: autoPull.statusByID[workspace.id]
+                autoPullStatus: autoPull.statusByID[workspace.id],
+                // The "Group" submenu (f-249): the groups that already exist, plus assigning this
+                // workspace to one (or to none). Nil — submenu omitted — while the config is
+                // unparseable, like the settings and remove items above. "New Group…" opens the naming
+                // sheet, whose Create routes back through `store.setGroup`.
+                groupNames: WorkspaceGrouping.names(roots: store.rootWorkspaces),
+                onSetGroup: store.canMutate
+                    ? { store.setGroup($0, for: workspace.id) } : nil,
+                onNewGroup: { newGroupWorkspace = workspace }
             )
+            // A member of a group sits slightly in from the ungrouped rows, so the block a header opens
+            // is visible all the way to where it ends (f-249) — which is what decides whether a drop
+            // joins the group. Smaller than the worktree indent, which stays at 16 and so still reads as
+            // nested under its parent here.
+            .padding(.leading, workspace.resolvedGroup == nil ? 0 : 8)
         case .worktree(let worktree):
             let branch = branchDetector.branchByID[worktree.id]
             // Prefer the polled snapshot for the PR line/badge and the CI dot when present (it carries the
@@ -525,7 +613,14 @@ struct WorkspaceListView: View {
     private var sidebar: some View {
         ScrollViewReader { proxy in
             sidebarList
-                .onChange(of: selection) { if let selection { proxy.scrollTo(selection) } }
+                // Only for a row that's actually rendered — an id that resolves to nothing on screen (an
+                // archived worktree, a hand-edit that dropped the workspace) has nothing to scroll to.
+                .onChange(of: selection) {
+                    guard let selection, sidebarItems.contains(where: { $0.id == selection }) else {
+                        return
+                    }
+                    proxy.scrollTo(selection)
+                }
         }
     }
 
@@ -550,6 +645,15 @@ struct WorkspaceListView: View {
             ForEach(sidebarItems) { item in
                 sidebarRow(for: item)
                     .tag(item.id)
+                    // Only workspace rows reorder (`SidebarDrop` rejects the rest anyway) — without this
+                    // a worktree or a group header still picks up under the cursor and springs back,
+                    // advertising a drag that can't happen.
+                    .moveDisabled(item.isWorktree || item.isGroupHeader)
+                    // A group header stands for its group, not a workspace: selecting it would leave the
+                    // detail with a synthetic id to resolve, i.e. blank. Applied to the row the `List`
+                    // sees, rather than inside the header view, so it doesn't rest on the trait
+                    // propagating out through a custom `View`.
+                    .selectionDisabled(item.isGroupHeader)
             }
             // Disabled (passed `nil`) while the config is unparseable: the store's mutations
             // would no-op behind `guard canMutate`, leaving the row to animate and spring
@@ -734,6 +838,14 @@ struct WorkspaceListView: View {
                 onCreate: { source in worktrees.createWorktree(from: source, for: parent) }
             )
         }
+        // The "New Group…" sheet (f-249): names a new sidebar group and moves the workspace it was
+        // opened from into it. Creating a group *is* assigning one — there's no group object to store —
+        // so Create writes straight through the same `setGroup` the submenu's existing names use.
+        .sheet(item: $newGroupWorkspace) { workspace in
+            NewGroupSheet(workspaceName: workspace.name) { name in
+                store.setGroup(name, for: workspace.id)
+            }
+        }
         // Confirm before archiving a *dirty* worktree (#89): archiving keeps it on disk now, but the
         // 1-week auto-purge force-removes it, discarding the uncommitted work — so warn first. Hosted
         // on its own zero-size background layer, matching the rename alert, to avoid two
@@ -916,9 +1028,10 @@ struct WorkspaceListView: View {
     /// evaluates `selectedTopLevelWorkspace` one time.
     private var menuActions: WorkspaceMenuActions {
         let target = store.canMutate ? selectedTopLevelWorkspace : nil
-        // Step over the rendered row order (so ⌃⌘[ / ⌃⌘] follow what's on screen, filter and all),
-        // resolved once here rather than per item — `sidebarItems` rebuilds the list on each access.
-        let rowIDs = sidebarItems.map(\.id)
+        // Step over the rendered row order (so ⌃⌘[ / ⌃⌘] follow what's on screen, filter and collapsed
+        // groups and all), resolved once here rather than per item — `sidebarItems` rebuilds the list on
+        // each access.
+        let rowIDs = selectableRowIDs
         return WorkspaceMenuActions(
             canAdd: store.canMutate,
             addWorkspace: addWorkspace,
@@ -962,21 +1075,21 @@ struct WorkspaceListView: View {
             // be stale-enabled the moment one goes up.
             guard !isPresentingModal else { return }
             if let next = WorkspaceSidebarNavigation.neighbor(
-                of: selection, in: sidebarItems.map(\.id), moving: direction
+                of: selection, in: selectableRowIDs, moving: direction
             ) {
                 selection = next
             }
         }
     }
 
-    /// Whether any of the sidebar's own modals is up — its four sheets (archive, settings, New
-    /// Worktree, rename) *and* its alerts. Alerts count: a macOS SwiftUI `.alert` is a window-modal
-    /// sheet, not a modal run loop, so the main menu stays live and a key equivalent fires straight
-    /// through one. Each of these names or acts on a particular workspace, so the workspace-stepping
+    /// Whether any of the sidebar's own modals is up — its five sheets (archive, settings, New
+    /// Worktree, New Group, rename) *and* its alerts. Alerts count: a macOS SwiftUI `.alert` is a
+    /// window-modal sheet, not a modal run loop, so the main menu stays live and a key equivalent fires
+    /// straight through one. Each of these names or acts on a particular workspace, so the workspace-stepping
     /// shortcuts stand down while one is open rather than swapping the view out from behind it.
     private var isPresentingModal: Bool {
         showingArchive || settingsWorkspace != nil || newWorktreeParent != nil
-            || renamingWorktree != nil || externalAppError != nil
+            || newGroupWorkspace != nil || renamingWorktree != nil || externalAppError != nil
             || !worktrees.worktreeErrors.isEmpty || worktrees.confirmingDirtyArchive != nil
     }
 
@@ -1142,10 +1255,10 @@ struct WorkspaceListView: View {
     /// affordance entirely (see the `List` for why). Built as closure literals (not method
     /// references in a ternary, which the type-checker can't coerce into the optional).
     private var moveAction: ((IndexSet, Int) -> Void)? {
-        // Also disabled while the active-only filter hides rows (f-102): a drag's offsets index the
-        // filtered list, but `store.moveRoots` reorders the *full* root list — with roots missing, the
-        // translated ordinals wouldn't line up and a reorder could scramble the persisted order. Show-all
-        // is the only state where a drag is unambiguous.
+        // Also disabled while the active-only filter hides rows (f-102). The move is anchored to a
+        // *visible* row (f-249), so it can't scramble the order — but with roots hidden, an ungrouped
+        // drop anchors to the next visible root and lands past the hidden ones rather than where the
+        // line was. Show-all is the only state where a drag means exactly what it looks like.
         guard store.canMutate, !showActiveOnly else { return nil }
         return { moveWorkspaces(from: $0, to: $1) }
     }
@@ -1155,24 +1268,16 @@ struct WorkspaceListView: View {
         return { deleteWorkspaces($0) }
     }
 
-    /// Reorder the top-level workspaces via a sidebar drag. `source`/`destination` index into
-    /// `sidebarItems` (the flat list of rows); worktree sub-rows aren't reorderable, so a drag that
-    /// touches one is ignored, and the remaining workspace offsets are translated to their ordinals
-    /// among the roots before handing them to `store.moveRoots`, which keeps each root's worktrees
-    /// grouped beneath it (#55).
+    /// Reorder the top-level workspaces via a sidebar drag. Resolving the drop — which rows move, where
+    /// they land, and which group they join — is `SidebarDrop`'s job (a pure transform over the rendered
+    /// rows, so it's unit-tested); this only hands the result to the store, which keeps each root's
+    /// worktrees grouped beneath it (#55). A nil resolution means there's nothing to apply: an
+    /// undraggable row, or a drop that lands where it started.
     private func moveWorkspaces(from source: IndexSet, to destination: Int) {
-        let items = sidebarItems
-        guard source.allSatisfy({ $0 < items.count && !items[$0].isWorktree }) else { return }
-
-        let workspaceOffsets = items.indices.filter { !items[$0].isWorktree }
-        let ordinalByOffset = Dictionary(
-            uniqueKeysWithValues: workspaceOffsets.enumerated().map { ($1, $0) })
-        let sourceOrdinals = source.compactMap { ordinalByOffset[$0] }
-        guard sourceOrdinals.count == source.count else { return }
-        // Insertion point among the roots = how many workspace rows sit before the drop index.
-        let destinationOrdinal = workspaceOffsets.filter { $0 < destination }.count
-
-        store.moveRoots(fromOffsets: IndexSet(sourceOrdinals), toOffset: destinationOrdinal)
+        guard let move = SidebarDrop.resolve(rows: sidebarItems, from: source, to: destination) else {
+            return
+        }
+        store.moveRoots(ids: move.ids, before: move.before, group: move.group)
     }
 
     /// Delete rows at `offsets` (into `sidebarItems`). Workspace rows are removed through `deleteRoots`;
@@ -1187,6 +1292,11 @@ struct WorkspaceListView: View {
                 roots.append(root)
             case .worktree(let worktree):
                 worktrees.archiveWorktree(worktree)
+            // A group header owns nothing of its own — deleting one would have to mean deleting its
+            // workspaces, which the rows themselves already offer one by one. It isn't selectable, so
+            // this is unreachable in practice; ignoring it keeps the switch honest.
+            case .group:
+                continue
             }
         }
         deleteRoots(roots)
@@ -1437,6 +1547,70 @@ private struct AutoPullStatusIndicator: View {
     }
 }
 
+/// A collapsible group's header row (f-249): a disclosure chevron, the group name, and how many
+/// workspaces are in it — "Work (3)". The whole row is the toggle's tap target, and the rows beneath it
+/// are the group's members (the list omits them while it's collapsed).
+///
+/// Hand-rolled rather than a native collapsible `Section(isExpanded:)`, for the reasons the changed-files
+/// pane documents (#112): a sidebar section's chevron only appears on hover and only toggles from itself,
+/// and a `.badge` — the natural place for the count — forces such a section to render collapsed and
+/// breaks its disclosure outright. Building the header as an ordinary row also keeps the sidebar on a
+/// single `ForEach`, which is what keeps `onMove`/`onDelete` well-defined.
+private struct WorkspaceGroupRow: View {
+    let name: String
+    let count: Int
+
+    /// Whether any workspace in this group (or one of their worktrees) needs attention (#33) — Claude
+    /// finished while the user was elsewhere. Only shown while the group is *folded*: expanded, the
+    /// member's own orange row already says so, but collapsed the header is the only thing left to say
+    /// it, and a signal the user must act on can't be what folding hides.
+    let needsAttention: Bool
+
+    let isExpanded: Bool
+    let onToggle: () -> Void
+
+    /// Whether the header itself has to carry the attention signal: only while folded, where the orange
+    /// member row that would carry it (f-204) isn't rendered.
+    private var showsAttention: Bool { !isExpanded && needsAttention }
+
+    /// Drawn through the rows' own status styles (`WorkspaceStatus.NameStyle`) rather than naming colors
+    /// here, so a header summarizing its members can't drift from how they paint themselves: the name
+    /// takes the ordinary running style, the chevron the muted idle one, and attention turns both orange.
+    private func style(_ ordinary: WorkspaceStatus.NameStyle) -> AnyShapeStyle {
+        (showsAttention ? .attention : ordinary).shapeStyle
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(style(.idle))
+                .rotationEffect(.degrees(isExpanded ? 90 : 0))
+            Text("\(name) (\(count))")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(style(.running))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+        // `.contentShape` + `.onTapGesture` rather than a `Button`, matching the changed-files pane: a
+        // full-width target, and no button chrome inside a list row.
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onToggle)
+        .help(isExpanded ? "Collapse \(name)" : "Expand \(name)")
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("workspace-group-\(name)")
+        .accessibilityLabel(
+            "\(name), \(count) \(count == 1 ? "workspace" : "workspaces")"
+            + (showsAttention ? ", needs attention" : ""))
+        .accessibilityValue(isExpanded ? "expanded" : "collapsed")
+        .accessibilityHint(isExpanded ? "Collapse group" : "Expand group")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onToggle() }
+    }
+}
+
 /// One sidebar row: the workspace name (colored by its running status, f-204) + path, and — only for git
 /// repositories — a trailing git badge. Non-git folders show no trailing marker.
 private struct WorkspaceRow: View {
@@ -1472,6 +1646,18 @@ private struct WorkspaceRow: View {
     /// show. A top-level git repo is auto-pulled on its own branch, so it carries the marker too.
     let autoPullStatus: AutoPullStatus?
 
+    /// The sidebar groups that already exist (f-249), in display order — what the "Group" submenu offers
+    /// to move this workspace into, alongside "None".
+    let groupNames: [String]
+
+    /// Put this workspace in a group, or ungroup it with nil (f-249). Nil — the submenu is omitted —
+    /// while the config is unparseable, matching the other mutating menu items.
+    let onSetGroup: ((String?) -> Void)?
+
+    /// Open the "New Group…" naming sheet for this workspace (f-249). Only ever reached from the same
+    /// submenu `onSetGroup` gates, so it needs no gate of its own.
+    let onNewGroup: () -> Void
+
     /// Observed so the row's status color tracks `runningWorkspaceIDs` as panes start and stop. The
     /// manager is a shared singleton this row doesn't own, so `@ObservedObject` (not
     /// `@StateObject`) is correct.
@@ -1506,12 +1692,31 @@ private struct WorkspaceRow: View {
         }
         .padding(.vertical, 2)
         // Always-present "Set to Idle" (f-72) means the menu is never empty, so it's attached
-        // unconditionally; "Workspace Settings…" (#94) and "Remove from Steward…" (f-247) each get their
-        // own divider and appear only when their action exists (both nil while the config is unparseable,
-        // where the mutation would be silently discarded).
+        // unconditionally; "Group" (f-249), "Workspace Settings…" (#94) and "Remove from Steward…"
+        // (f-247) each get their own divider and appear only when their action exists (all nil while the
+        // config is unparseable, where the mutation would be silently discarded).
         .contextMenu {
             Button("Set to Idle", action: sendToIdle)
                 .disabled(!status.isRunning)
+            if let onSetGroup {
+                Divider()
+                Menu("Group") {
+                    // An inline Picker renders the groups as a radio list, so the one this workspace is
+                    // in carries a checkmark — the same shape the worktree row's "Set Status" uses
+                    // (f-199). "None" is the nil tag, so ungrouping is a selection like any other.
+                    Picker("Group", selection: Binding(
+                        get: { workspace.resolvedGroup }, set: { onSetGroup($0) }
+                    )) {
+                        Text("None").tag(String?.none)
+                        ForEach(groupNames, id: \.self) { name in
+                            Text(name).tag(String?.some(name))
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    Divider()
+                    Button("New Group…", action: onNewGroup)
+                }
+            }
             if let onOpenSettings {
                 Divider()
                 Button("Workspace Settings…", action: onOpenSettings)

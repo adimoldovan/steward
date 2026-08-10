@@ -194,8 +194,8 @@ final class WorkspaceWorktreeStoreTests: XCTestCase {
         store.add(Workspace(id: "b", name: "B", path: "~/b"))
         store.addWorktree(worktree(id: "a1", of: "a"))
 
-        // roots are [a, b]; move b (index 1) to the front.
-        store.moveRoots(fromOffsets: IndexSet(integer: 1), toOffset: 0)
+        // roots are [a, b]; move b in front of a.
+        store.moveRoots(ids: ["b"], before: "a", group: nil)
 
         XCTAssertEqual(store.workspaces.map(\.id), ["b", "a", "a1"])
         XCTAssertEqual(store.rootWorkspaces.map(\.id), ["b", "a"])
@@ -208,7 +208,7 @@ final class WorkspaceWorktreeStoreTests: XCTestCase {
         store.add(Workspace(id: "a", name: "A", path: "~/a"))
         store.add(Workspace(id: "b", name: "B", path: "~/b"))
         store.addWorktree(worktree(id: "a1", of: "a"))
-        store.moveRoots(fromOffsets: IndexSet(integer: 1), toOffset: 0)
+        store.moveRoots(ids: ["b"], before: "a", group: nil)
 
         XCTAssertEqual(WorkspaceStore(configURL: configURL).workspaces.map(\.id), ["b", "a", "a1"])
     }
@@ -231,8 +231,8 @@ final class WorkspaceWorktreeStoreTests: XCTestCase {
         let before = Set(store.workspaces.map(\.id))
 
         // Move the last root to the front; the exact order isn't the point — losslessness is.
-        let rootCount = store.rootWorkspaces.count
-        store.moveRoots(fromOffsets: IndexSet(integer: rootCount - 1), toOffset: 0)
+        let roots = store.rootWorkspaces.map(\.id)
+        store.moveRoots(ids: [roots[roots.count - 1]], before: roots[0], group: nil)
 
         XCTAssertEqual(Set(store.workspaces.map(\.id)), before, "no workspace may be dropped")
         XCTAssertEqual(store.worktrees(of: "a").map(\.id), ["a1"])
