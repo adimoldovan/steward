@@ -63,11 +63,16 @@ enum WorkspaceLayoutStore {
 
     /// Apply the saved default to the workspace currently on screen (#77) — the "reset layout to
     /// default" action. Applies each slot's stored ratios to the matching live split in place; slots
-    /// with no saved default are left as they are. Apply order is currently immaterial: the nested
-    /// browser/viewer/terminals splits are all vertical (height axis) inside the horizontal `columns`
-    /// split, so changing column widths never shifts their ratios. (It would matter for a *same-axis*
-    /// nested split, but `applyDividerRatios` reads `bounds` synchronously with no forced layout pass
-    /// between parent and child, so such a case would need more than reordering here anyway.)
+    /// with no saved default are left as they are.
+    ///
+    /// Apply order is *approximately* immaterial. It used to be exactly so: every nested split was
+    /// vertical (height axis) inside the horizontal `columns` split, so changing column widths never
+    /// shifted their ratios. f-242's `activity` slot is the first **same-axis** nesting — vertical, and
+    /// it contains the vertical `viewer` split — so applying `viewer` (which comes first in
+    /// `allCases`) uses a height that applying `activity` then changes. `applyDividerRatios` reads
+    /// `bounds` synchronously with no forced layout pass between parent and child, so reordering alone
+    /// wouldn't fix it; in practice AppKit's proportional resize carries the child close enough that a
+    /// reset lands where you'd expect. Revisit if a reset ever visibly misplaces the viewer divider.
     @MainActor
     static func applyDefault(to id: Workspace.ID, in defaults: UserDefaults = .standard) {
         for slot in LayoutSlot.allCases {

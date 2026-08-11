@@ -120,6 +120,33 @@ struct SplitView: NSViewControllerRepresentable {
         for (hosting, pane) in zip(context.coordinator.hostingControllers, panes) {
             hosting.rootView = pane.content
         }
+        Self.applyThicknesses(of: panes, to: controller)
+    }
+
+    /// Push `panes`' thickness constraints onto an existing controller, so a pane can change between
+    /// *pinned* and *flexible* without the split being rebuilt — f-242's Activity pane is a fixed header
+    /// bar when collapsed and a draggable pane when expanded. Rebuilding instead would mean two `if`
+    /// branches with different structural identity, which tears down and remounts everything in the
+    /// other panes — the text editor included — on a mere disclosure toggle.
+    ///
+    /// A pane that goes from capped back to uncapped has to *clear* its old maximum
+    /// (`unspecifiedDimension`) rather than keep it, so both values are computed every time — but only
+    /// **written when they differ**. Every other caller passes compile-time constants, so for them this
+    /// is exactly zero AppKit mutation: a split whose constraints never change is never touched, and
+    /// can't have its layout poked mid-drag by an unrelated re-render (these views re-render on FSEvents
+    /// and git-status churn). `weight` is deliberately not re-applied — it seeds the *first* layout only,
+    /// and the seed has latched by the time any update runs.
+    static func applyThicknesses(of panes: [Pane], to controller: SplitViewController) {
+        for (item, pane) in zip(controller.splitViewItems, panes) {
+            if item.minimumThickness != pane.minThickness {
+                item.minimumThickness = pane.minThickness
+            }
+            let maximum = pane.maxThickness ?? NSSplitViewItem.unspecifiedDimension
+            if item.maximumThickness != maximum {
+                item.maximumThickness = maximum
+            }
+        }
+        controller.fixedThicknesses = panes.map(\.pinnedThickness)
     }
 
     static func dismantleNSViewController(_ controller: SplitViewController, coordinator: Coordinator) {
@@ -138,7 +165,7 @@ struct SplitView: NSViewControllerRepresentable {
 
 // MARK: - Layout slots
 
-/// The five persisted splits a workspace owns. The raw value is the middle component of the
+/// The six persisted splits a workspace owns. The raw value is the middle component of the
 /// autosave name (`steward.<slot>.<id>`) and doubles as the key under which a *global* default
 /// layout is stored per slot (#77), so the two can't drift.
 enum LayoutSlot: String, CaseIterable {
@@ -152,6 +179,8 @@ enum LayoutSlot: String, CaseIterable {
     case viewer
     /// The bottom-row split beneath the viewer (GitHub issues / pull requests, #76).
     case bottomRow
+    /// The middle column's expanded Activity pane against everything above it (f-242).
+    case activity
 
     /// Recover the slot from a split's autosave name (`steward.<slot>.<id>`). Workspace ids are
     /// free-form slugs that may contain dots, but slot names never do and always sit right after the
@@ -184,6 +213,8 @@ extension SplitView {
     nonisolated static func viewerAutosaveName(for id: Workspace.ID) -> String { autosaveName(.viewer, for: id) }
     /// Autosave name for the workspace's bottom-row split (GitHub issues / pull requests, #76).
     nonisolated static func bottomRowAutosaveName(for id: Workspace.ID) -> String { autosaveName(.bottomRow, for: id) }
+    /// Autosave name for the workspace's expanded Activity split (f-242).
+    nonisolated static func activityAutosaveName(for id: Workspace.ID) -> String { autosaveName(.activity, for: id) }
 
     /// Every autosave name a single workspace persists, in one place so the views that *set* them
     /// (`WorkspaceView`) and the cleanup that *clears* them (`evictPersistedLayout`) can't drift.
@@ -194,6 +225,7 @@ extension SplitView {
             browserAutosaveName(for: id),
             viewerAutosaveName(for: id),
             bottomRowAutosaveName(for: id),
+            activityAutosaveName(for: id),
         ]
     }
 

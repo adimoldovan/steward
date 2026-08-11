@@ -108,7 +108,8 @@ enum ProcessRunner {
     /// collected), so the `async` call always returns; a caller that cares guards on `Task.isCancelled`.
     static func run(_ configuration: Configuration) async -> Outcome {
         let handle = ProcessHandle()
-        return await withTaskCancellationHandler {
+        let startedAt = Date()
+        let outcome = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Outcome, Never>) in
                 DispatchQueue.global(qos: configuration.qos).async {
                     continuation.resume(returning: execute(configuration, handle: handle))
@@ -117,6 +118,19 @@ enum ProcessRunner {
         } onCancel: {
             handle.cancel()
         }
+        // The one chokepoint every background command funnels through, so the Activity pane's record
+        // (f-242) is taken here rather than at the ~18 call sites. It doesn't await the main actor, so
+        // the caller isn't held behind a UI hop.
+        //
+        // A cancelled run is skipped. Cancellation signals the process, and a signalled git comes back
+        // as a *completed non-zero* status (see `GitWorktreeService`), so recording it would file the
+        // routine superseding of a `git status` — one per FSEvents batch, so constant while an agent
+        // writes files — as a red failure. A pane meant to make a quietly-broken auto-pull stand out is
+        // no use if red is its normal colour.
+        if !Task.isCancelled {
+            ActivityLog.record(configuration: configuration, outcome: outcome, startedAt: startedAt)
+        }
+        return outcome
     }
 
     /// The blocking body, already on a background queue. Split out only to keep the async plumbing

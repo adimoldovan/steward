@@ -321,6 +321,13 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// body re-evaluation never restarts the FSEvents stream.
     @StateObject private var watcher: FileSystemWatcher
 
+    /// Whether the Activity pane is open (f-242). Lives here rather than inside `ActivityPane` because
+    /// the two states are different *layouts* — expanded, Activity is a resizable `SplitView` pane;
+    /// collapsed, a header bar — and `middleColumn` is what picks between them. Starts closed, and
+    /// resets closed on a workspace switch (this view is keyed by workspace id): a diagnostic pane is
+    /// something you open to check on, not a mode left on.
+    @State private var activityExpanded = false
+
     /// The files open as tabs, shared between browser and viewer. Owned by `WorkspaceFilesManager`
     /// and `@ObservedObject` here so this view (and its `$tabs.activeURL` binding) tracks changes,
     /// while the tab set persists across workspace switches.
@@ -472,15 +479,65 @@ private struct WorkspaceSplit<Terminals: View>: View {
         )
     }
 
-    /// The middle column: the file viewer, with the GitHub issues/PRs pane below it only on the main
-    /// worktree of a git repository. It's hidden on a linked worktree (`showsIssuesPane == false`,
-    /// #78) — scoped to one issue/PR, so the repo-wide list adds nothing — and on a non-git workspace
-    /// (`isGitRepository == false`, #84), which has no remote and thus no issues/PRs to list. It's also
-    /// hidden when *both* per-workspace toggles are off (#94) — nothing to show. When only one is off the
-    /// pane stays but shows just the on side full-width, the off side hidden outright (#66, handled in
-    /// `issuesAndPRsPane`). In any hidden case the viewer takes the whole column with no bottom pane.
-    @ViewBuilder
+    /// The middle column: the viewer stack, with the Activity pane (f-242) along the bottom.
+    ///
+    /// Activity is on **every** workspace, unlike the issues/PRs row it sits under — a linked worktree
+    /// and a non-git workspace both run background commands (the per-worktree PR/CI detectors most of
+    /// all), so scoping it to the row would have hidden it exactly where it's least obvious what ran.
+    ///
+    /// It's always a `SplitView` pane, so dragging the border above it resizes *Activity* rather than
+    /// redistributing height among the panes above it — which is what a `VStack` with a taller child
+    /// did. Collapsed (its default) that pane is **pinned** to the header's height, the same mechanism
+    /// the custom-commands bar uses (#85), so it reads as a plain bar and its divider can't be dragged.
+    ///
+    /// One split across both states rather than an `if`/`else` between two layouts: the branches would
+    /// have different structural identity, so every toggle would tear down and remount the file viewer
+    /// and the issues/PRs panes underneath — the text editor included.
+    ///
+    /// The dragged height is **not** remembered across a collapse. `minimumThickness`/`maximumThickness`
+    /// are required constraints, so pinning the pane shut moves the divider to the header height, and
+    /// that is what the autosave records; re-expanding restores it and the minimum clamps it back up. So
+    /// the pane reopens at `activityExpandedMinimum` every time rather than where it was left. Left as
+    /// is (f-251): giving it a memory means tracking the divider position ourselves and driving it
+    /// imperatively on expand, which is more machinery than a diagnostic pane earns. The autosave name
+    /// still exists so this split gets a distinct slot and is cleaned up with the workspace's others.
     private var middleColumn: some View {
+        SplitView(
+            axis: .vertical,
+            autosaveName: SplitView.activityAutosaveName(for: workspaceID),
+            panes: [
+                SplitView.Pane(minThickness: 160, weight: 4) { viewerStack },
+                activityExpanded
+                    ? SplitView.Pane(minThickness: activityExpandedMinimum, weight: 1) { activityPane }
+                    : SplitView.Pane(
+                        minThickness: activityHeaderHeight,
+                        maxThickness: activityHeaderHeight) { activityPane },
+            ]
+        )
+    }
+
+    /// The pinned height of the collapsed Activity bar — its header row and nothing else, matching the
+    /// `commandsBarHeight` idiom above. Scaled with the text style the header uses: pinned means
+    /// `min == max`, so a fixed value would *clip* the label rather than grow for it.
+    @ScaledMetric(relativeTo: .callout) private var activityHeaderHeight: CGFloat = 26
+
+    /// The height the Activity pane reopens at. Doubles as the floor it can be dragged to; sized to show
+    /// a few rows rather than the sliver a smaller minimum would reopen to (see `middleColumn`).
+    private let activityExpandedMinimum: CGFloat = 160
+
+    private var activityPane: some View {
+        ActivityPane(root: root, expanded: $activityExpanded)
+    }
+
+    /// The file viewer, with the GitHub issues/PRs pane below it only on the main worktree of a git
+    /// repository. It's hidden on a linked worktree (`showsIssuesPane == false`, #78) — scoped to one
+    /// issue/PR, so the repo-wide list adds nothing — and on a non-git workspace (`isGitRepository ==
+    /// false`, #84), which has no remote and thus no issues/PRs to list. It's also hidden when *both*
+    /// per-workspace toggles are off (#94) — nothing to show. When only one is off the pane stays but
+    /// shows just the on side full-width, the off side hidden outright (#66, handled in
+    /// `issuesAndPRsPane`). In any hidden case the viewer takes the whole stack with no bottom pane.
+    @ViewBuilder
+    private var viewerStack: some View {
         if showsIssuesPane && isGitRepository && (showsIssues || showsPullRequests) {
             // Split vertically: the file viewer on top, the GitHub issues pane below (#34). Per-workspace
             // autosave so its divider height persists like the others (#26); the viewer gets the larger
