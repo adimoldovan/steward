@@ -25,6 +25,12 @@ terminal, open files, browser, and Claude conversation. Plain worktrees are mark
 `workspaces.json`, and all the git machinery (`git worktree add`/`remove`, branch/PR/CI detection, the
 archive dirty-check) is skipped for them — their shared folder is never touched by git.
 
+Both kinds go through the same New Worktree sheet ([f-252](https://app.fizzy.do/6186238/cards/252)), so a
+plain worktree can be named and seeded from the same sources — blank, a card, a Linear issue, or a prompt —
+instead of being quick-created under a random name. What it drops are the tabs that need a repo: Pull
+Request always, and Issues when the workspace's source is GitHub (a Fizzy board is configured per workspace,
+so it stays). ⇧-click of the "+" still skips the sheet for a random-named one, exactly as it does for a repo.
+
 ### How Claude sessions stay isolated in a shared folder
 
 Claude Code stores each conversation at `~/.claude/projects/<encoded-cwd>/<sessionUUID>.jsonl`, **keyed

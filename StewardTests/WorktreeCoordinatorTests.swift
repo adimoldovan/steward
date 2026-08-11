@@ -345,6 +345,187 @@ final class WorktreeCoordinatorTests: XCTestCase {
 
         XCTAssertTrue(store.worktrees(of: parent.id).isEmpty)
         XCTAssertTrue(rec.selected.isEmpty)
+        XCTAssertTrue(
+            coordinator.worktreeErrors.first?.contains("no git repository") == true,
+            "refused, and said so — the ⇧-click that gets here can't silently do nothing")
+    }
+
+    // MARK: - Sheet sources on a non-git workspace (f-252)
+
+    /// A top-level workspace whose folder holds a `.git`, so `createWorktree(from:)`'s live stat routes
+    /// it down the git path. `repoParent`'s folder doesn't exist on disk, which is exactly the non-git
+    /// case these tests need on the other side.
+    private func gitRepoParent(in store: WorkspaceStore, id: String) throws -> Workspace {
+        let root = tempDir.appendingPathComponent(id, isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent(".git", isDirectory: true),
+            withIntermediateDirectories: true)
+        let repo = Workspace(id: id, name: id, path: root.path)
+        store.add(repo)
+        return repo
+    }
+
+    /// A non-git workspace now opens the same sheet a repo does (f-252), and its Create makes a *named*
+    /// plain worktree — no `git worktree add` anywhere near the folder it shares with its parent.
+    func testSheetBlankSourceOnNonGitParentCreatesNamedPlainWorktree() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store, id: "notes")  // folder doesn't exist — not a repo
+
+        coordinator.createWorktree(from: .blank(name: "drafting"), for: parent)
+        await drain()
+
+        let children = store.worktrees(of: parent.id)
+        XCTAssertEqual(children.map(\.name), ["drafting"])
+        XCTAssertTrue(children.first?.isPlainWorktree == true)
+        XCTAssertEqual(children.first?.path, parent.path, "a plain worktree shares the parent's folder")
+        XCTAssertEqual(rec.selected, [children.first?.id])
+        XCTAssertTrue(rec.addWorktreeCalls.isEmpty, "no git touches a non-git workspace")
+    }
+
+    /// The Prompt tab works the same there: the plain worktree takes the typed name and the prompt is
+    /// pre-typed into *its* Claude pane, as it is for a repo's worktree.
+    func testSheetPromptSourceOnNonGitParentSeedsTheNewPlainWorktree() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store, id: "notes")
+
+        coordinator.createWorktree(from: .prompt(name: "outline", contents: "Draft it"), for: parent)
+        await drain()
+
+        let child = try XCTUnwrap(store.worktrees(of: parent.id).first)
+        XCTAssertEqual(child.name, "outline")
+        XCTAssertEqual(rec.seededInput.map(\.id), [child.id])
+        XCTAssertEqual(rec.seededInput.first?.text, "Draft it")
+    }
+
+    /// Picking the same issue twice lands on the worktree it already made rather than a second row with
+    /// the same name — the dedup by name the git path does.
+    func testSheetIssueSourceOnNonGitParentReusesTheExistingWorktree() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store, id: "notes")
+
+        coordinator.createWorktree(from: .issue(issue(number: 7)), for: parent)
+        await drain()
+        let child = try XCTUnwrap(store.worktrees(of: parent.id).first)
+        XCTAssertEqual(child.name, "issue-gh-7")
+
+        coordinator.createWorktree(from: .issue(issue(number: 7)), for: parent)
+        await drain()
+
+        XCTAssertEqual(store.worktrees(of: parent.id).count, 1, "no duplicate for the same issue")
+        XCTAssertEqual(rec.selected, [child.id, child.id], "the second pick selects the existing one")
+    }
+
+    /// The sheet omits the PR tab for a non-git workspace, so a PR source only arrives if the detection
+    /// the sheet was built from went stale. It reports rather than dropping the click silently.
+    func testSheetPullRequestSourceOnNonGitParentReportsAnError() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store, id: "notes")
+
+        coordinator.createWorktree(from: .pullRequest(pullRequest(number: 3)), for: parent)
+        await drain()
+
+        XCTAssertTrue(store.worktrees(of: parent.id).isEmpty)
+        XCTAssertTrue(rec.addPullRequestCalls.isEmpty)
+        XCTAssertTrue(coordinator.worktreeErrors.first?.contains("no git repository") == true)
+    }
+
+    /// The dedup counts *archived* children too: nothing on disk stops a second row taking the name, so
+    /// without this an unarchive would leave two worktrees called `issue-gh-7`. The archived one comes
+    /// back instead — it's the conversation the issue's work is already in.
+    func testSheetIssueSourceOnNonGitParentUnarchivesTheMatchingWorktree() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store, id: "notes")
+
+        coordinator.createWorktree(from: .issue(issue(number: 7)), for: parent)
+        await drain()
+        let child = try XCTUnwrap(store.worktrees(of: parent.id).first)
+        store.archive(id: child.id)
+
+        coordinator.createWorktree(from: .issue(issue(number: 7)), for: parent)
+        await drain()
+
+        XCTAssertEqual(store.allWorktrees(of: parent.id).count, 1, "no second row with the same name")
+        XCTAssertTrue(store.worktrees(of: parent.id).first?.id == child.id, "the archived one is back")
+    }
+
+    /// Reusing an existing worktree still delivers the prompt: the name was already taken (a race with
+    /// the sheet's name validation, which has no git to catch it here), and dropping what the user typed
+    /// would be silent data loss.
+    func testSheetPromptSourceOnNonGitParentSeedsTheReusedWorktree() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store, id: "notes")
+
+        coordinator.createWorktree(from: .blank(name: "outline"), for: parent)
+        await drain()
+        let child = try XCTUnwrap(store.worktrees(of: parent.id).first)
+
+        coordinator.createWorktree(from: .prompt(name: "outline", contents: "Draft it"), for: parent)
+        await drain()
+
+        XCTAssertEqual(store.worktrees(of: parent.id).count, 1)
+        XCTAssertEqual(rec.seededInput.map(\.id), [child.id])
+    }
+
+    /// The parent is registered as a Claude space whenever a child of it is created — including when the
+    /// name resolves to a child that was already there (a hand-written config declares one). Otherwise the
+    /// parent's pane would keep resolving `--continue` in a folder it shares, i.e. to a child's chat.
+    func testSheetSourceOnNonGitParentRegistersTheParentSpaceEvenWhenReusing() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store, id: "notes")
+        let declared = Workspace.forPlainWorktree(
+            name: "drafting", parentPath: parent.path, parentID: parent.id)
+        XCTAssertTrue(store.addWorktree(declared), "precondition: the config's own child is in the store")
+        XCTAssertFalse(spaces.hasSpace(parent.id), "precondition: nothing registered the parent yet")
+
+        coordinator.createWorktree(from: .blank(name: "drafting"), for: parent)
+        await drain()
+
+        XCTAssertTrue(spaces.hasSpace(parent.id))
+        XCTAssertEqual(store.worktrees(of: parent.id).count, 1, "reused, not duplicated")
+    }
+
+    /// A remote workspace that has stopped being a repo can host neither kind of worktree (f-244), so the
+    /// sheet's Create reports it — a click that quietly does nothing reads as a bug.
+    func testSheetBlankSourceOnRemoteNonGitParentReportsAnError() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = remoteParent(in: store)  // bridge folder doesn't exist — not a repo
+
+        coordinator.createWorktree(from: .blank(name: "drafting"), for: parent)
+        await drain()
+
+        XCTAssertTrue(store.worktrees(of: parent.id).isEmpty)
+        XCTAssertTrue(coordinator.worktreeErrors.first?.contains("no git repository") == true)
+    }
+
+    /// The same entry point still branches for a real repo — the routing keys off the folder, not off
+    /// which tab the source came from.
+    func testSheetBlankSourceOnGitParentStillBranches() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = try gitRepoParent(in: store, id: "repo")
+
+        coordinator.createWorktree(from: .blank(name: "alpha"), for: parent)
+        await drain()
+
+        XCTAssertEqual(rec.addWorktreeCalls.map(\.branch), ["alpha"])
+        XCTAssertTrue(store.worktrees(of: parent.id).first?.isPlainWorktree == false)
     }
 
     // MARK: - Issue worktrees

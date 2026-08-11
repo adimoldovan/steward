@@ -520,20 +520,20 @@ struct WorkspaceListView: View {
                 workspace: workspace,
                 isGitRepository: isRepo,
                 // The "+" adds a worktree to any top-level workspace while the config is mutable
-                // (otherwise `addWorktree` would no-op behind `canMutate`). A *git repo* branches a real
-                // worktree: a plain click opens the New Worktree sheet (f-104), ⇧-click skips it and
-                // quick-creates a blank, random-named worktree (f-122) — the pre-sheet fast path. A
-                // *non-git* workspace instead quick-creates a "plain" worktree (f-189) — a parallel
-                // session sharing its folder, with no branch and no sheet — on any click.
+                // (otherwise `addWorktree` would no-op behind `canMutate`). A plain click opens the New
+                // Worktree sheet (f-104) — for a *non-git* workspace too (f-252), so its worktree can be
+                // named and seeded from the same sources. ⇧-click skips the sheet and quick-creates with
+                // a generator-suggested name (f-122): a branched worktree for a repo, a "plain" one
+                // (f-189) — a parallel session sharing the folder, no branch — for a non-git workspace.
                 onAddWorktree: store.canMutate && canAddWorktree(workspace)
                     ? { shiftHeld in
-                        if shiftHeld && workspace.isGitRepository {
-                            // ⇧-click on a git repo skips the sheet and quick-creates a blank worktree
-                            // with a generator-suggested name (f-122) — the pre-sheet fast path.
+                        if !shiftHeld {
+                            addWorktree(for: workspace)
+                        } else if workspace.isGitRepository {
                             worktrees.createBlankWorktree(
                                 named: suggestedWorktreeName(for: workspace), for: workspace)
                         } else {
-                            addWorktree(for: workspace)
+                            worktrees.quickCreatePlainWorktree(for: workspace)
                         }
                     } : nil,
                 isCreatingWorktree: worktrees.creatingWorktreeParentIDs.contains(workspace.id),
@@ -799,15 +799,30 @@ struct WorkspaceListView: View {
             }
         }
         // The New Worktree sheet (f-104): pick a source — blank, an issue (the workspace's configured
-        // GitHub/Fizzy source), a pull request, or a prompt file — for the "+"-clicked repo. On Create
-        // the chosen `NewWorktreeSource` is dispatched to the matching handler (the same issue/PR/blank
-        // paths the context menus already use, plus the prompt path).
+        // GitHub/Fizzy source), a pull request, or a prompt file — for the "+"-clicked workspace. On
+        // Create the chosen `NewWorktreeSource` is dispatched to the matching handler (the same issue/PR/
+        // blank paths the context menus already use, plus the prompt path).
+        //
+        // A non-git workspace gets the same sheet (f-252), minus the tabs that need a repo — pull
+        // requests, and GitHub issues (a Fizzy board or Linear is repo-independent, so those stay) — and
+        // its Create makes a named plain worktree (f-189) instead.
         .sheet(item: $newWorktreeParent) { parent in
             NewWorktreeSheet(
                 parentName: parent.name,
                 suggestedName: suggestedWorktreeName(for: parent),
+                // A live `.git` stat, not the cached detector (which reads as non-git until its first
+                // off-main refresh lands): a sheet built from that window would offer a real repo the
+                // plain wording, no PR tab, and names validated against no branch — while Create, which
+                // stats for itself, went and made a branch.
+                isPlainWorktree: !parent.isGitRepository,
                 issueSource: issueSource(for: parent),
-                showsIssues: parent.showsIssues,
+                // GitHub issues are discovered from the repo's remote, so without one the tab could only
+                // ever show `gh`'s failure — the same reason the PR tab goes. A Fizzy board is configured
+                // per workspace and needs no repo, so it stays. (The workspace's own issues pane hides on
+                // any non-git workspace, #84, Fizzy included — a blunter rule than this one.) Composed
+                // here rather than inside the sheet, which sees the source only as presentation.
+                showsIssues: parent.showsIssues
+                    && (parent.isGitRepository || parent.resolvedIssueSource == .fizzy),
                 showsPullRequests: parent.showsPullRequests,
                 fetchPullRequests: {
                     await GitHubPullRequestsReader.read(
@@ -983,27 +998,19 @@ struct WorkspaceListView: View {
     }
 
     /// Create a worktree for `workspace` the way a plain (no-modifier) click on its sidebar "+" does:
-    /// a non-git workspace quick-creates a shared "plain" worktree (f-189); a git repo opens the New
-    /// Worktree sheet (f-104). The row's "+" and the File menu's "New Worktree…" both route through here.
-    ///
-    /// Git-vs-plain is decided from a live `.git` stat at call time, not a cached flag: the detector
-    /// cache defaults to non-git until its first off-main refresh lands, so during that brief
-    /// pre-detection window a real repo would read as non-git and wrongly create a plain worktree in the
-    /// repo's own folder. A one-shot user action can afford the synchronous stat (f-189).
+    /// open the New Worktree sheet (f-104), which a non-git workspace gets too (f-252) — its Create
+    /// makes a shared "plain" worktree (f-189) under the chosen name. The row's "+" and the File menu's
+    /// "New Worktree…" both route through here.
     private func addWorktree(for workspace: Workspace) {
-        if workspace.isGitRepository {
-            newWorktreeParent = workspace
-        } else if workspace.isRemote {
-            // The only way here is the cached detection and this live stat disagreeing — the "+" was
-            // drawn for a repo that isn't one now (the VM stopped, the bridge went unreadable, the repo
-            // was re-cloned). A remote workspace has no plain-worktree fallback to take instead, so say
-            // so rather than letting the click do nothing.
-            worktrees.worktreeErrors.append(
-                "Can't create a worktree of \(workspace.name): there's no git repository at "
-                + "\(workspace.expandedPath).")
-        } else {
-            worktrees.quickCreatePlainWorktree(for: workspace)
+        // A live `.git` stat, not the cached flag, for the one case that can't proceed: a remote
+        // workspace has no plain-worktree fallback (f-244), so a "+" drawn for a repo that isn't one any
+        // more (the VM stopped, the bridge went unreadable, the repo was re-cloned) would open a sheet
+        // whose every source needs git. Say so rather than letting the click go nowhere useful.
+        guard workspace.isGitRepository || !workspace.isRemote else {
+            worktrees.worktreeErrors.append(WorktreeCoordinator.noRepositoryMessage(for: workspace))
+            return
         }
+        newWorktreeParent = workspace
     }
 
     /// The queued worktree failures as one block of text — what the alert shows and what its Copy
@@ -1436,8 +1443,12 @@ struct WorkspaceListView: View {
     /// Blank tab (f-104). Excludes existing worktree children and sibling-container folders — both read
     /// synchronously so the sheet opens without waiting. Local branches aren't consulted here (that
     /// needs a git call); the sheet's async `usedWorktreeNames` covers them for live validation, and a
-    /// rare branch collision is caught at creation.
+    /// rare branch collision is caught at creation. A non-git workspace has neither to exclude (f-252) —
+    /// see `plainWorktreeNames`.
     private func suggestedWorktreeName(for parent: Workspace) -> String {
+        guard parent.isGitRepository else {
+            return WorktreeNameGenerator.generate(excluding: plainWorktreeNames(of: parent))
+        }
         let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
         let container = WorktreeCoordinator.container(for: repoURL)
         var used = Set(store.worktrees(of: parent.id).map(\.name))
@@ -1448,14 +1459,25 @@ struct WorkspaceListView: View {
     /// The full set of names already taken under `parent` (f-104): existing worktree children, local
     /// branches, and sibling-container folders — the same exclusion `createBlankWorktree`'s branch
     /// creation would collide with. Async for the git branch read; the sheet uses it to validate the
-    /// editable blank/prompt names for collisions.
+    /// editable blank/prompt names for collisions. A non-git workspace has only its children to avoid
+    /// (f-252) and skips the git call entirely — both keyed off a live `.git` stat, so the names the
+    /// sheet validates against always match what its Create will actually do.
     private func usedWorktreeNames(for parent: Workspace) async -> Set<String> {
+        guard parent.isGitRepository else { return plainWorktreeNames(of: parent) }
         let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
         let container = WorktreeCoordinator.container(for: repoURL)
         var used = Set(store.worktrees(of: parent.id).map(\.name))
         used.formUnion(await GitWorktreeService.existingBranchNames(in: repoURL))
         used.formUnion((try? FileManager.default.contentsOfDirectory(atPath: container.path)) ?? [])
         return used
+    }
+
+    /// The names taken under a *non-git* `parent` (f-252): its worktree children and nothing else — a
+    /// plain worktree (f-189) has no branch and makes nothing on disk, so a distinct sidebar label is
+    /// the only collision to avoid. Archived children count, so a name can't collide with one sitting in
+    /// the archive and reappear once it's unarchived — matching `quickCreatePlainWorktree`.
+    private func plainWorktreeNames(of parent: Workspace) -> Set<String> {
+        Set(store.allWorktrees(of: parent.id).map(\.name))
     }
 
     /// The `IssuesView.Source` for `parent`'s configured issue source (f-104), mirroring
@@ -1647,9 +1669,10 @@ private struct WorkspaceRow: View {
     let isGitRepository: Bool
 
     /// Action for the trailing "+" that adds a worktree (#55), or nil to hide it while the config is
-    /// unparseable. When set, the button is shown after the git badge. On a git repo the `Bool` is
-    /// whether ⇧ was held at click time (f-122): false opens the New Worktree sheet, true quick-creates
-    /// a blank worktree. On a non-git workspace it adds a plain worktree (f-189) regardless of ⇧.
+    /// unparseable. When set, the button is shown after the git badge. The `Bool` is whether ⇧ was held
+    /// at click time (f-122): false opens the New Worktree sheet — which a non-git workspace gets too
+    /// (f-252) — and true skips it, quick-creating a randomly named worktree: a blank branched one for a
+    /// repo, a plain one (f-189) for a non-git workspace.
     let onAddWorktree: ((_ shiftHeld: Bool) -> Void)?
 
     /// True while this workspace's worktree creation is in flight (#55): the "+" becomes a spinner
@@ -1805,7 +1828,8 @@ private struct WorkspaceRow: View {
             .buttonStyle(.borderless)
             .help(isGitRepository
                 ? "Create a git worktree of this repository (hold ⇧ to skip the picker and make a blank one)"
-                : "Create a parallel worktree that shares this folder (its own terminal, files, and browser)")
+                : "Create a parallel worktree that shares this folder — its own terminal, files, and "
+                  + "browser (hold ⇧ to skip the picker and make a randomly named one)")
             .accessibilityLabel("Add worktree")
         }
     }

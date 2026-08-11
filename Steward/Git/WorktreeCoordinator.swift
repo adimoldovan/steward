@@ -157,6 +157,14 @@ final class WorktreeCoordinator: ObservableObject {
         self.mostRecentClaudeSessionID = mostRecentClaudeSessionID
     }
 
+    /// The refusal for a workspace that can host neither kind of worktree: it isn't a git repository, so
+    /// there's no `git worktree` to add, and it's remote, so a plain one (f-189) is off too (f-244).
+    /// Shared by the sidebar's pre-flight check and the creation path so both word it the same way.
+    static func noRepositoryMessage(for workspace: Workspace) -> String {
+        "Can't create a worktree of \(workspace.name): there's no git repository at "
+            + "\(workspace.expandedPath)."
+    }
+
     /// The sibling worktree container for a repo: `<repo>-worktrees/`, where each worktree lives in a
     /// `<name>` leaf. Shared with `WorkspaceListView`'s name-suggestion helpers (which stat it), so it's
     /// a static both can call.
@@ -168,9 +176,17 @@ final class WorktreeCoordinator: ObservableObject {
     // MARK: - Creation (#55)
 
     /// Dispatch a `NewWorktreeSource` chosen in the sheet (f-104) to the matching creation handler for
-    /// `parent` (a top-level git repo). Blank and prompt create a fresh branch + worktree; issue and PR
-    /// reuse the existing handlers, so their dedup/attach/checkout behaviour is unchanged.
+    /// `parent`. Blank and prompt create a fresh branch + worktree; issue and PR reuse the existing
+    /// handlers, so their dedup/attach/checkout behaviour is unchanged.
+    ///
+    /// A *non-git* parent gets the same sheet (f-252) but no git: every source it can offer becomes a
+    /// named plain worktree (f-189) instead. Decided by a live `.git` stat rather than the cached
+    /// detector, for the reason `quickCreatePlainWorktree` documents.
     func createWorktree(from source: NewWorktreeSource, for parent: Workspace) {
+        guard parent.isGitRepository else {
+            createPlainWorktree(from: source, for: parent)
+            return
+        }
         switch source {
         case .blank(let name):
             createBlankWorktree(named: name, for: parent)
@@ -214,49 +230,98 @@ final class WorktreeCoordinator: ObservableObject {
         }
     }
 
-    /// Quick-create a "plain" worktree of a non-git workspace (f-189) and select it — the "+" on a
-    /// non-git top-level row. There's no branch or `git worktree` to make: it's a second, independent
-    /// terminal/files/browser session sharing `parent`'s folder, so this just builds the child via
-    /// `Workspace.forPlainWorktree` and adds it (synchronously — no git to await, so no spinner gate).
-    /// The name is a generator pick that avoids the parent's existing worktree children; a plain
-    /// worktree touches nothing on disk, so a distinct sidebar label is the only collision to avoid.
-    /// Guarded to top-level non-git parents so it can't be reached for a repo or a nested worktree.
+    /// Quick-create a "plain" worktree of a non-git workspace (f-189) and select it — the ⇧-click "+" on
+    /// a non-git top-level row, mirroring the ⇧-click blank fast path a repo's "+" offers (f-122). The
+    /// name is a generator pick that avoids the parent's existing worktree children; a plain worktree
+    /// touches nothing on disk, so a distinct sidebar label is the only collision to avoid. Archived
+    /// children count (`allWorktrees`), so a fresh label can't collide with one sitting in the archive
+    /// and reappear once it's unarchived.
     func quickCreatePlainWorktree(for parent: Workspace) {
+        let used = Set(store.allWorktrees(of: parent.id).map(\.name))
+        addPlainWorktree(named: WorktreeNameGenerator.generate(excluding: used), for: parent)
+    }
+
+    /// Create a named plain worktree for the source the sheet handed back (f-252) — a non-git workspace
+    /// now opens the same New Worktree sheet a repo does, so every source it can offer lands here with a
+    /// name instead of the generator's pick. There's no branch to make, so blank and prompt use the typed
+    /// name and an issue uses its `worktreeName`; the prompt is pre-typed into the pane exactly as
+    /// `openPromptInWorktree` does for a repo — including when the name resolves to a worktree that
+    /// already exists, whose pane may well be running, since delivering the prompt into a live Claude
+    /// beats dropping what the user typed.
+    private func createPlainWorktree(from source: NewWorktreeSource, for parent: Workspace) {
+        let name: String
+        switch source {
+        case .blank(let chosen), .prompt(let chosen, _):
+            name = chosen
+        case .issue(let issue):
+            name = issue.worktreeName
+        case .pullRequest:
+            // The sheet omits the PR tab for a non-git workspace, so this is only reachable if the repo
+            // stopped being one while the sheet was open. Say so rather than dropping the click.
+            worktreeErrors.append(Self.noRepositoryMessage(for: parent))
+            return
+        }
+        guard let child = addPlainWorktree(named: name, for: parent) else { return }
+        if case .prompt(_, let contents) = source { seedClaudeInput(child, contents) }
+    }
+
+    /// Add a plain worktree named `name` under `parent` and select it (f-189), returning the worktree to
+    /// work in — or nil when there's none to give. There's no branch or `git worktree` to make: it's a
+    /// second, independent terminal/files/browser session sharing `parent`'s folder, so this just builds
+    /// the child via `Workspace.forPlainWorktree` and adds it (synchronously — no git to await, so no
+    /// spinner gate). Guarded to top-level non-git parents so it can't be reached for a repo or a nested
+    /// worktree.
+    @discardableResult
+    private func addPlainWorktree(named name: String, for parent: Workspace) -> Workspace? {
         // Live `.git` stat, not the cached detector, so this can't be fooled by the pre-detection window
         // into creating a plain worktree inside a real repo's folder (matches the view's dispatch, f-189).
+        guard store.canMutate, parent.parentID == nil, !parent.isGitRepository else { return nil }
         // Remote workspaces are excluded (f-244 lifted the gate for *git* worktrees only): a plain
         // worktree's whole isolation rests on Claude session pinning, and a remote pane's command starts
         // with the prefix, not `claude`, so `resolveClaudeCommand` returns it verbatim and the two panes
         // sharing the folder would cross-load each other's conversation. `WorkspaceStore`'s cascade
-        // refuses the same combination from the other direction.
-        guard store.canMutate, parent.parentID == nil, !parent.isGitRepository, !parent.isRemote
-        else { return }
+        // refuses the same combination from the other direction. Reported, not silent: the only way here
+        // is a remote repo that has stopped being one, and a click that does nothing reads as a bug.
+        guard !parent.isRemote else {
+            worktreeErrors.append(Self.noRepositoryMessage(for: parent))
+            return nil
+        }
+
         // Register the parent as a Claude "space" before it starts sharing its cwd (f-189): once plain
         // children live in the same folder, the parent's default `--continue` would resume whichever of
         // them ran most recently instead of the parent's own chat. Adopt the parent's *current* most-
-        // recent conversation (what `--continue` resolves to now, unambiguously the parent's since no
-        // child has run yet) so its pane keeps resuming that exact session; fall back to a fresh id when
-        // it has never run claude here. `ensureSpace` is a one-time seed — it won't clobber a live id the
-        // SessionStart hook has since recorded.
+        // recent conversation (what `--continue` resolves to now, the parent's own on the usual path,
+        // where no child has run yet) so its pane keeps resuming that exact session; fall back to a
+        // fresh id when it has never run claude here. `ensureSpace` is a one-time seed — it won't clobber a live id the
+        // SessionStart hook has since recorded. Ahead of the reuse branch below: the parent shares its
+        // folder from the moment a child exists at all, including one a hand-written config declared.
         claudeSpaces.ensureSpace(
             parent.id,
             sessionID: mostRecentClaudeSessionID(parent.expandedPath) ?? UUID().uuidString)
 
-        // Exclude archived children too (`allWorktrees`), so a fresh label can't collide with one sitting
-        // in the archive and reappear once it's unarchived.
-        let used = Set(store.allWorktrees(of: parent.id).map(\.name))
-        let name = WorktreeNameGenerator.generate(excluding: used)
+        // A child already holding the name is reused rather than duplicated — what makes re-picking the
+        // same issue land on the worktree it already has, the way the git path's dedup does. Archived
+        // children count (nothing on disk stops a second row taking the name, and the name suggestion
+        // excludes them for that reason); an archived match is unarchived, since it has no sidebar row to
+        // select and leaving it there would collide the moment it came back.
+        if let existing = store.allWorktrees(of: parent.id).first(where: { $0.name == name }) {
+            store.unarchive(id: existing.id)
+            onSelect(existing.id)
+            return existing
+        }
+
         let child = Workspace.forPlainWorktree(
             name: name, parentPath: parent.path, parentID: parent.id,
             commands: parent.commands, browserURL: parent.browserURL)
         // Register the child as its own space with a fresh session, so its pane launches isolated from
         // the first spawn rather than racing `ensureSpace` in the session provider.
         claudeSpaces.seedSpace(child.id, sessionID: UUID().uuidString)
-        if store.addWorktree(child) {
-            onSelect(child.id)
-        } else {
+        guard store.addWorktree(child) else {
             claudeSpaces.removeSpace(child.id)  // creation lost the race — don't strand the sidecar
+            return nil
         }
+        onSelect(child.id)
+        return child
     }
 
     /// Create a worktree named after an issue (#80, #96) — the issues-pane context menu action, shared by

@@ -38,6 +38,20 @@ final class NewWorktreeSheetTests: XCTestCase {
         XCTAssertEqual(filtered.map(\.number), [11])
     }
 
+    // MARK: - Tab gating (f-252)
+
+    /// The Pull Request tab is dropped for a plain worktree (f-252): it shares a non-git folder, so
+    /// there's no repo to check a PR out of. The workspace's own PR toggle still gates it for a repo.
+    func testPullRequestTabIsShownOnlyForAGitWorktreeWithPullRequestsOn() {
+        XCTAssertTrue(
+            NewWorktreeSheet.showsPullRequestTab(showsPullRequests: true, isPlainWorktree: false))
+        XCTAssertFalse(
+            NewWorktreeSheet.showsPullRequestTab(showsPullRequests: true, isPlainWorktree: true),
+            "no repo behind a plain worktree — no PR to check out")
+        XCTAssertFalse(
+            NewWorktreeSheet.showsPullRequestTab(showsPullRequests: false, isPlainWorktree: false))
+    }
+
     // MARK: - PR selection resolution (f-196)
 
     /// An empty search box resolves the selection against the default `.mine` list.

@@ -28,6 +28,11 @@ struct NewWorktreeSheet: View {
     let parentName: String
     /// A generator-suggested, known-unused name to prefill the blank tab with (the old "+" default).
     let suggestedName: String
+    /// Whether Create makes a "plain" worktree (f-189) — a parallel session sharing a non-git
+    /// workspace's folder — rather than a branched git one (f-252). The sources mean the same thing
+    /// either way; it changes the Blank tab's wording and drops the Pull Request tab, since there's no
+    /// repo to check a PR out of.
+    let isPlainWorktree: Bool
     /// The workspace's configured issue source (GitHub issues or Fizzy cards) — supplies the tab
     /// label, the fetch, and the "not configured" prompt (Fizzy with no board).
     let issueSource: IssuesView.Source
@@ -35,7 +40,8 @@ struct NewWorktreeSheet: View {
     /// sheet doesn't fetch (or surface) issues the user has turned off — matching `issuesAndPRsPane`.
     let showsIssues: Bool
     /// Whether the workspace has pull requests enabled (filter isn't "none"). When off, the PR tab is
-    /// omitted, mirroring the main UI's pane gating.
+    /// omitted, mirroring the main UI's pane gating. `isPlainWorktree` omits it too — combined here
+    /// rather than at the call site so the two can't be passed out of step.
     let showsPullRequests: Bool
     /// Fetches the repo's pull requests. Runs `gh`; may report `.unavailable` for a non-GitHub repo.
     let fetchPullRequests: () async -> GitHubPullRequestsResult
@@ -115,6 +121,7 @@ struct NewWorktreeSheet: View {
     init(
         parentName: String,
         suggestedName: String,
+        isPlainWorktree: Bool,
         issueSource: IssuesView.Source,
         showsIssues: Bool,
         showsPullRequests: Bool,
@@ -128,6 +135,7 @@ struct NewWorktreeSheet: View {
     ) {
         self.parentName = parentName
         self.suggestedName = suggestedName
+        self.isPlainWorktree = isPlainWorktree
         self.issueSource = issueSource
         self.showsIssues = showsIssues
         self.showsPullRequests = showsPullRequests
@@ -151,7 +159,7 @@ struct NewWorktreeSheet: View {
             Picker("Source", selection: $tab) {
                 Text("Blank").tag(Tab.blank)
                 if showsIssues { Text(issueSource.title).tag(Tab.issue) }
-                if showsPullRequests { Text("Pull Request").tag(Tab.pullRequest) }
+                if showsPullRequestTab { Text("Pull Request").tag(Tab.pullRequest) }
                 Text("Prompt").tag(Tab.prompt)
                 // Linear (f-117) is always available — it's a global personal source (its key lives in the
                 // Keychain, not per-workspace config), like the Prompt tab, so it isn't gated by the
@@ -189,6 +197,16 @@ struct NewWorktreeSheet: View {
         // Server-side PR search (f-196), keyed on the trimmed query so each edit cancels the previous
         // task — a built-in debounce with the sleep below, and cancellation of any in-flight `gh` call.
         .task(id: pullRequestSearch.trimmingCharacters(in: .whitespaces)) { await runPullRequestSearch() }
+    }
+
+    /// Whether the Pull Request segment shows: the workspace has PRs enabled *and* there's a repo to
+    /// check one out of — a plain worktree (f-252) shares a non-git folder, so the tab is dropped.
+    static func showsPullRequestTab(showsPullRequests: Bool, isPlainWorktree: Bool) -> Bool {
+        showsPullRequests && !isPlainWorktree
+    }
+
+    private var showsPullRequestTab: Bool {
+        Self.showsPullRequestTab(showsPullRequests: showsPullRequests, isPlainWorktree: isPlainWorktree)
     }
 
     private var header: some View {
@@ -230,9 +248,19 @@ struct NewWorktreeSheet: View {
                 .help("Suggest another name")
             }
             nameValidationLabel(for: blankName)
-            Text("Creates a new branch and worktree at \(suggestedContainerHint).")
+            Text(creationHint)
                 .font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    /// What Create will do, under the name field: a branch and worktree of its own for a repo, or — for a
+    /// non-git workspace (f-252) — a plain worktree (f-189), which is only a second set of panes on the
+    /// same folder, so the hint says so rather than promising a branch that never gets made.
+    private var creationHint: String {
+        isPlainWorktree
+            ? "Creates a parallel session in \(parentName)'s folder — its own terminal, files, and "
+              + "Claude conversation. No branch, nothing copied on disk."
+            : "Creates a new branch and worktree at \(suggestedContainerHint)."
     }
 
     private var suggestedContainerHint: String { "\(parentName)-worktrees/<name>" }
