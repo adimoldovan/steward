@@ -3,11 +3,12 @@ import XCTest
 
 /// Unit tests for `WorkspaceFilesManager` / `WorkspaceFilesSession` — the retained, keyed-by-id home
 /// for a workspace's open files, so they survive workspace switches (same in-memory session) and app
-/// restarts (persisted open files). Each test uses a throwaway `UserDefaults` suite and real temp
-/// files, so nothing touches the user's real defaults or disk state.
+/// restarts (persisted open files). Each test runs against a dedicated `UserDefaults` suite, cleared
+/// in `setUp` and `tearDown`, and real temp files, so nothing touches the user's real defaults or
+/// disk state.
 @MainActor
 final class WorkspaceFilesManagerTests: XCTestCase {
-    private var suiteName: String!
+    private let suiteName = "steward.tests.workspace-files"
     private var defaults: UserDefaults!
     private var tempDir: URL!
     private var fileA: URL!
@@ -17,8 +18,8 @@ final class WorkspaceFilesManagerTests: XCTestCase {
     // `@MainActor` class's isolation, so touching the main-actor-isolated properties below is
     // warning-free — XCTest awaits them on the main actor.
     override func setUp() async throws {
-        suiteName = "steward.filestests.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)
+        defaults.removePersistentDomain(forName: suiteName)
 
         tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("steward-files-tests-\(UUID().uuidString)", isDirectory: true)
