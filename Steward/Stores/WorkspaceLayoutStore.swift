@@ -78,6 +78,14 @@ enum WorkspaceLayoutStore {
         for slot in LayoutSlot.allCases {
             guard let ratios = defaultRatios(for: slot, from: defaults) else { continue }
             let name = SplitView.autosaveName(slot, for: id)
+            // Drop the height a collapsed pane remembers reopening at (f-251), or the reset would be
+            // silently undone: with Activity shut — its state on every launch and workspace switch —
+            // the `setPosition` below is clamped straight back by the pinned maximum, and the stale
+            // pre-pin ratios would then win the next time the pane was opened. So a reset returns the
+            // pane to its floor rather than to the height the default was saved at; seeding the key
+            // with the slot's ratios instead would restore that, at the cost of writing a key for the
+            // five slots that never read one.
+            defaults.removeObject(forKey: SplitViewController.unpinnedRatiosKey(forAutosaveName: name))
             SplitViewController.liveController(forAutosaveName: name)?.applyDividerRatios(ratios)
         }
     }

@@ -136,7 +136,20 @@ struct SplitView: NSViewControllerRepresentable {
     /// can't have its layout poked mid-drag by an unrelated re-render (these views re-render on FSEvents
     /// and git-status churn). `weight` is deliberately not re-applied — it seeds the *first* layout only,
     /// and the seed has latched by the time any update runs.
+    ///
+    /// Pinning a pane shut *destroys* the layout it had open (f-251): `minimumThickness`/`maximumThickness`
+    /// are required constraints, so the divider snaps to the pinned thickness and `autosaveName` records
+    /// that — re-expanding restores the snapped position and the minimum clamps it back up, so the pane
+    /// always reopened at its floor. So the ratios are captured just before a pane pins and re-applied
+    /// just after one unpins. Doing it here rather than at the call site is what makes the ordering exact:
+    /// an `onChange` on the toggling state fires around the representable update, not inside it, so it
+    /// could only read the layout after the constraint had already collapsed it.
     static func applyThicknesses(of panes: [Pane], to controller: SplitViewController) {
+        let wasPinned = controller.fixedThicknesses.map { $0 != nil }
+        let isPinned = panes.map { $0.pinnedThickness != nil }
+        if zip(wasPinned, isPinned).contains(where: { !$0 && $1 }) {
+            controller.captureUnpinnedRatios()
+        }
         for (item, pane) in zip(controller.splitViewItems, panes) {
             if item.minimumThickness != pane.minThickness {
                 item.minimumThickness = pane.minThickness
@@ -147,9 +160,16 @@ struct SplitView: NSViewControllerRepresentable {
             }
         }
         controller.fixedThicknesses = panes.map(\.pinnedThickness)
+        if zip(wasPinned, isPinned).contains(where: { $0 && !$1 }) {
+            controller.restoreUnpinnedRatios()
+        }
     }
 
     static func dismantleNSViewController(_ controller: SplitViewController, coordinator: Coordinator) {
+        // A split torn down while its toggling pane is *open* never reaches the flexible → pinned edge,
+        // so without this a workspace switch would lose whatever the pane was last dragged to and leave
+        // only the height it was last explicitly collapsed at (f-251).
+        controller.captureUnpinnedRatiosIfOpen()
         // On a workspace switch SwiftUI tears down this `.id`-keyed subtree and builds the next one;
         // the two aren't guaranteed to be disjoint in time. Returning A→B→A reuses A's autosave name,
         // so a still-alive old controller could leave two `NSSplitView`s sharing one name — AppKit
@@ -238,13 +258,14 @@ extension SplitView {
     }
 
     /// Drop every split-layout key the workspace left in `UserDefaults` — each split's autosave
-    /// frame blob and its seed flag — so deleting a workspace fully reclaims its persisted state
-    /// rather than leaking keys forever (#30). Called from `WorkspaceEvictor.evictPersistedState`
-    /// alongside the session evictions.
+    /// frame blob, its remembered pre-pin ratios (f-251), and its seed flag — so deleting a workspace
+    /// fully reclaims its persisted state rather than leaking keys forever (#30). Called from
+    /// `WorkspaceEvictor.evictPersistedState` alongside the session evictions.
     nonisolated static func evictPersistedLayout(for id: Workspace.ID, from defaults: UserDefaults = .standard) {
         let names = persistedAutosaveNames(for: id)
         for name in names {
             defaults.removeObject(forKey: autosaveFramesKey(for: name))
+            defaults.removeObject(forKey: SplitViewController.unpinnedRatiosKey(forAutosaveName: name))
         }
         // Seed flags carry the pane count (`...<name>.<count>`). A split's pane count is fixed within
         // a run but can change across app versions (a future edit adding a pane), leaving a stale
@@ -272,7 +293,17 @@ final class SplitViewController: NSSplitViewController {
     /// Per-pane pinned thickness (#85): the fixed extent of a pinned pane, or nil where it flexes.
     /// Same order/count as `weights`. Feeds the built-in default layout so a pinned strip reserves
     /// its exact size instead of taking a weighted share and being clamped. Defaults to all-flexible.
-    var fixedThicknesses: [CGFloat?] = []
+    var fixedThicknesses: [CGFloat?] = [] {
+        didSet {
+            if fixedThicknesses.contains(where: { $0 != nil }) { hasHadPinnedPane = true }
+        }
+    }
+
+    /// Whether any pane has *ever* been pinned in this split's life (f-251). Separates the splits that
+    /// pin something — `activity`, which toggles, and `terminals`, whose commands bar is pinned for
+    /// good — from the four that never do (columns, browser, viewer, bottom row), which would only
+    /// accumulate a key nothing reads.
+    private(set) var hasHadPinnedPane = false
     private var didApplyDefaultLayout = false
 
     /// Weak registry of the live controllers, so the toolbar's save/reset-layout actions (#77) can
@@ -288,11 +319,65 @@ final class SplitViewController: NSSplitViewController {
         liveControllers.allObjects.first { $0.splitView.autosaveName == name }
     }
 
+    /// Remember every open toggling pane's layout before the process exits (f-251). Quitting tears
+    /// nothing down through `dismantleNSViewController`, so without this a pane left open at quit would
+    /// reopen at whatever it was last *collapsed* at. Called from `AppDelegate.applicationWillTerminate`.
+    static func captureLiveUnpinnedRatios() {
+        for controller in liveControllers.allObjects {
+            controller.captureUnpinnedRatiosIfOpen()
+        }
+    }
+
     /// Prefix of the seed-flag key for the split autosaved as `name`; the full key appends the pane
     /// count (`...<name>.<count>`). Single source of truth shared by the seeding logic above and the
     /// per-workspace cleanup in `SplitView.evictPersistedLayout` so they can't disagree on the shape.
     nonisolated static func seedKeyPrefix(forAutosaveName name: String) -> String {
         "steward.split.seeded.\(name)."
+    }
+
+    /// `UserDefaults` key holding the divider ratios the split last had before one of its panes was
+    /// pinned shut (f-251) — the layout `restoreUnpinnedRatios` puts back when that pane flexes again.
+    /// Steward's own namespace, distinct from AppKit's autosave blob, which by then records the
+    /// *pinned* layout. Persisted rather than kept in memory because the Activity pane starts collapsed
+    /// on every launch, so an in-memory copy would never survive to the first expand.
+    nonisolated static func unpinnedRatiosKey(forAutosaveName name: String) -> String {
+        "steward.split.unpinned.\(name)"
+    }
+
+    /// Record the current layout so a pane about to be pinned shut can reopen where it was (f-251).
+    /// A split with no real size yet has no ratios worth keeping — leave the stored ones alone rather
+    /// than overwrite a good layout with zeros.
+    ///
+    /// One key per *split*, not per pane: a split where two panes pinned independently would have the
+    /// second pin clobber the first's memory. No call site does that — only the Activity pane toggles,
+    /// and it's the sole toggling pane in its split.
+    func captureUnpinnedRatios() {
+        guard let name = splitView.autosaveName else { return }
+        let ratios = currentDividerRatios()
+        guard !ratios.isEmpty else { return }
+        UserDefaults.standard.set(ratios.map { Double($0) }, forKey: Self.unpinnedRatiosKey(forAutosaveName: name))
+    }
+
+    /// Capture the layout, but only for a split that *toggles* and is currently open — the shape both
+    /// paths that lose the layout without a collapse need (f-251): a teardown on a workspace switch, and
+    /// quitting. The guards are what keep it honest. A split that has never pinned anything (the
+    /// columns, browser, viewer and bottom-row splits) would only write a key nothing ever reads. The
+    /// second guard then covers both remaining splits: `activity` torn down *while shut* would
+    /// overwrite its good memory with the collapsed layout, and `terminals`, whose commands bar is
+    /// pinned permanently, is skipped forever — it has no open state to remember.
+    func captureUnpinnedRatiosIfOpen() {
+        guard hasHadPinnedPane, fixedThicknesses.allSatisfy({ $0 == nil }) else { return }
+        captureUnpinnedRatios()
+    }
+
+    /// Put back the layout captured before the pane was pinned (f-251). A no-op when nothing is stored
+    /// (the pane has never been open) or the stored ratios came from a differently-shaped split —
+    /// `applyDividerRatios` rejects a mismatched count — leaving the pane at its `minThickness` floor.
+    func restoreUnpinnedRatios() {
+        guard let name = splitView.autosaveName,
+              let raw = UserDefaults.standard.array(forKey: Self.unpinnedRatiosKey(forAutosaveName: name)) as? [Double]
+        else { return }
+        applyDividerRatios(raw.map { CGFloat($0) })
     }
 
     override func viewDidLayout() {

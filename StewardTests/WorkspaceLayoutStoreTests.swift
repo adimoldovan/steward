@@ -137,4 +137,31 @@ final class WorkspaceLayoutStoreTests: XCTestCase {
         WorkspaceLayoutStore.applyDefault(to: "not-on-screen", in: defaults)
         XCTAssertEqual(WorkspaceLayoutStore.defaultRatios(for: .columns, from: defaults), [0.3, 0.7])
     }
+
+    /// Resetting the layout has to forget the height a collapsed pane remembers reopening at (f-251),
+    /// or the reset is silently undone the next time Activity is expanded.
+    @MainActor
+    func testApplyDefaultForgetsTheRememberedOpenHeight() {
+        let name = SplitView.activityAutosaveName(for: "w1")
+        let key = SplitViewController.unpinnedRatiosKey(forAutosaveName: name)
+        WorkspaceLayoutStore.setDefaultRatios([0.8], for: .activity, in: defaults)
+        defaults.set([0.5], forKey: key)
+
+        WorkspaceLayoutStore.applyDefault(to: "w1", in: defaults)
+
+        XCTAssertNil(defaults.object(forKey: key))
+    }
+
+    /// Scoped to the workspace being reset — another workspace keeps its remembered height.
+    @MainActor
+    func testApplyDefaultLeavesOtherWorkspacesRememberedHeights() {
+        let other = SplitViewController.unpinnedRatiosKey(
+            forAutosaveName: SplitView.activityAutosaveName(for: "w2"))
+        WorkspaceLayoutStore.setDefaultRatios([0.8], for: .activity, in: defaults)
+        defaults.set([0.5], forKey: other)
+
+        WorkspaceLayoutStore.applyDefault(to: "w1", in: defaults)
+
+        XCTAssertNotNil(defaults.object(forKey: other))
+    }
 }

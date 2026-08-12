@@ -494,13 +494,12 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// have different structural identity, so every toggle would tear down and remount the file viewer
     /// and the issues/PRs panes underneath — the text editor included.
     ///
-    /// The dragged height is **not** remembered across a collapse. `minimumThickness`/`maximumThickness`
-    /// are required constraints, so pinning the pane shut moves the divider to the header height, and
-    /// that is what the autosave records; re-expanding restores it and the minimum clamps it back up. So
-    /// the pane reopens at `activityExpandedMinimum` every time rather than where it was left. Left as
-    /// is (f-251): giving it a memory means tracking the divider position ourselves and driving it
-    /// imperatively on expand, which is more machinery than a diagnostic pane earns. The autosave name
-    /// still exists so this split gets a distinct slot and is cleaned up with the workspace's others.
+    /// Pinning the pane shut would otherwise *forget* the height it was dragged to: the required
+    /// `maximumThickness` moves the divider to the header height, and that is what the autosave
+    /// records. So `SplitView` captures the split's ratios just before a pane pins — and, for the two
+    /// paths that lose them without a collapse, on teardown (a workspace switch) and at quit — then
+    /// re-applies them just after it unpins (f-251). The pane reopens where it was left, across
+    /// switches and launches, falling back to `activityExpandedMinimum` when it has never been open.
     private var middleColumn: some View {
         SplitView(
             axis: .vertical,
@@ -521,8 +520,8 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// `min == max`, so a fixed value would *clip* the label rather than grow for it.
     @ScaledMetric(relativeTo: .callout) private var activityHeaderHeight: CGFloat = 26
 
-    /// The height the Activity pane reopens at. Doubles as the floor it can be dragged to; sized to show
-    /// a few rows rather than the sliver a smaller minimum would reopen to (see `middleColumn`).
+    /// The floor the Activity pane can be dragged to, and the height it reopens at before it has ever
+    /// been dragged — sized to show a few rows rather than the sliver a smaller minimum would open to.
     private let activityExpandedMinimum: CGFloat = 160
 
     private var activityPane: some View {

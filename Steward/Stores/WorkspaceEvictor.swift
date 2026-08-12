@@ -82,6 +82,13 @@ enum WorkspaceEvictor {
         // Drop the workspace's files session and its persisted open files, so a later workspace
         // reusing the id doesn't inherit the deleted one's tabs (#38).
         files.evict(id)
+        // Detach its live splits first. The detail view is dismantled *after* this runs, and a split
+        // still carrying the deleted workspace's autosave name would write its frames — and, if the
+        // Activity pane was open, its remembered height (f-251) — straight back under an id that no
+        // longer exists, re-leaking exactly what the cleanup below reclaims.
+        for name in SplitView.persistedAutosaveNames(for: id) {
+            SplitViewController.liveController(forAutosaveName: name)?.splitView.autosaveName = nil
+        }
         // And reclaim its persisted split-layout keys (divider positions + seed flags) so they
         // don't linger in UserDefaults forever (#30).
         SplitView.evictPersistedLayout(for: id, from: defaults)

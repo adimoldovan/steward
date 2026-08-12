@@ -42,9 +42,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// AppKit calls this only once termination is approved, right before the process exits — the point
-    /// at which it's safe to spawn the restart relauncher (card-#115). A plain quit leaves
-    /// `relaunchPending` false, so this no-ops.
+    /// at which it's safe to spawn the restart relauncher (card-#115), and the last one at which an
+    /// open pane's height can be recorded (f-251). A plain quit leaves `relaunchPending` false, so only
+    /// the relaunch no-ops.
     func applicationWillTerminate(_ notification: Notification) {
+        // Nothing is torn down on the way out, so a pane left open at quit has to be recorded here or
+        // it would reopen at whatever it was last collapsed at (f-251).
+        SplitViewController.captureLiveUnpinnedRatios()
         AppRelauncher.performRelaunchIfPending()
     }
 }

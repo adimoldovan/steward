@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import Steward
 
@@ -45,6 +46,34 @@ final class WorkspaceEvictorTests: XCTestCase {
             files: files ?? WorkspaceFilesManager(defaults: defaults),
             defaults: defaults
         )
+    }
+
+    /// A live split for `id` must be *detached* by the eviction, or the detail view's teardown — which
+    /// runs after the delete — would write its frames and its remembered Activity height (f-251) back
+    /// under a workspace that no longer exists.
+    func testEvictionDetachesTheWorkspacesLiveSplits() {
+        let name = SplitView.activityAutosaveName(for: "gone")
+        let controller = SplitViewController()
+        controller.view.frame = NSRect(x: 0, y: 0, width: 400, height: 400)
+        for _ in 0..<2 {
+            let child = NSViewController()
+            child.view = NSView()
+            controller.addSplitViewItem(NSSplitViewItem(viewController: child))
+        }
+        controller.splitView.autosaveName = name
+        controller.view.layoutSubtreeIfNeeded() // registers it as live
+        // A real autosave name writes to `UserDefaults.standard`, which the eviction under test only
+        // reaches through the throwaway suite — so on a *regressed* run, the one this test exists to
+        // catch, the frames would be left in the real app domain. Clean up by construction.
+        addTeardownBlock { @MainActor in
+            controller.splitView.autosaveName = nil
+            UserDefaults.standard.removeObject(forKey: SplitView.autosaveFramesKey(for: name))
+        }
+        XCTAssertNotNil(SplitViewController.liveController(forAutosaveName: name))
+
+        evict("gone")
+
+        XCTAssertNil(controller.splitView.autosaveName)
     }
 
     /// Seed every split-layout key a live workspace accumulates — an autosave frame blob and a

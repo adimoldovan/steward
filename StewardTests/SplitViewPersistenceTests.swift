@@ -28,6 +28,7 @@ final class SplitViewPersistenceTests: XCTestCase {
     private func seedLayout(for id: Workspace.ID) {
         for name in SplitView.persistedAutosaveNames(for: id) {
             defaults.set(Data([1, 2, 3]), forKey: SplitView.autosaveFramesKey(for: name))
+            defaults.set([0.5], forKey: SplitViewController.unpinnedRatiosKey(forAutosaveName: name))
             defaults.set(true, forKey: SplitViewController.seedKeyPrefix(forAutosaveName: name) + "2")
         }
     }
@@ -41,6 +42,8 @@ final class SplitViewPersistenceTests: XCTestCase {
         for name in SplitView.persistedAutosaveNames(for: "a") {
             XCTAssertNil(defaults.object(forKey: SplitView.autosaveFramesKey(for: name)),
                          "autosave frames for \(name) should be removed")
+            XCTAssertNil(defaults.object(forKey: SplitViewController.unpinnedRatiosKey(forAutosaveName: name)),
+                         "remembered pre-pin ratios for \(name) should be removed")
             XCTAssertNil(defaults.object(forKey: SplitViewController.seedKeyPrefix(forAutosaveName: name) + "2"),
                          "seed flag for \(name) should be removed")
         }
@@ -56,6 +59,8 @@ final class SplitViewPersistenceTests: XCTestCase {
         for name in SplitView.persistedAutosaveNames(for: "b") {
             XCTAssertNotNil(defaults.object(forKey: SplitView.autosaveFramesKey(for: name)),
                             "workspace b's autosave frames for \(name) must survive")
+            XCTAssertNotNil(defaults.object(forKey: SplitViewController.unpinnedRatiosKey(forAutosaveName: name)),
+                            "workspace b's pre-pin ratios for \(name) must survive")
             XCTAssertNotNil(defaults.object(forKey: SplitViewController.seedKeyPrefix(forAutosaveName: name) + "2"),
                             "workspace b's seed flag for \(name) must survive")
         }
