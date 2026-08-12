@@ -33,9 +33,14 @@ enum GitProcess {
     /// read-only commands here that's equivalent — git closes stdout on exit, so the final bytes arrive
     /// at once — trading the old unbounded-hang risk for a bounded one that only an fd-inheriting git
     /// child (an external diff/textconv driver outliving git while holding the pipe) could ever hit.
+    ///
+    /// `attributedTo`, when non-nil, is the workspace the Activity pane files this launch under rather
+    /// than `directory` — see `ProcessRunner.Configuration.attributionDirectory`. It changes nothing
+    /// about the launch itself.
     static func run(
         _ arguments: [String],
         in directory: URL,
+        attributedTo workspaceRoot: URL? = nil,
         mergingStandardError: Bool = false,
         environment: [String: String]? = nil
     ) async -> (status: Int32, stdout: Data)? {
@@ -43,6 +48,7 @@ enum GitProcess {
             executableURL: URL(fileURLWithPath: "/usr/bin/git"),
             arguments: arguments,
             directory: directory,
+            attributionDirectory: workspaceRoot,
             environment: environment,
             standardError: mergingStandardError ? .mergeIntoStdout : .discard
         ))

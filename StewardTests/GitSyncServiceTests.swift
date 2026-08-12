@@ -113,7 +113,7 @@ final class GitSyncServiceTests: XCTestCase {
         // Before fetch the clone hasn't seen origin's new commit.
         XCTAssertEqual(try gitOutput(["rev-list", "--count", "HEAD..origin/main"], in: clone), "0")
 
-        let result = await GitSyncService.fetch(in: clone)
+        let result = await GitSyncService.fetch(in: clone, attributedTo: clone)
         guard case .success = result else {
             return XCTFail("Expected .success fetching from origin, got \(result)")
         }
@@ -133,7 +133,7 @@ final class GitSyncServiceTests: XCTestCase {
         try commitLocally("only\n", in: repo)
         try git(["remote", "add", "origin", path("does-not-exist").path], in: repo)
 
-        let result = await GitSyncService.fetch(in: repo)
+        let result = await GitSyncService.fetch(in: repo, attributedTo: repo)
         guard case .failure(let failure) = result else {
             return XCTFail("Expected .failure fetching an unreachable remote, got \(result)")
         }
@@ -147,7 +147,7 @@ final class GitSyncServiceTests: XCTestCase {
         let (clone, publisher, _) = try makeOriginAndClone()
         try commitLocally("pushed\n", in: clone)
 
-        let result = await GitSyncService.push(in: clone)
+        let result = await GitSyncService.push(in: clone, attributedTo: clone)
         guard case .success = result else {
             return XCTFail("Expected .success pushing to origin, got \(result)")
         }
@@ -164,7 +164,7 @@ final class GitSyncServiceTests: XCTestCase {
         try commitLocally("local\n", in: clone)
         try advanceOrigin(publisher, contents: "remote\n")
 
-        let result = await GitSyncService.push(in: clone)
+        let result = await GitSyncService.push(in: clone, attributedTo: clone)
         guard case .failure(let failure) = result else {
             return XCTFail("Expected .failure for a rejected push, got \(result)")
         }
@@ -183,7 +183,7 @@ final class GitSyncServiceTests: XCTestCase {
         // Remote exists, but the branch never got an upstream (`push -u`), so `git push` refuses.
         try git(["remote", "add", "origin", origin.path], in: repo)
 
-        let result = await GitSyncService.push(in: repo)
+        let result = await GitSyncService.push(in: repo, attributedTo: repo)
         guard case .failure(let failure) = result else {
             return XCTFail("Expected .failure pushing with no upstream, got \(result)")
         }
@@ -197,7 +197,7 @@ final class GitSyncServiceTests: XCTestCase {
         let (clone, publisher, _) = try makeOriginAndClone()
         try advanceOrigin(publisher, contents: "v2\n")
 
-        let result = await GitSyncService.pull(in: clone)
+        let result = await GitSyncService.pull(in: clone, attributedTo: clone)
         guard case .success = result else {
             return XCTFail("Expected .success pulling a fast-forward, got \(result)")
         }
@@ -212,7 +212,7 @@ final class GitSyncServiceTests: XCTestCase {
         try commitLocally("local\n", in: clone)
         try advanceOrigin(publisher, contents: "remote\n")
 
-        let result = await GitSyncService.pull(in: clone)
+        let result = await GitSyncService.pull(in: clone, attributedTo: clone)
         guard case .failure(let failure) = result else {
             return XCTFail("Expected .failure pulling a diverged branch, got \(result)")
         }
@@ -229,7 +229,7 @@ final class GitSyncServiceTests: XCTestCase {
         try configureIdentity(in: repo)
         try commitLocally("only\n", in: repo)
 
-        let result = await GitSyncService.pull(in: repo)
+        let result = await GitSyncService.pull(in: repo, attributedTo: repo)
         guard case .failure(let failure) = result else {
             return XCTFail("Expected .failure pulling with no upstream, got \(result)")
         }

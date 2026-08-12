@@ -53,6 +53,23 @@ final class GitDiffReaderTests: XCTestCase {
         DiffSource(repositoryRoot: tempDir, path: path, staged: staged, untracked: untracked)
     }
 
+    /// The Activity-pane entries recorded for `directory`, polled because the recorder hands off to the
+    /// main actor without awaiting. `expecting: 0` returns at once, for asserting a directory stayed
+    /// empty — sound because `read` awaits every launch it makes before returning, so by then nothing
+    /// of its own is still in flight.
+    private func recordedEntries(
+        for directory: URL, expecting: Int = 1
+    ) async throws -> [ActivityEntry] {
+        let key = ActivityLog.key(for: directory)
+        var landed = false
+        for _ in 0..<100 where !landed {
+            landed = await MainActor.run { ActivityLog.shared.entries(forKey: key).count >= expecting }
+            if !landed { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        if !landed { XCTFail("timed out waiting for \(expecting) activity entries") }
+        return await MainActor.run { ActivityLog.shared.entries(forKey: key) }
+    }
+
     /// Unwrap the unified-diff text, failing on `.empty`/`.failed`.
     private func diffText(_ result: GitDiffResult, file: StaticString = #filePath, line: UInt = #line) throws -> String {
         guard case .diff(let text) = result else {
@@ -64,12 +81,38 @@ final class GitDiffReaderTests: XCTestCase {
 
     // MARK: - Tests
 
+    /// A workspace nested inside a larger repo: the diff runs in the repository root (git resolves the
+    /// pathspec against it) but the Activity pane has to file it under the workspace whose pane opened
+    /// it, or the pane silently omits every diff read (f-250).
+    func testDiffIsRecordedAgainstTheWorkspaceRatherThanTheRepositoryRoot() async throws {
+        try makeRepoWithBaseline()
+        try write("baseline\n", to: "packages/app/nested.txt")
+        try git(["add", "-A"])
+        try git(["commit", "-qm", "nested"])
+        try write("changed\n", to: "packages/app/nested.txt")
+        let repositoryRoot = tempDir!
+        let workspace = repositoryRoot.appendingPathComponent("packages/app", isDirectory: true)
+
+        let result = await GitDiffReader.read(
+            source("packages/app/nested.txt", staged: false), attributedTo: workspace)
+        // A failed read launches git a *second* time to recover its stderr, so the count below only
+        // pins one launch if this one succeeded.
+        guard case .diff = result else { return XCTFail("expected a diff, got \(result)") }
+
+        let recorded = try await recordedEntries(for: workspace)
+        XCTAssertEqual(recorded.count, 1)
+        XCTAssertTrue(recorded.first?.command.hasPrefix("git diff") == true)
+        let atRepositoryRoot = try await recordedEntries(for: repositoryRoot, expecting: 0)
+        XCTAssertTrue(atRepositoryRoot.isEmpty)
+    }
+
     /// The working-tree diff of a modified tracked file shows the removed and added lines.
     func testWorkingTreeDiffOfModifiedFile() async throws {
         try makeRepoWithBaseline()
         try write("changed\n", to: "tracked.txt")
 
-        let text = try diffText(await GitDiffReader.read(source("tracked.txt", staged: false)))
+        let text = try diffText(
+            await GitDiffReader.read(source("tracked.txt", staged: false), attributedTo: tempDir))
 
         XCTAssertTrue(text.contains("-baseline"), "diff should show the removed line: \(text)")
         XCTAssertTrue(text.contains("+changed"), "diff should show the added line: \(text)")
@@ -82,10 +125,11 @@ final class GitDiffReaderTests: XCTestCase {
         try write("staged change\n", to: "tracked.txt")
         try git(["add", "tracked.txt"])
 
-        let staged = try diffText(await GitDiffReader.read(source("tracked.txt", staged: true)))
+        let staged = try diffText(
+            await GitDiffReader.read(source("tracked.txt", staged: true), attributedTo: tempDir))
         XCTAssertTrue(staged.contains("+staged change"), "staged diff should show the change: \(staged)")
 
-        let working = await GitDiffReader.read(source("tracked.txt", staged: false))
+        let working = await GitDiffReader.read(source("tracked.txt", staged: false), attributedTo: tempDir)
         XCTAssertEqual(working, .empty, "nothing is left unstaged")
     }
 
@@ -98,11 +142,13 @@ final class GitDiffReaderTests: XCTestCase {
         try git(["add", "tracked.txt"])
         try write("further change\n", to: "tracked.txt")
 
-        let staged = try diffText(await GitDiffReader.read(source("tracked.txt", staged: true)))
+        let staged = try diffText(
+            await GitDiffReader.read(source("tracked.txt", staged: true), attributedTo: tempDir))
         XCTAssertTrue(staged.contains("+staged change"), "staged side shows the staged hunk: \(staged)")
         XCTAssertFalse(staged.contains("further change"), "staged side must not show the unstaged hunk: \(staged)")
 
-        let working = try diffText(await GitDiffReader.read(source("tracked.txt", staged: false)))
+        let working = try diffText(
+            await GitDiffReader.read(source("tracked.txt", staged: false), attributedTo: tempDir))
         XCTAssertTrue(working.contains("+further change"), "working side shows the unstaged hunk: \(working)")
         XCTAssertFalse(working.contains("+staged change"), "working side must not show the staged hunk: \(working)")
     }
@@ -113,7 +159,8 @@ final class GitDiffReaderTests: XCTestCase {
         try makeRepoWithBaseline()
         try git(["mv", "tracked.txt", "renamed.txt"])
 
-        let text = try diffText(await GitDiffReader.read(source("renamed.txt", staged: true)))
+        let text = try diffText(
+            await GitDiffReader.read(source("renamed.txt", staged: true), attributedTo: tempDir))
 
         XCTAssertTrue(text.contains("renamed.txt"), "rename diff should reference the destination: \(text)")
     }
@@ -124,7 +171,8 @@ final class GitDiffReaderTests: XCTestCase {
         try makeRepoWithBaseline()
         try write("brand new\n", to: "fresh.txt")
 
-        let text = try diffText(await GitDiffReader.read(source("fresh.txt", staged: false, untracked: true)))
+        let text = try diffText(await GitDiffReader.read(
+            source("fresh.txt", staged: false, untracked: true), attributedTo: tempDir))
 
         XCTAssertTrue(text.contains("+brand new"), "untracked diff should show the file as added: \(text)")
     }
@@ -133,7 +181,7 @@ final class GitDiffReaderTests: XCTestCase {
     func testUnchangedFileIsEmpty() async throws {
         try makeRepoWithBaseline()
 
-        let result = await GitDiffReader.read(source("tracked.txt", staged: false))
+        let result = await GitDiffReader.read(source("tracked.txt", staged: false), attributedTo: tempDir)
 
         XCTAssertEqual(result, .empty)
     }
@@ -142,7 +190,7 @@ final class GitDiffReaderTests: XCTestCase {
     /// empty diff, so the viewer can show its "unavailable" state — and the `.failed` case carries a
     /// non-empty message (git's own, or the generic fallback) so the viewer shows *why* (f-184).
     func testNonRepositoryFails() async {
-        let result = await GitDiffReader.read(source("tracked.txt", staged: false))
+        let result = await GitDiffReader.read(source("tracked.txt", staged: false), attributedTo: tempDir)
 
         guard case .failed(let message) = result else {
             return XCTFail("expected .failed, got \(result)")

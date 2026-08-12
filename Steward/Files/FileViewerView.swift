@@ -40,8 +40,10 @@ enum EditorPreferences {
 /// *active* tab. The browser lets a folder row be selected, but only files open, so a directory
 /// active tab shows a "this is a folder" empty state — and an empty tab set shows the no-file state.
 struct FileViewerView: View {
-    /// The workspace root. Only forwarded to the markdown preview (f-206), as the bound on what a
-    /// rendered document can reach: no image outside it is served, no link out of it opens.
+    /// The workspace root. Forwarded to the markdown preview (f-206), as the bound on what a rendered
+    /// document can reach — no image outside it is served, no link out of it opens — and to `DiffPane`,
+    /// which needs it to attribute its git reads to this workspace rather than the repository they run
+    /// in (f-250).
     let root: URL
 
     /// The open tabs and which is active, shared with `FileBrowserView`. Single-click opens/replaces
@@ -298,7 +300,7 @@ struct FileViewerView: View {
         // document and its `NSTextStorage` stay alive in `FileDocumentStore`, so a switch re-attaches
         // an in-memory buffer (no re-read, no re-decode) and only re-parses tree-sitter (#21).
         if case .diff(let source) = tabs.active {
-            DiffPane(source: source, changeToken: changeToken)
+            DiffPane(source: source, root: root, changeToken: changeToken)
                 .id(source)
         } else {
             fileContent

@@ -31,27 +31,27 @@ struct ActivityEntry: Identifiable, Sendable {
 /// The in-memory record of every command Steward ran on a workspace's behalf (f-242) — auto-pull, the
 /// git status/branch/diff reads, worktree creation, and the `gh`/`fizzy` calls behind the issues, cards,
 /// PR, and CI panes. `ProcessRunner.run` is the one chokepoint they all funnel through, so recording
-/// there covers every caller with no call-site changes.
+/// there covers every caller for free — only the handful that run outside the workspace they belong to
+/// say anything about it (see the attribution note below).
 ///
-/// **Attribution is by working directory.** A launch is filed under `Configuration.directory`, which for
-/// almost every git/`gh`/`fizzy` call is the workspace root the work was done for — so the pane reads
-/// back its own workspace's entries by root URL with nothing threaded through the call sites. The
-/// directory isn't stored per entry because it's the key: every row in a pane ran in the same place, so
-/// showing it would be a constant column.
+/// **Attribution is by working directory**, unless the launch names another. A launch is filed under
+/// `Configuration.directory`, which for almost every git/`gh`/`fizzy` call is the workspace root the work
+/// was done for — so the pane reads back its own workspace's entries by root URL with nothing threaded
+/// through the call sites. The directory isn't stored per entry because it's the key: every row in a pane
+/// ran in the same place, so showing it would be a constant column.
 ///
-/// Three cases don't land where you might expect, all of them a command running somewhere other than the
-/// workspace root:
-/// - A launch with **no directory** (the `ExternalApps` launchers) is dropped — no workspace to file it
-///   under.
+/// A launch that runs somewhere other than the workspace root either names the workspace it belongs to
+/// — `Configuration.attributionDirectory`, which documents the rule and which of git's readers set it
+/// (f-250) — or lands where it ran:
+/// - A launch with **neither a directory nor an attribution** (the `ExternalApps` launchers) is dropped
+///   — no workspace to file it under.
 /// - **`git worktree add`** runs in the parent repo, so it files under the parent, not the worktree it
 ///   creates.
-/// - **A workspace that is a subdirectory of a larger repo** (`GitStatusReader` supports this) splits in
-///   two: `git status` and the `gh`/`fizzy` calls run in the workspace root and show up, while
-///   `GitDiffReader` and `GitStageService` run in the *repository* root and file under that instead — so
-///   the pane lists the status and CLI reads and silently omits the diff and stage ones. Left as-is
-///   (f-250): those two readers *need* the repository root as their cwd — git resolves their pathspecs
-///   against it — so fixing this means attributing a launch explicitly rather than inferring it from
-///   the directory, which is more than a logging feature should reach for on its own.
+///
+/// The readers that do name one (`GitDiffReader`, `GitStageService`, `GitSyncService`, all running in
+/// the repository root of a workspace that may sit below it) take `attributedTo` as a **required**
+/// argument, rather than one defaulting to the cwd: forgetting it would cost a pane its diff, stage,
+/// and sync rows while leaving it looking like it works, which is not a failure anyone reports.
 ///
 /// **Captured output can carry a credential, so it's redacted.** Steward passes no secret in an argument
 /// or an environment variable (the one credential the app holds, the Linear API key, goes over
@@ -140,12 +140,13 @@ final class ActivityLog: ObservableObject {
     /// Path key for a directory, resolved so the *same* directory reached two ways lands in one ring.
     /// Called off the main thread (from the `nonisolated` recorder) and once per pane, never per render:
     /// it hits the filesystem, and `record` runs for *every* subprocess whether a pane is open or not.
-    /// It has to be: the panes and `git status` pass the workspace root as configured, while
-    /// `GitDiffReader` and `GitStageService` pass the repository root from `git rev-parse
-    /// --show-toplevel`, and git returns the **physical** path. For a workspace reached through a
-    /// symlink (`~/code` → an external volume, anything under `/tmp`) those two spellings differ, so
-    /// without resolving here the pane would list the status reads and silently omit every diff and
-    /// stage — while the second spelling burned an LRU slot nothing could read.
+    /// Kept because two spellings of one directory would otherwise split into two rings, and the pane
+    /// reads only the one it asks for — showing a workspace missing a whole category of command while
+    /// looking like it works. The case that proved it: keys taken from a path git reported (`rev-parse
+    /// --show-toplevel` returns the **physical** one) against a workspace root reached through a
+    /// symlink (`~/code` → an external volume, anything under `/tmp`). Attribution now keeps those
+    /// particular launches on the workspace's own spelling, so this is insurance rather than a live
+    /// pairing — at one `realpath` per spawn, nothing beside the spawn.
     ///
     /// Safe for a remote workspace: an OrbStack bridge path (`~/OrbStack/<machine>/…`) is a real mount,
     /// not a symlink, so resolving leaves it exactly as it is.
@@ -164,11 +165,12 @@ final class ActivityLog: ObservableObject {
         startedAt: Date,
         endedAt: Date = Date()
     ) {
-        // No directory means no workspace to file it under — see the attribution note above.
-        guard let directory = configuration.directory else { return }
+        // The workspace this belongs to: the one the launch names, else the one it runs in. Neither
+        // means there's nothing to file it under — see the attribution note above.
+        guard let workspace = configuration.attributionDirectory ?? configuration.directory else { return }
         // Resolved here, on the cooperative pool, so the main actor never does filesystem work for a
         // command nobody may ever look at.
-        let key = key(for: directory)
+        let key = key(for: workspace)
         let entry = ActivityEntry(
             startedAt: startedAt,
             duration: endedAt.timeIntervalSince(startedAt),

@@ -47,6 +47,18 @@ enum ProcessRunner {
         var arguments: [String]
         /// Working directory, or `nil` to inherit the app's.
         var directory: URL?
+        /// Workspace the launch is *recorded against* in the Activity pane (f-250) when that isn't
+        /// where it runs — the canonical statement of this rule; elsewhere points here. `nil`, the
+        /// default, files it under `directory`, which for almost every command is the workspace root
+        /// the work was done for. The exceptions run in the **repository** root instead: `GitDiffReader`
+        /// and `GitStageService` have to (their pathspecs come from `git status`, and git resolves those
+        /// against the repository root), and `GitSyncService` is handed the same root by the
+        /// changed-files pane. For a workspace that is a subdirectory of a larger repo the repository
+        /// root and the workspace root are different directories, and filing under the former hides
+        /// those commands from the only pane that would show them — leaving one that looks like it
+        /// works and just omits a category. Affects the recording only; the process still runs in
+        /// `directory`.
+        var attributionDirectory: URL?
         /// Extra environment layered *onto* the inherited process environment (so PATH and the like
         /// survive) rather than replacing it. `nil` inherits unchanged.
         var environment: [String: String]?
@@ -66,6 +78,7 @@ enum ProcessRunner {
             executableURL: URL,
             arguments: [String],
             directory: URL? = nil,
+            attributionDirectory: URL? = nil,
             environment: [String: String]? = nil,
             timeout: TimeInterval? = nil,
             standardInput: StandardInput = .inherit,
@@ -76,6 +89,7 @@ enum ProcessRunner {
             self.executableURL = executableURL
             self.arguments = arguments
             self.directory = directory
+            self.attributionDirectory = attributionDirectory
             self.environment = environment
             self.timeout = timeout
             self.standardInput = standardInput

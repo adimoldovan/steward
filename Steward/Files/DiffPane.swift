@@ -68,6 +68,12 @@ struct QuickLookPreview: NSViewRepresentable {
 /// state rather than briefly showing the previous file's diff.
 struct DiffPane: View {
     let source: DiffSource
+
+    /// Workspace root, passed to the reader purely as the Activity pane's attribution: the diff itself
+    /// runs in `source.repositoryRoot`, a *different* directory when the workspace is a subdirectory of
+    /// a larger repo (see `ProcessRunner.Configuration.attributionDirectory`).
+    let root: URL
+
     let changeToken: Int
 
     @State private var state: LoadState = .loading
@@ -87,7 +93,7 @@ struct DiffPane: View {
             // the frequent change-token bumps (git rewrites `.git/` constantly) don't flash the view
             // blank. A new `DiffSource` instead resets the state, via the parent's `.id(source)`.
             .task(id: changeToken) {
-                let result = await GitDiffReader.read(source)
+                let result = await GitDiffReader.read(source, attributedTo: root)
                 // A newer change token cancels this task and starts a fresh read; bail before
                 // assigning so a slower, now-superseded read can't overwrite newer diff state with a
                 // stale result. The superseded read's git process is signalled to terminate (#35, see

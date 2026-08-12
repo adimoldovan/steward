@@ -35,13 +35,17 @@ enum GitPullService {
     }
 
     /// Fast-forward-pull `repo`'s current branch from its upstream. See the type doc for the
-    /// eligibility rules and why each maps to a given `Outcome`.
-    static func pull(in repo: URL) async -> Outcome {
+    /// eligibility rules and why each maps to a given `Outcome`. `attributedTo` names the workspace for
+    /// the Activity pane when the pull runs somewhere else (see
+    /// `ProcessRunner.Configuration.attributionDirectory`); the auto-pull passes nothing, since it
+    /// already runs in the workspace.
+    static func pull(in repo: URL, attributedTo workspaceRoot: URL? = nil) async -> Outcome {
         // Preflight: does the current branch track an upstream? A non-zero exit means detached HEAD or
         // no tracking information — either way there's nothing to fast-forward, so skip silently rather
         // than letting `git pull` emit its own "no tracking information" error.
         let upstream = await GitProcess.run(
-            ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], in: repo)
+            ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], in: repo,
+            attributedTo: workspaceRoot)
         guard let upstream, upstream.status == 0 else { return .skipped }
 
         // The `-c http.lowSpeed*` globals cap an HTTPS transfer that stalls below 1 byte/s for 15s, the
@@ -50,7 +54,8 @@ enum GitPullService {
         // the workspace stuck in-flight. (Interactive prompts are separately defeated by the env.)
         let result = await GitProcess.run(
             ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=15", "pull", "--ff-only"],
-            in: repo, mergingStandardError: true, environment: Self.nonInteractiveEnvironment())
+            in: repo, attributedTo: workspaceRoot, mergingStandardError: true,
+            environment: Self.nonInteractiveEnvironment())
         // Neutral "Could not pull" framing (not "auto-pull"): this message is surfaced both by the
         // auto-pull's sidebar tooltip and, verbatim, by the manual Pull's alert (f-176). The auto-pull
         // indicator already conveys the "automatic" context on its own.

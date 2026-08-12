@@ -121,9 +121,9 @@ final class ActivityLogTests: XCTestCase {
     }
 
     func testASymlinkedPathSharesTheRingWithItsPhysicalPath() throws {
-        // `git status` is passed the workspace root as configured; `GitDiffReader` and
-        // `GitStageService` are passed `git rev-parse --show-toplevel`, which is the *physical* path.
-        // Filed under two keys, the pane would list the status reads and silently omit every diff.
+        // Two spellings of one directory must not split into two rings: the pane reads only the one it
+        // asks for, so the other's rows go missing from a pane that still looks like it works — how the
+        // physical-path keys of the pre-f-250 diff and stage reads went unnoticed.
         let link = directory("link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
         defer { try? FileManager.default.removeItem(at: link) }
@@ -149,6 +149,25 @@ final class ActivityLogTests: XCTestCase {
         // so a global "nothing at all" assertion would be flaky rather than strict.
         XCTAssertFalse(
             ActivityLog.shared.recordedDirectories.contains { $0.contains(root.lastPathComponent) })
+    }
+
+    func testAttributionDirectoryOverridesTheWorkingDirectory() async throws {
+        // What `GitDiffReader`/`GitStageService`/`GitSyncService` do (f-250): run in the repository
+        // root, belong to a workspace nested inside it.
+        let repositoryRoot = directory("repo")
+        ActivityLog.record(
+            configuration: ProcessRunner.Configuration(
+                executableURL: URL(fileURLWithPath: "/usr/bin/git"),
+                arguments: ["diff"],
+                directory: repositoryRoot,
+                attributionDirectory: root),
+            outcome: .completed(status: 0, stdout: Data(), stderr: Data()),
+            startedAt: Date())
+
+        let entries = await waitForEntries(count: 1)
+        XCTAssertEqual(entries.map(\.command), ["git diff"])
+        // And nothing under the directory it actually ran in, which no pane could read.
+        XCTAssertTrue(sharedEntries(in: repositoryRoot).isEmpty)
     }
 
     func testLeastRecentlyUsedDirectoryIsDroppedPastTheCap() {

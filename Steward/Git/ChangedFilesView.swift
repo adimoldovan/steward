@@ -224,9 +224,15 @@ struct ChangedFilesView: View {
         .modifier(BranchHeaderContextMenu(
             enabled: isNamedBranch,
             inFlight: branchActionInFlight,
-            onFetch: { perform(tracksProgress: true) { await GitSyncService.fetch(in: $0) } },
-            onPull: { perform(tracksProgress: true) { await GitSyncService.pull(in: $0) } },
-            onPush: { perform(tracksProgress: true) { await GitSyncService.push(in: $0) } }))
+            onFetch: {
+                perform(tracksProgress: true) { await GitSyncService.fetch(in: $0, attributedTo: root) }
+            },
+            onPull: {
+                perform(tracksProgress: true) { await GitSyncService.pull(in: $0, attributedTo: root) }
+            },
+            onPush: {
+                perform(tracksProgress: true) { await GitSyncService.push(in: $0, attributedTo: root) }
+            }))
     }
 
     /// A pill showing how many local commits haven't been pushed to the upstream (#81): an up-arrow
@@ -391,9 +397,9 @@ struct ChangedFilesView: View {
             guard let repositoryRoot = result.repositoryRoot else { return }
             onOpenSource(status.url(under: repositoryRoot))
         case .stage:
-            perform { await GitStageService.stage(path: status.path, in: $0) }
+            perform { await GitStageService.stage(path: status.path, in: $0, attributedTo: root) }
         case .unstage:
-            perform { await GitStageService.unstage(path: status.path, in: $0) }
+            perform { await GitStageService.unstage(path: status.path, in: $0, attributedTo: root) }
         case .discard:
             pendingDiscard = PendingDiscard(status: status, staged: staged)
         }
@@ -401,14 +407,20 @@ struct ChangedFilesView: View {
 
     /// Run the confirmed discard for `pending`.
     private func confirmDiscard(_ pending: PendingDiscard) {
-        perform { await GitStageService.discard(pending.status, staged: pending.staged, in: $0) }
+        perform {
+            await GitStageService.discard(
+                pending.status, staged: pending.staged, in: $0, attributedTo: root)
+        }
     }
 
     /// Run a git action against the repository root, then either force a status re-read (success) or
-    /// surface its message (failure). A no-op if the root isn't known yet — actions only originate from
-    /// rows or the branch header, which exist only once a status read has found the root. Pass
-    /// `tracksProgress` for the slow branch-header network actions (fetch/pull/push, f-176) so
-    /// `branchActionInFlight` drives the header spinner and disables the menu while one runs.
+    /// surface its message (failure). Every action here runs in the repository root — the stage and
+    /// discard ones need it as their cwd for git to resolve their paths — so each call site also passes
+    /// `root`, the workspace, as its Activity-pane attribution (see
+    /// `ProcessRunner.Configuration.attributionDirectory`). A no-op if the repository root isn't known
+    /// yet — actions only originate from rows or the branch header, which exist only once a status read
+    /// has found it. Pass `tracksProgress` for the slow branch-header network actions (fetch/pull/push,
+    /// f-176) so `branchActionInFlight` drives the header spinner and disables the menu while one runs.
     private func perform(
         tracksProgress: Bool = false,
         _ operation: @escaping (URL) async -> Result<Void, GitActionError>

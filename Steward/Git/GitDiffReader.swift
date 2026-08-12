@@ -18,11 +18,15 @@ enum GitDiffResult: Equatable {
 /// (`git diff --staged`), or — for an untracked file, which plain `git diff` ignores — a
 /// `--no-index` comparison against `/dev/null` so the whole file shows as added. Always scoped to
 /// the single path, and run from the repository root so the relative path resolves.
+///
+/// `attributedTo` is the workspace the diff was opened from, which equals the repository root only when
+/// the workspace *is* the repository — see `ProcessRunner.Configuration.attributionDirectory`.
 enum GitDiffReader {
-    static func read(_ source: DiffSource) async -> GitDiffResult {
-        let result = await GitProcess.run(arguments(for: source), in: source.repositoryRoot)
+    static func read(_ source: DiffSource, attributedTo workspaceRoot: URL) async -> GitDiffResult {
+        let result = await GitProcess.run(
+            arguments(for: source), in: source.repositoryRoot, attributedTo: workspaceRoot)
         guard let result, isSuccess(result.status, source: source) else {
-            return .failed(await failureMessage(for: source))
+            return .failed(await failureMessage(for: source, attributedTo: workspaceRoot))
         }
         let text = String(decoding: result.stdout, as: UTF8.self)
         return text.isEmpty ? .empty : .diff(text)
@@ -32,9 +36,12 @@ enum GitDiffReader {
     /// folded into stdout. Only reached after a failure, so the happy path never merges — a warning on
     /// stderr can't corrupt a good diff. Falls back to a generic line when git wrote nothing to stderr
     /// or couldn't be launched at all.
-    private static func failureMessage(for source: DiffSource) async -> String {
+    private static func failureMessage(
+        for source: DiffSource, attributedTo workspaceRoot: URL
+    ) async -> String {
         let result = await GitProcess.run(
-            arguments(for: source), in: source.repositoryRoot, mergingStandardError: true)
+            arguments(for: source), in: source.repositoryRoot, attributedTo: workspaceRoot,
+            mergingStandardError: true)
         let text = (result.map { String(decoding: $0.stdout, as: UTF8.self) } ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? "git couldn't produce a diff for this file." : text

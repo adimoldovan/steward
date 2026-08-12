@@ -97,7 +97,7 @@ final class GitStageServiceTests: XCTestCase {
     func testStageModifiedFile() async throws {
         try write("changed\n", to: "tracked.txt")
 
-        let result = await GitStageService.stage(path: "tracked.txt", in: repo)
+        let result = await GitStageService.stage(path: "tracked.txt", in: repo, attributedTo: repo)
 
         assertSuccess(result)
         XCTAssertEqual(try status(), "M  tracked.txt")
@@ -107,7 +107,7 @@ final class GitStageServiceTests: XCTestCase {
     func testStageUntrackedFile() async throws {
         try write("new\n", to: "new.txt")
 
-        let result = await GitStageService.stage(path: "new.txt", in: repo)
+        let result = await GitStageService.stage(path: "new.txt", in: repo, attributedTo: repo)
 
         assertSuccess(result)
         XCTAssertEqual(try status(), "A  new.txt")
@@ -117,7 +117,7 @@ final class GitStageServiceTests: XCTestCase {
     func testStageDeletedFile() async throws {
         try FileManager.default.removeItem(at: repo.appendingPathComponent("tracked.txt"))
 
-        let result = await GitStageService.stage(path: "tracked.txt", in: repo)
+        let result = await GitStageService.stage(path: "tracked.txt", in: repo, attributedTo: repo)
 
         assertSuccess(result)
         XCTAssertEqual(try status(), "D  tracked.txt")
@@ -131,7 +131,7 @@ final class GitStageServiceTests: XCTestCase {
         try write("changed\n", to: "tracked.txt")
         try git(["add", "tracked.txt"], in: repo)
 
-        let result = await GitStageService.unstage(path: "tracked.txt", in: repo)
+        let result = await GitStageService.unstage(path: "tracked.txt", in: repo, attributedTo: repo)
 
         assertSuccess(result)
         XCTAssertEqual(try status(), " M tracked.txt")
@@ -143,7 +143,7 @@ final class GitStageServiceTests: XCTestCase {
         try write("new\n", to: "new.txt")
         try git(["add", "new.txt"], in: repo)
 
-        let result = await GitStageService.unstage(path: "new.txt", in: repo)
+        let result = await GitStageService.unstage(path: "new.txt", in: repo, attributedTo: repo)
 
         assertSuccess(result)
         XCTAssertEqual(try status(), "?? new.txt")
@@ -157,7 +157,7 @@ final class GitStageServiceTests: XCTestCase {
         try write("changed\n", to: "tracked.txt")
         let status = GitFileStatus(kind: .modified, path: "tracked.txt", originalPath: nil)
 
-        let result = await GitStageService.discard(status, staged: false, in: repo)
+        let result = await GitStageService.discard(status, staged: false, in: repo, attributedTo: repo)
 
         assertSuccess(result)
         XCTAssertEqual(try self.status(), "")
@@ -169,7 +169,7 @@ final class GitStageServiceTests: XCTestCase {
         try FileManager.default.removeItem(at: repo.appendingPathComponent("tracked.txt"))
         let status = GitFileStatus(kind: .deleted, path: "tracked.txt", originalPath: nil)
 
-        let result = await GitStageService.discard(status, staged: false, in: repo)
+        let result = await GitStageService.discard(status, staged: false, in: repo, attributedTo: repo)
 
         assertSuccess(result)
         XCTAssertEqual(try self.status(), "")
@@ -181,7 +181,7 @@ final class GitStageServiceTests: XCTestCase {
         try write("junk\n", to: "junk.txt")
         let status = GitFileStatus(kind: .untracked, path: "junk.txt", originalPath: nil)
 
-        let result = await GitStageService.discard(status, staged: false, in: repo)
+        let result = await GitStageService.discard(status, staged: false, in: repo, attributedTo: repo)
 
         assertSuccess(result)
         XCTAssertEqual(try self.status(), "")
@@ -196,7 +196,7 @@ final class GitStageServiceTests: XCTestCase {
         try "x\n".write(to: dir.appendingPathComponent("x.txt"), atomically: true, encoding: .utf8)
         let status = GitFileStatus(kind: .untracked, path: "scratch/", originalPath: nil)
 
-        let result = await GitStageService.discard(status, staged: false, in: repo)
+        let result = await GitStageService.discard(status, staged: false, in: repo, attributedTo: repo)
 
         assertSuccess(result)
         XCTAssertEqual(try self.status(), "")
@@ -211,7 +211,7 @@ final class GitStageServiceTests: XCTestCase {
         try write("working\n", to: "tracked.txt")
         let status = GitFileStatus(kind: .modified, path: "tracked.txt", originalPath: nil)
 
-        let result = await GitStageService.discard(status, staged: false, in: repo)
+        let result = await GitStageService.discard(status, staged: false, in: repo, attributedTo: repo)
 
         assertSuccess(result)
         XCTAssertEqual(try self.status(), "M  tracked.txt")
@@ -226,7 +226,7 @@ final class GitStageServiceTests: XCTestCase {
         try git(["add", "tracked.txt"], in: repo)
         let status = GitFileStatus(kind: .modified, path: "tracked.txt", originalPath: nil)
 
-        let result = await GitStageService.discard(status, staged: true, in: repo)
+        let result = await GitStageService.discard(status, staged: true, in: repo, attributedTo: repo)
 
         assertSuccess(result)
         XCTAssertEqual(try self.status(), "")
@@ -240,7 +240,7 @@ final class GitStageServiceTests: XCTestCase {
         try git(["add", "new.txt"], in: repo)
         let status = GitFileStatus(kind: .added, path: "new.txt", originalPath: nil)
 
-        let result = await GitStageService.discard(status, staged: true, in: repo)
+        let result = await GitStageService.discard(status, staged: true, in: repo, attributedTo: repo)
 
         assertSuccess(result)
         XCTAssertEqual(try self.status(), "")
@@ -252,7 +252,7 @@ final class GitStageServiceTests: XCTestCase {
         try git(["rm", "-q", "tracked.txt"], in: repo)
         let status = GitFileStatus(kind: .deleted, path: "tracked.txt", originalPath: nil)
 
-        let result = await GitStageService.discard(status, staged: true, in: repo)
+        let result = await GitStageService.discard(status, staged: true, in: repo, attributedTo: repo)
 
         assertSuccess(result)
         XCTAssertEqual(try self.status(), "")
@@ -265,7 +265,7 @@ final class GitStageServiceTests: XCTestCase {
         try git(["mv", "tracked.txt", "renamed.txt"], in: repo)
         let status = GitFileStatus(kind: .renamed, path: "renamed.txt", originalPath: "tracked.txt")
 
-        let result = await GitStageService.discard(status, staged: true, in: repo)
+        let result = await GitStageService.discard(status, staged: true, in: repo, attributedTo: repo)
 
         assertSuccess(result)
         XCTAssertEqual(try self.status(), "")
@@ -282,7 +282,7 @@ final class GitStageServiceTests: XCTestCase {
         try write("working\n", to: "tracked.txt")
         let status = GitFileStatus(kind: .modified, path: "tracked.txt", originalPath: nil)
 
-        let result = await GitStageService.discard(status, staged: true, in: repo)
+        let result = await GitStageService.discard(status, staged: true, in: repo, attributedTo: repo)
 
         assertSuccess(result)
         XCTAssertEqual(try self.status(), "")
@@ -303,7 +303,7 @@ final class GitStageServiceTests: XCTestCase {
         XCTAssertEqual(try status(), "UU tracked.txt")
         let status = GitFileStatus(kind: .conflicted, path: "tracked.txt", originalPath: nil)
 
-        let result = await GitStageService.discard(status, staged: false, in: repo)
+        let result = await GitStageService.discard(status, staged: false, in: repo, attributedTo: repo)
 
         assertSuccess(result)
         // The conflict is resolved to HEAD (`ours`); the file is no longer unmerged.
@@ -318,7 +318,7 @@ final class GitStageServiceTests: XCTestCase {
         let plain = tempDir.appendingPathComponent("plain-stage", isDirectory: true)
         try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
 
-        let result = await GitStageService.stage(path: "whatever.txt", in: plain)
+        let result = await GitStageService.stage(path: "whatever.txt", in: plain, attributedTo: plain)
 
         guard case .failure(let failure) = result else {
             return XCTFail("expected failure staging outside a repository")
@@ -331,7 +331,7 @@ final class GitStageServiceTests: XCTestCase {
         let plain = tempDir.appendingPathComponent("plain-unstage", isDirectory: true)
         try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
 
-        let result = await GitStageService.unstage(path: "whatever.txt", in: plain)
+        let result = await GitStageService.unstage(path: "whatever.txt", in: plain, attributedTo: plain)
 
         guard case .failure(let failure) = result else {
             return XCTFail("expected failure unstaging outside a repository")
@@ -348,7 +348,7 @@ final class GitStageServiceTests: XCTestCase {
         try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
         let status = GitFileStatus(kind: .modified, path: "whatever.txt", originalPath: nil)
 
-        let result = await GitStageService.discard(status, staged: false, in: plain)
+        let result = await GitStageService.discard(status, staged: false, in: plain, attributedTo: plain)
 
         guard case .failure(let failure) = result else {
             return XCTFail("expected failure running git outside a repository")
