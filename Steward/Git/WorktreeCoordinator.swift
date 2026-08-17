@@ -196,6 +196,75 @@ final class WorktreeCoordinator: ObservableObject {
             openPullRequestInWorktree(pullRequest, under: parent)
         case .prompt(let name, let contents):
             openPromptInWorktree(named: name, contents: contents, on: parent)
+        case .existing(let worktree):
+            openExistingWorktree(worktree, under: parent)
+        }
+    }
+
+    /// Adopt a worktree that already exists on disk (the sheet's Existing tab): a `git worktree` made in
+    /// a terminal, or one whose sidebar row was deleted while the worktree stayed. There's nothing to
+    /// create — no branch, no `git worktree add` — so this is only the tail the other flows share: build
+    /// the nested `Workspace` at git's own path, add it, select it.
+    ///
+    /// It still runs under `runWorktreeCreation` rather than synchronously (the way a plain worktree
+    /// does), for the remote bridge check that lives there (f-244): a VM missing the symlink makes an
+    /// adopted worktree just as dead in its panes as a freshly created one, so the other flows' refusal
+    /// has to cover this one.
+    ///
+    /// Two staleness checks the other flows don't need, since the sheet can sit open for minutes over a
+    /// list that was true when it loaded:
+    ///
+    /// - A row already on that directory is selected instead of duplicated — unarchived if it was in the
+    ///   archive, refused if it belongs to some other parent (there's nothing to select *here*). The
+    ///   lookup is the store's own `workspace(atExpandedPath:)`, so it resolves symlinks (a row's path
+    ///   and git's may spell one directory two ways) and covers every row, not just this parent's
+    ///   children: a second window may have added one since the tab loaded.
+    /// - The directory itself is re-checked — a `.git` in it, not merely a folder — because every other
+    ///   flow *makes* what it adds and this one takes it on trust. A `git worktree remove` run in a
+    ///   terminal meanwhile would otherwise leave a row whose every pane is rooted at nothing, or (if
+    ///   something recreated the folder) one that claims a worktree git no longer has.
+    ///
+    /// What keeps the first check from being check-then-act is that nothing below it awaits: the lookup,
+    /// the stat, and `addWorktree` run in one uninterrupted main-actor turn. The in-flight gate can't
+    /// stand in for that — each window has its own coordinator over the one shared store — so anything
+    /// added between them (a `.git` stat moved off the main thread, say) hands two windows the same
+    /// directory and two rows on it.
+    func openExistingWorktree(_ worktree: ExistingWorktree, under parent: Workspace) {
+        guard store.canMutate else { return }
+        runWorktreeCreation(for: parent) {
+            if let existing = self.store.workspace(atExpandedPath: worktree.path) {
+                guard existing.parentID == parent.id else {
+                    self.worktreeErrors.append(
+                        existing.isArchived
+                        ? "\(worktree.path) already has a row, “\(existing.name)”, in the archive — "
+                          + "unarchive it there rather than adding it again."
+                        : "\(worktree.path) is already open as “\(existing.name)”, outside "
+                          + "\(parent.name) — so there's nothing to add here.")
+                    return
+                }
+                self.store.unarchive(id: existing.id)
+                self.onSelect(existing.id)
+                return
+            }
+            let url = URL(fileURLWithPath: worktree.path, isDirectory: true)
+            guard FileManager.default.fileExists(
+                atPath: url.appendingPathComponent(".git").path) else {
+                self.worktreeErrors.append(
+                    "There's no worktree at \(worktree.path) any more — it was removed while the New "
+                    + "Worktree sheet was open.")
+                return
+            }
+            let child = Workspace.forWorktree(
+                name: worktree.name, at: url, parentID: parent.id,
+                commands: parent.commands, ghCommand: parent.ghCommand,
+                remoteCommand: parent.remoteCommand)
+            guard self.store.addWorktree(child) else {
+                self.worktreeErrors.append(
+                    "Couldn't add the worktree at \(worktree.path) to the sidebar (the workspace list "
+                    + "changed).")
+                return
+            }
+            self.onSelect(child.id)
         }
     }
 
@@ -255,9 +324,9 @@ final class WorktreeCoordinator: ObservableObject {
             name = chosen
         case .issue(let issue):
             name = issue.worktreeName
-        case .pullRequest:
-            // The sheet omits the PR tab for a non-git workspace, so this is only reachable if the repo
-            // stopped being one while the sheet was open. Say so rather than dropping the click.
+        case .pullRequest, .existing:
+            // The sheet omits the PR and Existing tabs for a non-git workspace, so this is only reachable
+            // if the repo stopped being one while the sheet was open. Say so rather than dropping the click.
             worktreeErrors.append(Self.noRepositoryMessage(for: parent))
             return
         }
@@ -392,7 +461,7 @@ final class WorktreeCoordinator: ObservableObject {
     /// spawn duplicates — otherwise mark it in flight, run `body`, and clear the gate when it finishes.
     ///
     /// For a *remote* parent the VM's bridge symlink is checked first (f-244), here rather than in each
-    /// of the four creation flows since they all pass through this. A worktree created without it looks
+    /// of the five creation flows since they all pass through this. A worktree created without it looks
     /// fine on the Mac and is broken inside the VM — every git command in its panes fails — so the
     /// creation is refused with the two commands that fix it instead.
     private func runWorktreeCreation(for parent: Workspace, _ body: @escaping () async -> Void) {

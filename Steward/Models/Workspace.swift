@@ -305,6 +305,20 @@ struct Workspace: Identifiable, Codable, Hashable {
         (path as NSString).expandingTildeInPath
     }
 
+    /// The form two expanded paths are compared in when the question is "is this the same folder?" —
+    /// symlinks resolved, so a folder reached through a link doesn't read as a new one. That matters
+    /// wherever a path Steward didn't write meets a stored one: git reports a worktree's *resolved*
+    /// path (`/private/var/…`) and a folder pick can hand back either spelling, so a raw `==` yields a
+    /// second row for a workspace that's already added.
+    ///
+    /// It touches the filesystem (one `resolvingSymlinksInPath` per call), so it belongs on
+    /// user-initiated paths — a folder pick, a sheet load — not in a view body or a detector refresh.
+    /// And it canonicalizes only *live* paths: the `/private` strip is conditional on the result
+    /// existing, so two spellings of a directory that's gone can still differ.
+    static func pathKey(_ expandedPath: String) -> String {
+        URL(fileURLWithPath: expandedPath).resolvingSymlinksInPath().path
+    }
+
     /// Whether the workspace folder is a git repository, used to drive the sidebar's git
     /// badge. Detection is deliberately a cheap `.git` existence check rather than shelling
     /// out to `git` (as `GitStatusReader` does): a `.git` entry is present for an ordinary

@@ -112,6 +112,17 @@ final class WorktreeCoordinatorTests: XCTestCase {
         return repo
     }
 
+    /// A directory that looks like a git worktree to the coordinator's staleness check: the folder plus
+    /// the `.git` *file* git writes in a linked worktree (a `gitdir:` pointer, whose contents don't
+    /// matter here).
+    @discardableResult
+    private func makeWorktreeDirectory(at url: URL) throws -> URL {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try "gitdir: /elsewhere\n".write(
+            to: url.appendingPathComponent(".git"), atomically: true, encoding: .utf8)
+        return url
+    }
+
     // MARK: - Creation
 
     /// The in-flight gate: two creations fired at the same repo before the first finishes spawn only one
@@ -419,6 +430,187 @@ final class WorktreeCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(store.worktrees(of: parent.id).count, 1, "no duplicate for the same issue")
         XCTAssertEqual(rec.selected, [child.id, child.id], "the second pick selects the existing one")
+    }
+
+    // MARK: - Opening an existing worktree
+
+    /// Adopting a worktree that's already on disk adds the nested row at git's own path and selects it,
+    /// without running `git worktree add` — there's nothing to create.
+    func testOpenExistingWorktreeAdoptsTheDirectoryAndSelectsIt() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store)
+        let directory = try makeWorktreeDirectory(
+            at: tempDir.appendingPathComponent("repo-worktrees/alpha", isDirectory: true))
+
+        coordinator.openExistingWorktree(
+            ExistingWorktree(path: directory.path, branch: "alpha"), under: parent)
+        await drain()
+
+        let child = try XCTUnwrap(store.worktrees(of: parent.id).first)
+        XCTAssertEqual(child.name, "alpha")
+        XCTAssertEqual(child.expandedPath, directory.path)
+        XCTAssertEqual(rec.selected, [child.id])
+        XCTAssertTrue(rec.addWorktreeCalls.isEmpty, "nothing is created — the worktree already exists")
+        XCTAssertTrue(coordinator.worktreeErrors.isEmpty)
+    }
+
+    /// A worktree whose row already exists is selected (and unarchived), never duplicated — including
+    /// when git spells the directory the resolved way (`/private/var/…`) and the row holds the
+    /// unresolved one. A second row on one directory would give two Claude panes the same cwd and let
+    /// either row's purge `git worktree remove --force` the other's folder.
+    func testOpenExistingWorktreeReusesTheRowForTheSameDirectory() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store)
+        // One directory, two spellings: `link/alpha` goes through a symlinked parent, `real/alpha` is
+        // what git would print. A raw `==` sees two folders here, which is the bug this pins.
+        let real = tempDir.appendingPathComponent("repo-worktrees", isDirectory: true)
+        let link = tempDir.appendingPathComponent("repo-links", isDirectory: true)
+        try makeWorktreeDirectory(at: real.appendingPathComponent("alpha", isDirectory: true))
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+
+        coordinator.openExistingWorktree(
+            ExistingWorktree(path: link.appendingPathComponent("alpha").path, branch: "alpha"),
+            under: parent)
+        await drain()
+        let child = try XCTUnwrap(store.worktrees(of: parent.id).first)
+        store.archive(id: child.id)
+
+        coordinator.openExistingWorktree(
+            ExistingWorktree(path: real.appendingPathComponent("alpha").path, branch: "alpha"),
+            under: parent)
+        await drain()
+
+        XCTAssertEqual(store.allWorktrees(of: parent.id).count, 1, "no second row on the same folder")
+        XCTAssertEqual(store.worktrees(of: parent.id).first?.id, child.id, "the archived one is back")
+        XCTAssertEqual(rec.selected, [child.id, child.id])
+    }
+
+    /// Adoption goes through the same remote bridge check as creation (f-244): a VM missing the symlink
+    /// leaves an adopted worktree just as dead in its panes as a freshly created one, so it's refused
+    /// with the `ln -s` rather than added.
+    func testOpenExistingWorktreeOnARemoteParentWithoutTheBridgeRefuses() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(
+            store: store, git: gitStub(rec: rec, bridge: .missing), rec: rec)
+        let parent = remoteParent(in: store)
+        let directory = try makeWorktreeDirectory(
+            at: tempDir.appendingPathComponent("alpha", isDirectory: true))
+
+        coordinator.openExistingWorktree(
+            ExistingWorktree(path: directory.path, branch: "alpha"), under: parent)
+        await drain()
+
+        XCTAssertTrue(store.worktrees(of: parent.id).isEmpty)
+        XCTAssertTrue(coordinator.worktreeErrors.first?.contains("sudo ln -sfn /") == true)
+    }
+
+    /// A directory that some *other* workspace already holds is refused rather than adopted a second
+    /// time — the sheet's list filters against every row, so this only happens when another window added
+    /// one while the sheet sat open, and there's no row under this parent to select instead.
+    func testOpenExistingWorktreeRefusesADirectoryAnotherWorkspaceHolds() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store)
+        let other = repoParent(in: store, id: "other")
+        let directory = try makeWorktreeDirectory(
+            at: tempDir.appendingPathComponent("repo-worktrees/alpha", isDirectory: true))
+
+        coordinator.openExistingWorktree(
+            ExistingWorktree(path: directory.path, branch: "alpha"), under: other)
+        await drain()
+        coordinator.openExistingWorktree(
+            ExistingWorktree(path: directory.path, branch: "alpha"), under: parent)
+        await drain()
+
+        XCTAssertTrue(store.worktrees(of: parent.id).isEmpty)
+        XCTAssertEqual(store.worktrees(of: other.id).count, 1, "the row it already has is untouched")
+        XCTAssertTrue(coordinator.worktreeErrors.first?.contains("already open") == true)
+    }
+
+    /// A directory whose row sits in the *archive* is refused with the archive named: it's a row the
+    /// user still has, so adding a second one for the same folder is wrong, but "already open" would be
+    /// a lie about something they can't see.
+    func testOpenExistingWorktreeRefusesADirectoryHeldByAnArchivedRowElsewhere() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store)
+        let other = repoParent(in: store, id: "other")
+        let directory = try makeWorktreeDirectory(
+            at: tempDir.appendingPathComponent("repo-worktrees/alpha", isDirectory: true))
+
+        coordinator.openExistingWorktree(
+            ExistingWorktree(path: directory.path, branch: "alpha"), under: other)
+        await drain()
+        store.archive(id: try XCTUnwrap(store.worktrees(of: other.id).first).id)
+
+        coordinator.openExistingWorktree(
+            ExistingWorktree(path: directory.path, branch: "alpha"), under: parent)
+        await drain()
+
+        XCTAssertTrue(store.worktrees(of: parent.id).isEmpty)
+        XCTAssertTrue(coordinator.worktreeErrors.first?.contains("in the archive") == true)
+    }
+
+    /// A folder that's no longer a worktree — `git worktree remove` in a terminal, then something
+    /// recreates the directory — is refused too: the row would claim a worktree git doesn't have, and
+    /// its permanent delete would then fail on `git worktree remove`.
+    func testOpenExistingWorktreeRefusesAFolderThatIsNoLongerAWorktree() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store)
+        let directory = tempDir.appendingPathComponent("repo-worktrees/alpha", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        coordinator.openExistingWorktree(
+            ExistingWorktree(path: directory.path, branch: "alpha"), under: parent)
+        await drain()
+
+        XCTAssertTrue(store.worktrees(of: parent.id).isEmpty)
+        XCTAssertTrue(coordinator.worktreeErrors.first?.contains("no worktree at") == true)
+    }
+
+    /// A worktree removed in a terminal while the sheet sat open is refused, not adopted: the row would
+    /// be rooted at a directory that no longer exists, with every pane failing.
+    func testOpenExistingWorktreeRefusesAVanishedDirectory() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store)
+        let gone = tempDir.appendingPathComponent("repo-worktrees/gone", isDirectory: true)
+
+        coordinator.openExistingWorktree(ExistingWorktree(path: gone.path, branch: "gone"), under: parent)
+        await drain()
+
+        XCTAssertTrue(store.worktrees(of: parent.id).isEmpty)
+        XCTAssertTrue(rec.selected.isEmpty)
+        XCTAssertTrue(coordinator.worktreeErrors.first?.contains("no worktree at") == true)
+    }
+
+    /// The sheet omits the Existing tab for a non-git workspace, so — like a PR source — one only
+    /// arrives if the detection the sheet was built from went stale. It reports rather than adopting a
+    /// worktree as a child of a folder that has no repository.
+    func testSheetExistingSourceOnNonGitParentReportsAnError() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store, id: "notes")
+
+        coordinator.createWorktree(
+            from: .existing(ExistingWorktree(path: tempDir.appendingPathComponent("alpha").path,
+                                             branch: "alpha")),
+            for: parent)
+        await drain()
+
+        XCTAssertTrue(store.worktrees(of: parent.id).isEmpty)
+        XCTAssertTrue(coordinator.worktreeErrors.first?.contains("no git repository") == true)
     }
 
     /// The sheet omits the PR tab for a non-git workspace, so a PR source only arrives if the detection

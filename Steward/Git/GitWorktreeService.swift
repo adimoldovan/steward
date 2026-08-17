@@ -1,5 +1,38 @@
 import Foundation
 
+/// A linked git worktree that already exists on disk, as read from `git worktree list` — what the New
+/// Worktree sheet's Existing tab offers to open (a worktree created in a terminal, or one whose sidebar
+/// row was deleted while the worktree stayed).
+struct ExistingWorktree: Equatable, Identifiable {
+    /// The worktree's directory, absolute, as git reports it.
+    let path: String
+    /// The short name of the checked-out branch, or nil on a detached HEAD.
+    let branch: String?
+
+    var id: String { path }
+
+    /// The folder name, used as the sidebar row's label — matching what a Steward-created worktree gets.
+    var name: String { (path as NSString).lastPathComponent }
+
+    /// This worktree's key for "is it already open?" comparisons against a `Workspace`'s path. git
+    /// reports a *resolved* path (`/private/var/…`, `/Volumes/Data/code/…`) where a workspace's stored
+    /// path is only tilde-expanded, so comparing the two raw misses the match for any repo reached
+    /// through a symlink: the tab would offer worktrees that already have rows, and adding one would put
+    /// a second row on the same directory (two Claude panes cross-loading one cwd, and either row's
+    /// purge `git worktree remove --force`-ing the other's folder).
+    var comparisonKey: String { Self.comparisonKey(path) }
+
+    static func comparisonKey(_ path: String) -> String { Workspace.pathKey(path) }
+}
+
+/// The outcome of listing a repo's existing worktrees — the worktrees, or why there are none to show.
+/// Mirrors `GitHubPullRequestsResult`, so the sheet's Existing tab renders failures the way its issue
+/// and PR tabs do (a message plus Retry) instead of as an empty list.
+enum ExistingWorktreesResult: Equatable {
+    case worktrees([ExistingWorktree])
+    case unavailable(String)
+}
+
 /// Creates and removes git worktrees for a workspace (#55). A code workspace (a git repo) can spawn
 /// linked worktrees the user runs Claude in on isolated branches; this is the write side of that,
 /// paired with the read-only `GitStatusReader`/`GitRepositoryDetector`.
@@ -337,6 +370,67 @@ enum GitWorktreeService {
         ), result.status == 0 else { return [] }
         let text = String(decoding: result.stdout, as: UTF8.self)
         return Set(text.split(whereSeparator: \.isNewline).map(String.init))
+    }
+
+    /// The worktrees of `repo` other than `repo` itself (`git worktree list --porcelain`), for the New
+    /// Worktree sheet's Existing tab: a worktree made in a terminal, or left behind when its sidebar row
+    /// was deleted, is adopted as a row instead of being re-created.
+    ///
+    /// A failure is reported as `.unavailable` rather than an empty list, because the two mean opposite
+    /// things to the reader: "there's nothing left to open" versus "git couldn't answer" (a moved main
+    /// repo, a broken index). The tab shows the message with a Retry, the way its issue/PR siblings do.
+    static func existingWorktrees(in repo: URL) async -> ExistingWorktreesResult {
+        let result = await GitProcess.run(
+            ["worktree", "list", "--porcelain"],
+            in: repo,
+            mergingStandardError: true
+        )
+        if case .failure(let error) = GitActionError.outcome(
+            of: result, context: "Could not list worktrees"
+        ) {
+            return .unavailable(error.message)
+        }
+        return .worktrees(
+            parseWorktreeList(
+                String(decoding: result?.stdout ?? Data(), as: UTF8.self), excluding: repo.path))
+    }
+
+    /// Parse `git worktree list --porcelain` into the worktrees that aren't `repoPath` itself. Records
+    /// are blank-line separated, and both the leading main-worktree record *and* any record for
+    /// `repoPath` are dropped — the position alone isn't enough, since the command may have been run in
+    /// a linked worktree (a worktree added to the sidebar as a top-level workspace), where git still
+    /// lists the main repo first and the caller's own directory somewhere after it. `bare` and
+    /// `prunable` records are skipped, being no directory to open; `locked` ones are kept, since a lock
+    /// stops git removing a worktree, not the user working in it. Format-only (its one filesystem touch
+    /// is `pathKey`'s symlink resolution), so it's unit-testable without a repo.
+    ///
+    /// Records with no `worktree` *line* are discarded before the drop, so that git's stderr — merged
+    /// into stdout to give a failure its message — can't cost the main worktree its slot by carrying a
+    /// blank line of its own and leave the repo itself in the list.
+    static func parseWorktreeList(_ output: String, excluding repoPath: String) -> [ExistingWorktree] {
+        let repo = ExistingWorktree.comparisonKey(repoPath)
+        let records = output.components(separatedBy: "\n\n")
+            .map { $0.split(whereSeparator: \.isNewline) }
+            .filter { $0.contains { $0.hasPrefix("worktree ") } }
+        return records.dropFirst().compactMap { record in
+            var path: String?
+            var branch: String?
+            for line in record {
+                if line == "bare" || line.hasPrefix("prunable") { return nil }
+                if let value = value(of: line, after: "worktree ") { path = value }
+                if let value = value(of: line, after: "branch ") {
+                    branch = Self.value(of: value, after: "refs/heads/") ?? value
+                }
+            }
+            guard let path, ExistingWorktree.comparisonKey(path) != repo else { return nil }
+            return ExistingWorktree(path: path, branch: branch)
+        }
+    }
+
+    /// What follows `prefix` in `line`, or nil when it doesn't start with it — the porcelain parser's
+    /// one move, applied to `worktree `, `branch `, and `refs/heads/`.
+    private static func value<S: StringProtocol>(of line: S, after prefix: String) -> String? {
+        line.hasPrefix(prefix) ? String(line.dropFirst(prefix.count)) : nil
     }
 
     /// Best-effort teardown of a worktree that was just created but whose follow-up step then failed,

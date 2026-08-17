@@ -227,4 +227,45 @@ final class NewWorktreeSheetTests: XCTestCase {
             NewWorktreeSheet.nextPromptName(contents: "Fix login", current: next.name, auto: next.auto).name,
             "fix-login")
     }
+
+    // MARK: - Existing tab filter
+
+    /// The Existing tab drops worktrees that already have a sidebar row, matched on the resolved path:
+    /// one directory can be spelled two ways (git reports it through the real path, a workspace may be
+    /// configured through a symlink), and a raw string compare would offer an already-open worktree —
+    /// with Create then adding a second row on the same folder.
+    func testUnaddedWorktreesDropsAlreadyAddedOnesThroughASymlink() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("steward-unadded-\(UUID().uuidString)", isDirectory: true)
+        let real = root.appendingPathComponent("real", isDirectory: true)
+        let link = root.appendingPathComponent("link", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: real.appendingPathComponent("alpha"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: real.appendingPathComponent("beta"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let listed = ExistingWorktreesResult.worktrees([
+            ExistingWorktree(path: real.appendingPathComponent("alpha").path, branch: "alpha"),
+            ExistingWorktree(path: real.appendingPathComponent("beta").path, branch: "beta"),
+        ])
+
+        // The already-added row holds the *symlinked* spelling of the same directory.
+        let filtered = NewWorktreeSheet.unaddedWorktrees(
+            in: listed, addedPaths: [link.appendingPathComponent("alpha").path])
+
+        XCTAssertEqual(
+            filtered,
+            .worktrees([ExistingWorktree(path: real.appendingPathComponent("beta").path, branch: "beta")]))
+    }
+
+    /// A failed listing passes through untouched — the tab has to show why git couldn't answer rather
+    /// than an empty list, which would read as "everything is already open".
+    func testUnaddedWorktreesPassesAFailureThrough() {
+        let filtered = NewWorktreeSheet.unaddedWorktrees(
+            in: .unavailable("Could not list worktrees:\nnot a git repository"), addedPaths: [])
+
+        XCTAssertEqual(filtered, .unavailable("Could not list worktrees:\nnot a git repository"))
+    }
 }

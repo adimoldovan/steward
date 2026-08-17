@@ -798,8 +798,9 @@ struct WorkspaceListView: View {
                 }
             }
         }
-        // The New Worktree sheet (f-104): pick a source — blank, an issue (the workspace's configured
-        // GitHub/Fizzy source), a pull request, or a prompt file — for the "+"-clicked workspace. On
+        // The New Worktree sheet (f-104): pick a source — blank, a worktree already on disk, an issue
+        // (the workspace's configured GitHub/Fizzy source), a pull request, or a prompt file — for the
+        // "+"-clicked workspace. On
         // Create the chosen `NewWorktreeSource` is dispatched to the matching handler (the same issue/PR/
         // blank paths the context menus already use, plus the prompt path).
         //
@@ -841,6 +842,7 @@ struct WorkspaceListView: View {
                         remote: parent.resolvedRemoteCommand)
                 },
                 loadUsedNames: { await usedWorktreeNames(for: parent) },
+                loadExistingWorktrees: { await unaddedWorktrees(of: parent) },
                 // Linear worktree source (f-117): the personal API key lives in the Keychain (global, not
                 // per-workspace), and a looked-up issue resolves to a source-agnostic `Issue`, so Create
                 // flows through the same `createWorktree(from:)` → `.issue` path as GitHub/Fizzy.
@@ -1470,6 +1472,18 @@ struct WorkspaceListView: View {
         used.formUnion(await GitWorktreeService.existingBranchNames(in: repoURL))
         used.formUnion((try? FileManager.default.contentsOfDirectory(atPath: container.path)) ?? [])
         return used
+    }
+
+    /// `parent`'s linked worktrees that exist on disk but have no row in the sidebar — the New Worktree
+    /// sheet's Existing tab. Rows that *are* already there (archived ones included, which the archive
+    /// modal restores) are dropped by path, so the tab never offers a worktree that's already open. A
+    /// non-git workspace has no worktrees to list.
+    private func unaddedWorktrees(of parent: Workspace) async -> ExistingWorktreesResult {
+        guard parent.isGitRepository else { return .worktrees([]) }
+        let repoURL = URL(fileURLWithPath: parent.expandedPath, isDirectory: true)
+        let addedPaths = store.workspaces.map(\.expandedPath)
+        return NewWorktreeSheet.unaddedWorktrees(
+            in: await GitWorktreeService.existingWorktrees(in: repoURL), addedPaths: addedPaths)
     }
 
     /// The names taken under a *non-git* `parent` (f-252): its worktree children and nothing else — a

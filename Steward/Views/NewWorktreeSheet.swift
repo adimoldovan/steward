@@ -14,7 +14,7 @@ import SwiftUI
 /// has no direct dependency on the readers and its logic is exercisable in isolation.
 struct NewWorktreeSheet: View {
     /// Which source tab is showing.
-    enum Tab: Hashable { case blank, issue, pullRequest, prompt, linear }
+    enum Tab: Hashable { case blank, existing, issue, pullRequest, prompt, linear }
 
     /// The identity of the current load `.task`: the tab plus a retry nonce (f-183). Changing either
     /// re-runs the task under SwiftUI's cancellation, so Retry re-fetches through the same path the
@@ -53,6 +53,11 @@ struct NewWorktreeSheet: View {
     /// the editable blank/prompt names can be validated for collisions. Async (one git call); until it
     /// resolves the sheet validates format only.
     let loadUsedNames: () async -> Set<String>
+    /// Loads the repo's worktrees that exist on disk but have no sidebar row — the Existing tab's list.
+    /// The caller runs `git worktree list` and drops the ones already added (see `unaddedWorktrees`), so
+    /// the tab only ever offers worktrees that opening actually changes something for. `.unavailable`
+    /// when git couldn't answer, which the tab shows with a Retry rather than as an empty list.
+    let loadExistingWorktrees: () async -> ExistingWorktreesResult
     /// The stored Linear personal API key's readability (in the Keychain, see `LinearKeychain`) — the
     /// Linear tab (f-117) shows the issue-ID lookup when `.configured`, its key-entry prompt when
     /// `.notConfigured`, and a "macOS denied access" prompt when `.denied` (f-193). A closure (not a value)
@@ -89,6 +94,12 @@ struct NewWorktreeSheet: View {
     // search has resolved yet for the current query — the results area shows a spinner. Kept distinct
     // from `pullRequestResult` (the default `.mine` list) so clearing the box restores that list.
     @State private var pullRequestSearchResult: GitHubPullRequestsResult?
+
+    // The Existing tab's on-disk worktrees with no sidebar row, and the picked one's path. nil means the
+    // load hasn't resolved yet (the tab shows a spinner); an empty `.worktrees` is the "all of them are
+    // already open" empty state, and `.unavailable` is git failing to answer.
+    @State private var existingResult: ExistingWorktreesResult?
+    @State private var selectedExistingPath: String?
 
     // Bumped by Retry (f-183) to re-fire the load `.task` after a transient failure. Folded into the
     // task's id alongside `tab`, so a retry is just another load generation — fully cancellable on a tab
@@ -128,6 +139,7 @@ struct NewWorktreeSheet: View {
         fetchPullRequests: @escaping () async -> GitHubPullRequestsResult,
         searchPullRequests: @escaping (String) async -> GitHubPullRequestsResult,
         loadUsedNames: @escaping () async -> Set<String>,
+        loadExistingWorktrees: @escaping () async -> ExistingWorktreesResult,
         linearKeyStatus: @escaping () -> LinearKeychain.Status,
         saveLinearKey: @escaping (String) -> Bool,
         fetchLinearIssue: @escaping (String) async -> LinearIssueResult,
@@ -142,6 +154,7 @@ struct NewWorktreeSheet: View {
         self.fetchPullRequests = fetchPullRequests
         self.searchPullRequests = searchPullRequests
         self.loadUsedNames = loadUsedNames
+        self.loadExistingWorktrees = loadExistingWorktrees
         self.linearKeyStatus = linearKeyStatus
         self.saveLinearKey = saveLinearKey
         self.fetchLinearIssue = fetchLinearIssue
@@ -158,6 +171,9 @@ struct NewWorktreeSheet: View {
             header
             Picker("Source", selection: $tab) {
                 Text("Blank").tag(Tab.blank)
+                // Opening a worktree that already exists needs a repo to list them from, so it goes
+                // wherever the PR tab does — a plain worktree (f-252) has none.
+                if !isPlainWorktree { Text("Existing").tag(Tab.existing) }
                 if showsIssues { Text(issueSource.title).tag(Tab.issue) }
                 if showsPullRequestTab { Text("Pull Request").tag(Tab.pullRequest) }
                 Text("Prompt").tag(Tab.prompt)
@@ -183,15 +199,17 @@ struct NewWorktreeSheet: View {
                     // yield Escape to it so it backs out of key editing rather than ambiguously
                     // dismissing the whole sheet.
                     .keyboardShortcut(isEditingLinearKey ? nil : .cancelAction)
-                Button("Create") { create() }
+                // "Add" on the Existing tab: nothing is created there, the worktree is already on disk.
+                Button(tab == .existing ? "Add" : "Create") { create() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canCreate)
             }
         }
         .padding(16)
-        // 520 (up from the pre-Linear 480) so the segmented picker fits up to five segments
-        // (Blank / Issues|Cards / Pull Request / Prompt / Linear) without truncating "Pull Request".
-        .frame(width: 520, height: 460)
+        // 600 (up from the pre-Existing 520, itself up from the pre-Linear 480) so the segmented picker
+        // fits up to six segments (Blank / Existing / Issues|Cards / Pull Request / Prompt / Linear)
+        // without truncating "Pull Request".
+        .frame(width: 600, height: 460)
         .task { usedNames = await loadUsedNames() }
         .task(id: LoadKey(tab: tab, attempt: loadAttempt)) { await loadForCurrentTab() }
         // Server-side PR search (f-196), keyed on the trimmed query so each edit cancels the previous
@@ -220,6 +238,7 @@ struct NewWorktreeSheet: View {
     private var tabContent: some View {
         switch tab {
         case .blank: blankTab
+        case .existing: existingTab
         case .issue: issueTab
         case .pullRequest: pullRequestTab
         case .prompt: promptTab
@@ -267,6 +286,55 @@ struct NewWorktreeSheet: View {
 
     private func nameValidationLabel(for name: String) -> some View {
         WorktreeNameValidationLabel(name: name, usedNames: usedNames)
+    }
+
+    // MARK: - Existing
+
+    /// The worktrees git knows about that Steward doesn't: pick one and Create adopts it as a sidebar
+    /// row. Nothing is created on disk, so there's no name to edit and no collision to validate — the
+    /// folder is already there, under whatever name it was made with.
+    @ViewBuilder
+    private var existingTab: some View {
+        switch existingResult {
+        case nil:
+            loadingState
+        case .unavailable(let message):
+            unavailableState("Couldn't List Worktrees", "exclamationmark.triangle", message) {
+                existingResult = nil
+                loadAttempt += 1
+            }
+        case .worktrees(let worktrees) where worktrees.isEmpty:
+            // Deliberately not "every worktree already has a row": the common case is a repo with no
+            // worktrees at all, and telling that user to look for rows they don't have is worse than
+            // saying nothing. Telling the two apart would mean threading the unfiltered count through.
+            emptyState(
+                "No Worktrees to Open", "folder.badge.questionmark",
+                "No worktree of \(parentName) is missing from the sidebar.")
+        case .worktrees(let worktrees):
+            VStack(alignment: .leading, spacing: 6) {
+                List(worktrees, selection: $selectedExistingPath) { worktree in
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder").foregroundStyle(.secondary).font(.caption)
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: 6) {
+                                Text(worktree.name).fontWeight(.medium)
+                                Text(worktree.branch ?? "detached HEAD")
+                                    .lineLimit(1).foregroundStyle(.secondary)
+                            }
+                            // The folder name alone doesn't identify a worktree — two repos' worktrees
+                            // can share it — and it's the only thing adopting one is chosen by, so the
+                            // path is shown too (head-truncated: the tail end is what differs).
+                            Text((worktree.path as NSString).abbreviatingWithTildeInPath)
+                                .font(.caption).foregroundStyle(.tertiary)
+                                .lineLimit(1).truncationMode(.head)
+                        }
+                    }
+                }
+                .listStyle(.bordered)
+                Text("Adds an existing worktree to the sidebar. Nothing is created or checked out.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 
     // MARK: - Issue
@@ -692,6 +760,12 @@ struct NewWorktreeSheet: View {
             // don't publish a stale result for a tab we've left (matches IssuesView's guard).
             guard !Task.isCancelled else { return }
             issueResult = result
+        case .existing:
+            // Re-read on every visit (no `== nil` guard): unlike the network fetches this is a local git
+            // call, and a worktree made in a terminal while the sheet sat open should show up.
+            let result = await loadExistingWorktrees()
+            guard !Task.isCancelled else { return }
+            existingResult = result
         case .pullRequest:
             guard pullRequestResult == nil else { return }
             let result = await fetchPullRequests()
@@ -773,10 +847,19 @@ struct NewWorktreeSheet: View {
             mine: pullRequestResult, found: pullRequestSearchResult)
     }
 
+    /// The on-disk worktree the Existing tab's selection resolves to against the *currently listed* ones
+    /// — nil when nothing is picked, or when a reload dropped the pick (it was added elsewhere).
+    private var selectedExistingWorktree: ExistingWorktree? {
+        guard case .worktrees(let worktrees)? = existingResult else { return nil }
+        return worktrees.first { $0.path == selectedExistingPath }
+    }
+
     private var canCreate: Bool {
         switch tab {
         case .blank:
             return isNameCreatable(blankName)
+        case .existing:
+            return selectedExistingWorktree != nil
         case .issue:
             return selectedIssueNumber != nil
         case .pullRequest:
@@ -819,6 +902,9 @@ struct NewWorktreeSheet: View {
         case .blank:
             let name = blankName.trimmingCharacters(in: .whitespaces)
             return isNameCreatable(name) ? .blank(name: name) : nil
+        case .existing:
+            guard let worktree = selectedExistingWorktree else { return nil }
+            return .existing(worktree)
         case .issue:
             guard let number = selectedIssueNumber,
                   case .issues(let issues)? = issueResult,
@@ -840,6 +926,20 @@ struct NewWorktreeSheet: View {
     }
 
     // MARK: - Pure helpers (unit-tested)
+
+    /// The Existing tab's list: the listed worktrees minus the ones `addedPaths` already covers (every
+    /// workspace's path, archived rows included — those come back through the archive modal, not here).
+    /// Matched on `ExistingWorktree.comparisonKey`, so a repo reached through a symlink still recognises
+    /// its own rows — which makes this one stat per row, not the pure string work its neighbours are. An
+    /// `.unavailable` listing passes straight through — there's nothing to filter, and the failure is
+    /// what the tab has to show.
+    static func unaddedWorktrees(
+        in result: ExistingWorktreesResult, addedPaths: [String]
+    ) -> ExistingWorktreesResult {
+        guard case .worktrees(let worktrees) = result else { return result }
+        let added = Set(addedPaths.map { Workspace.pathKey($0) })
+        return .worktrees(worktrees.filter { !added.contains($0.comparisonKey) })
+    }
 
     /// The prompt tab's worktree name after a prompt-text change (f-120), applying the "auto until the
     /// user takes over" rule. While the field still equals the last value we auto-filled (`current ==

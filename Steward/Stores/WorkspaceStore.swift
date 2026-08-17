@@ -177,12 +177,17 @@ final class WorkspaceStore: ObservableObject {
     }
 
     /// The workspace rooted at `path`, if the folder is already added — what "Add Workspace" resolves
-    /// a duplicate pick to (f-169). `path` is an expanded path, so a `~/…` entry and its absolute form
-    /// count as the same folder. Several rows can share one folder (a plain worktree shares its
+    /// a duplicate pick to (f-169), and what adopting an existing worktree checks before adding a row.
+    /// `path` is an expanded path, so a `~/…` entry and its absolute form count as the same folder;
+    /// symlinks are resolved too (`Workspace.pathKey`, which touches the filesystem — keep this on
+    /// user-initiated paths), so a folder reached through a link
+    /// — the spelling git reports for a worktree, and one a folder pick can produce — doesn't read as a
+    /// new one and get a second row. Several rows can share one folder (a plain worktree shares its
     /// parent's, f-189), so this prefers the row the user would expect to land on: a visible one over an
     /// archived one, and a root over a worktree.
     func workspace(atExpandedPath path: String) -> Workspace? {
-        let matches = workspaces.filter { $0.expandedPath == path }
+        let key = Workspace.pathKey(path)
+        let matches = workspaces.filter { Workspace.pathKey($0.expandedPath) == key }
         return matches.first { !$0.isArchived && !isWorktree($0) }
             ?? matches.first { !$0.isArchived }
             ?? matches.first { !isWorktree($0) }

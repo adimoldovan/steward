@@ -444,4 +444,129 @@ final class GitWorktreeServiceTests: XCTestCase {
 
         XCTAssertTrue(branches.isEmpty)
     }
+
+    // MARK: - Existing worktrees
+
+    /// `existingWorktrees` lists the repo's other worktrees with their branches, and never the repo
+    /// itself: the sheet's Existing tab offers only worktrees a row could be added for. git prints its
+    /// own spelling of the path (`/private/var/…` where the temp dir is `/var/…`), which is why every
+    /// comparison against a stored workspace path goes through `comparisonKey` rather than `==`.
+    func testExistingWorktreesListsOtherWorktreesOnly() async throws {
+        let worktree = tempDir.appendingPathComponent("wt/feature-x", isDirectory: true)
+        _ = await GitWorktreeService.addWorktree(branch: "feature-x", at: worktree, in: repo)
+
+        guard case .worktrees(let found) = await GitWorktreeService.existingWorktrees(in: repo) else {
+            return XCTFail("expected a worktree listing")
+        }
+
+        XCTAssertEqual(found.map(\.name), ["feature-x"])
+        XCTAssertEqual(found.first?.branch, "feature-x")
+        XCTAssertEqual(
+            found.first?.comparisonKey, ExistingWorktree.comparisonKey(worktree.path),
+            "a worktree's key must match the same directory spelled the unresolved way, or an "
+            + "already-added worktree is offered again and Create duplicates its row")
+    }
+
+    /// A directory that isn't a git repository reports why rather than an empty list — the tab has to
+    /// tell "nothing left to open" and "git couldn't answer" apart.
+    func testExistingWorktreesUnavailableForNonRepo() async throws {
+        let plain = tempDir.appendingPathComponent("plain", isDirectory: true)
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+
+        guard case .unavailable(let message) = await GitWorktreeService.existingWorktrees(in: plain)
+        else { return XCTFail("expected a failure for a non-repo") }
+
+        XCTAssertTrue(message.contains("Could not list worktrees"))
+        // git's own words, not just the context string — they only survive because the command merges
+        // stderr into stdout, which is also what makes the parser's no-`worktree`-line filter necessary.
+        XCTAssertTrue(message.contains("not a git repository"))
+    }
+
+    /// The porcelain parser drops the main worktree, bare and prunable records, and reports a detached
+    /// HEAD as no branch — while *keeping* a locked worktree, which is only protected from removal, not
+    /// unusable. These are the cases a real repo can't produce on demand.
+    func testParseWorktreeListSkipsMainBareAndPrunable() {
+        let output = """
+            worktree /repo
+            HEAD aaa
+            branch refs/heads/main
+
+            worktree /repo-worktrees/detached
+            HEAD bbb
+            detached
+
+            worktree /repo-worktrees/locked
+            HEAD ccc
+            branch refs/heads/locked-work
+            locked
+
+            worktree /repo-worktrees/gone
+            HEAD ddd
+            branch refs/heads/gone
+            prunable gitdir file points to non-existent location
+
+            worktree /mirror
+            bare
+
+            """
+
+        let found = GitWorktreeService.parseWorktreeList(output, excluding: "/repo")
+
+        XCTAssertEqual(found, [
+            ExistingWorktree(path: "/repo-worktrees/detached", branch: nil),
+            ExistingWorktree(path: "/repo-worktrees/locked", branch: "locked-work"),
+        ])
+    }
+
+    /// A record with no `worktree` line — git's stderr, merged into stdout so a failure carries its
+    /// message, arriving with a blank line of its own — is discarded before the main worktree is
+    /// dropped. Otherwise the noise eats that slot and the repo itself survives into the list, offered
+    /// for adoption as a child of a linked worktree. Listed from a linked worktree for that reason: the
+    /// exclusion by path would cover for the missing filter if `/repo` were the listing directory.
+    func testParseWorktreeListIgnoresNonWorktreeRecords() {
+        let output = """
+            warning: ignoring broken ref refs/heads/x
+
+            worktree /repo
+            HEAD aaa
+            branch refs/heads/main
+
+            worktree /repo-worktrees/here
+            HEAD bbb
+            branch refs/heads/here
+
+            worktree /repo-worktrees/sibling
+            HEAD ccc
+            branch refs/heads/sibling
+
+            """
+
+        let found = GitWorktreeService.parseWorktreeList(output, excluding: "/repo-worktrees/here")
+
+        XCTAssertEqual(found, [ExistingWorktree(path: "/repo-worktrees/sibling", branch: "sibling")])
+    }
+
+    /// The exclusion is by path, not by position: run from a *linked* worktree (one added to the sidebar
+    /// as its own workspace), git still lists the main repo first and the caller's directory somewhere
+    /// after it — here last, where `dropFirst` can't reach it.
+    func testParseWorktreeListExcludesTheListingDirectoryWhereverItSits() {
+        let output = """
+            worktree /repo
+            HEAD aaa
+            branch refs/heads/main
+
+            worktree /repo-worktrees/sibling
+            HEAD bbb
+            branch refs/heads/sibling
+
+            worktree /repo-worktrees/here
+            HEAD ccc
+            branch refs/heads/here
+
+            """
+
+        let found = GitWorktreeService.parseWorktreeList(output, excluding: "/repo-worktrees/here")
+
+        XCTAssertEqual(found, [ExistingWorktree(path: "/repo-worktrees/sibling", branch: "sibling")])
+    }
 }
