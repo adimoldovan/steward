@@ -2145,10 +2145,12 @@ private struct WorktreeRow: View {
                     Button("Clear Status") { onSetWorkStatus(nil) }
                 }
             }
-            // The browser links, sharing one divider: the PR "link" (f-116) — a menu item rather than a
+            // The GitHub items, sharing one divider: the PR "link" (f-116) — a menu item rather than a
             // clickable label, which keeps the PR line's style identical to the branch's and out of the
-            // way of row selection, present only when the branch has an open PR — and the repository
-            // page (f-248), which a worktree reaches through the origin it shares with its parent.
+            // way of row selection, present only when the branch has an open PR — the same PR as a
+            // `[repo#N](url)` markdown link on the clipboard (f-256), for pasting the reference into a
+            // card or notes, and the repository page (f-248), which a worktree reaches through the
+            // origin it shares with its parent.
             if pullRequest != nil || onOpenOnGitHub != nil {
                 Divider()
             }
@@ -2156,6 +2158,7 @@ private struct WorktreeRow: View {
                 Button("Open Pull Request #\(pullRequest.number)") {
                     ExternalApps.openWebURL(pullRequest.url)
                 }
+                Button("Copy Pull Request Link") { Clipboard.write(pullRequest.markdownLink) }
             }
             if let onOpenOnGitHub {
                 Button("Open on GitHub", action: onOpenOnGitHub)

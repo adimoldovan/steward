@@ -2,9 +2,10 @@ import XCTest
 @testable import Steward
 
 /// Unit tests for the pure worktree-PR logic behind the sidebar's `#NNN <title>` line (f-116, f-191)
-/// and its merged/closed state badge (f-119): `WorktreePullRequestsReader.parse`'s JSON decode and
-/// `listCommand`'s shape. The process runner and the SwiftUI row aren't exercised here — like the
-/// other readers, only the pure logic is unit-tested.
+/// and its merged/closed state badge (f-119): `WorktreePullRequestsReader.parse`'s JSON decode,
+/// `listCommand`'s shape, and the `markdownLink` behind the row's "Copy Pull Request Link" (f-256).
+/// The process runner and the SwiftUI row aren't exercised here — like the other readers, only the
+/// pure logic is unit-tested.
 final class WorktreePullRequestsReaderTests: XCTestCase {
     /// A typical `gh pr list --json number,title,url,headRefName,state` array decodes into PRs with their
     /// fields: the head branch each is matched on, the state that drives the row's badge, and the title
@@ -260,5 +261,17 @@ final class WorktreePullRequestsReaderTests: XCTestCase {
         """
         XCTAssertEqual(classify(status: 0, json), .found(WorktreePullRequest(
             number: 7, title: "T", url: URL(string: "https://x/7")!, headRefName: "b", state: .open)))
+    }
+
+    /// The row's "Copy Pull Request Link" (f-256) writes `[repo#number](url)`, with the repo name off the
+    /// PR URL's `…/owner/repo/pull/<number>` tail — a fork's PR therefore names the upstream repo the
+    /// PR lives in, which is what a pasted reference should point at.
+    func testMarkdownLinkNamesRepoAndNumber() {
+        let pr = WorktreePullRequest(
+            number: 2, title: "T", url: URL(string: "https://github.com/adimoldovan/steward/pull/2")!,
+            headRefName: "b", state: .open)
+
+        XCTAssertEqual(
+            pr.markdownLink, "[steward#2](https://github.com/adimoldovan/steward/pull/2)")
     }
 }

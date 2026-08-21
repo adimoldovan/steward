@@ -18,7 +18,7 @@ struct WorktreePullRequest: Equatable, Decodable, Sendable {
     let title: String
 
     /// The `https://github.com/…/pull/<number>` URL, opened in the browser from the row's
-    /// "Open Pull Request" menu item.
+    /// "Open Pull Request" menu item and copied as a markdown link by "Copy Pull Request Link".
     let url: URL
 
     /// The PR's head branch. Not shown — it's the key the detector matches against a worktree's
@@ -34,6 +34,16 @@ struct WorktreePullRequest: Equatable, Decodable, Sendable {
     /// author then). Reuses the pane model's `Author` — same `gh` JSON shape, same one decoded key. A
     /// `var` so the memberwise init defaults it to nil for callers that don't carry an author.
     var author: GitHubPullRequest.Author?
+
+    /// The `[repo#number](url)` markdown link the worktree row's "Copy Pull Request Link" writes
+    /// (f-256), for pasting a PR reference into a card, an issue, or notes. The repo name is taken from
+    /// the URL's `…/owner/repo/pull/<number>` tail rather than from the workspace's `origin`, so copying
+    /// needs no `git` call — and a PR opened from a fork names the upstream repo it lives in, which is
+    /// what a pasted reference should point at.
+    var markdownLink: String {
+        let repo = url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
+        return MarkdownLinkPaste.markdownLink(text: "\(repo)#\(number)", url: url.absoluteString)
+    }
 }
 
 /// A worktree PR's lifecycle state, decoded from `gh`'s uppercase `state` key. An open PR needs no
