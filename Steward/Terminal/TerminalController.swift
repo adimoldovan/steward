@@ -87,6 +87,15 @@ final class TerminalController: ObservableObject {
     /// spawn failure, and re-armed on each spawn so a restart re-seeds. Nil when nothing is pending.
     private var pendingSeedText: String?
 
+    /// The size the terminal view starts at, before AppKit lays it out. Not `.zero`: SwiftTerm derives
+    /// the pty's initial `cols`/`rows` from the frame and clamps them to 2×1, so a program spawned into
+    /// a zero frame runs at two columns until a layout pass resizes it. A pane that is mounted right
+    /// away only shows that for a frame, but a session spawned in the background — a restored workspace
+    /// (f-257), a freshly created worktree — may not be looked at for an hour, and until then its
+    /// `claude` wraps every line. Roughly one pane on a default window, so the first byte lands in a
+    /// plausible geometry either way.
+    private static let initialFrame = CGRect(x: 0, y: 0, width: 800, height: 480)
+
     init(
         path: String, commandProvider: (() -> String?)? = nil, shell: String? = nil,
         commandRoot: String? = nil
@@ -95,7 +104,7 @@ final class TerminalController: ObservableObject {
         self.commandProvider = commandProvider
         self.shell = shell ?? ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         self.commandRoot = commandRoot
-        self.terminalView = ReadyDetectingTerminalView(frame: .zero)
+        self.terminalView = ReadyDetectingTerminalView(frame: Self.initialFrame)
         // Don't forward mouse events to the running program. Full-screen TUIs like Claude
         // Code enable any-event mouse tracking (DEC 1003) to highlight the item under the
         // pointer, but SwiftTerm 1.13 mis-encodes a button-less hover as a *left-button*

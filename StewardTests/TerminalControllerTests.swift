@@ -35,6 +35,18 @@ final class TerminalControllerTests: XCTestCase {
         XCTAssertFalse(controller.isRunning)
     }
 
+    /// A controller starts its pty at a usable size, before any layout pass. SwiftTerm derives
+    /// `cols`/`rows` from the view's frame at init and clamps them to 2×1, so a zero frame would run
+    /// the program at two columns — invisible for a pane that mounts immediately, permanent for a
+    /// session spawned in the background and not looked at for an hour (f-257 restore, worktree
+    /// creation). Uses the invalid-path controller: the geometry is fixed at init, before the spawn.
+    func testSpawnsAtAUsableTerminalSize() {
+        let terminal = TerminalController(path: nonexistentPath()).terminalView.getTerminal()
+
+        XCTAssertGreaterThan(terminal.cols, 40)
+        XCTAssertGreaterThan(terminal.rows, 10)
+    }
+
     /// `stop()` is a no-op when nothing is running (the path never resolved), and does not
     /// flip any state or crash.
     func testStopWhenNotRunningIsNoOp() {

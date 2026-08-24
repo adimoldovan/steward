@@ -36,8 +36,9 @@ struct WorkspaceListView: View {
     /// Whether the sidebar is filtered to only *active* workspaces (f-102): those with a running pane
     /// or a pending "needs attention" bell, plus any top-level workspace one of whose worktrees is
     /// active, plus the current selection (so the workspace being viewed is never hidden — see
-    /// `sidebarItems`). Session-only (`@State`, not persisted): nothing is running right after launch, so
-    /// a remembered "active-only" would open onto a near-empty sidebar — every launch starts showing all.
+    /// `sidebarItems`). Session-only (`@State`, not persisted): the restore (f-257) brings the active set
+    /// back one workspace per second, so a remembered "active-only" would open onto a near-empty sidebar
+    /// that fills in as they spawn — every launch starts showing all.
     /// Toggled from the sidebar toolbar's filter button.
     @State private var showActiveOnly = false
 
@@ -294,6 +295,7 @@ struct WorkspaceListView: View {
             updateForeground()
             pruneCollapsedGroups()
             applyIdleEvictionConfig()
+            restoreActiveWorkspaces()
             worktrees.purgeExpiredArchives()
             gitDetector.refresh(store.workspaces)
             branchDetector.refresh(store.workspaces)
@@ -377,6 +379,17 @@ struct WorkspaceListView: View {
             }
         }
         .onChange(of: store.idleEviction) { applyIdleEvictionConfig() }
+        // Remember the active set as it changes (f-257) rather than only at quit: a crash or a force-quit
+        // would otherwise lose it, and the writes are one small array per pane start/stop.
+        .onChange(of: sessions.runningWorkspaceIDs) {
+            // Suppressed while a restore is walking its list: this rewrites the *whole* remembered set
+            // from what is running right now, so mid-restore it would leave a strict prefix on disk and
+            // a quit three seconds into a ten-workspace restore would come back with three. The restore
+            // writes once itself when it finishes.
+            guard !ActiveWorkspaceRestore.isRestoring else { return }
+            ActiveWorkspaceRestore.save(
+                sessions.runningWorkspaceIDs, to: ActiveWorkspaceRestore.defaultDefaults)
+        }
     }
 
     /// The foreground workspace is the selected one while the app is active; nil when the app is
@@ -391,6 +404,43 @@ struct WorkspaceListView: View {
     /// nil block means the policy is disabled.
     private func applyIdleEvictionConfig() {
         TerminalSessionManager.shared.setIdleEvictionConfig(store.idleEviction ?? .disabled)
+    }
+
+    /// Re-spawn the sessions of the workspaces that were active when the app last ran (f-257), so the
+    /// user comes back to the ones they were working in instead of hunting for them in the sidebar.
+    ///
+    /// Spawned one at a time with a gap between: each session starts a `claude` and a login shell, and
+    /// a dozen of those at once would stall the launch. Nothing here touches the selection — a restored
+    /// workspace runs in the background exactly as one left behind by a workspace switch does, which is
+    /// what makes it reachable through the active-only filter.
+    ///
+    /// Under test — unit or UI — `defaultDefaults` is nil, so this claims the process's one restore and
+    /// then walks an empty list: a test run must not launch the real workspaces' shells (the same reason
+    /// `WorkspaceView` skips its own spawn).
+    private func restoreActiveWorkspaces() {
+        guard ActiveWorkspaceRestore.beginRestore() else { return }
+        let ids = ActiveWorkspaceRestore.restorableIDs(
+            from: ActiveWorkspaceRestore.defaultDefaults, in: store.workspaces)
+        // Hold the two stores the loop needs directly, rather than the view they hang off — whose window
+        // it is allowed to outlive (below).
+        let store = store
+        let sessions = sessions
+        // Unstructured on purpose: the sessions it spawns are process-wide and outlive any view, so the
+        // loop must survive the window closing under it — the same lifetime the manager already gives a
+        // session started from a workspace the user then navigates away from.
+        Task {
+            await ActiveWorkspaceRestore.restore(ids: ids, workspaces: { store.workspaces }) {
+                _ = sessions.session(for: $0)
+            }
+            ActiveWorkspaceRestore.endRestore()
+            // Everything that happened while the loop ran was suppressed, so without this write the file
+            // still holds the *previous* run's set: a workspace sent to idle during the restore, or one
+            // whose spawn failed, would be restored again next launch.
+            ActiveWorkspaceRestore.record(
+                running: sessions.runningWorkspaceIDs,
+                opened: sessions.openWorkspaceIDs,
+                to: ActiveWorkspaceRestore.defaultDefaults)
+        }
     }
 
     // MARK: - Sidebar rows

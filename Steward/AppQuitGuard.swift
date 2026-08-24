@@ -49,6 +49,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Nothing is torn down on the way out, so a pane left open at quit has to be recorded here or
         // it would reopen at whatever it was last collapsed at (f-251).
         SplitViewController.captureLiveUnpinnedRatios()
+        // Likewise the active set (f-257): its save hook is a sidebar modifier, so a session that
+        // started, stopped, or was idle-swept while no window was open never reached the file. Skipped
+        // mid-restore, where the running set is still filling in and would persist as a prefix.
+        if !ActiveWorkspaceRestore.isRestoring {
+            ActiveWorkspaceRestore.record(
+                running: TerminalSessionManager.shared.runningWorkspaceIDs,
+                opened: TerminalSessionManager.shared.openWorkspaceIDs,
+                to: ActiveWorkspaceRestore.defaultDefaults)
+        }
         AppRelauncher.performRelaunchIfPending()
     }
 }

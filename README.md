@@ -92,6 +92,39 @@ changed-files pane documents (a `.badge` breaks a sidebar section's disclosure o
 keeps the sidebar on the single `ForEach` that makes drag-reorder and delete well-defined. Which groups are
 folded shut is remembered in `UserDefaults`, not in the config.
 
+## Restoring active workspaces
+
+A workspace is **active** when at least one of its panes is running — the same state that colors its
+sidebar row and, together with the attention bell and the current selection, drives the active-only
+filter. That set is remembered in `UserDefaults` (`steward.activeWorkspaces`, rewritten whenever a
+workspace starts or stops running, so a crash doesn't lose it) and re-spawned at the next launch, so
+you come back to what you were working in instead of hunting for it in a long list of cold rows. The
+restore walks the config order and spawns one workspace per second: each session starts a `claude` and
+a login shell, and a dozen node startups at once would stall the launch. It restores sessions, not the
+selection — a restored workspace runs in the background exactly like one left behind by a workspace
+switch. Each workspace is looked up again at its turn, so one deleted or archived during the minute the
+restore takes is skipped rather than coming back as a session with no row.
+
+Keying it on *running* rather than merely *opened* has two consequences:
+
+- A session you sent to idle, or that the idle sweep reclaimed, is not restarted. With idle eviction
+  enabled (`idleEviction`, off by default) that also means a workspace the sweep judged idle leaves the
+  remembered set, so a long-running app can come back to fewer workspaces than it was opened with.
+- A workspace whose spawn fails — a path on an unmounted volume, a VM that isn't up — never enters the
+  running set, so it is dropped. Nothing reports this; the row simply stays cold.
+
+Two rules stop a bad moment from erasing the set. Saving is suspended while the restore walks its list:
+each spawn would otherwise rewrite the whole set from the few running so far, and a quit mid-restore
+would come back with only those — so the restore writes once itself when it finishes, recording
+anything that changed meanwhile. And a run that opens no session at all writes nothing, since otherwise
+a `workspaces.json` with a typo — which loads as an empty list rather than clobbering the file — would
+cost the remembered workspaces on top of the typo.
+
+Restore spawns sessions that may never be looked at — as worktree creation does — which is why
+`TerminalController` starts its terminal view at a real size instead of `.zero`: SwiftTerm reads the
+pty's initial `cols`/`rows` off that frame and clamps them to 2×1, and with no layout pass to correct it
+the pane's `claude` would wrap every line at two columns.
+
 ## Remote workspaces (OrbStack VMs)
 
 A workspace with a **remote command** set (per-workspace settings, e.g. `orb -m dev-vm`) runs
