@@ -53,6 +53,10 @@ struct WorkspaceListView: View {
     /// stay in sync through `UserDefaults` without threading the value down the view tree.
     @AppStorage(EditorPreferences.wrapLinesKey) private var wrapLines = EditorPreferences.wrapLinesDefault
 
+    /// App-wide toggle hiding the workspace's left column (file tree + changed files). Shared with
+    /// `WorkspaceView`, which is what actually collapses the pane, through the one `@AppStorage` key.
+    @AppStorage(LayoutPreferences.leftColumnCollapsedKey) private var leftColumnCollapsed = false
+
     /// Whether the app/window is frontmost. Together with `selection` this defines the
     /// "foreground" workspace the user is actually looking at, so its "needs attention" state can
     /// be cleared and a bell while watching it suppressed (#33).
@@ -201,6 +205,22 @@ struct WorkspaceListView: View {
                                     onRun: { runInShell($0, for: workspace) },
                                     onOpenFile: { openAndPinFile($0, for: workspace) }
                                 )
+
+                                Divider().frame(height: 16)
+
+                                // Hide/show the left column — the file tree and changed-files pane.
+                                // On a narrow screen that column is the one nobody needs while typing
+                                // in the terminal, and it's the only column with a fixed job, so it
+                                // gets the toggle rather than a general pane-hiding scheme. Same plain
+                                // icon `Button` idiom as the soft-wrap toggle below, accent tint and all.
+                                Button {
+                                    leftColumnCollapsed.toggle()
+                                } label: {
+                                    Label("File Browser", systemImage: "sidebar.left")
+                                }
+                                .foregroundStyle(leftColumnCollapsed ? Color.primary : Color.accentColor)
+                                .accessibilityAddTraits(leftColumnCollapsed ? [] : .isSelected)
+                                .help(leftColumnCollapsed ? "Show the file browser and changes" : "Hide the file browser and changes")
 
                                 Divider().frame(height: 16)
 

@@ -183,6 +183,17 @@ struct SplitView: NSViewControllerRepresentable {
     }
 }
 
+// MARK: - Layout preferences
+
+/// App-wide layout preferences persisted in `UserDefaults`, centralized so the toolbar control and
+/// the view that reads the setting can't drift on a misspelled key (the `EditorPreferences` idiom).
+enum LayoutPreferences {
+    /// Whether the left column — the file tree and, on a repo, the changed-files pane — is collapsed.
+    /// App-wide rather than per-workspace: it answers "this screen is too narrow", which is true of
+    /// every workspace at once. Off by default.
+    static let leftColumnCollapsedKey = "leftColumnCollapsed"
+}
+
 // MARK: - Layout slots
 
 /// The six persisted splits a workspace owns. The raw value is the middle component of the
@@ -362,7 +373,7 @@ final class SplitViewController: NSSplitViewController {
     /// paths that lose the layout without a collapse need (f-251): a teardown on a workspace switch, and
     /// quitting. The guards are what keep it honest. A split that has never pinned anything (the
     /// columns, browser, viewer and bottom-row splits) would only write a key nothing ever reads. The
-    /// second guard then covers both remaining splits: `activity` torn down *while shut* would
+    /// second guard then covers the remaining splits: `activity` and `columns` torn down *while shut* would
     /// overwrite its good memory with the collapsed layout, and `terminals`, whose commands bar is
     /// pinned permanently, is skipped forever — it has no open state to remember.
     func captureUnpinnedRatiosIfOpen() {

@@ -328,6 +328,13 @@ private struct WorkspaceSplit<Terminals: View>: View {
     /// something you open to check on, not a mode left on.
     @State private var activityExpanded = false
 
+    /// Whether the left column (file tree + changed files) is hidden, toggled from the toolbar
+    /// (`WorkspaceListView`). App-wide and persisted, so a narrow screen stays narrow-friendly across
+    /// workspaces and launches. Collapsed, the column's content is `Color.clear` rather than a
+    /// zero-width browser — nothing to lay out, and no file watching or git polling behind a pane
+    /// nobody can see.
+    @AppStorage(LayoutPreferences.leftColumnCollapsedKey) private var leftColumnCollapsed = false
+
     /// The files open as tabs, shared between browser and viewer. Owned by `WorkspaceFilesManager`
     /// and `@ObservedObject` here so this view (and its `$tabs.activeURL` binding) tracks changes,
     /// while the tab set persists across workspace switches.
@@ -466,9 +473,14 @@ private struct WorkspaceSplit<Terminals: View>: View {
             axis: .horizontal,
             autosaveName: SplitView.columnsAutosaveName(for: workspaceID),
             panes: [
-                SplitView.Pane(minThickness: 180, weight: 1) {
-                    leftColumn
-                },
+                leftColumnCollapsed
+                    // Pinned to nothing rather than dropped from the split: the pane count has to stay
+                    // fixed (`SplitView.updateNSViewController`), and pinning is what lets the column
+                    // reopen at the width it was dragged to (f-251's ratio capture/restore).
+                    ? SplitView.Pane(minThickness: 0, maxThickness: 0) { Color.clear }
+                    : SplitView.Pane(minThickness: 180, weight: 1) {
+                        leftColumn
+                    },
                 SplitView.Pane(minThickness: 240, weight: 2) {
                     middleColumn
                 },
