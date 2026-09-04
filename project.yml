@@ -55,15 +55,23 @@ targets:
     settings:
       base:
         CODE_SIGN_ENTITLEMENTS: Steward/Steward.entitlements
-        # Stable Apple Development identity (not ad-hoc "-"): macOS keys TCC grants
-        # (Full Disk Access, Files & Folders, Automation) to the code signature, and an
-        # ad-hoc signature changes hash on every rebuild — so each build looked like a new
-        # app and macOS re-prompted for everything. A fixed identity makes grants persist.
-        # Manual (no provisioning profile) because a local macOS dev build doesn't need one,
-        # which also lets CLI `xcodebuild` sign without account/provisioning access.
+        # Stable identity (not ad-hoc "-"): macOS keys TCC grants (Full Disk Access, Files &
+        # Folders, Automation) to the code signature, and an ad-hoc signature changes hash on
+        # every rebuild — so each build looked like a new app and macOS re-prompted for
+        # everything. A fixed identity makes grants persist. Manual (no provisioning profile)
+        # because a local macOS dev build doesn't need one, which also lets CLI `xcodebuild`
+        # sign without account/provisioning access.
+        #
+        # A *self-signed* certificate rather than an Apple Development one: Steward is a
+        # personal app that is never distributed or notarized, so the Apple identity bought
+        # nothing but a yearly expiry — and when it lapsed (Sep 1 2026) every build failed with
+        # "No certificate for team … found" until the account was re-authorized. The self-signed
+        # cert lives in the login keychain, runs to 2046, and needs no Apple account. Recreate it
+        # with Keychain Access ▸ Certificate Assistant ▸ Create a Certificate (Code Signing,
+        # self-signed), named exactly as below; `DEVELOPMENT_TEAM` is empty because there is no team.
         CODE_SIGN_STYLE: Manual
-        CODE_SIGN_IDENTITY: "Apple Development: my-apple-id@example.com (24Z84ZSWJ5)"
-        DEVELOPMENT_TEAM: "AGL6R4WN8N"
+        CODE_SIGN_IDENTITY: "Steward Local Signing"
+        DEVELOPMENT_TEAM: ""
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "6.0"
         MARKETING_VERSION: "0.1.0"
