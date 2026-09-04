@@ -690,6 +690,77 @@ final class WorktreeCoordinatorTests: XCTestCase {
         XCTAssertEqual(store.worktrees(of: parent.id).count, 1, "reused, not duplicated")
     }
 
+    // MARK: - Plain worktree folder (the sheet's Folder row)
+
+    /// A folder picked in the sheet roots the plain worktree *inside* the parent instead of sharing its
+    /// folder — the point of the row, for a workspace whose projects live in sub-directories. The folder
+    /// is created if it isn't there, and the parent needs no Claude space: the child has its own cwd, so
+    /// the parent's `--continue` still resolves the parent's own conversation.
+    func testSheetSourceOnNonGitParentRootsTheWorktreeAtTheChosenFolder() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store, id: "notes")
+
+        coordinator.createWorktree(
+            from: .blank(name: "dashboard"), folder: "projects/dashboard", for: parent)
+        await drain()
+
+        let child = try XCTUnwrap(store.worktrees(of: parent.id).first)
+        XCTAssertEqual(child.expandedPath, parent.expandedPath + "/projects/dashboard")
+        XCTAssertTrue(child.isPlainWorktree)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: child.expandedPath))
+        XCTAssertFalse(spaces.hasSpace(parent.id), "the parent's folder isn't shared")
+    }
+
+    /// A folder outside the parent is refused: a child rooted elsewhere is a top-level workspace wearing
+    /// a worktree's row. Reported rather than silently clamped, since the typed path is the user's.
+    func testSheetSourceOnNonGitParentRefusesAFolderOutsideTheParent() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store, id: "notes")
+
+        coordinator.createWorktree(from: .blank(name: "dashboard"), folder: "../elsewhere", for: parent)
+        await drain()
+
+        XCTAssertTrue(store.worktrees(of: parent.id).isEmpty)
+        XCTAssertTrue(coordinator.worktreeErrors.first?.contains("outside") == true)
+    }
+
+    /// No folder is the pre-existing behaviour: the child shares the parent's path, and the parent is
+    /// registered as a Claude space because it now shares its cwd.
+    func testSheetSourceOnNonGitParentWithNoFolderStillSharesTheParentFolder() async throws {
+        let store = WorkspaceStore(configURL: configURL)
+        let rec = Recorder()
+        let coordinator = makeCoordinator(store: store, git: gitStub(rec: rec), rec: rec)
+        let parent = repoParent(in: store, id: "notes")
+
+        coordinator.createWorktree(from: .blank(name: "drafting"), for: parent)
+        await drain()
+
+        XCTAssertEqual(store.worktrees(of: parent.id).first?.path, parent.path)
+        XCTAssertTrue(spaces.hasSpace(parent.id))
+    }
+
+    /// `subpath` takes what a person types or a panel returns and answers with a path relative to the
+    /// parent — or nil when it lands outside, which is the containment check both callers share.
+    func testSubpathResolvesAgainstTheParentAndRefusesEscapes() {
+        let parent = "/Users/me/a8c"
+        XCTAssertEqual(WorktreeCoordinator.subpath("", inside: parent), "")
+        XCTAssertEqual(WorktreeCoordinator.subpath("   ", inside: parent), "")
+        XCTAssertEqual(WorktreeCoordinator.subpath("projects/dash", inside: parent), "projects/dash")
+        XCTAssertEqual(WorktreeCoordinator.subpath("projects/dash/", inside: parent), "projects/dash")
+        XCTAssertEqual(
+            WorktreeCoordinator.subpath("/Users/me/a8c/projects/dash", inside: parent), "projects/dash")
+        XCTAssertEqual(WorktreeCoordinator.subpath("/Users/me/a8c", inside: parent), "")
+        XCTAssertEqual(WorktreeCoordinator.subpath("projects/../lib", inside: parent), "lib")
+        XCTAssertNil(WorktreeCoordinator.subpath("../elsewhere", inside: parent))
+        XCTAssertNil(WorktreeCoordinator.subpath("/Users/me/other", inside: parent))
+        // A sibling whose name merely starts with the parent's isn't inside it.
+        XCTAssertNil(WorktreeCoordinator.subpath("/Users/me/a8c-old/x", inside: parent))
+    }
+
     /// A remote workspace that has stopped being a repo can host neither kind of worktree (f-244), so the
     /// sheet's Create reports it — a click that quietly does nothing reads as a bug.
     func testSheetBlankSourceOnRemoteNonGitParentReportsAnError() async throws {

@@ -381,23 +381,26 @@ struct Workspace: Identifiable, Codable, Hashable {
     /// `forWorktree`, there's no `git worktree` on disk: the child *shares its parent's path*, so it's
     /// simply a second, independent terminal/files/browser session rooted at the same folder — for
     /// working on parallel things in one non-git project. `parentPath` is the parent's stored `path`
-    /// (already home-relative), copied verbatim so both rows point at the same place; the `plainWorktree`
-    /// flag marks the child so every git code path is skipped for it. No `ghCommand` is copied — a
+    /// (already home-relative), copied verbatim so both rows point at the same place — unless `subpath`
+    /// (the sheet's Folder row) roots the child at a folder *inside* it, `projects/dashboard`, for a
+    /// workspace whose projects live in sub-directories; the `plainWorktree` flag marks the child so
+    /// every git code path is skipped for it. No `ghCommand` is copied — a
     /// non-git folder has no repo for GitHub operations — but the parent's command buttons (#29) and
     /// browser URL (f-138) are snapshotted so the new space starts with the same shortcuts and dev-server
     /// address (it's the same project); the child then owns and edits them independently like `forWorktree`.
     ///
-    /// The plain worktree shares its parent's cwd, and Claude keys its session store by cwd, so the claude
-    /// pane can't rely on `--continue` (it would resume whichever sibling ran last). Isolation is handled
-    /// out of band by `ClaudeSpaceStore` (a per-space live-session sidecar + a SessionStart hook, f-189),
-    /// keyed by the workspace `id` — so no session identity is stored on the model itself.
+    /// A plain worktree with no `subpath` shares its parent's cwd, and Claude keys its session store by
+    /// cwd, so the claude pane can't rely on `--continue` (it would resume whichever sibling ran
+    /// last). Isolation is handled out of band by `ClaudeSpaceStore` (a per-space live-session sidecar +
+    /// a SessionStart hook, f-189), keyed by the workspace `id` — so no session identity is stored on
+    /// the model itself.
     static func forPlainWorktree(
-        name: String, parentPath: String, parentID: String,
+        name: String, parentPath: String, parentID: String, subpath: String = "",
         commands: [WorkspaceCommand]? = nil, browserURL: String? = nil
     ) -> Workspace {
         Workspace(
             name: name,
-            path: parentPath,
+            path: subpath.isEmpty ? parentPath : parentPath + "/" + subpath,
             parentID: parentID,
             commands: commands,
             browserURL: browserURL,

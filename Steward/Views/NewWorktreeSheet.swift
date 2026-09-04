@@ -26,6 +26,9 @@ struct NewWorktreeSheet: View {
 
     /// The parent repo's display name, for the subtitle.
     let parentName: String
+    /// The parent workspace's expanded path — what the Folder row's picker opens in and its typed paths
+    /// resolve against. Only read for a plain worktree, which is the only kind that can choose a folder.
+    let parentPath: String
     /// A generator-suggested, known-unused name to prefill the blank tab with (the old "+" default).
     let suggestedName: String
     /// Whether Create makes a "plain" worktree (f-189) — a parallel session sharing a non-git
@@ -71,8 +74,9 @@ struct NewWorktreeSheet: View {
     /// there's none. Runs Linear's API with the stored key; injected so the sheet has no direct reader
     /// dependency, mirroring `fetchPullRequests`.
     let fetchLinearIssue: (String) async -> LinearIssueResult
-    /// Called with the chosen source when the user confirms. The caller creates the worktree.
-    let onCreate: (NewWorktreeSource) -> Void
+    /// Called with the chosen source and the Folder row's path when the user confirms (the folder is
+    /// empty for a repo, whose worktrees git places itself). The caller creates the worktree.
+    let onCreate: (NewWorktreeSource, String) -> Void
 
     @Environment(\.dismiss) private var dismiss
 
@@ -82,6 +86,11 @@ struct NewWorktreeSheet: View {
     @State private var usedNames: Set<String> = []
 
     @State private var blankName: String
+
+    // The Folder row (plain worktrees only): where under the parent the new worktree is rooted, as a
+    // relative path — empty for the parent's own folder, which is what a plain worktree used to always
+    // be. It applies to every tab, since where a worktree lives is orthogonal to what seeds it.
+    @State private var folder = ""
 
     @State private var issueResult: IssuesResult?
     @State private var issueSearch = ""
@@ -131,6 +140,7 @@ struct NewWorktreeSheet: View {
 
     init(
         parentName: String,
+        parentPath: String,
         suggestedName: String,
         isPlainWorktree: Bool,
         issueSource: IssuesView.Source,
@@ -143,9 +153,10 @@ struct NewWorktreeSheet: View {
         linearKeyStatus: @escaping () -> LinearKeychain.Status,
         saveLinearKey: @escaping (String) -> Bool,
         fetchLinearIssue: @escaping (String) async -> LinearIssueResult,
-        onCreate: @escaping (NewWorktreeSource) -> Void
+        onCreate: @escaping (NewWorktreeSource, String) -> Void
     ) {
         self.parentName = parentName
+        self.parentPath = parentPath
         self.suggestedName = suggestedName
         self.isPlainWorktree = isPlainWorktree
         self.issueSource = issueSource
@@ -169,6 +180,7 @@ struct NewWorktreeSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
+            if isPlainWorktree { folderRow }
             Picker("Source", selection: $tab) {
                 Text("Blank").tag(Tab.blank)
                 // Opening a worktree that already exists needs a repo to list them from, so it goes
@@ -209,7 +221,8 @@ struct NewWorktreeSheet: View {
         // 600 (up from the pre-Existing 520, itself up from the pre-Linear 480) so the segmented picker
         // fits up to six segments (Blank / Existing / Issues|Cards / Pull Request / Prompt / Linear)
         // without truncating "Pull Request".
-        .frame(width: 600, height: 460)
+        // Taller when the Folder row is showing so it doesn't eat the tab content's height.
+        .frame(width: 600, height: isPlainWorktree ? 500 : 460)
         .task { usedNames = await loadUsedNames() }
         .task(id: LoadKey(tab: tab, attempt: loadAttempt)) { await loadForCurrentTab() }
         // Server-side PR search (f-196), keyed on the trimmed query so each edit cancels the previous
@@ -246,6 +259,55 @@ struct NewWorktreeSheet: View {
         }
     }
 
+    // MARK: - Folder
+
+    /// Where the plain worktree is rooted, for a workspace whose projects live in sub-directories: the
+    /// parent's own folder by default, or one inside it, picked or typed. Above the tabs because it
+    /// applies to all of them — a folder-rooted worktree can still be seeded by a prompt or a card.
+    ///
+    /// A typed folder that doesn't exist yet is created on Create; only one that lands *outside* the
+    /// parent is refused, and it's refused here (Create greys out) as well as in the coordinator.
+    private var folderRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("Folder").font(.subheadline).foregroundStyle(.secondary)
+                TextField(parentName, text: $folder)
+                    .textFieldStyle(.roundedBorder)
+                Button("Choose…") { chooseFolder() }
+                    .buttonStyle(.bordered)
+            }
+            if !folderIsValid {
+                Label("That folder is outside \(parentName).", systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.red)
+            }
+        }
+    }
+
+    private var folderIsValid: Bool {
+        !isPlainWorktree || WorktreeCoordinator.subpath(folder, inside: parentPath) != nil
+    }
+
+    /// Pick the folder with a panel rooted in the parent. A pick outside it is kept verbatim so the
+    /// row's own error explains the refusal, rather than silently discarding the choice.
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: parentPath, isDirectory: true)
+        panel.prompt = "Choose"
+        panel.message = "Choose the folder in \(parentName) to work in."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let picked = WorktreeCoordinator.subpath(url.path, inside: parentPath)
+        folder = picked ?? url.path
+        // Name the worktree after the folder while the name is still the generator's suggestion — the
+        // folder is what the user came to work on, and typing it twice is the common case.
+        if let picked, !picked.isEmpty, blankName == suggestedName {
+            blankName = url.lastPathComponent
+        }
+    }
+
     // MARK: - Blank
 
     private var blankTab: some View {
@@ -277,12 +339,19 @@ struct NewWorktreeSheet: View {
     /// same folder, so the hint says so rather than promising a branch that never gets made.
     private var creationHint: String {
         isPlainWorktree
-            ? "Creates a parallel session in \(parentName)'s folder — its own terminal, files, and "
+            ? "Creates a parallel session in \(plainWorktreeFolderHint) — its own terminal, files, and "
               + "Claude conversation. No branch, nothing copied on disk."
             : "Creates a new branch and worktree at \(suggestedContainerHint)."
     }
 
     private var suggestedContainerHint: String { "\(parentName)-worktrees/<name>" }
+
+    /// The folder the hint names: the parent's own, or the Folder row's path under it. A folder that
+    /// doesn't exist yet reads the same — Create makes it.
+    private var plainWorktreeFolderHint: String {
+        let trimmed = folder.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? "\(parentName)'s folder" : "\(parentName)/\(trimmed)"
+    }
 
     private func nameValidationLabel(for name: String) -> some View {
         WorktreeNameValidationLabel(name: name, usedNames: usedNames)
@@ -855,6 +924,7 @@ struct NewWorktreeSheet: View {
     }
 
     private var canCreate: Bool {
+        guard folderIsValid else { return false }
         switch tab {
         case .blank:
             return isNameCreatable(blankName)
@@ -892,8 +962,8 @@ struct NewWorktreeSheet: View {
     }
 
     private func create() {
-        guard let source = chosenSource() else { return }
-        onCreate(source)
+        guard let source = chosenSource(), folderIsValid else { return }
+        onCreate(source, isPlainWorktree ? folder : "")
         dismiss()
     }
 

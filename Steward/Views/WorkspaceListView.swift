@@ -860,6 +860,7 @@ struct WorkspaceListView: View {
         .sheet(item: $newWorktreeParent) { parent in
             NewWorktreeSheet(
                 parentName: parent.name,
+                parentPath: parent.expandedPath,
                 suggestedName: suggestedWorktreeName(for: parent),
                 // A live `.git` stat, not the cached detector (which reads as non-git until its first
                 // off-main refresh lands): a sheet built from that window would offer a real repo the
@@ -908,7 +909,9 @@ struct WorkspaceListView: View {
                         return .unavailable("macOS denied access to the stored Linear key.")
                     }
                 },
-                onCreate: { source in worktrees.createWorktree(from: source, for: parent) }
+                onCreate: { source, folder in
+                    worktrees.createWorktree(from: source, folder: folder, for: parent)
+                }
             )
         }
         // The "New Group…" sheet (f-249): names a new sidebar group and moves the workspace it was

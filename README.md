@@ -25,6 +25,15 @@ terminal, open files, browser, and Claude conversation. Plain worktrees are mark
 `workspaces.json`, and all the git machinery (`git worktree add`/`remove`, branch/PR/CI detection, the
 archive dirty-check) is skipped for them — their shared folder is never touched by git.
 
+A plain worktree doesn't have to sit at the workspace's root. The sheet shows a **Folder** row for a
+non-git workspace — the parent's own folder by default, or one inside it, picked or typed — so a
+workspace holding many projects (`a8c/projects/test-reports-dashboard`) can open a worktree rooted at the
+project you're working on, with its panes, terminal, and file browser starting there. A typed folder that
+doesn't exist yet is created; one outside the parent is refused. The row sits above the tabs because it's
+orthogonal to the source: a folder-rooted worktree can still be seeded by a prompt or a card. A worktree
+with a folder of its own has its own cwd, so it needs none of the Claude session pinning below — that
+applies only to the ones that share the parent's folder.
+
 Both kinds go through the same New Worktree sheet ([f-252](https://app.fizzy.do/6186238/cards/252)), so a
 plain worktree can be named and seeded from the same sources — blank, a card, a Linear issue, or a prompt —
 instead of being quick-created under a random name. What it drops are the tabs that need a repo: Pull

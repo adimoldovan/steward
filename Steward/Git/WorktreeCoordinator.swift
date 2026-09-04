@@ -173,6 +173,27 @@ final class WorktreeCoordinator: ObservableObject {
             .appendingPathComponent(repoURL.lastPathComponent + "-worktrees", isDirectory: true)
     }
 
+    /// Resolve the New Worktree sheet's Folder row to a path relative to `parentPath` — `""` for the
+    /// parent's own folder, `"projects/dashboard"` for one inside it, nil when it lands outside.
+    ///
+    /// The field takes what a person would type or a folder panel would return: a relative path, an
+    /// absolute one, `~/…`, with `..` and stray slashes. All of it is standardized and then checked to
+    /// be at or under the parent, so containment is decided once, here, rather than by the two callers
+    /// (the sheet, which greys out Create, and the creation path, which refuses).
+    static func subpath(_ folder: String, inside parentPath: String) -> String? {
+        let trimmed = folder.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return "" }
+        let parent = URL(fileURLWithPath: parentPath, isDirectory: true).standardizedFileURL
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        let candidate = expanded.hasPrefix("/")
+            ? URL(fileURLWithPath: expanded, isDirectory: true)
+            : parent.appendingPathComponent(expanded, isDirectory: true)
+        let path = candidate.standardizedFileURL.path
+        if path == parent.path { return "" }
+        guard path.hasPrefix(parent.path + "/") else { return nil }
+        return String(path.dropFirst(parent.path.count + 1))
+    }
+
     // MARK: - Creation (#55)
 
     /// Dispatch a `NewWorktreeSource` chosen in the sheet (f-104) to the matching creation handler for
@@ -182,9 +203,13 @@ final class WorktreeCoordinator: ObservableObject {
     /// A *non-git* parent gets the same sheet (f-252) but no git: every source it can offer becomes a
     /// named plain worktree (f-189) instead. Decided by a live `.git` stat rather than the cached
     /// detector, for the reason `quickCreatePlainWorktree` documents.
-    func createWorktree(from source: NewWorktreeSource, for parent: Workspace) {
+    ///
+    /// `folder` is the sheet's Folder row: a path *inside* a non-git parent to root the plain worktree
+    /// at (`projects/dashboard`), empty for the parent's own folder. It means nothing for a repo, whose
+    /// worktrees git places in `<repo>-worktrees/`, so it's ignored there.
+    func createWorktree(from source: NewWorktreeSource, folder: String = "", for parent: Workspace) {
         guard parent.isGitRepository else {
-            createPlainWorktree(from: source, for: parent)
+            createPlainWorktree(from: source, folder: folder, for: parent)
             return
         }
         switch source {
@@ -317,7 +342,9 @@ final class WorktreeCoordinator: ObservableObject {
     /// `openPromptInWorktree` does for a repo — including when the name resolves to a worktree that
     /// already exists, whose pane may well be running, since delivering the prompt into a live Claude
     /// beats dropping what the user typed.
-    private func createPlainWorktree(from source: NewWorktreeSource, for parent: Workspace) {
+    private func createPlainWorktree(
+        from source: NewWorktreeSource, folder: String, for parent: Workspace
+    ) {
         let name: String
         switch source {
         case .blank(let chosen), .prompt(let chosen, _):
@@ -330,7 +357,7 @@ final class WorktreeCoordinator: ObservableObject {
             worktreeErrors.append(Self.noRepositoryMessage(for: parent))
             return
         }
-        guard let child = addPlainWorktree(named: name, for: parent) else { return }
+        guard let child = addPlainWorktree(named: name, folder: folder, for: parent) else { return }
         if case .prompt(_, let contents) = source { seedClaudeInput(child, contents) }
     }
 
@@ -341,7 +368,9 @@ final class WorktreeCoordinator: ObservableObject {
     /// spinner gate). Guarded to top-level non-git parents so it can't be reached for a repo or a nested
     /// worktree.
     @discardableResult
-    private func addPlainWorktree(named name: String, for parent: Workspace) -> Workspace? {
+    private func addPlainWorktree(
+        named name: String, folder: String = "", for parent: Workspace
+    ) -> Workspace? {
         // Live `.git` stat, not the cached detector, so this can't be fooled by the pre-detection window
         // into creating a plain worktree inside a real repo's folder (matches the view's dispatch, f-189).
         guard store.canMutate, parent.parentID == nil, !parent.isGitRepository else { return nil }
@@ -356,6 +385,27 @@ final class WorktreeCoordinator: ObservableObject {
             return nil
         }
 
+        // The Folder row's path, resolved against the parent and refused if it escapes it — the sheet
+        // offers a picker rooted in the parent, but the field is typeable and the sheet can sit open
+        // while folders move, and a child rooted outside its parent is a top-level workspace wearing a
+        // worktree's row.
+        guard let subpath = Self.subpath(folder, inside: parent.expandedPath) else {
+            worktreeErrors.append(
+                "Can't create a worktree at \(folder): it's outside \(parent.expandedPath).")
+            return nil
+        }
+        // A folder that isn't there yet is created (the sheet lets you type one that doesn't exist —
+        // "a new project" is the whole point of the row); an existing one is left alone.
+        let childPath = subpath.isEmpty ? parent.expandedPath : parent.expandedPath + "/" + subpath
+        do {
+            try FileManager.default.createDirectory(
+                atPath: childPath, withIntermediateDirectories: true)
+        } catch {
+            worktreeErrors.append(
+                "Couldn't create \(childPath): \(error.localizedDescription)")
+            return nil
+        }
+
         // Register the parent as a Claude "space" before it starts sharing its cwd (f-189): once plain
         // children live in the same folder, the parent's default `--continue` would resume whichever of
         // them ran most recently instead of the parent's own chat. Adopt the parent's *current* most-
@@ -364,9 +414,13 @@ final class WorktreeCoordinator: ObservableObject {
         // fresh id when it has never run claude here. `ensureSpace` is a one-time seed — it won't clobber a live id the
         // SessionStart hook has since recorded. Ahead of the reuse branch below: the parent shares its
         // folder from the moment a child exists at all, including one a hand-written config declared.
-        claudeSpaces.ensureSpace(
-            parent.id,
-            sessionID: mostRecentClaudeSessionID(parent.expandedPath) ?? UUID().uuidString)
+        // Only for a child that actually shares the folder: one rooted at a sub-folder has a cwd of its
+        // own, so `--continue` resolves the parent's own conversation exactly as it did before.
+        if subpath.isEmpty {
+            claudeSpaces.ensureSpace(
+                parent.id,
+                sessionID: mostRecentClaudeSessionID(parent.expandedPath) ?? UUID().uuidString)
+        }
 
         // A child already holding the name is reused rather than duplicated — what makes re-picking the
         // same issue land on the worktree it already has, the way the git path's dedup does. Archived
@@ -380,7 +434,7 @@ final class WorktreeCoordinator: ObservableObject {
         }
 
         let child = Workspace.forPlainWorktree(
-            name: name, parentPath: parent.path, parentID: parent.id,
+            name: name, parentPath: parent.path, parentID: parent.id, subpath: subpath,
             commands: parent.commands, browserURL: parent.browserURL)
         // Register the child as its own space with a fresh session, so its pane launches isolated from
         // the first spawn rather than racing `ensureSpace` in the session provider.
