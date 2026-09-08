@@ -20,13 +20,14 @@ two parts. The user wants VS Code's look and feel throughout.
 
 ## The dependency budget
 
-**Rule: a dependency must earn its place against the standard library, the platform, and
-thirty lines of our own code — in that order.** VS Code's stack is Electron, TypeScript,
-esbuild, Monaco and xterm.js. Everything else it uses, it wrote. So do we.
+There are **two budgets, not one**, because a package that ships in the app and a package
+that only runs on this machine are not the same kind of cost. A shipped dependency is
+weight, attack surface, and a thing to keep upgrading forever. A test tool is none of
+those — it never reaches the user, and if it rots we delete it in an afternoon.
 
-### The whole list
+The first budget is hard. The second is pragmatic.
 
-**Ships in the app (5):**
+### Budget 1 — ships in the app: five packages, and it stays five
 
 | Package | Why nothing else will do |
 |---|---|
@@ -36,25 +37,66 @@ esbuild, Monaco and xterm.js. Everything else it uses, it wrote. So do we.
 | `node-pty` | The pty. There is no other option on npm |
 | `@vscode/codicons` | A font file and a stylesheet, no code. It **is** the VS Code icon set |
 
-**Build and test (3):** `electron`, `typescript`, `esbuild`.
+Phase 8 adds `markdown-it` and its GFM plugins. That is the only planned sixth. Anything
+else must be argued for in the phase plan that wants it, against the rejection table below.
 
-Phase 8 adds `markdown-it` and its GFM plugins. Nothing else is planned. A phase that
-wants a new dependency argues for it in that phase's plan.
+**Rule: a shipped dependency must earn its place against the standard library, the
+platform, and thirty lines of our own code — in that order.**
 
-### What we deliberately do not take
+### Budget 2 — build and test: whatever makes the tests good
 
-| Rejected | Used instead |
+| Package | For |
 |---|---|
-| React, Vue, Svelte, any framework | Hand-written DOM, as VS Code does. A 25-line `h()` helper and a `View` interface, in `src/renderer/dom.ts`. That is the whole UI layer |
-| A widget or component library | VS Code's look comes from its **CSS tokens** and **codicons**, not from its widget classes. We take the tokens and the icons and write the few widgets we need |
-| Vitest, Jest, Mocha | `node --test` with `--experimental-strip-types`. Node 22.22.3 runs TypeScript test files directly, verified. No runner, no config file |
-| Playwright | Nothing, for now. The logic worth testing is pure and unit-tested; the rest is judged by eye. Add it when a regression escapes twice |
-| `@parcel/watcher`, chokidar | `fs.watch(dir, { recursive: true })`. On macOS this **is** FSEvents, in the standard library, verified to report nested paths. We add our own debounce, which every watcher library is mostly made of anyway |
-| `@electron/rebuild` | `node-pty` 1.1.0 builds on `node-addon-api`, so it is N-API and ABI-stable across Node and Electron. Verify this in Phase 2; add the rebuild step only if the import actually fails |
-| `electron-store`, `conf` | `fs.writeFile` to a JSON file. The Swift app's `WorkspaceStore` is the same thing and its atomic-write behaviour is what we must copy |
-| `electron-builder` | Nothing until Phase 11. Nothing is packaged before the cutover; `npx electron .` runs the app |
-| A CSS framework or preprocessor | Plain CSS with custom properties. That is what VS Code's tokens already are |
-| `pdf.js` | Chromium has a PDF viewer. Try `<embed>` first in Phase 3 |
+| `electron` | The shell |
+| `typescript` | The language |
+| `esbuild` | The bundler |
+| `vitest` | Unit tests, including everything that touches the DOM |
+| `happy-dom` | Vitest's DOM environment. Lighter than jsdom |
+| `@playwright/test` | End-to-end tests, driving the real app through `_electron` |
+
+`electron-builder` joins them in Phase 11, for packaging only.
+
+We do **not** economise here. The Swift app has 24k lines of tests against 29k lines of
+code, and that ratio is why it can be rewritten at all — the tests are the specification.
+StewardX earns the same treatment. A test tool that saves an hour of writing a test has
+paid for itself.
+
+### Why not `node --test`
+
+It was considered and rejected. `node --test` with `--experimental-strip-types` runs
+TypeScript directly and needs no packages at all, which is genuinely tempting. It fails
+on two counts:
+
+- **No DOM.** Everything the renderer draws would go untested, or would need jsdom
+  bolted on — at which point the saving is one package, not two.
+- **The stripper is experimental and partial.** No enums, no namespaces, no parameter
+  properties. That is a permanent tax on 11k lines of ported logic to avoid a dev
+  dependency.
+
+## Testing strategy
+
+Three layers, and each phase says which of them it owes.
+
+- **Unit (Vitest, `npm test`).** Pure logic — parsing, grouping, path handling, diff
+  arithmetic, the Claude hook settings, the markdown sanitiser. This is where the ported
+  `StewardTests` land, near enough line for line. Fast, run constantly, run by agents.
+- **Component (Vitest + `happy-dom`, also `npm test`).** Anything that builds DOM: the
+  sidebar rows, the file tree, tabs, the command palette matcher's rendering. A component
+  is a function returning a `View`, so a test makes one, asserts on `view.el`, and calls
+  `dispose()`. No framework needed on either side.
+- **End-to-end (Playwright, `npm run test:e2e`).** The real app, launched through
+  `_electron.launch()`. Reserved for what only the whole app can prove — and the two
+  faults that justify the rewrite live here:
+  - a full-screen program in a terminal responds to a **mouse click** (Phase 2);
+  - a long line **scrolls horizontally** with word-wrap off (Phase 3, issue #69);
+  - Claude session pinning: two panes on one folder hold two conversations (Phase 2/6);
+  - the markdown preview refuses to navigate and refuses `../../../etc/passwd` (Phase 8).
+
+  These open a real window, so they stay out of `npm test` and are never run unattended —
+  the same rule `StewardUITests` lives under today.
+
+Every phase merges with its unit tests. A phase whose acceptance criterion is a
+behaviour, not a value, owes an end-to-end test for it.
 
 ## What we are moving to
 
@@ -68,7 +110,8 @@ wants a new dependency argues for it in that phase's plan.
 | Terminal | `@xterm/xterm` + `node-pty` |
 | File watching | `node:fs` `watch(…, { recursive: true })` |
 | Markdown | `markdown-it` + GFM plugins, from Phase 8 |
-| Tests | `node --test --experimental-strip-types` |
+| Unit and component tests | `vitest` + `happy-dom` |
+| End-to-end tests | `@playwright/test`, driving Electron |
 | Secrets | Electron `safeStorage` — replaces Keychain `SecItem` |
 | Packaging | electron-builder, Phase 11 only |
 
@@ -178,9 +221,9 @@ optional: StewardX renders markdown from repositories you clone.
 4. **The hand-written DOM becoming spaghetti.** No framework means no imposed structure.
    The `View` interface and one rule — a component owns its element and disposes what it
    made — are what stand between us and a mess. Hold to them.
-5. **`--experimental-strip-types` is experimental.** It cannot handle enums, namespaces,
-   or parameter properties. Do not use those. If Node drops the flag, esbuild can emit
-   the test bundle instead; it is already in the toolchain.
+5. **End-to-end tests open a real window.** Playwright's Electron driver gives no
+   headless mode on macOS. Agents must not run `npm run test:e2e` unprompted, for the
+   reason `StewardUITests` is a separate scheme: it takes over the screen.
 6. **The rewrite outlives the appetite for it.** This is why every phase ships something
    usable and why Steward keeps working until the last one.
 
@@ -192,5 +235,7 @@ optional: StewardX renders markdown from repositories you clone.
 - Ported logic keeps its tests. The 24k lines of `StewardTests` are the specification
   for the 11k lines of portable logic; translate the tests with the code, in the same
   commit.
-- A new dependency needs an argument in the phase plan that proposes it, measured
-  against the budget above.
+- A new **shipped** dependency needs an argument in the phase plan that proposes it,
+  measured against Budget 1. A dev or test dependency needs only to be useful.
+- A phase merges with its unit tests. A phase whose acceptance is a behaviour owes an
+  end-to-end test for it.

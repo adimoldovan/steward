@@ -6,15 +6,16 @@
 
 **Architecture:** A new Electron app lives in `stewardx/` at the repo root. The Swift app stays where it is and keeps working. Each phase adds one working slice of StewardX and is merged to `main` on its own. StewardX reads Steward's `workspaces.json` read-only until it grows write operations, then forks its own copy.
 
-**Tech Stack:** Electron · TypeScript (strict) · esbuild · hand-written DOM + VS Code design tokens + `@vscode/codicons` · `monaco-editor` · `@xterm/xterm` + `node-pty` · `node --test`
+**Tech Stack:** Electron · TypeScript (strict) · esbuild · hand-written DOM + VS Code design tokens + `@vscode/codicons` · `monaco-editor` · `@xterm/xterm` + `node-pty` · Vitest + happy-dom · Playwright
 
 **Spec:** `docs/superpowers/specs/2026-09-08-stewardx-rewrite-design.md`
 
 ## Global Constraints
 
-- **Eight dependencies total.** Ships: `monaco-editor`, `@xterm/xterm`, `@xterm/addon-fit`, `node-pty`, `@vscode/codicons`. Build: `electron`, `typescript`, `esbuild`. Phase 8 may add `markdown-it`. Anything else must be argued for in that phase's plan, against the budget in the spec.
-- **No UI framework.** Hand-written DOM through the 25-line `h()` helper in `src/renderer/dom.ts`. No React, no virtual DOM, no component library.
-- **No test framework.** `node --test --experimental-strip-types`. No enums, namespaces, or parameter properties in TypeScript — the stripper cannot handle them.
+- **Two dependency budgets** (see the spec). **Shipped: five, and it stays five** — `monaco-editor`, `@xterm/xterm`, `@xterm/addon-fit`, `node-pty`, `@vscode/codicons`, plus `markdown-it` in Phase 8. A sixth needs an argument in the phase plan that wants it. **Build and test: not rationed** — `electron`, `typescript`, `esbuild`, `vitest`, `happy-dom`, `@playwright/test`, plus `electron-builder` in Phase 11.
+- **No UI framework.** Hand-written DOM through the 25-line `h()` helper in `src/renderer/dom.ts`. No React, no virtual DOM, no component library. This is a *shipped* rejection; it says nothing about test tooling.
+- **Every phase merges with its unit tests.** A phase whose acceptance criterion is a behaviour, not a value, also owes a Playwright test for that behaviour.
+- **`npm test` is Vitest and must stay safe to run unattended.** `npm run test:e2e` launches the real app window — agents do not run it unprompted, for the reason `StewardUITests` is a separate scheme.
 - Every push to `main` leaves **both** apps buildable and launchable. The Swift tree is deleted only in Phase 11.
 - Bundle id `com.adimoldovan.StewardX` (release) / `com.adimoldovan.StewardX.debug` (dev). Display name `StewardX` / `StewardX Dev`.
 - Config directory `~/.config/stewardx/`. Never write to `~/.config/steward/`.
@@ -42,7 +43,7 @@ makes StewardX a usable daily driver. Everything after Phase 2 is additive.
 
 ## Phase 0: Skeleton and parallel install
 
-**Goal:** an empty StewardX window opens next to Steward, from a one-command script, with VS Code's colours and eight dependencies.
+**Goal:** an empty StewardX window opens next to Steward, from a one-command script, with VS Code's colours — and both test harnesses work before any real code exists.
 
 **Files:**
 - Create: `stewardx/package.json`
@@ -55,8 +56,11 @@ makes StewardX a usable daily driver. Everything after Phase 2 is additive.
 - Create: `stewardx/src/renderer/index.html`
 - Create: `stewardx/src/renderer/main.ts`
 - Create: `stewardx/src/renderer/theme.css`
+- Create: `stewardx/vitest.config.ts`
+- Create: `stewardx/playwright.config.ts`
 - Create: `stewardx/test/paths.test.ts`
 - Create: `stewardx/test/dom.test.ts`
+- Create: `stewardx/e2e/launch.spec.ts`
 - Create: `stewardx/run.sh`
 - Create: `stewardx/.gitignore`
 - Modify: `AGENTS.md`
@@ -68,20 +72,22 @@ makes StewardX a usable daily driver. Everything after Phase 2 is additive.
   - `configDir(): string` — from `src/main/paths.ts`, returns `~/.config/stewardx`.
   - `stewardConfigDir(): string` — returns `~/.config/steward`, the frozen app's directory, for read-only access in Phase 1.
   - `h(tag, attrs?, ...children)` and `interface View { readonly el: HTMLElement; dispose(): void }` — from `src/renderer/dom.ts`. Every later phase builds its UI from these two and nothing else.
+  - The Vitest and Playwright harnesses. Every later phase writes tests into `test/` and `e2e/` without touching config.
   - `window.stewardx` — the preload bridge object, typed in `src/preload/preload.ts`. Phase 0 exposes only `versions`.
 
 - [ ] **Step 1: Scaffold the package**
 
 ```bash
-mkdir -p stewardx/src/{main,preload,renderer} stewardx/test
+mkdir -p stewardx/src/{main,preload,renderer} stewardx/test stewardx/e2e
 cd stewardx
 npm init -y
-npm i -E -D electron typescript esbuild
+npm i -E -D electron typescript esbuild vitest happy-dom @playwright/test
 npm i -E @vscode/codicons
 ```
 
-Three dev dependencies, one runtime. Monaco, xterm and node-pty arrive in the phases
-that need them — Phase 3 and Phase 2. Do not install them now.
+Six dev dependencies, one runtime. Monaco, xterm and node-pty arrive in the phases that
+need them — Phase 3 and Phase 2. Do not install them now: the shipped budget is five and
+this phase spends one of them.
 
 Replace the generated `stewardx/package.json` with:
 
@@ -97,7 +103,9 @@ Replace the generated `stewardx/package.json` with:
     "dev": "node esbuild.mjs --watch",
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --experimental-strip-types test/*.test.ts"
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "npm run build && playwright test"
   }
 }
 ```
@@ -106,8 +114,7 @@ Keep the `dependencies` and `devDependencies` blocks npm just wrote.
 
 - [ ] **Step 2: TypeScript config**
 
-`stewardx/tsconfig.json`. `allowImportingTsExtensions` matters: `node --test` runs the
-source, so test files import `./paths.ts` with the extension, and `tsc` must accept that.
+`stewardx/tsconfig.json`:
 
 ```json
 {
@@ -119,12 +126,11 @@ source, so test files import `./paths.ts` with the extension, and `tsc` must acc
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noEmit": true,
-    "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": ["node", "vitest/globals"]
   },
-  "include": ["src", "test", "esbuild.mjs"]
+  "include": ["src", "test", "e2e", "esbuild.mjs", "vitest.config.ts", "playwright.config.ts"]
 }
 ```
 
@@ -155,30 +161,49 @@ beside the JS. The `.ttf` loader copies the codicon font next to it.
 
 - [ ] **Step 4: Write the failing test for the config paths**
 
+`stewardx/vitest.config.ts`. Two projects, because the renderer needs a DOM and the main
+process must not have one — a main-process module that reaches for `document` should fail
+its test, not silently pass:
+
+```ts
+import { defineConfig } from 'vitest/config'
+
+export default defineConfig({
+  test: {
+    globals: true,
+    projects: [
+      { test: { name: 'main', environment: 'node', include: ['test/main/**/*.test.ts', 'test/*.test.ts'] } },
+      { test: { name: 'renderer', environment: 'happy-dom', include: ['test/renderer/**/*.test.ts'] } },
+    ],
+  },
+})
+```
+
 `stewardx/test/paths.test.ts`:
 
 ```ts
-import { test } from 'node:test'
-import assert from 'node:assert/strict'
-import { configDir, stewardConfigDir } from '../src/main/paths.ts'
+import { describe, expect, it } from 'vitest'
+import { configDir, stewardConfigDir } from '../src/main/paths'
 
-test('StewardX config goes in its own directory', () => {
-  assert.match(configDir(), /\/\.config\/stewardx$/)
-})
+describe('config paths', () => {
+  it('puts StewardX config in its own directory', () => {
+    expect(configDir()).toMatch(/\/\.config\/stewardx$/)
+  })
 
-test('the frozen Swift app config directory is known', () => {
-  assert.match(stewardConfigDir(), /\/\.config\/steward$/)
-})
+  it('knows where the frozen Swift app keeps its config', () => {
+    expect(stewardConfigDir()).toMatch(/\/\.config\/steward$/)
+  })
 
-test('the two apps never share a directory', () => {
-  assert.notEqual(configDir(), stewardConfigDir())
+  it('never returns the same directory for both apps', () => {
+    expect(configDir()).not.toBe(stewardConfigDir())
+  })
 })
 ```
 
 - [ ] **Step 5: Run the test to verify it fails**
 
 Run: `cd stewardx && npm test`
-Expected: FAIL — `Cannot find module '../src/main/paths.ts'`.
+Expected: FAIL — `Failed to resolve import "../src/main/paths"`.
 
 - [ ] **Step 6: Implement the paths module**
 
@@ -202,55 +227,55 @@ export function stewardConfigDir(): string {
 - [ ] **Step 7: Run the test to verify it passes**
 
 Run: `cd stewardx && npm test`
-Expected: `# pass 3`.
+Expected: PASS, 3 tests, under the `main` project.
 
 - [ ] **Step 8: Write the failing test for the DOM helper**
 
-`stewardx/test/dom.test.ts`. It runs under Node with no DOM, so it stubs the three
-methods `h()` touches. That is cheaper than pulling in jsdom, and it pins the contract:
-`h()` must use only `createElement`, `setAttribute`, `addEventListener`, and `append`.
+`stewardx/test/renderer/dom.test.ts` — a real DOM from happy-dom, so the test asserts on
+what the browser actually built rather than on a stub of it. This is the pattern every
+component test in Phases 1 to 8 follows.
 
 ```ts
-import { test } from 'node:test'
-import assert from 'node:assert/strict'
+import { describe, expect, it, vi } from 'vitest'
+import { h } from '../../src/renderer/dom'
 
-class FakeElement {
-  attrs = new Map<string, string>()
-  listeners = new Map<string, unknown>()
-  children: unknown[] = []
-  setAttribute(name: string, value: string) { this.attrs.set(name, value) }
-  addEventListener(type: string, fn: unknown) { this.listeners.set(type, fn) }
-  append(...nodes: unknown[]) { this.children.push(...nodes) }
-}
+describe('h', () => {
+  it('sets attributes and skips null and false', () => {
+    const el = h('div', { class: 'row', title: null, hidden: false, tabindex: 0 })
+    expect(el.getAttribute('class')).toBe('row')
+    expect(el.getAttribute('tabindex')).toBe('0')
+    expect(el.hasAttribute('title')).toBe(false)
+    expect(el.hasAttribute('hidden')).toBe(false)
+  })
 
-const created: string[] = []
-;(globalThis as { document?: unknown }).document = {
-  createElement(tag: string) { created.push(tag); return new FakeElement() },
-}
+  it('binds on* keys as listeners, lowercased and unprefixed', () => {
+    const onClick = vi.fn()
+    const el = h('button', { onClick })
+    el.dispatchEvent(new Event('click'))
+    expect(onClick).toHaveBeenCalledOnce()
+  })
 
-const { h } = await import('../src/renderer/dom.ts')
+  it('appends children and drops the empty ones', () => {
+    const el = h('div', {}, 'a', null, undefined, h('span', {}, 'b'))
+    expect(el.childNodes).toHaveLength(2)
+    expect(el.textContent).toBe('ab')
+  })
 
-test('sets attributes and skips null and false', () => {
-  const el = h('div', { class: 'row', title: null, hidden: false, tabindex: 0 }) as unknown as FakeElement
-  assert.deepEqual([...el.attrs], [['class', 'row'], ['tabindex', '0']])
-})
-
-test('binds on* keys as listeners, lowercased and unprefixed', () => {
-  const fn = () => {}
-  const el = h('div', { onClick: fn }) as unknown as FakeElement
-  assert.equal(el.listeners.get('click'), fn)
-})
-
-test('appends children and drops empty ones', () => {
-  const el = h('div', {}, 'a', null, undefined, 'b') as unknown as FakeElement
-  assert.deepEqual(el.children, ['a', 'b'])
+  it('escapes text rather than parsing it as HTML', () => {
+    const el = h('div', {}, '<img src=x onerror=alert(1)>')
+    expect(el.querySelector('img')).toBeNull()
+  })
 })
 ```
+
+The last one is not decoration. Workspace names, branch names and file paths all reach
+the DOM through `h()`, and they come from disk and from `git`. `append()` with a string
+makes a text node; if anyone ever "improves" `h()` to use `innerHTML`, this test fails.
 
 - [ ] **Step 9: Run it to verify it fails**
 
 Run: `cd stewardx && npm test`
-Expected: FAIL — `Cannot find module '../src/renderer/dom.ts'`.
+Expected: FAIL — `Failed to resolve import "../../src/renderer/dom"`.
 
 - [ ] **Step 10: Write the DOM helper — the whole UI layer**
 
@@ -285,13 +310,14 @@ export function h<K extends keyof HTMLElementTagNameMap>(
 - [ ] **Step 11: Run it to verify it passes**
 
 Run: `cd stewardx && npm test`
-Expected: `# pass 6`.
+Expected: PASS, 7 tests, across both projects — 3 under `main`, 4 under `renderer`.
 
 - [ ] **Step 12: Commit the foundation**
 
 ```bash
 git add stewardx/package.json stewardx/package-lock.json stewardx/tsconfig.json \
-        stewardx/esbuild.mjs stewardx/src/main/paths.ts stewardx/src/renderer/dom.ts stewardx/test
+        stewardx/vitest.config.ts stewardx/esbuild.mjs \
+        stewardx/src/main/paths.ts stewardx/src/renderer/dom.ts stewardx/test
 git commit -m "StewardX: config paths and the DOM helper"
 ```
 
@@ -477,7 +503,50 @@ exec npx electron .
 Run: `chmod +x stewardx/run.sh && ./stewardx/run.sh`
 Expected: the same window as Step 17.
 
-- [ ] **Step 19: Ignore build output**
+- [ ] **Step 19: Set up the end-to-end harness**
+
+Do it now, on a window with nothing in it. Phase 2 needs this harness to prove the
+terminal takes a mouse click, and debugging a new harness at the same time as a new pty
+is two problems at once.
+
+`stewardx/playwright.config.ts`:
+
+```ts
+import { defineConfig } from '@playwright/test'
+
+export default defineConfig({
+  testDir: './e2e',
+  timeout: 30_000,
+  fullyParallel: false,
+  workers: 1,
+  reporter: 'list',
+})
+```
+
+`stewardx/e2e/launch.spec.ts`:
+
+```ts
+import { test, expect, _electron as electron } from '@playwright/test'
+
+test('the app launches and renders the shell', async () => {
+  const app = await electron.launch({ args: ['.'] })
+  const window = await app.firstWindow()
+
+  await expect(window.locator('#root')).toBeVisible()
+  await expect(window.locator('.codicon')).toBeVisible()
+  expect(await window.title()).toBe('StewardX')
+
+  await app.close()
+})
+```
+
+- [ ] **Step 20: Run the end-to-end test**
+
+Run: `cd stewardx && npm run test:e2e`
+Expected: 1 passed. A StewardX window opens and closes on its own — this is the command
+agents must not run unprompted.
+
+- [ ] **Step 21: Ignore build output**
 
 `stewardx/.gitignore`:
 
@@ -487,7 +556,7 @@ out/
 dist/
 ```
 
-- [ ] **Step 20: Tell the agents the repo now holds two apps**
+- [ ] **Step 22: Tell the agents the repo now holds two apps**
 
 Add to `AGENTS.md`, above the existing UI-test warning:
 
@@ -501,14 +570,18 @@ This repo holds two apps while the rewrite runs (see
 - **StewardX** — the Electron rewrite in `stewardx/`. Build and run with `./stewardx/run.sh`,
   test with `cd stewardx && npm test`. New work goes here.
 
-StewardX keeps a hard dependency budget: eight packages, listed in the design doc. No UI
-framework and no test framework. Do not add a dependency without changing that doc first.
+StewardX keeps a hard budget on **shipped** dependencies — five, listed in the design doc —
+and no UI framework. Build and test tooling is not rationed. Do not add a shipped
+dependency without changing that doc first.
+
+`npm test` (Vitest) is safe to run any time. `npm run test:e2e` (Playwright) launches the
+real app window, so treat it like `StewardUITests`: only when asked.
 ```
 
 Add a short "Rewrite in progress" section at the top of `README.md` pointing at the
 design doc and at branch `1.0-macos-native`.
 
-- [ ] **Step 21: Commit**
+- [ ] **Step 23: Commit**
 
 ```bash
 git add stewardx AGENTS.md README.md
@@ -516,8 +589,8 @@ git commit -m "StewardX: an Electron window that runs beside the Swift app"
 ```
 
 **Acceptance:** `./build-and-run.sh` and `./stewardx/run.sh` both work, from the same
-checkout, at the same time, without either app noticing the other. `npm ls --depth=0`
-in `stewardx/` lists four packages.
+checkout, at the same time, without either app noticing the other. `npm test` passes 7
+tests without opening a window; `npm run test:e2e` passes 1 and does open one.
 
 ---
 
@@ -539,8 +612,10 @@ in `stewardx/` lists four packages.
 few hundred rows rebuilt on every change is fine at this size — measure before writing a
 virtualised list. If it needs one, that is our own code, not a dependency.
 
-**Tests:** translate `StewardTests`' workspace, grouping, and navigation tests to
-`node --test`. They are pure logic and should port almost line for line.
+**Tests:** translate `StewardTests`' workspace, grouping, and navigation tests to Vitest —
+pure logic, near enough line for line. The sidebar rows and group headers get component
+tests under `happy-dom`. End-to-end: launch with a fixture config and assert the row order
+and nesting, which is the cheapest guard against a grouping regression.
 
 **Acceptance:** open StewardX with your real config; the sidebar is indistinguishable from Steward's, including group order and worktree nesting. Selecting a row changes the (still empty) detail pane. Steward is unaffected.
 
@@ -565,7 +640,7 @@ virtualised list. If it needs one, that is our own code, not a dependency.
 - Claude session pinning, ported from `ClaudeSpaceStore`: the `--settings` hook file under `~/.config/stewardx/claude-sessions/`, `STEWARDX_SPACE_ID`, per-space `live-session` sidecars, `--resume` / `--session-id`.
 - **Memory:** keep the pty for every running workspace, but dispose the xterm view of a workspace you are not looking at and rebuild it from `node-pty`'s buffered output on return. Do this in this phase, not later — retrofitting it after the UI settles is harder.
 
-**Tests:** `node --test` for the hook settings string, the space-id resolution, and the session lifecycle. The pty and the terminal view are judged by hand.
+**Tests:** Vitest for the hook settings string, the space-id resolution, and the session lifecycle. **End-to-end, and non-negotiable:** open a workspace, send a click into a mouse-tracking program in the terminal, and assert it responded. That is one of the two faults the rewrite exists to fix; it does not get merged on a hand-wave.
 
 **Acceptance:** pick a workspace, talk to Claude in the left pane, run `git status` in the right one, switch workspaces and come back to both still live. Drive a Claude Code menu with the **mouse** — the thing Steward cannot do.
 
@@ -588,6 +663,8 @@ virtualised list. If it needs one, that is our own code, not a dependency.
 - Images with `<img>`; PDFs with `<embed>` first, since Chromium has a viewer — only if that fails does pdf.js get argued for. Everything else gets "Open externally". This is where QuickLook is lost.
 
 **Acceptance:** #69 is gone — a long line scrolls horizontally with word-wrap off. Folding works. The vendored `Packages/CodeEditTextView` has no counterpart in StewardX.
+
+**Tests:** an end-to-end test that opens a file with a 500-character line, word-wrap off, scrolls right, and asserts the last character is visible. #69 is the other fault the rewrite exists to fix, so it is proven, not asserted.
 
 ---
 
@@ -657,7 +734,7 @@ virtualised list. If it needs one, that is our own code, not a dependency.
 - A custom protocol handler for local images, serving **only** files under the workspace root and only up to a size cap. `![](../../../../etc/passwd)` must resolve to nothing.
 - Selection across the whole document, ⌘A, ⌘C that puts HTML on the pasteboard.
 
-**Acceptance:** port `MarkdownHTMLTests` and `MarkdownPreviewWebViewTests`. The path-traversal and CSP tests must pass before this phase merges.
+**Acceptance:** port `MarkdownHTMLTests` and `MarkdownPreviewWebViewTests` to Vitest. End-to-end, in the real app: a document that tries `<meta http-equiv="refresh">` does not navigate the pane, and `![](../../../../etc/passwd)` renders nothing. The path-traversal and CSP tests must pass before this phase merges.
 
 ---
 
@@ -702,4 +779,5 @@ virtualised list. If it needs one, that is our own code, not a dependency.
 - **Coverage.** Every directory under `Steward/` appears in exactly one phase. `Steward/Assets.xcassets` is replaced by StewardX's own icon in Phase 0 and 11. `Tools/GenerateAppIcon.swift` has no counterpart and is dropped.
 - **Ordering.** Phase 2 before Phase 3 is deliberate: terminals alone make the app usable, and a rewrite that is not usable early does not get finished.
 - **The one-way door.** Phase 5 forks the config. Before it, going back to Steward costs nothing. After it, the two configs drift. Do not merge Phase 5 until Phases 1 to 4 have been used for real work for a week.
-- **The budget holds.** Phase 0 installs 4 packages, Phase 2 adds 3, Phase 3 adds 1, Phase 8 adds `markdown-it`, Phase 11 adds a packager that never ships. Every other phase adds none.
+- **The shipped budget holds.** Phase 0 ships 1 package, Phase 2 adds 3, Phase 3 adds 1, Phase 8 adds `markdown-it` — five, then six. Every other phase adds none. Test and build tooling is counted separately and not rationed.
+- **The two faults that justify the rewrite are both proven by an end-to-end test**, in Phase 2 (terminal mouse) and Phase 3 (issue #69). Neither phase merges on a hand-wave.
