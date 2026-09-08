@@ -43,6 +43,21 @@ else must be argued for in the phase plan that wants it, against the rejection t
 **Rule: a shipped dependency must earn its place against the standard library, the
 platform, and thirty lines of our own code — in that order.**
 
+#### What we deliberately do not ship
+
+Judged against Budget 1. None of this applies to test or build tooling.
+
+| Rejected | Used instead |
+|---|---|
+| React, Vue, Svelte, any framework | Hand-written DOM, as VS Code does. A 25-line `h()` helper and a `View` interface, in `src/renderer/dom.ts`. That is the whole UI layer |
+| A widget or component library | VS Code's look comes from its **CSS tokens** and **codicons**, not its widget classes. We take the tokens and the icons and write the few widgets we need |
+| `@parcel/watcher`, chokidar | `fs.watch(dir, { recursive: true })`. On macOS this **is** FSEvents, in the standard library, verified to report nested paths. We add our own debounce, which is most of what a watcher library is. (emdash ships `@parcel/watcher`; it watches many roots across SSH, we watch one local folder) |
+| `electron-store`, `conf` | `fs.writeFile` to a temp file plus `fs.rename`. `WorkspaceStore` already does exactly this and its atomic-write behaviour is what we must copy |
+| SQLite, an ORM, migrations | `workspaces.json`. emdash needs a database because it stores conversation history. We store a list of folders |
+| A CSS framework or preprocessor | Plain CSS with custom properties. That is what VS Code's tokens already are |
+| `pdf.js` | Chromium has a PDF viewer. Try `<embed>` first in Phase 3 |
+| `@octokit/rest`, `@linear/sdk` | Shell out to `gh` and `fizzy` through one runner. See the prior-art section: this is a deliberate divergence, not an oversight |
+
 ### Budget 2 — build and test: whatever makes the tests good
 
 | Package | For |
@@ -53,6 +68,7 @@ platform, and thirty lines of our own code — in that order.**
 | `vitest` | Unit tests, including everything that touches the DOM |
 | `happy-dom` | Vitest's DOM environment. Lighter than jsdom |
 | `@playwright/test` | End-to-end tests, driving the real app through `_electron` |
+| `@electron/rebuild` | Rebuilds `node-pty` against Electron's ABI. Arrives with `node-pty` in Phase 2 |
 
 `electron-builder` joins them in Phase 11, for packaging only.
 
@@ -149,6 +165,48 @@ re-render: a component that changes exposes a method that mutates its own nodes.
 If this proves too thin for the file tree or the sidebar, the answer is a list widget of
 our own — the way VS Code has one — not a framework.
 
+## Prior art, and what it changed here
+
+[emdash](https://github.com/generalaction/emdash) (YC W26, open source) builds nearly the
+same app: an Electron desktop running coding agents in isolated git worktrees, locally or
+over SSH, with issue-tracker integration and diff review. Its manifest is public, so the
+choices below are checked against a shipping product instead of reasoned from first
+principles.
+
+**Where it agrees with this document:** Electron; `monaco-editor`; `@xterm/xterm` with
+`node-pty` pinned to an exact version; TypeScript strict; a preload bridge exposing a tiny
+surface; Vitest with separate node and browser **projects**; electron-builder.
+
+**Where it goes further and we deliberately do not:**
+
+| emdash | StewardX | Why |
+|---|---|---|
+| React 19, MobX, Tailwind 4, framer-motion | Hand-written DOM | They have a team. We have a budget |
+| `better-sqlite3` + Drizzle + migrations | `workspaces.json` | They store conversation history. We store a list |
+| Nx + pnpm monorepo | One `stewardx/` package | One app does not need a build graph |
+| `electron-vite` | `esbuild.mjs`, 15 lines | Ours does the same minus renderer HMR. If the build config grows, this is the fallback |
+| `@octokit/rest`, `@linear/sdk`, `@gitbeaker/rest` | Shell out to `gh` and `fizzy` | **Ours is better for this app.** Steward exists partly to keep a work and a personal identity apart. A token inside the app defeats that; a prefixed CLI call runs as whichever identity that machine is authenticated as |
+
+**Where it corrected us:** `@electron/rebuild`. See risk 1.
+
+**Where it may be ahead of us.** emdash carries `@agentclientprotocol/sdk` and calls its
+pty path *legacy*. [ACP](https://agentclientprotocol.com) lets a GUI drive a coding agent
+with structured messages — tool-call cards, inline diffs, native permission dialogs —
+instead of a terminal emulator. Claude Code speaks it.
+
+We are not taking that road. Steward's premise is the **real** Claude Code TUI, and this
+rewrite exists partly to make its menus mouse-driveable. But it is a live option, so
+**Phase 2 keeps the pty behind a seam**: the renderer talks to a session interface, never
+to `node-pty` directly, so an ACP-backed session could be added beside the pty one later
+without touching the panes.
+
+**A note on the category.** Crystal — Electron, MIT, the same shape as Steward — was
+deprecated in February 2026. Vibe Kanban's company shut down in April 2026. Melty was
+abandoned by its own authors in favour of Conductor. Three of the nearest analogues died
+or changed hands within a year. Steward is a personal tool with no business model to
+fail, which is its advantage. It is also a reason to depend on none of them, and not to
+assume emdash will be here in two years.
+
 ## Running both apps at the same time
 
 Steward and StewardX must run side by side until the cutover. They are kept apart on
@@ -209,9 +267,14 @@ optional: StewardX renders markdown from repositories you clone.
 
 ## Risks to watch
 
-1. **`node-pty` is a native module.** It compiles at install and needs the Xcode command
-   line tools. It should be ABI-stable under Electron because it is N-API, but that is
-   an assumption to test in Phase 2, not a fact yet.
+1. **`node-pty` is a native module and needs rebuilding for Electron.** An earlier draft
+   of this document argued otherwise: `node-pty` 1.1.0 builds on `node-addon-api`, so it
+   is N-API, so it ought to be ABI-stable across runtimes. That reasoning was wrong in
+   practice. emdash ships `node-pty` pinned at exactly 1.1.0 **and** `@electron/rebuild`
+   4.0.1 — a team running this precise combination in production did not get away without
+   it. So `@electron/rebuild` is in the budget from Phase 2, wired into `postinstall`.
+   `node-pty` also compiles at install time and needs the Xcode command line tools.
+   Expect this to bite again on every Electron upgrade.
 2. **Many warm workspaces in one renderer.** Steward keeps a dozen workspaces running.
    Twelve workspaces means twenty-four ptys and twenty-four xterm instances. Keep the
    ptys, dispose the xterm views of workspaces you are not looking at, and restore them

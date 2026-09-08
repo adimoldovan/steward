@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Two dependency budgets** (see the spec). **Shipped: five, and it stays five** — `monaco-editor`, `@xterm/xterm`, `@xterm/addon-fit`, `node-pty`, `@vscode/codicons`, plus `markdown-it` in Phase 8. A sixth needs an argument in the phase plan that wants it. **Build and test: not rationed** — `electron`, `typescript`, `esbuild`, `vitest`, `happy-dom`, `@playwright/test`, plus `electron-builder` in Phase 11.
+- **Two dependency budgets** (see the spec). **Shipped: five, and it stays five** — `monaco-editor`, `@xterm/xterm`, `@xterm/addon-fit`, `node-pty`, `@vscode/codicons`, plus `markdown-it` in Phase 8. A sixth needs an argument in the phase plan that wants it. **Build and test: not rationed** — `electron`, `typescript`, `esbuild`, `vitest`, `happy-dom`, `@playwright/test`, plus `@electron/rebuild` in Phase 2 and `electron-builder` in Phase 11.
 - **No UI framework.** Hand-written DOM through the 25-line `h()` helper in `src/renderer/dom.ts`. No React, no virtual DOM, no component library. This is a *shipped* rejection; it says nothing about test tooling.
 - **Every phase merges with its unit tests.** A phase whose acceptance criterion is a behaviour, not a value, also owes a Playwright test for that behaviour.
 - **`npm test` is Vitest and must stay safe to run unattended.** `npm run test:e2e` launches the real app window — agents do not run it unprompted, for the reason `StewardUITests` is a separate scheme.
@@ -627,13 +627,29 @@ and nesting, which is the cheapest guard against a grouping regression.
 
 **Replaces:** `Steward/Terminal/*` (all six files), `Steward/Views/SplitView.swift`, `Steward/Focus/PaneFocus.swift`.
 
-**Adds:** `node-pty`, `@xterm/xterm`, `@xterm/addon-fit`.
+**Adds:** `node-pty` (pinned exactly, no caret), `@xterm/xterm`, `@xterm/addon-fit`, and `@electron/rebuild` as a dev dependency.
 
 **Scope:**
-- `node-pty` in the main process. **First step of this phase:** install it, import it from
-  Electron's main process, and open one pty. It is N-API so it should need no rebuild —
-  prove that before writing anything else. If it fails, add `@electron/rebuild` and note
-  the exception in the design doc's dependency budget.
+- `node-pty` in the main process, pinned to an exact version. **First step of this phase**
+  is the native build, before any feature work:
+
+  ```bash
+  npm i -E node-pty
+  npm i -E -D @electron/rebuild
+  npm pkg set scripts.postinstall="electron-rebuild -f -w node-pty"
+  npx electron-rebuild -f -w node-pty
+  ```
+
+  Then import it in the main process and open one pty. Do not skip the rebuild on the
+  theory that `node-pty` is N-API and so ABI-stable — this plan said that in an earlier
+  draft and it was wrong. emdash ships `node-pty` 1.1.0 *and* `@electron/rebuild` 4.0.1
+  in production. `node-pty` also compiles from source, so the Xcode command line tools
+  must be present.
+- **Keep the pty behind a seam.** The renderer talks to a `Session` interface over the
+  preload bridge — `write`, `resize`, `onData`, `onExit`, `dispose` — never to `node-pty`
+  directly. Steward keeps the real Claude Code TUI on purpose, but emdash already calls
+  its own pty path *legacy* and drives agents over ACP instead. We are not following, and
+  this seam is what keeps it cheap to reconsider. It costs one interface today.
 - Two panes per workspace: one auto-running `claude`, one free login shell, both rooted at the workspace path.
 - xterm.js in the renderer, `@xterm/addon-fit` for sizing. Mouse reporting **on** — one of the two reasons for the rewrite. Skip `addon-webgl` until the canvas renderer is measured and found wanting.
 - Session lifecycle keyed by workspace id, matching `TerminalSessionManager`: sessions survive workspace switches, and a workspace is "running" when a pane is alive.
@@ -779,5 +795,5 @@ and nesting, which is the cheapest guard against a grouping regression.
 - **Coverage.** Every directory under `Steward/` appears in exactly one phase. `Steward/Assets.xcassets` is replaced by StewardX's own icon in Phase 0 and 11. `Tools/GenerateAppIcon.swift` has no counterpart and is dropped.
 - **Ordering.** Phase 2 before Phase 3 is deliberate: terminals alone make the app usable, and a rewrite that is not usable early does not get finished.
 - **The one-way door.** Phase 5 forks the config. Before it, going back to Steward costs nothing. After it, the two configs drift. Do not merge Phase 5 until Phases 1 to 4 have been used for real work for a week.
-- **The shipped budget holds.** Phase 0 ships 1 package, Phase 2 adds 3, Phase 3 adds 1, Phase 8 adds `markdown-it` — five, then six. Every other phase adds none. Test and build tooling is counted separately and not rationed.
+- **The shipped budget holds.** Phase 0 ships 1 package, Phase 2 adds 3, Phase 3 adds 1, Phase 8 adds `markdown-it` — five, then six. Every other phase adds none. Test and build tooling is counted separately and not rationed; Phase 2 adds `@electron/rebuild` to it.
 - **The two faults that justify the rewrite are both proven by an end-to-end test**, in Phase 2 (terminal mouse) and Phase 3 (issue #69). Neither phase merges on a hand-wave.
