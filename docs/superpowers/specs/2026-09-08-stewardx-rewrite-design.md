@@ -165,6 +165,54 @@ re-render: a component that changes exposes a method that mutates its own nodes.
 If this proves too thin for the file tree or the sidebar, the answer is a list widget of
 our own — the way VS Code has one — not a framework.
 
+## Options considered and not taken
+
+Two ways of building **on** VS Code rather than beside it were weighed before the plan was
+written. Both are recorded here so they are not re-proposed.
+
+### A VS Code extension
+
+Install VS Code, ship a Steward extension and a Profile. It gets the whole workbench free
+and forever with no rebase: editor, tabs, explorer, search, SCM, diff, terminal, themes. An
+extension can add an activity-bar container, tree and webview views, editor tabs, terminals
+with any cwd, commands, keybindings, and entries in existing menus.
+
+What it cannot do is **remove** anything built in. There is no API to delete a command, a
+menu entry, or a view container — `when` clauses gate only your own contributions, the
+File/Edit menu bar stays, and the app keeps Microsoft's name and icon. Chrome can be hidden
+by hand and remembered in a Profile, never removed programmatically.
+
+The deeper mismatch is structural. VS Code's centre is one folder per window; Steward's is a
+list of live workspaces in one window. Switching would mean
+`vscode.openFolder(forceReuseWindow)`, which reloads the window and restarts the extension
+host on every switch.
+
+**A throwaway extension was built to measure this** (commit `2687ff2`, since removed —
+recover it from git if the question reopens). It read the live config, drew the grouped
+tree, switched folders, and logged timings across the host restart. Two numbers came back
+before it was dropped, and both are worth keeping:
+
+- Parsing `workspaces.json` and grouping **61 active workspaces: 1 ms.** The tree is free.
+- `git status` across all **37 roots in parallel: 864 ms.** A full cross-workspace status
+  refresh costs about a second, and the host restarting on every switch means paying it
+  every time. Annoying, not fatal.
+
+The question that would have decided it — whether a warm `claude` terminal survives a folder
+switch, given that `terminal.integrated.enablePersistentSessions` is on by default — **was
+never measured.** The extension path is therefore *not pursued*, not *disproved*. If the
+rewrite ever stalls, this is the cheap thing to try before giving up.
+
+### A VS Code fork
+
+Cursor, Windsurf, VSCodium and Positron all fork. It gives total control — rename, delete
+menus, restructure the workbench — at the cost of rebasing a 2M-line codebase against every
+upstream release, plus losing the Marketplace and the proprietary extensions.
+
+Rejected for a reason specific to this app: **Cursor forks to keep the workbench and add to
+it; Steward would fork to replace it.** A sidebar of a dozen live workspaces is not VS
+Code's model, so we would be rebasing, forever, the very code we deleted. That is the worst
+of both.
+
 ## Prior art, and what it changed here
 
 [emdash](https://github.com/generalaction/emdash) (YC W26, open source) builds nearly the
