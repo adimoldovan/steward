@@ -118,7 +118,8 @@ export interface Workspace {
   path: string
   parentID: string | null
   group: string | null
-  archivedAt: string | null
+  archivedAt: string | number | null   // Swift's plain JSONEncoder writes a Date as a bare
+                                       // number. Phase 1 needs only presence, not the value.
   // Phase 1 reads no other field. Add fields as the phase that needs them arrives.
 }
 
@@ -168,7 +169,9 @@ verbatim; do not restate them from memory.
       Plus `expandTilde(path, home)` — a leading `~` becomes the home directory, and nothing
       else is touched. It takes the home directory as an argument so it stays pure.
       Plus the two functions that split a flat list into a tree: `rootWorkspaces(list)` returns
-      the workspaces with no `parentID`, in file order, and `worktreesOf(list, rootID)` returns
+      the workspaces with no `parentID` **plus any whose `parentID` names no workspace in the
+      list, or names itself** — Steward surfaces an orphan as a root rather than hiding it —
+      in file order, and `worktreesOf(list, rootID)` returns
       the workspaces whose `parentID` is `rootID`, in file order, **excluding archived ones**
       (survey section 1). Every later function takes the list through these two; nothing else
       reads `parentID`.
