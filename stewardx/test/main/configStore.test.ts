@@ -2,7 +2,14 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { readCollapsedGroups, readGitRepoIDs, readWorkspaces, writeCollapsedGroups } from '../../src/main/configStore.ts'
+import {
+  readCollapsedGroups,
+  readGitRepoIDs,
+  readSplitRatio,
+  readWorkspaces,
+  writeCollapsedGroups,
+  writeSplitRatio,
+} from '../../src/main/configStore.ts'
 
 let root: string
 let stewardDir: string
@@ -134,5 +141,39 @@ describe('writeCollapsedGroups', () => {
 
     const after = await readdir(stewardDir)
     expect(after).toEqual(before)
+  })
+})
+
+describe('the split ratio', () => {
+  it('defaults to an even split when nothing is stored', async () => {
+    expect(await readSplitRatio()).toBe(0.5)
+  })
+
+  it('round-trips a write through a read', async () => {
+    await writeSplitRatio(0.7)
+    expect(await readSplitRatio()).toBe(0.7)
+  })
+
+  it('ignores a ratio that is not a fraction of the pane', async () => {
+    await writeSplitRatio(0.7)
+    for (const bad of [0, 1, -0.2, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await writeSplitRatio(bad)
+    }
+    expect(await readSplitRatio()).toBe(0.7)
+  })
+
+  it('falls back to an even split when the stored value is corrupt', async () => {
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(join(stewardxDir, 'split-ratio.json'), '"three quarters"')
+
+    expect(await readSplitRatio()).toBe(0.5)
+  })
+
+  it('writes only under configDir(), never under the steward config dir', async () => {
+    const before = await readdir(stewardDir)
+    await writeSplitRatio(0.4)
+
+    expect(JSON.parse(await readFile(join(stewardxDir, 'split-ratio.json'), 'utf8'))).toBe(0.4)
+    expect(await readdir(stewardDir)).toEqual(before)
   })
 })

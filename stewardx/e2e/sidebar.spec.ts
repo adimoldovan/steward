@@ -42,12 +42,11 @@ test('the sidebar renders fixture order and nesting, hides archived rows, and re
     await expect(window.locator('.sidebar')).not.toContainText('old-experiment')
     await expect(window.locator('.sidebar')).not.toContainText('wt-old-experiment')
 
-    const detail = window.locator('.detail-pane')
-    await expect(detail).toHaveText('')
+    await expect(window.locator('.panes-empty')).toHaveCount(1)
 
     const frontendRow = window.locator('.sidebar-row--workspace').first()
     await frontendRow.click()
-    await expect(detail).toHaveText('frontend')
+    await expect(window.locator('.terminal-pane')).toHaveCount(2)
     await expect(frontendRow).toHaveClass(/sidebar-row--selected/)
 
     const selectedColor = await frontendRow
@@ -60,7 +59,7 @@ test('the sidebar renders fixture order and nesting, hides archived rows, and re
         new KeyboardEvent('keydown', { key: ']', ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }),
       )
     })
-    await expect(detail).toHaveText('docs-site')
+    await expect(window.locator('.sidebar-row--selected')).toContainText('docs-site')
   } finally {
     await close()
   }

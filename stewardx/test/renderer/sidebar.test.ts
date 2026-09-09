@@ -32,6 +32,8 @@ function stubApi(overrides: {
     uiState: {
       collapsedGroups: overrides.collapsedGroups ?? (() => Promise.resolve([])),
       setCollapsedGroups: vi.fn(() => Promise.resolve()),
+      splitRatio: () => Promise.resolve(0.5),
+      setSplitRatio: vi.fn(() => Promise.resolve()),
     },
     terminals: {
       open: () => Promise.resolve(),
@@ -124,7 +126,12 @@ describe('SidebarView', () => {
       'stewardx',
       {
         ...stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }),
-        uiState: { collapsedGroups: () => Promise.resolve([]), setCollapsedGroups },
+        uiState: {
+          collapsedGroups: () => Promise.resolve([]),
+          setCollapsedGroups,
+          splitRatio: () => Promise.resolve(0.5),
+          setSplitRatio: vi.fn(() => Promise.resolve()),
+        },
       } satisfies StewardXApi,
     )
 

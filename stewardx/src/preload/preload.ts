@@ -18,6 +18,8 @@ const api = {
     collapsedGroups: (): Promise<string[]> => ipcRenderer.invoke('uiState:collapsedGroups'),
     setCollapsedGroups: (names: string[]): Promise<void> =>
       ipcRenderer.invoke('uiState:setCollapsedGroups', names),
+    splitRatio: (): Promise<number> => ipcRenderer.invoke('uiState:splitRatio'),
+    setSplitRatio: (ratio: number): Promise<void> => ipcRenderer.invoke('uiState:setSplitRatio', ratio),
   },
   terminals: {
     open: (workspaceID: string): Promise<void> => ipcRenderer.invoke('terminals:open', workspaceID),

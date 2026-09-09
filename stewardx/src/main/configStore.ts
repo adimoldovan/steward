@@ -10,6 +10,8 @@ export type ReadResult = { ok: true; workspaces: Workspace[] } | { ok: false; er
 
 const WORKSPACES_FILE = 'workspaces.json'
 const SIDEBAR_STATE_FILE = 'sidebar-state.json'
+const SPLIT_RATIO_FILE = 'split-ratio.json'
+const DEFAULT_SPLIT_RATIO = 0.5
 
 async function isGitRepo(expandedPath: string): Promise<boolean> {
   try {
@@ -65,4 +67,26 @@ export async function writeCollapsedGroups(names: string[]): Promise<void> {
   const dir = configDir()
   await mkdir(dir, { recursive: true })
   await writeFile(join(dir, SIDEBAR_STATE_FILE), JSON.stringify(names), 'utf8')
+}
+
+function isRatio(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 && value < 1
+}
+
+/** One global number, not one per workspace: two terminal panes only ever want one remembered ratio. */
+export async function readSplitRatio(): Promise<number> {
+  try {
+    const text = await readFile(join(configDir(), SPLIT_RATIO_FILE), 'utf8')
+    const parsed: unknown = JSON.parse(text)
+    return isRatio(parsed) ? parsed : DEFAULT_SPLIT_RATIO
+  } catch {
+    return DEFAULT_SPLIT_RATIO
+  }
+}
+
+export async function writeSplitRatio(ratio: number): Promise<void> {
+  if (!isRatio(ratio)) return
+  const dir = configDir()
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, SPLIT_RATIO_FILE), JSON.stringify(ratio), 'utf8')
 }

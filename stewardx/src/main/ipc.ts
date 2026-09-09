@@ -1,7 +1,14 @@
 import { BrowserWindow, ipcMain } from 'electron'
 import { parseSessionKey } from '../shared/session.ts'
 import type { SessionKey } from '../shared/session.ts'
-import { readCollapsedGroups, readGitRepoIDs, readWorkspaces, writeCollapsedGroups } from './configStore.ts'
+import {
+  readCollapsedGroups,
+  readGitRepoIDs,
+  readSplitRatio,
+  readWorkspaces,
+  writeCollapsedGroups,
+  writeSplitRatio,
+} from './configStore.ts'
 import { defaultSpawn } from './pty.ts'
 import { SessionManager } from './sessions.ts'
 
@@ -23,6 +30,10 @@ export function registerHandlers(): SessionManager {
   ipcMain.handle('uiState:setCollapsedGroups', (_event, names: unknown) =>
     writeCollapsedGroups(Array.isArray(names) ? names.filter((name): name is string => typeof name === 'string') : []),
   )
+  ipcMain.handle('uiState:splitRatio', () => readSplitRatio())
+  ipcMain.handle('uiState:setSplitRatio', (_event, ratio: unknown) => {
+    if (typeof ratio === 'number') return writeSplitRatio(ratio)
+  })
 
   const sessions = new SessionManager(defaultSpawn, (state) => broadcast('terminals:state', state))
   sessions.onData((key, data) => broadcast('terminals:data', key, data))

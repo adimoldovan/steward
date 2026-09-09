@@ -1,0 +1,35 @@
+.workspace-panes {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.panes-empty {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  color: var(--vscode-descriptionForeground);
+}
+
+.splitter {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.splitter > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.splitter__divider {
+  background: var(--vscode-panel-border);
+  cursor: row-resize;
+}
+
+.terminal-pane {
+  background: var(--vscode-terminal-background);
+  padding: 4px 0 0 6px;
+}
