@@ -23,16 +23,6 @@ export function vmWorkspaceRoot(bridgePath: string): string | null {
   return '/' + components.slice(5).join('/')
 }
 
-/**
- * The bridge prefix itself — `/Users/<user>/OrbStack/<machine>` — or null when `bridgePath`
- * isn't a bridge path. Ported from `Steward/Services/RemoteShell.swift:65-68`.
- */
-export function bridgeRoot(bridgePath: string): string | null {
-  const components = bridgeComponents(bridgePath)
-  if (components === null) return null
-  return '/' + components.slice(1, 5).join('/')
-}
-
 /** `<remote> sh -c '<script>'`. Ported from `Steward/Services/RemoteShell.swift:47-49`. */
 export function script(body: string, remote: string): string {
   return `${remote} sh -c ${singleQuoted(body)}`

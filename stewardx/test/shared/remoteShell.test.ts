@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bridgeRoot, rooted, script, vmWorkspaceRoot } from '../../src/shared/remoteShell.ts'
+import { rooted, script, vmWorkspaceRoot } from '../../src/shared/remoteShell.ts'
 
 // survey §7
 describe('vmWorkspaceRoot', () => {
@@ -17,16 +17,6 @@ describe('vmWorkspaceRoot', () => {
 
   it('returns null for a path that is not a bridge path', () => {
     expect(vmWorkspaceRoot('/Users/adi/code/thing')).toBeNull()
-  })
-})
-
-describe('bridgeRoot', () => {
-  it('returns the /Users/<user>/OrbStack/<machine> prefix', () => {
-    expect(bridgeRoot('/Users/adi/OrbStack/dev-vm/srv/app')).toBe('/Users/adi/OrbStack/dev-vm')
-  })
-
-  it('returns null for a non-bridge path', () => {
-    expect(bridgeRoot('/Users/adi/code/thing')).toBeNull()
   })
 })
 

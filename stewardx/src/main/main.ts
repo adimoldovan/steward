@@ -3,8 +3,8 @@ import { join } from 'node:path'
 import { registerHandlers } from './ipc.ts'
 import { menuTemplate } from './menu.ts'
 
-// esbuild bundles this file to CJS (see esbuild.mjs); import.meta.url is unavailable there,
-// so __dirname (native to the CJS wrapper) stands in for it.
+// This file is bundled to CJS, where __dirname is native. esbuild.mjs defines only
+// `import.meta.url`, so the ESM spellings of this are not available to substitute.
 const here = __dirname
 const isDev = !app.isPackaged
 

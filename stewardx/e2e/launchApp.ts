@@ -87,8 +87,8 @@ async function launchOnce(
  * Nobody is at the keyboard of a test run to dismiss it. AppKit raises it from crash history for
  * bundle `com.github.Electron`, and the SIGKILL above is what writes that history — so a stalled
  * run makes the next one stall, and a longer timeout or a warm-up launch only feeds the loop.
- * Break it with `rm -rf ~/Library/'Saved Application State'/com.github.Electron.savedState`.
- * The relaunch below is a retry, not a cure. It lives here rather than in Playwright's `retries`,
+ * No cure is known: removing `~/Library/'Saved Application State'/com.github.Electron.savedState`
+ * was tried and did not clear the stall. The relaunch below is a retry, not a cure. It lives here rather than in Playwright's `retries`,
  * which would re-run failed assertions too and teach everyone that red means "run it again".
  */
 async function openApp(root: string, stewardConfigDir: string, configDir: string): Promise<OpenedApp> {
