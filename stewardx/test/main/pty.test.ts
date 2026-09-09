@@ -41,6 +41,29 @@ describe('OutputBuffer', () => {
     expect(result).not.toContain('�')
     expect(result).toBe('a'.repeat(CAP_BYTES - 2))
   })
+
+  // The cut is always `length - CAP` from the front, so the content after the escape sequence is
+  // what places it: `CAP - 12` trailing characters put it two bytes into `ESC[1;31m`.
+  it('starts the replay at the next escape sequence rather than inside the one it cut', () => {
+    const buffer = new OutputBuffer()
+    const tail = 'y'.repeat(CAP_BYTES - 12)
+    buffer.append(`\u001b[1;31mred\u001b[0m${tail}`)
+    expect(buffer.read()).toBe(`\u001b[0m${tail}`)
+  })
+
+  it('resumes after the next newline when that comes first', () => {
+    const buffer = new OutputBuffer()
+    const tail = 'y'.repeat(CAP_BYTES - 6)
+    buffer.append(`abc\ndef${tail}`)
+    expect(buffer.read()).toBe(`def${tail}`)
+  })
+
+  it('keeps the plain cut when no boundary is within reach of it', () => {
+    const buffer = new OutputBuffer()
+    const run = 'A'.repeat(10) + 'z'.repeat(5000) + '\n'
+    buffer.append(run + 'y'.repeat(CAP_BYTES - 5006))
+    expect(buffer.read().startsWith('AAAAA')).toBe(true)
+  })
 })
 
 describe('binaryBytes', () => {

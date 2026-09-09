@@ -59,6 +59,29 @@ export const defaultSpawn: SpawnPty = (file, args, options) => {
 }
 
 const CAP_BYTES = 256 * 1024
+/** How far past the cap a boundary is worth looking for. */
+const BOUNDARY_WINDOW = 4096
+
+/**
+ * Where a replay can start without landing inside an escape sequence: past the next newline, or at
+ * the next ESC, whichever comes first. A cut at an arbitrary character can fall between a CSI's
+ * introducer and its final byte, and the parameter bytes left behind then render as literal text.
+ * Neither boundary can split a surrogate pair — both are single code units below 0x80.
+ *
+ * Bounded, because a stream can legitimately run for a long time with neither: past the window the
+ * plain cut stands, which is no worse than before. This does not restore state the trim dropped —
+ * an `ESC[?1049h` that put a full-screen program on the alternate screen is gone whatever the
+ * boundary, and the resize the renderer sends after a replay is what repaints it.
+ */
+function replayBoundary(text: string, start: number): number {
+  const limit = Math.min(text.length, start + BOUNDARY_WINDOW)
+  for (let index = start; index < limit; index += 1) {
+    const code = text.charCodeAt(index)
+    if (code === 0x1b) return index
+    if (code === 0x0a) return index + 1
+  }
+  return start
+}
 
 /**
  * Bounded replay buffer for a pty's scrollback. Steward keeps a retained NSView instead;
@@ -90,6 +113,6 @@ export class OutputBuffer {
       bytes -= Buffer.byteLength(chunk, 'utf8')
       start += charLength
     }
-    this.buffer = this.buffer.slice(start)
+    this.buffer = this.buffer.slice(replayBoundary(this.buffer, start))
   }
 }
