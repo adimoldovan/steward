@@ -120,6 +120,7 @@ export interface Workspace {
   group: string | null
   archivedAt: string | number | null   // Swift's plain JSONEncoder writes a Date as a bare
                                        // number. Phase 1 needs only presence, not the value.
+  plainWorktree: boolean               // absent reads as false; picks the worktree row's glyph
   // Phase 1 reads no other field. Add fields as the phase that needs them arrives.
 }
 
@@ -281,7 +282,7 @@ scope.** Phase 1 draws what the config alone can fill:
 |---|---|
 | Group header | chevron (rotated when open), `name (count)`, click toggles |
 | Workspace | name, path below in the caption style, git badge when the id is in `gitRepoIDs` |
-| Worktree | leading glyph, then the `primary` line from `worktreeLabels()` |
+| Worktree | leading glyph (`plainWorktree` picks it), then the `primary` line from `worktreeLabels()` |
 
 The three name styles from `status.ts` are applied as CSS classes even though every row is
 `idle` in this phase. The class is the seam Phase 2 needs.
