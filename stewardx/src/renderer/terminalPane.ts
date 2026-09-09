@@ -2,7 +2,6 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { h, type View } from './dom.ts'
-import { pendingAfterReplay } from './replay.ts'
 import type { SessionKey } from '../shared/session.ts'
 
 const EXIT_NOTICE = '\r\n[process exited — press ⏎ to restart]\r\n'
@@ -55,7 +54,9 @@ export class TerminalPaneView implements View {
   async start(): Promise<void> {
     // Subscribed before the snapshot is asked for, so a chunk emitted while the reply is in flight
     // reaches a listener instead of nobody. Held rather than written, because it belongs after the
-    // replay; the overlap with the snapshot is dropped when the two are joined.
+    // replay. The two never overlap: `SessionManager.attach` adds the key and reads the buffer in
+    // one synchronous turn, and `pty.onData` buffers before it forwards, so a chunk is in the
+    // snapshot or in the hold and never in both.
     let held: string | null = ''
     let heldExit = false
     const offData = window.stewardx.terminals.onData((key, data) => {
@@ -86,9 +87,8 @@ export class TerminalPaneView implements View {
       if (heldExit) this.markExited()
       return
     }
-    const pending = pendingAfterReplay(snapshot.buffered, heldText)
     if (snapshot.buffered !== '') this.term.write(snapshot.buffered)
-    if (pending !== '') this.term.write(pending)
+    if (heldText !== '') this.term.write(heldText)
     // A pane whose pre-flight failed is never re-spawned by `open` (survey §1), so the restart
     // affordance has to be reachable from a pty that never existed, not only from one that died.
     if (!snapshot.alive || heldExit) this.markExited()

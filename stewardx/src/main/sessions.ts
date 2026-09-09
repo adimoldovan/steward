@@ -38,6 +38,14 @@ const INITIAL_ROWS = 30
  * or its `--continue` resolves to whichever child ran most recently. Steward adopts it at worktree
  * creation, which Phase 2 has no analogue of, so the adoption happens here instead — `ensureSpace`
  * seeds only once, so a later spawn cannot clobber the id the hook has since recorded (§8.21).
+ *
+ * Known limit of adopting at spawn rather than at creation: Steward freezes the parent's id before
+ * the child exists, while `mostRecentSessionID` here reads a cwd the child may already have written
+ * to. Open the child first, with neither holding a sidecar, and the parent adopts the child's
+ * conversation. It takes a hand-written config or a deleted sidecar to reach — a worktree Steward
+ * created left the parent one — and no filter closes it, because a transcript names a cwd and not a
+ * workspace: which ones predate the child is knowable only at creation time. It goes away when
+ * StewardX gains worktree creation and this adoption moves there.
  */
 export function claudeCommandLine(workspace: Workspace, cwd: string, sharesFolder: boolean): string {
   const claudeBase = workspace.claudeCommand ?? 'claude'
