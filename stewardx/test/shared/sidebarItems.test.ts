@@ -3,11 +3,31 @@ import { buildSidebarItems, selectableRowIDs } from '../../src/shared/sidebarIte
 import type { Workspace } from '../../src/shared/workspace.ts'
 
 function root(id: string, group: string | null = null): Workspace {
-  return { id, name: id, path: `~/${id}`, parentID: null, group, archivedAt: null, plainWorktree: false }
+  return {
+    id,
+    name: id,
+    path: `~/${id}`,
+    parentID: null,
+    group,
+    archivedAt: null,
+    plainWorktree: false,
+    claudeCommand: null,
+    remoteCommand: null,
+  }
 }
 
 function worktree(id: string, parentID: string, archivedAt: string | number | null = null): Workspace {
-  return { id, name: id, path: `~/${parentID}/${id}`, parentID, group: null, archivedAt, plainWorktree: false }
+  return {
+    id,
+    name: id,
+    path: `~/${parentID}/${id}`,
+    parentID,
+    group: null,
+    archivedAt,
+    plainWorktree: false,
+    claudeCommand: null,
+    remoteCommand: null,
+  }
 }
 
 function build(overrides: {

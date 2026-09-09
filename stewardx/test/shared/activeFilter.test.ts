@@ -3,7 +3,17 @@ import { visible } from '../../src/shared/activeFilter.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 
 function root(id: string): Workspace {
-  return { id, name: id, path: `~/${id}`, parentID: null, group: null, archivedAt: null, plainWorktree: false }
+  return {
+    id,
+    name: id,
+    path: `~/${id}`,
+    parentID: null,
+    group: null,
+    archivedAt: null,
+    plainWorktree: false,
+    claudeCommand: null,
+    remoteCommand: null,
+  }
 }
 
 function worktree(id: string, parentID: string): Workspace {
@@ -15,6 +25,8 @@ function worktree(id: string, parentID: string): Workspace {
     group: null,
     archivedAt: null,
     plainWorktree: false,
+    claudeCommand: null,
+    remoteCommand: null,
   }
 }
 

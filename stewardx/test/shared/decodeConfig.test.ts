@@ -75,6 +75,8 @@ describe('decodeWorkspaceFile', () => {
       group: 'Work',
       archivedAt: null,
       plainWorktree: false,
+      claudeCommand: null,
+      remoteCommand: null,
     })
     expect(result.workspaces[1]).toEqual({
       id: 'notes',
@@ -84,6 +86,8 @@ describe('decodeWorkspaceFile', () => {
       group: null,
       archivedAt: null,
       plainWorktree: false,
+      claudeCommand: null,
+      remoteCommand: null,
     })
   })
 
@@ -157,6 +161,8 @@ describe('decodeWorkspaceFile', () => {
       group: null,
       archivedAt: null,
       plainWorktree: false,
+      claudeCommand: null,
+      remoteCommand: null,
     })
   })
 
@@ -179,6 +185,8 @@ describe('decodeWorkspaceFile', () => {
       group: null,
       archivedAt: '2026-09-01T12:00:00Z',
       plainWorktree: false,
+      claudeCommand: null,
+      remoteCommand: null,
     })
   })
 
@@ -240,6 +248,8 @@ describe('decodeWorkspaceFile', () => {
       group: null,
       archivedAt: null,
       plainWorktree: false,
+      claudeCommand: null,
+      remoteCommand: null,
     })
   })
 
@@ -264,6 +274,61 @@ describe('decodeWorkspaceFile', () => {
   it('fails the whole decode when plainWorktree is present with the wrong type', () => {
     const result = decodeWorkspaceFile(
       '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "plainWorktree": "yes" } ] }',
+      path,
+    )
+    expect(result.ok).toBe(false)
+  })
+
+  it('defaults claudeCommand and remoteCommand to null when absent', () => {
+    const result = decodeWorkspaceFile('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a" } ] }', path)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.workspaces[0]?.claudeCommand).toBeNull()
+    expect(result.workspaces[0]?.remoteCommand).toBeNull()
+  })
+
+  it('decodes claudeCommand as given', () => {
+    const result = decodeWorkspaceFile(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "claudeCommand": "claude --model opus" } ] }',
+      path,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.workspaces[0]?.claudeCommand).toBe('claude --model opus')
+  })
+
+  // survey §7, Workspace.swift:291-294
+  it('trims remoteCommand', () => {
+    const result = decodeWorkspaceFile(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "remoteCommand": "  orb -m dev-vm  " } ] }',
+      path,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.workspaces[0]?.remoteCommand).toBe('orb -m dev-vm')
+  })
+
+  it('collapses a whitespace-only remoteCommand to null', () => {
+    const result = decodeWorkspaceFile(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "remoteCommand": "   " } ] }',
+      path,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.workspaces[0]?.remoteCommand).toBeNull()
+  })
+
+  it('fails the whole decode when claudeCommand is present with the wrong type', () => {
+    const result = decodeWorkspaceFile(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "claudeCommand": 7 } ] }',
+      path,
+    )
+    expect(result.ok).toBe(false)
+  })
+
+  it('fails the whole decode when remoteCommand is present with the wrong type', () => {
+    const result = decodeWorkspaceFile(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "remoteCommand": [] } ] }',
       path,
     )
     expect(result.ok).toBe(false)

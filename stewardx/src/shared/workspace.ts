@@ -10,7 +10,11 @@ export interface Workspace {
   archivedAt: string | number | null
   // `Bool?`, absent reads as false (Steward/Models/Workspace.swift:123).
   plainWorktree: boolean
-  // Phase 1 reads no other field. Add fields as the phase that needs them arrives.
+  // Absent reads as null (Steward/Models/Workspace.swift).
+  claudeCommand: string | null
+  // Absent reads as null; trimmed at decode time, with a whitespace-only value collapsing to
+  // null, so a blank edit doesn't change behaviour (survey §7, Workspace.swift:291-294).
+  remoteCommand: string | null
 }
 
 export function isArchived(workspace: Workspace): boolean {

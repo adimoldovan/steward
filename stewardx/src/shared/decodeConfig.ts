@@ -105,6 +105,8 @@ function decodeWorkspace(raw: unknown): Workspace | null {
     group: rawGroup,
     archivedAt: rawArchivedAt,
     plainWorktree: rawPlainWorktree,
+    claudeCommand: rawClaudeCommand,
+    remoteCommand: rawRemoteCommand,
   } = record
   if (typeof id !== 'string' || typeof name !== 'string' || typeof path !== 'string') return null
 
@@ -130,7 +132,18 @@ function decodeWorkspace(raw: unknown): Workspace | null {
   }
   const plainWorktree = rawPlainWorktree === true
 
-  return { id, name, path, parentID, group, archivedAt, plainWorktree }
+  if (rawClaudeCommand !== undefined && rawClaudeCommand !== null && typeof rawClaudeCommand !== 'string') {
+    return null
+  }
+  const claudeCommand = typeof rawClaudeCommand === 'string' ? rawClaudeCommand : null
+
+  if (rawRemoteCommand !== undefined && rawRemoteCommand !== null && typeof rawRemoteCommand !== 'string') {
+    return null
+  }
+  const trimmedRemoteCommand = typeof rawRemoteCommand === 'string' ? rawRemoteCommand.trim() : ''
+  const remoteCommand = trimmedRemoteCommand === '' ? null : trimmedRemoteCommand
+
+  return { id, name, path, parentID, group, archivedAt, plainWorktree, claudeCommand, remoteCommand }
 }
 
 function loadError(path: string, message: string): DecodeResult {

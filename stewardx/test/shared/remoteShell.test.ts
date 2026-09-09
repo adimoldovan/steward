@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest'
+import { bridgeRoot, rooted, script, vmWorkspaceRoot } from '../../src/shared/remoteShell.ts'
+
+// survey §7
+describe('vmWorkspaceRoot', () => {
+  it('translates a bridge path to its VM-side path', () => {
+    expect(vmWorkspaceRoot('/Users/adi/OrbStack/dev-vm/srv/app')).toBe('/srv/app')
+  })
+
+  it('translates a bridge path with a different user and machine', () => {
+    expect(vmWorkspaceRoot('/Users/x/OrbStack/dev-vm/home/x/proj')).toBe('/home/x/proj')
+  })
+
+  it('translates the bridge root itself to /', () => {
+    expect(vmWorkspaceRoot('/Users/adi/OrbStack/dev-vm')).toBe('/')
+  })
+
+  it('returns null for a path that is not a bridge path', () => {
+    expect(vmWorkspaceRoot('/Users/adi/code/thing')).toBeNull()
+  })
+})
+
+describe('bridgeRoot', () => {
+  it('returns the /Users/<user>/OrbStack/<machine> prefix', () => {
+    expect(bridgeRoot('/Users/adi/OrbStack/dev-vm/srv/app')).toBe('/Users/adi/OrbStack/dev-vm')
+  })
+
+  it('returns null for a non-bridge path', () => {
+    expect(bridgeRoot('/Users/adi/code/thing')).toBeNull()
+  })
+})
+
+describe('script', () => {
+  it('wraps the body as a single-quoted sh -c argument', () => {
+    expect(script('echo hi', 'orb -m dev-vm')).toBe("orb -m dev-vm sh -c 'echo hi'")
+  })
+})
+
+describe('rooted', () => {
+  it('builds the cd + exec script, matching the survey exact case', () => {
+    expect(rooted('"${SHELL:-/bin/sh}" -l', 'orb -m dev-vm', '/home/x/proj')).toBe(
+      "orb -m dev-vm sh -c 'cd '\\''/home/x/proj'\\'' && exec \"${SHELL:-/bin/sh}\" -l'",
+    )
+  })
+})
