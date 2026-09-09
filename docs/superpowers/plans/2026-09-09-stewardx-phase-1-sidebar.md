@@ -165,7 +165,7 @@ nothing in it can open a window or touch a disk.
 strings, and the list of Swift test cases to translate. Copy the values from the survey
 verbatim; do not restate them from memory.
 
-- [ ] **Step 1: `workspace.ts`.** The interface above, plus `resolvedGroup(w)`: trim the group,
+- [x] **Step 1: `workspace.ts`.** The interface above, plus `resolvedGroup(w)`: trim the group,
       flatten interior newlines to spaces, return `null` for blank. Plus `isArchived(w)`.
       Plus `expandTilde(path, home)` — a leading `~` becomes the home directory, and nothing
       else is touched. It takes the home directory as an argument so it stays pure.
@@ -177,7 +177,7 @@ verbatim; do not restate them from memory.
       (survey section 1). Every later function takes the list through these two; nothing else
       reads `parentID`.
 
-- [ ] **Step 2: `decodeConfig.ts`.** Write the JSON5 pre-pass first, with its own tests, because
+- [x] **Step 2: `decodeConfig.ts`.** Write the JSON5 pre-pass first, with its own tests, because
       it is the part most likely to be wrong: a comment marker inside a string literal must
       survive, and an escaped quote must not end a string. Then `decodeWorkspaceFile()`, which
       applies the pre-pass, calls `JSON.parse`, checks that `workspaces` is an array, checks
@@ -186,26 +186,26 @@ verbatim; do not restate them from memory.
       text decodes to an empty list, not an error. Every failure returns
       `{ ok: false, error }` with the message text the survey records.
 
-- [ ] **Step 3: `grouping.ts`.** `sections()`, `displayOrder()`, `names()`,
+- [x] **Step 3: `grouping.ts`.** `sections()`, `displayOrder()`, `names()`,
       `collapsedNames()`, and `togglingCollapse()`, following section 3 of the survey step for
       step. The folded-group record is stored as an array of names in this phase — the newline
       joining was a `UserDefaults` limitation and a JSON file has no such limit — but the
       pruning and sorting behaviour is kept.
 
-- [ ] **Step 4: `activeFilter.ts` and `status.ts`.** `visible()` from section 7 and
+- [x] **Step 4: `activeFilter.ts` and `status.ts`.** `visible()` from section 7 and
       `nameStyle()` from section 8. `nameStyle()` returns `'attention' | 'running' | 'idle'`
       and takes the two id sets as arguments. Phase 1 always passes empty sets, so every row
       reads `idle`; Phase 2 fills them without changing the signature.
 
-- [ ] **Step 5: `worktreeLabels.ts`.** Section 6, ported whole with all sixteen of its test
+- [x] **Step 5: `worktreeLabels.ts`.** Section 6, ported whole with all sixteen of its test
       cases. The sidebar calls it with `branch` and every pull-request field null, so only
       `primary` is populated in this phase, but the function is complete and Phase 4 needs it.
 
-- [ ] **Step 6: `navigation.ts`.** `neighbor(selection, ids, direction)` from section 5,
+- [x] **Step 6: `navigation.ts`.** `neighbor(selection, ids, direction)` from section 5,
       including both wrap directions, the entry-from-the-near-end rule for an unknown
       selection, and the single-row case that returns null.
 
-- [ ] **Step 7: `sidebarItems.ts`.** `buildSidebarItems()` and `selectableRowIDs()`, following
+- [x] **Step 7: `sidebarItems.ts`.** `buildSidebarItems()` and `selectableRowIDs()`, following
       section 4 step for step: the active filter runs first, grouping runs on the *filtered*
       roots, a group with no visible member emits no header, a collapsed group still emits the
       member that holds the selection, and the group id is `steward.group:<name>`.
@@ -229,13 +229,13 @@ Follow TDD. Write the test, watch it fail, then write the code.
 **Goal:** the renderer can ask for the workspace list and for the folded-group record, and can
 save the second one.
 
-- [ ] **Step 1: the fixture override in `paths.ts`.** `stewardConfigDir()` returns
+- [x] **Step 1: the fixture override in `paths.ts`.** `stewardConfigDir()` returns
       `process.env.STEWARDX_STEWARD_CONFIG_DIR` when that variable is set and non-empty, and
       `~/.config/steward` otherwise. `configDir()` gets the same treatment with
       `STEWARDX_CONFIG_DIR`. The end-to-end test needs both: one to point at a fixture, the
       other to keep the test's writes out of the real directory. Add a test for each.
 
-- [ ] **Step 2: `configStore.ts`.** Three functions:
+- [x] **Step 2: `configStore.ts`.** Three functions:
       `readWorkspaces()` reads `<stewardConfigDir()>/workspaces.json` and returns
       `decodeWorkspaceFile()`'s result; a missing file returns an empty list, not an error.
       On success it adds `gitRepoIDs: string[]` — the ids whose expanded path holds a `.git`
@@ -248,11 +248,11 @@ save the second one.
       `writeCollapsedGroups(names)` creates `configDir()` if needed and writes the file.
       Use `node:fs/promises`. Every path comes from `paths.ts`; no function builds its own.
 
-- [ ] **Step 3: `ipc.ts`.** `registerHandlers()` registers `workspaces:read`,
+- [x] **Step 3: `ipc.ts`.** `registerHandlers()` registers `workspaces:read`,
       `uiState:collapsedGroups`, and `uiState:setCollapsedGroups` against the three functions.
       `main.ts` calls it once, before the window is created.
 
-- [ ] **Step 4: the preload surface.** Add `workspaces` and `uiState` to the object in
+- [x] **Step 4: the preload surface.** Add `workspaces` and `uiState` to the object in
       `preload.ts`, each method a thin `ipcRenderer.invoke`. The exported `StewardXApi` type
       widens on its own, so the renderer needs no new import.
 
@@ -287,19 +287,19 @@ scope.** Phase 1 draws what the config alone can fill:
 The three name styles from `status.ts` are applied as CSS classes even though every row is
 `idle` in this phase. The class is the seam Phase 2 needs.
 
-- [ ] **Step 1: layout.** `src/renderer/main.ts` builds a two-column grid: the sidebar at a
+- [x] **Step 1: layout.** `src/renderer/main.ts` builds a two-column grid: the sidebar at a
       fixed width with `--vscode-sideBar-background` and a right border, and an empty detail
       pane that shows the selected workspace's name and nothing else. Delete the placeholder
       view.
 
-- [ ] **Step 2: `sidebarRows.ts`.** One `View` factory per row kind, each taking its
+- [x] **Step 2: `sidebarRows.ts`.** One `View` factory per row kind, each taking its
       `SidebarItem` and the callbacks it needs. Use codicons: `chevron-right` for a folded
       group header, `chevron-down` for an open one, `git-branch` for a git-backed worktree,
       `files` for a plain one, `source-control` for the git badge on a workspace row. Steward's
       SF Symbols have no exact codicon match; these are the nearest, and the survey's
       symbol table says what each one means.
 
-- [ ] **Step 3: `sidebar.ts`.** The sidebar `View`. It holds the workspace list, the selection,
+- [x] **Step 3: `sidebar.ts`.** The sidebar `View`. It holds the workspace list, the selection,
       and the folded groups; it calls `buildSidebarItems()` and rebuilds its rows whenever any
       of the three changes. It loads the workspaces and the folded groups through
       `window.stewardx` on construction, and saves the folded groups on every toggle.
@@ -307,7 +307,7 @@ The three name styles from `status.ts` are applied as CSS classes even though ev
       result, and the previously loaded rows stay on screen underneath it.
       `dispose()` removes every listener the view added, including the one from Task 4.
 
-- [ ] **Step 4: `sidebar.css`, and the content security policy.** Row heights, the caption
+- [x] **Step 4: `sidebar.css`, and the content security policy.** Row heights, the caption
       style, the three name-style classes, the selection background from
       `--vscode-list-activeSelectionBackground`, and the hover background. Add whatever
       `--vscode-*` tokens are missing to `theme.css`. When no inline `style` attribute is left
@@ -330,18 +330,18 @@ group header click folds and calls the save method, and a failed load renders th
 
 **Goal:** ⌃⌘[ and ⌃⌘] move the selection, and a launched window proves the row order.
 
-- [ ] **Step 1: the listener.** The sidebar view adds a `keydown` listener on `window` that
+- [x] **Step 1: the listener.** The sidebar view adds a `keydown` listener on `window` that
       matches `event.ctrlKey && event.metaKey` with `event.key` of `[` or `]`, calls
       `neighbor()` over `selectableRowIDs()`, sets the selection, calls `preventDefault()`, and
       scrolls the new row into view. `dispose()` removes it. A null result from `neighbor()`
       changes nothing.
 
-- [ ] **Step 2: the fixture.** `e2e/fixtures/workspaces.json`, hand-written, covering the cases
+- [x] **Step 2: the fixture.** `e2e/fixtures/workspaces.json`, hand-written, covering the cases
       the order has to get right: two groups whose members are interleaved in the file, an
       ungrouped workspace between them, a workspace with two worktrees, and an archived
       worktree that must not appear. No real path from the user's machine.
 
-- [ ] **Step 3: `e2e/sidebar.spec.ts`.** Launch with `STEWARDX_STEWARD_CONFIG_DIR` pointed at
+- [x] **Step 3: `e2e/sidebar.spec.ts`.** Launch with `STEWARDX_STEWARD_CONFIG_DIR` pointed at
       the fixture directory and `STEWARDX_CONFIG_DIR` pointed at a temporary directory, then
       assert the full rendered row order and nesting, that the archived worktree is absent,
       that clicking a row changes the detail pane, and that ⌃⌘] moves the selection to the next

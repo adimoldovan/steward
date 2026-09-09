@@ -594,7 +594,12 @@ tests without opening a window; `npm run test:e2e` passes 1 and does open one.
 
 ---
 
-## Phase 1: Workspaces and the sidebar (read-only)
+## Phase 1: Workspaces and the sidebar (read-only) — COMPLETE
+
+**Done** in `docs/superpowers/plans/2026-09-09-stewardx-phase-1-sidebar.md` (commits 2620c41..9f3a437).
+Two corrections that plan records: there is no ⌘1..9 workspace selection in Steward (the
+sidebar's keyboard route is ⌃⌘[ / ⌃⌘]), and `workspaces.json` is decoded all-or-nothing, not
+leniently.
 
 **Goal:** StewardX's sidebar lists your real workspaces, with groups, worktrees, and selection.
 

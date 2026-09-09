@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { decodeWorkspaceFile } from '../shared/decodeConfig.ts'
 import type { Workspace } from '../shared/workspace.ts'
-import { expandTilde } from '../shared/workspace.ts'
+import { expandTilde, isArchived } from '../shared/workspace.ts'
 import { configDir, stewardConfigDir } from './paths.ts'
 
 export type ReadResult = { ok: true; workspaces: Workspace[] } | { ok: false; error: string }
@@ -44,7 +44,7 @@ export async function readGitRepoIDs(): Promise<string[]> {
   if (!result.ok) return []
 
   const home = homedir()
-  const active = result.workspaces.filter((workspace) => workspace.archivedAt === null)
+  const active = result.workspaces.filter((workspace) => !isArchived(workspace))
   const gitFlags = await Promise.all(active.map((workspace) => isGitRepo(expandTilde(workspace.path, home))))
   return active.filter((_workspace, index) => gitFlags[index]).map((workspace) => workspace.id)
 }
