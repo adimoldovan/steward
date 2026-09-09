@@ -5,7 +5,9 @@ export interface Workspace {
   path: string
   parentID: string | null
   group: string | null
-  archivedAt: string | null
+  // A Swift `Date?` encoded by the default `JSONEncoder` (no `dateEncodingStrategy`) is a bare
+  // number, not an ISO string — Phase 1 only tests presence, so the raw value is kept as-is.
+  archivedAt: string | number | null
   // Phase 1 reads no other field. Add fields as the phase that needs them arrives.
 }
 
@@ -13,11 +15,15 @@ export function isArchived(workspace: Workspace): boolean {
   return workspace.archivedAt !== null
 }
 
-/** Survey §3: trimmed, interior newlines flattened to spaces, blank collapses to null. */
+/**
+ * Survey §3: trimmed, interior newlines flattened to spaces, blank collapses to null. Splits on
+ * everything Swift's `Character.isNewline` does (Unicode line/paragraph separators included),
+ * not just `\r\n`/`\r`/`\n`.
+ */
 export function resolvedGroup(workspace: Workspace): string | null {
   if (workspace.group === null) return null
   const flattened = workspace.group
-    .split(/\r\n|\r|\n/)
+    .split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/)
     .filter((line) => line.length > 0)
     .join(' ')
   const trimmed = flattened.trim()
@@ -31,12 +37,35 @@ export function expandTilde(path: string, home: string): string {
   return path
 }
 
-/** The top-level workspaces, in file order. */
-export function rootWorkspaces(list: readonly Workspace[]): Workspace[] {
-  return list.filter((workspace) => workspace.parentID === null)
+/** The ids of the genuine top-level workspaces — those with no `parentID`. */
+function topLevelIDs(list: readonly Workspace[]): Set<string> {
+  const ids = new Set<string>()
+  for (const workspace of list) {
+    if (workspace.parentID === null) ids.add(workspace.id)
+  }
+  return ids
 }
 
-/** The active (non-archived) worktrees of `rootID`, in file order. */
+/**
+ * The top-level workspaces, in file order. A workspace is a root when it has no `parentID`, and
+ * *defensively* also when its `parentID` doesn't name a genuine top-level workspace — a
+ * dangling reference, a self-reference, or a two-deep nesting — so a hand-edited orphan surfaces
+ * at top level rather than vanishing from the sidebar entirely (`WorkspaceStore.rootWorkspaces`).
+ */
+export function rootWorkspaces(list: readonly Workspace[]): Workspace[] {
+  const tops = topLevelIDs(list)
+  return list.filter((workspace) => {
+    const { parentID } = workspace
+    return parentID === null || !tops.has(parentID)
+  })
+}
+
+/**
+ * The active (non-archived) worktrees of `rootID`, in file order. Empty unless `rootID` is a
+ * genuine top-level workspace, mirroring `rootWorkspaces`'s defensive rule: a workspace that
+ * only surfaced as a root because its own `parentID` didn't resolve has no worktrees of its own.
+ */
 export function worktreesOf(list: readonly Workspace[], rootID: string): Workspace[] {
+  if (!topLevelIDs(list).has(rootID)) return []
   return list.filter((workspace) => workspace.parentID === rootID && !isArchived(workspace))
 }

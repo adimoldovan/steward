@@ -157,7 +157,7 @@ describe('decodeWorkspaceFile', () => {
     })
   })
 
-  it('decodes parentID and archivedAt when present', () => {
+  it('decodes parentID and a string archivedAt when present', () => {
     const result = decodeWorkspaceFile(
       `{ "workspaces": [
         { "id": "a", "name": "A", "path": "~/a" },
@@ -175,6 +175,66 @@ describe('decodeWorkspaceFile', () => {
       parentID: 'a',
       group: null,
       archivedAt: '2026-09-01T12:00:00Z',
+    })
+  })
+
+  // Review finding 1: the real on-disk shape. `Workspace.archivedAt` is a Swift `Date?` and
+  // `WorkspaceStore` uses the default `JSONEncoder`/`JSONDecoder` (`.deferredToDate`), so a
+  // Date is written as a bare number, never an ISO string.
+  it('decodes a numeric archivedAt (the real on-disk shape) and keeps the value', () => {
+    const result = decodeWorkspaceFile(
+      `{ "workspaces": [
+        { "id": "a", "name": "A", "path": "~/a" },
+        { "id": "a1", "name": "A1", "path": "~/a", "parentID": "a",
+          "archivedAt": 810644285.038697 }
+      ] }`,
+      path,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.workspaces[1]?.archivedAt).toBe(810644285.038697)
+  })
+
+  // Review finding 2: survey §2 rule 3 — a present-but-wrong-typed modeled field fails the
+  // whole decode, it does not silently fall back to the default.
+  it('fails the whole decode when parentID is present with the wrong type', () => {
+    const result = decodeWorkspaceFile(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "parentID": 7 } ] }',
+      path,
+    )
+    expect(result.ok).toBe(false)
+  })
+
+  it('fails the whole decode when group is present with the wrong type', () => {
+    const result = decodeWorkspaceFile(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "group": [] } ] }',
+      path,
+    )
+    expect(result.ok).toBe(false)
+  })
+
+  it('fails the whole decode when archivedAt is present with a type that is neither string nor number', () => {
+    const result = decodeWorkspaceFile(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "archivedAt": true } ] }',
+      path,
+    )
+    expect(result.ok).toBe(false)
+  })
+
+  it('still defaults when an optional field is explicitly null', () => {
+    const result = decodeWorkspaceFile(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "parentID": null, "group": null, "archivedAt": null } ] }',
+      path,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.workspaces[0]).toEqual({
+      id: 'a',
+      name: 'A',
+      path: '~/a',
+      parentID: null,
+      group: null,
+      archivedAt: null,
     })
   })
 })

@@ -89,15 +89,33 @@ export function jsonPrepass(text: string): string {
   return stripTrailingCommas(stripComments(text))
 }
 
+/**
+ * A present, non-null value for a modeled optional field must be the accepted type — survey §2
+ * rule 3: a wrong type for a modeled field fails the whole decode, same as Swift's `JSONDecoder`
+ * throwing. Absent or explicit `null` still takes the default.
+ */
 function decodeWorkspace(raw: unknown): Workspace | null {
   if (typeof raw !== 'object' || raw === null) return null
   const record = raw as Record<string, unknown>
-  const { id, name, path } = record
+  const { id, name, path, parentID: rawParentID, group: rawGroup, archivedAt: rawArchivedAt } = record
   if (typeof id !== 'string' || typeof name !== 'string' || typeof path !== 'string') return null
 
-  const parentID = typeof record.parentID === 'string' ? record.parentID : null
-  const group = typeof record.group === 'string' ? record.group : null
-  const archivedAt = typeof record.archivedAt === 'string' ? record.archivedAt : null
+  if (rawParentID !== undefined && rawParentID !== null && typeof rawParentID !== 'string') return null
+  const parentID = typeof rawParentID === 'string' ? rawParentID : null
+
+  if (rawGroup !== undefined && rawGroup !== null && typeof rawGroup !== 'string') return null
+  const group = typeof rawGroup === 'string' ? rawGroup : null
+
+  // `archivedAt` is a Swift `Date?`, and `WorkspaceStore` uses the default `JSONEncoder`/
+  // `JSONDecoder` (no `dateEncodingStrategy`), which is `.deferredToDate` — a Date on disk is a
+  // bare number (seconds since 1970), not an ISO string. Phase 1 needs only presence, so the
+  // value is carried through untouched rather than parsed as a date.
+  const archivedAtType = typeof rawArchivedAt
+  if (rawArchivedAt !== undefined && rawArchivedAt !== null && archivedAtType !== 'string' && archivedAtType !== 'number') {
+    return null
+  }
+  const archivedAt =
+    typeof rawArchivedAt === 'string' || typeof rawArchivedAt === 'number' ? rawArchivedAt : null
 
   return { id, name, path, parentID, group, archivedAt }
 }
@@ -134,7 +152,10 @@ export function decodeWorkspaceFile(text: string, path: string): DecodeResult {
   for (const raw of rawWorkspaces) {
     const workspace = decodeWorkspace(raw)
     if (workspace === null) {
-      return loadError(path, 'a workspace is missing a required "id", "name", or "path" string')
+      return loadError(
+        path,
+        'a workspace is missing a required "id", "name", or "path" string, or has a wrong-typed field',
+      )
     }
     if (seenIDs.has(workspace.id)) {
       return { ok: false, error: `Duplicate workspace id "${workspace.id}" in ${path}; ids must be unique.` }

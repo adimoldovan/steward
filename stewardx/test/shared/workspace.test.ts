@@ -37,6 +37,16 @@ describe('resolvedGroup', () => {
   it('flattens interior newlines to spaces', () => {
     expect(resolvedGroup(workspace({ id: 'a', group: 'Work\nStuff' }))).toBe('Work Stuff')
   })
+
+  // Review finding 4: match every character Swift's `Character.isNewline` treats as a line
+  // break (vertical tab, form feed, NEL, line/paragraph separator), not just \r\n/\r/\n.
+  it('flattens the wider set of Unicode line breaks Swift treats as newlines', () => {
+    const lineBreaks = ['\v', '\f', '\u0085', '\u2028', '\u2029']
+    for (const lineBreak of lineBreaks) {
+      const group = 'Work' + lineBreak + 'Stuff'
+      expect(resolvedGroup(workspace({ id: 'a', group }))).toBe('Work Stuff')
+    }
+  })
 })
 
 describe('isArchived', () => {
@@ -75,6 +85,27 @@ describe('rootWorkspaces', () => {
     ]
     expect(rootWorkspaces(list).map((w) => w.id)).toEqual(['a', 'b'])
   })
+
+  // Review finding 3: a dangling, self-referencing, or two-deep parentID must surface as a
+  // root rather than vanishing from the sidebar (WorkspaceStore.rootWorkspaces).
+  it('surfaces a workspace with a dangling parentID as a root', () => {
+    const list = [workspace({ id: 'a' }), workspace({ id: 'orphan', parentID: 'gone' })]
+    expect(rootWorkspaces(list).map((w) => w.id)).toEqual(['a', 'orphan'])
+  })
+
+  it('surfaces a self-referencing workspace as a root', () => {
+    const list = [workspace({ id: 'a' }), workspace({ id: 'loop', parentID: 'loop' })]
+    expect(rootWorkspaces(list).map((w) => w.id)).toEqual(['a', 'loop'])
+  })
+
+  it('surfaces a two-deep grandchild (a worktree of a worktree) as a root', () => {
+    const list = [
+      workspace({ id: 'a' }),
+      workspace({ id: 'b', parentID: 'a' }),
+      workspace({ id: 'c', parentID: 'b' }),
+    ]
+    expect(rootWorkspaces(list).map((w) => w.id)).toEqual(['a', 'c'])
+  })
 })
 
 describe('worktreesOf', () => {
@@ -101,5 +132,26 @@ describe('worktreesOf', () => {
   it('returns nothing for a parent with no children', () => {
     const list = [workspace({ id: 'a' }), workspace({ id: 'b' })]
     expect(worktreesOf(list, 'a')).toEqual([])
+  })
+
+  // The real on-disk shape (review finding 1): archivedAt is a number, not an ISO string.
+  it('excludes an archived worktree with a numeric archivedAt', () => {
+    const list = [
+      workspace({ id: 'a' }),
+      workspace({ id: 'a1', parentID: 'a' }),
+      workspace({ id: 'a2', parentID: 'a', archivedAt: 810644285.038697 }),
+    ]
+    expect(worktreesOf(list, 'a').map((w) => w.id)).toEqual(['a1'])
+  })
+
+  // Review finding 3: a workspace that only surfaced as a root defensively (its own parentID
+  // didn't resolve) is not a genuine top-level workspace, so it has no worktrees of its own.
+  it('returns nothing for a rootID that only surfaced defensively', () => {
+    const list = [
+      workspace({ id: 'a' }),
+      workspace({ id: 'loop', parentID: 'loop' }),
+      workspace({ id: 'child', parentID: 'loop' }),
+    ]
+    expect(worktreesOf(list, 'loop')).toEqual([])
   })
 })

@@ -6,8 +6,8 @@ function root(id: string, group: string | null = null): Workspace {
   return { id, name: id, path: `~/${id}`, parentID: null, group, archivedAt: null }
 }
 
-function worktree(id: string, parentID: string): Workspace {
-  return { id, name: id, path: `~/${parentID}/${id}`, parentID, group: null, archivedAt: null }
+function worktree(id: string, parentID: string, archivedAt: string | number | null = null): Workspace {
+  return { id, name: id, path: `~/${parentID}/${id}`, parentID, group: null, archivedAt }
 }
 
 function build(overrides: {
@@ -108,6 +108,15 @@ describe('buildSidebarItems', () => {
   it('uses steward.group:<name> as the group header id', () => {
     const items = build({ workspaces: [root('a', 'Personal')] })
     expect(items[0]?.id).toBe('steward.group:Personal')
+  })
+
+  // Review finding 6: an archived worktree (the real on-disk numeric archivedAt shape) must
+  // emit no row — worktreesOf, which buildSidebarItems routes through, drops it.
+  it('excludes an archived worktree from the built rows', () => {
+    const items = build({
+      workspaces: [root('a'), worktree('a1', 'a', 810644285.038697)],
+    })
+    expect(items.map((i) => i.id)).toEqual(['a'])
   })
 })
 
