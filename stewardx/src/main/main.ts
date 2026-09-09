@@ -32,8 +32,16 @@ function createWindow(): void {
 const sessions = registerHandlers()
 
 void app.whenReady().then(() => {
+  // The window the item was clicked in, or any window there is. `getFocusedWindow()` alone is
+  // null while the window is minimised — its menu bar still fires ⌃⌘] and ⌘2 — so the shortcuts
+  // did nothing at all until the window was restored.
   Menu.setApplicationMenu(
-    Menu.buildFromTemplate(menuTemplate((channel) => BrowserWindow.getFocusedWindow()?.webContents.send(channel))),
+    Menu.buildFromTemplate(
+      menuTemplate((channel, clickedIn) => {
+        const target = clickedIn instanceof BrowserWindow ? clickedIn : BrowserWindow.getAllWindows()[0]
+        if (target !== undefined && !target.isDestroyed()) target.webContents.send(channel)
+      }),
+    ),
   )
   createWindow()
   app.on('activate', () => {

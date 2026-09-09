@@ -34,6 +34,15 @@ test('a mouse-tracking program receives a click at the cell it was clicked in, i
 
   try {
     await workspaceRow(window, 'frontend').click()
+
+    // The probe is a node script, and the login shell is the developer's own. Without this the
+    // phase's acceptance test would fail as a 20-second poll timeout on a missing banner.
+    await runInPane(window, 'shell', `command -v node > /dev/null && echo HAS''NODE || echo NO''NODE`)
+    await expect
+      .poll(() => paneText(window, 'shell'), { timeout: 20_000 })
+      .toMatch(/HASNODE|NONODE/)
+    expect(await paneText(window, 'shell'), 'the login shell has no node: use the /bin/sh probe').toContain('HASNODE')
+
     await runInPane(window, 'shell', `node ${probePath}`)
     await expectPaneText(window, 'shell', 'PROBE-READY')
 

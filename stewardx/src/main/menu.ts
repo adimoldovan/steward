@@ -1,4 +1,4 @@
-import type { MenuItemConstructorOptions } from 'electron'
+import type { BaseWindow, MenuItemConstructorOptions } from 'electron'
 
 export type MenuChannel = 'menu:selectPrevious' | 'menu:selectNext' | 'menu:focusClaude' | 'menu:focusShell'
 
@@ -8,10 +8,16 @@ export type MenuChannel = 'menu:selectPrevious' | 'menu:selectNext' | 'menu:focu
  * an editor to focus.
  *
  * `send` is injected rather than resolved here so the template stays a pure value — an Electron
- * runtime import would make it unloadable under Vitest.
+ * runtime import would make it unloadable under Vitest. It is handed the window Electron says the
+ * item was clicked in, which is `undefined` whenever no window is focused — a minimised one, say.
  */
-export function menuTemplate(send: (channel: MenuChannel) => void): MenuItemConstructorOptions[] {
-  const sends = (channel: MenuChannel) => () => send(channel)
+export function menuTemplate(
+  send: (channel: MenuChannel, clickedIn: BaseWindow | undefined) => void,
+): MenuItemConstructorOptions[] {
+  const sends =
+    (channel: MenuChannel) =>
+    (_item: unknown, clickedIn: BaseWindow | undefined): void =>
+      send(channel, clickedIn)
   return [
     {
       // Spelled out rather than left to `role: 'appMenu'`/`'editMenu'`: replacing the default menu

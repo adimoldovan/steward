@@ -1,4 +1,4 @@
-import type { MenuItemConstructorOptions } from 'electron'
+import type { BaseWindow, MenuItemConstructorOptions } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import { menuTemplate, type MenuChannel } from '../../src/main/menu.ts'
 
@@ -11,9 +11,9 @@ function flatten(template: MenuItemConstructorOptions[]): MenuItemConstructorOpt
   return template.flatMap((item) => [item, ...(Array.isArray(item.submenu) ? flatten(item.submenu) : [])])
 }
 
-/** Electron passes three arguments the handlers ignore; a test cannot make a real `MenuItem`. */
-function invoke(item: MenuItemConstructorOptions): void {
-  ;(item.click as unknown as () => void)()
+/** Electron calls a handler as `(menuItem, browserWindow, event)`; a test cannot make a real `MenuItem`. */
+function invoke(item: MenuItemConstructorOptions, clickedIn?: BaseWindow): void {
+  ;(item.click as unknown as (item: unknown, clickedIn: BaseWindow | undefined) => void)(undefined, clickedIn)
 }
 
 function rolesOf(items: MenuItemConstructorOptions[]): Array<string | undefined> {
@@ -22,7 +22,7 @@ function rolesOf(items: MenuItemConstructorOptions[]): Array<string | undefined>
 
 describe('menuTemplate', () => {
   it('binds each accelerator to its channel', () => {
-    const send = vi.fn<(channel: MenuChannel) => void>()
+    const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
     const bound = new Map<string, MenuChannel>()
     for (const item of flatten(menuTemplate(send))) {
       if (item.accelerator === undefined || item.click === undefined) continue
@@ -38,6 +38,21 @@ describe('menuTemplate', () => {
       'Cmd+2': 'menu:focusClaude',
       'Cmd+3': 'menu:focusShell',
     })
+  })
+
+  // Electron hands the handler the window the item was clicked in, and hands it `undefined` when
+  // no window is focused — a minimised one, whose menu bar still fires the accelerator. Passing it
+  // on is what lets `main.ts` fall back to a window that exists instead of sending nowhere.
+  it('passes on the window the item was clicked in, and its absence', () => {
+    const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
+    const next = submenuOf(menuTemplate(send), 'View').find((item) => item.label === 'Next Workspace')
+    const clickedIn = {} as BaseWindow
+
+    invoke(next!, clickedIn)
+    expect(send).toHaveBeenLastCalledWith('menu:selectNext', clickedIn)
+
+    invoke(next!)
+    expect(send).toHaveBeenLastCalledWith('menu:selectNext', undefined)
   })
 
   // Replacing the default menu is what removes ⌘C, ⌘V and ⌘Q from the whole app. A terminal you

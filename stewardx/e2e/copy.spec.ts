@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { expectPaneText, focusPane, launchApp, pane, runInPane, workspaceRow } from './launchApp.ts'
+import { expectPaneText, expectPaneVisible, focusPane, launchApp, pane, runInPane, workspaceRow } from './launchApp.ts'
 
 // Printed by the shell, so the marker never appears in the line the user typed.
 const MARKER = 'COPYMARKER-42'
@@ -17,9 +17,11 @@ const MARKER = 'COPYMARKER-42'
  */
 test('a selection in one terminal pane copies through the Edit menu and pastes into the other', async () => {
   const { app, window, close } = await launchApp()
-  const priorClipboard = await app.evaluate(({ clipboard }) => clipboard.readText())
+  // Read inside the try: a throw out here would leak both the app and the fixture directory.
+  let priorClipboard = ''
 
   try {
+    priorClipboard = await app.evaluate(({ clipboard }) => clipboard.readText())
     await workspaceRow(window, 'frontend').click()
     await runInPane(window, 'shell', `echo COPY''MARKER-42`)
     await expectPaneText(window, 'shell', MARKER)
@@ -53,6 +55,7 @@ test('a selection in one terminal pane copies through the Edit menu and pastes i
       return pasteItem !== undefined
     })
     expect(hasPasteItem).toBe(true)
+    await expectPaneVisible(window, 'claude')
     await expectPaneText(window, 'claude', MARKER)
   } finally {
     try {

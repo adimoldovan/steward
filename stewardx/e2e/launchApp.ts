@@ -45,6 +45,57 @@ export interface FixtureWorkspace {
   path: string
 }
 
+interface OpenedApp {
+  app: ElectronApplication
+  window: Page
+}
+
+/** One launch, killed rather than left behind if no window arrives inside `timeout`. */
+async function launchOnce(
+  root: string,
+  stewardConfigDir: string,
+  configDir: string,
+  timeout: number,
+): Promise<OpenedApp> {
+  const app = await electron.launch({
+    // Its own Chromium profile, so a run leaves nothing in the real
+    // ~/Library/Application Support/StewardX Dev that a hand-started dev app also uses.
+    args: [`--user-data-dir=${join(root, 'chromium')}`, '.'],
+    env: {
+      ...process.env,
+      STEWARDX_STEWARD_CONFIG_DIR: stewardConfigDir,
+      STEWARDX_CONFIG_DIR: configDir,
+    },
+  })
+  try {
+    return { app, window: await app.firstWindow({ timeout }) }
+  } catch (error) {
+    // SIGKILL rather than `close()`: a process that never opened a window does not close either,
+    // and waiting for it is how a stalled launch became a 90s worker teardown.
+    app.process().kill('SIGKILL')
+    await app.close().catch(() => undefined)
+    throw error
+  }
+}
+
+/**
+ * The first Electron launch after the machine has been idle is cold: `app.whenReady()` takes tens
+ * of seconds, so no window is created, while the launch straight after it takes a quarter of a
+ * second. It is not this app — four lines of `require('electron').app.whenReady()` reproduce it —
+ * and killing the cold launch appears to throw away whatever it was warming, since a relaunch
+ * then starts cold again. So the first attempt is given room to finish, and the relaunch is the
+ * fallback rather than the cure. Retried here rather than through Playwright's `retries`, which
+ * would re-run failed assertions too and teach everyone that red means "run it again".
+ */
+async function openApp(root: string, stewardConfigDir: string, configDir: string): Promise<OpenedApp> {
+  try {
+    return await launchOnce(root, stewardConfigDir, configDir, 45_000)
+  } catch (error) {
+    console.warn('The StewardX window never opened; relaunching once.', error)
+    return await launchOnce(root, stewardConfigDir, configDir, 30_000)
+  }
+}
+
 export interface LaunchedApp {
   app: ElectronApplication
   window: Page
@@ -100,26 +151,16 @@ export async function launchApp(): Promise<LaunchedApp> {
   const probePath = join(root, 'mouse-probe.cjs')
   copyFileSync(join(here, 'mouseProbe.cjs'), probePath)
 
-  let app: ElectronApplication
-  let window: Page
+  let opened: OpenedApp
   try {
-    app = await electron.launch({
-      args: ['.'],
-      env: {
-        ...process.env,
-        STEWARDX_STEWARD_CONFIG_DIR: stewardConfigDir,
-        STEWARDX_CONFIG_DIR: configDir,
-      },
-    })
-    // Longer than the 30s default: the first launch after a rebuild has been seen to take its
-    // time on a loaded machine, and a slow window is not a failed one.
-    window = await app.firstWindow({ timeout: 60_000 })
+    opened = await openApp(root, stewardConfigDir, configDir)
   } catch (error) {
     // A launch that never returns has no `close` to call, and would otherwise leave its fixture
     // behind in the temporary directory.
     rmSync(root, { recursive: true, force: true })
     throw error
   }
+  const { app, window } = opened
   return {
     app,
     window,
@@ -153,6 +194,19 @@ export async function paneText(window: Page, kind: PaneKind): Promise<string> {
   const rows = pane(window, kind).locator('.xterm-rows > div')
   const lines = await rows.evaluateAll((elements) => elements.map((element) => element.textContent ?? ''))
   return lines.join('\n').replaceAll('\u00a0', ' ')
+}
+
+/**
+ * A pane is only doing its job if it is on screen. Every text assertion reads `.xterm-rows`, which
+ * a splitter regression that collapses a pane to nothing would leave perfectly readable.
+ */
+export async function expectPaneVisible(window: Page, kind: PaneKind): Promise<void> {
+  const target = pane(window, kind)
+  await expect(target).toBeVisible()
+  const box = await target.boundingBox()
+  if (box === null) throw new Error(`The ${kind} pane has no box`)
+  expect(box.width, `the ${kind} pane is ${box.width}px wide`).toBeGreaterThan(0)
+  expect(box.height, `the ${kind} pane is ${box.height}px tall`).toBeGreaterThan(0)
 }
 
 export async function expectPaneText(window: Page, kind: PaneKind, needle: string): Promise<void> {

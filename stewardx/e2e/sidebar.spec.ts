@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { launchApp, workspaceRow } from './launchApp.ts'
 
-test('the sidebar renders fixture order and nesting, hides archived rows, and responds to clicks and the menu item', async () => {
+test('the sidebar renders fixture order and nesting, hides archived rows, and responds to clicks and the Next Workspace menu item', async () => {
   const { app, window, workspaces, close } = await launchApp()
   const path = (id: string): string => workspaces.find((workspace) => workspace.id === id)?.path ?? id
 
@@ -55,25 +55,32 @@ test('the sidebar renders fixture order and nesting, hides archived rows, and re
       .evaluate((element) => getComputedStyle(element).color)
     expect(selectedColor).toBe('rgb(255, 255, 255)')
 
-    // Two halves, because the middle one cannot be reached from here. The real application
-    // menu is asked for the ⌃⌘] item, so the accelerator is read off the menu the app installed
-    // rather than off the template. The channel is then sent, which is what the renderer — the
-    // preload bridge, the sidebar subscription, the selection move — reacts to.
-    //
-    // What stays unproven is the item's own click handler and the native delivery of the
-    // accelerator. `main.ts` sends to `BrowserWindow.getFocusedWindow()`, and an app Playwright
-    // launched never becomes the active app on macOS: with the window shown and unminimised,
-    // `app.focus({ steal: true })`, `BrowserWindow.focus()`, `page.bringToFront()` and a click
-    // inside the window all leave `getFocusedWindow()` null (measured, not assumed). So the
-    // handler would be a no-op here for a reason that never applies to a real key press, and an
-    // accelerator itself is consumed by the NSMenu from an event stream Playwright never joins.
-    const accelerator = await app.evaluate(({ BrowserWindow, Menu }) => {
+    // ⌘M, then ⌃⌘]. A minimised window keeps the app's menu bar, so the accelerator still fires,
+    // and Electron hands the handler no window because none is focused. That is the case
+    // `main.ts` used to drop on the floor, and minimising is what makes it reproducible here
+    // rather than dependent on which app macOS happens to have activated — so the item is driven with no
+    // window argument, exactly as Electron drives it.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.minimize())
+    await expect
+      .poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow() === null), {
+        timeout: 10_000,
+        message: 'the window stayed focused after minimize()',
+      })
+      .toBe(true)
+
+    const accelerator = await app.evaluate(({ Menu }) => {
       const view = Menu.getApplicationMenu()?.items.find((item) => item.label === 'View')
       const next = view?.submenu?.items.find((item) => item.label === 'Next Workspace')
-      BrowserWindow.getAllWindows()[0]?.webContents.send('menu:selectNext')
-      return next?.accelerator ?? null
+      if (next === undefined) return null
+      ;(next.click as () => void)()
+      return next.accelerator ?? null
     })
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.restore())
     expect(accelerator).toBe('Ctrl+Cmd+]')
+
+    // The native leg stays out of reach: an accelerator is consumed by the NSMenu from an event
+    // stream Playwright's synthesised input never joins, so the key press belongs to the manual
+    // walk-through and the binding is asserted above.
     await expect(window.locator('.sidebar-row--selected')).toContainText('docs-site')
   } finally {
     await close()
