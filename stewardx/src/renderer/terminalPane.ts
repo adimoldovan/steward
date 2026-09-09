@@ -71,15 +71,27 @@ export class TerminalPaneView implements View {
     })
     this.disposers.push(offData, offExit)
 
-    const { buffered, alive } = await window.stewardx.terminals.attach(this.key)
+    let snapshot: { buffered: string; alive: boolean } | null = null
+    try {
+      snapshot = await window.stewardx.terminals.attach(this.key)
+    } catch (error) {
+      console.warn('Failed to attach a terminal pane', error)
+    }
     if (this.disposed) return
-    const pending = pendingAfterReplay(buffered, held)
+    // Released whatever happened: a hold that is never let go swallows the pane's output for good.
+    const heldText = held ?? ''
     held = null
-    if (buffered !== '') this.term.write(buffered)
+    if (snapshot === null) {
+      if (heldText !== '') this.term.write(heldText)
+      if (heldExit) this.markExited()
+      return
+    }
+    const pending = pendingAfterReplay(snapshot.buffered, heldText)
+    if (snapshot.buffered !== '') this.term.write(snapshot.buffered)
     if (pending !== '') this.term.write(pending)
     // A pane whose pre-flight failed is never re-spawned by `open` (survey §1), so the restart
     // affordance has to be reachable from a pty that never existed, not only from one that died.
-    if (!alive || heldExit) this.markExited()
+    if (!snapshot.alive || heldExit) this.markExited()
     // The replayed buffer can leave a full-screen program mid-repaint; SIGWINCH is what redraws it.
     this.fitNow()
   }
@@ -126,8 +138,16 @@ export class TerminalPaneView implements View {
   private async restart(): Promise<void> {
     if (this.restarting) return
     this.restarting = true
-    const alive = await window.stewardx.terminals.restart(this.key)
-    this.restarting = false
+    let alive = false
+    try {
+      alive = await window.stewardx.terminals.restart(this.key)
+    } catch (error) {
+      console.warn('Failed to restart a terminal pane', error)
+    } finally {
+      // In a `finally`: a guard left standing by a rejection is the inert pane this key exists to
+      // avoid.
+      this.restarting = false
+    }
     if (this.disposed) return
     if (!alive) {
       this.term.write(EXIT_NOTICE)
