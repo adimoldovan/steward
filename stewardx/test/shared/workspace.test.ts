@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   expandTilde,
+  hasFolderSharingChild,
   isArchived,
   resolvedGroup,
   rootWorkspaces,
@@ -156,5 +157,37 @@ describe('worktreesOf', () => {
       workspace({ id: 'child', parentID: 'loop' }),
     ]
     expect(worktreesOf(list, 'loop')).toEqual([])
+  })
+})
+
+// survey §8.22: only a child with no subpath of its own shares the parent's cwd.
+describe('hasFolderSharingChild', () => {
+  const parent = workspace({ id: 'p', path: '~/projects' })
+  const home = '/Users/x'
+
+  function child(overrides: Partial<Workspace>): Workspace {
+    return workspace({ id: 'w', parentID: 'p', plainWorktree: true, path: '~/projects', ...overrides })
+  }
+
+  it('sees a plain worktree rooted at the parent folder, tilde or not', () => {
+    expect(hasFolderSharingChild([parent, child({})], parent, home)).toBe(true)
+    expect(hasFolderSharingChild([parent, child({ path: '/Users/x/projects' })], parent, home)).toBe(true)
+  })
+
+  it('ignores a plain worktree rooted at a sub-folder', () => {
+    expect(hasFolderSharingChild([parent, child({ path: '~/projects/app' })], parent, home)).toBe(false)
+  })
+
+  it('ignores a git worktree, and a plain worktree of some other workspace', () => {
+    expect(hasFolderSharingChild([parent, child({ plainWorktree: false })], parent, home)).toBe(false)
+    expect(hasFolderSharingChild([parent, child({ parentID: 'other' })], parent, home)).toBe(false)
+  })
+
+  it('counts an archived child, whose transcripts are still the newest in the shared folder', () => {
+    expect(hasFolderSharingChild([parent, child({ archivedAt: 1 })], parent, home)).toBe(true)
+  })
+
+  it('is false with no children at all', () => {
+    expect(hasFolderSharingChild([parent], parent, home)).toBe(false)
   })
 })

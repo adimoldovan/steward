@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { encodeProjectPath } from '../shared/claudeCommand.ts'
@@ -67,15 +67,6 @@ export function ensureSpace(id: string, sessionID: string): void {
   seedSpace(id, sessionID)
 }
 
-/** Drop `id`'s sidecar directory. Never touches the shared transcript store. */
-export function removeSpace(id: string): void {
-  try {
-    rmSync(sidecarDir(id), { recursive: true, force: true })
-  } catch {
-    // Best-effort.
-  }
-}
-
 /**
  * Materialize the `--settings` file the launch command references, and return its path — or null
  * when the write fails, so the caller launches pinned but without live-id tracking rather than
@@ -101,6 +92,36 @@ export function installHook(): string | null {
 /** Whether Claude Code holds a transcript for this exact session under `cwd`. */
 export function hasTranscript(cwd: string, sessionID: string): boolean {
   return existsSync(join(projectDir(cwd), `${sessionID}.jsonl`))
+}
+
+/**
+ * The session id of the most recently modified transcript under `cwd` — the conversation
+ * `claude --continue` would resume there — or null when there is none. Only a `*.jsonl` whose stem
+ * is a UUID counts, because the id has to be one `--resume`/`--session-id` accepts. Ported from
+ * `ClaudeSessionStore.mostRecentSessionID` (survey §8.22): adopting the current conversation is
+ * what stops pinning a newly shared parent from abandoning the chat it was already resuming.
+ */
+export function mostRecentSessionID(cwd: string): string | null {
+  const dir = projectDir(cwd)
+  let entries: string[]
+  try {
+    entries = readdirSync(dir)
+  } catch {
+    return null
+  }
+  let newest: { id: string; modified: number } | null = null
+  for (const entry of entries) {
+    const id = entry.endsWith('.jsonl') ? entry.slice(0, -'.jsonl'.length) : ''
+    if (!UUID_PATTERN.test(id)) continue
+    let modified: number
+    try {
+      modified = statSync(join(dir, entry)).mtimeMs
+    } catch {
+      continue
+    }
+    if (newest === null || modified > newest.modified) newest = { id, modified }
+  }
+  return newest === null ? null : newest.id
 }
 
 /** Whether Claude Code holds any transcript for `cwd` — the `--continue` test. */

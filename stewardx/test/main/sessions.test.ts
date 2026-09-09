@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -133,15 +133,15 @@ describe('spawning', () => {
   it('spawns exactly two panes, and nothing more on a second open', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace())
+    manager.open(workspace(), [])
     expect(recorded.calls).toHaveLength(2)
-    manager.open(workspace())
+    manager.open(workspace(), [])
     expect(recorded.calls).toHaveLength(2)
   })
 
   it('spawns a login shell at the workspace path, at a usable size', () => {
     const recorded = spawns()
-    new SessionManager(recorded.spawn, () => {}).open(workspace())
+    new SessionManager(recorded.spawn, () => {}).open(workspace(), [])
     const call = recorded.calls[0]
     expect(call?.args).toEqual(['-l', '-i'])
     expect(call?.cwd).toBe(temp)
@@ -149,25 +149,52 @@ describe('spawning', () => {
     expect(call?.rows).toBe(30)
   })
 
-  it('sets the terminal environment and drops ELECTRON_RUN_AS_NODE', () => {
+  it('sets the terminal environment and drops what belongs to the app', () => {
     process.env.ELECTRON_RUN_AS_NODE = '1'
+    process.env.NODE_OPTIONS = '--enable-source-maps'
+    process.env.STEWARDX_HIDE_WINDOW = '1'
     try {
       const recorded = spawns()
-      new SessionManager(recorded.spawn, () => {}).open(workspace())
+      new SessionManager(recorded.spawn, () => {}).open(workspace(), [])
       const env = recorded.calls[0]?.env
       expect(env?.['TERM']).toBe('xterm-256color')
       expect(env?.['COLORTERM']).toBe('truecolor')
       expect(env?.['ELECTRON_RUN_AS_NODE']).toBeUndefined()
+      expect(env?.['NODE_OPTIONS']).toBeUndefined()
+      expect(env?.['STEWARDX_HIDE_WINDOW']).toBeUndefined()
+      expect(env?.['STEWARDX_CONFIG_DIR']).toBeUndefined()
       expect(env?.['STEWARDX_SPACE_ID']).toBeUndefined()
     } finally {
       delete process.env.ELECTRON_RUN_AS_NODE
+      delete process.env.NODE_OPTIONS
+      delete process.env.STEWARDX_HIDE_WINDOW
+    }
+  })
+
+  // The one variable no other test could see: every runner the phase has — Vitest, Playwright,
+  // `npm start` — inherits a developer shell's LANG, while a Finder launch inherits none.
+  it('pins LANG when the app has none, and keeps the user\'s own when it has one', () => {
+    const previous = process.env.LANG
+    try {
+      delete process.env.LANG
+      const cold = spawns()
+      new SessionManager(cold.spawn, () => {}).open(workspace(), [])
+      expect(cold.calls[0]?.env['LANG']).toBe('en_US.UTF-8')
+
+      process.env.LANG = 'de_DE.UTF-8'
+      const warm = spawns()
+      new SessionManager(warm.spawn, () => {}).open(workspace(), [])
+      expect(warm.calls[0]?.env['LANG']).toBe('de_DE.UTF-8')
+    } finally {
+      if (previous === undefined) delete process.env.LANG
+      else process.env.LANG = previous
     }
   })
 
   it('does not spawn when the workspace path is not a directory', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace({ path: join(temp, 'gone') }))
+    manager.open(workspace({ path: join(temp, 'gone') }), [])
     expect(recorded.calls).toHaveLength(0)
     expect(manager.state().running).toEqual([])
     expect(manager.attach(sessionKey('a', 'claude')).buffered).toContain('not an existing directory')
@@ -177,7 +204,7 @@ describe('spawning', () => {
 describe('the auto-run command', () => {
   it('holds the claude command line until the first output, then writes it once', () => {
     const recorded = spawns()
-    new SessionManager(recorded.spawn, () => {}).open(workspace())
+    new SessionManager(recorded.spawn, () => {}).open(workspace(), [])
     const claude = claudePty(recorded)
     expect(claude.writes).toEqual([])
     claude.emit('% ')
@@ -188,7 +215,7 @@ describe('the auto-run command', () => {
 
   it('never writes to the shell pane of a local workspace', () => {
     const recorded = spawns()
-    new SessionManager(recorded.spawn, () => {}).open(workspace())
+    new SessionManager(recorded.spawn, () => {}).open(workspace(), [])
     const shell = shellPty(recorded)
     shell.emit('% ')
     shell.emit('% ')
@@ -197,7 +224,7 @@ describe('the auto-run command', () => {
 
   it('writes the bare remote prefix to the shell pane of a remote workspace with no bridge path', () => {
     const recorded = spawns()
-    new SessionManager(recorded.spawn, () => {}).open(workspace({ remoteCommand: 'orb -m dev-vm' }))
+    new SessionManager(recorded.spawn, () => {}).open(workspace({ remoteCommand: 'orb -m dev-vm' }), [])
     const shell = shellPty(recorded)
     shell.emit('% ')
     expect(shell.writes).toEqual(['orb -m dev-vm\n'])
@@ -206,7 +233,7 @@ describe('the auto-run command', () => {
   it('re-resolves the command line on a restart', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace())
+    manager.open(workspace(), [])
     claudePty(recorded).emit('% ')
     expect(claudePty(recorded).writes).toEqual(['claude\n'])
 
@@ -222,7 +249,7 @@ describe('command lines', () => {
   const bridge = '/Users/x/OrbStack/dev-vm/home/x/proj'
 
   it('roots a remote claude pane inside the VM', () => {
-    expect(claudeCommandLine(workspace({ remoteCommand: 'orb -m dev-vm', path: bridge }), bridge)).toBe(
+    expect(claudeCommandLine(workspace({ remoteCommand: 'orb -m dev-vm', path: bridge }), bridge, false)).toBe(
       "orb -m dev-vm sh -c 'cd '\\''/home/x/proj'\\'' && exec claude'",
     )
   })
@@ -232,12 +259,13 @@ describe('command lines', () => {
       claudeCommandLine(
         workspace({ remoteCommand: 'orb -m dev-vm', claudeCommand: 'claude --model opus', path: bridge }),
         bridge,
+        false,
       ),
     ).toBe("orb -m dev-vm sh -c 'cd '\\''/home/x/proj'\\'' && exec claude --model opus'")
   })
 
   it('falls back to the bare prefix for a remote workspace with no bridge path', () => {
-    expect(claudeCommandLine(workspace({ remoteCommand: 'orb -m dev-vm' }), temp)).toBe('orb -m dev-vm claude')
+    expect(claudeCommandLine(workspace({ remoteCommand: 'orb -m dev-vm' }), temp, false)).toBe('orb -m dev-vm claude')
   })
 
   it('resolves the VM login shell inside the VM, not on the Mac', () => {
@@ -251,13 +279,13 @@ describe('command lines', () => {
   })
 
   it('gives an ordinary workspace claude, then claude --continue once a transcript exists', () => {
-    expect(claudeCommandLine(workspace(), temp)).toBe('claude')
+    expect(claudeCommandLine(workspace(), temp, false)).toBe('claude')
     transcript(temp, SESSION_ID)
-    expect(claudeCommandLine(workspace(), temp)).toBe('claude --continue')
+    expect(claudeCommandLine(workspace(), temp, false)).toBe('claude --continue')
   })
 
   it('pins a plain worktree to its own session', () => {
-    const line = claudeCommandLine(workspace({ id: 'wt1', plainWorktree: true }), temp)
+    const line = claudeCommandLine(workspace({ id: 'wt1', plainWorktree: true }), temp, false)
     const sidecar = join(temp, 'config', 'claude-sessions', 'wt1', 'live-session')
     const pinned = readFileSync(sidecar, 'utf8')
     const settings = join(temp, 'config', 'claude-sessions', 'hook-settings.json')
@@ -265,14 +293,100 @@ describe('command lines', () => {
   })
 
   it('resumes a plain worktree once its transcript exists', () => {
-    claudeCommandLine(workspace({ id: 'wt1', plainWorktree: true }), temp)
+    claudeCommandLine(workspace({ id: 'wt1', plainWorktree: true }), temp, false)
     const sidecar = join(temp, 'config', 'claude-sessions', 'wt1', 'live-session')
     const pinned = readFileSync(sidecar, 'utf8')
     transcript(temp, pinned)
     const settings = join(temp, 'config', 'claude-sessions', 'hook-settings.json')
-    expect(claudeCommandLine(workspace({ id: 'wt1', plainWorktree: true }), temp)).toBe(
+    expect(claudeCommandLine(workspace({ id: 'wt1', plainWorktree: true }), temp, false)).toBe(
       `STEWARDX_SPACE_ID='wt1' claude --settings '${settings}' --resume '${pinned}'`,
     )
+  })
+})
+
+/**
+ * Survey §3 and §8.22: a plain worktree rooted at its parent's own folder shares one cwd with it,
+ * so the parent has to become a space too. Left alone, its `--continue` means "the most recent
+ * session in this cwd" — which, once the worktree has run, is the worktree's.
+ */
+describe('a non-git parent that shares its folder with a plain worktree', () => {
+  const settings = (): string => join(temp, 'config', 'claude-sessions', 'hook-settings.json')
+  const sidecar = (id: string): string => join(temp, 'config', 'claude-sessions', id, 'live-session')
+
+  function spawnParent(child: Workspace): Spawns {
+    const recorded = spawns()
+    const parent = workspace({ id: 'p' })
+    new SessionManager(recorded.spawn, () => {}).open(parent, [parent, child])
+    claudePty(recorded).emit('% ')
+    return recorded
+  }
+
+  it('adopts the parent as a space instead of leaving it on --continue', () => {
+    const recorded = spawnParent(workspace({ id: 'w', parentID: 'p', plainWorktree: true }))
+    const pinned = readFileSync(sidecar('p'), 'utf8')
+    expect(claudePty(recorded).writes).toEqual([
+      `STEWARDX_SPACE_ID='p' claude --settings '${settings()}' --session-id '${pinned}'\n`,
+    ])
+  })
+
+  it('adopts the conversation --continue resolves to now, so pinning does not abandon it', () => {
+    transcript(temp, SESSION_ID)
+    const recorded = spawnParent(workspace({ id: 'w', parentID: 'p', plainWorktree: true }))
+    expect(readFileSync(sidecar('p'), 'utf8')).toBe(SESSION_ID)
+    expect(claudePty(recorded).writes).toEqual([
+      `STEWARDX_SPACE_ID='p' claude --settings '${settings()}' --resume '${SESSION_ID}'\n`,
+    ])
+  })
+
+  it('leaves the parent alone when the worktree is rooted at a sub-folder of its own', () => {
+    const recorded = spawnParent(
+      workspace({ id: 'w', parentID: 'p', plainWorktree: true, path: join(temp, 'sub') }),
+    )
+    expect(claudePty(recorded).writes).toEqual(['claude\n'])
+    expect(existsSync(sidecar('p'))).toBe(false)
+  })
+
+  it('leaves the parent alone when the child is a git worktree, which has its own cwd', () => {
+    const recorded = spawnParent(workspace({ id: 'w', parentID: 'p', plainWorktree: false }))
+    expect(claudePty(recorded).writes).toEqual(['claude\n'])
+    expect(existsSync(sidecar('p'))).toBe(false)
+  })
+})
+
+/**
+ * With N warm workspaces there are 2N ptys and two mounted views. Forwarding every pty's output
+ * would serialize 2N−2 streams to a renderer that drops them, on the thread servicing the pane the
+ * user is typing in.
+ */
+describe('forwarding output', () => {
+  it('forwards only attached keys, and stops again on detach', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const seen: Array<[string, string]> = []
+    manager.onData((key, chunk) => seen.push([key, chunk]))
+    manager.open(workspace(), [])
+
+    claudePty(recorded).emit('unwatched ')
+    expect(seen).toEqual([])
+
+    manager.attach(sessionKey('a', 'claude'))
+    claudePty(recorded).emit('watched ')
+    shellPty(recorded).emit('other pane ')
+    expect(seen).toEqual([[sessionKey('a', 'claude'), 'watched ']])
+
+    manager.detach(sessionKey('a', 'claude'))
+    claudePty(recorded).emit('unwatched again')
+    expect(seen).toEqual([[sessionKey('a', 'claude'), 'watched ']])
+
+    // Nothing is lost: the buffer took it all, so the next attach replays the whole pane.
+    expect(manager.attach(sessionKey('a', 'claude')).buffered).toBe('unwatched watched unwatched again')
+  })
+
+  it('reports whether a workspace is open, so a warm click can skip re-reading the config', () => {
+    const manager = new SessionManager(spawns().spawn, () => {})
+    expect(manager.isOpen('a')).toBe(false)
+    manager.open(workspace(), [])
+    expect(manager.isOpen('a')).toBe(true)
   })
 })
 
@@ -280,7 +394,7 @@ describe('running', () => {
   it('gains the id on spawn and loses it only when both panes are gone', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace())
+    manager.open(workspace(), [])
     expect(manager.state().running).toEqual(['a'])
     claudePty(recorded).finish()
     expect(manager.state().running).toEqual(['a'])
@@ -291,7 +405,7 @@ describe('running', () => {
   it('comes back on a restart', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace())
+    manager.open(workspace(), [])
     claudePty(recorded).finish()
     shellPty(recorded).finish()
     manager.restart(sessionKey('a', 'claude'))
@@ -301,7 +415,7 @@ describe('running', () => {
   it('ignores a late exit from a pane that was already restarted', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace())
+    manager.open(workspace(), [])
     const original = claudePty(recorded)
     manager.restart(sessionKey('a', 'claude'))
     original.finish()
@@ -316,7 +430,7 @@ describe('attention', () => {
     const recorded = spawns()
     const published: TerminalState[] = []
     const manager = new SessionManager(recorded.spawn, (state) => published.push(state))
-    manager.open(workspace())
+    manager.open(workspace(), [])
     return { manager, recorded, published }
   }
 
@@ -381,7 +495,7 @@ describe('attach, write, resize and teardown', () => {
   it('returns the buffered output and the liveness flag', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace())
+    manager.open(workspace(), [])
     claudePty(recorded).emit('hello ')
     claudePty(recorded).emit('world')
     expect(manager.attach(sessionKey('a', 'claude'))).toEqual({ buffered: 'hello world', alive: true })
@@ -400,7 +514,7 @@ describe('attach, write, resize and teardown', () => {
   it('does not write the auto-run line into a pane that has already exited', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace())
+    manager.open(workspace(), [])
     claudePty(recorded).finish()
     claudePty(recorded).emit('% ')
     expect(claudePty(recorded).writes).toEqual([])
@@ -412,7 +526,8 @@ describe('attach, write, resize and teardown', () => {
     const manager = new SessionManager(recorded.spawn, () => {})
     const seen: string[] = []
     manager.onData((_key, chunk) => seen.push(chunk))
-    manager.open(workspace())
+    manager.open(workspace(), [])
+    manager.attach(sessionKey('a', 'claude'))
     claudePty(recorded).emit('%% ')
     claudePty(recorded).finish(127)
     claudePty(recorded).emit('claude: command not found\r\n')
@@ -426,7 +541,7 @@ describe('attach, write, resize and teardown', () => {
   it('drops a payload that is not a string and a dimension node-pty would reject', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace())
+    manager.open(workspace(), [])
     const key = sessionKey('a', 'shell')
     manager.write(key, null as unknown as string)
     for (const [cols, rows] of [
@@ -444,7 +559,7 @@ describe('attach, write, resize and teardown', () => {
   it('forwards writes and resizes to the right pane', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace())
+    manager.open(workspace(), [])
     manager.write(sessionKey('a', 'shell'), 'ls\r')
     manager.resize(sessionKey('a', 'shell'), 90, 40)
     expect(shellPty(recorded).writes).toEqual(['ls\r'])
@@ -452,22 +567,11 @@ describe('attach, write, resize and teardown', () => {
     expect(claudePty(recorded).resizes).toEqual([])
   })
 
-  it('evict kills both panes and clears both sets', () => {
-    const recorded = spawns()
-    const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace())
-    claudePty(recorded).emit('\u0007')
-    manager.evict('a')
-    expect(claudePty(recorded).killed).toBe(true)
-    expect(shellPty(recorded).killed).toBe(true)
-    expect(manager.state()).toEqual({ running: [], attention: [] })
-  })
-
   it('disposeAll kills every pane', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace())
-    manager.open(workspace({ id: 'b' }))
+    manager.open(workspace(), [])
+    manager.open(workspace({ id: 'b' }), [])
     manager.disposeAll()
     expect(recorded.ptys.every((pty) => pty.killed)).toBe(true)
     expect(manager.state()).toEqual({ running: [], attention: [] })
@@ -482,7 +586,8 @@ describe('data and exit listeners', () => {
     const exits: Array<[string, number]> = []
     manager.onData((key, chunk) => data.push([key, chunk]))
     manager.onExit((key, code) => exits.push([key, code]))
-    manager.open(workspace())
+    manager.open(workspace(), [])
+    manager.attach(sessionKey('a', 'claude'))
     claudePty(recorded).emit('hi')
     shellPty(recorded).finish(3)
     expect(data).toEqual([[sessionKey('a', 'claude'), 'hi']])
@@ -492,7 +597,7 @@ describe('data and exit listeners', () => {
   it('sends a binary payload down the byte-preserving route, not the text one', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace())
+    manager.open(workspace(), [])
     // an X10 mouse report for a click at column 96: the middle byte is above 127
     const report = '\u001b[M \u0080*'
     manager.writeBinary(sessionKey('a', 'claude'), report)
@@ -503,7 +608,7 @@ describe('data and exit listeners', () => {
   it('reports a restart that could not spawn as dead, so the pane can offer the key again', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace())
+    manager.open(workspace(), [])
     expect(manager.restart(sessionKey('a', 'claude'))).toBe(true)
 
     rmSync(temp, { recursive: true, force: true })
@@ -515,7 +620,8 @@ describe('data and exit listeners', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
     const data: Array<[string, string]> = []
-    manager.open(workspace())
+    manager.open(workspace(), [])
+    manager.attach(sessionKey('a', 'claude'))
     manager.onData((key, chunk) => data.push([key, chunk]))
     rmSync(temp, { recursive: true, force: true })
     manager.restart(sessionKey('a', 'claude'))

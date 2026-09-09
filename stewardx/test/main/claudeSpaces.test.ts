@@ -12,7 +12,7 @@ import {
   hasTranscript,
   installHook,
   liveSessionID,
-  removeSpace,
+  mostRecentSessionID,
   seedSpace,
 } from '../../src/main/claudeSpaces.ts'
 
@@ -99,16 +99,6 @@ describe('sidecars', () => {
     expect(liveSessionID('wt1')).toBe(ID_B)
   })
 
-  it('removeSpace clears the whole directory', () => {
-    seedSpace('wt1', ID_A)
-    removeSpace('wt1')
-    expect(hasSpace('wt1')).toBe(false)
-    expect(() => statSync(join(temp, 'config', 'claude-sessions', 'wt1'))).toThrow()
-  })
-
-  it('removeSpace is a no-op for an unknown id', () => {
-    expect(() => removeSpace('nope')).not.toThrow()
-  })
 })
 
 describe('installHook', () => {
@@ -165,5 +155,37 @@ describe('the transcript store', () => {
     expect(hasStoredSession(cwd)).toBe(true)
     expect(hasTranscript(cwd, ID_A)).toBe(true)
     expect(hasTranscript(cwd, ID_B)).toBe(false)
+  })
+
+  describe('mostRecentSessionID', () => {
+    function transcript(sessionID: string, modified: number): void {
+      mkdirSync(projectDir(cwd), { recursive: true })
+      const path = join(projectDir(cwd), `${sessionID}.jsonl`)
+      writeFileSync(path, '', 'utf8')
+      utimesSync(path, new Date(modified), new Date(modified))
+    }
+
+    it('is null with no project directory and with no transcripts in it', () => {
+      expect(mostRecentSessionID(cwd)).toBeNull()
+      mkdirSync(projectDir(cwd), { recursive: true })
+      expect(mostRecentSessionID(cwd)).toBeNull()
+    })
+
+    it('returns the newest transcript, which is what --continue would resume', () => {
+      transcript(ID_A, 1_000)
+      transcript(ID_B, 2_000)
+      expect(mostRecentSessionID(cwd)).toBe(ID_B)
+      utimesSync(join(projectDir(cwd), `${ID_A}.jsonl`), new Date(3_000), new Date(3_000))
+      expect(mostRecentSessionID(cwd)).toBe(ID_A)
+    })
+
+    it('ignores a stem that is not a session id, however recent', () => {
+      transcript(ID_A, 1_000)
+      const stray = join(projectDir(cwd), 'agent-notes.jsonl')
+      writeFileSync(stray, '', 'utf8')
+      utimesSync(stray, new Date(9_000), new Date(9_000))
+      writeFileSync(join(projectDir(cwd), `${ID_B}.txt`), '', 'utf8')
+      expect(mostRecentSessionID(cwd)).toBe(ID_A)
+    })
   })
 })

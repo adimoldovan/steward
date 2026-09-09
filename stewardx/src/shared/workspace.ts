@@ -75,3 +75,19 @@ export function worktreesOf(list: readonly Workspace[], rootID: string): Workspa
   if (!topLevelIDs(list).has(rootID)) return []
   return list.filter((workspace) => workspace.parentID === rootID && !isArchived(workspace))
 }
+
+/**
+ * Whether any plain worktree of `workspace` shares its exact folder. That is the case Steward
+ * adopts the non-git parent as a Claude space for, before the sharing starts
+ * (`Steward/Git/WorktreeCoordinator.swift:419-423`, survey §8.22): once a child runs `claude` in
+ * the same cwd, the parent's `--continue` would resume the child's conversation instead of its
+ * own. A plain worktree rooted at a sub-folder has a cwd of its own and does not count — the
+ * `subpath.isEmpty` half of Steward's condition.
+ */
+export function hasFolderSharingChild(list: readonly Workspace[], workspace: Workspace, home: string): boolean {
+  const path = expandTilde(workspace.path, home)
+  return list.some(
+    (child) =>
+      child.plainWorktree && child.parentID === workspace.id && expandTilde(child.path, home) === path,
+  )
+}

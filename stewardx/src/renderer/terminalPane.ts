@@ -174,6 +174,8 @@ export class TerminalPaneView implements View {
 
   dispose(): void {
     this.disposed = true
+    // Main-side too, not only the local listener: an unattached key's output is never forwarded.
+    window.stewardx.terminals.detach(this.key)
     if (this.frame !== null) cancelAnimationFrame(this.frame)
     this.observer.disconnect()
     for (const dispose of this.disposers) dispose()

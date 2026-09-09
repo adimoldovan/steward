@@ -41,15 +41,21 @@ export function registerHandlers(): SessionManager {
 
   ipcMain.handle('terminals:open', async (_event, workspaceID: unknown) => {
     if (typeof workspaceID !== 'string') return
+    // Every workspace click lands here and most of them are already warm, so the config read —
+    // 35 KB, a parse and a full decode on a real config — is left to the one call that needs it.
+    if (sessions.isOpen(workspaceID)) return
     const result = await readWorkspaces()
     if (!result.ok) return
     const workspace = result.workspaces.find((candidate) => candidate.id === workspaceID)
     if (workspace === undefined) return
-    sessions.open(workspace)
+    sessions.open(workspace, result.workspaces)
   })
   ipcMain.handle('terminals:attach', (_event, key: unknown) =>
     validKey(key) ? sessions.attach(key) : { buffered: '', alive: false },
   )
+  ipcMain.on('terminals:detach', (_event, key: unknown) => {
+    if (validKey(key)) sessions.detach(key)
+  })
   ipcMain.handle('terminals:restart', (_event, key: unknown) => validKey(key) && sessions.restart(key))
   // The casts below are unchecked on purpose: SessionManager validates the payload and the
   // dimensions itself, so every caller is covered, not only this one.

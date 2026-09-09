@@ -6,8 +6,16 @@ import { rooted, vmWorkspaceRoot } from '../shared/remoteShell.ts'
 import type { PaneKind, SessionKey, TerminalState } from '../shared/session.ts'
 import { parseSessionKey, sessionKey } from '../shared/session.ts'
 import type { Workspace } from '../shared/workspace.ts'
-import { expandTilde } from '../shared/workspace.ts'
-import { ensureSpace, hasSpace, hasStoredSession, hasTranscript, installHook, liveSessionID } from './claudeSpaces.ts'
+import { expandTilde, hasFolderSharingChild } from '../shared/workspace.ts'
+import {
+  ensureSpace,
+  hasSpace,
+  hasStoredSession,
+  hasTranscript,
+  installHook,
+  liveSessionID,
+  mostRecentSessionID,
+} from './claudeSpaces.ts'
 import type { PtyLike, SpawnPty } from './pty.ts'
 import { defaultSpawn, OutputBuffer } from './pty.ts'
 
@@ -24,8 +32,14 @@ const INITIAL_ROWS = 30
 /**
  * The claude pane's command line, resolved fresh on every spawn — that is what lets a session
  * started on the first run resume on the next one (survey §8.4).
+ *
+ * `sharesFolder` says a plain worktree of this workspace sits in the same cwd, which is the third
+ * of Steward's three sidecar creators (survey §3): the non-git parent is adopted as a space too,
+ * or its `--continue` resolves to whichever child ran most recently. Steward adopts it at worktree
+ * creation, which Phase 2 has no analogue of, so the adoption happens here instead — `ensureSpace`
+ * seeds only once, so a later spawn cannot clobber the id the hook has since recorded (§8.21).
  */
-export function claudeCommandLine(workspace: Workspace, cwd: string): string {
+export function claudeCommandLine(workspace: Workspace, cwd: string, sharesFolder: boolean): string {
   const claudeBase = workspace.claudeCommand ?? 'claude'
   const remote = workspace.remoteCommand
   const vmRoot = remote === null ? null : vmWorkspaceRoot(cwd)
@@ -33,6 +47,7 @@ export function claudeCommandLine(workspace: Workspace, cwd: string): string {
     remote === null ? claudeBase : vmRoot === null ? `${remote} ${claudeBase}` : rooted(claudeBase, remote, vmRoot)
 
   if (workspace.plainWorktree) ensureSpace(workspace.id, randomUUID())
+  else if (sharesFolder) ensureSpace(workspace.id, mostRecentSessionID(cwd) ?? randomUUID())
   const isSpace = hasSpace(workspace.id)
   const live = isSpace ? liveSessionID(workspace.id) : null
   const space = isSpace ? { id: workspace.id, liveSessionID: live, settingsPath: installHook() } : null
@@ -66,6 +81,8 @@ interface Pane {
 interface Session {
   workspace: Workspace
   readonly cwd: string
+  /** Whether a plain worktree of this workspace shares the cwd — see `claudeCommandLine`. */
+  readonly sharesFolder: boolean
   readonly panes: Record<PaneKind, Pane>
 }
 
@@ -92,6 +109,12 @@ function isDimension(value: number): boolean {
 export class SessionManager {
   private readonly sessions = new Map<string, Session>()
   private readonly attention = new Set<string>()
+  /**
+   * Keys some view is currently showing. Output for anything else stays in its buffer: with N warm
+   * workspaces and two mounted panes, forwarding all of it would serialize 2N−2 streams across the
+   * process boundary for a renderer that discards them.
+   */
+  private readonly attached = new Set<SessionKey>()
   private foreground: string | null = null
   private published: TerminalState = { running: [], attention: [] }
   private dataListener: ((key: SessionKey, data: string) => void) | null = null
@@ -110,12 +133,22 @@ export class SessionManager {
     this.exitListener = listener
   }
 
-  /** Idempotent: the first call spawns both panes, later calls return the same session. */
-  open(workspace: Workspace): void {
+  /** Whether `workspaceID` already has a session, so a caller can skip the work of building one. */
+  isOpen(workspaceID: string): boolean {
+    return this.sessions.has(workspaceID)
+  }
+
+  /**
+   * Idempotent: the first call spawns both panes, later calls return the same session. `all` is the
+   * whole workspace list, which is what says whether a plain worktree shares this workspace's cwd.
+   */
+  open(workspace: Workspace, all: readonly Workspace[]): void {
     if (this.sessions.has(workspace.id)) return
+    const home = homedir()
     const session: Session = {
       workspace,
-      cwd: expandTilde(workspace.path, homedir()),
+      cwd: expandTilde(workspace.path, home),
+      sharesFolder: hasFolderSharingChild(all, workspace, home),
       panes: { claude: newPane(), shell: newPane() },
     }
     this.sessions.set(workspace.id, session)
@@ -123,10 +156,20 @@ export class SessionManager {
     this.publishIfChanged()
   }
 
+  /**
+   * The retained output plus a liveness flag, and from here on this key's output is forwarded live.
+   * The snapshot and the subscription are taken in one turn, so no chunk falls between them.
+   */
   attach(key: SessionKey): { buffered: string; alive: boolean } {
     const pane = this.pane(key)
     if (pane === null) return { buffered: '', alive: false }
+    this.attached.add(key)
     return { buffered: pane.buffer.read(), alive: pane.pty !== null }
+  }
+
+  /** Stop forwarding this key. The pty keeps running and keeps filling its buffer for the next attach. */
+  detach(key: SessionKey): void {
+    this.attached.delete(key)
   }
 
   write(key: SessionKey, data: string): void {
@@ -157,16 +200,6 @@ export class SessionManager {
     return session.panes[parsed.pane].pty !== null
   }
 
-  /** Kills both panes and drops the entry — the delete path, not the idle path. */
-  evict(workspaceID: string): void {
-    const session = this.sessions.get(workspaceID)
-    if (session === undefined) return
-    for (const pane of PANES) this.killPane(session.panes[pane])
-    this.sessions.delete(workspaceID)
-    this.attention.delete(workspaceID)
-    this.publishIfChanged()
-  }
-
   setForeground(workspaceID: string | null): void {
     this.foreground = workspaceID
     if (workspaceID !== null) this.attention.delete(workspaceID)
@@ -187,6 +220,7 @@ export class SessionManager {
     }
     this.sessions.clear()
     this.attention.clear()
+    this.attached.clear()
   }
 
   private pane(key: SessionKey): Pane | null {
@@ -208,7 +242,7 @@ export class SessionManager {
 
     const command =
       kind === 'claude'
-        ? claudeCommandLine(session.workspace, session.cwd)
+        ? claudeCommandLine(session.workspace, session.cwd, session.sharesFolder)
         : shellCommandLine(session.workspace, session.cwd)
 
     let pty: PtyLike
@@ -231,7 +265,7 @@ export class SessionManager {
     pty.onData((data) => {
       if (pane.generation !== generation) return
       pane.buffer.append(data)
-      this.dataListener?.(key, data)
+      if (this.attached.has(key)) this.dataListener?.(key, data)
       if (exited) return
       if (kind === 'claude' && data.includes(BEL)) this.flagAttention(session.workspace.id)
       if (pane.sawOutput) return
@@ -254,7 +288,7 @@ export class SessionManager {
   private reportFailure(pane: Pane, key: SessionKey, message: string): void {
     const text = `${message}\r\n`
     pane.buffer.append(text)
-    this.dataListener?.(key, text)
+    if (this.attached.has(key)) this.dataListener?.(key, text)
   }
 
   /** An explicit kill may deliver no exit event, so the pane is marked dead here rather than in the callback. */
@@ -287,18 +321,32 @@ function isDirectory(path: string): boolean {
   }
 }
 
+/** Variables that belong to the app, not to a shell someone types into. */
+const APP_ONLY = ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS']
+
 /**
- * `PATH` is inherited rather than rebuilt: Steward passes none and lets the login shell build it,
- * and `-l` does the same job here. `STEWARDX_SPACE_ID` is deliberately absent — like Steward it is
- * a shell assignment typed into the pty as part of the claude command line (survey §8.5).
+ * The pane's environment: everything the app inherited, minus what is the app's own business, plus
+ * the three constants Steward's panes get (survey §2, `TERM`/`COLORTERM`/`LANG`).
+ *
+ * `LANG` is the one that matters and the one no test could see. It is set only when absent, so a
+ * user's own locale still wins; the default is there because `launchctl getenv LANG` on this
+ * machine prints nothing, so an app started from Finder or the Dock has none to inherit and its
+ * panes would run in the C locale. Every tested path — Vitest, Playwright, `npm start` — inherits a
+ * developer shell's `LANG` and hides that.
+ *
+ * `PATH` is inherited, which is a departure from Steward: it passes none and lets the login shell
+ * build one. `STEWARDX_SPACE_ID` is deliberately absent — like Steward it is a shell assignment
+ * typed into the pty as part of the claude command line (survey §8.5).
  */
 function paneEnvironment(): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [name, value] of Object.entries(process.env)) {
-    if (value !== undefined) env[name] = value
+    if (value === undefined) continue
+    if (APP_ONLY.includes(name) || name.startsWith('STEWARDX_')) continue
+    env[name] = value
   }
-  delete env['ELECTRON_RUN_AS_NODE']
   env['TERM'] = 'xterm-256color'
   env['COLORTERM'] = 'truecolor'
+  env['LANG'] ??= 'en_US.UTF-8'
   return env
 }

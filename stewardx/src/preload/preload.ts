@@ -33,6 +33,8 @@ const api = {
     open: (workspaceID: string): Promise<void> => ipcRenderer.invoke('terminals:open', workspaceID),
     attach: (key: SessionKey): Promise<{ buffered: string; alive: boolean }> =>
       ipcRenderer.invoke('terminals:attach', key),
+    /** Stops the live forwarding `attach` started. The pty keeps running. */
+    detach: (key: SessionKey): void => ipcRenderer.send('terminals:detach', key),
     // send, not invoke: these run on every keystroke and every drag frame.
     write: (key: SessionKey, data: string): void => ipcRenderer.send('terminals:write', key, data),
     // Bytes, not text: the main side writes them to the pty without a utf-8 encode.

@@ -70,6 +70,7 @@ function stubApi(overrides: {
     terminals: {
       open: () => Promise.resolve(),
       attach: () => Promise.resolve({ buffered: '', alive: false }),
+      detach: () => {},
       write: () => {},
       writeBinary: () => {},
       resize: () => {},
