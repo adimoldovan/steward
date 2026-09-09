@@ -1,0 +1,112 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { encodeProjectPath } from '../shared/claudeCommand.ts'
+import { HOOK_SETTINGS } from '../shared/claudeHook.ts'
+import { configDir } from './paths.ts'
+
+/**
+ * The filesystem half of Claude session pinning (survey §3). Sidecars live under StewardX's own
+ * config directory; Claude Code's transcript store under `~/.claude/projects/` is read, never
+ * written.
+ */
+
+const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+
+// Resolved per call, not once: the env overrides that make this testable can change between calls.
+function root(): string {
+  return join(configDir(), 'claude-sessions')
+}
+
+function sidecarDir(id: string): string {
+  return join(root(), id)
+}
+
+function sidecarFile(id: string): string {
+  return join(sidecarDir(id), 'live-session')
+}
+
+function settingsFile(): string {
+  return join(root(), 'hook-settings.json')
+}
+
+function projectDir(cwd: string): string {
+  return join(homedir(), '.claude', 'projects', encodeProjectPath(cwd))
+}
+
+/** Whether `id` is a registered space. Sidecar existence is the whole predicate (survey §3). */
+export function hasSpace(id: string): boolean {
+  return existsSync(sidecarFile(id))
+}
+
+/** The session id this space should resume, or null when the sidecar is unreadable or not a UUID. */
+export function liveSessionID(id: string): string | null {
+  let raw: string
+  try {
+    raw = readFileSync(sidecarFile(id), 'utf8')
+  } catch {
+    return null
+  }
+  const trimmed = raw.trim()
+  return UUID_PATTERN.test(trimmed) ? trimmed : null
+}
+
+/** Register `id` as a space, overwriting any existing id. Best-effort: a failed write just costs a fresh session. */
+export function seedSpace(id: string, sessionID: string): void {
+  try {
+    mkdirSync(sidecarDir(id), { recursive: true })
+    writeFileSync(sidecarFile(id), sessionID, 'utf8')
+  } catch {
+    // Best-effort.
+  }
+}
+
+/** Seed only when the sidecar is absent, so a live id the hook recorded is never clobbered (survey §8.21). */
+export function ensureSpace(id: string, sessionID: string): void {
+  if (hasSpace(id)) return
+  seedSpace(id, sessionID)
+}
+
+/** Drop `id`'s sidecar directory. Never touches the shared transcript store. */
+export function removeSpace(id: string): void {
+  try {
+    rmSync(sidecarDir(id), { recursive: true, force: true })
+  } catch {
+    // Best-effort.
+  }
+}
+
+/**
+ * Materialize the `--settings` file the launch command references, and return its path — or null
+ * when the write fails, so the caller launches pinned but without live-id tracking rather than
+ * pointing `--settings` at a missing file.
+ */
+export function installHook(): string | null {
+  const path = settingsFile()
+  try {
+    mkdirSync(root(), { recursive: true })
+    if (readFileSync(path, 'utf8') === HOOK_SETTINGS) return path
+  } catch {
+    // Absent or unreadable: fall through and write it.
+  }
+  try {
+    writeFileSync(path, HOOK_SETTINGS, 'utf8')
+    return path
+  } catch {
+    return null
+  }
+}
+
+/** Whether Claude Code holds a transcript for this exact session under `cwd`. */
+export function hasTranscript(cwd: string, sessionID: string): boolean {
+  return existsSync(join(projectDir(cwd), `${sessionID}.jsonl`))
+}
+
+/** Whether Claude Code holds any transcript for `cwd` — the `--continue` test. */
+export function hasStoredSession(cwd: string): boolean {
+  try {
+    return readdirSync(projectDir(cwd)).some((entry) => entry.endsWith('.jsonl'))
+  } catch {
+    return false
+  }
+}

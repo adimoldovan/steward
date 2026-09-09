@@ -33,6 +33,17 @@ function stubApi(overrides: {
       collapsedGroups: overrides.collapsedGroups ?? (() => Promise.resolve([])),
       setCollapsedGroups: vi.fn(() => Promise.resolve()),
     },
+    terminals: {
+      open: () => Promise.resolve(),
+      attach: () => Promise.resolve({ buffered: '', alive: false }),
+      write: () => {},
+      resize: () => {},
+      restart: () => Promise.resolve(),
+      setForeground: () => {},
+      onData: () => () => {},
+      onExit: () => () => {},
+      onState: () => () => {},
+    },
   }
 }
 

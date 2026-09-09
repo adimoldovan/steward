@@ -1,0 +1,434 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { claudeCommandLine, SessionManager, shellCommandLine } from '../../src/main/sessions.ts'
+import type { PtyLike, SpawnPty } from '../../src/main/pty.ts'
+import { encodeProjectPath } from '../../src/shared/claudeCommand.ts'
+import { sessionKey } from '../../src/shared/session.ts'
+import type { TerminalState } from '../../src/shared/session.ts'
+import type { Workspace } from '../../src/shared/workspace.ts'
+
+const SESSION_ID = '11111111-1111-4111-8111-111111111111'
+
+class FakePty implements PtyLike {
+  readonly writes: string[] = []
+  readonly resizes: Array<{ cols: number; rows: number }> = []
+  killed = false
+  private data: ((data: string) => void) | null = null
+  private exit: ((event: { exitCode: number }) => void) | null = null
+
+  constructor(readonly pid: number) {}
+
+  onData(cb: (data: string) => void): void {
+    this.data = cb
+  }
+
+  onExit(cb: (event: { exitCode: number }) => void): void {
+    this.exit = cb
+  }
+
+  write(data: string): void {
+    this.writes.push(data)
+  }
+
+  resize(cols: number, rows: number): void {
+    this.resizes.push({ cols, rows })
+  }
+
+  kill(): void {
+    this.killed = true
+  }
+
+  /** Push output as the child would. */
+  emit(data: string): void {
+    this.data?.(data)
+  }
+
+  /** Deliver a natural exit. */
+  finish(exitCode = 0): void {
+    this.exit?.({ exitCode })
+  }
+}
+
+interface Spawns {
+  readonly calls: Array<{ file: string; args: string[]; cwd: string; env: Record<string, string>; cols: number; rows: number }>
+  readonly ptys: FakePty[]
+  readonly spawn: SpawnPty
+}
+
+function spawns(): Spawns {
+  const calls: Spawns['calls'] = []
+  const ptys: FakePty[] = []
+  const spawn: SpawnPty = (file, args, options) => {
+    calls.push({ file, args, cwd: options.cwd, env: options.env, cols: options.cols, rows: options.rows })
+    const pty = new FakePty(1000 + ptys.length)
+    ptys.push(pty)
+    return pty
+  }
+  return { calls, ptys, spawn }
+}
+
+let temp: string
+let previousConfigDir: string | undefined
+let previousHome: string | undefined
+
+function workspace(overrides: Partial<Workspace> = {}): Workspace {
+  return {
+    id: 'a',
+    name: 'steward',
+    path: temp,
+    parentID: null,
+    group: null,
+    archivedAt: null,
+    plainWorktree: false,
+    claudeCommand: null,
+    remoteCommand: null,
+    ...overrides,
+  }
+}
+
+function transcript(cwd: string, sessionID: string): void {
+  const dir = join(temp, 'home', '.claude', 'projects', encodeProjectPath(cwd))
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, `${sessionID}.jsonl`), '', 'utf8')
+}
+
+/** The claude pane is spawned first, the shell pane second. */
+function claudePty(recorded: Spawns): FakePty {
+  const pty = recorded.ptys[0]
+  if (pty === undefined) throw new Error('no claude pane was spawned')
+  return pty
+}
+
+function shellPty(recorded: Spawns): FakePty {
+  const pty = recorded.ptys[1]
+  if (pty === undefined) throw new Error('no shell pane was spawned')
+  return pty
+}
+
+beforeEach(() => {
+  temp = mkdtempSync(join(tmpdir(), 'stewardx-sessions-'))
+  previousConfigDir = process.env.STEWARDX_CONFIG_DIR
+  previousHome = process.env.HOME
+  process.env.STEWARDX_CONFIG_DIR = join(temp, 'config')
+  process.env.HOME = join(temp, 'home')
+  mkdirSync(join(temp, 'home'), { recursive: true })
+})
+
+afterEach(() => {
+  if (previousConfigDir === undefined) delete process.env.STEWARDX_CONFIG_DIR
+  else process.env.STEWARDX_CONFIG_DIR = previousConfigDir
+  if (previousHome === undefined) delete process.env.HOME
+  else process.env.HOME = previousHome
+  rmSync(temp, { recursive: true, force: true })
+})
+
+describe('spawning', () => {
+  it('spawns exactly two panes, and nothing more on a second open', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace())
+    expect(recorded.calls).toHaveLength(2)
+    manager.open(workspace())
+    expect(recorded.calls).toHaveLength(2)
+  })
+
+  it('spawns a login shell at the workspace path, at a usable size', () => {
+    const recorded = spawns()
+    new SessionManager(recorded.spawn, () => {}).open(workspace())
+    const call = recorded.calls[0]
+    expect(call?.args).toEqual(['-l', '-i'])
+    expect(call?.cwd).toBe(temp)
+    expect(call?.cols).toBe(120)
+    expect(call?.rows).toBe(30)
+  })
+
+  it('sets the terminal environment and drops ELECTRON_RUN_AS_NODE', () => {
+    process.env.ELECTRON_RUN_AS_NODE = '1'
+    try {
+      const recorded = spawns()
+      new SessionManager(recorded.spawn, () => {}).open(workspace())
+      const env = recorded.calls[0]?.env
+      expect(env?.['TERM']).toBe('xterm-256color')
+      expect(env?.['COLORTERM']).toBe('truecolor')
+      expect(env?.['ELECTRON_RUN_AS_NODE']).toBeUndefined()
+      expect(env?.['STEWARDX_SPACE_ID']).toBeUndefined()
+    } finally {
+      delete process.env.ELECTRON_RUN_AS_NODE
+    }
+  })
+
+  it('does not spawn when the workspace path is not a directory', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace({ path: join(temp, 'gone') }))
+    expect(recorded.calls).toHaveLength(0)
+    expect(manager.state().running).toEqual([])
+    expect(manager.attach(sessionKey('a', 'claude')).buffered).toContain('not an existing directory')
+  })
+})
+
+describe('the auto-run command', () => {
+  it('holds the claude command line until the first output, then writes it once', () => {
+    const recorded = spawns()
+    new SessionManager(recorded.spawn, () => {}).open(workspace())
+    const claude = claudePty(recorded)
+    expect(claude.writes).toEqual([])
+    claude.emit('% ')
+    expect(claude.writes).toEqual(['claude\n'])
+    claude.emit('more output')
+    expect(claude.writes).toEqual(['claude\n'])
+  })
+
+  it('never writes to the shell pane of a local workspace', () => {
+    const recorded = spawns()
+    new SessionManager(recorded.spawn, () => {}).open(workspace())
+    const shell = shellPty(recorded)
+    shell.emit('% ')
+    shell.emit('% ')
+    expect(shell.writes).toEqual([])
+  })
+
+  it('writes the bare remote prefix to the shell pane of a remote workspace with no bridge path', () => {
+    const recorded = spawns()
+    new SessionManager(recorded.spawn, () => {}).open(workspace({ remoteCommand: 'orb -m dev-vm' }))
+    const shell = shellPty(recorded)
+    shell.emit('% ')
+    expect(shell.writes).toEqual(['orb -m dev-vm\n'])
+  })
+
+  it('re-resolves the command line on a restart', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace())
+    claudePty(recorded).emit('% ')
+    expect(claudePty(recorded).writes).toEqual(['claude\n'])
+
+    transcript(temp, SESSION_ID)
+    manager.restart(sessionKey('a', 'claude'))
+    const restarted = recorded.ptys[2]
+    restarted?.emit('% ')
+    expect(restarted?.writes).toEqual(['claude --continue\n'])
+  })
+})
+
+describe('command lines', () => {
+  const bridge = '/Users/x/OrbStack/dev-vm/home/x/proj'
+
+  it('roots a remote claude pane inside the VM', () => {
+    expect(claudeCommandLine(workspace({ remoteCommand: 'orb -m dev-vm', path: bridge }), bridge)).toBe(
+      "orb -m dev-vm sh -c 'cd '\\''/home/x/proj'\\'' && exec claude'",
+    )
+  })
+
+  it('keeps a claudeCommand override inside the rooted script', () => {
+    expect(
+      claudeCommandLine(
+        workspace({ remoteCommand: 'orb -m dev-vm', claudeCommand: 'claude --model opus', path: bridge }),
+        bridge,
+      ),
+    ).toBe("orb -m dev-vm sh -c 'cd '\\''/home/x/proj'\\'' && exec claude --model opus'")
+  })
+
+  it('falls back to the bare prefix for a remote workspace with no bridge path', () => {
+    expect(claudeCommandLine(workspace({ remoteCommand: 'orb -m dev-vm' }), temp)).toBe('orb -m dev-vm claude')
+  })
+
+  it('resolves the VM login shell inside the VM, not on the Mac', () => {
+    expect(shellCommandLine(workspace({ remoteCommand: 'orb -m dev-vm', path: bridge }), bridge)).toBe(
+      'orb -m dev-vm sh -c \'cd \'\\\'\'/home/x/proj\'\\\'\' && exec "${SHELL:-/bin/sh}" -l\'',
+    )
+  })
+
+  it('types nothing into a local shell pane', () => {
+    expect(shellCommandLine(workspace(), temp)).toBeNull()
+  })
+
+  it('gives an ordinary workspace claude, then claude --continue once a transcript exists', () => {
+    expect(claudeCommandLine(workspace(), temp)).toBe('claude')
+    transcript(temp, SESSION_ID)
+    expect(claudeCommandLine(workspace(), temp)).toBe('claude --continue')
+  })
+
+  it('pins a plain worktree to its own session', () => {
+    const line = claudeCommandLine(workspace({ id: 'wt1', plainWorktree: true }), temp)
+    const sidecar = join(temp, 'config', 'claude-sessions', 'wt1', 'live-session')
+    const pinned = readFileSync(sidecar, 'utf8')
+    const settings = join(temp, 'config', 'claude-sessions', 'hook-settings.json')
+    expect(line).toBe(`STEWARDX_SPACE_ID='wt1' claude --settings '${settings}' --session-id '${pinned}'`)
+  })
+
+  it('resumes a plain worktree once its transcript exists', () => {
+    claudeCommandLine(workspace({ id: 'wt1', plainWorktree: true }), temp)
+    const sidecar = join(temp, 'config', 'claude-sessions', 'wt1', 'live-session')
+    const pinned = readFileSync(sidecar, 'utf8')
+    transcript(temp, pinned)
+    const settings = join(temp, 'config', 'claude-sessions', 'hook-settings.json')
+    expect(claudeCommandLine(workspace({ id: 'wt1', plainWorktree: true }), temp)).toBe(
+      `STEWARDX_SPACE_ID='wt1' claude --settings '${settings}' --resume '${pinned}'`,
+    )
+  })
+})
+
+describe('running', () => {
+  it('gains the id on spawn and loses it only when both panes are gone', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace())
+    expect(manager.state().running).toEqual(['a'])
+    claudePty(recorded).finish()
+    expect(manager.state().running).toEqual(['a'])
+    shellPty(recorded).finish()
+    expect(manager.state().running).toEqual([])
+  })
+
+  it('comes back on a restart', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace())
+    claudePty(recorded).finish()
+    shellPty(recorded).finish()
+    manager.restart(sessionKey('a', 'claude'))
+    expect(manager.state().running).toEqual(['a'])
+  })
+
+  it('ignores a late exit from a pane that was already restarted', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace())
+    const original = claudePty(recorded)
+    manager.restart(sessionKey('a', 'claude'))
+    original.finish()
+    expect(original.killed).toBe(true)
+    expect(manager.state().running).toEqual(['a'])
+    expect(manager.attach(sessionKey('a', 'claude')).alive).toBe(true)
+  })
+})
+
+describe('attention', () => {
+  function opened(): { manager: SessionManager; recorded: Spawns; published: TerminalState[] } {
+    const recorded = spawns()
+    const published: TerminalState[] = []
+    const manager = new SessionManager(recorded.spawn, (state) => published.push(state))
+    manager.open(workspace())
+    return { manager, recorded, published }
+  }
+
+  it('flags the workspace when the claude pane rings BEL', () => {
+    const { manager, recorded } = opened()
+    claudePty(recorded).emit('done\u0007')
+    expect(manager.state().attention).toEqual(['a'])
+  })
+
+  it('does not flag it when the shell pane rings BEL', () => {
+    const { manager, recorded } = opened()
+    shellPty(recorded).emit('\u0007')
+    expect(manager.state().attention).toEqual([])
+  })
+
+  it('does not flag the foreground workspace', () => {
+    const { manager, recorded } = opened()
+    manager.setForeground('a')
+    claudePty(recorded).emit('\u0007')
+    expect(manager.state().attention).toEqual([])
+  })
+
+  it('clears on setForeground', () => {
+    const { manager, recorded } = opened()
+    claudePty(recorded).emit('\u0007')
+    manager.setForeground('a')
+    expect(manager.state().attention).toEqual([])
+  })
+
+  it('survives the pane stopping', () => {
+    const { manager, recorded } = opened()
+    claudePty(recorded).emit('\u0007')
+    claudePty(recorded).finish()
+    shellPty(recorded).finish()
+    expect(manager.state().attention).toEqual(['a'])
+  })
+
+  it('publishes once per real change, never for a no-op', () => {
+    const { manager, recorded, published } = opened()
+    expect(published).toHaveLength(1)
+    claudePty(recorded).emit('\u0007')
+    expect(published).toHaveLength(2)
+    claudePty(recorded).emit('\u0007')
+    expect(published).toHaveLength(2)
+    manager.setForeground('b')
+    expect(published).toHaveLength(2)
+    manager.setForeground('a')
+    expect(published).toHaveLength(3)
+    expect(published[2]).toEqual({ running: ['a'], attention: [] })
+  })
+})
+
+describe('attach, write, resize and teardown', () => {
+  it('returns the buffered output and the liveness flag', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace())
+    claudePty(recorded).emit('hello ')
+    claudePty(recorded).emit('world')
+    expect(manager.attach(sessionKey('a', 'claude'))).toEqual({ buffered: 'hello world', alive: true })
+    claudePty(recorded).finish()
+    expect(manager.attach(sessionKey('a', 'claude'))).toEqual({ buffered: 'hello world', alive: false })
+  })
+
+  it('answers for an unknown key without throwing', () => {
+    const manager = new SessionManager(spawns().spawn, () => {})
+    expect(manager.attach(sessionKey('nope', 'claude'))).toEqual({ buffered: '', alive: false })
+    expect(() => manager.write(sessionKey('nope', 'shell'), 'x')).not.toThrow()
+    expect(() => manager.resize(sessionKey('nope', 'shell'), 80, 24)).not.toThrow()
+    expect(() => manager.restart(sessionKey('nope', 'shell'))).not.toThrow()
+  })
+
+  it('forwards writes and resizes to the right pane', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace())
+    manager.write(sessionKey('a', 'shell'), 'ls\r')
+    manager.resize(sessionKey('a', 'shell'), 90, 40)
+    expect(shellPty(recorded).writes).toEqual(['ls\r'])
+    expect(shellPty(recorded).resizes).toEqual([{ cols: 90, rows: 40 }])
+    expect(claudePty(recorded).resizes).toEqual([])
+  })
+
+  it('evict kills both panes and clears both sets', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace())
+    claudePty(recorded).emit('\u0007')
+    manager.evict('a')
+    expect(claudePty(recorded).killed).toBe(true)
+    expect(shellPty(recorded).killed).toBe(true)
+    expect(manager.state()).toEqual({ running: [], attention: [] })
+  })
+
+  it('disposeAll kills every pane', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace())
+    manager.open(workspace({ id: 'b' }))
+    manager.disposeAll()
+    expect(recorded.ptys.every((pty) => pty.killed)).toBe(true)
+    expect(manager.state()).toEqual({ running: [], attention: [] })
+  })
+})
+
+describe('data and exit listeners', () => {
+  it('reports output and exits by session key', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const data: Array<[string, string]> = []
+    const exits: Array<[string, number]> = []
+    manager.onData((key, chunk) => data.push([key, chunk]))
+    manager.onExit((key, code) => exits.push([key, code]))
+    manager.open(workspace())
+    claudePty(recorded).emit('hi')
+    shellPty(recorded).finish(3)
+    expect(data).toEqual([[sessionKey('a', 'claude'), 'hi']])
+    expect(exits).toEqual([[sessionKey('a', 'shell'), 3]])
+  })
+})

@@ -1,0 +1,162 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { encodeProjectPath } from '../../src/shared/claudeCommand.ts'
+import { HOOK_SETTINGS } from '../../src/shared/claudeHook.ts'
+import {
+  ensureSpace,
+  hasSpace,
+  hasStoredSession,
+  hasTranscript,
+  installHook,
+  liveSessionID,
+  removeSpace,
+  seedSpace,
+} from '../../src/main/claudeSpaces.ts'
+
+const ID_A = '11111111-1111-4111-8111-111111111111'
+const ID_B = '22222222-2222-4222-8222-222222222222'
+
+let temp: string
+let previousConfigDir: string | undefined
+let previousHome: string | undefined
+
+function sidecar(id: string): string {
+  return join(temp, 'config', 'claude-sessions', id, 'live-session')
+}
+
+function writeSidecar(id: string, content: string): void {
+  mkdirSync(join(temp, 'config', 'claude-sessions', id), { recursive: true })
+  writeFileSync(sidecar(id), content, 'utf8')
+}
+
+function projectDir(cwd: string): string {
+  return join(temp, 'home', '.claude', 'projects', encodeProjectPath(cwd))
+}
+
+beforeEach(() => {
+  temp = mkdtempSync(join(tmpdir(), 'stewardx-spaces-'))
+  previousConfigDir = process.env.STEWARDX_CONFIG_DIR
+  previousHome = process.env.HOME
+  process.env.STEWARDX_CONFIG_DIR = join(temp, 'config')
+  process.env.HOME = join(temp, 'home')
+  mkdirSync(join(temp, 'home'), { recursive: true })
+})
+
+afterEach(() => {
+  if (previousConfigDir === undefined) delete process.env.STEWARDX_CONFIG_DIR
+  else process.env.STEWARDX_CONFIG_DIR = previousConfigDir
+  if (previousHome === undefined) delete process.env.HOME
+  else process.env.HOME = previousHome
+  rmSync(temp, { recursive: true, force: true })
+})
+
+describe('sidecars', () => {
+  it('reads no space when the sidecar is absent', () => {
+    expect(hasSpace('wt1')).toBe(false)
+    expect(liveSessionID('wt1')).toBeNull()
+  })
+
+  it('reads a present sidecar', () => {
+    writeSidecar('wt1', ID_A)
+    expect(hasSpace('wt1')).toBe(true)
+    expect(liveSessionID('wt1')).toBe(ID_A)
+  })
+
+  it('treats an empty sidecar as a space with no live id', () => {
+    writeSidecar('wt1', '')
+    expect(hasSpace('wt1')).toBe(true)
+    expect(liveSessionID('wt1')).toBeNull()
+  })
+
+  it('rejects a corrupt sidecar', () => {
+    writeSidecar('wt1', 'not-a-uuid')
+    expect(liveSessionID('wt1')).toBeNull()
+  })
+
+  it('trims surrounding whitespace before validating', () => {
+    writeSidecar('wt1', `  ${ID_A}\n`)
+    expect(liveSessionID('wt1')).toBe(ID_A)
+  })
+
+  it('writes the sidecar with no trailing newline', () => {
+    seedSpace('wt1', ID_A)
+    expect(readFileSync(sidecar('wt1'), 'utf8')).toBe(ID_A)
+  })
+
+  it('ensureSpace seeds only when the sidecar is absent', () => {
+    ensureSpace('wt1', ID_A)
+    expect(liveSessionID('wt1')).toBe(ID_A)
+    ensureSpace('wt1', ID_B)
+    expect(liveSessionID('wt1')).toBe(ID_A)
+  })
+
+  it('seedSpace overwrites unconditionally', () => {
+    seedSpace('wt1', ID_A)
+    seedSpace('wt1', ID_B)
+    expect(liveSessionID('wt1')).toBe(ID_B)
+  })
+
+  it('removeSpace clears the whole directory', () => {
+    seedSpace('wt1', ID_A)
+    removeSpace('wt1')
+    expect(hasSpace('wt1')).toBe(false)
+    expect(() => statSync(join(temp, 'config', 'claude-sessions', 'wt1'))).toThrow()
+  })
+
+  it('removeSpace is a no-op for an unknown id', () => {
+    expect(() => removeSpace('nope')).not.toThrow()
+  })
+})
+
+describe('installHook', () => {
+  const settingsPath = (): string => join(temp, 'config', 'claude-sessions', 'hook-settings.json')
+
+  it('writes the settings file and returns its path', () => {
+    expect(installHook()).toBe(settingsPath())
+    expect(readFileSync(settingsPath(), 'utf8')).toBe(HOOK_SETTINGS)
+  })
+
+  it('does not rewrite an identical file', () => {
+    installHook()
+    utimesSync(settingsPath(), new Date(0), new Date(0))
+    installHook()
+    expect(statSync(settingsPath()).mtimeMs).toBe(0)
+  })
+
+  it('rewrites a differing file', () => {
+    installHook()
+    writeFileSync(settingsPath(), '{"hooks":{}}', 'utf8')
+    expect(installHook()).toBe(settingsPath())
+    expect(readFileSync(settingsPath(), 'utf8')).toBe(HOOK_SETTINGS)
+  })
+})
+
+describe('the transcript store', () => {
+  const cwd = '/Users/x/projects/demo'
+
+  it('finds no transcript when the project directory is absent', () => {
+    expect(hasTranscript(cwd, ID_A)).toBe(false)
+    expect(hasStoredSession(cwd)).toBe(false)
+  })
+
+  it('finds no stored session in an empty project directory', () => {
+    mkdirSync(projectDir(cwd), { recursive: true })
+    expect(hasStoredSession(cwd)).toBe(false)
+  })
+
+  it('ignores files that are not transcripts', () => {
+    mkdirSync(projectDir(cwd), { recursive: true })
+    writeFileSync(join(projectDir(cwd), 'notes.txt'), '', 'utf8')
+    expect(hasStoredSession(cwd)).toBe(false)
+  })
+
+  it('finds a stored session and the specific transcript', () => {
+    mkdirSync(projectDir(cwd), { recursive: true })
+    writeFileSync(join(projectDir(cwd), `${ID_A}.jsonl`), '', 'utf8')
+    expect(hasStoredSession(cwd)).toBe(true)
+    expect(hasTranscript(cwd, ID_A)).toBe(true)
+    expect(hasTranscript(cwd, ID_B)).toBe(false)
+  })
+})
