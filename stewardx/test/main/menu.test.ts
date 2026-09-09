@@ -53,6 +53,23 @@ describe('menuTemplate', () => {
     expect(rolesOf(submenuOf(menuTemplate(vi.fn()), 'StewardX'))).toContain('quit')
   })
 
+  // Cmd-W is in `fileMenu`, not in `windowMenu` — Electron 44's `windowMenu` is Minimize, Zoom
+  // and Bring All to Front.
+  it('keeps the File and Window menus, so Cmd-W and Cmd-M survive', () => {
+    expect(rolesOf(menuTemplate(vi.fn()))).toEqual(expect.arrayContaining(['fileMenu', 'windowMenu']))
+  })
+
+  // The default View menu went with the default menu. Devtools is the one that bites: StewardX runs
+  // unpackaged in dev, and there would be no keyboard route to the inspector.
+  it('keeps the standard View roles, but not reload', () => {
+    const roles = rolesOf(submenuOf(menuTemplate(vi.fn()), 'View'))
+    for (const role of ['toggleDevTools', 'togglefullscreen', 'resetZoom', 'zoomIn', 'zoomOut']) {
+      expect(roles).toContain(role)
+    }
+    // Cmd-R would throw both xterm views away.
+    expect(rolesOf(flatten(menuTemplate(vi.fn())))).not.toContain('reload')
+  })
+
   // ⌘1 is Steward's Focus Editor and StewardX has no editor until Phase 3.
   it('leaves Cmd+1 unregistered', () => {
     const accelerators = flatten(menuTemplate(vi.fn())).map((item) => item.accelerator)

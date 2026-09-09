@@ -30,6 +30,8 @@ export function menuTemplate(send: (channel: MenuChannel) => void): MenuItemCons
         { role: 'quit' },
       ],
     },
+    // macOS puts Close Window (Cmd-W) in the File menu, not in `windowMenu`.
+    { role: 'fileMenu' },
     {
       label: 'Edit',
       submenu: [
@@ -51,6 +53,14 @@ export function menuTemplate(send: (channel: MenuChannel) => void): MenuItemCons
         { type: 'separator' },
         { label: 'Previous Workspace', accelerator: 'Ctrl+Cmd+[', click: sends('menu:selectPrevious') },
         { label: 'Next Workspace', accelerator: 'Ctrl+Cmd+]', click: sends('menu:selectNext') },
+        { type: 'separator' },
+        // No `reload`: in a terminal app Cmd-R would throw both xterm views away.
+        { role: 'toggleDevTools' },
+        { role: 'togglefullscreen' },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
       ],
     },
     { role: 'windowMenu' },

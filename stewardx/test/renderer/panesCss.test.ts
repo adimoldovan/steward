@@ -1,8 +1,13 @@
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-const css = readFileSync(resolve(process.cwd(), 'src/renderer/panes.css'), 'utf8')
+// Resolved from this file, not from `process.cwd()`: the latter holds only while Vitest is
+// launched from `stewardx/`. `fileURLToPath` is given the string, not a `URL` — happy-dom
+// replaces the global `URL` with its own, which node's `fileURLToPath` rejects.
+const here = dirname(fileURLToPath(import.meta.url))
+const css = readFileSync(join(here, '..', '..', 'src', 'renderer', 'panes.css'), 'utf8')
 
 // ⌘2/⌘3 move focus between two panes that otherwise look identical, so the ring is the only
 // feedback that the chord did anything. Asserted as CSS text rather than a computed style:

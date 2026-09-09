@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test'
 import { launchApp } from './launchApp.ts'
 
-test('the sidebar renders fixture order and nesting, hides archived rows, and responds to clicks and ⌃⌘]', async () => {
-  const { window, close } = await launchApp()
+test('the sidebar renders fixture order and nesting, hides archived rows, and responds to clicks and menu:selectNext', async () => {
+  const { app, window, close } = await launchApp()
 
   try {
     const rows = window.locator('.sidebar-row')
@@ -54,10 +54,13 @@ test('the sidebar renders fixture order and nesting, hides archived rows, and re
       .evaluate((element) => getComputedStyle(element).color)
     expect(selectedColor).toBe('rgb(255, 255, 255)')
 
-    await window.evaluate(() => {
-      globalThis.dispatchEvent(
-        new KeyboardEvent('keydown', { key: ']', ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }),
-      )
+    // ⌃⌘] is a menu accelerator now, and the native menu is what consumes it: neither a synthetic
+    // keydown nor Playwright's CDP key input reaches it. So this drives the channel the menu item
+    // sends, which is what the renderer half — preload bridge, sidebar subscription, selection
+    // move — actually reacts to. The accelerator-to-channel binding is covered by
+    // `test/main/menu.test.ts`; what stays unproven here is the native delivery itself.
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.webContents.send('menu:selectNext')
     })
     await expect(window.locator('.sidebar-row--selected')).toContainText('docs-site')
   } finally {
