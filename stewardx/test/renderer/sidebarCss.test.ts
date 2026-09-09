@@ -1,9 +1,13 @@
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-const cssPath = resolve(process.cwd(), 'src/renderer/sidebar.css')
-const css = readFileSync(cssPath, 'utf8')
+// Resolved from this file, not from `process.cwd()`: the latter holds only while Vitest is
+// launched from `stewardx/`. `fileURLToPath` is given the string, not a `URL` — happy-dom
+// replaces the global `URL` with its own, which node's `fileURLToPath` rejects.
+const here = dirname(fileURLToPath(import.meta.url))
+const css = readFileSync(join(here, '..', '..', 'src', 'renderer', 'sidebar.css'), 'utf8')
 
 // Review Important 2: `.name-idle` etc. set `color` directly on the name/label span, which
 // always beats an inherited value from `.sidebar-row--selected` regardless of the ancestor
