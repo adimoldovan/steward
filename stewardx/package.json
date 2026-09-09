@@ -1,0 +1,27 @@
+{
+  "name": "stewardx",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "out/main/main.cjs",
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "dev": "node esbuild.mjs --watch",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "npm run build && playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "electron": "44.3.0",
+    "esbuild": "0.28.2",
+    "happy-dom": "20.14.0",
+    "typescript": "7.0.2",
+    "vitest": "5.0.0"
+  },
+  "dependencies": {
+    "@vscode/codicons": "0.0.46-24"
+  }
+}

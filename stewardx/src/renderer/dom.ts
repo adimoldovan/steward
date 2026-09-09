@@ -1,0 +1,23 @@
+/** A component owns its element and disposes what it made. That is the entire contract. */
+export interface View {
+  readonly el: HTMLElement
+  dispose(): void
+}
+
+type Child = Node | string | null | undefined
+type Attrs = Record<string, string | number | boolean | EventListener | null | undefined>
+
+export function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attrs: Attrs = {},
+  ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag)
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value == null || value === false) continue
+    if (typeof value === 'function') el.addEventListener(key.slice(2).toLowerCase(), value)
+    else el.setAttribute(key, String(value))
+  }
+  for (const child of children) if (child != null) el.append(child)
+  return el
+}
