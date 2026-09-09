@@ -1,0 +1,50 @@
+{
+  "name": "steward-spike",
+  "displayName": "Steward Spike",
+  "description": "Throwaway spike: can a VS Code extension replace Steward?",
+  "publisher": "adimoldovan",
+  "version": "0.0.1",
+  "private": true,
+  "engines": { "vscode": "^1.136.0" },
+  "categories": ["Other"],
+  "main": "./out/extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "scripts": {
+    "build": "tsc -p .",
+    "watch": "tsc -p . -w"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "@types/vscode": "1.136.0",
+    "typescript": "5.9.3"
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "steward",
+          "title": "Steward",
+          "icon": "media/steward.svg"
+        }
+      ]
+    },
+    "views": {
+      "steward": [
+        { "id": "steward.workspaces", "name": "Workspaces" },
+        { "id": "steward.report", "name": "Spike Report", "type": "webview" }
+      ]
+    },
+    "commands": [
+      { "command": "steward.open", "title": "Steward: Open Workspace" },
+      { "command": "steward.claude", "title": "Steward: Start Claude Here", "icon": "$(comment-discussion)" },
+      { "command": "steward.refresh", "title": "Steward: Refresh", "icon": "$(refresh)" },
+      { "command": "steward.showLog", "title": "Steward: Show Spike Log" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "steward.refresh", "when": "view == steward.workspaces", "group": "navigation" },
+        { "command": "steward.claude", "when": "view == steward.workspaces", "group": "navigation" }
+      ]
+    }
+  }
+}
