@@ -431,4 +431,16 @@ describe('data and exit listeners', () => {
     expect(data).toEqual([[sessionKey('a', 'claude'), 'hi']])
     expect(exits).toEqual([[sessionKey('a', 'shell'), 3]])
   })
+
+  it('reports a spawn failure as pane content, so an attached renderer sees it', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const data: Array<[string, string]> = []
+    manager.open(workspace())
+    manager.onData((key, chunk) => data.push([key, chunk]))
+    rmSync(temp, { recursive: true, force: true })
+    manager.restart(sessionKey('a', 'claude'))
+    expect(data).toEqual([[sessionKey('a', 'claude'), `Workspace path is not an existing directory: ${temp}\r\n`]])
+    expect(manager.state().running).toEqual(['a'])
+  })
 })

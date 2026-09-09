@@ -181,9 +181,10 @@ export class SessionManager {
     const pane = session.panes[kind]
     const generation = ++pane.generation
     pane.sawOutput = false
+    const key = sessionKey(session.workspace.id, kind)
 
     if (!isDirectory(session.cwd)) {
-      pane.buffer.append(`Workspace path is not an existing directory: ${session.cwd}\r\n`)
+      this.reportFailure(pane, key, `Workspace path is not an existing directory: ${session.cwd}`)
       return
     }
 
@@ -192,7 +193,6 @@ export class SessionManager {
         ? claudeCommandLine(session.workspace, session.cwd)
         : shellCommandLine(session.workspace, session.cwd)
 
-    const key = sessionKey(session.workspace.id, kind)
     let pty: PtyLike
     try {
       pty = this.spawn(process.env.SHELL ?? '/bin/zsh', ['-l', '-i'], {
@@ -202,7 +202,7 @@ export class SessionManager {
         rows: INITIAL_ROWS,
       })
     } catch (error) {
-      pane.buffer.append(`${error instanceof Error ? error.message : String(error)}\r\n`)
+      this.reportFailure(pane, key, error instanceof Error ? error.message : String(error))
       return
     }
     pane.pty = pty
@@ -225,6 +225,13 @@ export class SessionManager {
       this.exitListener?.(key, exitCode)
       this.publishIfChanged()
     })
+  }
+
+  /** A pane that never spawned shows why in its own content, so a renderer already attached is not left blank. */
+  private reportFailure(pane: Pane, key: SessionKey, message: string): void {
+    const text = `${message}\r\n`
+    pane.buffer.append(text)
+    this.dataListener?.(key, text)
   }
 
   /** An explicit kill may deliver no exit event, so the pane is marked dead here rather than in the callback. */
