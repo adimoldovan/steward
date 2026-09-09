@@ -10,6 +10,7 @@ const api = {
   },
   workspaces: {
     read: (): Promise<ReadResult> => ipcRenderer.invoke('workspaces:read'),
+    gitRepos: (): Promise<string[]> => ipcRenderer.invoke('workspaces:gitRepos'),
   },
   uiState: {
     collapsedGroups: (): Promise<string[]> => ipcRenderer.invoke('uiState:collapsedGroups'),

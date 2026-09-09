@@ -8,6 +8,10 @@ import { rootWorkspaces, type Workspace } from '../shared/workspace.ts'
 
 const EMPTY_SET: ReadonlySet<string> = new Set()
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && (target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')
+}
+
 export class SidebarView implements View {
   readonly el: HTMLElement
   private readonly listEl: HTMLElement
@@ -22,6 +26,7 @@ export class SidebarView implements View {
   private readonly disposers: Array<() => void> = []
   private disposed = false
   readonly ready: Promise<void>
+  gitRepoIDsReady: Promise<void> = Promise.resolve()
 
   constructor(private readonly onSelect: (workspace: Workspace | null) => void) {
     this.listEl = h('div', { class: 'sidebar-list' })
@@ -33,6 +38,7 @@ export class SidebarView implements View {
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (!event.ctrlKey || !event.metaKey) return
+    if (isEditableTarget(event.target)) return
     const direction: Direction | null = event.key === '[' ? 'previous' : event.key === ']' ? 'next' : null
     if (direction === null) return
     const target = neighbor(this.selection, selectableRowIDs(this.items), direction)
@@ -51,7 +57,6 @@ export class SidebarView implements View {
       this.collapsedGroups = new Set(collapsedGroups)
       if (workspacesResult.ok) {
         this.workspaces = workspacesResult.workspaces
-        this.gitRepoIDs = new Set(workspacesResult.gitRepoIDs)
         this.setBanner(null)
       } else {
         this.setBanner(workspacesResult.error)
@@ -60,9 +65,23 @@ export class SidebarView implements View {
       this.setBanner(error instanceof Error ? error.message : String(error))
     }
     this.rebuild()
+    this.gitRepoIDsReady = this.loadGitRepoIDs()
+  }
+
+  private async loadGitRepoIDs(): Promise<void> {
+    let gitRepoIDs: string[]
+    try {
+      gitRepoIDs = await window.stewardx.workspaces.gitRepos()
+    } catch {
+      return
+    }
+    if (this.disposed) return
+    this.gitRepoIDs = new Set(gitRepoIDs)
+    this.rebuild()
   }
 
   private setBanner(message: string | null): void {
+    if (this.disposed) return
     if (this.bannerEl) {
       this.bannerEl.remove()
       this.bannerEl = null
@@ -87,7 +106,9 @@ export class SidebarView implements View {
     const existing = names(rootWorkspaces(this.workspaces))
     const updated = togglingCollapse(name, [...this.collapsedGroups], existing)
     this.collapsedGroups = new Set(updated)
-    window.stewardx.uiState.setCollapsedGroups(updated).catch(() => {})
+    window.stewardx.uiState.setCollapsedGroups(updated).catch((error: unknown) => {
+      console.warn('Failed to save collapsed groups', error)
+    })
     this.rebuild()
   }
 

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { readCollapsedGroups, readWorkspaces, writeCollapsedGroups } from '../../src/main/configStore.ts'
+import { readCollapsedGroups, readGitRepoIDs, readWorkspaces, writeCollapsedGroups } from '../../src/main/configStore.ts'
 
 let root: string
 let stewardDir: string
@@ -24,7 +24,7 @@ afterEach(async () => {
 })
 
 describe('readWorkspaces', () => {
-  it('decodes a good file and reports which ids are git repos', async () => {
+  it('decodes a good file', async () => {
     const repoPath = join(stewardDir, 'repo')
     const plainPath = join(stewardDir, 'plain')
     await mkdir(join(repoPath, '.git'), { recursive: true })
@@ -44,12 +44,11 @@ describe('readWorkspaces', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) throw new Error('expected ok')
     expect(result.workspaces).toHaveLength(2)
-    expect(result.gitRepoIDs).toEqual(['a'])
   })
 
   it('returns an empty list, not an error, when the file is missing', async () => {
     const result = await readWorkspaces()
-    expect(result).toEqual({ ok: true, workspaces: [], gitRepoIDs: [] })
+    expect(result).toEqual({ ok: true, workspaces: [] })
   })
 
   it('fails the whole read on a malformed file', async () => {
@@ -65,6 +64,45 @@ describe('readWorkspaces', () => {
     const after = await readdir(stewardDir)
 
     expect(after).toEqual(before)
+  })
+})
+
+describe('readGitRepoIDs', () => {
+  it('reports which workspace ids are git repos', async () => {
+    const repoPath = join(stewardDir, 'repo')
+    const plainPath = join(stewardDir, 'plain')
+    await mkdir(join(repoPath, '.git'), { recursive: true })
+    await mkdir(plainPath, { recursive: true })
+    await writeFile(
+      join(stewardDir, 'workspaces.json'),
+      JSON.stringify({
+        workspaces: [
+          { id: 'a', name: 'Repo', path: repoPath },
+          { id: 'b', name: 'Plain', path: plainPath },
+        ],
+      }),
+    )
+
+    expect(await readGitRepoIDs()).toEqual(['a'])
+  })
+
+  // Final review Important 2, "wasted work" half: archived workspaces are stat'ed for a
+  // badge no row shows, so they should be skipped.
+  it('skips archived workspaces', async () => {
+    const repoPath = join(stewardDir, 'repo')
+    await mkdir(join(repoPath, '.git'), { recursive: true })
+    await writeFile(
+      join(stewardDir, 'workspaces.json'),
+      JSON.stringify({
+        workspaces: [{ id: 'a', name: 'Repo', path: repoPath, archivedAt: 1700000000 }],
+      }),
+    )
+
+    expect(await readGitRepoIDs()).toEqual([])
+  })
+
+  it('returns an empty list when the file is missing', async () => {
+    expect(await readGitRepoIDs()).toEqual([])
   })
 })
 

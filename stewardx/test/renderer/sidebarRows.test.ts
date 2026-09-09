@@ -49,6 +49,24 @@ describe('groupHeaderRow', () => {
     )
     expect(row.el.getAttribute('tabindex')).toBe('0')
   })
+
+  it('carries aria-expanded reflecting the collapsed state', () => {
+    const item: SidebarItem = { kind: 'group', name: 'Work', count: 2, needsAttention: false, firstRootID: 'a', id: 'steward.group:Work' }
+    const collapsed = groupHeaderRow(item, { collapsed: true, needsAttention: false, onToggle: vi.fn() })
+    const open = groupHeaderRow(item, { collapsed: false, needsAttention: false, onToggle: vi.fn() })
+    expect(collapsed.el.getAttribute('aria-expanded')).toBe('false')
+    expect(open.el.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('toggles on Enter and Space, not on other keys', () => {
+    const item: SidebarItem = { kind: 'group', name: 'Work', count: 2, needsAttention: false, firstRootID: 'a', id: 'steward.group:Work' }
+    const onToggle = vi.fn()
+    const row = groupHeaderRow(item, { collapsed: true, needsAttention: false, onToggle })
+    row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    row.el.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
+    row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(onToggle).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('workspaceRow', () => {
@@ -80,6 +98,15 @@ describe('workspaceRow', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
     const row = workspaceRow(item, { selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn() })
     expect(row.el.getAttribute('tabindex')).toBe('0')
+  })
+
+  it('calls onSelect on Enter and Space', () => {
+    const onSelect = vi.fn()
+    const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
+    const row = workspaceRow(item, { selected: false, isGitRepo: false, style: 'idle', onSelect })
+    row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    row.el.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
+    expect(onSelect).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -118,5 +145,37 @@ describe('worktreeRow', () => {
     }
     const row = worktreeRow(item, { selected: false, style: 'idle', onSelect: vi.fn() })
     expect(row.el.getAttribute('tabindex')).toBe('0')
+  })
+
+  it('activates on Enter and Space, like the other rows', () => {
+    const item: SidebarItem = {
+      kind: 'worktree',
+      workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
+      id: 'a1',
+    }
+    const onSelect = vi.fn()
+    const row = worktreeRow(item, { selected: false, style: 'idle', onSelect })
+    row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    row.el.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
+    row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))
+    expect(onSelect).toHaveBeenCalledTimes(2)
+  })
+
+  // Review Important 1: the leading glyph and the name must share a horizontal
+  // container (`.sidebar-row__main`, as workspaceRow already does), not sit as
+  // direct children of the row — a column-flex row stacks direct children instead
+  // of placing them side by side. This is a structural check because happy-dom
+  // does no layout: a textContent assertion cannot see the glyph land above the name.
+  it('wraps the icon and name in a shared .sidebar-row__main container', () => {
+    const item: SidebarItem = {
+      kind: 'worktree',
+      workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
+      id: 'a1',
+    }
+    const row = worktreeRow(item, { selected: false, style: 'idle', onSelect: vi.fn() })
+
+    expect([...row.el.children].map((child) => child.className)).toEqual(['sidebar-row__main'])
+    const main = row.el.querySelector('.sidebar-row__main')!
+    expect([...main.children].map((child) => child.tagName)).toEqual(['I', 'SPAN'])
   })
 })

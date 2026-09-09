@@ -18,12 +18,14 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
 
 function stubApi(overrides: {
   read?: () => Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>
+  gitRepos?: () => Promise<string[]>
   collapsedGroups?: () => Promise<string[]>
 }): StewardXApi {
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     workspaces: {
-      read: overrides.read ?? (() => Promise.resolve({ ok: true, workspaces: [], gitRepoIDs: [] })),
+      read: overrides.read ?? (() => Promise.resolve({ ok: true, workspaces: [] })),
+      gitRepos: overrides.gitRepos ?? (() => Promise.resolve([])),
     },
     uiState: {
       collapsedGroups: overrides.collapsedGroups ?? (() => Promise.resolve([])),
@@ -43,10 +45,14 @@ describe('SidebarView', () => {
       workspace({ id: 'a1', name: 'fix-thing', path: '~/code/steward/fix-thing', parentID: 'a' }),
       workspace({ id: 'b', name: 'other', path: '~/code/other' }),
     ]
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture, gitRepoIDs: ['a'] }) }))
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), gitRepos: () => Promise.resolve(['a']) }),
+    )
 
     const sidebar = new SidebarView(() => {})
     await sidebar.ready
+    await sidebar.gitRepoIDsReady
 
     const rows = [...sidebar.el.querySelectorAll('.sidebar-row')]
     expect(rows.map((row) => row.className)).toEqual([
@@ -63,9 +69,27 @@ describe('SidebarView', () => {
     expect(sidebar.el.querySelector('.codicon-source-control')).not.toBeNull()
   })
 
+  // Review Important 2: readWorkspaces' git-badge stat is untimed and can hang forever on a
+  // dead mount or a VM that isn't up. The badge fetch must be a second, independent call the
+  // sidebar renders without — rows appear even if it never resolves.
+  it('renders rows without waiting on the git-repo badge fetch, which can hang', async () => {
+    const fixture = [workspace({ id: 'a', name: 'steward' })]
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), gitRepos: () => new Promise(() => {}) }),
+    )
+
+    const sidebar = new SidebarView(() => {})
+    await sidebar.ready
+
+    expect(sidebar.el.querySelectorAll('.sidebar-row--workspace')).toHaveLength(1)
+    expect(sidebar.el.querySelector('.codicon-source-control')).toBeNull()
+    sidebar.dispose()
+  })
+
   it('selects a workspace on click and reports it', async () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture, gitRepoIDs: [] }) }))
+    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
 
     const onSelect = vi.fn()
     const sidebar = new SidebarView(onSelect)
@@ -86,7 +110,7 @@ describe('SidebarView', () => {
     vi.stubGlobal(
       'stewardx',
       {
-        ...stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture, gitRepoIDs: [] }) }),
+        ...stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }),
         uiState: { collapsedGroups: () => Promise.resolve([]), setCollapsedGroups },
       } satisfies StewardXApi,
     )
@@ -113,7 +137,7 @@ describe('SidebarView', () => {
         read: () => {
           call += 1
           return call === 1
-            ? Promise.resolve({ ok: true, workspaces: fixture, gitRepoIDs: [] })
+            ? Promise.resolve({ ok: true, workspaces: fixture })
             : Promise.resolve({ ok: false, error: 'Could not read workspaces.json: boom' })
         },
       }),
@@ -155,10 +179,27 @@ describe('SidebarView', () => {
 
     const sidebar = new SidebarView(() => {})
     sidebar.dispose()
-    resolveRead!({ ok: true, workspaces: [workspace({ id: 'a' })], gitRepoIDs: [] })
+    resolveRead!({ ok: true, workspaces: [workspace({ id: 'a' })] })
     await sidebar.ready
 
     expect(sidebar.el.querySelectorAll('.sidebar-row')).toHaveLength(0)
+  })
+
+  // Final review Minor: setBanner() lacked the disposed guard that rebuild() has, so a load()
+  // that rejects after dispose() inserted a banner into the already-detached element.
+  it('does not insert a banner into a detached element when disposed before a rejected load settles', async () => {
+    let rejectRead: (error: Error) => void
+    const pending = new Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>((_resolve, reject) => {
+      rejectRead = reject
+    })
+    vi.stubGlobal('stewardx', stubApi({ read: () => pending }))
+
+    const sidebar = new SidebarView(() => {})
+    sidebar.dispose()
+    rejectRead!(new Error('boom'))
+    await sidebar.ready
+
+    expect(sidebar.el.querySelector('.sidebar-banner')).toBeNull()
   })
 
   describe('keyboard navigation (⌃⌘[ / ⌃⌘])', () => {
@@ -177,7 +218,7 @@ describe('SidebarView', () => {
     it('⌃⌘] enters the list at the first selectable row when nothing is selected', async () => {
       vi.stubGlobal(
         'stewardx',
-        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup(), gitRepoIDs: [] }) }),
+        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup() }) }),
       )
       const onSelect = vi.fn()
       const sidebar = new SidebarView(onSelect)
@@ -192,7 +233,7 @@ describe('SidebarView', () => {
     it('⌃⌘] steps to the next selectable row, skipping the group header', async () => {
       vi.stubGlobal(
         'stewardx',
-        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup(), gitRepoIDs: [] }) }),
+        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup() }) }),
       )
       const onSelect = vi.fn()
       const sidebar = new SidebarView(onSelect)
@@ -210,7 +251,7 @@ describe('SidebarView', () => {
     it('⌃⌘[ steps to the previous row and wraps at the start', async () => {
       vi.stubGlobal(
         'stewardx',
-        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup(), gitRepoIDs: [] }) }),
+        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup() }) }),
       )
       const onSelect = vi.fn()
       const sidebar = new SidebarView(onSelect)
@@ -228,7 +269,7 @@ describe('SidebarView', () => {
     it('a null neighbor() result (single row, already selected) changes nothing', async () => {
       vi.stubGlobal(
         'stewardx',
-        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a' })], gitRepoIDs: [] }) }),
+        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a' })] }) }),
       )
       const onSelect = vi.fn()
       const sidebar = new SidebarView(onSelect)
@@ -246,7 +287,7 @@ describe('SidebarView', () => {
     it('ignores a chord missing one of the two modifiers', async () => {
       vi.stubGlobal(
         'stewardx',
-        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup(), gitRepoIDs: [] }) }),
+        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup() }) }),
       )
       const onSelect = vi.fn()
       const sidebar = new SidebarView(onSelect)
@@ -262,7 +303,7 @@ describe('SidebarView', () => {
     it('dispose() removes the listener', async () => {
       vi.stubGlobal(
         'stewardx',
-        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup(), gitRepoIDs: [] }) }),
+        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup() }) }),
       )
       const onSelect = vi.fn()
       const sidebar = new SidebarView(onSelect)
@@ -277,7 +318,7 @@ describe('SidebarView', () => {
     it('calls preventDefault() and scrolls the new row into view', async () => {
       vi.stubGlobal(
         'stewardx',
-        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup(), gitRepoIDs: [] }) }),
+        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup() }) }),
       )
       const scrollSpy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
       const sidebar = new SidebarView(() => {})
@@ -290,6 +331,26 @@ describe('SidebarView', () => {
       expect(scrollSpy).toHaveBeenCalled()
       sidebar.dispose()
       scrollSpy.mockRestore()
+    })
+
+    // Final review Minor: the listener has no editable-target guard, so a future text input
+    // (Phase 3's find widget) would have its ⌘-chords stolen.
+    it('ignores the chord when it originates from an editable element', async () => {
+      vi.stubGlobal(
+        'stewardx',
+        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup() }) }),
+      )
+      const onSelect = vi.fn()
+      const sidebar = new SidebarView(onSelect)
+      await sidebar.ready
+
+      const input = document.createElement('input')
+      document.body.append(input)
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: ']', ctrlKey: true, metaKey: true, bubbles: true }))
+
+      expect(onSelect).not.toHaveBeenCalled()
+      input.remove()
+      sidebar.dispose()
     })
   })
 })

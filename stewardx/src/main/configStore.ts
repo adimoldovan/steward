@@ -6,9 +6,7 @@ import type { Workspace } from '../shared/workspace.ts'
 import { expandTilde } from '../shared/workspace.ts'
 import { configDir, stewardConfigDir } from './paths.ts'
 
-export type ReadResult =
-  | { ok: true; workspaces: Workspace[]; gitRepoIDs: string[] }
-  | { ok: false; error: string }
+export type ReadResult = { ok: true; workspaces: Workspace[] } | { ok: false; error: string }
 
 const WORKSPACES_FILE = 'workspaces.json'
 const SIDEBAR_STATE_FILE = 'sidebar-state.json'
@@ -30,23 +28,25 @@ export async function readWorkspaces(): Promise<ReadResult> {
     text = await readFile(path, 'utf8')
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { ok: true, workspaces: [], gitRepoIDs: [] }
+      return { ok: true, workspaces: [] }
     }
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
   }
 
   const decoded = decodeWorkspaceFile(text, path)
   if (!decoded.ok) return decoded
+  return { ok: true, workspaces: decoded.workspaces }
+}
+
+/** Off the critical path: a workspace path on a dead mount stats slowly or hangs, and must not gate the sidebar. */
+export async function readGitRepoIDs(): Promise<string[]> {
+  const result = await readWorkspaces()
+  if (!result.ok) return []
 
   const home = homedir()
-  const gitFlags = await Promise.all(
-    decoded.workspaces.map((workspace) => isGitRepo(expandTilde(workspace.path, home))),
-  )
-  const gitRepoIDs = decoded.workspaces
-    .filter((_workspace, index) => gitFlags[index])
-    .map((workspace) => workspace.id)
-
-  return { ok: true, workspaces: decoded.workspaces, gitRepoIDs }
+  const active = result.workspaces.filter((workspace) => workspace.archivedAt === null)
+  const gitFlags = await Promise.all(active.map((workspace) => isGitRepo(expandTilde(workspace.path, home))))
+  return active.filter((_workspace, index) => gitFlags[index]).map((workspace) => workspace.id)
 }
 
 /** A broken or missing UI-state file must never stop the app from starting. */

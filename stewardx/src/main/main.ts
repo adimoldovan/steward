@@ -19,6 +19,7 @@ function createWindow(): void {
       preload: join(here, '..', 'preload', 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))

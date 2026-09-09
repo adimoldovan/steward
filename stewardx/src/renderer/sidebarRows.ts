@@ -7,6 +7,15 @@ function basicView(el: HTMLElement): View {
   return { el, dispose: () => el.remove() }
 }
 
+function onEnterOrSpace(handler: () => void): (event: Event) => void {
+  return (event) => {
+    if (!(event instanceof KeyboardEvent)) return
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    handler()
+  }
+}
+
 /** Phase 1 has no branch data, only the directory name from the worktree's own path. */
 function directoryName(path: string): string {
   const trimmed = path.replace(/\/+$/, '')
@@ -27,7 +36,14 @@ export function groupHeaderRow(
   const style: NameStyle = options.needsAttention ? 'attention' : 'idle'
   const el = h(
     'div',
-    { class: 'sidebar-row sidebar-row--group', role: 'button', tabindex: 0, onClick: options.onToggle },
+    {
+      class: 'sidebar-row sidebar-row--group',
+      role: 'button',
+      tabindex: 0,
+      'aria-expanded': String(!options.collapsed),
+      onClick: options.onToggle,
+      onKeydown: onEnterOrSpace(options.onToggle),
+    },
     h('i', { class: `codicon codicon-chevron-${options.collapsed ? 'right' : 'down'} sidebar-row__icon` }),
     h('span', { class: `sidebar-row__label name-${style}` }, `${item.name} (${item.count})`),
   )
@@ -52,6 +68,7 @@ export function workspaceRow(
       role: 'button',
       tabindex: 0,
       onClick: options.onSelect,
+      onKeydown: onEnterOrSpace(options.onSelect),
     },
     h(
       'div',
@@ -83,9 +100,14 @@ export function worktreeRow(
       role: 'button',
       tabindex: 0,
       onClick: options.onSelect,
+      onKeydown: onEnterOrSpace(options.onSelect),
     },
-    h('i', { class: `codicon codicon-${icon} sidebar-row__icon` }),
-    h('span', { class: `sidebar-name name-${options.style}` }, labels.primary),
+    h(
+      'div',
+      { class: 'sidebar-row__main' },
+      h('i', { class: `codicon codicon-${icon} sidebar-row__icon` }),
+      h('span', { class: `sidebar-name name-${options.style}` }, labels.primary),
+    ),
   )
   return basicView(el)
 }
