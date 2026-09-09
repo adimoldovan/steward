@@ -59,7 +59,7 @@ makes StewardX a usable daily driver. Everything after Phase 2 is additive.
 - Create: `stewardx/vitest.config.ts`
 - Create: `stewardx/playwright.config.ts`
 - Create: `stewardx/test/paths.test.ts`
-- Create: `stewardx/test/dom.test.ts`
+- Create: `stewardx/test/renderer/dom.test.ts`
 - Create: `stewardx/e2e/launch.spec.ts`
 - Create: `stewardx/run.sh`
 - Create: `stewardx/.gitignore`
