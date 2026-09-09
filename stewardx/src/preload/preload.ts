@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import type { ReadResult } from '../main/configStore.ts'
+import type { MenuChannel } from '../main/menu.ts'
 import type { SessionKey, TerminalState } from '../shared/session.ts'
 
 /** The whole privileged surface the renderer can see. It grows one method at a time. */
@@ -20,6 +21,13 @@ const api = {
       ipcRenderer.invoke('uiState:setCollapsedGroups', names),
     splitRatio: (): Promise<number> => ipcRenderer.invoke('uiState:splitRatio'),
     setSplitRatio: (ratio: number): Promise<void> => ipcRenderer.invoke('uiState:setSplitRatio', ratio),
+  },
+  menu: {
+    on: (channel: MenuChannel, cb: () => void): (() => void) => {
+      const listener = (): void => cb()
+      ipcRenderer.on(channel, listener)
+      return () => ipcRenderer.removeListener(channel, listener)
+    },
   },
   terminals: {
     open: (workspaceID: string): Promise<void> => ipcRenderer.invoke('terminals:open', workspaceID),

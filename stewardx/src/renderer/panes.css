@@ -33,3 +33,9 @@
   background: var(--vscode-terminal-background);
   padding: 4px 0 0 6px;
 }
+
+/* Inset, so the ring does not resize the pane it draws around and force xterm to re-fit. */
+.terminal-pane:focus-within {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: -2px;
+}

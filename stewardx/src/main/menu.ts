@@ -1,0 +1,58 @@
+import type { MenuItemConstructorOptions } from 'electron'
+
+export type MenuChannel = 'menu:selectPrevious' | 'menu:selectNext' | 'menu:focusClaude' | 'menu:focusShell'
+
+/**
+ * ⌘ rather than ⌃ throughout: xterm's textarea takes every keystroke, and a terminal program never
+ * receives a ⌘ key (survey §5). ⌘1 is Steward's Focus Editor and stays unregistered until there is
+ * an editor to focus.
+ *
+ * `send` is injected rather than resolved here so the template stays a pure value — an Electron
+ * runtime import would make it unloadable under Vitest.
+ */
+export function menuTemplate(send: (channel: MenuChannel) => void): MenuItemConstructorOptions[] {
+  const sends = (channel: MenuChannel) => () => send(channel)
+  return [
+    {
+      // Spelled out rather than left to `role: 'appMenu'`/`'editMenu'`: replacing the default menu
+      // is what takes ⌘Q, ⌘C and ⌘V away from the whole app, and a terminal you cannot copy out of
+      // is not usable.
+      label: 'StewardX',
+      submenu: [
+        { role: 'about' },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { type: 'separator' },
+        { role: 'selectAll' },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        { label: 'Focus Claude', accelerator: 'Cmd+2', click: sends('menu:focusClaude') },
+        { label: 'Focus Shell', accelerator: 'Cmd+3', click: sends('menu:focusShell') },
+        { type: 'separator' },
+        { label: 'Previous Workspace', accelerator: 'Ctrl+Cmd+[', click: sends('menu:selectPrevious') },
+        { label: 'Next Workspace', accelerator: 'Ctrl+Cmd+]', click: sends('menu:selectNext') },
+      ],
+    },
+    { role: 'windowMenu' },
+  ]
+}

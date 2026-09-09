@@ -1,6 +1,7 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, Menu } from 'electron'
 import { join } from 'node:path'
 import { registerHandlers } from './ipc.ts'
+import { menuTemplate } from './menu.ts'
 
 // esbuild bundles this file to CJS (see esbuild.mjs); import.meta.url is unavailable there,
 // so __dirname (native to the CJS wrapper) stands in for it.
@@ -31,6 +32,9 @@ function createWindow(): void {
 const sessions = registerHandlers()
 
 void app.whenReady().then(() => {
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(menuTemplate((channel) => BrowserWindow.getFocusedWindow()?.webContents.send(channel))),
+  )
   createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

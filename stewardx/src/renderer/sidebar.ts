@@ -3,13 +3,16 @@ import { groupHeaderRow, workspaceRow, worktreeRow } from './sidebarRows.ts'
 import { buildSidebarItems, selectableRowIDs, type SidebarItem } from '../shared/sidebarItems.ts'
 import { names, togglingCollapse } from '../shared/grouping.ts'
 import { neighbor, type Direction } from '../shared/navigation.ts'
+import type { TerminalState } from '../shared/session.ts'
 import { nameStyle } from '../shared/status.ts'
 import { rootWorkspaces, type Workspace } from '../shared/workspace.ts'
 
 const EMPTY_SET: ReadonlySet<string> = new Set()
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')
+interface Row {
+  /** Everything the row was rendered from. Unchanged key, reused element. */
+  readonly key: string
+  readonly view: View
 }
 
 export class SidebarView implements View {
@@ -19,10 +22,11 @@ export class SidebarView implements View {
   private workspaces: Workspace[] = []
   private gitRepoIDs: ReadonlySet<string> = EMPTY_SET
   private collapsedGroups: ReadonlySet<string> = EMPTY_SET
+  private runningWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
+  private attentionWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
   private selection: string | null = null
-  private rows: View[] = []
   private items: SidebarItem[] = []
-  private readonly rowEls = new Map<string, HTMLElement>()
+  private rows = new Map<string, Row>()
   private readonly disposers: Array<() => void> = []
   private disposed = false
   readonly ready: Promise<void>
@@ -31,21 +35,25 @@ export class SidebarView implements View {
   constructor(private readonly onSelect: (workspace: Workspace | null) => void) {
     this.listEl = h('div', { class: 'sidebar-list' })
     this.el = h('div', { class: 'sidebar' }, this.listEl)
-    window.addEventListener('keydown', this.onKeyDown)
-    this.disposers.push(() => window.removeEventListener('keydown', this.onKeyDown))
+    this.disposers.push(
+      window.stewardx.menu.on('menu:selectPrevious', () => this.step('previous')),
+      window.stewardx.menu.on('menu:selectNext', () => this.step('next')),
+      window.stewardx.terminals.onState(this.onTerminalState),
+    )
     this.ready = this.load()
   }
 
-  private readonly onKeyDown = (event: KeyboardEvent): void => {
-    if (!event.ctrlKey || !event.metaKey) return
-    if (isEditableTarget(event.target)) return
-    const direction: Direction | null = event.key === '[' ? 'previous' : event.key === ']' ? 'next' : null
-    if (direction === null) return
+  private step(direction: Direction): void {
     const target = neighbor(this.selection, selectableRowIDs(this.items), direction)
     if (target === null) return
-    event.preventDefault()
     this.select(target)
-    this.rowEls.get(target)?.scrollIntoView({ block: 'nearest' })
+    this.rows.get(target)?.view.el.scrollIntoView({ block: 'nearest' })
+  }
+
+  private readonly onTerminalState = (state: TerminalState): void => {
+    this.runningWorkspaceIDs = new Set(state.running)
+    this.attentionWorkspaceIDs = new Set(state.attention)
+    this.rebuild()
   }
 
   async load(): Promise<void> {
@@ -112,6 +120,23 @@ export class SidebarView implements View {
     this.rebuild()
   }
 
+  /** Every input `buildRow` reads. A row whose key is unchanged renders identically. */
+  private rowKey(item: SidebarItem): string {
+    if (item.kind === 'group') {
+      return JSON.stringify(['group', item.name, item.count, item.needsAttention, this.collapsedGroups.has(item.name)])
+    }
+    const parts = [
+      item.kind,
+      item.workspace.name,
+      item.workspace.path,
+      item.workspace.plainWorktree,
+      item.id === this.selection,
+      nameStyle(item.id, this.runningWorkspaceIDs, this.attentionWorkspaceIDs),
+      this.gitRepoIDs.has(item.id),
+    ]
+    return JSON.stringify(parts)
+  }
+
   private buildRow(item: SidebarItem): View {
     if (item.kind === 'group') {
       return groupHeaderRow(item, {
@@ -121,40 +146,57 @@ export class SidebarView implements View {
       })
     }
     const selected = item.id === this.selection
-    const style = nameStyle(item.id, EMPTY_SET, EMPTY_SET)
+    const style = nameStyle(item.id, this.runningWorkspaceIDs, this.attentionWorkspaceIDs)
     const onSelect = () => this.select(item.id)
     return item.kind === 'workspace'
       ? workspaceRow(item, { selected, style, onSelect, isGitRepo: this.gitRepoIDs.has(item.id) })
       : worktreeRow(item, { selected, style, onSelect })
   }
 
+  /**
+   * A keyed reconcile, not a rebuild: this now runs on every BEL and every process exit, and
+   * recreating each row would destroy the click target under the pointer mid-click.
+   */
   private rebuild(): void {
     if (this.disposed) return
-    for (const row of this.rows) row.dispose()
     const items = buildSidebarItems({
       workspaces: this.workspaces,
       selection: this.selection,
       showActiveOnly: false,
-      runningWorkspaceIDs: EMPTY_SET,
-      attentionWorkspaceIDs: EMPTY_SET,
+      runningWorkspaceIDs: this.runningWorkspaceIDs,
+      attentionWorkspaceIDs: this.attentionWorkspaceIDs,
       collapsedGroups: this.collapsedGroups,
     })
     this.items = items
-    this.rowEls.clear()
-    this.rows = items.map((item) => {
-      const row = this.buildRow(item)
-      this.rowEls.set(item.id, row.el)
-      this.listEl.append(row.el)
-      return row
-    })
+
+    const previous = this.rows
+    const next = new Map<string, Row>()
+    for (const item of items) {
+      const key = this.rowKey(item)
+      const existing = previous.get(item.id)
+      if (existing !== undefined && existing.key === key) next.set(item.id, existing)
+      else next.set(item.id, { key, view: this.buildRow(item) })
+    }
+    for (const [id, row] of previous) {
+      if (next.get(id) !== row) row.view.dispose()
+    }
+
+    let index = 0
+    for (const row of next.values()) {
+      if (this.listEl.children[index] !== row.view.el) {
+        this.listEl.insertBefore(row.view.el, this.listEl.children[index] ?? null)
+      }
+      index += 1
+    }
+    this.rows = next
   }
 
   dispose(): void {
     this.disposed = true
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
-    for (const row of this.rows) row.dispose()
-    this.rows = []
+    for (const row of this.rows.values()) row.view.dispose()
+    this.rows.clear()
     this.el.remove()
   }
 }

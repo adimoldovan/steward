@@ -1,7 +1,31 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SidebarView } from '../../src/renderer/sidebar.ts'
+import type { MenuChannel } from '../../src/main/menu.ts'
+import type { TerminalState } from '../../src/shared/session.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
+
+const menuHandlers = new Map<MenuChannel, Set<() => void>>()
+const stateHandlers = new Set<(state: TerminalState) => void>()
+
+function fireMenu(channel: MenuChannel): void {
+  for (const handler of [...(menuHandlers.get(channel) ?? [])]) handler()
+}
+
+function pushState(state: TerminalState): void {
+  for (const handler of [...stateHandlers]) handler(state)
+}
+
+/** Row identity and order, as the reconcile leaves it. */
+function rowLabels(sidebar: SidebarView): string[] {
+  return [...sidebar.el.querySelectorAll('.sidebar-row')].map(
+    (row) => row.querySelector('.sidebar-name, .sidebar-row__label')?.textContent ?? '',
+  )
+}
+
+function nameClass(sidebar: SidebarView, index: number): string {
+  return [...sidebar.el.querySelectorAll('.sidebar-name')][index]!.className
+}
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
@@ -35,6 +59,14 @@ function stubApi(overrides: {
       splitRatio: () => Promise.resolve(0.5),
       setSplitRatio: vi.fn(() => Promise.resolve()),
     },
+    menu: {
+      on: (channel, cb) => {
+        const handlers = menuHandlers.get(channel) ?? new Set()
+        menuHandlers.set(channel, handlers)
+        handlers.add(cb)
+        return () => handlers.delete(cb)
+      },
+    },
     terminals: {
       open: () => Promise.resolve(),
       attach: () => Promise.resolve({ buffered: '', alive: false }),
@@ -45,10 +77,18 @@ function stubApi(overrides: {
       setForeground: () => {},
       onData: () => () => {},
       onExit: () => () => {},
-      onState: () => () => {},
+      onState: (cb) => {
+        stateHandlers.add(cb)
+        return () => stateHandlers.delete(cb)
+      },
     },
   }
 }
+
+beforeEach(() => {
+  menuHandlers.clear()
+  stateHandlers.clear()
+})
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -223,7 +263,7 @@ describe('SidebarView', () => {
     expect(sidebar.el.querySelector('.sidebar-banner')).toBeNull()
   })
 
-  describe('keyboard navigation (⌃⌘[ / ⌃⌘])', () => {
+  describe('workspace navigation (menu:selectPrevious / menu:selectNext)', () => {
     function fixtureWithGroup(): Workspace[] {
       return [
         workspace({ id: 'a', name: 'alpha', group: 'Work' }),
@@ -232,56 +272,47 @@ describe('SidebarView', () => {
       ]
     }
 
-    function dispatch(key: '[' | ']'): void {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, metaKey: true, cancelable: true }))
-    }
-
-    it('⌃⌘] enters the list at the first selectable row when nothing is selected', async () => {
+    async function sidebarWithGroup(onSelect: (workspace: Workspace | null) => void): Promise<SidebarView> {
       vi.stubGlobal(
         'stewardx',
         stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup() }) }),
       )
-      const onSelect = vi.fn()
       const sidebar = new SidebarView(onSelect)
       await sidebar.ready
+      return sidebar
+    }
 
-      dispatch(']')
+    it('menu:selectNext enters the list at the first selectable row when nothing is selected', async () => {
+      const onSelect = vi.fn()
+      const sidebar = await sidebarWithGroup(onSelect)
+
+      fireMenu('menu:selectNext')
 
       expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }))
       sidebar.dispose()
     })
 
-    it('⌃⌘] steps to the next selectable row, skipping the group header', async () => {
-      vi.stubGlobal(
-        'stewardx',
-        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup() }) }),
-      )
+    it('menu:selectNext steps to the next selectable row, skipping the group header', async () => {
       const onSelect = vi.fn()
-      const sidebar = new SidebarView(onSelect)
-      await sidebar.ready
+      const sidebar = await sidebarWithGroup(onSelect)
 
       sidebar.el.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
       expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'a' }))
 
-      dispatch(']')
+      fireMenu('menu:selectNext')
 
       expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'b' }))
       sidebar.dispose()
     })
 
-    it('⌃⌘[ steps to the previous row and wraps at the start', async () => {
-      vi.stubGlobal(
-        'stewardx',
-        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup() }) }),
-      )
+    it('menu:selectPrevious steps to the previous row and wraps at the start', async () => {
       const onSelect = vi.fn()
-      const sidebar = new SidebarView(onSelect)
-      await sidebar.ready
+      const sidebar = await sidebarWithGroup(onSelect)
 
       sidebar.el.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
       expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'a' }))
 
-      dispatch('[')
+      fireMenu('menu:selectPrevious')
 
       expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'c' }))
       sidebar.dispose()
@@ -299,79 +330,127 @@ describe('SidebarView', () => {
       sidebar.el.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
       onSelect.mockClear()
 
-      dispatch(']')
+      fireMenu('menu:selectNext')
 
       expect(onSelect).not.toHaveBeenCalled()
       sidebar.dispose()
     })
 
-    it('ignores a chord missing one of the two modifiers', async () => {
-      vi.stubGlobal(
-        'stewardx',
-        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup() }) }),
-      )
-      const onSelect = vi.fn()
-      const sidebar = new SidebarView(onSelect)
-      await sidebar.ready
-
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', ctrlKey: true, metaKey: false }))
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', ctrlKey: false, metaKey: true }))
-
-      expect(onSelect).not.toHaveBeenCalled()
-      sidebar.dispose()
-    })
-
-    it('dispose() removes the listener', async () => {
-      vi.stubGlobal(
-        'stewardx',
-        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup() }) }),
-      )
-      const onSelect = vi.fn()
-      const sidebar = new SidebarView(onSelect)
-      await sidebar.ready
-      sidebar.dispose()
-
-      dispatch(']')
-
-      expect(onSelect).not.toHaveBeenCalled()
-    })
-
-    it('calls preventDefault() and scrolls the new row into view', async () => {
-      vi.stubGlobal(
-        'stewardx',
-        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup() }) }),
-      )
+    it('scrolls the newly selected row into view', async () => {
       const scrollSpy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
-      const sidebar = new SidebarView(() => {})
-      await sidebar.ready
+      const sidebar = await sidebarWithGroup(() => {})
 
-      const event = new KeyboardEvent('keydown', { key: ']', ctrlKey: true, metaKey: true, cancelable: true })
-      window.dispatchEvent(event)
+      fireMenu('menu:selectNext')
 
-      expect(event.defaultPrevented).toBe(true)
       expect(scrollSpy).toHaveBeenCalled()
       sidebar.dispose()
       scrollSpy.mockRestore()
     })
 
-    // Final review Minor: the listener has no editable-target guard, so a future text input
-    // (Phase 3's find widget) would have its ⌘-chords stolen.
-    it('ignores the chord when it originates from an editable element', async () => {
-      vi.stubGlobal(
-        'stewardx',
-        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup() }) }),
-      )
+    it('dispose() unsubscribes from the menu channels', async () => {
       const onSelect = vi.fn()
-      const sidebar = new SidebarView(onSelect)
-      await sidebar.ready
+      const sidebar = await sidebarWithGroup(onSelect)
+      sidebar.dispose()
 
-      const input = document.createElement('input')
-      document.body.append(input)
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: ']', ctrlKey: true, metaKey: true, bubbles: true }))
+      fireMenu('menu:selectNext')
 
       expect(onSelect).not.toHaveBeenCalled()
-      input.remove()
+    })
+  })
+
+  describe('live terminal state', () => {
+    function fixture(): Workspace[] {
+      return [
+        workspace({ id: 'a', name: 'alpha', group: 'Work' }),
+        workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
+        workspace({ id: 'b', name: 'beta' }),
+      ]
+    }
+
+    async function loaded(): Promise<SidebarView> {
+      vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture() }) }))
+      const sidebar = new SidebarView(() => {})
+      await sidebar.ready
+      return sidebar
+    }
+
+    it('moves a row from idle to running to attention', async () => {
+      const sidebar = await loaded()
+      expect(nameClass(sidebar, 0)).toContain('name-idle')
+
+      pushState({ running: ['a'], attention: [] })
+      expect(nameClass(sidebar, 0)).toContain('name-running')
+
+      // Attention wins over running (survey §6), and the workspace is both at the end of a turn.
+      pushState({ running: ['a'], attention: ['a'] })
+      expect(nameClass(sidebar, 0)).toContain('name-attention')
+
+      pushState({ running: [], attention: [] })
+      expect(nameClass(sidebar, 0)).toContain('name-idle')
       sidebar.dispose()
+    })
+
+    it('lights the group header when a member needs attention', async () => {
+      const sidebar = await loaded()
+      expect(sidebar.el.querySelector('.sidebar-row--group .sidebar-row__label')!.className).toContain('name-idle')
+
+      pushState({ running: [], attention: ['a'] })
+
+      expect(sidebar.el.querySelector('.sidebar-row--group .sidebar-row__label')!.className).toContain(
+        'name-attention',
+      )
+      sidebar.dispose()
+    })
+
+    it('reuses the row elements when a state push changes nothing', async () => {
+      const sidebar = await loaded()
+      pushState({ running: ['a'], attention: [] })
+      const before = [...sidebar.el.querySelectorAll('.sidebar-row')]
+
+      pushState({ running: ['a'], attention: [] })
+
+      const after = [...sidebar.el.querySelectorAll('.sidebar-row')]
+      expect(after).toHaveLength(before.length)
+      for (const [index, row] of after.entries()) expect(row).toBe(before[index])
+      sidebar.dispose()
+    })
+
+    it('recreates only the rows whose state changed', async () => {
+      const sidebar = await loaded()
+      const before = [...sidebar.el.querySelectorAll('.sidebar-row')]
+
+      pushState({ running: ['a1'], attention: [] })
+
+      const after = [...sidebar.el.querySelectorAll('.sidebar-row')]
+      expect(after[0]).toBe(before[0])
+      expect(after[1]).toBe(before[1])
+      expect(after[2]).not.toBe(before[2])
+      expect(after[3]).toBe(before[3])
+      sidebar.dispose()
+    })
+
+    it('keeps the rows in the exact expected order after a reconcile', async () => {
+      const sidebar = await loaded()
+
+      pushState({ running: ['b'], attention: ['a1'] })
+
+      expect(rowLabels(sidebar)).toEqual(['Work (1)', 'alpha', 'fix', 'beta'])
+      expect([...sidebar.el.querySelectorAll('.sidebar-row')].map((row) => row.className)).toEqual([
+        'sidebar-row sidebar-row--group',
+        'sidebar-row sidebar-row--workspace',
+        'sidebar-row sidebar-row--worktree',
+        'sidebar-row sidebar-row--workspace',
+      ])
+      sidebar.dispose()
+    })
+
+    it('dispose() unsubscribes from the state feed', async () => {
+      const sidebar = await loaded()
+      sidebar.dispose()
+
+      pushState({ running: ['a'], attention: [] })
+
+      expect(sidebar.el.querySelectorAll('.sidebar-row')).toHaveLength(0)
     })
   })
 })
