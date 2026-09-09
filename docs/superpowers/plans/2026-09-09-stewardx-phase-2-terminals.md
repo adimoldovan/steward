@@ -762,7 +762,7 @@ The acceptance walk, minus talking to a real Claude:
 - `npm run verify:pty` prints the success line.
 - `npm run test:e2e` passes, including the mouse assertion, when the controller runs it.
 - `git diff` against the Swift tree is empty.
-- `package.json` lists exactly four shipped dependencies and eight dev dependencies.
+- `package.json` lists exactly four shipped dependencies and seven dev dependencies.
 - Manually, by the user and not by an agent: pick a workspace, talk to Claude in the top
   pane, run `git status` in the bottom one, switch away and back with ⌃⌘] and ⌃⌘[, and
   drive a Claude Code menu with the mouse.
