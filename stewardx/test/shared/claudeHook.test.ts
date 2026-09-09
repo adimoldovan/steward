@@ -1,26 +1,28 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { HOOK_SETTINGS } from '../../src/shared/claudeHook.ts'
+import { hookSettings } from '../../src/shared/claudeHook.ts'
 
 /**
  * Ports `StewardTests/ClaudeSpaceStoreTests.swift:115-181`: the hook is a shell pipeline, and
  * the only way to prove it behaves is to run the real thing under `/bin/sh -c`.
  */
-function hookCommand(): string {
-  const parsed = JSON.parse(HOOK_SETTINGS) as {
+function hookCommand(root: string): string {
+  const parsed = JSON.parse(hookSettings(root)) as {
     hooks: { SessionStart: [{ hooks: [{ command: string }] }] }
   }
   return parsed.hooks.SessionStart[0].hooks[0].command
 }
 
 let home: string
+let root: string
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'stewardx-hook-'))
   expect(home.startsWith(tmpdir())).toBe(true)
+  root = join(home, 'config', 'claude-sessions')
 })
 
 afterEach(() => {
@@ -30,8 +32,8 @@ afterEach(() => {
 function runHook(payload: string, spaceID: string | undefined): string | null {
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home }
   if (spaceID !== undefined) env.STEWARDX_SPACE_ID = spaceID
-  execFileSync('/bin/sh', ['-c', hookCommand()], { input: payload, env })
-  const sidecar = join(home, '.config/stewardx/claude-sessions', spaceID ?? '', 'live-session')
+  execFileSync('/bin/sh', ['-c', hookCommand(root)], { input: payload, env })
+  const sidecar = join(root, spaceID ?? '', 'live-session')
   try {
     return readFileSync(sidecar, 'utf8')
   } catch {
@@ -40,6 +42,18 @@ function runHook(payload: string, spaceID: string | undefined): string | null {
 }
 
 describe('the SessionStart hook pipeline', () => {
+  it('writes to the root it was built with, not to a path rebuilt from $HOME', () => {
+    const sid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+    expect(runHook(JSON.stringify({ session_id: sid }), 'wt1')).toBe(sid)
+    expect(existsSync(join(home, '.config'))).toBe(false)
+  })
+
+  it('quotes a root holding a single quote', () => {
+    root = join(home, "it's", 'claude-sessions')
+    const sid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+    expect(runHook(JSON.stringify({ session_id: sid }), 'wt1')).toBe(sid)
+  })
+
   it('writes the session_id from a SessionStart payload to the sidecar', () => {
     const sid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
     const payload = JSON.stringify({ session_id: sid, source: 'startup' })

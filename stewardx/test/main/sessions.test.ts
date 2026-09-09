@@ -341,6 +341,13 @@ describe('attention', () => {
     expect(manager.state().attention).toEqual([])
   })
 
+  it('ignores a BEL from a pane that has already exited', () => {
+    const { manager, recorded } = opened()
+    claudePty(recorded).finish()
+    claudePty(recorded).emit('\u0007')
+    expect(manager.state().attention).toEqual([])
+  })
+
   it('survives the pane stopping', () => {
     const { manager, recorded } = opened()
     claudePty(recorded).emit('\u0007')
@@ -382,6 +389,34 @@ describe('attach, write, resize and teardown', () => {
     expect(() => manager.write(sessionKey('nope', 'shell'), 'x')).not.toThrow()
     expect(() => manager.resize(sessionKey('nope', 'shell'), 80, 24)).not.toThrow()
     expect(() => manager.restart(sessionKey('nope', 'shell'))).not.toThrow()
+  })
+
+  it('does not write the auto-run line into a pane that has already exited', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace())
+    claudePty(recorded).finish()
+    claudePty(recorded).emit('% ')
+    expect(claudePty(recorded).writes).toEqual([])
+    expect(manager.state().running).toEqual(['a'])
+  })
+
+  it('drops a payload that is not a string and a dimension node-pty would reject', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace())
+    const key = sessionKey('a', 'shell')
+    manager.write(key, null as unknown as string)
+    for (const [cols, rows] of [
+      [Number.NaN, Number.NaN],
+      [Number.POSITIVE_INFINITY, 24],
+      [0, 0],
+      [80, -1],
+    ]) {
+      manager.resize(key, cols as number, rows as number)
+    }
+    expect(shellPty(recorded).writes).toEqual([])
+    expect(shellPty(recorded).resizes).toEqual([])
   })
 
   it('forwards writes and resizes to the right pane', () => {

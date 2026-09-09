@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { encodeProjectPath } from '../shared/claudeCommand.ts'
-import { HOOK_SETTINGS } from '../shared/claudeHook.ts'
+import { hookSettings } from '../shared/claudeHook.ts'
 import { configDir } from './paths.ts'
 
 /**
@@ -83,14 +83,15 @@ export function removeSpace(id: string): void {
  */
 export function installHook(): string | null {
   const path = settingsFile()
+  const content = hookSettings(root())
   try {
     mkdirSync(root(), { recursive: true })
-    if (readFileSync(path, 'utf8') === HOOK_SETTINGS) return path
+    if (readFileSync(path, 'utf8') === content) return path
   } catch {
     // Absent or unreadable: fall through and write it.
   }
   try {
-    writeFileSync(path, HOOK_SETTINGS, 'utf8')
+    writeFileSync(path, content, 'utf8')
     return path
   } catch {
     return null

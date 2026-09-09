@@ -15,10 +15,6 @@ function validKey(key: unknown): key is SessionKey {
   return typeof key === 'string' && parseSessionKey(key) !== null
 }
 
-function validDimension(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-}
-
 /** Returns the session manager so the app can dispose it on quit. */
 export function registerHandlers(): SessionManager {
   ipcMain.handle('workspaces:read', () => readWorkspaces())
@@ -46,11 +42,13 @@ export function registerHandlers(): SessionManager {
   ipcMain.handle('terminals:restart', (_event, key: unknown) => {
     if (validKey(key)) sessions.restart(key)
   })
+  // The casts below are unchecked on purpose: SessionManager validates the payload and the
+  // dimensions itself, so every caller is covered, not only this one.
   ipcMain.on('terminals:write', (_event, key: unknown, data: unknown) => {
-    if (validKey(key) && typeof data === 'string') sessions.write(key, data)
+    if (validKey(key)) sessions.write(key, data as string)
   })
   ipcMain.on('terminals:resize', (_event, key: unknown, cols: unknown, rows: unknown) => {
-    if (validKey(key) && validDimension(cols) && validDimension(rows)) sessions.resize(key, cols, rows)
+    if (validKey(key)) sessions.resize(key, cols as number, rows as number)
   })
   ipcMain.on('terminals:setForeground', (_event, workspaceID: unknown) => {
     if (typeof workspaceID === 'string' || workspaceID === null) sessions.setForeground(workspaceID)

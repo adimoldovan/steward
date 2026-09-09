@@ -73,8 +73,16 @@ function newPane(): Pane {
   return { buffer: new OutputBuffer(), pty: null, generation: 0, sawOutput: false }
 }
 
-function sameList(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((value, index) => value === b[index])
+/** Both lists are duplicate-free, so equal length plus containment means equal sets. */
+function sameSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false
+  const members = new Set(b)
+  return a.every((value) => members.has(value))
+}
+
+/** node-pty throws on a non-finite or non-positive dimension. */
+function isDimension(value: number): boolean {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
 }
 
 /**
@@ -122,10 +130,12 @@ export class SessionManager {
   }
 
   write(key: SessionKey, data: string): void {
+    if (typeof data !== 'string') return
     this.pane(key)?.pty?.write(data)
   }
 
   resize(key: SessionKey, cols: number, rows: number): void {
+    if (!isDimension(cols) || !isDimension(rows)) return
     this.pane(key)?.pty?.resize(cols, rows)
   }
 
@@ -221,6 +231,9 @@ export class SessionManager {
 
     pty.onExit(({ exitCode }) => {
       if (pane.generation !== generation) return
+      // Disarm the onData closure above: a pty that has exited must not still write the auto-run
+      // line or ring the sidebar.
+      pane.generation += 1
       pane.pty = null
       this.exitListener?.(key, exitCode)
       this.publishIfChanged()
@@ -250,7 +263,7 @@ export class SessionManager {
 
   private publishIfChanged(): void {
     const state = this.state()
-    if (sameList(state.running, this.published.running) && sameList(state.attention, this.published.attention)) return
+    if (sameSet(state.running, this.published.running) && sameSet(state.attention, this.published.attention)) return
     this.published = state
     this.publish(state)
   }
