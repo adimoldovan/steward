@@ -2,4 +2,20 @@ Always work in the main branch when on the primary worktree, or in the current b
 
 @README.md
 
+This repo holds two apps while the rewrite runs (see
+`docs/superpowers/specs/2026-09-08-stewardx-rewrite-design.md`):
+
+- **Steward** — the frozen SwiftUI app at the repo root. Build with `./build-and-run.sh`,
+  test with `xcodebuild test -scheme Steward -destination 'platform=macOS' -skipPackagePluginValidation`.
+  Change it only to fix something that blocks daily use.
+- **StewardX** — the Electron rewrite in `stewardx/`. Build and run with `./stewardx/run.sh`,
+  test with `cd stewardx && npm test`. New work goes here.
+
+StewardX keeps a hard budget on **shipped** dependencies — five, listed in the design doc —
+and no UI framework. Build and test tooling is not rationed. Do not add a shipped
+dependency without changing that doc first.
+
+`npm test` (Vitest) is safe to run any time. `npm run test:e2e` (Playwright) launches the
+real app window, so treat it like `StewardUITests`: only when asked.
+
 Avoid running the UI tests (the `StewardUITests` scheme) — XCUITest launches the app GUI and can disturb me or other agents sharing this machine.

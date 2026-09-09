@@ -1,5 +1,11 @@
 # Steward
 
+## Rewrite in progress
+
+Steward is being rewritten as StewardX, an Electron/TypeScript app in `stewardx/`. See
+`docs/superpowers/specs/2026-09-08-stewardx-rewrite-design.md` for the design, and branch
+`steward-native` for the work in progress.
+
 Steward is a command center for AI-assisted projects. Each project opens as a single
 **workspace** window that brings together everything you'd otherwise juggle across separate
 apps — the AI agent's terminal, a shell, a file browser, and a code/text viewer — all rooted

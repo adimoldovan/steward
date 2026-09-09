@@ -1,0 +1,35 @@
+import { app, BrowserWindow } from 'electron'
+import { join } from 'node:path'
+
+// esbuild bundles this file to CJS (see esbuild.mjs); import.meta.url is unavailable there,
+// so __dirname (native to the CJS wrapper) stands in for it.
+const here = __dirname
+const isDev = !app.isPackaged
+
+app.setName(isDev ? 'StewardX Dev' : 'StewardX')
+
+function createWindow(): void {
+  const window = new BrowserWindow({
+    width: 1600,
+    height: 1000,
+    titleBarStyle: 'hiddenInset',
+    backgroundColor: '#1f1f1f',
+    webPreferences: {
+      preload: join(here, '..', 'preload', 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  })
+  void window.loadFile(join(here, '..', 'renderer', 'index.html'))
+}
+
+void app.whenReady().then(() => {
+  createWindow()
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})
