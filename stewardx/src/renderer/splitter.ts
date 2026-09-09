@@ -19,6 +19,8 @@ export function clampRatio(ratio: number, height: number): number {
 export class SplitterView implements View {
   readonly el: HTMLElement
   private readonly divider: HTMLElement
+  private readonly observer: ResizeObserver
+  /** What the user asked for. What is applied is this, clamped to the height of the moment. */
   private ratio: number
   private dragging = false
 
@@ -39,6 +41,14 @@ export class SplitterView implements View {
       onPointercancel: this.onPointerUp as EventListener,
     })
     this.el = h('div', { class: 'splitter' }, top, this.divider, bottom)
+    this.observer = new ResizeObserver(() => this.apply())
+    this.observer.observe(this.el)
+    this.apply()
+  }
+
+  /** For a ratio that arrives after construction — the persisted one, read over IPC. */
+  setRatio(ratio: number): void {
+    this.ratio = ratio
     this.apply()
   }
 
@@ -65,10 +75,12 @@ export class SplitterView implements View {
   }
 
   private apply(): void {
-    this.el.style.gridTemplateRows = rowsTemplate(this.ratio)
+    const height = this.el.getBoundingClientRect().height
+    this.el.style.gridTemplateRows = rowsTemplate(clampRatio(this.ratio, height))
   }
 
   dispose(): void {
+    this.observer.disconnect()
     this.el.remove()
   }
 }

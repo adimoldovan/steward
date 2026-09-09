@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { OutputBuffer } from '../../src/main/pty.ts'
+import { binaryBytes, OutputBuffer } from '../../src/main/pty.ts'
 
 const CAP_BYTES = 256 * 1024
 
@@ -40,5 +40,18 @@ describe('OutputBuffer', () => {
     expect(Buffer.byteLength(result, 'utf8')).toBeLessThanOrEqual(CAP_BYTES)
     expect(result).not.toContain('�')
     expect(result).toBe('a'.repeat(CAP_BYTES - 2))
+  })
+})
+
+describe('binaryBytes', () => {
+  it('keeps one byte per char code, where a utf-8 encode would double the high ones', () => {
+    // an X10 mouse report for a click at column 96, row 10
+    const report = '\u001b[M \u0080*'
+    expect([...binaryBytes(report)]).toEqual([27, 91, 77, 32, 128, 42])
+    expect(Buffer.byteLength(report, 'utf8')).toBe(7)
+  })
+
+  it('leaves an all-ascii payload alone', () => {
+    expect(binaryBytes('\u001b[<0;4;11M').toString('utf8')).toBe('\u001b[<0;4;11M')
   })
 })

@@ -52,7 +52,9 @@ export class WorkspacePanesView implements View {
     // Mounted before the session round trip, so the panes draw and take focus straight away.
     claude.mount()
     shell.mount()
-    void this.start(workspace.id, generation)
+    this.start(workspace.id, generation).catch((error: unknown) => {
+      console.warn('Failed to open the workspace terminals', error)
+    })
   }
 
   focusPane(pane: PaneKind): void {
@@ -71,11 +73,16 @@ export class WorkspacePanesView implements View {
   private readonly onWindowFocus = (): void => window.stewardx.terminals.setForeground(this.workspaceID)
 
   private async loadRatio(): Promise<void> {
+    let ratio: number
     try {
-      this.ratio = await window.stewardx.uiState.splitRatio()
+      ratio = await window.stewardx.uiState.splitRatio()
     } catch (error) {
       console.warn('Failed to read the split ratio', error)
+      return
     }
+    this.ratio = ratio
+    // A selection can land before this read resolves, leaving a splitter built at the default.
+    this.splitter?.setRatio(ratio)
   }
 
   private saveRatio(ratio: number): void {

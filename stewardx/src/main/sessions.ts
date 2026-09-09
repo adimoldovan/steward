@@ -134,19 +134,27 @@ export class SessionManager {
     this.pane(key)?.pty?.write(data)
   }
 
+  /** For payloads that are bytes rather than text — xterm's X10 mouse reports. */
+  writeBinary(key: SessionKey, data: string): void {
+    if (typeof data !== 'string') return
+    this.pane(key)?.pty?.writeBinary(data)
+  }
+
   resize(key: SessionKey, cols: number, rows: number): void {
     if (!isDimension(cols) || !isDimension(rows)) return
     this.pane(key)?.pty?.resize(cols, rows)
   }
 
-  restart(key: SessionKey): void {
+  /** Returns whether the pane came back alive: a spawn whose pre-flight fails leaves it dead. */
+  restart(key: SessionKey): boolean {
     const parsed = parseSessionKey(key)
-    if (parsed === null) return
+    if (parsed === null) return false
     const session = this.sessions.get(parsed.workspaceID)
-    if (session === undefined) return
+    if (session === undefined) return false
     this.killPane(session.panes[parsed.pane])
     this.spawnPane(session, parsed.pane)
     this.publishIfChanged()
+    return session.panes[parsed.pane].pty !== null
   }
 
   /** Kills both panes and drops the entry — the delete path, not the idle path. */

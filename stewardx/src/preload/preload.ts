@@ -27,9 +27,12 @@ const api = {
       ipcRenderer.invoke('terminals:attach', key),
     // send, not invoke: these run on every keystroke and every drag frame.
     write: (key: SessionKey, data: string): void => ipcRenderer.send('terminals:write', key, data),
+    // Bytes, not text: the main side writes them to the pty without a utf-8 encode.
+    writeBinary: (key: SessionKey, data: string): void => ipcRenderer.send('terminals:writeBinary', key, data),
     resize: (key: SessionKey, cols: number, rows: number): void =>
       ipcRenderer.send('terminals:resize', key, cols, rows),
-    restart: (key: SessionKey): Promise<void> => ipcRenderer.invoke('terminals:restart', key),
+    /** Resolves to whether the pane came back alive. */
+    restart: (key: SessionKey): Promise<boolean> => ipcRenderer.invoke('terminals:restart', key),
     setForeground: (workspaceID: string | null): void =>
       ipcRenderer.send('terminals:setForeground', workspaceID),
     onData: (cb: (key: SessionKey, data: string) => void): (() => void) => {

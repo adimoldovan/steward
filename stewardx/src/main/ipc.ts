@@ -50,13 +50,14 @@ export function registerHandlers(): SessionManager {
   ipcMain.handle('terminals:attach', (_event, key: unknown) =>
     validKey(key) ? sessions.attach(key) : { buffered: '', alive: false },
   )
-  ipcMain.handle('terminals:restart', (_event, key: unknown) => {
-    if (validKey(key)) sessions.restart(key)
-  })
+  ipcMain.handle('terminals:restart', (_event, key: unknown) => validKey(key) && sessions.restart(key))
   // The casts below are unchecked on purpose: SessionManager validates the payload and the
   // dimensions itself, so every caller is covered, not only this one.
   ipcMain.on('terminals:write', (_event, key: unknown, data: unknown) => {
     if (validKey(key)) sessions.write(key, data as string)
+  })
+  ipcMain.on('terminals:writeBinary', (_event, key: unknown, data: unknown) => {
+    if (validKey(key)) sessions.writeBinary(key, data as string)
   })
   ipcMain.on('terminals:resize', (_event, key: unknown, cols: unknown, rows: unknown) => {
     if (validKey(key)) sessions.resize(key, cols as number, rows as number)

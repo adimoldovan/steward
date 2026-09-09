@@ -6,6 +6,8 @@ export interface PtyLike {
   onData(cb: (data: string) => void): void
   onExit(cb: (event: { exitCode: number }) => void): void
   write(data: string): void
+  /** Writes `data` as one byte per char code rather than as utf-8 text. */
+  writeBinary(data: string): void
   resize(cols: number, rows: number): void
   kill(): void
 }
@@ -31,6 +33,15 @@ function nodePtySpawn(): typeof ptySpawn {
   return cachedSpawn
 }
 
+/**
+ * xterm's X10 mouse reports carry one byte per char code, and a utf-8 encode turns every byte
+ * above 127 into two — a click past column 95 would arrive as a click somewhere else plus a
+ * stray keystroke. This is the byte-for-byte route.
+ */
+export function binaryBytes(data: string): Buffer {
+  return Buffer.from(data, 'binary')
+}
+
 /** The only place under src/ that loads node-pty. (verify-pty.mjs also does, deliberately — it exists to prove the native build works.) */
 export const defaultSpawn: SpawnPty = (file, args, options) => {
   const pty = nodePtySpawn()(file, args, { cwd: options.cwd, env: options.env, cols: options.cols, rows: options.rows })
@@ -39,6 +50,9 @@ export const defaultSpawn: SpawnPty = (file, args, options) => {
     onData: (cb) => pty.onData(cb),
     onExit: (cb) => pty.onExit(cb),
     write: (data) => pty.write(data),
+    // node-pty types `write` as string-only but hands the value straight to a stream, which takes
+    // a Buffer as the raw bytes it is.
+    writeBinary: (data) => pty.write(binaryBytes(data) as unknown as string),
     resize: (cols, rows) => pty.resize(cols, rows),
     kill: () => pty.kill(),
   }

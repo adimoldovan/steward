@@ -13,6 +13,7 @@ const SESSION_ID = '11111111-1111-4111-8111-111111111111'
 
 class FakePty implements PtyLike {
   readonly writes: string[] = []
+  readonly binaryWrites: string[] = []
   readonly resizes: Array<{ cols: number; rows: number }> = []
   killed = false
   private data: ((data: string) => void) | null = null
@@ -30,6 +31,10 @@ class FakePty implements PtyLike {
 
   write(data: string): void {
     this.writes.push(data)
+  }
+
+  writeBinary(data: string): void {
+    this.binaryWrites.push(data)
   }
 
   resize(cols: number, rows: number): void {
@@ -482,6 +487,28 @@ describe('data and exit listeners', () => {
     shellPty(recorded).finish(3)
     expect(data).toEqual([[sessionKey('a', 'claude'), 'hi']])
     expect(exits).toEqual([[sessionKey('a', 'shell'), 3]])
+  })
+
+  it('sends a binary payload down the byte-preserving route, not the text one', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace())
+    // an X10 mouse report for a click at column 96: the middle byte is above 127
+    const report = '\u001b[M \u0080*'
+    manager.writeBinary(sessionKey('a', 'claude'), report)
+    expect(claudePty(recorded).binaryWrites).toEqual([report])
+    expect(claudePty(recorded).writes).toEqual([])
+  })
+
+  it('reports a restart that could not spawn as dead, so the pane can offer the key again', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace())
+    expect(manager.restart(sessionKey('a', 'claude'))).toBe(true)
+
+    rmSync(temp, { recursive: true, force: true })
+    expect(manager.restart(sessionKey('a', 'claude'))).toBe(false)
+    expect(manager.restart(sessionKey('nope', 'claude'))).toBe(false)
   })
 
   it('reports a spawn failure as pane content, so an attached renderer sees it', () => {

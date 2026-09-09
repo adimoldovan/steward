@@ -1,21 +1,38 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clampRatio, rowsTemplate, SplitterView } from '../../src/renderer/splitter.ts'
 
 const HEIGHT = 600
 const DIVIDER = 6
 const MIN_RATIO = 120 / (HEIGHT - DIVIDER)
 
-/** happy-dom does no layout, so the container's geometry is injected rather than measured. */
-function mount(ratio: number, onCommit: (ratio: number) => void = () => {}): SplitterView {
+/** happy-dom does no layout, so both the container's geometry and its resizes are injected. */
+const resizeCallbacks: Array<() => void> = []
+
+class FakeResizeObserver {
+  constructor(private readonly callback: () => void) {}
+  observe(): void {
+    resizeCallbacks.push(this.callback)
+  }
+  disconnect(): void {
+    const index = resizeCallbacks.indexOf(this.callback)
+    if (index !== -1) resizeCallbacks.splice(index, 1)
+  }
+}
+
+function resizeTo(splitter: SplitterView, height: number): void {
+  splitter.el.getBoundingClientRect = () => ({ top: 0, left: 0, height, width: 800 }) as DOMRect
+  for (const callback of resizeCallbacks) callback()
+}
+
+function mount(ratio: number, onCommit: (ratio: number) => void = () => {}, height = HEIGHT): SplitterView {
   const splitter = new SplitterView(
     document.createElement('div'),
     document.createElement('div'),
     ratio,
     onCommit,
   )
-  splitter.el.getBoundingClientRect = () =>
-    ({ top: 0, left: 0, height: HEIGHT, width: 800 }) as DOMRect
   document.body.append(splitter.el)
+  resizeTo(splitter, height)
   return splitter
 }
 
@@ -43,7 +60,13 @@ function topFraction(splitter: SplitterView): number {
 }
 
 beforeEach(() => {
+  resizeCallbacks.length = 0
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   document.body.replaceChildren()
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
 })
 
 describe('rowsTemplate', () => {
@@ -94,6 +117,32 @@ describe('SplitterView', () => {
     const splitter = mount(0.5)
     drag(splitter, 300, 1200)
     expect(topFraction(splitter)).toBeCloseTo(1 - MIN_RATIO, 10)
+  })
+
+  it('keeps the minimum when the container shrinks under a legal ratio', () => {
+    const splitter = mount(0.9, () => {}, 1400)
+    expect(topFraction(splitter)).toBe(0.9)
+
+    resizeTo(splitter, 300)
+    // the bottom pane is the one at its minimum now, so the top keeps the rest
+    expect(topFraction(splitter)).toBeCloseTo(1 - 120 / (300 - DIVIDER), 10)
+  })
+
+  it('restores the asked-for ratio when the container grows back', () => {
+    const splitter = mount(0.9, () => {}, 1400)
+    resizeTo(splitter, 300)
+    resizeTo(splitter, 1400)
+    expect(topFraction(splitter)).toBe(0.9)
+  })
+
+  it('clamps a stored ratio the container cannot honour, without a drag', () => {
+    expect(topFraction(mount(0.999))).toBeCloseTo(1 - MIN_RATIO, 10)
+  })
+
+  it('applies a ratio that arrives after construction', () => {
+    const splitter = mount(0.5)
+    splitter.setRatio(0.25)
+    expect(splitter.el.style.gridTemplateRows).toBe('0.25fr 6px 0.75fr')
   })
 
   it('commits the ratio once, on release', () => {

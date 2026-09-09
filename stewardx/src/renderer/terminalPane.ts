@@ -2,6 +2,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { h, type View } from './dom.ts'
+import { pendingAfterReplay } from './replay.ts'
 import type { SessionKey } from '../shared/session.ts'
 
 const EXIT_NOTICE = '\r\n[process exited — press ⏎ to restart]\r\n'
@@ -22,6 +23,7 @@ export class TerminalPaneView implements View {
   private readonly disposers: Array<() => void> = []
   private frame: number | null = null
   private exited = false
+  private restarting = false
   private disposed = false
 
   constructor(private readonly key: SessionKey) {
@@ -51,19 +53,33 @@ export class TerminalPaneView implements View {
 
   /** Call once the session exists: replays what the pty has already printed, then follows it live. */
   async start(): Promise<void> {
-    const { buffered, alive } = await window.stewardx.terminals.attach(this.key)
-    if (this.disposed) return
-    if (buffered !== '') this.term.write(buffered)
+    // Subscribed before the snapshot is asked for, so a chunk emitted while the reply is in flight
+    // reaches a listener instead of nobody. Held rather than written, because it belongs after the
+    // replay; the overlap with the snapshot is dropped when the two are joined.
+    let held: string | null = ''
+    let heldExit = false
     const offData = window.stewardx.terminals.onData((key, data) => {
-      if (key === this.key) this.term.write(data)
+      if (key !== this.key) return
+      if (held === null) this.term.write(data)
+      else held += data
     })
     const offExit = window.stewardx.terminals.onExit((key) => {
-      if (key === this.key) this.markExited()
+      if (key !== this.key) return
+      // The notice belongs after the replay, not on top of it.
+      if (held === null) this.markExited()
+      else heldExit = true
     })
     this.disposers.push(offData, offExit)
+
+    const { buffered, alive } = await window.stewardx.terminals.attach(this.key)
+    if (this.disposed) return
+    const pending = pendingAfterReplay(buffered, held)
+    held = null
+    if (buffered !== '') this.term.write(buffered)
+    if (pending !== '') this.term.write(pending)
     // A pane whose pre-flight failed is never re-spawned by `open` (survey §1), so the restart
     // affordance has to be reachable from a pty that never existed, not only from one that died.
-    if (!alive) this.markExited()
+    if (!alive || heldExit) this.markExited()
     // The replayed buffer can leave a full-screen program mid-repaint; SIGWINCH is what redraws it.
     this.fitNow()
   }
@@ -80,13 +96,9 @@ export class TerminalPaneView implements View {
     window.stewardx.terminals.write(this.key, data)
   }
 
-  /**
-   * X10 mouse reports come out here rather than on `onData`. A byte above 127 — a click past
-   * column 95 — is utf-8 encoded by the main-side write and lands wrong; SGR mode, which every
-   * program that matters here negotiates, is pure ASCII and takes the `onData` path.
-   */
+  /** X10 mouse reports come out here rather than on `onData`, as bytes rather than text. */
   private readonly onBinary = (data: string): void => {
-    if (!this.exited) window.stewardx.terminals.write(this.key, data)
+    if (!this.exited) window.stewardx.terminals.writeBinary(this.key, data)
   }
 
   /** Claude Code reads ESC-then-CR as "newline, don't submit"; nothing else produces one. */
@@ -106,10 +118,22 @@ export class TerminalPaneView implements View {
     this.term.write(EXIT_NOTICE)
   }
 
+  /**
+   * `exited` is cleared only once the pty is back, so keystrokes in between cannot vanish into a
+   * dead pane — and a restart that fails its pre-flight again (an unmounted volume) leaves the
+   * pane exited, with the notice repeated, rather than inert.
+   */
   private async restart(): Promise<void> {
-    this.exited = false
-    await window.stewardx.terminals.restart(this.key)
+    if (this.restarting) return
+    this.restarting = true
+    const alive = await window.stewardx.terminals.restart(this.key)
+    this.restarting = false
     if (this.disposed) return
+    if (!alive) {
+      this.term.write(EXIT_NOTICE)
+      return
+    }
+    this.exited = false
     this.fitNow()
   }
 
