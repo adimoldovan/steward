@@ -97,7 +97,15 @@ export function jsonPrepass(text: string): string {
 function decodeWorkspace(raw: unknown): Workspace | null {
   if (typeof raw !== 'object' || raw === null) return null
   const record = raw as Record<string, unknown>
-  const { id, name, path, parentID: rawParentID, group: rawGroup, archivedAt: rawArchivedAt } = record
+  const {
+    id,
+    name,
+    path,
+    parentID: rawParentID,
+    group: rawGroup,
+    archivedAt: rawArchivedAt,
+    plainWorktree: rawPlainWorktree,
+  } = record
   if (typeof id !== 'string' || typeof name !== 'string' || typeof path !== 'string') return null
 
   if (rawParentID !== undefined && rawParentID !== null && typeof rawParentID !== 'string') return null
@@ -117,7 +125,12 @@ function decodeWorkspace(raw: unknown): Workspace | null {
   const archivedAt =
     typeof rawArchivedAt === 'string' || typeof rawArchivedAt === 'number' ? rawArchivedAt : null
 
-  return { id, name, path, parentID, group, archivedAt }
+  if (rawPlainWorktree !== undefined && rawPlainWorktree !== null && typeof rawPlainWorktree !== 'boolean') {
+    return null
+  }
+  const plainWorktree = rawPlainWorktree === true
+
+  return { id, name, path, parentID, group, archivedAt, plainWorktree }
 }
 
 function loadError(path: string, message: string): DecodeResult {

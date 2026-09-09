@@ -11,6 +11,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
     parentID: null,
     group: null,
     archivedAt: null,
+    plainWorktree: false,
     ...overrides,
   }
 }
@@ -19,19 +20,34 @@ describe('groupHeaderRow', () => {
   it('shows the name and count, chevron-right when folded', () => {
     const item: SidebarItem = { kind: 'group', name: 'Work', count: 2, needsAttention: false, firstRootID: 'a', id: 'steward.group:Work' }
     const onToggle = vi.fn()
-    const row = groupHeaderRow(item, { collapsed: true, onToggle })
+    const row = groupHeaderRow(item, { collapsed: true, needsAttention: false, onToggle })
     expect(row.el.textContent).toContain('Work (2)')
     expect(row.el.querySelector('.codicon-chevron-right')).not.toBeNull()
     expect(row.el.querySelector('.codicon-chevron-down')).toBeNull()
+    expect(row.el.querySelector('.name-idle')).not.toBeNull()
   })
 
   it('flips to chevron-down when open, and toggling calls back', () => {
     const item: SidebarItem = { kind: 'group', name: 'Work', count: 2, needsAttention: false, firstRootID: 'a', id: 'steward.group:Work' }
     const onToggle = vi.fn()
-    const row = groupHeaderRow(item, { collapsed: false, onToggle })
+    const row = groupHeaderRow(item, { collapsed: false, needsAttention: false, onToggle })
     expect(row.el.querySelector('.codicon-chevron-down')).not.toBeNull()
     row.el.dispatchEvent(new Event('click', { bubbles: true }))
     expect(onToggle).toHaveBeenCalledOnce()
+  })
+
+  it('carries the attention name-style class when needsAttention is set', () => {
+    const item: SidebarItem = { kind: 'group', name: 'Work', count: 2, needsAttention: true, firstRootID: 'a', id: 'steward.group:Work' }
+    const row = groupHeaderRow(item, { collapsed: true, needsAttention: true, onToggle: vi.fn() })
+    expect(row.el.querySelector('.name-attention')).not.toBeNull()
+  })
+
+  it('is focusable via keyboard', () => {
+    const row = groupHeaderRow(
+      { kind: 'group', name: 'Work', count: 2, needsAttention: false, firstRootID: 'a', id: 'steward.group:Work' },
+      { collapsed: true, needsAttention: false, onToggle: vi.fn() },
+    )
+    expect(row.el.getAttribute('tabindex')).toBe('0')
   })
 })
 
@@ -59,29 +75,48 @@ describe('workspaceRow', () => {
     row.el.dispatchEvent(new Event('click', { bubbles: true }))
     expect(onSelect).toHaveBeenCalledOnce()
   })
+
+  it('is focusable via keyboard', () => {
+    const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
+    const row = workspaceRow(item, { selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn() })
+    expect(row.el.getAttribute('tabindex')).toBe('0')
+  })
 })
 
 describe('worktreeRow', () => {
-  it('shows the primary label from worktreeLabels, using the directory name', () => {
+  // section 8: git-backed is the default, plain (`square.on.square`) is the exception.
+  it('uses the git-branch codicon for a git-backed worktree', () => {
     const item: SidebarItem = {
       kind: 'worktree',
-      workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
+      workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a', plainWorktree: false }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, isGitRepo: true, style: 'idle', onSelect: vi.fn() })
+    const row = worktreeRow(item, { selected: false, style: 'idle', onSelect: vi.fn() })
     expect(row.el.textContent).toContain('fix-thing')
     expect(row.el.querySelector('.codicon-git-branch')).not.toBeNull()
+    expect(row.el.querySelector('.codicon-files')).toBeNull()
     expect(row.el.querySelector('.name-idle')).not.toBeNull()
   })
 
-  it('uses the files codicon for a non-git worktree', () => {
+  it('uses the files codicon for a plain worktree', () => {
+    const item: SidebarItem = {
+      kind: 'worktree',
+      workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a', plainWorktree: true }),
+      id: 'a1',
+    }
+    const row = worktreeRow(item, { selected: false, style: 'attention', onSelect: vi.fn() })
+    expect(row.el.querySelector('.codicon-files')).not.toBeNull()
+    expect(row.el.querySelector('.codicon-git-branch')).toBeNull()
+    expect(row.el.querySelector('.name-attention')).not.toBeNull()
+  })
+
+  it('is focusable via keyboard', () => {
     const item: SidebarItem = {
       kind: 'worktree',
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, isGitRepo: false, style: 'attention', onSelect: vi.fn() })
-    expect(row.el.querySelector('.codicon-files')).not.toBeNull()
-    expect(row.el.querySelector('.name-attention')).not.toBeNull()
+    const row = worktreeRow(item, { selected: false, style: 'idle', onSelect: vi.fn() })
+    expect(row.el.getAttribute('tabindex')).toBe('0')
   })
 })

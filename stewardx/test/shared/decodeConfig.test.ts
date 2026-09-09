@@ -74,6 +74,7 @@ describe('decodeWorkspaceFile', () => {
       parentID: null,
       group: 'Work',
       archivedAt: null,
+      plainWorktree: false,
     })
     expect(result.workspaces[1]).toEqual({
       id: 'notes',
@@ -82,6 +83,7 @@ describe('decodeWorkspaceFile', () => {
       parentID: null,
       group: null,
       archivedAt: null,
+      plainWorktree: false,
     })
   })
 
@@ -154,6 +156,7 @@ describe('decodeWorkspaceFile', () => {
       parentID: null,
       group: null,
       archivedAt: null,
+      plainWorktree: false,
     })
   })
 
@@ -175,6 +178,7 @@ describe('decodeWorkspaceFile', () => {
       parentID: 'a',
       group: null,
       archivedAt: '2026-09-01T12:00:00Z',
+      plainWorktree: false,
     })
   })
 
@@ -235,6 +239,33 @@ describe('decodeWorkspaceFile', () => {
       parentID: null,
       group: null,
       archivedAt: null,
+      plainWorktree: false,
     })
+  })
+
+  // Review finding: the plainWorktree fix surface, item 10 — one case per decode path.
+  it('defaults plainWorktree to false when absent', () => {
+    const result = decodeWorkspaceFile('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a" } ] }', path)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.workspaces[0]?.plainWorktree).toBe(false)
+  })
+
+  it('decodes plainWorktree true when present', () => {
+    const result = decodeWorkspaceFile(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "plainWorktree": true } ] }',
+      path,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.workspaces[0]?.plainWorktree).toBe(true)
+  })
+
+  it('fails the whole decode when plainWorktree is present with the wrong type', () => {
+    const result = decodeWorkspaceFile(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "plainWorktree": "yes" } ] }',
+      path,
+    )
+    expect(result.ok).toBe(false)
   })
 })

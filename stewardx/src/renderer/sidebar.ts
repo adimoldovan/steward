@@ -17,6 +17,7 @@ export class SidebarView implements View {
   private selection: string | null = null
   private rows: View[] = []
   private readonly disposers: Array<() => void> = []
+  private disposed = false
   readonly ready: Promise<void>
 
   constructor(private readonly onSelect: (workspace: Workspace | null) => void) {
@@ -26,17 +27,21 @@ export class SidebarView implements View {
   }
 
   async load(): Promise<void> {
-    const [workspacesResult, collapsedGroups] = await Promise.all([
-      window.stewardx.workspaces.read(),
-      window.stewardx.uiState.collapsedGroups(),
-    ])
-    this.collapsedGroups = new Set(collapsedGroups)
-    if (workspacesResult.ok) {
-      this.workspaces = workspacesResult.workspaces
-      this.gitRepoIDs = new Set(workspacesResult.gitRepoIDs)
-      this.setBanner(null)
-    } else {
-      this.setBanner(workspacesResult.error)
+    try {
+      const [workspacesResult, collapsedGroups] = await Promise.all([
+        window.stewardx.workspaces.read(),
+        window.stewardx.uiState.collapsedGroups(),
+      ])
+      this.collapsedGroups = new Set(collapsedGroups)
+      if (workspacesResult.ok) {
+        this.workspaces = workspacesResult.workspaces
+        this.gitRepoIDs = new Set(workspacesResult.gitRepoIDs)
+        this.setBanner(null)
+      } else {
+        this.setBanner(workspacesResult.error)
+      }
+    } catch (error) {
+      this.setBanner(error instanceof Error ? error.message : String(error))
     }
     this.rebuild()
   }
@@ -50,7 +55,7 @@ export class SidebarView implements View {
     this.bannerEl = h(
       'div',
       { class: 'sidebar-banner' },
-      h('i', { class: 'codicon codicon-error' }),
+      h('i', { class: 'codicon codicon-warning' }),
       h('span', {}, message),
     )
     this.el.insertBefore(this.bannerEl, this.listEl)
@@ -66,7 +71,7 @@ export class SidebarView implements View {
     const existing = names(rootWorkspaces(this.workspaces))
     const updated = togglingCollapse(name, [...this.collapsedGroups], existing)
     this.collapsedGroups = new Set(updated)
-    void window.stewardx.uiState.setCollapsedGroups(updated)
+    window.stewardx.uiState.setCollapsedGroups(updated).catch(() => {})
     this.rebuild()
   }
 
@@ -74,19 +79,20 @@ export class SidebarView implements View {
     if (item.kind === 'group') {
       return groupHeaderRow(item, {
         collapsed: this.collapsedGroups.has(item.name),
+        needsAttention: item.needsAttention,
         onToggle: () => this.toggleGroup(item.name),
       })
     }
-    const options = {
-      selected: item.id === this.selection,
-      isGitRepo: this.gitRepoIDs.has(item.id),
-      style: nameStyle(item.id, EMPTY_SET, EMPTY_SET),
-      onSelect: () => this.select(item.id),
-    }
-    return item.kind === 'workspace' ? workspaceRow(item, options) : worktreeRow(item, options)
+    const selected = item.id === this.selection
+    const style = nameStyle(item.id, EMPTY_SET, EMPTY_SET)
+    const onSelect = () => this.select(item.id)
+    return item.kind === 'workspace'
+      ? workspaceRow(item, { selected, style, onSelect, isGitRepo: this.gitRepoIDs.has(item.id) })
+      : worktreeRow(item, { selected, style, onSelect })
   }
 
   private rebuild(): void {
+    if (this.disposed) return
     for (const row of this.rows) row.dispose()
     const items = buildSidebarItems({
       workspaces: this.workspaces,
@@ -96,7 +102,6 @@ export class SidebarView implements View {
       attentionWorkspaceIDs: EMPTY_SET,
       collapsedGroups: this.collapsedGroups,
     })
-    this.listEl.replaceChildren()
     this.rows = items.map((item) => {
       const row = this.buildRow(item)
       this.listEl.append(row.el)
@@ -105,6 +110,7 @@ export class SidebarView implements View {
   }
 
   dispose(): void {
+    this.disposed = true
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
     for (const row of this.rows) row.dispose()

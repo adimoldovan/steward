@@ -8,6 +8,8 @@ export interface Workspace {
   // A Swift `Date?` encoded by the default `JSONEncoder` (no `dateEncodingStrategy`) is a bare
   // number, not an ISO string — Phase 1 only tests presence, so the raw value is kept as-is.
   archivedAt: string | number | null
+  // `Bool?`, absent reads as false (Steward/Models/Workspace.swift:123).
+  plainWorktree: boolean
   // Phase 1 reads no other field. Add fields as the phase that needs them arrives.
 }
 

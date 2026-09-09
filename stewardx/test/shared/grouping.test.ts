@@ -9,7 +9,7 @@ import {
 import type { Workspace } from '../../src/shared/workspace.ts'
 
 function root(id: string, group: string | null = null): Workspace {
-  return { id, name: id, path: `~/${id}`, parentID: null, group, archivedAt: null }
+  return { id, name: id, path: `~/${id}`, parentID: null, group, archivedAt: null, plainWorktree: false }
 }
 
 describe('sections', () => {

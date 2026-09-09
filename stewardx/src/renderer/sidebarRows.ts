@@ -7,7 +7,7 @@ function basicView(el: HTMLElement): View {
   return { el, dispose: () => el.remove() }
 }
 
-/** Phase 1 has no git data on the worktree itself, only the directory name from its path. */
+/** Phase 1 has no branch data, only the directory name from the worktree's own path. */
 function directoryName(path: string): string {
   const trimmed = path.replace(/\/+$/, '')
   const slash = trimmed.lastIndexOf('/')
@@ -16,6 +16,7 @@ function directoryName(path: string): string {
 
 export interface GroupHeaderOptions {
   collapsed: boolean
+  needsAttention: boolean
   onToggle: () => void
 }
 
@@ -23,16 +24,17 @@ export function groupHeaderRow(
   item: Extract<SidebarItem, { kind: 'group' }>,
   options: GroupHeaderOptions,
 ): View {
+  const style: NameStyle = options.needsAttention ? 'attention' : 'idle'
   const el = h(
     'div',
-    { class: 'sidebar-row sidebar-row--group', role: 'button', onClick: options.onToggle },
+    { class: 'sidebar-row sidebar-row--group', role: 'button', tabindex: 0, onClick: options.onToggle },
     h('i', { class: `codicon codicon-chevron-${options.collapsed ? 'right' : 'down'} sidebar-row__icon` }),
-    h('span', { class: 'sidebar-row__label' }, `${item.name} (${item.count})`),
+    h('span', { class: `sidebar-row__label name-${style}` }, `${item.name} (${item.count})`),
   )
   return basicView(el)
 }
 
-export interface RowOptions {
+export interface WorkspaceRowOptions {
   selected: boolean
   isGitRepo: boolean
   style: NameStyle
@@ -41,13 +43,14 @@ export interface RowOptions {
 
 export function workspaceRow(
   item: Extract<SidebarItem, { kind: 'workspace' }>,
-  options: RowOptions,
+  options: WorkspaceRowOptions,
 ): View {
   const el = h(
     'div',
     {
       class: `sidebar-row sidebar-row--workspace${options.selected ? ' sidebar-row--selected' : ''}`,
       role: 'button',
+      tabindex: 0,
       onClick: options.onSelect,
     },
     h(
@@ -61,14 +64,24 @@ export function workspaceRow(
   return basicView(el)
 }
 
-export function worktreeRow(item: Extract<SidebarItem, { kind: 'worktree' }>, options: RowOptions): View {
-  const icon = options.isGitRepo ? 'git-branch' : 'files'
+export interface WorktreeRowOptions {
+  selected: boolean
+  style: NameStyle
+  onSelect: () => void
+}
+
+export function worktreeRow(
+  item: Extract<SidebarItem, { kind: 'worktree' }>,
+  options: WorktreeRowOptions,
+): View {
+  const icon = item.workspace.plainWorktree ? 'files' : 'git-branch'
   const labels = worktreeLabels({ branch: null, directory: directoryName(item.workspace.path) })
   const el = h(
     'div',
     {
       class: `sidebar-row sidebar-row--worktree${options.selected ? ' sidebar-row--selected' : ''}`,
       role: 'button',
+      tabindex: 0,
       onClick: options.onSelect,
     },
     h('i', { class: `codicon codicon-${icon} sidebar-row__icon` }),

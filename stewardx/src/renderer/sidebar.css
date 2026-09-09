@@ -33,12 +33,21 @@
   color: var(--vscode-list-activeSelectionForeground);
 }
 
+.sidebar-row--selected .sidebar-name,
+.sidebar-row--selected .sidebar-row__label {
+  color: inherit;
+}
+
 .sidebar-row--workspace,
 .sidebar-row--worktree {
   flex-direction: column;
   align-items: stretch;
   min-height: 34px;
   padding: 4px 8px;
+}
+
+.sidebar-row--worktree {
+  padding-left: 24px;
 }
 
 .sidebar-row__main {
