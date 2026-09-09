@@ -626,7 +626,18 @@ and nesting, which is the cheapest guard against a grouping regression.
 
 ---
 
-## Phase 2: Terminals — the point of no return
+## Phase 2: Terminals — the point of no return — COMPLETE
+
+**Done** in `docs/superpowers/plans/2026-09-09-stewardx-phase-2-terminals.md` (commits
+2a4eca8..c4f574e). Three things that plan records against this one. `RemoteShell` is ported even
+though this section does not list it: without it a workspace carrying a remote command spawns a
+local shell in the OrbStack bridge directory, running the wrong identity against the VM's repo.
+BEL detection lives in the main process, not in xterm, because attention is flagged for exactly
+the workspaces whose xterm view this phase disposes. And the instruction here to stop the ptys at
+quit was wrong — doing so aborts the app in a race with Electron's environment teardown; Steward
+lets the children die with the process, and StewardX now does too, with the reaping measured
+rather than assumed.
+
 
 **Goal:** StewardX becomes usable for a full working day.
 
