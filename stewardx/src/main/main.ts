@@ -11,12 +11,18 @@ const isDev = !app.isPackaged
 app.setName(isDev ? 'StewardX Dev' : 'StewardX')
 
 function createWindow(): void {
+  // The e2e suite drives the app through CDP, which needs the window to exist and lay out, not to
+  // be seen. Off screen as well as hidden, because sidebar.spec minimises and restores the window,
+  // and macOS cannot put one in the Dock and take it back out without ordering it in. Only the
+  // harness sets this, so a normal launch is unchanged.
+  const offScreen = process.env.STEWARDX_HIDE_WINDOW === '1'
+
   const window = new BrowserWindow({
     width: 1600,
     height: 1000,
-    // The e2e suite drives the real app through CDP, which needs no visible window; only the
-    // harness sets this, so a normal launch is unchanged.
-    show: process.env.STEWARDX_HIDE_WINDOW !== '1',
+    show: !offScreen,
+    x: offScreen ? -20_000 : undefined,
+    y: offScreen ? -20_000 : undefined,
     titleBarStyle: 'hiddenInset',
     backgroundColor: '#1f1f1f',
     webPreferences: {

@@ -80,13 +80,16 @@ async function launchOnce(
 }
 
 /**
- * The first Electron launch after the machine has been idle is cold: `app.whenReady()` takes tens
- * of seconds, so no window is created, while the launch straight after it takes a quarter of a
- * second. It is not this app — four lines of `require('electron').app.whenReady()` reproduce it —
- * and killing the cold launch appears to throw away whatever it was warming, since a relaunch
- * then starts cold again. So the first attempt is given room to finish, and the relaunch is the
- * fallback rather than the cure. Retried here rather than through Playwright's `retries`, which
- * would re-run failed assertions too and teach everyone that red means "run it again".
+ * A launch that opens no window is not a cold start. `sample` on a stalled process shows AppKit
+ * inside `NSPersistentUIRestorer promptToIgnorePersistentStateWithCrashHistory:` → `NSAlert
+ * runModal`: a modal "reopen the windows?" alert is sitting in front of
+ * `applicationDidFinishLaunching`, so `app.whenReady()` never resolves and no window is ever made.
+ * Nobody is at the keyboard of a test run to dismiss it. AppKit raises it from crash history for
+ * bundle `com.github.Electron`, and the SIGKILL above is what writes that history — so a stalled
+ * run makes the next one stall, and a longer timeout or a warm-up launch only feeds the loop.
+ * Break it with `rm -rf ~/Library/'Saved Application State'/com.github.Electron.savedState`.
+ * The relaunch below is a retry, not a cure. It lives here rather than in Playwright's `retries`,
+ * which would re-run failed assertions too and teach everyone that red means "run it again".
  */
 async function openApp(root: string, stewardConfigDir: string, configDir: string): Promise<OpenedApp> {
   try {
