@@ -1,15 +1,16 @@
-import { h, type View } from './dom.ts'
+import { h } from './dom.ts'
+import { SidebarView } from './sidebar.ts'
+import type { Workspace } from '../shared/workspace.ts'
 import './theme.css'
+import './sidebar.css'
 
-function placeholder(): View {
-  const el = h('div', { style: 'display:grid;place-items:center;height:100%' },
-    h('div', { style: 'text-align:center;color:var(--vscode-descriptionForeground)' },
-      h('i', { class: 'codicon codicon-versions', style: 'font-size:32px' }),
-      h('p', {}, `StewardX — Electron ${window.stewardx.versions.electron}`),
-    ),
-  )
-  return { el, dispose: () => el.remove() }
+const detailNameEl = h('span', {})
+const detail = h('div', { class: 'detail-pane' }, detailNameEl)
+
+function showWorkspace(workspace: Workspace | null): void {
+  detailNameEl.textContent = workspace?.name ?? ''
 }
 
-const view = placeholder()
-document.getElementById('root')!.append(view.el)
+const sidebar = new SidebarView(showWorkspace)
+
+document.getElementById('root')!.append(h('div', { class: 'app-layout' }, sidebar.el, detail))

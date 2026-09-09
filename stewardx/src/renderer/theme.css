@@ -21,6 +21,11 @@
   --vscode-tab-inactiveBackground: #181818;
   --vscode-terminal-background: #1f1f1f;
   --vscode-terminal-foreground: #cccccc;
+
+  --vscode-list-warningForeground: #cca700;
+  --vscode-errorForeground: #f48771;
+  --vscode-inputValidation-errorBackground: #5a1d1d;
+  --vscode-inputValidation-errorBorder: #be1100;
 }
 
 html, body, #root {

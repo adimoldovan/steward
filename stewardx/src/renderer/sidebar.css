@@ -1,0 +1,109 @@
+.app-layout {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  height: 100%;
+}
+
+.sidebar {
+  background: var(--vscode-sideBar-background);
+  border-right: 1px solid var(--vscode-sideBar-border);
+  overflow-y: auto;
+}
+
+.sidebar-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 0 8px;
+}
+
+.sidebar-row:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.sidebar-row--selected,
+.sidebar-row--selected:hover {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+
+.sidebar-row--workspace,
+.sidebar-row--worktree {
+  flex-direction: column;
+  align-items: stretch;
+  min-height: 34px;
+  padding: 4px 8px;
+}
+
+.sidebar-row__main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sidebar-row__icon {
+  flex: none;
+  color: var(--vscode-descriptionForeground);
+}
+
+.sidebar-row__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name-attention {
+  color: var(--vscode-list-warningForeground);
+}
+
+.name-running {
+  color: var(--vscode-foreground);
+}
+
+.name-idle {
+  color: var(--vscode-descriptionForeground);
+}
+
+.sidebar-path {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-git-badge {
+  flex: none;
+  color: var(--vscode-descriptionForeground);
+}
+
+.sidebar-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  color: var(--vscode-errorForeground);
+  background: var(--vscode-inputValidation-errorBackground);
+  border-bottom: 1px solid var(--vscode-inputValidation-errorBorder);
+}
+
+.detail-pane {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--vscode-descriptionForeground);
+}
