@@ -14,6 +14,9 @@ function createWindow(): void {
   const window = new BrowserWindow({
     width: 1600,
     height: 1000,
+    // The e2e suite drives the real app through CDP, which needs no visible window; only the
+    // harness sets this, so a normal launch is unchanged.
+    show: process.env.STEWARDX_HIDE_WINDOW !== '1',
     titleBarStyle: 'hiddenInset',
     backgroundColor: '#1f1f1f',
     webPreferences: {

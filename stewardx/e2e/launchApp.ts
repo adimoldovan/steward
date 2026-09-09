@@ -65,6 +65,7 @@ async function launchOnce(
       ...process.env,
       STEWARDX_STEWARD_CONFIG_DIR: stewardConfigDir,
       STEWARDX_CONFIG_DIR: configDir,
+      STEWARDX_HIDE_WINDOW: '1',
     },
   })
   try {
@@ -206,7 +207,9 @@ export async function expectPaneVisible(window: Page, kind: PaneKind): Promise<v
   const box = await target.boundingBox()
   if (box === null) throw new Error(`The ${kind} pane has no box`)
   expect(box.width, `the ${kind} pane is ${box.width}px wide`).toBeGreaterThan(0)
-  expect(box.height, `the ${kind} pane is ${box.height}px tall`).toBeGreaterThan(0)
+  // Not 0: `.terminal-pane` has 4px of top padding and no `box-sizing`, so a pane collapsed to
+  // `0fr` still measures 4px tall.
+  expect(box.height, `the ${kind} pane is ${box.height}px tall`).toBeGreaterThan(20)
 }
 
 export async function expectPaneText(window: Page, kind: PaneKind, needle: string): Promise<void> {
