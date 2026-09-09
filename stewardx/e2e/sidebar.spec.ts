@@ -1,24 +1,8 @@
-import { test, expect, _electron as electron } from '@playwright/test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-
-const here = dirname(fileURLToPath(import.meta.url))
+import { test, expect } from '@playwright/test'
+import { launchApp } from './launchApp.ts'
 
 test('the sidebar renders fixture order and nesting, hides archived rows, and responds to clicks and ⌃⌘]', async () => {
-  const fixtureDir = join(here, 'fixtures')
-  const configDir = mkdtempSync(join(tmpdir(), 'stewardx-e2e-'))
-
-  const app = await electron.launch({
-    args: ['.'],
-    env: {
-      ...process.env,
-      STEWARDX_STEWARD_CONFIG_DIR: fixtureDir,
-      STEWARDX_CONFIG_DIR: configDir,
-    },
-  })
-  const window = await app.firstWindow()
+  const { window, close } = await launchApp()
 
   try {
     const rows = window.locator('.sidebar-row')
@@ -78,7 +62,6 @@ test('the sidebar renders fixture order and nesting, hides archived rows, and re
     })
     await expect(detail).toHaveText('docs-site')
   } finally {
-    await app.close()
-    rmSync(configDir, { recursive: true, force: true })
+    await close()
   }
 })
