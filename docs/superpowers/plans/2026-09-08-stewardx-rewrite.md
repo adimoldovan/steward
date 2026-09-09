@@ -75,7 +75,7 @@ makes StewardX a usable daily driver. Everything after Phase 2 is additive.
   - The Vitest and Playwright harnesses. Every later phase writes tests into `test/` and `e2e/` without touching config.
   - `window.stewardx` — the preload bridge object, typed in `src/preload/preload.ts`. Phase 0 exposes only `versions`.
 
-- [ ] **Step 1: Scaffold the package**
+- [x] **Step 1: Scaffold the package**
 
 ```bash
 mkdir -p stewardx/src/{main,preload,renderer} stewardx/test stewardx/e2e
@@ -112,7 +112,7 @@ Replace the generated `stewardx/package.json` with:
 
 Keep the `dependencies` and `devDependencies` blocks npm just wrote.
 
-- [ ] **Step 2: TypeScript config**
+- [x] **Step 2: TypeScript config**
 
 `stewardx/tsconfig.json`:
 
@@ -134,7 +134,7 @@ Keep the `dependencies` and `devDependencies` blocks npm just wrote.
 }
 ```
 
-- [ ] **Step 3: Build script**
+- [x] **Step 3: Build script**
 
 `stewardx/esbuild.mjs`:
 
@@ -159,7 +159,7 @@ for (const config of builds) {
 esbuild follows the `import './theme.css'` in `main.ts` and writes `out/renderer/main.css`
 beside the JS. The `.ttf` loader copies the codicon font next to it.
 
-- [ ] **Step 4: Write the failing test for the config paths**
+- [x] **Step 4: Write the failing test for the config paths**
 
 `stewardx/vitest.config.ts`. Two projects, because the renderer needs a DOM and the main
 process must not have one — a main-process module that reaches for `document` should fail
@@ -200,12 +200,12 @@ describe('config paths', () => {
 })
 ```
 
-- [ ] **Step 5: Run the test to verify it fails**
+- [x] **Step 5: Run the test to verify it fails**
 
 Run: `cd stewardx && npm test`
 Expected: FAIL — `Failed to resolve import "../src/main/paths"`.
 
-- [ ] **Step 6: Implement the paths module**
+- [x] **Step 6: Implement the paths module**
 
 `stewardx/src/main/paths.ts`:
 
@@ -224,12 +224,12 @@ export function stewardConfigDir(): string {
 }
 ```
 
-- [ ] **Step 7: Run the test to verify it passes**
+- [x] **Step 7: Run the test to verify it passes**
 
 Run: `cd stewardx && npm test`
 Expected: PASS, 3 tests, under the `main` project.
 
-- [ ] **Step 8: Write the failing test for the DOM helper**
+- [x] **Step 8: Write the failing test for the DOM helper**
 
 `stewardx/test/renderer/dom.test.ts` — a real DOM from happy-dom, so the test asserts on
 what the browser actually built rather than on a stub of it. This is the pattern every
@@ -272,12 +272,12 @@ The last one is not decoration. Workspace names, branch names and file paths all
 the DOM through `h()`, and they come from disk and from `git`. `append()` with a string
 makes a text node; if anyone ever "improves" `h()` to use `innerHTML`, this test fails.
 
-- [ ] **Step 9: Run it to verify it fails**
+- [x] **Step 9: Run it to verify it fails**
 
 Run: `cd stewardx && npm test`
 Expected: FAIL — `Failed to resolve import "../../src/renderer/dom"`.
 
-- [ ] **Step 10: Write the DOM helper — the whole UI layer**
+- [x] **Step 10: Write the DOM helper — the whole UI layer**
 
 `stewardx/src/renderer/dom.ts`:
 
@@ -307,12 +307,12 @@ export function h<K extends keyof HTMLElementTagNameMap>(
 }
 ```
 
-- [ ] **Step 11: Run it to verify it passes**
+- [x] **Step 11: Run it to verify it passes**
 
 Run: `cd stewardx && npm test`
 Expected: PASS, 7 tests, across both projects — 3 under `main`, 4 under `renderer`.
 
-- [ ] **Step 12: Commit the foundation**
+- [x] **Step 12: Commit the foundation**
 
 ```bash
 git add stewardx/package.json stewardx/package-lock.json stewardx/tsconfig.json \
@@ -321,7 +321,7 @@ git add stewardx/package.json stewardx/package-lock.json stewardx/tsconfig.json 
 git commit -m "StewardX: config paths and the DOM helper"
 ```
 
-- [ ] **Step 13: Write the main process**
+- [x] **Step 13: Write the main process**
 
 `stewardx/src/main/main.ts`:
 
@@ -362,7 +362,7 @@ app.on('window-all-closed', () => {
 })
 ```
 
-- [ ] **Step 14: Write the preload bridge**
+- [x] **Step 14: Write the preload bridge**
 
 `stewardx/src/preload/preload.ts`:
 
@@ -389,7 +389,7 @@ declare global {
 }
 ```
 
-- [ ] **Step 15: Write the theme**
+- [x] **Step 15: Write the theme**
 
 `stewardx/src/renderer/theme.css` — VS Code Dark Modern's tokens. Add tokens here as
 components need them. No colour is written anywhere else in the app.
@@ -436,7 +436,7 @@ body {
 }
 ```
 
-- [ ] **Step 16: Write the renderer entry**
+- [x] **Step 16: Write the renderer entry**
 
 `stewardx/src/renderer/index.html`:
 
@@ -476,13 +476,13 @@ function placeholder(): View {
 document.getElementById('root')!.append(placeholder().el)
 ```
 
-- [ ] **Step 17: Run it**
+- [x] **Step 17: Run it**
 
 Run: `cd stewardx && npm start`
 Expected: a dark window titled StewardX, showing a codicon and the Electron version.
 Steward must be unaffected — check both apps sit in the Dock at once.
 
-- [ ] **Step 18: Add the dev script**
+- [x] **Step 18: Add the dev script**
 
 `stewardx/run.sh`, the counterpart of the repo's `build-and-run.sh`:
 
@@ -503,7 +503,7 @@ exec npx electron .
 Run: `chmod +x stewardx/run.sh && ./stewardx/run.sh`
 Expected: the same window as Step 17.
 
-- [ ] **Step 19: Set up the end-to-end harness**
+- [x] **Step 19: Set up the end-to-end harness**
 
 Do it now, on a window with nothing in it. Phase 2 needs this harness to prove the
 terminal takes a mouse click, and debugging a new harness at the same time as a new pty
@@ -540,13 +540,13 @@ test('the app launches and renders the shell', async () => {
 })
 ```
 
-- [ ] **Step 20: Run the end-to-end test**
+- [x] **Step 20: Run the end-to-end test**
 
 Run: `cd stewardx && npm run test:e2e`
 Expected: 1 passed. A StewardX window opens and closes on its own — this is the command
 agents must not run unprompted.
 
-- [ ] **Step 21: Ignore build output**
+- [x] **Step 21: Ignore build output**
 
 `stewardx/.gitignore`:
 
@@ -556,7 +556,7 @@ out/
 dist/
 ```
 
-- [ ] **Step 22: Tell the agents the repo now holds two apps**
+- [x] **Step 22: Tell the agents the repo now holds two apps**
 
 Add to `AGENTS.md`, above the existing UI-test warning:
 
@@ -581,7 +581,7 @@ real app window, so treat it like `StewardUITests`: only when asked.
 Add a short "Rewrite in progress" section at the top of `README.md` pointing at the
 design doc and at branch `steward-native`.
 
-- [ ] **Step 23: Commit**
+- [x] **Step 23: Commit**
 
 ```bash
 git add stewardx AGENTS.md README.md
