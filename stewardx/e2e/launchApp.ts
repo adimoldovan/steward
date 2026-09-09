@@ -1,42 +1,181 @@
-import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { PaneKind } from '../src/shared/session.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
-/** The hand-written fixture both specs launch against — see its own comments for the cases it covers. */
-export const fixturesDir = join(here, 'fixtures')
+/**
+ * Every fixture workspace runs this instead of `claude`, so no test ever launches the real
+ * thing. `cat` also keeps the pane alive and echoing, which is what the copy spec pastes into.
+ */
+const CLAUDE_STAND_IN = '/bin/cat'
+
+interface FixtureShape {
+  id: string
+  name: string
+  /** Directory name under the fixture root. Also what a worktree row shows as its label. */
+  dir: string
+  parentID: string | null
+  group: string | null
+  archivedAt: number | null
+  plainWorktree: boolean
+}
+
+/**
+ * The sidebar cases Phase 1 covered — groups, nesting, an archived worktree, an ungrouped
+ * workspace — with real directories underneath, because Phase 2 spawns a login shell in each.
+ */
+const FIXTURE: readonly FixtureShape[] = [
+  { id: 'alpha1', name: 'frontend', dir: 'frontend', parentID: null, group: 'Alpha', archivedAt: null, plainWorktree: false },
+  { id: 'beta1', name: 'billing-api', dir: 'billing-api', parentID: null, group: 'Beta', archivedAt: null, plainWorktree: false },
+  { id: 'lonely', name: 'scratch', dir: 'scratch', parentID: null, group: null, archivedAt: null, plainWorktree: false },
+  { id: 'alpha2', name: 'docs-site', dir: 'docs-site', parentID: null, group: 'Alpha', archivedAt: null, plainWorktree: false },
+  { id: 'alpha2-w1', name: 'fix-nav', dir: 'wt-fix-nav', parentID: 'alpha2', group: null, archivedAt: null, plainWorktree: false },
+  { id: 'alpha2-w2', name: 'redesign', dir: 'wt-redesign', parentID: 'alpha2', group: null, archivedAt: null, plainWorktree: true },
+  { id: 'alpha2-w3', name: 'old-experiment', dir: 'wt-old-experiment', parentID: 'alpha2', group: null, archivedAt: 1700000000, plainWorktree: false },
+  { id: 'beta2', name: 'billing-worker', dir: 'billing-worker', parentID: null, group: 'Beta', archivedAt: null, plainWorktree: false },
+]
+
+export interface FixtureWorkspace {
+  id: string
+  name: string
+  path: string
+}
 
 export interface LaunchedApp {
   app: ElectronApplication
   window: Page
-  /** Closes the app and removes the per-run config directory. */
+  /** The generated workspaces, in file order. */
+  workspaces: readonly FixtureWorkspace[]
+  /** Absolute path of the mouse probe, inside the fixture root. */
+  probePath: string
+  /** Closes the app and removes the fixture. */
   close(): Promise<void>
 }
 
+function workspacePath(workspaces: readonly FixtureWorkspace[], id: string): string {
+  const found = workspaces.find((workspace) => workspace.id === id)
+  if (found === undefined) throw new Error(`No fixture workspace named ${id}`)
+  return found.path
+}
+
 /**
- * Launches StewardX against the shared fixture, isolated from the real
- * `~/.config/steward/` and `~/.config/stewardx/` on this machine.
+ * Launches StewardX against a fixture built for this run: a temporary directory per workspace,
+ * a `workspaces.json` pointing at them, and its own StewardX config directory — so a spec only
+ * ever spawns a shell somewhere it created, and the real `~/.config/{steward,stewardx}` are
+ * untouched.
  */
 export async function launchApp(): Promise<LaunchedApp> {
-  const configDir = mkdtempSync(join(tmpdir(), 'stewardx-e2e-'))
-  const app = await electron.launch({
-    args: ['.'],
-    env: {
-      ...process.env,
-      STEWARDX_STEWARD_CONFIG_DIR: fixturesDir,
-      STEWARDX_CONFIG_DIR: configDir,
-    },
-  })
-  const window = await app.firstWindow()
+  // Resolved through /private, so a shell's `pwd -P` matches what the test expects.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'stewardx-e2e-')))
+  const configDir = join(root, 'stewardx-config')
+  const stewardConfigDir = join(root, 'steward-config')
+  mkdirSync(configDir)
+  mkdirSync(stewardConfigDir)
+
+  const workspaces: FixtureWorkspace[] = FIXTURE.map((shape) => ({
+    id: shape.id,
+    name: shape.name,
+    path: join(root, 'workspaces', shape.dir),
+  }))
+  for (const workspace of workspaces) mkdirSync(workspace.path, { recursive: true })
+
+  const file = {
+    workspaces: FIXTURE.map((shape) => ({
+      id: shape.id,
+      name: shape.name,
+      path: workspacePath(workspaces, shape.id),
+      parentID: shape.parentID,
+      group: shape.group,
+      archivedAt: shape.archivedAt,
+      plainWorktree: shape.plainWorktree,
+      claudeCommand: CLAUDE_STAND_IN,
+    })),
+  }
+  writeFileSync(join(stewardConfigDir, 'workspaces.json'), JSON.stringify(file, null, 2), 'utf8')
+
+  const probePath = join(root, 'mouse-probe.cjs')
+  copyFileSync(join(here, 'mouseProbe.cjs'), probePath)
+
+  let app: ElectronApplication
+  let window: Page
+  try {
+    app = await electron.launch({
+      args: ['.'],
+      env: {
+        ...process.env,
+        STEWARDX_STEWARD_CONFIG_DIR: stewardConfigDir,
+        STEWARDX_CONFIG_DIR: configDir,
+      },
+    })
+    // Longer than the 30s default: the first launch after a rebuild has been seen to take its
+    // time on a loaded machine, and a slow window is not a failed one.
+    window = await app.firstWindow({ timeout: 60_000 })
+  } catch (error) {
+    // A launch that never returns has no `close` to call, and would otherwise leave its fixture
+    // behind in the temporary directory.
+    rmSync(root, { recursive: true, force: true })
+    throw error
+  }
   return {
     app,
     window,
+    workspaces,
+    probePath,
     close: async () => {
-      await app.close()
-      rmSync(configDir, { recursive: true, force: true })
+      try {
+        // Quitting is what disposes the ptys, so it happens even if an assertion blew up.
+        await app.close()
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
     },
   }
+}
+
+/** The row for a fixture workspace, found by the name it renders. */
+export function workspaceRow(window: Page, name: string): Locator {
+  return window.locator('.sidebar-row--workspace').filter({ hasText: name })
+}
+
+export function pane(window: Page, kind: PaneKind): Locator {
+  return window.locator('.terminal-pane').nth(kind === 'claude' ? 0 : 1)
+}
+
+/**
+ * What the pane's xterm has actually rendered — the DOM renderer's rows, not a buffer we asked
+ * the app for. A blank cell is drawn as U+00A0, normalised here to a plain space.
+ */
+export async function paneText(window: Page, kind: PaneKind): Promise<string> {
+  const rows = pane(window, kind).locator('.xterm-rows > div')
+  const lines = await rows.evaluateAll((elements) => elements.map((element) => element.textContent ?? ''))
+  return lines.join('\n').replaceAll('\u00a0', ' ')
+}
+
+export async function expectPaneText(window: Page, kind: PaneKind, needle: string): Promise<void> {
+  await expect
+    .poll(() => paneText(window, kind), { timeout: 20_000, message: `${kind} pane never showed ${needle}` })
+    .toContain(needle)
+}
+
+/** Focuses a pane through xterm's own textarea, so nothing is selected as a side effect. */
+export async function focusPane(window: Page, kind: PaneKind): Promise<void> {
+  await pane(window, kind).locator('.xterm-helper-textarea').focus()
+}
+
+/**
+ * Types a command into a pane and waits for the shell to run it. The wait is on the pane having
+ * printed something first: `SessionManager` uses the same first-output signal before it types the
+ * claude command line, because writing into a shell that has not started yet races its startup.
+ */
+export async function runInPane(window: Page, kind: PaneKind, command: string): Promise<void> {
+  await expect
+    .poll(() => paneText(window, kind), { timeout: 20_000, message: `${kind} pane printed nothing` })
+    .not.toMatch(/^\s*$/)
+  await focusPane(window, kind)
+  await window.keyboard.type(command)
+  await window.keyboard.press('Enter')
 }
