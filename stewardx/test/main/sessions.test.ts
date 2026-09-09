@@ -567,14 +567,18 @@ describe('attach, write, resize and teardown', () => {
     expect(claudePty(recorded).resizes).toEqual([])
   })
 
-  it('disposeAll kills every pane', () => {
+  /**
+   * Quit leaves the ptys alone (survey §1, §8.32), so `restart` is the only thing in the manager
+   * that kills one. The bulk teardown this replaces is what aborted the app on quit — see
+   * `quit.test.ts` for the measurement.
+   */
+  it('kills a pty only for the pane being restarted', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
     manager.open(workspace(), [])
     manager.open(workspace({ id: 'b' }), [])
-    manager.disposeAll()
-    expect(recorded.ptys.every((pty) => pty.killed)).toBe(true)
-    expect(manager.state()).toEqual({ running: [], attention: [] })
+    manager.restart(sessionKey('a', 'shell'))
+    expect(recorded.ptys.filter((pty) => pty.killed)).toHaveLength(1)
   })
 })
 

@@ -38,7 +38,7 @@ function createWindow(): void {
   void window.loadFile(join(here, '..', 'renderer', 'index.html'))
 }
 
-const sessions = registerHandlers()
+registerHandlers()
 
 void app.whenReady().then(() => {
   // The window the item was clicked in, or any window there is. `getFocusedWindow()` alone is
@@ -57,8 +57,6 @@ void app.whenReady().then(() => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
-
-app.on('will-quit', () => sessions.disposeAll())
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

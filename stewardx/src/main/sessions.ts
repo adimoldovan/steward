@@ -214,15 +214,6 @@ export class SessionManager {
     return { running, attention: [...this.attention] }
   }
 
-  disposeAll(): void {
-    for (const session of this.sessions.values()) {
-      for (const pane of PANES) this.killPane(session.panes[pane])
-    }
-    this.sessions.clear()
-    this.attention.clear()
-    this.attached.clear()
-  }
-
   private pane(key: SessionKey): Pane | null {
     const parsed = parseSessionKey(key)
     if (parsed === null) return null
