@@ -1,0 +1,12 @@
+{
+  "workspaces": [
+    { "id": "alpha1", "name": "frontend", "path": "~/dev/acme/frontend", "parentID": null, "group": "Alpha", "archivedAt": null, "plainWorktree": false },
+    { "id": "beta1", "name": "billing-api", "path": "~/dev/acme/billing-api", "parentID": null, "group": "Beta", "archivedAt": null, "plainWorktree": false },
+    { "id": "lonely", "name": "scratch", "path": "~/dev/scratch", "parentID": null, "group": null, "archivedAt": null, "plainWorktree": false },
+    { "id": "alpha2", "name": "docs-site", "path": "~/dev/acme/docs-site", "parentID": null, "group": "Alpha", "archivedAt": null, "plainWorktree": false },
+    { "id": "alpha2-w1", "name": "fix-nav", "path": "~/dev/acme/docs-site/wt-fix-nav", "parentID": "alpha2", "group": null, "archivedAt": null, "plainWorktree": false },
+    { "id": "alpha2-w2", "name": "redesign", "path": "~/dev/acme/docs-site/wt-redesign", "parentID": "alpha2", "group": null, "archivedAt": null, "plainWorktree": true },
+    { "id": "alpha2-w3", "name": "old-experiment", "path": "~/dev/acme/docs-site/wt-old-experiment", "parentID": "alpha2", "group": null, "archivedAt": 1700000000, "plainWorktree": false },
+    { "id": "beta2", "name": "billing-worker", "path": "~/dev/acme/billing-worker", "parentID": null, "group": "Beta", "archivedAt": null, "plainWorktree": false }
+  ]
+}

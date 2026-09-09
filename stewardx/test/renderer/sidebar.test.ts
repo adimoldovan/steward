@@ -160,4 +160,136 @@ describe('SidebarView', () => {
 
     expect(sidebar.el.querySelectorAll('.sidebar-row')).toHaveLength(0)
   })
+
+  describe('keyboard navigation (⌃⌘[ / ⌃⌘])', () => {
+    function fixtureWithGroup(): Workspace[] {
+      return [
+        workspace({ id: 'a', name: 'alpha', group: 'Work' }),
+        workspace({ id: 'b', name: 'beta', group: 'Work' }),
+        workspace({ id: 'c', name: 'gamma' }),
+      ]
+    }
+
+    function dispatch(key: '[' | ']'): void {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, metaKey: true, cancelable: true }))
+    }
+
+    it('⌃⌘] enters the list at the first selectable row when nothing is selected', async () => {
+      vi.stubGlobal(
+        'stewardx',
+        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup(), gitRepoIDs: [] }) }),
+      )
+      const onSelect = vi.fn()
+      const sidebar = new SidebarView(onSelect)
+      await sidebar.ready
+
+      dispatch(']')
+
+      expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }))
+      sidebar.dispose()
+    })
+
+    it('⌃⌘] steps to the next selectable row, skipping the group header', async () => {
+      vi.stubGlobal(
+        'stewardx',
+        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup(), gitRepoIDs: [] }) }),
+      )
+      const onSelect = vi.fn()
+      const sidebar = new SidebarView(onSelect)
+      await sidebar.ready
+
+      sidebar.el.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
+      expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'a' }))
+
+      dispatch(']')
+
+      expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'b' }))
+      sidebar.dispose()
+    })
+
+    it('⌃⌘[ steps to the previous row and wraps at the start', async () => {
+      vi.stubGlobal(
+        'stewardx',
+        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup(), gitRepoIDs: [] }) }),
+      )
+      const onSelect = vi.fn()
+      const sidebar = new SidebarView(onSelect)
+      await sidebar.ready
+
+      sidebar.el.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
+      expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'a' }))
+
+      dispatch('[')
+
+      expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'c' }))
+      sidebar.dispose()
+    })
+
+    it('a null neighbor() result (single row, already selected) changes nothing', async () => {
+      vi.stubGlobal(
+        'stewardx',
+        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a' })], gitRepoIDs: [] }) }),
+      )
+      const onSelect = vi.fn()
+      const sidebar = new SidebarView(onSelect)
+      await sidebar.ready
+
+      sidebar.el.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
+      onSelect.mockClear()
+
+      dispatch(']')
+
+      expect(onSelect).not.toHaveBeenCalled()
+      sidebar.dispose()
+    })
+
+    it('ignores a chord missing one of the two modifiers', async () => {
+      vi.stubGlobal(
+        'stewardx',
+        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup(), gitRepoIDs: [] }) }),
+      )
+      const onSelect = vi.fn()
+      const sidebar = new SidebarView(onSelect)
+      await sidebar.ready
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', ctrlKey: true, metaKey: false }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', ctrlKey: false, metaKey: true }))
+
+      expect(onSelect).not.toHaveBeenCalled()
+      sidebar.dispose()
+    })
+
+    it('dispose() removes the listener', async () => {
+      vi.stubGlobal(
+        'stewardx',
+        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup(), gitRepoIDs: [] }) }),
+      )
+      const onSelect = vi.fn()
+      const sidebar = new SidebarView(onSelect)
+      await sidebar.ready
+      sidebar.dispose()
+
+      dispatch(']')
+
+      expect(onSelect).not.toHaveBeenCalled()
+    })
+
+    it('calls preventDefault() and scrolls the new row into view', async () => {
+      vi.stubGlobal(
+        'stewardx',
+        stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup(), gitRepoIDs: [] }) }),
+      )
+      const scrollSpy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+      const sidebar = new SidebarView(() => {})
+      await sidebar.ready
+
+      const event = new KeyboardEvent('keydown', { key: ']', ctrlKey: true, metaKey: true, cancelable: true })
+      window.dispatchEvent(event)
+
+      expect(event.defaultPrevented).toBe(true)
+      expect(scrollSpy).toHaveBeenCalled()
+      sidebar.dispose()
+      scrollSpy.mockRestore()
+    })
+  })
 })

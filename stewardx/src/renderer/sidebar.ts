@@ -1,7 +1,8 @@
 import { h, type View } from './dom.ts'
 import { groupHeaderRow, workspaceRow, worktreeRow } from './sidebarRows.ts'
-import { buildSidebarItems, type SidebarItem } from '../shared/sidebarItems.ts'
+import { buildSidebarItems, selectableRowIDs, type SidebarItem } from '../shared/sidebarItems.ts'
 import { names, togglingCollapse } from '../shared/grouping.ts'
+import { neighbor, type Direction } from '../shared/navigation.ts'
 import { nameStyle } from '../shared/status.ts'
 import { rootWorkspaces, type Workspace } from '../shared/workspace.ts'
 
@@ -16,6 +17,8 @@ export class SidebarView implements View {
   private collapsedGroups: ReadonlySet<string> = EMPTY_SET
   private selection: string | null = null
   private rows: View[] = []
+  private items: SidebarItem[] = []
+  private readonly rowEls = new Map<string, HTMLElement>()
   private readonly disposers: Array<() => void> = []
   private disposed = false
   readonly ready: Promise<void>
@@ -23,7 +26,20 @@ export class SidebarView implements View {
   constructor(private readonly onSelect: (workspace: Workspace | null) => void) {
     this.listEl = h('div', { class: 'sidebar-list' })
     this.el = h('div', { class: 'sidebar' }, this.listEl)
+    window.addEventListener('keydown', this.onKeyDown)
+    this.disposers.push(() => window.removeEventListener('keydown', this.onKeyDown))
     this.ready = this.load()
+  }
+
+  private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (!event.ctrlKey || !event.metaKey) return
+    const direction: Direction | null = event.key === '[' ? 'previous' : event.key === ']' ? 'next' : null
+    if (direction === null) return
+    const target = neighbor(this.selection, selectableRowIDs(this.items), direction)
+    if (target === null) return
+    event.preventDefault()
+    this.select(target)
+    this.rowEls.get(target)?.scrollIntoView({ block: 'nearest' })
   }
 
   async load(): Promise<void> {
@@ -102,8 +118,11 @@ export class SidebarView implements View {
       attentionWorkspaceIDs: EMPTY_SET,
       collapsedGroups: this.collapsedGroups,
     })
+    this.items = items
+    this.rowEls.clear()
     this.rows = items.map((item) => {
       const row = this.buildRow(item)
+      this.rowEls.set(item.id, row.el)
       this.listEl.append(row.el)
       return row
     })
