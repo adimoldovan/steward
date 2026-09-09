@@ -1,5 +1,4 @@
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -13,11 +12,5 @@ describe('the node-pty seam', () => {
     const module = await import('../../src/main/pty.ts')
     expect(typeof module.defaultSpawn).toBe('function')
     expect(Object.keys(required.cache).some((path) => path.includes('node-pty'))).toBe(false)
-  })
-
-  it('can resolve node-pty from the seed the ESM fallback uses, without loading it', () => {
-    const fallback = createRequire(join(process.cwd(), 'index.cjs'))
-    expect(fallback.resolve('node-pty')).toContain('node-pty')
-    expect(Object.keys(fallback.cache).some((path) => path.includes('node-pty'))).toBe(false)
   })
 })

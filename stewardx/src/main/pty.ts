@@ -1,5 +1,4 @@
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
 import type { spawn as ptySpawn } from 'node-pty'
 
 export interface PtyLike {
@@ -17,6 +16,10 @@ export type SpawnPty = (
   options: { cwd: string; env: Record<string, string>; cols: number; rows: number },
 ) => PtyLike
 
+// esbuild rewrites `import.meta.url` to `__filename` for the CJS bundles, so this resolves from the
+// module's own directory in both the shipped app and the unit suite.
+const load = createRequire(import.meta.url)
+
 let cachedSpawn: typeof ptySpawn | null = null
 
 /**
@@ -24,10 +27,6 @@ let cachedSpawn: typeof ptySpawn | null = null
  * unit suite imports this module without ever spawning through it.
  */
 function nodePtySpawn(): typeof ptySpawn {
-  // The shipped bundle is CJS, where `require` is native. Under a plain ESM loader — the unit
-  // suite — there is none, so build one rooted at the project directory. Not
-  // `createRequire(import.meta.url)`: esbuild warns that `import.meta` is empty in CJS output.
-  const load = typeof require === 'function' ? require : createRequire(join(process.cwd(), 'index.cjs'))
   cachedSpawn ??= (load('node-pty') as typeof import('node-pty')).spawn
   return cachedSpawn
 }
