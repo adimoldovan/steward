@@ -29,13 +29,13 @@ The first budget is hard. The second is pragmatic.
 
 ### Budget 1 — ships in the app: five packages, and it stays five
 
-| Package | Why nothing else will do |
-|---|---|
-| `monaco-editor` | The editor. One of the two reasons for the rewrite |
-| `@xterm/xterm` | The terminal. The other reason |
-| `@xterm/addon-fit` | 2 KB. Measures the cell box to get `cols`/`rows` right. Hand-rolling this is twenty lines that are wrong on fractional pixels |
-| `node-pty` | The pty. There is no other option on npm |
-| `@vscode/codicons` | A font file and a stylesheet, no code. It **is** the VS Code icon set |
+| Package | Why nothing else will do | Status |
+|---|---|---|
+| `monaco-editor` | The editor. One of the two reasons for the rewrite | reserved, Phase 3 |
+| `@xterm/xterm` | The terminal. The other reason | spent, Phase 2 |
+| `@xterm/addon-fit` | 2 KB. Measures the cell box to get `cols`/`rows` right. Hand-rolling this is twenty lines that are wrong on fractional pixels | spent, Phase 2 |
+| `node-pty` | The pty. There is no other option on npm | spent, Phase 2 |
+| `@vscode/codicons` | A font file and a stylesheet, no code. It **is** the VS Code icon set | spent, Phase 0 |
 
 Phase 8 adds `markdown-it` and its GFM plugins. That is the only planned sixth. Anything
 else must be argued for in the phase plan that wants it, against the rejection table below.
