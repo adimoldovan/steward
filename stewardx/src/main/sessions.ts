@@ -216,11 +216,15 @@ export class SessionManager {
       return
     }
     pane.pty = pty
+    // A child that prints an error and exits still has that output delivered; what a dead pane must
+    // not do is take the auto-run line or ring the sidebar.
+    let exited = false
 
     pty.onData((data) => {
       if (pane.generation !== generation) return
       pane.buffer.append(data)
       this.dataListener?.(key, data)
+      if (exited) return
       if (kind === 'claude' && data.includes(BEL)) this.flagAttention(session.workspace.id)
       if (pane.sawOutput) return
       // No "process launched" callback exists, so first output stands in for "the shell can take
@@ -230,10 +234,8 @@ export class SessionManager {
     })
 
     pty.onExit(({ exitCode }) => {
-      if (pane.generation !== generation) return
-      // Disarm the onData closure above: a pty that has exited must not still write the auto-run
-      // line or ring the sidebar.
-      pane.generation += 1
+      if (pane.generation !== generation || exited) return
+      exited = true
       pane.pty = null
       this.exitListener?.(key, exitCode)
       this.publishIfChanged()

@@ -341,11 +341,12 @@ describe('attention', () => {
     expect(manager.state().attention).toEqual([])
   })
 
-  it('ignores a BEL from a pane that has already exited', () => {
+  it('ignores a BEL from a pane that has already exited, but keeps its output', () => {
     const { manager, recorded } = opened()
     claudePty(recorded).finish()
-    claudePty(recorded).emit('\u0007')
+    claudePty(recorded).emit('command not found\u0007')
     expect(manager.state().attention).toEqual([])
+    expect(manager.attach(sessionKey('a', 'claude')).buffered).toBe('command not found\u0007')
   })
 
   it('survives the pane stopping', () => {
@@ -399,6 +400,22 @@ describe('attach, write, resize and teardown', () => {
     claudePty(recorded).emit('% ')
     expect(claudePty(recorded).writes).toEqual([])
     expect(manager.state().running).toEqual(['a'])
+  })
+
+  it('still delivers output a pane prints as it dies', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const seen: string[] = []
+    manager.onData((_key, chunk) => seen.push(chunk))
+    manager.open(workspace())
+    claudePty(recorded).emit('%% ')
+    claudePty(recorded).finish(127)
+    claudePty(recorded).emit('claude: command not found\r\n')
+    expect(seen).toEqual(['%% ', 'claude: command not found\r\n'])
+    expect(manager.attach(sessionKey('a', 'claude'))).toEqual({
+      buffered: '%% claude: command not found\r\n',
+      alive: false,
+    })
   })
 
   it('drops a payload that is not a string and a dimension node-pty would reject', () => {
