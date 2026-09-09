@@ -1,5 +1,6 @@
 import { app, BrowserWindow } from 'electron'
 import { join } from 'node:path'
+import { registerHandlers } from './ipc.ts'
 
 // esbuild bundles this file to CJS (see esbuild.mjs); import.meta.url is unavailable there,
 // so __dirname (native to the CJS wrapper) stands in for it.
@@ -25,6 +26,8 @@ function createWindow(): void {
 
   void window.loadFile(join(here, '..', 'renderer', 'index.html'))
 }
+
+registerHandlers()
 
 void app.whenReady().then(() => {
   createWindow()

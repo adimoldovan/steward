@@ -1,4 +1,5 @@
-import { contextBridge } from 'electron'
+import { contextBridge, ipcRenderer } from 'electron'
+import type { ReadResult } from '../main/configStore.ts'
 
 /** The whole privileged surface the renderer can see. It grows one method at a time. */
 const api = {
@@ -6,6 +7,14 @@ const api = {
     electron: process.versions.electron,
     node: process.versions.node,
     chrome: process.versions.chrome,
+  },
+  workspaces: {
+    read: (): Promise<ReadResult> => ipcRenderer.invoke('workspaces:read'),
+  },
+  uiState: {
+    collapsedGroups: (): Promise<string[]> => ipcRenderer.invoke('uiState:collapsedGroups'),
+    setCollapsedGroups: (names: string[]): Promise<void> =>
+      ipcRenderer.invoke('uiState:setCollapsedGroups', names),
   },
 }
 
