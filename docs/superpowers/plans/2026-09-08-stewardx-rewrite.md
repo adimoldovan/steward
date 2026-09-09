@@ -579,7 +579,7 @@ real app window, so treat it like `StewardUITests`: only when asked.
 ```
 
 Add a short "Rewrite in progress" section at the top of `README.md` pointing at the
-design doc and at branch `1.0-macos-native`.
+design doc and at branch `steward-native`.
 
 - [ ] **Step 23: Commit**
 
@@ -784,9 +784,9 @@ and nesting, which is the cheapest guard against a grouping regression.
 - Delete `Steward/`, `StewardTests/`, `StewardUITests/`, `Packages/`, `Tools/CrashTest/`, `project.yml`, `Steward.xcodeproj`, `build-and-run.sh`, `package.sh`.
 - Rewrite `README.md` and `AGENTS.md` for one app. Delete the two known issues — Monaco fixed both.
 - Keep `~/.config/steward/` untouched as the fallback.
-- Tag the last Swift commit on `1.0-macos-native`.
+- Tag the last Swift commit on `steward-native`.
 
-**Acceptance:** `main` builds one app. `git log` on `1.0-macos-native` still builds the Swift one.
+**Acceptance:** `main` builds one app. `git log` on `steward-native` still builds the Swift one.
 
 ---
 

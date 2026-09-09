@@ -20,6 +20,9 @@ function createWindow(): void {
       nodeIntegration: false,
     },
   })
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.webContents.on('will-navigate', (event) => event.preventDefault())
+
   void window.loadFile(join(here, '..', 'renderer', 'index.html'))
 }
 

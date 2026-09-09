@@ -11,4 +11,5 @@ function placeholder(): View {
   return { el, dispose: () => el.remove() }
 }
 
-document.getElementById('root')!.append(placeholder().el)
+const view = placeholder()
+document.getElementById('root')!.append(view.el)

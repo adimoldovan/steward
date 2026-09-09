@@ -1,7 +1,7 @@
 # StewardX — design decisions for the rewrite
 
 **Status:** accepted, 2026-09-08.
-**Supersedes:** nothing. The Swift app is frozen on branch `1.0-macos-native` at `0971ca5`.
+**Supersedes:** nothing. The Swift app is frozen on branch `steward-native` at `0e7b4eb`.
 
 ## Why
 

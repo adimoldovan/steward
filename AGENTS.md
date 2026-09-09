@@ -9,7 +9,9 @@ This repo holds two apps while the rewrite runs (see
   test with `xcodebuild test -scheme Steward -destination 'platform=macOS' -skipPackagePluginValidation`.
   Change it only to fix something that blocks daily use.
 - **StewardX** — the Electron rewrite in `stewardx/`. Build and run with `./stewardx/run.sh`,
-  test with `cd stewardx && npm test`. New work goes here.
+  test with `cd stewardx && npm test`. New work goes here. It reads Steward's
+  `~/.config/steward/` read-only and never writes there — Phase 5 forks its own copy under
+  `~/.config/stewardx/`. Its Claude hook env var is `STEWARDX_SPACE_ID`, never `STEWARD_SPACE_ID`.
 
 StewardX keeps a hard budget on **shipped** dependencies — five, listed in the design doc —
 and no UI framework. Build and test tooling is not rationed. Do not add a shipped
