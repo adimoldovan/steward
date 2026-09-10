@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { runGit } from '../../src/main/git.ts'
-import { notARepositoryStatus, paneState, readGitStatus, RepositoryRootCache } from '../../src/main/gitStatus.ts'
-import type { WorkspaceGitStatus } from '../../src/main/gitStatus.ts'
+import { readGitStatus, RepositoryRootCache } from '../../src/main/gitStatus.ts'
+import { notARepositoryStatus, paneState } from '../../src/shared/gitStatus.ts'
+import type { WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
 
 let repo: string
 let plain: string
@@ -193,6 +194,91 @@ describe('readGitStatus', () => {
 
     const after = (await stat(join(repo, '.git', 'index'))).mtimeMs
     expect(after).not.toBe(before)
+  })
+
+  it('lists each file moved into a brand-new untracked directory individually (--untracked-files=all)', async () => {
+    makeRepoWithBaseline()
+    await write('tracked.txt', 'baseline\n')
+    await write('sub/existing.txt', 'baseline\n')
+    git(['add', '-A'])
+    git(['commit', '-qm', 'init'])
+    // A plain filesystem move (not `git mv`): git sees the sources deleted and the destinations, in
+    // a directory it has never tracked, as untracked. Git's default `--untracked-files=normal` would
+    // collapse the whole new directory into one `?? moved/` record instead of listing each file.
+    await mkdir(join(repo, 'moved'), { recursive: true })
+    await rename(join(repo, 'tracked.txt'), join(repo, 'moved', 'tracked.txt'))
+    await rename(join(repo, 'sub', 'existing.txt'), join(repo, 'moved', 'existing.txt'))
+
+    const result = await readGitStatus(repo)
+
+    const untracked = result.unstaged.filter((s) => s.kind === 'untracked')
+    // MUTATION: dropping `--untracked-files=all` collapses this to a single `moved/` row instead.
+    expect(untracked.map((s) => s.path).sort()).toEqual(['moved/existing.txt', 'moved/tracked.txt'])
+  })
+
+  it('reads an ahead count from an unpushed local commit', async () => {
+    makeRepoWithBaseline()
+    await write('tracked.txt', 'baseline\n')
+    git(['add', '-A'])
+    git(['commit', '-qm', 'init'])
+    git(['branch', '-M', 'main'])
+    const bare = await mkdtemp(join(tmpdir(), 'stewardx-gitstatus-bare-'))
+    try {
+      git(['init', '--bare', '-q'], bare)
+      git(['remote', 'add', 'origin', bare])
+      git(['push', '-q', '-u', 'origin', 'main'])
+      await write('tracked.txt', 'local change\n')
+      git(['commit', '-qam', 'local commit'])
+
+      const result = await readGitStatus(repo)
+
+      // MUTATION: dropping `--branch` from the argv is caught by the branch field alone; this pins
+      // the count specifically, which nothing else in the suite reads.
+      expect(result.aheadCount).toBe(1)
+      expect(result.behindCount).toBe(0)
+    } finally {
+      await rm(bare, { recursive: true, force: true })
+    }
+  })
+
+  it('reads ahead and behind together from `[ahead N, behind M]`', async () => {
+    makeRepoWithBaseline()
+    await write('tracked.txt', 'baseline\n')
+    git(['add', '-A'])
+    git(['commit', '-qm', 'init'])
+    git(['branch', '-M', 'main'])
+    const bare = await mkdtemp(join(tmpdir(), 'stewardx-gitstatus-bare-'))
+    const otherClone = await mkdtemp(join(tmpdir(), 'stewardx-gitstatus-clone-'))
+    try {
+      git(['init', '--bare', '-q'], bare)
+      git(['remote', 'add', 'origin', bare])
+      git(['push', '-q', '-u', 'origin', 'main'])
+
+      // Ahead: two unpushed local commits.
+      await write('tracked.txt', 'local change 1\n')
+      git(['commit', '-qam', 'local 1'])
+      await write('tracked.txt', 'local change 2\n')
+      git(['commit', '-qam', 'local 2'])
+
+      // Behind: a second clone pushes a commit this repo only fetches, never merges — `git status`
+      // never reaches the network itself, so the behind count reflects the last fetch, not live state.
+      git(['clone', '-q', bare, otherClone], repo)
+      git(['config', 'user.email', 'test@example.com'], otherClone)
+      git(['config', 'user.name', 'Test'], otherClone)
+      await write('remote-only.txt', 'x\n', otherClone)
+      git(['add', '-A'], otherClone)
+      git(['commit', '-qm', 'remote commit'], otherClone)
+      git(['push', '-q'], otherClone)
+      git(['fetch', '-q', 'origin'])
+
+      const result = await readGitStatus(repo)
+
+      expect(result.aheadCount).toBe(2)
+      expect(result.behindCount).toBe(1)
+    } finally {
+      await rm(bare, { recursive: true, force: true })
+      await rm(otherClone, { recursive: true, force: true })
+    }
   })
 })
 

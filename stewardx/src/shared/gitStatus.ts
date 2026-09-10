@@ -54,6 +54,35 @@ export interface GitStatusResult {
   readonly behindCount: number
 }
 
+/**
+ * `GitStatusReader.read`'s return value (survey-status.md §1/§2/§6, `GitStatusReader.swift`).
+ * `GitStatusResult` plus the two fields only a live git read can add: which repository this is, and
+ * whether the read itself failed. Lives here, not in `src/main/gitStatus.ts` (which runs the read),
+ * because Task 4 draws the pane in the renderer and needs this type and `paneState` below — and
+ * `src/main/` pulls in `node:child_process` through `git.ts`, which a sandboxed renderer can't import.
+ */
+export interface WorkspaceGitStatus extends GitStatusResult {
+  /** The repository's top-level directory, or `null` when the workspace isn't inside a git repo. */
+  readonly repositoryRoot: string | null
+  /**
+   * Set when the workspace *is* a repository but `git status` itself failed, so the change set is
+   * genuinely unknown rather than empty (`GitStatusReader.swift:42-48`). A consumer must check this
+   * before treating empty `staged`/`unstaged` as a clean tree — both are empty in this state too.
+   */
+  readonly statusUnreadable: boolean
+}
+
+/** The result for a workspace that isn't inside any git repository (`GitStatusResult.notARepository`). */
+export const notARepositoryStatus: WorkspaceGitStatus = {
+  repositoryRoot: null,
+  branch: { type: 'unknown' },
+  aheadCount: 0,
+  behindCount: 0,
+  staged: [],
+  unstaged: [],
+  statusUnreadable: false,
+}
+
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true })
 const lossyUtf8 = new TextDecoder('utf-8', { fatal: false })
 
@@ -264,4 +293,20 @@ export function directory(status: GitFileStatus): string | null {
  */
 export function absolutePath(status: GitFileStatus, repositoryRoot: string): string {
   return `/${standardize(repositoryRoot).join('/')}/${status.path}`
+}
+
+/** The four states the changed-files pane renders (survey §7 "Structure"). */
+export type GitStatusPaneState = 'notARepository' | 'statusUnreadable' | 'empty' | 'populated'
+
+/**
+ * Which of the four states `result` is in. `statusUnreadable` is checked **before** an empty-groups
+ * check so a failed read can never render as a clean tree (survey §7 point 3) — a status failure
+ * returns empty `staged`/`unstaged` alongside `statusUnreadable: true`, so the two are
+ * indistinguishable by the groups alone; only this ordering tells them apart.
+ */
+export function paneState(result: WorkspaceGitStatus): GitStatusPaneState {
+  if (result.repositoryRoot === null) return 'notARepository'
+  if (result.statusUnreadable) return 'statusUnreadable'
+  if (result.staged.length === 0 && result.unstaged.length === 0) return 'empty'
+  return 'populated'
 }

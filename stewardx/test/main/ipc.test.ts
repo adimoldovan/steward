@@ -1,9 +1,12 @@
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReadResult } from '../../src/main/configStore.ts'
 import type { ListResult } from '../../src/main/fileSystem.ts'
+import { notARepositoryStatus } from '../../src/shared/gitStatus.ts'
+import type { WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
 
 type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 
@@ -241,5 +244,74 @@ describe('uiState:columnRatios and uiState:openFiles', () => {
       openFiles: [{ url: '~/tilde.txt', isPreview: false }],
       activeURL: '~/tilde.txt',
     })
+  })
+})
+
+describe('git:status', () => {
+  function git(args: string[], cwd: string): void {
+    execFileSync('/usr/bin/git', args, { cwd })
+  }
+
+  async function makeRepo(dir: string): Promise<void> {
+    await mkdir(dir, { recursive: true })
+    git(['init', '-q'], dir)
+    git(['config', 'user.email', 'test@example.com'], dir)
+    git(['config', 'user.name', 'Test'], dir)
+    await writeFile(join(dir, 'tracked.txt'), 'baseline\n')
+    git(['add', '-A'], dir)
+    git(['commit', '-qm', 'init'], dir)
+  }
+
+  it('resolves the workspace id to a root and runs status there, end to end', async () => {
+    const repo = join(home, 'repo')
+    await makeRepo(repo)
+    await writeFile(join(repo, 'new.txt'), 'x\n')
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+
+    const status = handlers.get('git:status')!
+    const result = (await status({}, 'w1')) as WorkspaceGitStatus
+
+    expect(result.repositoryRoot).not.toBeNull()
+    expect(result.unstaged.map((s) => s.path)).toEqual(['new.txt'])
+    expect(result.statusUnreadable).toBe(false)
+  })
+
+  it('returns notARepositoryStatus for an unknown workspace id', async () => {
+    const status = handlers.get('git:status')!
+    expect(await status({}, 'does-not-exist')).toEqual(notARepositoryStatus)
+  })
+
+  it('rejects a non-string workspace id instead of passing it through', async () => {
+    const status = handlers.get('git:status')!
+    // MUTATION: dropping the handler's own `typeof workspaceID !== 'string'` guard survives today
+    // only because `workspaceRoot()` happens to re-check the type too — this pins the handler's own
+    // check, not that incidental downstream one.
+    expect(await status({}, 42)).toEqual(notARepositoryStatus)
+    expect(await status({}, null)).toEqual(notARepositoryStatus)
+    expect(await status({}, { evil: true })).toEqual(notARepositoryStatus)
+  })
+
+  it('threads the cached repository root from one call into the next', async () => {
+    const repoA = join(home, 'repoA')
+    const repoB = join(home, 'repoB')
+    await makeRepo(repoA)
+    await makeRepo(repoB)
+    await writeFile(join(repoB, 'onlyInB.txt'), 'x\n')
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repoA }])
+    const status = handlers.get('git:status')!
+
+    const first = (await status({}, 'w1')) as WorkspaceGitStatus
+    expect(first.repositoryRoot).not.toBeNull()
+
+    // Same workspace id, now pointed at a completely different, unrelated real repo — the root the
+    // handler cached for 'w1' after the first call is repoA's, not repoB's.
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repoB }])
+    const second = (await status({}, 'w1')) as WorkspaceGitStatus
+
+    // MUTATION: if the handler never threaded the cache into `readGitStatus` (always passed `null`),
+    // this would be repoB's own freshly-discovered root instead of the stale cached repoA one.
+    expect(second.repositoryRoot).toBe(first.repositoryRoot)
+    // The status read itself still ran against the *current* root (repoB) — only the label is stale.
+    expect(second.unstaged.map((s) => s.path)).toEqual(['onlyInB.txt'])
   })
 })

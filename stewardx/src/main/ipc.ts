@@ -1,5 +1,7 @@
 import { BrowserWindow, ipcMain, shell } from 'electron'
 import { homedir } from 'node:os'
+import { notARepositoryStatus } from '../shared/gitStatus.ts'
+import type { WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import { parseSessionKey } from '../shared/session.ts'
 import type { SessionKey } from '../shared/session.ts'
 import { expandTilde } from '../shared/workspace.ts'
@@ -30,8 +32,7 @@ import {
   readFileContents,
   writeFileContents,
 } from './fileSystem.ts'
-import { notARepositoryStatus, readGitStatus, RepositoryRootCache } from './gitStatus.ts'
-import type { WorkspaceGitStatus } from './gitStatus.ts'
+import { readGitStatus, RepositoryRootCache } from './gitStatus.ts'
 import { defaultSpawn } from './pty.ts'
 import { SessionManager } from './sessions.ts'
 
