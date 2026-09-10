@@ -550,6 +550,27 @@ describe('git:diff', () => {
     })
   })
 
+  // Review finding 5: every prior case in this describe block passed `false` — the handler's `staged`
+  // argument itself had no test, and hardcoding `false` inside the handler (ignoring the caller's
+  // value) stayed green. Staging one change and leaving a *different* one unstaged gives `staged:
+  // true` and `staged: false` genuinely different correct answers, so the two can't be confused.
+  it('reads a staged diff when the caller asks for one', async () => {
+    const repo = join(home, 'repo')
+    await makeRepo(repo)
+    await writeFile(join(repo, 'tracked.txt'), 'baseline\nstaged\n')
+    git(['add', 'tracked.txt'], repo)
+    await writeFile(join(repo, 'tracked.txt'), 'baseline\nstaged\nunstaged too\n')
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+
+    const result = (await handlers.get('git:diff')!({}, 'w1', fileStatus(), true)) as GitDiffResult
+
+    expect(result).toEqual({
+      kind: 'diff',
+      original: { title: 'HEAD', text: 'baseline\n' },
+      modified: { title: 'index', text: 'baseline\nstaged\n' },
+    })
+  })
+
   // MUTATION: passing the workspace root instead of the resolved repository root would read the
   // wrong file for a nested workspace, the same case `git:stage` above guards against.
   it('runs the diff in the repository root, not the workspace root, for a nested workspace', async () => {

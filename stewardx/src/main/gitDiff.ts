@@ -21,15 +21,22 @@ export async function buildDiff(status: GitFileStatus, staged: boolean, repo: st
   const plan = planFor(status, staged)
 
   const numstat = await runGit(plan.numstatArgs, repo)
-  const noIndex = plan.numstatArgs.includes('--no-index')
-  // `--no-index` reports 1 (not 0) whenever the two sides differ, which is the common case here —
-  // only 2+ is a real failure. Every other numstat invocation below is an ordinary `git diff`, which
-  // exits 0 regardless of whether it found differences.
-  const numstatOk = noIndex ? numstat.status === 0 || numstat.status === 1 : numstat.status === 0
-  if (!numstatOk) {
-    return { kind: 'error', message: gitFailureMessage(numstat, 'Could not read diff') ?? 'Could not read diff.' }
+  // 128 (a rev:path side that doesn't resolve — e.g. a stale rename whose recorded originalPath no
+  // longer exists in HEAD) is handed straight to the side reads below rather than treated as a
+  // failure here, so it lands on the same "missing on a side is empty, not an error" rule every
+  // `git show` 128 already follows (Ruling: review finding 10). Binary detection only matters when
+  // both blobs actually exist, so skipping it in this case loses nothing.
+  if (numstat.status !== 128) {
+    const noIndex = plan.numstatArgs.includes('--no-index')
+    // `--no-index` reports 1 (not 0) whenever the two sides differ, which is the common case here —
+    // only 2+ is a real failure. Every other numstat invocation below is an ordinary `git diff`,
+    // which exits 0 regardless of whether it found differences.
+    const numstatOk = noIndex ? numstat.status === 0 || numstat.status === 1 : numstat.status === 0
+    if (!numstatOk) {
+      return { kind: 'error', message: gitFailureMessage(numstat, 'Could not read diff') ?? 'Could not read diff.' }
+    }
+    if (numstat.stdout.toString('utf8').startsWith('-\t-')) return { kind: 'binary' }
   }
-  if (numstat.stdout.toString('utf8').startsWith('-\t-')) return { kind: 'binary' }
 
   const [original, modified] = await Promise.all([readSide(plan.original, repo), readSide(plan.modified, repo)])
   for (const side of [original, modified]) {
@@ -51,7 +58,7 @@ export async function buildDiff(status: GitFileStatus, staged: boolean, repo: st
 /** Where one side's content comes from, and the label Task 7's editor shows for it. */
 type SideRead =
   | { readonly kind: 'empty'; readonly title: string }
-  | { readonly kind: 'blob'; readonly rev: 'HEAD' | 'index'; readonly path: string; readonly title: string }
+  | { readonly kind: 'blob'; readonly rev: 'HEAD' | 'index' | 'ours'; readonly path: string; readonly title: string }
   | { readonly kind: 'worktree'; readonly path: string; readonly title: string }
 
 interface DiffPlan {
@@ -61,12 +68,20 @@ interface DiffPlan {
 }
 
 /**
- * One branch per row of Ruling P4-R1's table. The rename row is the one case that can't reuse a
- * pathspec-restricted `git diff`: without `-M`/`--find-renames` a bare `-- <path>` only shows the new
- * path as a fresh addition (verified above), and whether that flag is even on by default depends on
- * the machine's `diff.renames` config (this one has it `true`, nothing guarantees another does) — so
- * the rename's numstat instead diffs the two known blobs directly (`HEAD:./<originalPath>` against
- * `:./<path>`), which needs no rename detection at all.
+ * One branch per row of Ruling P4-R1's table, plus `conflicted` — a row the table doesn't carry at
+ * all, added per review finding 1: an unmerged path has no stage-0 index entry, so treating it like
+ * an ordinary unstaged file (`git show :./<path>`) always exits 128 and renders the whole worktree
+ * file, conflict markers included, as a fresh addition. Reading stage 2 ("ours", the current branch's
+ * content going into the merge) as the original instead gives a real diff against the merge result.
+ *
+ * The rename row is the one case that can't reuse a pathspec-restricted `git diff`: without
+ * `-M`/`--find-renames` a bare `-- <path>` only shows the new path as a fresh addition (verified
+ * above), and whether that flag is even on by default depends on the machine's `diff.renames` config
+ * (this one has it `true`, nothing guarantees another does) — so the rename's numstat instead diffs
+ * the two known blobs directly (`HEAD:./<originalPath>` against `:./<path>`), which needs no rename
+ * detection at all. That branch keys off `originalPath !== null` rather than `kind === 'renamed'`, so
+ * a staged `copied` entry (which also carries `originalPath`, per `parseGitStatus`) gets the same
+ * treatment for free.
  */
 function planFor(status: GitFileStatus, staged: boolean): DiffPlan {
   const path = status.path
@@ -76,6 +91,13 @@ function planFor(status: GitFileStatus, staged: boolean): DiffPlan {
       return {
         numstatArgs: ['diff', '--no-index', '--numstat', '--', '/dev/null', path],
         original: { kind: 'empty', title: 'HEAD' },
+        modified: { kind: 'worktree', path, title: 'worktree' },
+      }
+    }
+    if (status.kind === 'conflicted') {
+      return {
+        numstatArgs: ['diff', '--numstat', `:2:./${path}`, '--', path],
+        original: { kind: 'blob', rev: 'ours', path, title: 'index' },
         modified: { kind: 'worktree', path, title: 'worktree' },
       }
     }
@@ -116,10 +138,17 @@ function readSide(side: SideRead, repo: string): Promise<SideBytes> {
   }
 }
 
-/** `rev:./path` — the `./` prefix, not a `--` guard (there is none for this syntax), is what keeps a path beginning with `-` literal. */
-async function readGitBlob(rev: 'HEAD' | 'index', path: string, repo: string): Promise<SideBytes> {
-  const prefix = rev === 'HEAD' ? 'HEAD:./' : ':./'
-  const result = await runGit(['show', `${prefix}${path}`], repo)
+const BLOB_PREFIX: Record<'HEAD' | 'index' | 'ours', string> = { HEAD: 'HEAD:./', index: ':./', ours: ':2:./' }
+
+/**
+ * `rev:./path`: the `./` resolves relative to the process's cwd, where a bare `rev:path` instead
+ * resolves from the repository root — the two spellings return identical content only because every
+ * call here runs with `cwd` already set to the repository root. `./` is kept because Ruling P4-R1's
+ * table specifies it, not for any dash-safety it doesn't provide: a `-`-leading path after `HEAD:`/
+ * `:` is never re-parsed as an option regardless of `./` (verified directly against real git).
+ */
+async function readGitBlob(rev: 'HEAD' | 'index' | 'ours', path: string, repo: string): Promise<SideBytes> {
+  const result = await runGit(['show', `${BLOB_PREFIX[rev]}${path}`], repo)
   // A path missing on this side (deleted, or not yet existing) exits 128 — the table's "empty", not
   // a failure to report.
   if (result.status === 128) return { kind: 'bytes', data: new Uint8Array(0) }
@@ -129,14 +158,34 @@ async function readGitBlob(rev: 'HEAD' | 'index', path: string, repo: string): P
   return { kind: 'bytes', data: result.stdout }
 }
 
+/** `null` for a genuinely missing path (ENOENT — the empty side); the error itself for anything else (permission denied, a path that is now a directory, ...), which must surface rather than read as "deleted". */
+function missingOrThrown(error: unknown): null | Error {
+  const code = error !== null && typeof error === 'object' && 'code' in error ? (error as NodeJS.ErrnoException).code : undefined
+  if (code === 'ENOENT') return null
+  return error instanceof Error ? error : new Error(String(error))
+}
+
 /** Stat first (as `fileSystem.ts`'s `readFileContents` does) so an oversized file is never fully read just to be discarded. */
 async function readWorktreeFile(repo: string, path: string): Promise<SideBytes> {
   const full = join(repo, path)
-  const info = await stat(full).catch(() => null)
-  if (info === null) return { kind: 'bytes', data: new Uint8Array(0) }
+  let info: Awaited<ReturnType<typeof stat>>
+  try {
+    info = await stat(full)
+  } catch (error) {
+    const thrown = missingOrThrown(error)
+    if (thrown === null) return { kind: 'bytes', data: new Uint8Array(0) }
+    return { kind: 'error', message: `Could not read diff: ${thrown.message}` }
+  }
   if (info.size > MAX_EDITABLE_BYTES) return { kind: 'tooLarge' }
-  const data = await readFile(full).catch(() => null)
-  if (data === null) return { kind: 'bytes', data: new Uint8Array(0) }
+
+  let data: Awaited<ReturnType<typeof readFile>>
+  try {
+    data = await readFile(full)
+  } catch (error) {
+    const thrown = missingOrThrown(error)
+    if (thrown === null) return { kind: 'bytes', data: new Uint8Array(0) }
+    return { kind: 'error', message: `Could not read diff: ${thrown.message}` }
+  }
   if (data.length > MAX_EDITABLE_BYTES) return { kind: 'tooLarge' }
   return { kind: 'bytes', data }
 }

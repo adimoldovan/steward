@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -42,26 +42,34 @@ afterEach(async () => {
 })
 
 describe('buildDiff — table rows', () => {
+  // Review finding 3: HEAD and the index must hold *different* content from each other (not just
+  // from the worktree) — otherwise a plan that read `HEAD` instead of the index for this row's
+  // original side would assert the same (wrong) text and stay green. An intermediate `git add`
+  // between two `write`s gives HEAD, the index, and the worktree three distinct contents.
   it('unstaged, tracked: index vs worktree', async () => {
-    await write('tracked.txt', 'baseline\nchanged\n')
+    await write('tracked.txt', 'baseline\nstaged\n')
+    git(['add', 'tracked.txt'])
+    await write('tracked.txt', 'baseline\nstaged\nworktree\n')
 
     const result = await buildDiff(fileStatus({ kind: 'modified' }), false, repo)
 
     expect(result).toEqual({
       kind: 'diff',
-      original: { title: 'index', text: 'baseline\n' },
-      modified: { title: 'worktree', text: 'baseline\nchanged\n' },
+      original: { title: 'index', text: 'baseline\nstaged\n' },
+      modified: { title: 'worktree', text: 'baseline\nstaged\nworktree\n' },
     })
   })
 
   it('unstaged, deleted in worktree: index vs empty', async () => {
+    await write('tracked.txt', 'baseline\nstaged\n')
+    git(['add', 'tracked.txt'])
     await rm(join(repo, 'tracked.txt'))
 
     const result = await buildDiff(fileStatus({ kind: 'deleted' }), false, repo)
 
     expect(result).toEqual({
       kind: 'diff',
-      original: { title: 'index', text: 'baseline\n' },
+      original: { title: 'index', text: 'baseline\nstaged\n' },
       modified: { title: 'worktree', text: '' },
     })
   })
@@ -135,6 +143,71 @@ describe('buildDiff — table rows', () => {
   })
 })
 
+// Review finding 1: the table has no `conflicted` row at all, and treating an unmerged path like an
+// ordinary unstaged file (`git show :./<path>`) always exits 128 — there is no stage-0 entry during a
+// conflict — so it rendered the whole worktree file, conflict markers included, as a fresh addition.
+describe('buildDiff — conflicted (plan gap, review finding 1)', () => {
+  it('reads stage 2 ("ours") as the original, the worktree file (with markers) as the modified', async () => {
+    const initialBranch = execFileSync('/usr/bin/git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repo })
+      .toString('utf8')
+      .trim()
+    git(['checkout', '-qb', 'theirs'])
+    await write('tracked.txt', 'baseline\ntheirs-change\n')
+    git(['commit', '-qam', 'theirs'])
+    git(['checkout', '-q', initialBranch])
+    await write('tracked.txt', 'baseline\nours-change\n')
+    git(['commit', '-qam', 'ours'])
+    try {
+      git(['merge', 'theirs', '-q'])
+    } catch {
+      // Expected: this merge conflicts.
+    }
+    const worktreeContent = await readFile(join(repo, 'tracked.txt'), 'utf8')
+    expect(worktreeContent).toContain('<<<<<<<')
+
+    const result = await buildDiff(fileStatus({ kind: 'conflicted' }), false, repo)
+
+    expect(result).toEqual({
+      kind: 'diff',
+      original: { title: 'index', text: 'baseline\nours-change\n' },
+      modified: { title: 'worktree', text: worktreeContent },
+    })
+  })
+})
+
+// Review finding 9: both kinds are valid `GitFileStatus.kind`s that `planFor` doesn't special-case.
+describe('buildDiff — copied and typeChanged (review finding 9)', () => {
+  it('staged, copied: routes through the same originalPath-driven path as a rename', async () => {
+    await write('copy.txt', 'baseline\ncopied-edit\n')
+    git(['add', 'copy.txt'])
+
+    const result = await buildDiff(
+      fileStatus({ kind: 'copied', path: 'copy.txt', originalPath: 'tracked.txt' }),
+      true,
+      repo,
+    )
+
+    expect(result).toEqual({
+      kind: 'diff',
+      original: { title: 'tracked.txt', text: 'baseline\n' },
+      modified: { title: 'index', text: 'baseline\ncopied-edit\n' },
+    })
+  })
+
+  it('staged, typeChanged: falls through to the ordinary staged-modification path', async () => {
+    await write('tracked.txt', 'baseline\nnow different\n')
+    git(['add', 'tracked.txt'])
+
+    const result = await buildDiff(fileStatus({ kind: 'typeChanged' }), true, repo)
+
+    expect(result).toEqual({
+      kind: 'diff',
+      original: { title: 'HEAD', text: 'baseline\n' },
+      modified: { title: 'index', text: 'baseline\nnow different\n' },
+    })
+  })
+})
+
 describe('buildDiff — cross-cutting cases', () => {
   it('binary content on either side reports kind "binary" without reading either side', async () => {
     await write('tracked.txt', Buffer.from([0x00, 0x01, 0x02, 0x42]))
@@ -151,26 +224,35 @@ describe('buildDiff — cross-cutting cases', () => {
     expect(result).toEqual({ kind: 'empty' })
   })
 
+  // Review finding 11: only this one over-limit test runs against real git (the git-blob side and
+  // the "readFile is never called" proof both move to the mock layer in `gitDiffArgv.test.ts`, where
+  // a huge `Buffer.alloc` is instant instead of needing a real git commit). A `truncate`d sparse file
+  // would be cheaper still, but it's all NUL bytes, which the numstat binary check short-circuits on
+  // before the size check ever runs — so this writes real (non-NUL) bytes, which a plain buffer write
+  // does in well under a second even at 100+ MiB.
   it('a worktree side over MAX_EDITABLE_BYTES reports kind "tooLarge"', async () => {
     await write('tracked.txt', Buffer.alloc(MAX_EDITABLE_BYTES + 1, 'a'))
 
     const result = await buildDiff(fileStatus({ kind: 'modified' }), false, repo)
 
     expect(result).toEqual({ kind: 'tooLarge' })
-  }, 20_000)
+  })
 
-  it('a git-blob side over MAX_EDITABLE_BYTES reports kind "tooLarge"', async () => {
-    await write('tracked.txt', Buffer.alloc(MAX_EDITABLE_BYTES + 1, 'a'))
-    git(['add', 'tracked.txt'])
-    git(['commit', '-qm', 'huge'])
-    git(['rm', '-q', '--cached', 'tracked.txt'])
+  // Review finding 2: `stat`/`readFile` errors other than "missing" (ENOENT) must surface as `error`,
+  // not read as an empty (deleted) side. A directory reliably throws EISDIR from `readFile` regardless
+  // of which user or privilege level the test runs as, unlike a permissions-based repro (chmod is a
+  // no-op for root, which CI may run as).
+  it('an unreadable worktree file (not merely missing) surfaces its own error', async () => {
+    await rm(join(repo, 'tracked.txt'))
+    await mkdir(join(repo, 'tracked.txt'))
 
-    const result = await buildDiff(fileStatus({ kind: 'deleted' }), true, repo)
+    const result = await buildDiff(fileStatus({ kind: 'modified' }), false, repo)
 
-    expect(result).toEqual({ kind: 'tooLarge' })
-  }, 20_000)
+    expect(result.kind).toBe('error')
+    expect(result.kind === 'error' && result.message).toContain('Could not read diff')
+  })
 
-  it('a path beginning with "-" reads correctly (untracked)', async () => {
+  it('a path beginning with "-" reads correctly (untracked, the "--" guard on the pathspec form)', async () => {
     await write('-dash.txt', 'dashed\n')
 
     const result = await buildDiff(fileStatus({ kind: 'untracked', path: '-dash.txt' }), false, repo)
@@ -179,26 +261,6 @@ describe('buildDiff — cross-cutting cases', () => {
       kind: 'diff',
       original: { title: 'HEAD', text: '' },
       modified: { title: 'worktree', text: 'dashed\n' },
-    })
-  })
-
-  it('a path beginning with "-" reads correctly (staged rename)', async () => {
-    // `git mv`'s own arg parsing (not the code under test) balks at a destination starting with
-    // "-", so the rename is done as a plain filesystem move + `git add -A` instead.
-    await rename(join(repo, 'tracked.txt'), join(repo, '-renamed.txt'))
-    await write('-renamed.txt', 'baseline\nedited\n')
-    git(['add', '-A'])
-
-    const result = await buildDiff(
-      fileStatus({ kind: 'renamed', path: '-renamed.txt', originalPath: 'tracked.txt' }),
-      true,
-      repo,
-    )
-
-    expect(result).toEqual({
-      kind: 'diff',
-      original: { title: 'tracked.txt', text: 'baseline\n' },
-      modified: { title: 'index', text: 'baseline\nedited\n' },
     })
   })
 
@@ -218,6 +280,25 @@ describe('buildDiff — cross-cutting cases', () => {
       kind: 'diff',
       original: { title: 'HEAD', text: '' },
       modified: { title: 'index', text: 'brand new\n' },
+    })
+  })
+
+  // Review finding 10: a numstat 128 (the rename row's blob-to-blob form, when the recorded
+  // `originalPath` no longer resolves in HEAD — e.g. a status object gone stale between the pane's
+  // read and this call) must fall through to the side reads rather than short-circuit to `error`, the
+  // same as a genuinely-missing `git show` side does. `ghost.txt` never existed, so the original side
+  // reads empty; `tracked.txt` is untouched in the index, so the modified side reads its real content.
+  it('a stale rename numstat (128) still falls through to reading both sides', async () => {
+    const result = await buildDiff(
+      fileStatus({ kind: 'renamed', path: 'tracked.txt', originalPath: 'ghost.txt' }),
+      true,
+      repo,
+    )
+
+    expect(result).toEqual({
+      kind: 'diff',
+      original: { title: 'ghost.txt', text: '' },
+      modified: { title: 'index', text: 'baseline\n' },
     })
   })
 
