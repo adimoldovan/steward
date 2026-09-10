@@ -3,8 +3,12 @@
  * Paths are plain POSIX strings, not `URL`s, so there is no percent-encoding to decode.
  */
 
-/** Splits into non-empty components, resolving `.` and `..` without touching the filesystem. */
-function standardize(path: string): string[] {
+/**
+ * Splits into non-empty components, resolving `.` and `..` without touching the filesystem.
+ * Exported so callers that need to rebuild a normalized path (not just compare or split off a
+ * suffix) — `fileTree.ancestorsToReveal` — standardize a root the same way `relativeTo` does.
+ */
+export function standardize(path: string): string[] {
   const out: string[] = []
   for (const part of path.split('/')) {
     if (part === '' || part === '.') continue
@@ -17,13 +21,19 @@ function standardize(path: string): string[] {
   return out
 }
 
+function isAbsolute(path: string): boolean {
+  return path.startsWith('/')
+}
+
 /**
  * `path`'s components below `root`, joined with `/`. `null` when `path` is not strictly under
- * `root` — including when `path` equals `root` ("the root itself never appears as a row") and
- * the sibling-prefix case (`proj` is not a prefix-match for `project-x`, because comparison is
- * by component, not by string).
+ * `root` — including when `path` equals `root` ("the root itself never appears as a row"), the
+ * sibling-prefix case (`proj` is not a prefix-match for `project-x`, because comparison is by
+ * component, not by string), and a relative `path` or `root` (this module only compares
+ * standardized *absolute* paths; a relative input can't be located under `root` at all).
  */
 export function relativeTo(path: string, root: string): string | null {
+  if (!isAbsolute(path) || !isAbsolute(root)) return null
   const target = standardize(path)
   const base = standardize(root)
   if (target.length <= base.length) return null
@@ -33,8 +43,9 @@ export function relativeTo(path: string, root: string): string | null {
   return target.slice(base.length).join('/')
 }
 
-/** True when `path` is `root` itself or lies strictly under it. */
+/** True when `path` is `root` itself or lies strictly under it. Relative inputs are never within an absolute root. */
 export function isWithin(path: string, root: string): boolean {
+  if (!isAbsolute(path) || !isAbsolute(root)) return false
   const target = standardize(path)
   const base = standardize(root)
   if (target.length < base.length) return false

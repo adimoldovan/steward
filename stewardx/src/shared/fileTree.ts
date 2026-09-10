@@ -1,13 +1,19 @@
-import { relativeTo } from './filePath.ts'
+import { displayName, relativeTo, standardize } from './filePath.ts'
 
-/** One entry in the lazy file tree. Ported from `FileNode` (survey §1). */
-export interface FileTreeNode {
+interface FileEntryBase {
   readonly path: string
   readonly name: string
-  readonly isDirectory: boolean
-  /** `null`: a leaf, draw no triangle. `[]`: a directory, loaded, and empty (or unreadable). */
-  readonly children: readonly FileTreeNode[] | null
 }
+
+/**
+ * One entry in the lazy file tree. Ported from `FileNode` (survey §1). A discriminated union on
+ * `isDirectory` so a file can never carry a loaded child list: a file's `children` is always
+ * `null` (a leaf, draw no triangle); a directory's is `null` when not yet listed, or an array
+ * once it is — `[]` covers both an empty directory and an unreadable one.
+ */
+export type FileTreeNode =
+  | (FileEntryBase & { readonly isDirectory: false; readonly children: null })
+  | (FileEntryBase & { readonly isDirectory: true; readonly children: readonly FileTreeNode[] | null })
 
 /** Verbatim from `FileNode.defaultIgnoredNames` (survey §1). A custom set replaces this one. */
 export const DEFAULT_IGNORED_NAMES: readonly string[] = [
@@ -30,7 +36,7 @@ export const DEFAULT_IGNORED_NAMES: readonly string[] = [
   'target',
 ]
 
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'accent' })
 
 /** Directories before files, then Finder-style ordering: numeric and case-insensitive. */
 export function compareEntries(a: FileTreeNode, b: FileTreeNode): number {
@@ -51,7 +57,7 @@ export function ancestorsToReveal(target: string, root: string): string[] {
   segments.pop()
   if (segments.length === 0) return []
 
-  const base = root.replace(/\/+$/, '')
+  const base = `/${standardize(root).join('/')}`
   const result: string[] = []
   let current = base
   for (const segment of segments) {
@@ -138,8 +144,13 @@ function extensionOf(name: string): string {
   return name.slice(index + 1).toLowerCase()
 }
 
-/** Extension wins over name, case-insensitive, falling back to `generic`. */
-export function categoryFor(name: string): FileCategory {
+/**
+ * Extension wins over name, case-insensitive, falling back to `generic`. Takes a name or a full
+ * path — `displayName` strips any directory part first, so a directory containing a dot (e.g.
+ * `/a/b.c/README`) can't be misread as the file's own extension.
+ */
+export function categoryFor(pathOrName: string): FileCategory {
+  const name = displayName(pathOrName)
   const extension = extensionOf(name)
   if (extension !== '') {
     const byExtension = EXTENSION_CATEGORIES[extension]
@@ -150,7 +161,7 @@ export function categoryFor(name: string): FileCategory {
   return 'generic'
 }
 
-/** The codicon name for `name`'s category. */
-export function iconFor(name: string): string {
-  return CATEGORY_ICONS[categoryFor(name)]
+/** The codicon name for `pathOrName`'s category. */
+export function iconFor(pathOrName: string): string {
+  return CATEGORY_ICONS[categoryFor(pathOrName)]
 }

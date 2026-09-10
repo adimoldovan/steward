@@ -49,6 +49,14 @@ describe('relativeTo', () => {
       'my docs/read me.txt',
     )
   })
+
+  it('is null for a relative path', () => {
+    expect(relativeTo('Users/me/f.txt', '/Users/me')).toBeNull()
+  })
+
+  it('is null for a relative root', () => {
+    expect(relativeTo('/Users/me/f.txt', 'Users/me')).toBeNull()
+  })
 })
 
 describe('isWithin', () => {
@@ -66,6 +74,11 @@ describe('isWithin', () => {
 
   it('is false for an unrelated path', () => {
     expect(isWithin('/Users/me/other', '/Users/me/project')).toBe(false)
+  })
+
+  it('is false for a relative path or root', () => {
+    expect(isWithin('Users/me/f.txt', '/Users/me')).toBe(false)
+    expect(isWithin('/Users/me/f.txt', 'Users/me')).toBe(false)
   })
 })
 

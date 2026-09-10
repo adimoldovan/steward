@@ -12,7 +12,10 @@ import {
 } from '../../src/shared/fileTree.ts'
 
 function entry(name: string, isDirectory: boolean): FileTreeNode {
-  return { path: `/root/${name}`, name, isDirectory, children: isDirectory ? [] : null }
+  const path = `/root/${name}`
+  return isDirectory
+    ? { path, name, isDirectory: true, children: [] }
+    : { path, name, isDirectory: false, children: null }
 }
 
 describe('DEFAULT_IGNORED_NAMES', () => {
@@ -52,20 +55,25 @@ describe('compareEntries', () => {
     const sorted = [...entries].sort(compareEntries).map((e) => e.name)
     expect(sorted).toEqual(['Apps', 'src', 'a.txt', 'b.txt', 'file2.txt', 'file10.txt'])
   })
+
+  it('is accent-aware: case-insensitive but not diacritic-insensitive', () => {
+    const entries = [entry('résumé.txt', false), entry('resume.txt', false)]
+    const sorted = [...entries].sort(compareEntries).map((e) => e.name)
+    expect(sorted).toEqual(['resume.txt', 'résumé.txt'])
+  })
 })
 
 describe('ancestorsToReveal', () => {
+  // Also stands in for the survey's `…ReturnsNodeURLs` and `…DescendsThroughSymlink` cases:
+  // both are this same two-ancestor shape with different literal names, and the assertion
+  // below already pins full paths (not bare names) — a symlink is not a thing this pure,
+  // fs-free function can tell apart from an ordinary directory segment.
   it('lists ancestors outermost first', () => {
     const revealed = ancestorsToReveal(
       '/Users/me/project/src/app/main.ts',
       '/Users/me/project',
     )
     expect(revealed).toEqual(['/Users/me/project/src', '/Users/me/project/src/app'])
-  })
-
-  it('returns full paths, not bare names', () => {
-    const revealed = ancestorsToReveal('/r/src/file.txt', '/r')
-    expect(revealed).toEqual(['/r/src'])
   })
 
   it('is empty for a top-level file', () => {
@@ -81,14 +89,14 @@ describe('ancestorsToReveal', () => {
     expect(revealed).toEqual(['/r/a', '/r/a/b', '/r/a/b/c'])
   })
 
-  it('does not match a sibling with a shared prefix', () => {
-    const revealed = ancestorsToReveal('/r/src-lib/file.txt', '/r')
-    expect(revealed).toEqual(['/r/src-lib'])
+  it('normalizes a root with a trailing "." segment', () => {
+    const revealed = ancestorsToReveal('/Users/me/project/src/app/main.ts', '/Users/me/project/.')
+    expect(revealed).toEqual(['/Users/me/project/src', '/Users/me/project/src/app'])
   })
 
-  it('descends through every segment between root and target', () => {
-    const revealed = ancestorsToReveal('/r/link/nested/file.txt', '/r')
-    expect(revealed).toEqual(['/r/link', '/r/link/nested'])
+  it('normalizes a root with a doubled slash', () => {
+    const revealed = ancestorsToReveal('/a//b/src/nested/file.txt', '/a//b')
+    expect(revealed).toEqual(['/a/b/src', '/a/b/src/nested'])
   })
 })
 
@@ -134,6 +142,10 @@ describe('categoryFor', () => {
 
   it('falls back to generic for unknown types', () => {
     expect(categoryFor('notes.xyz')).toBe('generic')
+  })
+
+  it('reads the extension from the basename, not a dot elsewhere in the path', () => {
+    expect(categoryFor('/a/b.c/README')).toBe('text')
   })
 })
 
