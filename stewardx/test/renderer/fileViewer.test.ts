@@ -108,6 +108,8 @@ interface Harness {
   readonly view: FileViewerView
   readonly editors: FakeEditor[]
   readonly diffEditors: FakeDiffEditor[]
+  /** The word-wrap argument each editor was built with — one entry per editor, in build order. */
+  readonly diffWordWraps: boolean[]
   /** Every path the store asked to read — a diff url appearing here means one reached `DocumentStore`. */
   readonly readCalls: string[]
   readonly statusCalls: string[]
@@ -131,6 +133,7 @@ function open(options: Options = {}): Harness {
   const changedHandlers = new Set<(workspaceID: string, signal: WatchSignal) => void>()
   const editors: FakeEditor[] = []
   const diffEditors: FakeDiffEditor[] = []
+  const diffWordWraps: boolean[] = []
   const readCalls: string[] = []
   const statusCalls: string[] = []
   const diffCalls: Array<{ status: GitFileStatus; staged: boolean }> = []
@@ -233,7 +236,8 @@ function open(options: Options = {}): Harness {
       editors.push(editor)
       return editor
     },
-    createDiffEditor: () => {
+    createDiffEditor: (wordWrap) => {
+      diffWordWraps.push(wordWrap)
       const editor = new FakeDiffEditor()
       diffEditors.push(editor)
       return editor
@@ -251,6 +255,7 @@ function open(options: Options = {}): Harness {
     view,
     editors,
     diffEditors,
+    diffWordWraps,
     readCalls,
     statusCalls,
     diffCalls,
@@ -1189,6 +1194,8 @@ describe('FileViewerView word wrap', () => {
     h.view.open('/root/a.ts')
     await tick()
     expect(h.wordWraps).toEqual([true])
+    // The diff pane reads the same app-wide setting, not a constant (survey-diff §7).
+    expect(h.diffWordWraps).toEqual([true])
   })
 
   it('passes the setting through when it is off, too', async () => {
@@ -1197,6 +1204,7 @@ describe('FileViewerView word wrap', () => {
     h.view.open('/root/a.ts')
     await tick()
     expect(h.wordWraps).toEqual([false])
+    expect(h.diffWordWraps).toEqual([false])
   })
 })
 
@@ -1242,6 +1250,10 @@ describe('FileViewerView diff tabs', () => {
       original: { title: 'HEAD', text: 'old' },
       modified: { title: 'index', text: 'new' },
     })
+
+    h.fire('menu:save')
+    await tick()
+    expect(h.saves).toEqual([])
   })
 
   it('shows the loading pane until the read lands, and the editor after', async () => {
@@ -1478,5 +1490,104 @@ describe('FileViewerView diff tabs', () => {
     await tick()
     snapshots.push(h.view.tabsSnapshot())
     expect(snapshots[0]).toEqual({ openFiles: [], activeURL: null })
+  })
+})
+
+describe('FileViewerView diff reads that land too late', () => {
+  /**
+   * Without the guard, the first tab's texts are written into `diffResult` and drawn under the
+   * second tab's url — a diff tab showing another file's diff, silently.
+   */
+  it('drops a diff read that resolves after the tab moved on', async () => {
+    const first = deferred<GitDiffResult>()
+    const second = deferred<GitDiffResult>()
+    const h = open({
+      status: () => Promise.resolve(statusWith('unstaged', [entry(), entry({ path: 'src/b.ts' })])),
+      diff: (status) => (status.path === 'src/a.ts' ? first.promise : second.promise),
+    })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    h.view.openDiff('src/b.ts', false)
+    await tick()
+
+    first.resolve(loadedDiff)
+    await tick()
+    expect(h.view.el.querySelector('.viewer-loading')).not.toBeNull()
+    expect(h.diffEditors[0]?.shown).toBeNull()
+
+    second.resolve({ ...loadedDiff, modified: { title: 'worktree', text: 'b' } })
+    await tick()
+    expect(h.diffEditors[0]?.shown?.path).toBe('src/b.ts')
+    expect(h.diffEditors[0]?.shown?.modified.text).toBe('b')
+  })
+
+  /** The same race one await earlier: a status that lands late must not go on to ask for its diff. */
+  it('drops a status read that resolves after the tab moved on', async () => {
+    const first = deferred<WorkspaceGitStatus>()
+    let call = 0
+    const h = open({
+      status: () =>
+        call++ === 0 ? first.promise : Promise.resolve(statusWith('unstaged', [entry({ path: 'src/b.ts' })])),
+      diff: () => Promise.resolve(loadedDiff),
+    })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    h.view.openDiff('src/b.ts', false)
+    await tick()
+    expect(h.diffCalls.map((call) => call.status.path)).toEqual(['src/b.ts'])
+
+    first.resolve(statusWith('unstaged', [entry()]))
+    await tick()
+    expect(h.diffCalls.map((call) => call.status.path)).toEqual(['src/b.ts'])
+  })
+
+  /**
+   * Re-entering a diff tab is a change of source, so it starts from the loading state. Without it
+   * the pane flashes a diff that may be minutes old, or already committed, with no spinner.
+   */
+  it('starts from the loading state when a diff tab is re-entered', async () => {
+    const second = deferred<GitDiffResult>()
+    let call = 0
+    const h = open({
+      status: oneUnstaged,
+      diff: () => (call++ === 0 ? Promise.resolve(loadedDiff) : second.promise),
+      reads: { '/root/b.ts': { kind: 'text', text: 'x' } },
+    })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    h.view.openPinned('/root/b.ts')
+    await tick()
+
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    expect(h.view.el.querySelector('.viewer-loading')).not.toBeNull()
+    expect(h.diffEditors[0]?.shown).toBeNull()
+
+    second.resolve({ ...loadedDiff, original: { title: 'HEAD', text: 'fresh' } })
+    await tick()
+    expect(h.diffEditors[0]?.shown?.original.text).toBe('fresh')
+  })
+
+  /** And after a round trip through another workspace, where the tab set is rebuilt from disk. */
+  it('starts from the loading state when the same diff is opened after a workspace switch', async () => {
+    const second = deferred<GitDiffResult>()
+    let call = 0
+    const h = open({
+      status: oneUnstaged,
+      diff: () => (call++ === 0 ? Promise.resolve(loadedDiff) : second.promise),
+    })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+
+    h.view.show(workspace('w2'))
+    h.view.show(workspace('w1'))
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    expect(h.view.el.querySelector('.viewer-loading')).not.toBeNull()
+    expect(h.diffEditors[0]?.shown).toBeNull()
   })
 })

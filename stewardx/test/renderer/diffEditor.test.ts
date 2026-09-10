@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { DiffModelStore, diffEditorOptions, diffModelURI, type DiffDisplay } from '../../src/renderer/diffEditor.ts'
+import {
+  DiffModelStore,
+  diffEditorOptions,
+  diffModelURI,
+  type DiffDisplay,
+  type DiffModels,
+} from '../../src/renderer/diffEditor.ts'
 import { bufferURI, editorOptions } from '../../src/renderer/editor.ts'
 import { monaco } from '../../src/renderer/monaco.ts'
 
@@ -101,6 +107,67 @@ describe('the diff editor’s models', () => {
     expect(() => store.create(display())).not.toThrow()
     expect(monaco.editor.getModels()).toHaveLength(2)
     store.dispose()
+  })
+})
+
+/**
+ * `DiffEditorView.show` is one line over `apply`, and `apply` needs nothing from the editor but
+ * `setModel` — so the three lines joining the tested store to the tested viewer are driven here with
+ * a recording `setModel`, rather than left to a real editor that cannot render headlessly.
+ */
+describe('DiffModelStore.apply', () => {
+  it('attaches a fresh pair, then lets both models go on the way out', () => {
+    const store = new DiffModelStore()
+    const attached: Array<DiffModels | null> = []
+    store.apply(display(), (models) => attached.push(models))
+    expect(monaco.editor.getModels()).toHaveLength(2)
+
+    store.apply(null, (models) => attached.push(models))
+    expect(monaco.editor.getModels()).toHaveLength(0)
+    expect(attached.map((models) => models === null)).toEqual([true, false, true])
+  })
+
+  /** A model disposed while the editor still holds it is a model Monaco is drawing from a corpse. */
+  it('detaches the editor before it disposes the models', () => {
+    const store = new DiffModelStore()
+    let held: DiffModels | null = null
+    const disposedWhenDetached: boolean[] = []
+    store.apply(display(), (models) => {
+      if (models !== null) held = models
+    })
+    const created = held as DiffModels | null
+    if (created === null) throw new Error('apply attached no models')
+    store.apply(null, (models) => {
+      if (models === null) disposedWhenDetached.push(created.original.isDisposed())
+    })
+    expect(disposedWhenDetached).toEqual([false])
+    expect(created.original.isDisposed()).toBe(true)
+  })
+
+  it('swaps the pair for a different source, leaving the old one disposed', () => {
+    const store = new DiffModelStore()
+    const attached: Array<DiffModels | null> = []
+    store.apply(display(), (models) => attached.push(models))
+    const first = attached[1]
+    store.apply(display({ path: 'src/b.ts' }), (models) => attached.push(models))
+
+    expect(first?.original.isDisposed()).toBe(true)
+    expect(monaco.editor.getModels()).toHaveLength(2)
+    expect(attached[3]?.original.uri.path).toBe('/src/b.ts')
+    store.apply(null, () => {})
+  })
+
+  /** The same source again must not touch the editor at all — that is what keeps the scroll. */
+  it('leaves the editor alone when only the texts changed', () => {
+    const store = new DiffModelStore()
+    const attached: Array<DiffModels | null> = []
+    store.apply(display(), (models) => attached.push(models))
+    store.apply(display({ modified: { title: 'index', text: 'newer' } }), (models) => attached.push(models))
+
+    expect(attached).toHaveLength(2)
+    expect(monaco.editor.getModels()).toHaveLength(2)
+    expect(attached[1]?.modified.getValue()).toBe('newer')
+    store.apply(null, () => {})
   })
 })
 

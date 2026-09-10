@@ -64,6 +64,20 @@ export class DiffModelStore {
     return this.models
   }
 
+  /**
+   * The whole of one `show`: reuse what is already up, or detach, dispose and build the next pair.
+   * `setModel` is passed in rather than reached for because a real Monaco diff editor cannot be
+   * built headlessly — it renders into a canvas happy-dom has not got — while its models can, and
+   * the models are what leaks. Detaching before disposing, never the other way round.
+   */
+  apply(diff: DiffDisplay | null, setModel: (models: DiffModels | null) => void): void {
+    if (diff !== null && this.reuse(diff) !== null) return
+    setModel(null)
+    this.dispose()
+    if (diff === null) return
+    setModel(this.create(diff))
+  }
+
   /** Unlike the file editor's models, these belong here: nothing else can dispose them. */
   dispose(): void {
     const models = this.models
@@ -105,13 +119,9 @@ export class DiffEditorView implements View {
     this.editor = monaco.editor.createDiffEditor(this.el, diffEditorOptions(wordWrap))
   }
 
-  /** Points the editor at one diff, or at nothing. Detaching before disposing, never the other way round. */
+  /** Points the editor at one diff, or at nothing. */
   show(diff: DiffDisplay | null): void {
-    if (diff !== null && this.store.reuse(diff) !== null) return
-    this.editor.setModel(null)
-    this.store.dispose()
-    if (diff === null) return
-    this.editor.setModel(this.store.create(diff))
+    this.store.apply(diff, (models) => this.editor.setModel(models))
   }
 
   /** View ▸ Word Wrap is app-wide and reaches the diff pane too (survey-diff §7). */

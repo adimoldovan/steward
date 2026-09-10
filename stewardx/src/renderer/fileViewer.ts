@@ -249,7 +249,8 @@ export class FileViewerView implements View {
   /**
    * The diff showing, the `workspace + tab url` it belongs to, and the guard that keeps a slow read
    * out of the diff that replaced it. `diffResult` is deliberately *not* cleared on a reload — see
-   * `syncDiff`.
+   * `syncDiff`. The guard is bumped by `syncDiff` alone: every path that changes the active tab
+   * goes through it, so nothing else can supersede a read.
    */
   private diffResult: GitDiffResult | null = null
   private diffSource: string | null = null
@@ -339,9 +340,7 @@ export class FileViewerView implements View {
     this.activeStat = null
     this.statGeneration += 1
     this.previewGeneration += 1
-    this.diffGeneration += 1
-    this.diffSource = null
-    this.diffResult = null
+    this.resetDiff()
     if (workspace !== null) {
       const store = this.stores.get(workspace.id) ?? new DocumentStore(workspace.id, this.options.createBuffer)
       this.stores.set(workspace.id, store)
@@ -588,10 +587,7 @@ export class FileViewerView implements View {
       this.render()
       return
     }
-    // Leaving a diff tab drops its source, so coming back to it starts from the loading state
-    // rather than from a diff that may be minutes old — Steward's `.id(source)` rebuild.
-    this.diffSource = null
-    this.diffResult = null
+    this.resetDiff()
     if (path !== null && workspaceID !== null) {
       void window.stewardx.files
         .pathKind(workspaceID, path)
@@ -603,6 +599,16 @@ export class FileViewerView implements View {
         })
     }
     this.render()
+  }
+
+  /**
+   * Drops the diff on screen and the source it belongs to, so the next diff tab — a re-entered one
+   * included — starts from the loading state rather than from a diff that may be minutes old
+   * (Steward's `.id(source)` rebuild), and its texts are not held for a column showing a file.
+   */
+  private resetDiff(): void {
+    this.diffSource = null
+    this.diffResult = null
   }
 
   /**
