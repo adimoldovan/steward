@@ -13,7 +13,8 @@
     "test:watch": "vitest",
     "test:e2e": "npm run build && playwright test",
     "postinstall": "electron-rebuild -f -w node-pty",
-    "verify:pty": "electron scripts/verify-pty.mjs"
+    "verify:pty": "electron scripts/verify-pty.mjs",
+    "verify:monaco": "electron scripts/verify-monaco.mjs"
   },
   "devDependencies": {
     "@electron/rebuild": "4.2.0",
@@ -28,6 +29,7 @@
     "@vscode/codicons": "0.0.46-24",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
+    "monaco-editor": "0.56.0",
     "node-pty": "1.1.0"
   }
 }

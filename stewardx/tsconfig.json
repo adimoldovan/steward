@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "types": ["node", "vitest/globals"]
   },
-  "include": ["src", "test", "e2e", "esbuild.mjs", "vitest.config.ts", "playwright.config.ts"]
+  "include": ["src", "test", "e2e", "scripts", "esbuild.mjs", "vitest.config.ts", "playwright.config.ts"]
 }

@@ -11,6 +11,7 @@ const builds = [
   { ...common, ...node, entryPoints: ['src/main/main.ts'], outfile: 'out/main/main.cjs' },
   { ...common, ...node, entryPoints: ['src/preload/preload.ts'], outfile: 'out/preload/preload.cjs' },
   { ...common, entryPoints: ['src/renderer/main.ts'], outfile: 'out/renderer/main.js', platform: 'browser', format: 'esm', loader: { '.ttf': 'file' }, assetNames: '[name]' },
+  { ...common, entryPoints: ['monaco-editor/editor/editor.worker.js'], outfile: 'out/renderer/editor.worker.js', platform: 'browser', format: 'esm' },
 ]
 
 mkdirSync('out/renderer', { recursive: true })
