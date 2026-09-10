@@ -239,3 +239,46 @@ export async function runInPane(window: Page, kind: PaneKind, command: string): 
   await window.keyboard.type(command)
   await window.keyboard.press('Enter')
 }
+
+/**
+ * Clicks a menu item by its label path, e.g. `['File', 'Save']`. It goes through the main process
+ * because a menu accelerator is a native key equivalent: the keystrokes Playwright injects arrive
+ * in the renderer through CDP, below the layer that would ever consult the menu bar. Electron's own
+ * `MenuItem.click` wrapper is called, so a checkbox item flips exactly as clicking it does — and
+ * that flip is the value the two View toggles send. Returns the item's `checked` afterwards.
+ */
+export async function clickMenuItem(app: ElectronApplication, labels: readonly string[]): Promise<boolean> {
+  return await app.evaluate(({ Menu, BrowserWindow }, path) => {
+    const menu = Menu.getApplicationMenu()
+    if (menu === null) throw new Error('The application menu has not been built')
+    let items = menu.items
+    let item: (typeof items)[number] | undefined
+    for (const label of path) {
+      item = items.find((candidate) => candidate.label === label)
+      if (item === undefined) throw new Error(`No menu item ${path.join(' > ')}`)
+      items = item.submenu?.items ?? []
+    }
+    if (item === undefined) throw new Error('An empty menu path names no item')
+    item.click(undefined, BrowserWindow.getAllWindows()[0], undefined)
+    return item.checked
+  }, labels)
+}
+
+/**
+ * Drags the viewer/terminals divider as far left as it goes, leaving the viewer column at its
+ * `MIN_VIEWER_PX` minimum and the terminals column as wide as the window allows. Two specs want
+ * opposite ends of the same gesture: one measures the alert at the narrowest the viewer gets, the
+ * other needs a terminal wide enough to click past column 95.
+ */
+export async function narrowViewerToMinimum(window: Page): Promise<void> {
+  // Named by the column it moves rather than by position: the outer divider, which splits the file
+  // tree off, is not there at all when the tree is hidden.
+  const divider = window.locator('.file-viewer + .splitter__divider')
+  const grip = await divider.boundingBox()
+  if (grip === null) throw new Error('The viewer/terminals divider has no box')
+  const y = grip.y + grip.height / 2
+  await window.mouse.move(grip.x + grip.width / 2, y)
+  await window.mouse.down()
+  await window.mouse.move(0, y, { steps: 8 })
+  await window.mouse.up()
+}

@@ -1,0 +1,360 @@
+import { test, expect, type Locator, type Page } from '@playwright/test'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { clickMenuItem, launchApp, narrowViewerToMinimum, workspaceRow, type FixtureWorkspace } from './launchApp.ts'
+
+/** The fixture workspace every test here opens. Its directory starts empty, so it holds only seeds. */
+const WORKSPACE = { id: 'alpha1', name: 'frontend' }
+
+/**
+ * Exactly 500 characters. The last one appears nowhere else in the file, so the rect measured
+ * below is the rect of *that* character rather than of some earlier `x` — and a one-character
+ * marker is one word wrap cannot split in half, which a longer one would be.
+ */
+const TAIL = 'Z'
+const LONG_LINE = `${'x'.repeat(499)}${TAIL}`
+
+/** Four lines: the two inner ones disappear when the block folds, and the braces match each other. */
+const FOLD_FILE = ["function outer() {", "  const alpha = 'FOLD-ME-ALPHA'", "  const beta = 'FOLD-ME-BETA'", '}'].join('\n')
+
+/** Writes the seed files into the workspace directory and hands back a path resolver. */
+function seed(workspace: FixtureWorkspace, files: Readonly<Record<string, string>>): (name: string) => string {
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(workspace.path, name), text, 'utf8')
+  return (name) => join(workspace.path, name)
+}
+
+function fixtureWorkspace(workspaces: readonly FixtureWorkspace[]): FixtureWorkspace {
+  const found = workspaces.find((workspace) => workspace.id === WORKSPACE.id)
+  if (found === undefined) throw new Error(`The fixture no longer has a workspace ${WORKSPACE.id}`)
+  return found
+}
+
+/** The tree row's click target — the handler that opens a file lives on `.file-row__main`. */
+function treeRow(window: Page, path: string): Locator {
+  return window.locator(`.file-row[data-path="${path}"] .file-row__main`)
+}
+
+function viewLines(window: Page): Locator {
+  return window.locator('.editor-pane .view-line')
+}
+
+/** What the editor is showing, joined in visual order and with Monaco's rendered spaces normalised. */
+async function editorText(window: Page): Promise<string> {
+  return await window.evaluate(() => {
+    const lines = [...document.querySelectorAll('.editor-pane .view-line')]
+    return lines
+      .map((line) => ({ top: Number.parseFloat(getComputedStyle(line).top), text: line.textContent ?? '' }))
+      .sort((left, right) => left.top - right.top)
+      .map((line) => line.text)
+      .join('\n')
+      .replaceAll('\u00a0', ' ')
+  })
+}
+
+interface TailMeasurement {
+  /** The character measured, so a rect can never be attributed to the wrong one. */
+  readonly text: string
+  readonly charLeft: number
+  readonly charRight: number
+  readonly viewportLeft: number
+  readonly viewportRight: number
+}
+
+/**
+ * The screen rect of the final character of the line holding `needle`, beside the rect of the
+ * editor's clipping frame. Monaco puts a whole line in the DOM whatever the scroll position, and
+ * `.overflow-guard` is the element that hides the part hanging past the right edge — so a character
+ * whose rect is outside that frame is a character the reader cannot see. This is the issue #69
+ * measurement: in Steward the text view never grows past the viewport, so this rect never moves.
+ */
+async function measureTail(window: Page, needle: string): Promise<TailMeasurement> {
+  const measured = await window.evaluate((text) => {
+    const line = [...document.querySelectorAll('.editor-pane .view-line')].find((candidate) =>
+      (candidate.textContent ?? '').includes(text),
+    )
+    if (line === undefined) return null
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT)
+    let last: Text | null = null
+    while (walker.nextNode() !== null) last = walker.currentNode as Text
+    if (last === null || last.data.length === 0) return null
+    const range = document.createRange()
+    range.setStart(last, last.data.length - 1)
+    range.setEnd(last, last.data.length)
+    const char = range.getBoundingClientRect()
+    const guard = document.querySelector('.editor-pane .overflow-guard')?.getBoundingClientRect()
+    if (guard === undefined) return null
+    return {
+      text: last.data.slice(-1),
+      charLeft: char.left,
+      charRight: char.right,
+      viewportLeft: guard.left,
+      viewportRight: guard.right,
+    }
+  }, needle)
+  if (measured === null) throw new Error(`No rendered line holds ${needle}`)
+  return measured
+}
+
+function tailIsVisible(measurement: TailMeasurement): boolean {
+  return measurement.charLeft >= measurement.viewportLeft && measurement.charRight <= measurement.viewportRight
+}
+
+/** Opens the workspace and one of its files, and waits for the editor to be the thing on screen. */
+async function openFile(window: Page, path: string): Promise<void> {
+  await workspaceRow(window, WORKSPACE.name).click()
+  await treeRow(window, path).click()
+  await expect(window.locator('.editor-pane .monaco-editor')).toBeVisible()
+}
+
+/**
+ * The fault this rewrite exists to fix in the viewer (issue #69). Steward cannot scroll to the end
+ * of a long line at all: CodeEditTextView 0.12.1 never grows its text view past the viewport, so
+ * the tail of this line would stay where it starts however far the reader scrolls.
+ */
+test('a 500-character line scrolls sideways to its last character with word wrap off', async () => {
+  const { window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const path = seed(workspace, { 'long.txt': LONG_LINE })('long.txt')
+
+  try {
+    await openFile(window, path)
+    // One line in the file, one line on screen: word wrap is off, which is what makes the tail
+    // unreachable without a horizontal scroll.
+    await expect(viewLines(window)).toHaveCount(1)
+
+    const before = await measureTail(window, TAIL)
+    expect(before.text).toBe(TAIL)
+    expect(before.charLeft, 'the tail is already on screen, so scrolling to it would prove nothing').toBeGreaterThan(
+      before.viewportRight,
+    )
+
+    // ⌘→ is Monaco's cursorEnd on macOS: the caret goes to column 501 and the editor scrolls to it.
+    await viewLines(window).click()
+    await window.keyboard.press('Meta+ArrowRight')
+
+    await expect
+      .poll(async () => tailIsVisible(await measureTail(window, TAIL)), {
+        message: 'the last character of the 500-character line never came into view',
+      })
+      .toBe(true)
+    // The rect that moved is still the rect of the last character, not of something that replaced it.
+    expect((await measureTail(window, TAIL)).text).toBe(TAIL)
+  } finally {
+    await close()
+  }
+})
+
+/**
+ * View ▸ Word Wrap's live half — `EditorView.setWordWrap`, which nothing else drives: the harness
+ * only ever reads the constructor's option, and the menu item has no accelerator to press.
+ */
+test('View ▸ Word Wrap wraps the open line where it stands, and unwraps it again', async () => {
+  const { app, window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const path = seed(workspace, { 'long.txt': LONG_LINE })('long.txt')
+
+  try {
+    await openFile(window, path)
+    await expect(viewLines(window)).toHaveCount(1)
+    expect(tailIsVisible(await measureTail(window, TAIL))).toBe(false)
+
+    expect(await clickMenuItem(app, ['View', 'Word Wrap']), 'the menu item did not tick').toBe(true)
+    // One file line drawn as several visual ones, and its tail on screen with no scrolling at all.
+    await expect
+      .poll(() => viewLines(window).count(), { message: 'the long line never wrapped' })
+      .toBeGreaterThan(1)
+    expect(tailIsVisible(await measureTail(window, TAIL))).toBe(true)
+
+    expect(await clickMenuItem(app, ['View', 'Word Wrap']), 'the menu item did not untick').toBe(false)
+    await expect(viewLines(window)).toHaveCount(1)
+    expect(tailIsVisible(await measureTail(window, TAIL))).toBe(false)
+  } finally {
+    await close()
+  }
+})
+
+/**
+ * Steward's other two editor workarounds, both of them pixels a hidden window cannot show:
+ * bracket-pair emphasis and folding are off there to stop CodeEditSourceEditor crashing, and
+ * `verify:monaco` cannot see the decoration at all because Monaco skips the recomputation unless
+ * the editor holds widget focus.
+ */
+test('the caret beside a brace highlights its match, and the block folds its lines away', async () => {
+  const { window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const path = seed(workspace, { 'fold.js': FOLD_FILE })('fold.js')
+
+  try {
+    await openFile(window, path)
+    await expect(viewLines(window)).toHaveCount(4)
+    const brackets = window.locator('.editor-pane .bracket-match')
+    await expect(brackets, 'a match was already drawn before the caret was put beside a brace').toHaveCount(0)
+
+    // The caret lands just after the `{` at the end of line 1, whose partner is the `}` on line 4.
+    const opener = viewLines(window).filter({ hasText: 'function outer' })
+    await opener.click()
+    await window.keyboard.press('Meta+ArrowRight')
+    await expect(brackets, 'no matching-bracket decoration was drawn').toHaveCount(2)
+    const widths = await brackets.evaluateAll((elements) =>
+      elements.map((element) => element.getBoundingClientRect().width),
+    )
+    for (const width of widths) expect(width, 'a matching-bracket decoration was drawn with no width').toBeGreaterThan(0)
+
+    // ⌥⌘[ is Monaco's Fold. The two indented lines go; the header and the closing brace stay.
+    await window.keyboard.press('Meta+Alt+BracketLeft')
+    await expect
+      .poll(() => editorText(window), { message: 'the block never folded' })
+      .not.toContain('FOLD-ME-ALPHA')
+    expect(await editorText(window), 'the second folded line is still on screen').not.toContain('FOLD-ME-BETA')
+    // Not an editor that emptied itself: the line the fold was applied to is still drawn, now with
+    // the collapsed marker in its margin.
+    expect(await editorText(window)).toContain('function outer')
+    await expect(window.locator('.editor-pane .codicon-folding-collapsed')).toHaveCount(1)
+  } finally {
+    await close()
+  }
+})
+
+/**
+ * The preview slot. A single click occupies it, a double click pins, and the next single click
+ * replaces the preview *in place* rather than appending a third tab.
+ */
+test('a click previews, a double click pins, and the preview slot is reused in place', async () => {
+  const { window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const file = seed(workspace, {
+    'alpha.txt': 'alpha',
+    'beta.txt': 'beta',
+    'gamma.txt': 'gamma',
+    'delta.txt': 'delta',
+  })
+  const tabs = window.locator('.tab')
+  const openPaths = async (): Promise<readonly string[]> =>
+    await tabs.evaluateAll((elements) => elements.map((element) => element.getAttribute('data-path') ?? ''))
+
+  try {
+    await workspaceRow(window, WORKSPACE.name).click()
+
+    await treeRow(window, file('alpha.txt')).click()
+    await expect(tabs).toHaveCount(1)
+    expect(await openPaths()).toEqual([file('alpha.txt')])
+    await expect(tabs.first()).toHaveClass(/tab--preview/)
+
+    // Double click: the same open-then-promote sequence the tree's rows fire, so the file lands in
+    // the preview slot and is pinned in place.
+    await treeRow(window, file('beta.txt')).dblclick()
+    await expect(tabs).toHaveCount(1)
+    expect(await openPaths()).toEqual([file('beta.txt')])
+    await expect(tabs.first(), 'the double-clicked tab is still a preview').not.toHaveClass(/tab--preview/)
+
+    // With no preview slot left, a click has to open one — this is the append case, and it is what
+    // makes the replacement below mean something.
+    await treeRow(window, file('gamma.txt')).click()
+    await expect(tabs).toHaveCount(2)
+    expect(await openPaths()).toEqual([file('beta.txt'), file('gamma.txt')])
+
+    await treeRow(window, file('delta.txt')).click()
+    await expect(tabs, 'the preview was appended instead of reused').toHaveCount(2)
+    // In place: delta took gamma's index, and did not go to the end behind the pinned tab.
+    expect(await openPaths()).toEqual([file('beta.txt'), file('delta.txt')])
+    await expect(tabs.nth(1)).toHaveClass(/tab--preview/)
+    await expect(tabs.nth(0), 'the pinned tab lost its pin').not.toHaveClass(/tab--preview/)
+  } finally {
+    await close()
+  }
+})
+
+test('an edit raises the dirty dot, and ⌘S clears it and writes the bytes', async () => {
+  const { app, window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const path = seed(workspace, { 'edit.txt': 'original' })('edit.txt')
+
+  try {
+    await openFile(window, path)
+    await expect.poll(() => editorText(window)).toBe('original')
+    const dot = window.locator('.tab .tab__dot')
+    await expect(dot, 'the tab was dirty before anything was typed').toHaveCount(0)
+
+    await viewLines(window).click()
+    await window.keyboard.press('Meta+ArrowRight')
+    await window.keyboard.type('-EDITED')
+    await expect(dot, 'no dirty dot after an edit').toHaveCount(1)
+    expect(readFileSync(path, 'utf8'), 'the edit reached the disk before ⌘S').toBe('original')
+
+    await clickMenuItem(app, ['File', 'Save'])
+    await expect(dot, 'the dirty dot survived the save').toHaveCount(0)
+    expect(readFileSync(path, 'utf8')).toBe('original-EDITED')
+  } finally {
+    await close()
+  }
+})
+
+test('a clean open tab takes up an edit made to its file on disk', async () => {
+  const { window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const path = seed(workspace, { 'watched.txt': 'before' })('watched.txt')
+
+  try {
+    await openFile(window, path)
+    await expect.poll(() => editorText(window)).toBe('before')
+
+    writeFileSync(path, 'after', 'utf8')
+    await expect
+      .poll(() => editorText(window), { message: 'the editor never picked up the change on disk' })
+      .toBe('after')
+    // Taking up the disk's text is not the same as being edited: the tab has to stay clean.
+    await expect(window.locator('.tab .tab__dot')).toHaveCount(0)
+  } finally {
+    await close()
+  }
+})
+
+/**
+ * `.viewer-alert` is a fixed 360px inside a column whose minimum is 240px and which hides its
+ * overflow, so at the minimum the buttons are arithmetic away from being cut off — and a modal
+ * whose only way out is off screen is a stuck window. Only a laid-out window settles it.
+ */
+test('the alert keeps its buttons inside the viewer at the column’s minimum width', async () => {
+  const { window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const path = seed(workspace, { 'edit.txt': 'original' })('edit.txt')
+
+  try {
+    await openFile(window, path)
+    await viewLines(window).click()
+    await window.keyboard.type('!')
+    await expect(window.locator('.tab .tab__dot')).toHaveCount(1)
+
+    await narrowViewerToMinimum(window)
+
+    const viewer = window.locator('.file-viewer')
+    const column = await viewer.boundingBox()
+    if (column === null) throw new Error('The viewer column has no box')
+    // MIN_VIEWER_PX. A drag that stopped short of it would make the check below far too easy.
+    expect(column.width).toBeCloseTo(240, 0)
+
+    await window.locator('.tab .tab__close').click()
+    const buttons = window.locator('.viewer-alert__button')
+    await expect(buttons).toHaveCount(3)
+
+    const labels: string[] = []
+    for (const button of await buttons.all()) {
+      const label = (await button.textContent()) ?? ''
+      labels.push(label)
+      const box = await button.boundingBox()
+      if (box === null) throw new Error(`The ${label} button has no box`)
+      expect(box.width, `${label} is drawn with no width`).toBeGreaterThan(0)
+      expect(box.x, `${label} is cut off the left of the column`).toBeGreaterThanOrEqual(column.x)
+      expect(box.x + box.width, `${label} is cut off the right of the column`).toBeLessThanOrEqual(
+        column.x + column.width,
+      )
+      // Inside its own button, too: a label the box clips is as unreadable as one the column does.
+      const clipped = await button.evaluate((element) => element.scrollWidth > element.clientWidth + 1)
+      expect(clipped, `the ${label} label is clipped inside its button`).toBe(false)
+    }
+    // Named rather than counted, so a loop over the wrong three elements cannot pass quietly.
+    expect(labels).toEqual(['Save', 'Don’t Save', 'Cancel'])
+  } finally {
+    await close()
+  }
+})

@@ -1,5 +1,15 @@
 import { test, expect, type Page } from '@playwright/test'
-import { expectPaneText, focusPane, launchApp, pane, paneText, runInPane, workspaceRow } from './launchApp.ts'
+import {
+  clickMenuItem,
+  expectPaneText,
+  focusPane,
+  launchApp,
+  narrowViewerToMinimum,
+  pane,
+  paneText,
+  runInPane,
+  workspaceRow,
+} from './launchApp.ts'
 
 /** The last size the probe announced — it re-announces on every resize. */
 function readySize(text: string): { cols: number; rows: number } {
@@ -30,10 +40,17 @@ async function clickCell(window: Page, col: number, row: number, cols: number, r
  * turned exactly those clicks into a wrong column plus a stray keystroke.
  */
 test('a mouse-tracking program receives a click at the cell it was clicked in, in both encodings', async () => {
-  const { window, probePath, close } = await launchApp()
+  const { app, window, probePath, close } = await launchApp()
 
   try {
     await workspaceRow(window, 'frontend').click()
+    // The three columns Task 8 mounted leave the terminals about 54 columns of the 1600px window —
+    // narrower than the column 95 the X10 high byte needs. Hiding the file tree and giving the
+    // viewer its minimum width hands the rest to the terminals, which is what a reader driving a
+    // full-screen program would do too.
+    await clickMenuItem(app, ['View', 'Show File Tree'])
+    await expect(window.locator('.file-tree')).toHaveCount(0)
+    await narrowViewerToMinimum(window)
 
     // The probe is a node script, and the login shell is the developer's own. Without this the
     // phase's acceptance test would fail as a 20-second poll timeout on a missing banner.
