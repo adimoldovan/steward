@@ -166,6 +166,18 @@ function stubApi(stubs: Stubs): StewardXApi {
         return () => changed.delete(cb)
       },
     },
+    git: {
+      status: () =>
+        Promise.resolve({
+          repositoryRoot: null,
+          branch: { type: 'unknown' },
+          aheadCount: 0,
+          behindCount: 0,
+          staged: [],
+          unstaged: [],
+          statusUnreadable: false,
+        }),
+    },
   } satisfies StewardXApi
 }
 

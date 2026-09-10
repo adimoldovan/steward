@@ -89,6 +89,18 @@ function stubApi(tree: Tree, list?: (workspaceID: string, dirPath: string) => Pr
         return () => changedHandlers.delete(cb)
       },
     },
+    git: {
+      status: () =>
+        Promise.resolve({
+          repositoryRoot: null,
+          branch: { type: 'unknown' },
+          aheadCount: 0,
+          behindCount: 0,
+          staged: [],
+          unstaged: [],
+          statusUnreadable: false,
+        }),
+    },
   }
 }
 

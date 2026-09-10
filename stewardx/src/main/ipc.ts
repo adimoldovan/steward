@@ -30,6 +30,8 @@ import {
   readFileContents,
   writeFileContents,
 } from './fileSystem.ts'
+import { notARepositoryStatus, readGitStatus, RepositoryRootCache } from './gitStatus.ts'
+import type { WorkspaceGitStatus } from './gitStatus.ts'
 import { defaultSpawn } from './pty.ts'
 import { SessionManager } from './sessions.ts'
 
@@ -233,6 +235,19 @@ export function registerHandlers(): SessionManager {
       const path = resolveIncomingPath(filePath)
       if (root !== null && (await isContained(root, path))) shell.showItemInFolder(path)
     })()
+  })
+
+  // Shared with any later channel (staging, diff) that needs the same workspace's repository root:
+  // one cache per workspace id, kept here rather than inside `readGitStatus` so the read stays a
+  // plain function of its arguments.
+  const gitRoots = new RepositoryRootCache()
+  ipcMain.handle('git:status', async (_event, workspaceID: unknown): Promise<WorkspaceGitStatus> => {
+    if (typeof workspaceID !== 'string') return notARepositoryStatus
+    const root = await workspaceRoot(workspaceID)
+    if (root === null) return notARepositoryStatus
+    const result = await readGitStatus(root, gitRoots.get(workspaceID))
+    gitRoots.set(workspaceID, result.repositoryRoot)
+    return result
   })
 
   return sessions

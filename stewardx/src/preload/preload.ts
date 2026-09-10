@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import type { ColumnRatios, ReadResult } from '../main/configStore.ts'
 import type { FileContents, ListResult, PathKind, WatchSignal, WriteResult } from '../main/fileSystem.ts'
+import type { WorkspaceGitStatus } from '../main/gitStatus.ts'
 import type { MenuChannel } from '../main/menu.ts'
 import type { TabsSnapshot } from '../shared/fileTabs.ts'
 import type { SessionKey, TerminalState } from '../shared/session.ts'
@@ -124,6 +125,10 @@ const api = {
       ipcRenderer.on('files:changed', listener)
       return () => ipcRenderer.removeListener('files:changed', listener)
     },
+  },
+  /** Read-only status for the changed-files pane. The main process resolves the workspace id to a root and runs git; nothing here names a path. */
+  git: {
+    status: (workspaceID: string): Promise<WorkspaceGitStatus> => ipcRenderer.invoke('git:status', workspaceID),
   },
 }
 
