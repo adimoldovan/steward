@@ -194,9 +194,11 @@ sibling-prefix case, `proj` against `project-x`, must return `null`), `displayNa
 `isWithin(path, root)`, and the copy-path text rules.
 
 `fileTree.ts`:
-- `DEFAULT_IGNORED_NAMES`, verbatim from the survey. Fifteen names; copy them, do not re-derive them.
+- `DEFAULT_IGNORED_NAMES`, verbatim from the survey. Seventeen names; copy them, do not re-derive them.
 - `compareEntries(a, b)`: directories before files, then a collator that is **numeric-aware and
-  case-insensitive**. `Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })`. The Swift
+  case-insensitive**. `Intl.Collator(undefined, { numeric: true, sensitivity: 'accent' })` — `'accent'`, not `'base'`:
+  `localizedStandardCompare` ignores case but **not** diacritics, and `'base'` would sort `resume.txt`
+  and `résumé.txt` as equal. The Swift
   test that pins this expects `["Apps", "src", "a.txt", "b.txt", "file2.txt", "file10.txt"]`;
   `localeCompare` with no options fails it twice over.
 - `ancestorsToReveal(target, root)`, ported from `directoriesToReveal`, outermost first.
