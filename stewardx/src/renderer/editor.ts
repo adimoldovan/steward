@@ -1,27 +1,20 @@
 import { monaco } from './monaco.ts'
-import { h, type View } from './dom.ts'
+import { h, themeValue, type View } from './dom.ts'
 import type { CreateBuffer, DocumentBuffer, FileDocument } from './documents.ts'
-
-/** Steward's `.monospacedSystemFont(ofSize: 12)`, spelled the way the theme spells it. */
-const FALLBACK_FONT_FAMILY = '"SF Mono", Menlo, Monaco, "Courier New", monospace'
-
-function editorFontFamily(): string {
-  const value = getComputedStyle(document.documentElement).getPropertyValue('--vscode-editor-font-family').trim()
-  return value === '' ? FALLBACK_FONT_FAMILY : value
-}
 
 /**
  * The editor settings that are real choices; everything else is Monaco's default (survey-viewer §2).
  *
- * Three of Steward's settings are missing on purpose. Folding, the folding ribbon and bracket-pair
- * emphasis are all off there to stop CodeEditSourceEditor 0.15.2 crashing (survey-viewer §6.1, §6.2),
- * and turning them off here would import a bug we do not have. `npm run verify:monaco` asserts
- * folding works.
+ * Three of Steward's settings are missing on purpose. Folding, the folding ribbon and the
+ * matching-bracket highlight are all off there to stop CodeEditSourceEditor 0.15.2 crashing
+ * (survey-viewer §6.1, §6.2), and turning them off here would import a bug we do not have. The two
+ * that need an editor contribution are imported in `monaco.ts`; `verify:monaco` checks all three.
  */
 export function editorOptions(wordWrap: boolean): monaco.editor.IStandaloneEditorConstructionOptions {
   return {
     theme: 'vs-dark',
-    fontFamily: editorFontFamily(),
+    // Steward's `.monospacedSystemFont(ofSize: 12)`, which the theme already spells out.
+    fontFamily: themeValue('--vscode-editor-font-family'),
     fontSize: 12,
     // Below 8, Monaco reads this as a multiple of the font size — Steward's `lineHeightMultiple`.
     lineHeight: 1.2,
@@ -58,10 +51,20 @@ class ModelBuffer implements DocumentBuffer {
   }
 }
 
+/**
+ * The language is left to Monaco, which resolves it from the model's file name, and so is the
+ * indentation: `detectIndentation` reads the file's own, falling back to the `tabSize` and
+ * `insertSpaces` in `editorOptions`. Setting them here again would overwrite what it found.
+ */
 export const createMonacoBuffer: CreateBuffer = (path, text) => {
-  const model = monaco.editor.createModel(text, undefined, monaco.Uri.file(path))
-  model.updateOptions({ tabSize: 4, insertSpaces: true })
-  return new ModelBuffer(model)
+  return new ModelBuffer(monaco.editor.createModel(text, undefined, monaco.Uri.file(path)))
+}
+
+function modelOf(buffer: DocumentBuffer): monaco.editor.ITextModel {
+  // A document that has not loaded has no buffer at all, so anything else here is a buffer built by
+  // something other than `createMonacoBuffer` — an empty pane would hide that rather than show it.
+  if (!(buffer instanceof ModelBuffer)) throw new Error('the editor was shown a buffer that is not a Monaco model')
+  return buffer.model
 }
 
 /**
@@ -84,7 +87,7 @@ export class EditorView implements View {
   /** Shows `target`, stashing the outgoing tab's caret and scroll and restoring the incoming one's. */
   show(target: FileDocument | null): void {
     const buffer = target?.buffer ?? null
-    const model = buffer instanceof ModelBuffer ? buffer.model : null
+    const model = buffer === null ? null : modelOf(buffer)
     // The same document again. A document opened while it was still loading has no buffer yet, so
     // this is also how the model its load created reaches the editor — and the view state, which
     // belongs to the tab rather than to the model, is left alone.

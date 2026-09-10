@@ -16,13 +16,18 @@ export interface DocumentBuffer {
 
 export type CreateBuffer = (path: string, text: string) => DocumentBuffer
 
-/** What the first read made of the file. Mirrors `FileContents`, minus the text itself, which lives in the buffer. */
+/**
+ * What the first read made of the file. Mirrors `FileContents`, minus the text itself, which lives
+ * in the buffer, plus `closed` — a document whose buffer has been disposed, which is nothing any
+ * more and least of all editable text.
+ */
 export type DocumentState =
   | { readonly kind: 'loading' }
   | { readonly kind: 'text' }
   | { readonly kind: 'nonText'; readonly extension: string }
   | { readonly kind: 'tooLarge'; readonly byteCount: number }
   | { readonly kind: 'denied' }
+  | { readonly kind: 'closed' }
 
 function stateFor(contents: FileContents): DocumentState {
   switch (contents.kind) {
@@ -125,6 +130,9 @@ export class FileDocument {
     this.subscription = null
     this.currentBuffer?.dispose()
     this.currentBuffer = null
+    // Not merely a buffer that is gone: leaving the state at `text` would leave `isDirty` comparing
+    // an empty buffer against a baseline that is not, and calling a closed document dirty.
+    this.currentState = { kind: 'closed' }
   }
 }
 

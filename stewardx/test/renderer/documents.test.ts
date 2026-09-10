@@ -285,6 +285,23 @@ describe('the document model', () => {
     expect(store.dirtyPaths()).toEqual([])
     store.dispose()
   })
+
+  // `FileDocument` is exported and built directly by `scripts/monaco-checks.ts`, so the state after
+  // dispose is a real one and not a private detail: a buffer that is gone must not read as text with
+  // unsaved edits in it.
+  it('is closed, and not dirty, once its buffer has been disposed', async () => {
+    const store = await loaded()
+    const document = store.open('/root/a.txt')
+    bufferAt('/root/a.txt').type('!')
+    expect(document.isDirty).toBe(true)
+
+    document.dispose()
+
+    expect(document.state).toEqual({ kind: 'closed' })
+    expect(document.buffer).toBeNull()
+    expect(document.isDirty).toBe(false)
+    store.dispose()
+  })
 })
 
 describe('save', () => {

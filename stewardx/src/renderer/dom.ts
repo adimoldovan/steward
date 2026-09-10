@@ -21,3 +21,9 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   for (const child of children) if (child != null) el.append(child)
   return el
 }
+
+/** One theme token, as the stylesheet defines it. `undefined` when nothing defines it. */
+export function themeValue(name: string): string | undefined {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return value === '' ? undefined : value
+}

@@ -128,7 +128,6 @@ async function configuration(): Promise<string> {
   const option = monaco.editor.EditorOption
   const folding = view.editor.getOption(option.folding)
   const ribbon = view.editor.getOption(option.showFoldingControls)
-  const brackets = view.editor.getOption(option.bracketPairColorization)
   const wrapping = view.editor.getOption(option.wordWrap)
   const fontSize = view.editor.getOption(option.fontSize)
   const lineHeight = view.editor.getOption(option.lineHeight)
@@ -137,7 +136,6 @@ async function configuration(): Promise<string> {
   const complaints = [
     folding ? null : 'folding is off',
     ribbon === 'never' ? 'the folding ribbon is hidden' : null,
-    brackets.enabled ? null : 'bracket-pair colouring is off',
     wrapping === 'off' ? null : `word wrap is ${wrapping}, expected off`,
     fontSize === 12 ? null : `font size is ${fontSize}, expected 12`,
     // 1.2 is a multiple of the font size, not a pixel count: read back as a pixel count it must be
@@ -148,7 +146,37 @@ async function configuration(): Promise<string> {
   ].filter((complaint) => complaint !== null)
   if (complaints.length > 0) throw new Error(complaints.join('; '))
   view.dispose()
-  return `folding on, brackets coloured, wrap off, ${fontSize}px over ${lineHeight}px, tab ${String(tabSize)}`
+  return `folding on, wrap off, ${fontSize}px over ${lineHeight}px, tab ${String(tabSize)}`
+}
+
+// Survey §6.2: Steward turned the matching-bracket highlight off to stop a crash, and StewardX ships
+// it on. It lives in `contrib/bracketMatching`, which `editor.api.js` does not carry, so what has to
+// be checked is that this contribution is loaded and working — not that some adjacent bracket
+// feature answers, since depth colouring lives in the model and is on either way.
+//
+// It jumps between the pair rather than reading the highlight decoration: the highlight is only
+// recomputed for an editor that holds the widget focus, which a window that is never shown cannot
+// give it, while the jump runs the same `matchBracket` lookup with nothing else in the way.
+async function bracketsMatch(): Promise<string> {
+  const view = paneOn()
+  view.show(documentOn('/brackets/a.ts', 'function f() {\n  return 1\n}\n'))
+  if (view.editor.getContribution('editor.contrib.bracketMatchingController') === null) {
+    throw new Error('the bracket-matching contribution is not loaded, so a caret on a brace matches nothing')
+  }
+  const jump = view.editor.getAction('editor.action.jumpToBracket')
+  if (jump === null) throw new Error('there is no editor.action.jumpToBracket action')
+
+  // Just after the opening brace on line 1; its partner is the closing one on line 3.
+  view.editor.setPosition({ lineNumber: 1, column: 15 })
+  await jump.run()
+  const landed = view.editor.getPosition()
+  if (landed?.lineNumber !== 3 || landed.column !== 1) {
+    throw new Error(
+      `the caret landed at ${String(landed?.lineNumber)}:${String(landed?.column)}, expected the partner brace at 3:1`,
+    )
+  }
+  view.dispose()
+  return 'the brace on line 1 matched its partner on line 3'
 }
 
 // Ruling T3-R8: one editor, re-pointed per file. The caret has to survive the round trip through
@@ -198,4 +226,5 @@ export const monacoChecks: Record<string, () => Promise<string>> = {
   'editor configuration': configuration,
   'per-tab caret': caretSurvivesATabSwitch,
   'late load': aLateLoadReachesTheEditor,
+  'bracket matching': bracketsMatch,
 }

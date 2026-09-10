@@ -1,17 +1,12 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { h, type View } from './dom.ts'
+import { h, themeValue, type View } from './dom.ts'
 import type { SessionKey } from '../shared/session.ts'
 
 const EXIT_NOTICE = '\r\n[process exited — press ⏎ to restart]\r\n'
 /** ESC then CR. */
 const SHIFT_RETURN = '\x1b\r'
-
-function themeValue(name: string): string | undefined {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
-  return value === '' ? undefined : value
-}
 
 /** One xterm view over one pty. The pty outlives it: this is the half that gets thrown away. */
 export class TerminalPaneView implements View {
