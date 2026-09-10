@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChangedFilesView } from '../../src/renderer/changedFiles.ts'
 import type { WatchSignal } from '../../src/main/fileSystem.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
-import type { GitFileStatus, WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
+import type { GitFileKind, GitFileStatus, WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 
 function tick(): Promise<void> {
@@ -190,6 +190,27 @@ describe('the two sections', () => {
     view.dispose()
   })
 
+  it('renders Staged above Unstaged in DOM order, not merely both present somewhere', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ staged: [file({ path: 'staged.txt' })], unstaged: [file({ path: 'unstaged.txt' })] })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    view.show(workspace())
+    await tick()
+
+    const headers = [...view.el.querySelectorAll('.changed-files-section__header')]
+    expect(headers.map((header) => header.textContent)).toEqual(['Staged (1)', 'Unstaged (1)'])
+    // DOM order, not just section identity: a swap of the two `append` calls would still pass the
+    // line above (same two headers, same counts) but fail this one.
+    const content = view.el.querySelector('.changed-files__content')!
+    const stagedIndex = [...content.children].findIndex((el) => el.textContent?.startsWith('Staged'))
+    const unstagedIndex = [...content.children].findIndex((el) => el.textContent?.startsWith('Unstaged'))
+    expect(stagedIndex).toBeLessThan(unstagedIndex)
+
+    view.dispose()
+  })
+
   it('renders a file with both a staged and an unstaged half as two separate rows, one per section', async () => {
     const stubs = makeStubs(() =>
       Promise.resolve(status({ staged: [file({ path: 'both.txt' })], unstaged: [file({ path: 'both.txt' })] })),
@@ -230,6 +251,37 @@ describe('the two sections', () => {
 })
 
 describe('row content', () => {
+  // survey-status.md §7's badge table, pinned one kind at a time: M/A/D/R/C/T/?/!, and the five
+  // colour groups (orange, green, red, blue, secondary) — copied/renamed share blue and
+  // modified/typeChanged share orange and deleted/conflicted share red, exactly as Swift's
+  // `ChangedFileRow` does, so each expectation below is independent of the others in the same group.
+  const badges: ReadonlyArray<{ kind: GitFileKind; letter: string; colorClass: string }> = [
+    { kind: 'modified', letter: 'M', colorClass: 'changed-file-row__badge--modified' },
+    { kind: 'added', letter: 'A', colorClass: 'changed-file-row__badge--added' },
+    { kind: 'deleted', letter: 'D', colorClass: 'changed-file-row__badge--deleted' },
+    { kind: 'renamed', letter: 'R', colorClass: 'changed-file-row__badge--renamed' },
+    { kind: 'copied', letter: 'C', colorClass: 'changed-file-row__badge--renamed' },
+    { kind: 'typeChanged', letter: 'T', colorClass: 'changed-file-row__badge--modified' },
+    { kind: 'untracked', letter: '?', colorClass: 'changed-file-row__badge--untracked' },
+    { kind: 'conflicted', letter: '!', colorClass: 'changed-file-row__badge--deleted' },
+  ]
+
+  it.each(badges)('shows "$letter" with class $colorClass for a $kind row', async ({ kind, letter, colorClass }) => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ staged: [], unstaged: [file({ kind, path: 'f.txt' })] })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    view.show(workspace())
+    await tick()
+
+    const badge = view.el.querySelector('.changed-file-row__badge')!
+    expect(badge.textContent).toBe(letter)
+    expect(badge.className).toContain(colorClass)
+
+    view.dispose()
+  })
+
   it('shows "← originalPath" as the secondary line for a rename', async () => {
     const stubs = makeStubs(() =>
       Promise.resolve(

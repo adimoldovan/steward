@@ -1,5 +1,6 @@
 import { h } from './dom.ts'
 import { createMonacoBuffer, EditorView } from './editor.ts'
+import { GitRepoIDStore } from './gitRepoIDs.ts'
 import { SidebarView } from './sidebar.ts'
 import { WorkspaceColumnsView } from './workspaceColumns.ts'
 import { WorkspacePanesView } from './workspacePanes.ts'
@@ -11,6 +12,10 @@ import './changedFiles.css'
 import './viewer.css'
 
 const panes = new WorkspacePanesView()
+// One shared answer for the sidebar's git badge and the changed-files pane's mount decision
+// (ruling P4-R7) — never disposed, on par with `panes`/`columns`/`sidebar` below: all live for the
+// app's lifetime, with no top-level teardown.
+const gitRepoIDs = new GitRepoIDStore()
 
 /**
  * The viewer builds the one editor, once, when the persisted word-wrap setting arrives (ruling
@@ -28,9 +33,10 @@ const columns = new WorkspaceColumnsView({
     },
     createBuffer: createMonacoBuffer,
   },
+  gitRepos: gitRepoIDs,
 })
 
-const sidebar = new SidebarView((workspace) => columns.show(workspace))
+const sidebar = new SidebarView((workspace) => columns.show(workspace), gitRepoIDs)
 
 window.stewardx.menu.on('menu:focusClaude', () => panes.focusPane('claude'))
 window.stewardx.menu.on('menu:focusShell', () => panes.focusPane('shell'))

@@ -1,4 +1,5 @@
 import { h, type View } from './dom.ts'
+import type { GitRepoIDStore } from './gitRepoIDs.ts'
 import { groupHeaderRow, workspaceRow, worktreeRow } from './sidebarRows.ts'
 import { buildSidebarItems, selectableRowIDs, type SidebarItem } from '../shared/sidebarItems.ts'
 import { names, togglingCollapse } from '../shared/grouping.ts'
@@ -30,17 +31,31 @@ export class SidebarView implements View {
   private readonly disposers: Array<() => void> = []
   private disposed = false
   readonly ready: Promise<void>
-  gitRepoIDsReady: Promise<void> = Promise.resolve()
+  /** Resolves once the shared store's first read has landed and this sidebar has picked it up. */
+  readonly gitRepoIDsReady: Promise<void>
 
-  constructor(private readonly onSelect: (workspace: Workspace | null) => void) {
+  constructor(
+    private readonly onSelect: (workspace: Workspace | null) => void,
+    gitRepos: GitRepoIDStore,
+  ) {
     this.listEl = h('div', { class: 'sidebar-list' })
     this.el = h('div', { class: 'sidebar' }, this.listEl)
+    this.gitRepoIDs = gitRepos.ids
     this.disposers.push(
       window.stewardx.menu.on('menu:selectPrevious', () => this.step('previous')),
       window.stewardx.menu.on('menu:selectNext', () => this.step('next')),
       window.stewardx.terminals.onState(this.onTerminalState),
+      gitRepos.subscribe((ids) => {
+        this.gitRepoIDs = ids
+        this.rebuild()
+      }),
     )
     this.ready = this.load()
+    this.gitRepoIDsReady = gitRepos.ready.then(() => {
+      if (this.disposed) return
+      this.gitRepoIDs = gitRepos.ids
+      this.rebuild()
+    })
   }
 
   private step(direction: Direction): void {
@@ -72,19 +87,6 @@ export class SidebarView implements View {
     } catch (error) {
       this.setBanner(error instanceof Error ? error.message : String(error))
     }
-    this.rebuild()
-    this.gitRepoIDsReady = this.loadGitRepoIDs()
-  }
-
-  private async loadGitRepoIDs(): Promise<void> {
-    let gitRepoIDs: string[]
-    try {
-      gitRepoIDs = await window.stewardx.workspaces.gitRepos()
-    } catch {
-      return
-    }
-    if (this.disposed) return
-    this.gitRepoIDs = new Set(gitRepoIDs)
     this.rebuild()
   }
 

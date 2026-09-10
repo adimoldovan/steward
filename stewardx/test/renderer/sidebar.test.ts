@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { GitRepoIDStore } from '../../src/renderer/gitRepoIDs.ts'
 import { SidebarView } from '../../src/renderer/sidebar.ts'
 import type { MenuChannel } from '../../src/main/menu.ts'
 import type { TerminalState } from '../../src/shared/session.ts'
@@ -7,6 +8,15 @@ import type { StewardXApi } from '../../src/preload/preload.ts'
 
 const menuHandlers = new Map<MenuChannel, Set<(checked: boolean) => void>>()
 const stateHandlers = new Set<(state: TerminalState) => void>()
+/** Every store `newSidebar` builds, disposed in `afterEach` regardless of whether the test disposed its sidebar. */
+const gitRepoStores: GitRepoIDStore[] = []
+
+/** `stewardx` must already be stubbed (`vi.stubGlobal`) before this runs — the store reads it at construction. */
+function newSidebar(onSelect: (workspace: Workspace | null) => void = () => {}): SidebarView {
+  const store = new GitRepoIDStore()
+  gitRepoStores.push(store)
+  return new SidebarView(onSelect, store)
+}
 
 function fireMenu(channel: MenuChannel): void {
   for (const handler of [...(menuHandlers.get(channel) ?? [])]) handler(false)
@@ -122,6 +132,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  for (const store of gitRepoStores) store.dispose()
+  gitRepoStores.length = 0
   vi.unstubAllGlobals()
 })
 
@@ -137,7 +149,7 @@ describe('SidebarView', () => {
       stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), gitRepos: () => Promise.resolve(['a']) }),
     )
 
-    const sidebar = new SidebarView(() => {})
+    const sidebar = newSidebar(() => {})
     await sidebar.ready
     await sidebar.gitRepoIDsReady
 
@@ -166,7 +178,7 @@ describe('SidebarView', () => {
       stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), gitRepos: () => new Promise(() => {}) }),
     )
 
-    const sidebar = new SidebarView(() => {})
+    const sidebar = newSidebar(() => {})
     await sidebar.ready
 
     expect(sidebar.el.querySelectorAll('.sidebar-row--workspace')).toHaveLength(1)
@@ -179,7 +191,7 @@ describe('SidebarView', () => {
     vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
 
     const onSelect = vi.fn()
-    const sidebar = new SidebarView(onSelect)
+    const sidebar = newSidebar(onSelect)
     await sidebar.ready
 
     sidebar.el.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
@@ -214,7 +226,7 @@ describe('SidebarView', () => {
       } satisfies StewardXApi,
     )
 
-    const sidebar = new SidebarView(() => {})
+    const sidebar = newSidebar(() => {})
     await sidebar.ready
 
     const header = sidebar.el.querySelector('.sidebar-row--group')!
@@ -242,7 +254,7 @@ describe('SidebarView', () => {
       }),
     )
 
-    const sidebar = new SidebarView(() => {})
+    const sidebar = newSidebar(() => {})
     await sidebar.ready
     expect(sidebar.el.querySelector('.sidebar-banner')).toBeNull()
 
@@ -260,7 +272,7 @@ describe('SidebarView', () => {
       stubApi({ read: () => Promise.reject(new Error('workspaces:read is not registered')) }),
     )
 
-    const sidebar = new SidebarView(() => {})
+    const sidebar = newSidebar(() => {})
     await sidebar.ready
 
     expect(sidebar.el.querySelector('.sidebar-banner')?.textContent).toContain('workspaces:read is not registered')
@@ -276,7 +288,7 @@ describe('SidebarView', () => {
     })
     vi.stubGlobal('stewardx', stubApi({ read: () => pending }))
 
-    const sidebar = new SidebarView(() => {})
+    const sidebar = newSidebar(() => {})
     sidebar.dispose()
     resolveRead!({ ok: true, workspaces: [workspace({ id: 'a' })] })
     await sidebar.ready
@@ -293,7 +305,7 @@ describe('SidebarView', () => {
     })
     vi.stubGlobal('stewardx', stubApi({ read: () => pending }))
 
-    const sidebar = new SidebarView(() => {})
+    const sidebar = newSidebar(() => {})
     sidebar.dispose()
     rejectRead!(new Error('boom'))
     await sidebar.ready
@@ -315,7 +327,7 @@ describe('SidebarView', () => {
         'stewardx',
         stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup() }) }),
       )
-      const sidebar = new SidebarView(onSelect)
+      const sidebar = newSidebar(onSelect)
       await sidebar.ready
       return sidebar
     }
@@ -362,7 +374,7 @@ describe('SidebarView', () => {
         stubApi({ read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a' })] }) }),
       )
       const onSelect = vi.fn()
-      const sidebar = new SidebarView(onSelect)
+      const sidebar = newSidebar(onSelect)
       await sidebar.ready
 
       sidebar.el.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
@@ -407,7 +419,7 @@ describe('SidebarView', () => {
 
     async function loaded(): Promise<SidebarView> {
       vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture() }) }))
-      const sidebar = new SidebarView(() => {})
+      const sidebar = newSidebar(() => {})
       await sidebar.ready
       return sidebar
     }

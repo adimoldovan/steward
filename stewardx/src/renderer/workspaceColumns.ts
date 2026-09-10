@@ -2,6 +2,7 @@ import { ChangedFilesView } from './changedFiles.ts'
 import { h, type View } from './dom.ts'
 import { FileTreeView } from './fileTree.ts'
 import { FileViewerView, type FileViewerOptions } from './fileViewer.ts'
+import type { GitRepoIDStore } from './gitRepoIDs.ts'
 import { DIVIDER_PX, SplitterView } from './splitter.ts'
 import type { TabsSnapshot } from '../shared/fileTabs.ts'
 import type { Workspace } from '../shared/workspace.ts'
@@ -38,6 +39,8 @@ export interface WorkspaceColumnsOptions {
   readonly terminals: TerminalsColumn
   /** Passed straight to the viewer, minus `onTabsChanged`, which this view supplies to persist tabs. */
   readonly viewer: Omit<FileViewerOptions, 'onTabsChanged'>
+  /** Shared with the sidebar's own git badge (ruling P4-R7) — one `workspaces:gitRepos()` read, not two. */
+  readonly gitRepos: GitRepoIDStore
 }
 
 /**
@@ -57,8 +60,8 @@ export class WorkspaceColumnsView implements View {
   private treeInner: SplitterView | null = null
   /** Which layout `mountColumns` last built, so a workspace switch remounts only when this changes. */
   private mountedAsRepo: boolean | null = null
-  /** Populated once from `workspaces:gitRepos` — see the constructor. Not re-fetched per switch. */
-  private gitRepoIDs = new Set<string>()
+  /** The shared store's latest answer — see the constructor's `subscribe`. Not fetched here at all. */
+  private gitRepoIDs: ReadonlySet<string>
 
   private workspace: Workspace | null = null
   private workspaceID: string | null = null
@@ -95,6 +98,7 @@ export class WorkspaceColumnsView implements View {
 
   constructor(options: WorkspaceColumnsOptions) {
     this.terminals = options.terminals
+    this.gitRepoIDs = options.gitRepos.ids
     this.viewer = new FileViewerView({ ...options.viewer, onTabsChanged: this.onTabsChanged })
     this.inner = new SplitterView(
       this.viewer.el,
@@ -104,7 +108,16 @@ export class WorkspaceColumnsView implements View {
       { axis: 'columns', minStart: MIN_VIEWER_PX, minEnd: MIN_TERMINALS_PX },
     )
     this.mountColumns()
-    this.disposers.push(window.stewardx.menu.on('menu:toggleFileTree', (visible) => this.setTreeVisible(visible)))
+    this.disposers.push(
+      window.stewardx.menu.on('menu:toggleFileTree', (visible) => this.setTreeVisible(visible)),
+      // The shared store's own answer, not a fetch of this view's own — see WorkspaceColumnsOptions.
+      // Covers both the answer landing after a workspace already showing turns out to need it, and a
+      // later change (e.g. a window-focus refresh finding a workspace freshly `git init`-ed).
+      options.gitRepos.subscribe((ids) => {
+        this.gitRepoIDs = ids
+        if (this.treeVisible && this.isRepo(this.workspaceID) !== this.mountedAsRepo) this.mountColumns()
+      }),
+    )
     void window.stewardx.uiState
       .fileTreeVisible()
       .catch((): boolean => true)
@@ -112,16 +125,6 @@ export class WorkspaceColumnsView implements View {
         if (this.disposed || this.treeVisibilityKnown) return
         this.setTreeVisible(visible)
         this.treeVisibilityKnown = true
-      })
-    // A one-time answer, like the sidebar's own `loadGitRepoIDs` — not re-polled per switch. If it
-    // lands after a workspace already showing turns out to be a repo, this is what remounts the pane.
-    void window.stewardx.workspaces
-      .gitRepos()
-      .catch((): string[] => [])
-      .then((ids) => {
-        if (this.disposed) return
-        this.gitRepoIDs = new Set(ids)
-        if (this.treeVisible && this.isRepo(this.workspaceID) !== this.mountedAsRepo) this.mountColumns()
       })
   }
 

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { GitRepoIDStore } from '../../src/renderer/gitRepoIDs.ts'
 import {
   DEFAULT_TREE_RATIO,
   DEFAULT_VIEWER_RATIO,
@@ -13,6 +14,8 @@ import type { TabsSnapshot } from '../../src/shared/fileTabs.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 
 const WIDTH = 1600
+/** Every store `mount` builds, disposed in `afterEach` regardless of whether the test disposed its view. */
+const gitRepoStores: GitRepoIDStore[] = []
 
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
@@ -238,6 +241,8 @@ function mount(
   buffers = new Map<string, FakeBuffer>(),
   created: string[] = [],
 ): WorkspaceColumnsView {
+  const gitRepos = new GitRepoIDStore()
+  gitRepoStores.push(gitRepos)
   const view = new WorkspaceColumnsView({
     terminals: fakeTerminals(shown),
     viewer: {
@@ -249,6 +254,7 @@ function mount(
         return buffer
       },
     },
+    gitRepos,
   })
   document.body.append(view.el)
   return view
@@ -301,6 +307,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  for (const store of gitRepoStores) store.dispose()
+  gitRepoStores.length = 0
   vi.unstubAllGlobals()
 })
 
