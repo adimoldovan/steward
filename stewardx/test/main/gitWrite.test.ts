@@ -143,7 +143,9 @@ describe('discard — unstaged', () => {
     expect(await exists('junk.txt')).toBe(false)
   })
 
-  it('permanently deletes an untracked directory entry (the -d in clean)', async () => {
+  // The `-d` flag itself is pinned in `gitWriteArgv.test.ts` — `git clean -f -- scratch/` (no `-d`)
+  // also deletes an explicitly-named untracked directory, so this outcome alone can't prove it.
+  it('permanently deletes an untracked directory entry, including its contents', async () => {
     await mkdir(join(repo, 'scratch'))
     await write('scratch/x.txt', 'x\n')
 

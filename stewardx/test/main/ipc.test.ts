@@ -439,4 +439,78 @@ describe('git:stage / git:unstage / git:discard', () => {
     const result = (await handlers.get('git:discard')!({}, 'w1', { kind: 'not-a-real-kind' }, false)) as GitWriteOutcome
     expect(result.ok).toBe(false)
   })
+
+  // MUTATION: deleting the `GIT_FILE_KINDS.has(candidate.kind)` line alone stays green on the test
+  // above (which is also missing `path`) — this object is well-formed except for `kind`.
+  it('rejects a discard status object whose kind is not a real GitFileKind', async () => {
+    const repo = join(home, 'repo')
+    await makeRepo(repo)
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+
+    const result = (await handlers.get('git:discard')!(
+      {},
+      'w1',
+      { kind: 'bogus', path: 'tracked.txt', originalPath: null, pathIsValid: true },
+      false,
+    )) as GitWriteOutcome
+    expect(result.ok).toBe(false)
+  })
+
+  // MUTATION: deleting the `typeof candidate.pathIsValid === 'boolean'` check alone stays green
+  // without this — this object is otherwise well-formed.
+  it('rejects a discard status object whose pathIsValid is not a boolean', async () => {
+    const repo = join(home, 'repo')
+    await makeRepo(repo)
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+
+    const result = (await handlers.get('git:discard')!(
+      {},
+      'w1',
+      { kind: 'modified', path: 'tracked.txt', originalPath: null, pathIsValid: 'yes' },
+      false,
+    )) as GitWriteOutcome
+    expect(result.ok).toBe(false)
+  })
+
+  // Finding 1: `resolveRepoRoot` must not trust a cached root as a write's cwd — `git:status` only
+  // uses it as a label and re-discovers on failure, but a write has no such fallback, so a stale
+  // cache would run a destructive command in the wrong repository.
+  describe('re-discovering the repository root before a write', () => {
+    it('does not write into a stale cached root once the workspace points at a different repository', async () => {
+      const repoA = join(home, 'repoA')
+      const repoB = join(home, 'repoB')
+      await makeRepo(repoA)
+      await makeRepo(repoB)
+      await writeFile(join(repoB, 'tracked.txt'), 'changed\n')
+      await writeWorkspaces([{ id: 'w1', name: 'repo', path: repoA }])
+      // Warms `gitRoots` with repoA's root.
+      await handlers.get('git:status')!({}, 'w1')
+
+      // The workspace is repointed at repoB with no further `git:status` call in between.
+      await writeWorkspaces([{ id: 'w1', name: 'repo', path: repoB }])
+
+      const result = (await handlers.get('git:stage')!({}, 'w1', 'tracked.txt')) as GitWriteOutcome
+
+      expect(result.ok).toBe(true)
+      // MUTATION: reading `gitRoots.get(workspaceID)` first (trusting the cache) writes this into
+      // the stale repoA instead — repoA's `tracked.txt` is untouched (already committed, unmodified),
+      // so the stage silently no-ops there and neither repo shows the staged change.
+      expect(porcelain(repoB)).toBe('M  tracked.txt')
+      expect(porcelain(repoA)).toBe('')
+    })
+
+    it('fails loudly rather than writing into a repository root that no longer exists on disk', async () => {
+      const repo = join(home, 'repo')
+      await makeRepo(repo)
+      await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+      await handlers.get('git:status')!({}, 'w1') // warms the cache
+
+      await rm(repo, { recursive: true, force: true }) // the repo vanishes from under the cached root
+
+      const result = (await handlers.get('git:stage')!({}, 'w1', 'tracked.txt')) as GitWriteOutcome
+
+      expect(result.ok).toBe(false)
+      expect(!result.ok && result.message).toContain('not a git repository')
+    })
+  })
 })

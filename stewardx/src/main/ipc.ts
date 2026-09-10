@@ -280,16 +280,18 @@ export function registerHandlers(): SessionManager {
 
   /**
    * Writes run in the **repository** root, not the workspace root (survey §1 "Working directory") —
-   * the deliberate asymmetry from the read side. Reuses `gitRoots` so a workspace already shown in
-   * the pane doesn't re-spawn `rev-parse`; a cache miss (no status read yet) discovers it fresh.
+   * the deliberate asymmetry from the read side. Unlike `git:status`, this never trusts `gitRoots` as
+   * the write's own cwd: `readGitStatus` only uses a cached root as a *label* and always runs the
+   * actual read in the workspace root, re-discovering on failure — but a write has no such fallback,
+   * so a stale cached root (a workspace repointed at a different repository since the last read)
+   * would run a destructive `clean`/`restore` in the wrong directory. A write is user-initiated, so
+   * paying one extra `rev-parse` per click to re-discover fresh costs nothing.
    */
   async function resolveRepoRoot(workspaceID: string): Promise<string | null> {
-    const cached = gitRoots.get(workspaceID)
-    if (cached !== null) return cached
     const root = await workspaceRoot(workspaceID)
     if (root === null) return null
     const discovered = await repositoryRoot(root)
-    if (discovered !== null) gitRoots.set(workspaceID, discovered)
+    gitRoots.set(workspaceID, discovered)
     return discovered
   }
 

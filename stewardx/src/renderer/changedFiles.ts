@@ -145,6 +145,17 @@ export class ChangedFilesView implements View {
     this.contentEl = h('div', { class: 'changed-files__content' })
     this.el = h('div', { class: 'changed-files' }, headerSlot, this.contentEl)
     this.disposers.push(window.stewardx.files.onChanged(this.onFilesChanged))
+    document.addEventListener('keydown', this.onKeyDown)
+    this.disposers.push(() => document.removeEventListener('keydown', this.onKeyDown))
+  }
+
+  /** Escape cancels the open alert — matches `FileViewerView.onKeyDown`. */
+  private readonly onKeyDown = (event: Event): void => {
+    if (!(event instanceof KeyboardEvent) || event.key !== 'Escape' || this.alert === null) return
+    const cancel = this.alert.buttons.find((button) => button.kind === 'cancel')
+    if (cancel === undefined) return
+    event.preventDefault()
+    cancel.run()
   }
 
   show(workspace: Workspace | null): void {
@@ -330,16 +341,23 @@ export class ChangedFilesView implements View {
     this.callbacks.onOpenSource(absolutePath(status, root))
   }
 
+  /** Runs `write` and always resolves `afterWrite` — a rejected bridge call reads as a failure, same as a git error. */
+  private runWrite(id: string, context: string, write: () => Promise<GitWriteOutcome>): void {
+    write()
+      .then((outcome) => this.afterWrite(id, outcome))
+      .catch(() => this.afterWrite(id, { ok: false, message: `${context}: the request failed.` }))
+  }
+
   private performStage(status: GitFileStatus): void {
     const id = this.workspaceID
     if (id === null) return
-    window.stewardx.git.stage(id, status.path).then((outcome) => this.afterWrite(id, outcome))
+    this.runWrite(id, 'Could not stage file', () => window.stewardx.git.stage(id, status.path))
   }
 
   private performUnstage(status: GitFileStatus): void {
     const id = this.workspaceID
     if (id === null) return
-    window.stewardx.git.unstage(id, status.path).then((outcome) => this.afterWrite(id, outcome))
+    this.runWrite(id, 'Could not unstage file', () => window.stewardx.git.unstage(id, status.path))
   }
 
   private confirmDiscard(status: GitFileStatus, staged: boolean): void {
@@ -360,7 +378,7 @@ export class ChangedFilesView implements View {
   private performDiscard(status: GitFileStatus, staged: boolean): void {
     const id = this.workspaceID
     if (id === null) return
-    window.stewardx.git.discard(id, status, staged).then((outcome) => this.afterWrite(id, outcome))
+    this.runWrite(id, 'Could not discard changes', () => window.stewardx.git.discard(id, status, staged))
   }
 
   private afterWrite(id: string, outcome: GitWriteOutcome): void {

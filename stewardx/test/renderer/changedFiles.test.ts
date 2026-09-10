@@ -489,6 +489,78 @@ describe('context menu', () => {
 
     view.dispose()
   })
+
+  // The gate is `pathIsValid`, not the row's `!dim` (`isDiffViewable`) — an untracked-directory row
+  // is dim (isDiffViewable false, trailing slash) but has a perfectly valid path, and stage/discard
+  // both work on it (`clean -f -d` covers a directory). Swapping the predicate would hide the menu
+  // here even though the row is fully actionable.
+  it('still attaches a context menu on a dim untracked-directory row, since its path is valid', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ staged: [], unstaged: [file({ kind: 'untracked', path: 'newDir/' })] })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    const row = view.el.querySelector('.changed-file-row[data-path="newDir/"]')!
+    expect(row.className).toContain('changed-file-row--dim')
+
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    expect(menuItemLabels()).toContain('Stage')
+    expect(menuItemLabels()).toContain('Discard Changes…')
+    clickMenuItem('Discard Changes…')
+    alertButton(view, 'Cancel')
+
+    view.dispose()
+  })
+
+  // Survey order: Open Source, then Stage/Unstage, then Discard Changes… — pinned as a whole array
+  // so reversing `items` (or any other reorder) fails, not merely "contains the same three labels".
+  it('lists items in the survey order: Open Source, Stage/Unstage, Discard Changes…', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(
+        status({ staged: [file({ path: 'staged.txt' })], unstaged: [file({ path: 'unstaged.txt' })] }),
+      ),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    openMenu(view, 'unstaged.txt', false)
+    expect(menuItemLabels()).toEqual(['Open Source', 'Stage', 'Discard Changes…'])
+    clickMenuItem('Discard Changes…')
+    alertButton(view, 'Cancel')
+
+    openMenu(view, 'staged.txt', true)
+    expect(menuItemLabels()).toEqual(['Open Source', 'Unstage', 'Discard Changes…'])
+    clickMenuItem('Discard Changes…')
+    alertButton(view, 'Cancel')
+
+    view.dispose()
+  })
+
+  it('cancels the discard confirmation on Escape, matching FileViewerView', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ staged: [], unstaged: [file({ path: 'a.txt' })] })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    openMenu(view, 'a.txt', false)
+    clickMenuItem('Discard Changes…')
+    expect(view.el.querySelector('.viewer-alert')).not.toBeNull()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(stubs.writes).toEqual([])
+
+    view.dispose()
+  })
 })
 
 describe('stage, unstage, discard', () => {
@@ -640,6 +712,28 @@ describe('stage, unstage, discard', () => {
     view.dispose()
   })
 
+  // MUTATION: hardcoding `this.performDiscard(status, false)` in `confirmDiscard`'s accept arm stays
+  // green under every other discard test here, since they all discard an unstaged row. This is the
+  // one test that discards a *staged* row and checks the API call's `staged` flag itself.
+  it('confirming discard on a staged row calls git.discard with staged: true, not false', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status({ staged: [file({ path: 'a.txt' })], unstaged: [] })))
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    openMenu(view, 'a.txt', true)
+    clickMenuItem('Discard Changes…')
+    alertButton(view, 'Discard')
+    await tick()
+
+    expect(stubs.writes).toEqual([
+      { kind: 'discard', workspaceID: 'a', status: file({ path: 'a.txt' }), staged: true },
+    ])
+
+    view.dispose()
+  })
+
   it('shows "Operation Failed" with git\'s own message on a failed write, and does not refresh', async () => {
     const stubs = makeStubs(
       () => Promise.resolve(status({ staged: [], unstaged: [file({ path: 'a.txt' })] })),
@@ -660,6 +754,77 @@ describe('stage, unstage, discard', () => {
     )
     // No second status read: a failure does not trigger the explicit refresh.
     expect(stubs.calls).toEqual(['a'])
+
+    view.dispose()
+  })
+
+  // MUTATION: deleting `afterWrite`'s `id === this.workspaceID` guard stays green under every test
+  // above, since none of them switch workspace while a write is in flight.
+  it('does not refresh a workspace switched away from while its write was in flight', async () => {
+    let release: ((s: WorkspaceGitStatus) => void) | null = null
+    const stubs = makeStubs((id) => {
+      if (id === 'b') return Promise.resolve(status())
+      return new Promise((resolve) => (release = resolve))
+    })
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace({ id: 'a' }))
+    release!(status({ staged: [], unstaged: [file({ path: 'a.txt' })] }))
+    await tick()
+
+    openMenu(view, 'a.txt', false)
+    clickMenuItem('Stage') // the write's own promise (see stubApi) resolves only after a tick
+
+    view.show(workspace({ id: 'b' }))
+    await tick()
+    await tick()
+
+    // Only the two workspace-switch reads happened — no extra read for 'a' after its write landed.
+    expect(stubs.calls).toEqual(['a', 'b'])
+
+    view.dispose()
+  })
+
+  // MUTATION: appending `alertEl` to `contentEl` instead of `this.el` stays green under every test
+  // above, since none of them force a re-render while an alert is open. `render()` clears `contentEl`
+  // on every status read, so an alert living there would vanish under a re-read mid-interaction.
+  it('keeps the open confirm alert across a status re-read that lands while it is up', async () => {
+    vi.useFakeTimers()
+    const stubs = makeStubs(() => Promise.resolve(status({ staged: [], unstaged: [file({ path: 'a.txt' })] })))
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await vi.advanceTimersByTimeAsync(0)
+
+    openMenu(view, 'a.txt', false)
+    clickMenuItem('Discard Changes…')
+    expect(view.el.querySelector('.viewer-alert__title')).not.toBeNull()
+
+    // A status re-read lands mid-confirmation (e.g. the file watcher firing for an unrelated change).
+    fireChanged('a')
+    await vi.advanceTimersByTimeAsync(150)
+
+    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Discard changes to “a.txt”?')
+
+    view.dispose()
+  })
+
+  // MUTATION: dropping the `.catch(...)` after `.then(...)` on `performStage`'s write call stays
+  // green under every test above (they all resolve, never reject) but leaves a rejected bridge call
+  // an unhandled promise rejection — no alert, no way for the user to learn the write never ran.
+  it('surfaces a rejected write as a failure alert instead of an unhandled rejection', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status({ staged: [], unstaged: [file({ path: 'a.txt' })] })))
+    stubs.writeAnswer = () => Promise.reject(new Error('bridge exploded'))
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    openMenu(view, 'a.txt', false)
+    clickMenuItem('Stage')
+    await tick()
+
+    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Operation Failed')
 
     view.dispose()
   })
