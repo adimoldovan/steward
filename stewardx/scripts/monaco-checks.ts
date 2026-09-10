@@ -173,6 +173,22 @@ async function caretSurvivesATabSwitch(): Promise<string> {
   return `caret 4:3 survived a switch to ${b.path} and back`
 }
 
+// A tab opens before its file has been read, so the pane is shown a document with no buffer yet and
+// told again when the load lands. Nothing else would ever attach that model.
+async function aLateLoadReachesTheEditor(): Promise<string> {
+  const view = paneOn()
+  const document = new FileDocument('/late/a.txt', createMonacoBuffer, () => {})
+
+  view.show(document)
+  if (view.editor.getModel() !== null) throw new Error('a document that is still loading showed a model')
+
+  document.applyLoad({ kind: 'text', text: 'loaded' })
+  view.show(document)
+  if (view.editor.getValue() !== 'loaded') throw new Error('the model the load created never reached the editor')
+  view.dispose()
+  return 'a load that landed after the tab opened reached the editor'
+}
+
 // Run in order: the worker check has to wrap `getWorker` before anything else builds an editor.
 export const monacoChecks: Record<string, () => Promise<string>> = {
   worker: workerAnswers,
@@ -181,4 +197,5 @@ export const monacoChecks: Record<string, () => Promise<string>> = {
   'word wrap off': scrollsSideways,
   'editor configuration': configuration,
   'per-tab caret': caretSurvivesATabSwitch,
+  'late load': aLateLoadReachesTheEditor,
 }

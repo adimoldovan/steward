@@ -75,6 +75,7 @@ export class EditorView implements View {
   readonly editor: monaco.editor.IStandaloneCodeEditor
   private current: FileDocument | null = null
 
+  /** `wordWrap` is the app-wide setting, `window.stewardx.uiState.wordWrap()`, not a per-file one. */
   constructor(wordWrap: boolean) {
     this.el = h('div', { class: 'editor-pane' })
     this.editor = monaco.editor.create(this.el, editorOptions(wordWrap))
@@ -82,11 +83,18 @@ export class EditorView implements View {
 
   /** Shows `target`, stashing the outgoing tab's caret and scroll and restoring the incoming one's. */
   show(target: FileDocument | null): void {
-    if (target === this.current) return
+    const buffer = target?.buffer ?? null
+    const model = buffer instanceof ModelBuffer ? buffer.model : null
+    // The same document again. A document opened while it was still loading has no buffer yet, so
+    // this is also how the model its load created reaches the editor — and the view state, which
+    // belongs to the tab rather than to the model, is left alone.
+    if (target === this.current) {
+      if (this.editor.getModel() !== model) this.editor.setModel(model)
+      return
+    }
     this.stashViewState()
     this.current = target
-    const buffer = target?.buffer ?? null
-    this.editor.setModel(buffer instanceof ModelBuffer ? buffer.model : null)
+    this.editor.setModel(model)
     const viewState = target?.viewState ?? null
     if (viewState !== null) this.editor.restoreViewState(viewState)
   }
