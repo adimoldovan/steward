@@ -89,9 +89,15 @@ side, ask git for the blob rather than reconstruct one:
 | untracked | empty | the worktree file |
 
 Measured on this machine, not assumed: `git show 'HEAD:./<path>'` resolves relative to the process's
-working directory, so every one of these runs in the **repository root**; the `./` prefix is what
-makes a path beginning with `-` safe, since `rev:path` takes no `--` terminator. A path missing on
-that side exits 128, which is how "empty" is detected rather than guessed.
+working directory, so every one of these runs in the **repository root**. A path missing on that side
+exits 128, which is how "empty" is detected rather than guessed.
+
+**Correction (Task 6's review).** This ruling first claimed the `./` prefix is what makes a path
+beginning with `-` safe. That is false, and measured false: `git show HEAD:-dash.txt` and
+`git show :-dash.txt` both exit 0 on git 2.55. The `HEAD:`/`:` prefix already means the argument is
+never parsed as an option, so `rev:path` needs no dash guard and never did. The prefix stays for the
+reason above and only that one — `HEAD:./path` resolves from the process cwd, `HEAD:path` from the
+repository root, and running in the repository root is what makes the two agree.
 
 What this costs: `WordDiff`, `DiffHighlightProvider`, `DiffLineNumbers`, `DiffGutterView` and
 `NoLineFoldProvider` are **not ported at all** — about 900 lines of Swift replaced by two strings and
