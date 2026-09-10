@@ -1,0 +1,296 @@
+import type * as monaco from 'monaco-editor/editor/editor.api.js'
+import { isWithin } from '../shared/filePath.ts'
+import type { FileContents, WatchSignal, WriteResult } from '../main/fileSystem.ts'
+
+/**
+ * The slice of a text buffer the document model needs. A Monaco model is the only implementation
+ * that ships; the interface exists so the dirty rule, the save flow and the reload guards can be
+ * exercised without an editor, which needs real layout and so cannot run under happy-dom.
+ */
+export interface DocumentBuffer {
+  getValue(): string
+  setValue(text: string): void
+  onDidChangeContent(listener: () => void): { dispose(): void }
+  dispose(): void
+}
+
+export type CreateBuffer = (path: string, text: string) => DocumentBuffer
+
+/** What the first read made of the file. Mirrors `FileContents`, minus the text itself, which lives in the buffer. */
+export type DocumentState =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'text' }
+  | { readonly kind: 'nonText'; readonly extension: string }
+  | { readonly kind: 'tooLarge'; readonly byteCount: number }
+  | { readonly kind: 'denied' }
+
+function stateFor(contents: FileContents): DocumentState {
+  switch (contents.kind) {
+    case 'text':
+      return { kind: 'text' }
+    case 'nonText':
+      return { kind: 'nonText', extension: contents.extension }
+    case 'tooLarge':
+      return { kind: 'tooLarge', byteCount: contents.byteCount }
+    case 'denied':
+      return { kind: 'denied' }
+  }
+}
+
+/** `noop` covers a save the store refused: a clean document, one that is not text, or an unknown path. */
+export type SaveOutcome = WriteResult | { readonly outcome: 'noop' }
+
+/**
+ * One open file's buffer: the live text, the disk baseline it is compared against, and the caret
+ * and scroll of the tab it belongs to. Identity is the path, which never changes — a rename closes
+ * the tab (survey §1).
+ */
+export class FileDocument {
+  private currentState: DocumentState = { kind: 'loading' }
+  private currentBuffer: DocumentBuffer | null = null
+  private savedText = ''
+  private subscription: { dispose(): void } | null = null
+  /** Stashed on the way out of the tab, restored on the way back. Only the editor reads it. */
+  viewState: monaco.editor.ICodeEditorViewState | null = null
+
+  constructor(
+    readonly path: string,
+    private readonly createBuffer: CreateBuffer,
+    private readonly notify: (document: FileDocument) => void,
+  ) {}
+
+  get state(): DocumentState {
+    return this.currentState
+  }
+
+  /** Null until the first read says the file is editable text, and for every file that never is. */
+  get buffer(): DocumentBuffer | null {
+    return this.currentBuffer
+  }
+
+  /** The text the file is believed to hold on disk. */
+  get baseline(): string {
+    return this.savedText
+  }
+
+  /** Empty while loading and for a file that is not editable text. */
+  get text(): string {
+    return this.currentBuffer?.getValue() ?? ''
+  }
+
+  /**
+   * A whole-string compare, no hash and no mtime (survey §1). Never dirty while loading, and never
+   * for a file that is not text.
+   */
+  get isDirty(): boolean {
+    return this.currentState.kind === 'text' && this.text !== this.savedText
+  }
+
+  /** The first read's result. Called once, by the store. */
+  applyLoad(contents: FileContents): void {
+    this.currentState = stateFor(contents)
+    if (contents.kind === 'text') {
+      this.savedText = contents.text
+      this.currentBuffer = this.createBuffer(this.path, contents.text)
+      this.subscription = this.currentBuffer.onDidChangeContent(() => this.notify(this))
+    }
+    this.notify(this)
+  }
+
+  /**
+   * Replaces the whole buffer in one call. Never a partial mutation: Steward's fold calculator
+   * trapped on a document that grew under it mid-walk (survey-viewer §6.1/§6.6), and the lesson that
+   * outlives that library is that a renderer must never see a half-rewritten document.
+   *
+   * The baseline advances first, so the change this fires already reports a clean document.
+   */
+  applyReload(text: string): void {
+    const buffer = this.currentBuffer
+    if (buffer === null) return
+    this.savedText = text
+    buffer.setValue(text)
+  }
+
+  /**
+   * Advances the baseline to the text that was *written*, not to the buffer as it stands now — an
+   * edit typed while the write was in flight stays dirty (survey §1).
+   */
+  noteSaved(written: string): void {
+    this.savedText = written
+    this.notify(this)
+  }
+
+  dispose(): void {
+    this.subscription?.dispose()
+    this.subscription = null
+    this.currentBuffer?.dispose()
+    this.currentBuffer = null
+  }
+}
+
+/**
+ * One workspace's open buffers, and the reads and writes they need. Deliberately not the tab set:
+ * a document outlives the preview slot it was opened into, and the tab model (`shared/fileTabs.ts`)
+ * never learns what a document is.
+ *
+ * It listens for change signals but never starts or stops the watcher — the file tree owns that
+ * lifetime (ruling T3-R7), and a workspace with no tree showing has no documents open either.
+ */
+export class DocumentStore {
+  private readonly documents = new Map<string, FileDocument>()
+  /**
+   * Bumped whenever a read or a write starts for a path, and compared after the await: a reload
+   * whose read was overtaken by a save would otherwise apply the pre-save disk text over the text
+   * that was just written.
+   */
+  private readonly generations = new Map<string, number>()
+  private readonly listeners = new Set<(document: FileDocument) => void>()
+  private readonly unsubscribe: () => void
+
+  constructor(
+    private readonly workspaceID: string,
+    private readonly createBuffer: CreateBuffer,
+  ) {
+    this.unsubscribe = window.stewardx.files.onChanged((changedWorkspaceID, signal) => {
+      if (changedWorkspaceID === this.workspaceID) this.reconcile(signal)
+    })
+  }
+
+  /** The document for `path`, created and its load started on the first ask. */
+  open(path: string): FileDocument {
+    const existing = this.documents.get(path)
+    if (existing !== undefined) return existing
+    const document = new FileDocument(path, this.createBuffer, this.notify)
+    this.documents.set(path, document)
+    void this.load(document)
+    return document
+  }
+
+  get(path: string): FileDocument | undefined {
+    return this.documents.get(path)
+  }
+
+  isDirty(path: string): boolean {
+    return this.documents.get(path)?.isDirty === true
+  }
+
+  dirtyPaths(): string[] {
+    return [...this.documents.values()].filter((document) => document.isDirty).map((document) => document.path)
+  }
+
+  /** Drops the buffer and its unsaved edits — the tab's dirty dot was the warning (survey §1). */
+  forget(path: string): void {
+    const document = this.documents.get(path)
+    if (document === undefined) return
+    document.dispose()
+    this.documents.delete(path)
+    this.generations.delete(path)
+  }
+
+  /** Fires whenever a document loads, changes, or has its baseline advanced. */
+  onChange(listener: (document: FileDocument) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  /**
+   * ⌘S. A clean document is refused outright, so a file nobody edited cannot raise a conflict alert
+   * (survey §4) — a clean buffer already takes external edits through the watcher. `force` is the
+   * conflict alert's Overwrite and skips that guard, exactly as `ActiveFileSaver.overwrite` does.
+   */
+  async save(path: string, options: { readonly force?: boolean } = {}): Promise<SaveOutcome> {
+    const document = this.documents.get(path)
+    if (document === undefined || document.state.kind !== 'text') return { outcome: 'noop' }
+    const force = options.force === true
+    if (!force && !document.isDirty) return { outcome: 'noop' }
+
+    // Both read before the await, as Steward does (survey §1): a baseline read after the write
+    // returns is no longer the one the conflict check was asked to judge.
+    const pending = document.text
+    const baseline = document.baseline
+    const generation = this.bump(path)
+    const result = await window.stewardx.files
+      .write(this.workspaceID, path, pending, { baseline, force })
+      .catch((error: unknown): WriteResult => ({ outcome: 'failed', message: messageOf(error) }))
+    // A failed or refused write leaves the buffer alone, so the tab stays open and dirty.
+    if (result.outcome === 'written' && this.isCurrent(document, generation)) document.noteSaved(pending)
+    return result
+  }
+
+  /** The conflict alert's "Keep Disk Version": re-read and take the disk's side, dirty or not. */
+  async discardChanges(path: string): Promise<void> {
+    const document = this.documents.get(path)
+    if (document === undefined || document.state.kind !== 'text') return
+    const generation = this.bump(path)
+    const contents = await this.read(path)
+    if (!this.isCurrent(document, generation) || contents.kind !== 'text') return
+    document.applyReload(contents.text)
+  }
+
+  /**
+   * A change signal. `paths: null` means the watcher could not say which files changed, so every
+   * open document is re-checked. A named path matches a document that *is* it or lies under it,
+   * which is why a create or delete anywhere in a directory re-reads every tab open in it — bounded,
+   * and collapsed to nothing by the baseline guard in `reload`.
+   */
+  reconcile(signal: WatchSignal): void {
+    const paths = signal.paths
+    for (const document of this.documents.values()) {
+      if (paths === null || paths.some((changed) => isWithin(document.path, changed))) void this.reload(document)
+    }
+  }
+
+  dispose(): void {
+    this.unsubscribe()
+    this.listeners.clear()
+    for (const document of this.documents.values()) document.dispose()
+    this.documents.clear()
+    this.generations.clear()
+  }
+
+  private readonly notify = (document: FileDocument): void => {
+    for (const listener of [...this.listeners]) listener(document)
+  }
+
+  private async load(document: FileDocument): Promise<void> {
+    const generation = this.bump(document.path)
+    const contents = await this.read(document.path)
+    if (!this.isCurrent(document, generation)) return
+    document.applyLoad(contents)
+  }
+
+  private async reload(document: FileDocument): Promise<void> {
+    // A dirty document is never reloaded: it is not even read.
+    if (document.state.kind !== 'text' || document.isDirty) return
+    const generation = this.bump(document.path)
+    const contents = await this.read(document.path)
+    if (!this.isCurrent(document, generation)) return
+    // Deleted, or no longer readable as text: the buffer is kept rather than blanked.
+    if (contents.kind !== 'text') return
+    // An edit can land while the read is in flight.
+    if (document.isDirty) return
+    // The common case, and the reason this is cheap: a sibling changed, so every tab in the
+    // directory was named and every one of them re-read exactly what it already had.
+    if (contents.text === document.baseline) return
+    document.applyReload(contents.text)
+  }
+
+  private async read(path: string): Promise<FileContents> {
+    return window.stewardx.files.read(this.workspaceID, path).catch((): FileContents => ({ kind: 'denied' }))
+  }
+
+  private bump(path: string): number {
+    const next = (this.generations.get(path) ?? 0) + 1
+    this.generations.set(path, next)
+    return next
+  }
+
+  /** False once the document was forgotten, or once a newer read or write for it started. */
+  private isCurrent(document: FileDocument, generation: number): boolean {
+    return this.documents.get(document.path) === document && this.generations.get(document.path) === generation
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}

@@ -2,6 +2,8 @@
 // page, so the worker URL and the CSP it runs under are the ones the app will use. The Electron half
 // (verify-monaco.mjs) loads it and calls `runMonacoChecks`.
 import { monaco } from '../src/renderer/monaco.ts'
+import { FileDocument } from '../src/renderer/documents.ts'
+import { createMonacoBuffer, EditorView } from '../src/renderer/editor.ts'
 
 const TIMEOUT_MS = 10_000
 const FOLDABLE = ['function outer() {', '  one', '  two', '  three', '}', 'tail'].join('\n')
@@ -103,10 +105,80 @@ async function scrollsSideways(): Promise<string> {
   return `${LONG_LINE.length} characters, scrollWidth ${scrollWidth} > contentWidth ${contentWidth}`
 }
 
+/** A loaded document, without the bridge a `DocumentStore` would read it through. */
+function documentOn(path: string, text: string): FileDocument {
+  const document = new FileDocument(path, createMonacoBuffer, () => {})
+  document.applyLoad({ kind: 'text', text })
+  return document
+}
+
+function paneOn(): EditorView {
+  const view = new EditorView(false)
+  view.el.style.cssText = 'width: 800px; height: 600px'
+  document.body.append(view.el)
+  return view
+}
+
+// The editor the app actually builds, rather than a bare `monaco.editor.create`: what matters is
+// that the options in `editorOptions` reach Monaco, and above all that the three settings Steward
+// had to turn off to stop its editor crashing are still on here.
+async function configuration(): Promise<string> {
+  const view = paneOn()
+  view.show(documentOn('/config/a.ts', 'const x = 1\n'))
+  const option = monaco.editor.EditorOption
+  const folding = view.editor.getOption(option.folding)
+  const ribbon = view.editor.getOption(option.showFoldingControls)
+  const brackets = view.editor.getOption(option.bracketPairColorization)
+  const wrapping = view.editor.getOption(option.wordWrap)
+  const fontSize = view.editor.getOption(option.fontSize)
+  const lineHeight = view.editor.getOption(option.lineHeight)
+  const minimap = view.editor.getOption(option.minimap)
+  const tabSize = view.editor.getModel()?.getOptions().tabSize
+  const complaints = [
+    folding ? null : 'folding is off',
+    ribbon === 'never' ? 'the folding ribbon is hidden' : null,
+    brackets.enabled ? null : 'bracket-pair colouring is off',
+    wrapping === 'off' ? null : `word wrap is ${wrapping}, expected off`,
+    fontSize === 12 ? null : `font size is ${fontSize}, expected 12`,
+    // 1.2 is a multiple of the font size, not a pixel count: read back as a pixel count it must be
+    // near 14, and never 1 (which is what Monaco would do with a value it did not treat as a ratio).
+    lineHeight >= 13 && lineHeight <= 15 ? null : `line height is ${lineHeight}, expected about 14`,
+    minimap.enabled ? 'the minimap is on' : null,
+    tabSize === 4 ? null : `the tab size is ${String(tabSize)}, expected 4`,
+  ].filter((complaint) => complaint !== null)
+  if (complaints.length > 0) throw new Error(complaints.join('; '))
+  view.dispose()
+  return `folding on, brackets coloured, wrap off, ${fontSize}px over ${lineHeight}px, tab ${String(tabSize)}`
+}
+
+// Ruling T3-R8: one editor, re-pointed per file. The caret has to survive the round trip through
+// another tab, which is the whole reason the editor is not rebuilt per file.
+async function caretSurvivesATabSwitch(): Promise<string> {
+  const view = paneOn()
+  const a = documentOn('/caret/a.txt', 'one\ntwo\nthree\nfour\nfive')
+  const b = documentOn('/caret/b.txt', 'elsewhere')
+
+  view.show(a)
+  view.editor.setPosition({ lineNumber: 4, column: 3 })
+  view.show(b)
+  if (view.editor.getModel()?.uri.path !== '/caret/b.txt') throw new Error('showing another document kept the first model')
+  if (a.viewState === null) throw new Error('leaving the tab stashed no view state')
+
+  view.show(a)
+  const back = view.editor.getPosition()
+  if (back?.lineNumber !== 4 || back.column !== 3) {
+    throw new Error(`the caret came back at ${String(back?.lineNumber)}:${String(back?.column)}, expected 4:3`)
+  }
+  view.dispose()
+  return `caret 4:3 survived a switch to ${b.path} and back`
+}
+
 // Run in order: the worker check has to wrap `getWorker` before anything else builds an editor.
 export const monacoChecks: Record<string, () => Promise<string>> = {
   worker: workerAnswers,
   'round trip': roundTrip,
   folding: folds,
   'word wrap off': scrollsSideways,
+  'editor configuration': configuration,
+  'per-tab caret': caretSurvivesATabSwitch,
 }

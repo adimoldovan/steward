@@ -1,6 +1,11 @@
 import type { BaseWindow, MenuItemConstructorOptions } from 'electron'
 
-export type MenuChannel = 'menu:selectPrevious' | 'menu:selectNext' | 'menu:focusClaude' | 'menu:focusShell'
+export type MenuChannel =
+  | 'menu:selectPrevious'
+  | 'menu:selectNext'
+  | 'menu:focusClaude'
+  | 'menu:focusShell'
+  | 'menu:save'
 
 /**
  * ⌘ rather than ⌃ throughout: xterm's textarea takes every keystroke, and a terminal program never
@@ -36,8 +41,16 @@ export function menuTemplate(
         { role: 'quit' },
       ],
     },
-    // macOS puts Close Window (Cmd-W) in the File menu, not in `windowMenu`.
-    { role: 'fileMenu' },
+    // Spelled out rather than `role: 'fileMenu'`, which is Close Window alone: Save has to live
+    // here. macOS puts Close Window (Cmd-W) in the File menu, not in `windowMenu`.
+    {
+      label: 'File',
+      submenu: [
+        { label: 'Save', accelerator: 'Cmd+S', click: sends('menu:save') },
+        { type: 'separator' },
+        { role: 'close' },
+      ],
+    },
     {
       label: 'Edit',
       submenu: [

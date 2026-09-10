@@ -53,6 +53,8 @@ function stubApi(tree: Tree, list?: (workspaceID: string, dirPath: string) => Pr
       setCollapsedGroups: () => Promise.resolve(),
       splitRatio: () => Promise.resolve(0.5),
       setSplitRatio: () => Promise.resolve(),
+      wordWrap: () => Promise.resolve(false),
+      setWordWrap: () => Promise.resolve(),
     },
     menu: { on: () => () => {} },
     terminals: {

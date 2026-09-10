@@ -58,6 +58,8 @@ function stubApi(overrides: {
       setCollapsedGroups: vi.fn(() => Promise.resolve()),
       splitRatio: () => Promise.resolve(0.5),
       setSplitRatio: vi.fn(() => Promise.resolve()),
+      wordWrap: () => Promise.resolve(false),
+      setWordWrap: () => Promise.resolve(),
     },
     menu: {
       on: (channel, cb) => {
@@ -182,6 +184,8 @@ describe('SidebarView', () => {
           setCollapsedGroups,
           splitRatio: () => Promise.resolve(0.5),
           setSplitRatio: vi.fn(() => Promise.resolve()),
+          wordWrap: () => Promise.resolve(false),
+          setWordWrap: () => Promise.resolve(),
         },
       } satisfies StewardXApi,
     )

@@ -37,6 +37,7 @@ describe('menuTemplate', () => {
       'Ctrl+Cmd+]': 'menu:selectNext',
       'Cmd+2': 'menu:focusClaude',
       'Cmd+3': 'menu:focusShell',
+      'Cmd+S': 'menu:save',
     })
   })
 
@@ -68,10 +69,12 @@ describe('menuTemplate', () => {
     expect(rolesOf(submenuOf(menuTemplate(vi.fn()), 'StewardX'))).toContain('quit')
   })
 
-  // Cmd-W is in `fileMenu`, not in `windowMenu` — Electron 44's `windowMenu` is Minimize, Zoom
-  // and Bring All to Front.
+  // Cmd-W is in the File menu, not in `windowMenu` — Electron 44's `windowMenu` is Minimize, Zoom
+  // and Bring All to Front. Spelling the File menu out to make room for Save is what could lose it.
   it('keeps the File and Window menus, so Cmd-W and Cmd-M survive', () => {
-    expect(rolesOf(menuTemplate(vi.fn()))).toEqual(expect.arrayContaining(['fileMenu', 'windowMenu']))
+    const template = menuTemplate(vi.fn())
+    expect(rolesOf(template)).toEqual(expect.arrayContaining(['windowMenu']))
+    expect(rolesOf(submenuOf(template, 'File'))).toContain('close')
   })
 
   // The default View menu went with the default menu. Devtools is the one that bites: StewardX runs

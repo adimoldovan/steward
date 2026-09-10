@@ -6,9 +6,11 @@ import {
   readCollapsedGroups,
   readGitRepoIDs,
   readSplitRatio,
+  readWordWrap,
   readWorkspaces,
   writeCollapsedGroups,
   writeSplitRatio,
+  writeWordWrap,
 } from '../../src/main/configStore.ts'
 
 let root: string
@@ -174,6 +176,35 @@ describe('the split ratio', () => {
     await writeSplitRatio(0.4)
 
     expect(JSON.parse(await readFile(join(stewardxDir, 'split-ratio.json'), 'utf8'))).toBe(0.4)
+    expect(await readdir(stewardDir)).toEqual(before)
+  })
+})
+
+describe('the editor word-wrap setting', () => {
+  it('is off when nothing is stored, matching Steward\u2019s default', async () => {
+    expect(await readWordWrap()).toBe(false)
+  })
+
+  it('round-trips a write through a read, both ways', async () => {
+    await writeWordWrap(true)
+    expect(await readWordWrap()).toBe(true)
+
+    await writeWordWrap(false)
+    expect(await readWordWrap()).toBe(false)
+  })
+
+  it('falls back to off when the stored value is corrupt', async () => {
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(join(stewardxDir, 'word-wrap.json'), '"yes please"')
+
+    expect(await readWordWrap()).toBe(false)
+  })
+
+  it('writes only under configDir(), never under the steward config dir', async () => {
+    const before = await readdir(stewardDir)
+    await writeWordWrap(true)
+
+    expect(JSON.parse(await readFile(join(stewardxDir, 'word-wrap.json'), 'utf8'))).toBe(true)
     expect(await readdir(stewardDir)).toEqual(before)
   })
 })

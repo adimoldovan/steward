@@ -12,6 +12,9 @@ const WORKSPACES_FILE = 'workspaces.json'
 const SIDEBAR_STATE_FILE = 'sidebar-state.json'
 const SPLIT_RATIO_FILE = 'split-ratio.json'
 const DEFAULT_SPLIT_RATIO = 0.5
+const WORD_WRAP_FILE = 'word-wrap.json'
+/** `@AppStorage("editorWrapLines")`, whose default is `false` (survey-viewer §2). */
+const DEFAULT_WORD_WRAP = false
 
 async function isGitRepo(expandedPath: string): Promise<boolean> {
   try {
@@ -89,4 +92,21 @@ export async function writeSplitRatio(ratio: number): Promise<void> {
   const dir = configDir()
   await mkdir(dir, { recursive: true })
   await writeFile(join(dir, SPLIT_RATIO_FILE), JSON.stringify(ratio), 'utf8')
+}
+
+/** App-wide, like Steward's: one setting for the editor, not one per workspace or per file. */
+export async function readWordWrap(): Promise<boolean> {
+  try {
+    const text = await readFile(join(configDir(), WORD_WRAP_FILE), 'utf8')
+    const parsed: unknown = JSON.parse(text)
+    return typeof parsed === 'boolean' ? parsed : DEFAULT_WORD_WRAP
+  } catch {
+    return DEFAULT_WORD_WRAP
+  }
+}
+
+export async function writeWordWrap(wrap: boolean): Promise<void> {
+  const dir = configDir()
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, WORD_WRAP_FILE), JSON.stringify(wrap), 'utf8')
 }

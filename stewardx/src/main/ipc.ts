@@ -7,9 +7,11 @@ import {
   readCollapsedGroups,
   readGitRepoIDs,
   readSplitRatio,
+  readWordWrap,
   readWorkspaces,
   writeCollapsedGroups,
   writeSplitRatio,
+  writeWordWrap,
 } from './configStore.ts'
 import type { FileContents, ListResult, WatchSignal, WriteOptions, WriteResult } from './fileSystem.ts'
 import { FileWatchers, isContained, isListableDirectory, listDirectory, readFileContents, writeFileContents } from './fileSystem.ts'
@@ -67,6 +69,10 @@ export function registerHandlers(): SessionManager {
   ipcMain.handle('uiState:splitRatio', () => readSplitRatio())
   ipcMain.handle('uiState:setSplitRatio', (_event, ratio: unknown) => {
     if (typeof ratio === 'number') return writeSplitRatio(ratio)
+  })
+  ipcMain.handle('uiState:wordWrap', () => readWordWrap())
+  ipcMain.handle('uiState:setWordWrap', (_event, wrap: unknown) => {
+    if (typeof wrap === 'boolean') return writeWordWrap(wrap)
   })
 
   const sessions = new SessionManager(defaultSpawn, (state) => broadcast('terminals:state', state))

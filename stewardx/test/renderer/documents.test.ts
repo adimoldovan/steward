@@ -1,0 +1,599 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DocumentStore, type DocumentBuffer } from '../../src/renderer/documents.ts'
+import { createMonacoBuffer } from '../../src/renderer/editor.ts'
+import { monaco } from '../../src/renderer/monaco.ts'
+import { isConflict } from '../../src/main/fileSystem.ts'
+import type { FileContents, WatchSignal, WriteResult } from '../../src/main/fileSystem.ts'
+import type { StewardXApi } from '../../src/preload/preload.ts'
+
+/** Drains every pending microtask (including chained ones) before the next assertion. */
+function tick(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+/**
+ * A buffer that records what was done to it. `type` is what a keystroke does — an edit that fires
+ * the change event; `setValue` is what a whole-file reload does, and is counted so a reload applying
+ * itself in more than one pass would be visible.
+ */
+class FakeBuffer implements DocumentBuffer {
+  setValueCalls = 0
+  disposed = false
+  private readonly listeners = new Set<() => void>()
+
+  constructor(private value: string) {}
+
+  getValue(): string {
+    return this.value
+  }
+
+  setValue(text: string): void {
+    this.setValueCalls += 1
+    this.value = text
+    this.fire()
+  }
+
+  onDidChangeContent(listener: () => void): { dispose(): void } {
+    this.listeners.add(listener)
+    return { dispose: () => this.listeners.delete(listener) }
+  }
+
+  dispose(): void {
+    this.disposed = true
+  }
+
+  type(text: string): void {
+    this.value += text
+    this.fire()
+  }
+
+  private fire(): void {
+    for (const listener of [...this.listeners]) listener()
+  }
+}
+
+const buffers = new Map<string, FakeBuffer>()
+
+function fakeBufferFor(path: string, text: string): DocumentBuffer {
+  const buffer = new FakeBuffer(text)
+  buffers.set(path, buffer)
+  return buffer
+}
+
+function bufferAt(path: string): FakeBuffer {
+  const buffer = buffers.get(path)
+  if (buffer === undefined) throw new Error(`no buffer for ${path}`)
+  return buffer
+}
+
+/**
+ * A disk of text files, and the same write path the main process runs: the real `isConflict` decides,
+ * so the truth table is exercised with the baseline and the pending text the store actually sends
+ * rather than with values a test made up.
+ */
+class FakeDisk {
+  readonly reads: string[] = []
+  readonly writes: Array<{ path: string; text: string; baseline: string | null; force: boolean }> = []
+  /** Held reads, so a test can land a save or an edit while a read is in flight. */
+  private pendingReads: Array<() => void> = []
+  holdReads = false
+
+  constructor(private readonly files: Map<string, FileContents>) {}
+
+  set(path: string, text: string): void {
+    this.files.set(path, { kind: 'text', text })
+  }
+
+  setContents(path: string, contents: FileContents): void {
+    this.files.set(path, contents)
+  }
+
+  remove(path: string): void {
+    this.files.delete(path)
+  }
+
+  releaseReads(): void {
+    const held = this.pendingReads
+    this.pendingReads = []
+    for (const release of held) release()
+  }
+
+  read = async (_workspaceID: string, path: string): Promise<FileContents> => {
+    this.reads.push(path)
+    // Sampled when the read starts, not when it is released: a held read is one that saw the disk
+    // as it was before whatever happened while it was in flight.
+    const contents = this.files.get(path) ?? { kind: 'denied' }
+    if (this.holdReads) await new Promise<void>((resolve) => this.pendingReads.push(resolve))
+    return contents
+  }
+
+  write = async (
+    _workspaceID: string,
+    path: string,
+    text: string,
+    options: { baseline: string | null; force: boolean },
+  ): Promise<WriteResult> => {
+    this.writes.push({ path, text, baseline: options.baseline, force: options.force })
+    if (!options.force) {
+      const existing = this.files.get(path)
+      const onDisk = existing?.kind === 'text' ? existing.text : null
+      if (isConflict(onDisk, options.baseline, text)) return { outcome: 'conflict' }
+    }
+    this.set(path, text)
+    return { outcome: 'written' }
+  }
+}
+
+let disk: FakeDisk
+let changedHandlers: Set<(workspaceID: string, signal: WatchSignal) => void>
+
+function fireChanged(workspaceID: string, signal: WatchSignal): void {
+  for (const handler of [...changedHandlers]) handler(workspaceID, signal)
+}
+
+function stubApi(overrides: Partial<StewardXApi['files']> = {}): StewardXApi {
+  return {
+    versions: { electron: '1', node: '1', chrome: '1' },
+    workspaces: { read: () => Promise.resolve({ ok: true, workspaces: [] }), gitRepos: () => Promise.resolve([]) },
+    uiState: {
+      collapsedGroups: () => Promise.resolve([]),
+      setCollapsedGroups: () => Promise.resolve(),
+      splitRatio: () => Promise.resolve(0.5),
+      setSplitRatio: () => Promise.resolve(),
+      wordWrap: () => Promise.resolve(false),
+      setWordWrap: () => Promise.resolve(),
+    },
+    menu: { on: () => () => {} },
+    terminals: {
+      open: () => Promise.resolve(),
+      attach: () => Promise.resolve({ buffered: '', alive: false }),
+      detach: () => {},
+      write: () => {},
+      writeBinary: () => {},
+      resize: () => {},
+      restart: () => Promise.resolve(true),
+      setForeground: () => {},
+      onData: () => () => {},
+      onExit: () => () => {},
+      onState: () => () => {},
+    },
+    files: {
+      list: () => Promise.resolve({ kind: 'unavailable' }),
+      read: disk.read,
+      write: disk.write,
+      watch: () => {},
+      unwatch: () => {},
+      reveal: () => {},
+      onChanged: (cb) => {
+        changedHandlers.add(cb)
+        return () => changedHandlers.delete(cb)
+      },
+      ...overrides,
+    },
+  }
+}
+
+beforeEach(() => {
+  buffers.clear()
+  changedHandlers = new Set()
+  disk = new FakeDisk(new Map([['/root/a.txt', { kind: 'text', text: 'one\ntwo' }]]))
+  vi.stubGlobal('stewardx', stubApi())
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+/** A store whose document for `path` has finished loading. */
+async function loaded(path = '/root/a.txt'): Promise<DocumentStore> {
+  const store = new DocumentStore('w1', fakeBufferFor)
+  store.open(path)
+  await tick()
+  return store
+}
+
+describe('the document model', () => {
+  it('is not dirty while it is loading, and holds no text yet', async () => {
+    const store = new DocumentStore('w1', fakeBufferFor)
+    const document = store.open('/root/a.txt')
+
+    expect(document.state.kind).toBe('loading')
+    expect(document.text).toBe('')
+    expect(document.isDirty).toBe(false)
+
+    await tick()
+    expect(document.state.kind).toBe('text')
+    expect(document.text).toBe('one\ntwo')
+    expect(document.isDirty).toBe(false)
+    store.dispose()
+  })
+
+  it('is never dirty when the file is not text', async () => {
+    disk.setContents('/root/logo.png', { kind: 'nonText', extension: 'png' })
+    const store = await loaded('/root/logo.png')
+    const document = store.get('/root/logo.png')
+
+    expect(document?.state).toEqual({ kind: 'nonText', extension: 'png' })
+    expect(document?.buffer).toBeNull()
+    expect(document?.isDirty).toBe(false)
+    expect(store.dirtyPaths()).toEqual([])
+    store.dispose()
+  })
+
+  it('carries the size of a file that is too large, and the reason a read was refused', async () => {
+    disk.setContents('/root/big.bin', { kind: 'tooLarge', byteCount: 104857601 })
+    disk.setContents('/root/outside.txt', { kind: 'denied' })
+    const store = await loaded('/root/big.bin')
+    store.open('/root/outside.txt')
+    await tick()
+
+    expect(store.get('/root/big.bin')?.state).toEqual({ kind: 'tooLarge', byteCount: 104857601 })
+    expect(store.get('/root/outside.txt')?.state).toEqual({ kind: 'denied' })
+    store.dispose()
+  })
+
+  // Steward could not hang its dirty flag off its editor's delegate: a formatter handling the
+  // mutation itself swallowed the callback, and a bare newline then never flipped the dot
+  // (survey-viewer §5). This is that exact keystroke, through the real Monaco model.
+  it('goes dirty when a bare newline is typed into the real Monaco model', async () => {
+    const store = new DocumentStore('w1', createMonacoBuffer)
+    const document = store.open('/root/a.txt')
+    await tick()
+    expect(document.isDirty).toBe(false)
+
+    const model = monaco.editor.getModel(monaco.Uri.file('/root/a.txt'))
+    model!.applyEdits([{ range: new monaco.Range(2, 4, 2, 4), text: '\n' }])
+
+    expect(document.text).toBe('one\ntwo\n')
+    expect(document.isDirty).toBe(true)
+    expect(store.dirtyPaths()).toEqual(['/root/a.txt'])
+    store.dispose()
+  })
+
+  it('goes dirty on a typed newline and reports the change to its listeners', async () => {
+    const store = await loaded()
+    const changed: string[] = []
+    store.onChange((document) => changed.push(document.path))
+
+    bufferAt('/root/a.txt').type('\n')
+
+    expect(store.isDirty('/root/a.txt')).toBe(true)
+    expect(changed).toEqual(['/root/a.txt'])
+    store.dispose()
+  })
+
+  it('goes clean again when the edit is undone by hand', async () => {
+    const store = await loaded()
+    const buffer = bufferAt('/root/a.txt')
+
+    buffer.type('\n')
+    expect(store.isDirty('/root/a.txt')).toBe(true)
+
+    buffer.setValue('one\ntwo')
+    expect(store.isDirty('/root/a.txt')).toBe(false)
+    store.dispose()
+  })
+
+  it('forgets a document, disposing its buffer and its unsaved edits', async () => {
+    const store = await loaded()
+    bufferAt('/root/a.txt').type('!')
+
+    store.forget('/root/a.txt')
+
+    expect(store.get('/root/a.txt')).toBeUndefined()
+    expect(bufferAt('/root/a.txt').disposed).toBe(true)
+    expect(store.dirtyPaths()).toEqual([])
+    store.dispose()
+  })
+})
+
+describe('save', () => {
+  it('refuses a clean document without writing anything, so it cannot raise a conflict', async () => {
+    const store = await loaded()
+    // The disk moved on under a clean buffer, which is exactly the case a spurious conflict alert
+    // would fire on. The watcher reloads a clean buffer instead.
+    disk.set('/root/a.txt', 'changed elsewhere')
+
+    expect(await store.save('/root/a.txt')).toEqual({ outcome: 'noop' })
+    expect(disk.writes).toEqual([])
+    store.dispose()
+  })
+
+  it('refuses a document that is not text, and an unknown path', async () => {
+    disk.setContents('/root/logo.png', { kind: 'nonText', extension: 'png' })
+    const store = await loaded('/root/logo.png')
+
+    expect(await store.save('/root/logo.png')).toEqual({ outcome: 'noop' })
+    expect(await store.save('/root/never-opened.txt')).toEqual({ outcome: 'noop' })
+    expect(disk.writes).toEqual([])
+    store.dispose()
+  })
+
+  it('sends the buffer and the baseline, and clears the dirty flag when the write lands', async () => {
+    const store = await loaded()
+    bufferAt('/root/a.txt').type('!')
+
+    expect(await store.save('/root/a.txt')).toEqual({ outcome: 'written' })
+
+    expect(disk.writes).toEqual([
+      { path: '/root/a.txt', text: 'one\ntwo!', baseline: 'one\ntwo', force: false },
+    ])
+    expect(store.isDirty('/root/a.txt')).toBe(false)
+    expect(store.get('/root/a.txt')?.baseline).toBe('one\ntwo!')
+    store.dispose()
+  })
+
+  // `FileDocument.isConflict` (survey §1) in all four shapes, driven end to end: the store chooses
+  // what to send, the real rule decides, and the store applies the answer.
+  describe('the conflict truth table', () => {
+    it('writes when the disk still holds the baseline', async () => {
+      const store = await loaded()
+      bufferAt('/root/a.txt').type('!')
+
+      expect(await store.save('/root/a.txt')).toEqual({ outcome: 'written' })
+      expect(store.isDirty('/root/a.txt')).toBe(false)
+      store.dispose()
+    })
+
+    it('conflicts when the disk agrees with neither the baseline nor the pending text', async () => {
+      const store = await loaded()
+      bufferAt('/root/a.txt').type('!')
+      disk.set('/root/a.txt', 'someone else wrote this')
+
+      expect(await store.save('/root/a.txt')).toEqual({ outcome: 'conflict' })
+
+      // Nothing was written, and the buffer keeps the edits so the alert has something to overwrite with.
+      expect(disk.reads).toContain('/root/a.txt')
+      expect(store.isDirty('/root/a.txt')).toBe(true)
+      expect(store.get('/root/a.txt')?.baseline).toBe('one\ntwo')
+      store.dispose()
+    })
+
+    it('writes when the disk already holds exactly the text about to be written', async () => {
+      const store = await loaded()
+      bufferAt('/root/a.txt').type('!')
+      disk.set('/root/a.txt', 'one\ntwo!')
+
+      expect(await store.save('/root/a.txt')).toEqual({ outcome: 'written' })
+      expect(store.isDirty('/root/a.txt')).toBe(false)
+      store.dispose()
+    })
+
+    it('writes when the disk cannot be read as text at all — a deleted file is recreated', async () => {
+      const store = await loaded()
+      bufferAt('/root/a.txt').type('!')
+      disk.remove('/root/a.txt')
+
+      expect(await store.save('/root/a.txt')).toEqual({ outcome: 'written' })
+      expect(store.isDirty('/root/a.txt')).toBe(false)
+      store.dispose()
+    })
+  })
+
+  it('overwrites on force, skipping both the clean guard and the conflict check', async () => {
+    const store = await loaded()
+    bufferAt('/root/a.txt').type('!')
+    disk.set('/root/a.txt', 'someone else wrote this')
+    expect(await store.save('/root/a.txt')).toEqual({ outcome: 'conflict' })
+
+    expect(await store.save('/root/a.txt', { force: true })).toEqual({ outcome: 'written' })
+
+    expect(disk.writes[1]).toEqual({ path: '/root/a.txt', text: 'one\ntwo!', baseline: 'one\ntwo', force: true })
+    expect(store.isDirty('/root/a.txt')).toBe(false)
+    store.dispose()
+  })
+
+  // Survey §1: `savedText = snapshot`, not `= text`. Advancing to the buffer as it stands after the
+  // write would silently drop the edits typed while it was in flight.
+  it('advances the baseline to the text that was written, so an edit typed during the save stays dirty', async () => {
+    const store = await loaded()
+    const buffer = bufferAt('/root/a.txt')
+    buffer.type('!')
+
+    const saving = store.save('/root/a.txt')
+    buffer.type('typed while saving')
+    expect(await saving).toEqual({ outcome: 'written' })
+
+    expect(store.get('/root/a.txt')?.baseline).toBe('one\ntwo!')
+    expect(store.isDirty('/root/a.txt')).toBe(true)
+    store.dispose()
+  })
+
+  it('keeps the tab dirty and the buffer intact when the write fails', async () => {
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({ write: () => Promise.resolve({ outcome: 'failed', message: 'EACCES: permission denied' }) }),
+    )
+    const store = await loaded()
+    bufferAt('/root/a.txt').type('!')
+
+    expect(await store.save('/root/a.txt')).toEqual({ outcome: 'failed', message: 'EACCES: permission denied' })
+
+    expect(store.isDirty('/root/a.txt')).toBe(true)
+    expect(store.get('/root/a.txt')?.text).toBe('one\ntwo!')
+    expect(store.get('/root/a.txt')?.baseline).toBe('one\ntwo')
+    store.dispose()
+  })
+
+  it('reports a bridge that rejected outright as a failure rather than losing the edits', async () => {
+    vi.stubGlobal('stewardx', stubApi({ write: () => Promise.reject(new Error('no handler')) }))
+    const store = await loaded()
+    bufferAt('/root/a.txt').type('!')
+
+    expect(await store.save('/root/a.txt')).toEqual({ outcome: 'failed', message: 'no handler' })
+    expect(store.isDirty('/root/a.txt')).toBe(true)
+    store.dispose()
+  })
+
+  it('leaves the disk alone and takes its version when the conflict alert says keep it', async () => {
+    const store = await loaded()
+    bufferAt('/root/a.txt').type('!')
+    disk.set('/root/a.txt', 'someone else wrote this')
+
+    await store.discardChanges('/root/a.txt')
+
+    expect(store.get('/root/a.txt')?.text).toBe('someone else wrote this')
+    expect(store.isDirty('/root/a.txt')).toBe(false)
+    expect(disk.writes).toEqual([])
+    store.dispose()
+  })
+})
+
+describe('external reload', () => {
+  it('re-reads a clean document when the signal names it, and applies the change in one pass', async () => {
+    const store = await loaded()
+    disk.set('/root/a.txt', 'rewritten by an agent')
+
+    fireChanged('w1', { paths: ['/root/a.txt'], treeChanged: false })
+    await tick()
+
+    expect(store.get('/root/a.txt')?.text).toBe('rewritten by an agent')
+    expect(store.get('/root/a.txt')?.baseline).toBe('rewritten by an agent')
+    expect(store.isDirty('/root/a.txt')).toBe(false)
+    // Atomic: one whole-buffer replacement, never a partial mutation a renderer could see mid-pass.
+    expect(bufferAt('/root/a.txt').setValueCalls).toBe(1)
+    store.dispose()
+  })
+
+  it('re-reads when the signal names an ancestor directory, and ignores a sibling file', async () => {
+    const store = await loaded()
+    disk.set('/root/a.txt', 'changed')
+
+    fireChanged('w1', { paths: ['/root/b.txt'], treeChanged: true })
+    await tick()
+    expect(store.get('/root/a.txt')?.text).toBe('one\ntwo')
+
+    fireChanged('w1', { paths: ['/root'], treeChanged: true })
+    await tick()
+    expect(store.get('/root/a.txt')?.text).toBe('changed')
+    store.dispose()
+  })
+
+  it('re-reads everything when the watcher cannot say what changed', async () => {
+    const store = await loaded()
+    disk.set('/root/a.txt', 'changed')
+
+    fireChanged('w1', { paths: null, treeChanged: false })
+    await tick()
+
+    expect(store.get('/root/a.txt')?.text).toBe('changed')
+    store.dispose()
+  })
+
+  it('ignores a signal for another workspace', async () => {
+    const store = await loaded()
+    disk.set('/root/a.txt', 'changed')
+    const readsBefore = disk.reads.length
+
+    fireChanged('w2', { paths: null, treeChanged: false })
+    await tick()
+
+    expect(disk.reads.length).toBe(readsBefore)
+    expect(store.get('/root/a.txt')?.text).toBe('one\ntwo')
+    store.dispose()
+  })
+
+  it('skips a dirty document entirely — it does not even read', async () => {
+    const store = await loaded()
+    bufferAt('/root/a.txt').type('!')
+    disk.set('/root/a.txt', 'changed on disk')
+    const readsBefore = disk.reads.length
+
+    fireChanged('w1', { paths: ['/root/a.txt'], treeChanged: false })
+    await tick()
+
+    expect(disk.reads.length).toBe(readsBefore)
+    expect(store.get('/root/a.txt')?.text).toBe('one\ntwo!')
+    expect(store.isDirty('/root/a.txt')).toBe(true)
+    store.dispose()
+  })
+
+  it('drops the read when an edit lands while it is in flight', async () => {
+    const store = await loaded()
+    disk.set('/root/a.txt', 'changed on disk')
+    disk.holdReads = true
+
+    fireChanged('w1', { paths: ['/root/a.txt'], treeChanged: false })
+    await tick()
+    bufferAt('/root/a.txt').type('!')
+    disk.releaseReads()
+    await tick()
+
+    expect(store.get('/root/a.txt')?.text).toBe('one\ntwo!')
+    expect(store.isDirty('/root/a.txt')).toBe(true)
+    store.dispose()
+  })
+
+  // The common case by a wide margin: a sibling file changed, so every open tab in the directory
+  // was named and every one of them re-read exactly what it already had.
+  it('changes nothing when the re-read equals the baseline', async () => {
+    const store = await loaded()
+    const changed: string[] = []
+    store.onChange((document) => changed.push(document.path))
+
+    fireChanged('w1', { paths: ['/root'], treeChanged: true })
+    await tick()
+
+    expect(disk.reads).toEqual(['/root/a.txt', '/root/a.txt'])
+    expect(bufferAt('/root/a.txt').setValueCalls).toBe(0)
+    expect(changed).toEqual([])
+    store.dispose()
+  })
+
+  it('keeps the buffer when the file is deleted or is no longer readable as text', async () => {
+    const store = await loaded()
+    disk.remove('/root/a.txt')
+
+    fireChanged('w1', { paths: ['/root/a.txt'], treeChanged: true })
+    await tick()
+
+    expect(store.get('/root/a.txt')?.text).toBe('one\ntwo')
+    expect(store.get('/root/a.txt')?.state.kind).toBe('text')
+    store.dispose()
+  })
+
+  it('does not let a read that a save overtook write the pre-save text back', async () => {
+    const store = await loaded()
+    disk.holdReads = true
+    fireChanged('w1', { paths: ['/root/a.txt'], treeChanged: false })
+    await tick()
+
+    bufferAt('/root/a.txt').type('!')
+    expect(await store.save('/root/a.txt')).toEqual({ outcome: 'written' })
+    disk.releaseReads()
+    await tick()
+
+    expect(store.get('/root/a.txt')?.text).toBe('one\ntwo!')
+    expect(store.get('/root/a.txt')?.baseline).toBe('one\ntwo!')
+    store.dispose()
+  })
+
+  it('drops a load that lands after the document was forgotten and reopened', async () => {
+    const store = new DocumentStore('w1', fakeBufferFor)
+    disk.holdReads = true
+    store.open('/root/a.txt')
+    store.forget('/root/a.txt')
+
+    disk.set('/root/a.txt', 'second read')
+    disk.holdReads = false
+    const reopened = store.open('/root/a.txt')
+    disk.releaseReads()
+    await tick()
+
+    expect(reopened.text).toBe('second read')
+    expect(reopened.state.kind).toBe('text')
+    store.dispose()
+  })
+
+  it('stops listening once disposed', async () => {
+    const store = await loaded()
+    store.dispose()
+    disk.set('/root/a.txt', 'changed')
+    const readsBefore = disk.reads.length
+
+    fireChanged('w1', { paths: null, treeChanged: false })
+    await tick()
+
+    expect(disk.reads.length).toBe(readsBefore)
+  })
+})

@@ -108,3 +108,18 @@ describe('files:list — unavailable vs. empty root (Important 3)', () => {
     expect(result).toEqual({ kind: 'ok', entries: [] })
   })
 })
+
+describe('uiState:wordWrap', () => {
+  it('round-trips the setting and ignores a value that is not a boolean', async () => {
+    const read = handlers.get('uiState:wordWrap')!
+    const write = handlers.get('uiState:setWordWrap')!
+
+    expect(await read({})).toBe(false)
+
+    await write({}, true)
+    expect(await read({})).toBe(true)
+
+    await write({}, 'off')
+    expect(await read({})).toBe(true)
+  })
+})

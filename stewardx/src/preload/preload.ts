@@ -22,6 +22,9 @@ const api = {
       ipcRenderer.invoke('uiState:setCollapsedGroups', names),
     splitRatio: (): Promise<number> => ipcRenderer.invoke('uiState:splitRatio'),
     setSplitRatio: (ratio: number): Promise<void> => ipcRenderer.invoke('uiState:setSplitRatio', ratio),
+    /** App-wide editor word wrap, off unless it was turned on. */
+    wordWrap: (): Promise<boolean> => ipcRenderer.invoke('uiState:wordWrap'),
+    setWordWrap: (wrap: boolean): Promise<void> => ipcRenderer.invoke('uiState:setWordWrap', wrap),
   },
   menu: {
     on: (channel: MenuChannel, cb: () => void): (() => void) => {
