@@ -223,7 +223,10 @@ export class WorkspaceColumnsView implements View {
 
     let leftEl: HTMLElement = tree.el
     if (isRepo) {
-      const changedFiles = new ChangedFilesView({ onOpenDiff: () => {} })
+      const changedFiles = new ChangedFilesView({
+        onOpenDiff: () => {},
+        onOpenSource: (path) => this.viewer.open(path),
+      })
       this.changedFiles = changedFiles
       changedFiles.show(this.workspace)
       this.treeInner = new SplitterView(

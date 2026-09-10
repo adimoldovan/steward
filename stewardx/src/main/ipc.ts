@@ -1,7 +1,7 @@
 import { BrowserWindow, ipcMain, shell } from 'electron'
 import { homedir } from 'node:os'
 import { notARepositoryStatus } from '../shared/gitStatus.ts'
-import type { WorkspaceGitStatus } from '../shared/gitStatus.ts'
+import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import { parseSessionKey } from '../shared/session.ts'
 import type { SessionKey } from '../shared/session.ts'
 import { expandTilde } from '../shared/workspace.ts'
@@ -32,7 +32,10 @@ import {
   readFileContents,
   writeFileContents,
 } from './fileSystem.ts'
+import { gitQueue, repositoryRoot } from './git.ts'
 import { readGitStatus, RepositoryRootCache } from './gitStatus.ts'
+import { discard, stage, unstage } from './gitWrite.ts'
+import type { GitWriteOutcome } from './gitWrite.ts'
 import { defaultSpawn } from './pty.ts'
 import { SessionManager } from './sessions.ts'
 
@@ -44,6 +47,30 @@ function broadcast(channel: string, ...args: unknown[]): void {
 
 function validKey(key: unknown): key is SessionKey {
   return typeof key === 'string' && parseSessionKey(key) !== null
+}
+
+const GIT_FILE_KINDS = new Set([
+  'modified',
+  'added',
+  'deleted',
+  'renamed',
+  'copied',
+  'typeChanged',
+  'untracked',
+  'conflicted',
+])
+
+/** The renderer's own `GitFileStatus` object, round-tripped through structured clone — validated, not trusted. */
+function isGitFileStatus(value: unknown): value is GitFileStatus {
+  if (typeof value !== 'object' || value === null) return false
+  const candidate = value as Record<string, unknown>
+  return (
+    typeof candidate.kind === 'string' &&
+    GIT_FILE_KINDS.has(candidate.kind) &&
+    typeof candidate.path === 'string' &&
+    (candidate.originalPath === null || typeof candidate.originalPath === 'string') &&
+    typeof candidate.pathIsValid === 'boolean'
+  )
 }
 
 /**
@@ -250,6 +277,52 @@ export function registerHandlers(): SessionManager {
     gitRoots.set(workspaceID, result.repositoryRoot)
     return result
   })
+
+  /**
+   * Writes run in the **repository** root, not the workspace root (survey §1 "Working directory") —
+   * the deliberate asymmetry from the read side. Reuses `gitRoots` so a workspace already shown in
+   * the pane doesn't re-spawn `rev-parse`; a cache miss (no status read yet) discovers it fresh.
+   */
+  async function resolveRepoRoot(workspaceID: string): Promise<string | null> {
+    const cached = gitRoots.get(workspaceID)
+    if (cached !== null) return cached
+    const root = await workspaceRoot(workspaceID)
+    if (root === null) return null
+    const discovered = await repositoryRoot(root)
+    if (discovered !== null) gitRoots.set(workspaceID, discovered)
+    return discovered
+  }
+
+  // Stage/unstage run immediately on click (reversible); the renderer confirms before calling
+  // discard. Every write is serialised on `gitQueue` so two at once can't contend for
+  // `.git/index.lock`.
+  ipcMain.handle('git:stage', async (_event, workspaceID: unknown, path: unknown): Promise<GitWriteOutcome> => {
+    if (typeof workspaceID !== 'string' || typeof path !== 'string') {
+      return { ok: false, message: 'Could not stage file: invalid request.' }
+    }
+    const repo = await resolveRepoRoot(workspaceID)
+    if (repo === null) return { ok: false, message: 'Could not stage file: not a git repository.' }
+    return gitQueue.run(() => stage(path, repo))
+  })
+  ipcMain.handle('git:unstage', async (_event, workspaceID: unknown, path: unknown): Promise<GitWriteOutcome> => {
+    if (typeof workspaceID !== 'string' || typeof path !== 'string') {
+      return { ok: false, message: 'Could not unstage file: invalid request.' }
+    }
+    const repo = await resolveRepoRoot(workspaceID)
+    if (repo === null) return { ok: false, message: 'Could not unstage file: not a git repository.' }
+    return gitQueue.run(() => unstage(path, repo))
+  })
+  ipcMain.handle(
+    'git:discard',
+    async (_event, workspaceID: unknown, status: unknown, staged: unknown): Promise<GitWriteOutcome> => {
+      if (typeof workspaceID !== 'string' || !isGitFileStatus(status) || typeof staged !== 'boolean') {
+        return { ok: false, message: 'Could not discard changes: invalid request.' }
+      }
+      const repo = await resolveRepoRoot(workspaceID)
+      if (repo === null) return { ok: false, message: 'Could not discard changes: not a git repository.' }
+      return gitQueue.run(() => discard(status, staged, repo))
+    },
+  )
 
   return sessions
 }

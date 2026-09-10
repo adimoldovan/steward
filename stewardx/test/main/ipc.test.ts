@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReadResult } from '../../src/main/configStore.ts'
 import type { ListResult } from '../../src/main/fileSystem.ts'
+import type { GitWriteOutcome } from '../../src/main/gitWrite.ts'
 import { notARepositoryStatus } from '../../src/shared/gitStatus.ts'
-import type { WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
+import type { GitFileStatus, WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
 
 type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 
@@ -313,5 +314,129 @@ describe('git:status', () => {
     expect(second.repositoryRoot).toBe(first.repositoryRoot)
     // The status read itself still ran against the *current* root (repoB) — only the label is stale.
     expect(second.unstaged.map((s) => s.path)).toEqual(['onlyInB.txt'])
+  })
+})
+
+describe('git:stage / git:unstage / git:discard', () => {
+  function git(args: string[], cwd: string): void {
+    execFileSync('/usr/bin/git', args, { cwd })
+  }
+
+  async function makeRepo(dir: string): Promise<void> {
+    await mkdir(dir, { recursive: true })
+    git(['init', '-q'], dir)
+    git(['config', 'user.email', 'test@example.com'], dir)
+    git(['config', 'user.name', 'Test'], dir)
+    await writeFile(join(dir, 'tracked.txt'), 'baseline\n')
+    git(['add', '-A'], dir)
+    git(['commit', '-qm', 'init'], dir)
+  }
+
+  function porcelain(dir: string): string {
+    return execFileSync('/usr/bin/git', ['status', '--porcelain'], { cwd: dir }).toString('utf8').replace(/\n+$/, '')
+  }
+
+  function fileStatus(overrides: Partial<GitFileStatus> = {}): GitFileStatus {
+    return { kind: 'modified', path: 'tracked.txt', originalPath: null, pathIsValid: true, ...overrides }
+  }
+
+  it('stages a path against the resolved repository root', async () => {
+    const repo = join(home, 'repo')
+    await makeRepo(repo)
+    await writeFile(join(repo, 'tracked.txt'), 'changed\n')
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+
+    const result = (await handlers.get('git:stage')!({}, 'w1', 'tracked.txt')) as GitWriteOutcome
+
+    expect(result.ok).toBe(true)
+    expect(porcelain(repo)).toBe('M  tracked.txt')
+  })
+
+  it('unstages a path, leaving the working tree untouched', async () => {
+    const repo = join(home, 'repo')
+    await makeRepo(repo)
+    await writeFile(join(repo, 'tracked.txt'), 'changed\n')
+    git(['add', 'tracked.txt'], repo)
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+
+    const result = (await handlers.get('git:unstage')!({}, 'w1', 'tracked.txt')) as GitWriteOutcome
+
+    expect(result.ok).toBe(true)
+    expect(porcelain(repo)).toBe(' M tracked.txt')
+  })
+
+  it('discards an untracked file, permanently deleting it', async () => {
+    const repo = join(home, 'repo')
+    await makeRepo(repo)
+    await writeFile(join(repo, 'junk.txt'), 'junk\n')
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+
+    const result = (await handlers.get('git:discard')!(
+      {},
+      'w1',
+      fileStatus({ kind: 'untracked', path: 'junk.txt' }),
+      false,
+    )) as GitWriteOutcome
+
+    expect(result.ok).toBe(true)
+    expect(porcelain(repo)).toBe('')
+    await expect(readFile(join(repo, 'junk.txt'))).rejects.toThrow()
+  })
+
+  // MUTATION: passing the workspace root instead of the resolved repository root to `runGit` would
+  // still often work at the repo's own top level — this only fails that way, since the write must
+  // see a file that lives outside the (nested) workspace root but inside the real repo root.
+  it('runs the write in the repository root, not the workspace root, for a nested workspace', async () => {
+    const repo = join(home, 'repo')
+    const nested = join(repo, 'nested')
+    await makeRepo(repo)
+    await mkdir(nested, { recursive: true })
+    await writeFile(join(repo, 'outer.txt'), 'x\n')
+    git(['add', '-A'], repo)
+    git(['commit', '-qm', 'add outer'], repo)
+    await writeFile(join(repo, 'outer.txt'), 'changed\n')
+    await writeWorkspaces([{ id: 'w1', name: 'nested', path: nested }])
+
+    const result = (await handlers.get('git:stage')!({}, 'w1', 'outer.txt')) as GitWriteOutcome
+
+    expect(result.ok).toBe(true)
+    expect(porcelain(repo)).toBe('M  outer.txt')
+  })
+
+  it('resolves the repository root itself when no prior git:status call cached it', async () => {
+    const repo = join(home, 'repo')
+    await makeRepo(repo)
+    await writeFile(join(repo, 'tracked.txt'), 'changed\n')
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+
+    // No `git:status` call first — the cache is empty, forcing `resolveRepoRoot` to discover it.
+    const result = (await handlers.get('git:stage')!({}, 'w1', 'tracked.txt')) as GitWriteOutcome
+
+    expect(result.ok).toBe(true)
+    expect(porcelain(repo)).toBe('M  tracked.txt')
+  })
+
+  it('fails without running git for an unknown workspace id', async () => {
+    const result = (await handlers.get('git:stage')!({}, 'does-not-exist', 'tracked.txt')) as GitWriteOutcome
+    expect(result.ok).toBe(false)
+    expect(!result.ok && result.message).toContain('not a git repository')
+  })
+
+  it('rejects a non-string path instead of passing it through', async () => {
+    const repo = join(home, 'repo')
+    await makeRepo(repo)
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+
+    const result = (await handlers.get('git:stage')!({}, 'w1', 42)) as GitWriteOutcome
+    expect(result.ok).toBe(false)
+  })
+
+  it('rejects a malformed status object for discard rather than passing it to git', async () => {
+    const repo = join(home, 'repo')
+    await makeRepo(repo)
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+
+    const result = (await handlers.get('git:discard')!({}, 'w1', { kind: 'not-a-real-kind' }, false)) as GitWriteOutcome
+    expect(result.ok).toBe(false)
   })
 })

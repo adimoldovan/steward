@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChangedFilesView } from '../../src/renderer/changedFiles.ts'
 import type { WatchSignal } from '../../src/main/fileSystem.ts'
+import type { GitWriteOutcome } from '../../src/main/gitWrite.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
 import type { GitFileKind, GitFileStatus, WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
@@ -47,9 +48,16 @@ function fireChanged(workspaceID: string, signal: WatchSignal = { paths: null, t
   for (const handler of [...changedHandlers]) handler(workspaceID, signal)
 }
 
+type WriteCall =
+  | { readonly kind: 'stage'; readonly workspaceID: string; readonly path: string }
+  | { readonly kind: 'unstage'; readonly workspaceID: string; readonly path: string }
+  | { readonly kind: 'discard'; readonly workspaceID: string; readonly status: GitFileStatus; readonly staged: boolean }
+
 interface Stubs {
   readonly calls: string[]
   answer: (workspaceID: string) => Promise<WorkspaceGitStatus>
+  readonly writes: WriteCall[]
+  writeAnswer: () => Promise<GitWriteOutcome>
 }
 
 function stubApi(stubs: Stubs): StewardXApi {
@@ -102,12 +110,27 @@ function stubApi(stubs: Stubs): StewardXApi {
         stubs.calls.push(id)
         return stubs.answer(id)
       },
+      stage: (workspaceID, path) => {
+        stubs.writes.push({ kind: 'stage', workspaceID, path })
+        return stubs.writeAnswer()
+      },
+      unstage: (workspaceID, path) => {
+        stubs.writes.push({ kind: 'unstage', workspaceID, path })
+        return stubs.writeAnswer()
+      },
+      discard: (workspaceID, status, staged) => {
+        stubs.writes.push({ kind: 'discard', workspaceID, status, staged })
+        return stubs.writeAnswer()
+      },
     },
   }
 }
 
-function makeStubs(answer: (workspaceID: string) => Promise<WorkspaceGitStatus>): Stubs {
-  return { calls: [], answer }
+function makeStubs(
+  answer: (workspaceID: string) => Promise<WorkspaceGitStatus>,
+  writeAnswer: () => Promise<GitWriteOutcome> = () => Promise.resolve({ ok: true }),
+): Stubs {
+  return { calls: [], answer, writes: [], writeAnswer }
 }
 
 beforeEach(() => {
@@ -124,7 +147,7 @@ describe('the four states', () => {
     let release: ((s: WorkspaceGitStatus) => void) | null = null
     const stubs = makeStubs(() => new Promise((resolve) => (release = resolve)))
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
@@ -140,7 +163,7 @@ describe('the four states', () => {
   it('shows Not a Git Repository when the workspace is not inside a repository', async () => {
     const stubs = makeStubs(() => Promise.resolve(status({ repositoryRoot: null })))
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
@@ -152,7 +175,7 @@ describe('the four states', () => {
   it('shows Status Unavailable rather than a false "clean tree" when the read itself failed', async () => {
     const stubs = makeStubs(() => Promise.resolve(status({ statusUnreadable: true, staged: [], unstaged: [] })))
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
@@ -164,7 +187,7 @@ describe('the four states', () => {
   it('shows No Changes for a clean tree', async () => {
     const stubs = makeStubs(() => Promise.resolve(status()))
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
@@ -180,7 +203,7 @@ describe('the two sections', () => {
       Promise.resolve(status({ staged: [file({ path: 'one.txt' }), file({ path: 'two.txt' })], unstaged: [] })),
     )
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
@@ -195,7 +218,7 @@ describe('the two sections', () => {
       Promise.resolve(status({ staged: [file({ path: 'staged.txt' })], unstaged: [file({ path: 'unstaged.txt' })] })),
     )
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
@@ -216,7 +239,7 @@ describe('the two sections', () => {
       Promise.resolve(status({ staged: [file({ path: 'both.txt' })], unstaged: [file({ path: 'both.txt' })] })),
     )
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
@@ -231,7 +254,7 @@ describe('the two sections', () => {
       Promise.resolve(status({ staged: [file({ path: 'staged.txt' })], unstaged: [file({ path: 'unstaged.txt' })] })),
     )
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
@@ -271,7 +294,7 @@ describe('row content', () => {
       Promise.resolve(status({ staged: [], unstaged: [file({ kind, path: 'f.txt' })] })),
     )
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
@@ -289,7 +312,7 @@ describe('row content', () => {
       ),
     )
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
@@ -305,7 +328,7 @@ describe('row content', () => {
       ),
     )
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
@@ -324,7 +347,7 @@ describe('row content', () => {
       Promise.resolve(status({ staged: [file({ path: 'bad.txt', pathIsValid: false })], unstaged: [] })),
     )
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff })
+    const view = new ChangedFilesView({ onOpenDiff, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
@@ -341,7 +364,7 @@ describe('row content', () => {
       Promise.resolve(status({ staged: [], unstaged: [file({ kind: 'untracked', path: 'newDir/' })] })),
     )
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
@@ -356,7 +379,7 @@ describe('row content', () => {
       Promise.resolve(status({ staged: [], unstaged: [file({ path: 'edited.txt' })] })),
     )
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff })
+    const view = new ChangedFilesView({ onOpenDiff, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
@@ -369,11 +392,284 @@ describe('row content', () => {
   })
 })
 
+function menuItemLabels(): string[] {
+  return [...document.body.querySelectorAll('.file-tree-menu__item')].map((el) => el.textContent ?? '')
+}
+
+function clickMenuItem(label: string): void {
+  const target = [...document.body.querySelectorAll('.file-tree-menu__item')].find((el) => el.textContent === label)
+  if (!(target instanceof HTMLElement)) throw new Error(`no menu item "${label}"`)
+  target.click()
+}
+
+function openMenu(view: ChangedFilesView, path: string, staged: boolean): void {
+  view.el
+    .querySelector(`.changed-file-row[data-path="${path}"][data-staged="${staged}"]`)!
+    .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+}
+
+function alertButton(view: ChangedFilesView, label: string): void {
+  const target = [...view.el.querySelectorAll('.viewer-alert__button')].find((el) => el.textContent === label)
+  if (!(target instanceof HTMLElement)) throw new Error(`no alert button "${label}"`)
+  target.click()
+}
+
+describe('context menu', () => {
+  it('offers Stage for an unstaged row and Unstage for a staged row, never both', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ staged: [file({ path: 'staged.txt' })], unstaged: [file({ path: 'unstaged.txt' })] })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    openMenu(view, 'staged.txt', true)
+    expect(menuItemLabels()).toContain('Unstage')
+    expect(menuItemLabels()).not.toContain('Stage')
+    clickMenuItem('Unstage')
+
+    await tick()
+    openMenu(view, 'unstaged.txt', false)
+    expect(menuItemLabels()).toContain('Stage')
+    expect(menuItemLabels()).not.toContain('Unstage')
+    clickMenuItem('Stage')
+
+    view.dispose()
+  })
+
+  it('offers Open Source only when the row is openable (excludes a deleted file)', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ staged: [], unstaged: [file({ kind: 'deleted', path: 'gone.txt' })] })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    openMenu(view, 'gone.txt', false)
+    expect(menuItemLabels()).not.toContain('Open Source')
+    clickMenuItem('Discard Changes…')
+    alertButton(view, 'Cancel')
+
+    view.dispose()
+  })
+
+  it('Open Source calls the callback with the repo-root-resolved absolute path, not a git call', async () => {
+    const onOpenSource = vi.fn()
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ repositoryRoot: '/root', staged: [], unstaged: [file({ path: 'src/a.txt' })] })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource })
+    view.show(workspace())
+    await tick()
+
+    openMenu(view, 'src/a.txt', false)
+    expect(menuItemLabels()).toContain('Open Source')
+    clickMenuItem('Open Source')
+
+    expect(onOpenSource).toHaveBeenCalledWith('/root/src/a.txt')
+    expect(stubs.writes).toEqual([])
+
+    view.dispose()
+  })
+
+  it('attaches no context menu at all for a non-UTF-8 path — not a disabled one', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ staged: [], unstaged: [file({ path: 'bad.txt', pathIsValid: false })] })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    openMenu(view, 'bad.txt', false)
+    expect(document.body.querySelector('.file-tree-menu')).toBeNull()
+
+    view.dispose()
+  })
+})
+
+describe('stage, unstage, discard', () => {
+  it('stages on click, with no confirmation, and refreshes the pane on success', async () => {
+    let reads = 0
+    const stubs = makeStubs(() => {
+      reads += 1
+      return Promise.resolve(
+        reads === 1
+          ? status({ staged: [], unstaged: [file({ path: 'a.txt' })] })
+          : status({ staged: [file({ path: 'a.txt' })], unstaged: [] }),
+      )
+    })
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    openMenu(view, 'a.txt', false)
+    clickMenuItem('Stage')
+    await tick()
+    await tick()
+
+    expect(stubs.writes).toEqual([{ kind: 'stage', workspaceID: 'a', path: 'a.txt' }])
+    // The explicit refresh (survey §6) landed: the row is now in the Staged section.
+    expect(view.el.querySelector('.changed-file-row[data-path="a.txt"][data-staged="true"]')).not.toBeNull()
+    expect(view.el.querySelector('.viewer-alert')).toBeNull()
+
+    view.dispose()
+  })
+
+  it('unstages on click, with no confirmation', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ staged: [file({ path: 'a.txt' })], unstaged: [] })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    openMenu(view, 'a.txt', true)
+    clickMenuItem('Unstage')
+    await tick()
+
+    expect(stubs.writes).toEqual([{ kind: 'unstage', workspaceID: 'a', path: 'a.txt' }])
+
+    view.dispose()
+  })
+
+  it('does not call git.discard until the confirmation is accepted', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ staged: [], unstaged: [file({ path: 'a.txt' })] })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    openMenu(view, 'a.txt', false)
+    clickMenuItem('Discard Changes…')
+
+    expect(stubs.writes).toEqual([])
+    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Discard changes to “a.txt”?')
+
+    view.dispose()
+  })
+
+  it('cancelling the confirmation calls git.discard never', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ staged: [], unstaged: [file({ path: 'a.txt' })] })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    openMenu(view, 'a.txt', false)
+    clickMenuItem('Discard Changes…')
+    alertButton(view, 'Cancel')
+
+    expect(view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(stubs.writes).toEqual([])
+
+    view.dispose()
+  })
+
+  it('shows the exact staged-half warning when discarding the staged half of a modified file', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ staged: [file({ path: 'a.txt' })], unstaged: [] })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    openMenu(view, 'a.txt', true)
+    clickMenuItem('Discard Changes…')
+
+    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
+      'This restores “a.txt” to the last commit, discarding both its staged and unstaged changes. This can\'t be undone.',
+    )
+
+    view.dispose()
+  })
+
+  it('shows the untracked-delete warning for an untracked file', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ staged: [], unstaged: [file({ kind: 'untracked', path: 'junk.txt' })] })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    openMenu(view, 'junk.txt', false)
+    clickMenuItem('Discard Changes…')
+
+    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
+      '“junk.txt” is untracked. Discarding permanently deletes it. This can\'t be undone.',
+    )
+
+    view.dispose()
+  })
+
+  it('confirming discard calls git.discard with the row status and which group it was in, then refreshes', async () => {
+    let reads = 0
+    const stubs = makeStubs(() => {
+      reads += 1
+      return Promise.resolve(
+        reads === 1 ? status({ staged: [], unstaged: [file({ path: 'a.txt' })] }) : status(),
+      )
+    })
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    openMenu(view, 'a.txt', false)
+    clickMenuItem('Discard Changes…')
+    alertButton(view, 'Discard')
+    await tick()
+
+    expect(stubs.writes).toEqual([
+      { kind: 'discard', workspaceID: 'a', status: file({ path: 'a.txt' }), staged: false },
+    ])
+    expect(reads).toBe(2)
+    expect(view.el.querySelector('.changed-files-message__title')?.textContent).toBe('No Changes')
+
+    view.dispose()
+  })
+
+  it('shows "Operation Failed" with git\'s own message on a failed write, and does not refresh', async () => {
+    const stubs = makeStubs(
+      () => Promise.resolve(status({ staged: [], unstaged: [file({ path: 'a.txt' })] })),
+      () => Promise.resolve({ ok: false, message: 'Could not stage file:\nfatal: pathspec did not match' }),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    openMenu(view, 'a.txt', false)
+    clickMenuItem('Stage')
+    await tick()
+
+    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Operation Failed')
+    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
+      'Could not stage file:\nfatal: pathspec did not match',
+    )
+    // No second status read: a failure does not trigger the explicit refresh.
+    expect(stubs.calls).toEqual(['a'])
+
+    view.dispose()
+  })
+})
+
 describe('refresh', () => {
   it('reads immediately on the first show for a workspace, with no debounce', () => {
     const stubs = makeStubs(() => Promise.resolve(status()))
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
 
     // No timer was advanced at all — a debounced first read would still be pending here.
@@ -386,7 +682,7 @@ describe('refresh', () => {
     vi.useFakeTimers()
     const stubs = makeStubs(() => Promise.resolve(status()))
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
     await vi.advanceTimersByTimeAsync(0)
     expect(stubs.calls).toEqual(['a'])
@@ -409,7 +705,7 @@ describe('refresh', () => {
     vi.useFakeTimers()
     const stubs = makeStubs(() => Promise.resolve(status()))
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace({ id: 'a' }))
     await vi.advanceTimersByTimeAsync(0)
 
@@ -429,7 +725,7 @@ describe('refresh', () => {
         }),
     )
     vi.stubGlobal('stewardx', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {} })
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace({ id: 'a' }))
     view.show(workspace({ id: 'b' }))
     await tick()

@@ -1,13 +1,18 @@
-import { h, type View } from './dom.ts'
+import { h, onlyMouse, type View } from './dom.ts'
+import { openContextMenu, type MenuItem } from './fileTreeMenu.ts'
+import { alertElement, type AlertSpec } from './viewerAlerts.ts'
 import {
+  absolutePath,
   directory,
   displayName,
   isDiffViewable,
+  isOpenable,
   paneState,
   type GitFileKind,
   type GitFileStatus,
   type WorkspaceGitStatus,
 } from '../shared/gitStatus.ts'
+import type { GitWriteOutcome } from '../main/gitWrite.ts'
 import type { WatchSignal } from '../main/fileSystem.ts'
 import type { Workspace } from '../shared/workspace.ts'
 
@@ -17,6 +22,8 @@ const DEBOUNCE_MS = 150
 export interface ChangedFilesOptions {
   /** The renderer names a path and a side; Task 7 wires the main process's diff opener to this. */
   readonly onOpenDiff: (path: string, staged: boolean) => void
+  /** "Open Source" — not a git call, opens the row's own file in the viewer (survey §5). */
+  readonly onOpenSource: (path: string) => void
 }
 
 const BADGE_LETTER: Record<GitFileKind, string> = {
@@ -59,11 +66,55 @@ function secondaryLine(status: GitFileStatus): string | null {
   return directory(status)
 }
 
+/** The "Operation Failed" alert every failed stage/unstage/discard surfaces, carrying git's own message verbatim. */
+function failureAlert(message: string, acknowledge: () => void): AlertSpec {
+  return { title: 'Operation Failed', message, buttons: [{ label: 'OK', kind: 'cancel', run: acknowledge }] }
+}
+
+/**
+ * `ChangedFilesView.swift`'s `discardMessage(for:)`, verbatim (survey §5) — the one that warns a
+ * staged discard also drops any separate unstaged half is load-bearing: `restore --source=HEAD
+ * --staged --worktree` reverts the whole file, not just the staged half.
+ */
+function discardMessage(status: GitFileStatus, staged: boolean, name: string): string {
+  if (status.kind === 'untracked') {
+    return `“${name}” is untracked. Discarding permanently deletes it. This can't be undone.`
+  }
+  if (staged && status.kind === 'added') {
+    return `“${name}” is a new file. Discarding unstages and permanently deletes it. This can't be undone.`
+  }
+  if (staged) {
+    return `This restores “${name}” to the last commit, discarding both its staged and unstaged changes. This can't be undone.`
+  }
+  return `This reverts your uncommitted changes to “${name}”. This can't be undone.`
+}
+
+function discardConfirmAlert(
+  status: GitFileStatus,
+  staged: boolean,
+  actions: { readonly discard: () => void; readonly cancel: () => void },
+): AlertSpec {
+  const name = displayName(status)
+  return {
+    title: `Discard changes to “${name}”?`,
+    message: discardMessage(status, staged, name),
+    buttons: [
+      { label: 'Discard', kind: 'destructive', run: actions.discard },
+      { label: 'Cancel', kind: 'cancel', run: actions.cancel },
+    ],
+  }
+}
+
 /**
  * The changed-files pane below the file tree (survey-status.md §4, §6, §7): a Staged and an Unstaged
  * section, each shown only when non-empty and independently collapsible with the count in the header
  * text, refreshed on `files:changed` — debounced 150ms after the first, undebounced read for a
  * workspace. Leaves an empty slot at the top for Task 8's branch header.
+ *
+ * Also the write side (#64, survey §5): stage/unstage run on click, discard confirms first. Every
+ * write is serialised on the main process's single `gitQueue`; this view's own job after a write
+ * lands is only to re-read status explicitly (survey §6) — the watcher usually fires too, but not
+ * when the repository root sits above the watched workspace root.
  */
 export class ChangedFilesView implements View {
   readonly el: HTMLElement
@@ -82,6 +133,12 @@ export class ChangedFilesView implements View {
   private unstagedExpanded = true
   private readonly disposers: Array<() => void> = []
   private disposed = false
+  /** The row context menu lives in `document.body` (`openContextMenu`), never row-local DOM, so a
+   *  status re-read mid-menu (this pane rebuilds every row on every render) can't yank it away. */
+  private closeMenu: (() => void) | null = null
+  private alert: AlertSpec | null = null
+  private renderedAlert: AlertSpec | null = null
+  private alertEl: HTMLElement | null = null
 
   constructor(private readonly callbacks: ChangedFilesOptions) {
     const headerSlot = h('div', { class: 'changed-files__header' })
@@ -94,6 +151,7 @@ export class ChangedFilesView implements View {
     const id = workspace?.id ?? null
     if (id === this.workspaceID) return
     this.cancelDebounce()
+    this.closeContextMenu()
     this.workspaceID = id
     this.loaded = false
     this.result = null
@@ -105,6 +163,7 @@ export class ChangedFilesView implements View {
   dispose(): void {
     this.disposed = true
     this.cancelDebounce()
+    this.closeContextMenu()
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
     this.el.remove()
@@ -155,6 +214,7 @@ export class ChangedFilesView implements View {
   private render(): void {
     if (this.disposed) return
     this.contentEl.replaceChildren()
+    this.renderAlert()
     // Blank, not a spinner: the single frame before the first read for this workspace lands.
     if (!this.loaded || this.result === null) return
 
@@ -173,6 +233,19 @@ export class ChangedFilesView implements View {
         if (result.staged.length > 0) this.contentEl.append(this.section('Staged', result.staged, true))
         if (result.unstaged.length > 0) this.contentEl.append(this.section('Unstaged', result.unstaged, false))
     }
+  }
+
+  /** The alert backdrop covers the whole pane, appended to `this.el` (not `contentEl`) so a status
+   *  re-read mid-alert can't rebuild it out from under an open confirm/failure dialog. */
+  private renderAlert(): void {
+    if (this.alert === this.renderedAlert) return
+    this.renderedAlert = this.alert
+    this.alertEl?.remove()
+    this.alertEl = null
+    const spec = this.alert
+    if (spec === null) return
+    this.alertEl = alertElement(spec)
+    this.el.append(this.alertEl)
   }
 
   private message(title: string): HTMLElement {
@@ -217,6 +290,9 @@ export class ChangedFilesView implements View {
         'data-staged': String(staged),
         title: status.originalPath !== null ? `${status.originalPath} → ${status.path}` : status.path,
         onClick: dim ? null : () => this.callbacks.onOpenDiff(status.path, staged),
+        // The whole menu is attached only for a valid UTF-8 path (survey §5) — not merely disabled,
+        // absent — even for an otherwise-dim untracked-directory row (stage/discard still apply to it).
+        onContextmenu: status.pathIsValid ? onlyMouse((event) => this.showContextMenu(event, status, staged)) : null,
       },
       h('span', { class: `changed-file-row__badge ${BADGE_CLASS[status.kind]}` }, BADGE_LETTER[status.kind]),
       h(
@@ -226,5 +302,79 @@ export class ChangedFilesView implements View {
         secondary !== null ? h('span', { class: 'changed-file-row__secondary' }, secondary) : null,
       ),
     )
+  }
+
+  private showContextMenu(event: MouseEvent, status: GitFileStatus, staged: boolean): void {
+    this.closeContextMenu()
+    const items: MenuItem[] = []
+    if (isOpenable(status)) {
+      items.push({ label: 'Open Source', run: () => this.openSource(status) })
+    }
+    items.push(
+      staged
+        ? { label: 'Unstage', run: () => this.performUnstage(status) }
+        : { label: 'Stage', run: () => this.performStage(status) },
+    )
+    items.push({ label: 'Discard Changes…', run: () => this.confirmDiscard(status, staged) })
+    this.closeMenu = openContextMenu(event, items)
+  }
+
+  private closeContextMenu(): void {
+    this.closeMenu?.()
+    this.closeMenu = null
+  }
+
+  private openSource(status: GitFileStatus): void {
+    const root = this.result?.repositoryRoot
+    if (root === null || root === undefined) return
+    this.callbacks.onOpenSource(absolutePath(status, root))
+  }
+
+  private performStage(status: GitFileStatus): void {
+    const id = this.workspaceID
+    if (id === null) return
+    window.stewardx.git.stage(id, status.path).then((outcome) => this.afterWrite(id, outcome))
+  }
+
+  private performUnstage(status: GitFileStatus): void {
+    const id = this.workspaceID
+    if (id === null) return
+    window.stewardx.git.unstage(id, status.path).then((outcome) => this.afterWrite(id, outcome))
+  }
+
+  private confirmDiscard(status: GitFileStatus, staged: boolean): void {
+    this.alert = discardConfirmAlert(status, staged, {
+      discard: () => {
+        this.alert = null
+        this.render()
+        this.performDiscard(status, staged)
+      },
+      cancel: () => {
+        this.alert = null
+        this.render()
+      },
+    })
+    this.render()
+  }
+
+  private performDiscard(status: GitFileStatus, staged: boolean): void {
+    const id = this.workspaceID
+    if (id === null) return
+    window.stewardx.git.discard(id, status, staged).then((outcome) => this.afterWrite(id, outcome))
+  }
+
+  private afterWrite(id: string, outcome: GitWriteOutcome): void {
+    if (this.disposed) return
+    if (!outcome.ok) {
+      this.alert = failureAlert(outcome.message, () => {
+        this.alert = null
+        this.render()
+      })
+      this.render()
+      return
+    }
+    // Explicit refresh (survey §6): don't rely solely on the watcher, which can't see the write
+    // when the repository root sits above the watched workspace root.
+    if (id === this.workspaceID) this.startRead(id)
   }
 }

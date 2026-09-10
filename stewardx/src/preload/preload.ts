@@ -2,9 +2,10 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import type { ColumnRatios, ReadResult } from '../main/configStore.ts'
 import type { FileContents, ListResult, PathKind, WatchSignal, WriteResult } from '../main/fileSystem.ts'
+import type { GitWriteOutcome } from '../main/gitWrite.ts'
 import type { MenuChannel } from '../main/menu.ts'
 import type { TabsSnapshot } from '../shared/fileTabs.ts'
-import type { WorkspaceGitStatus } from '../shared/gitStatus.ts'
+import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import type { SessionKey, TerminalState } from '../shared/session.ts'
 
 /** The whole privileged surface the renderer can see. It grows one method at a time. */
@@ -126,9 +127,20 @@ const api = {
       return () => ipcRenderer.removeListener('files:changed', listener)
     },
   },
-  /** Read-only status for the changed-files pane. The main process resolves the workspace id to a root and runs git; nothing here names a path. */
+  /**
+   * The changed-files pane's git surface. `status` is read-only; `stage`/`unstage`/`discard` write
+   * the working tree, always resolved by the main process from a workspace id to a repository root —
+   * the renderer never names a filesystem root. `stage`/`unstage` are reversible and run on click;
+   * `discard` is destructive (irreversibly so for an untracked file), so the renderer confirms first.
+   */
   git: {
     status: (workspaceID: string): Promise<WorkspaceGitStatus> => ipcRenderer.invoke('git:status', workspaceID),
+    stage: (workspaceID: string, path: string): Promise<GitWriteOutcome> =>
+      ipcRenderer.invoke('git:stage', workspaceID, path),
+    unstage: (workspaceID: string, path: string): Promise<GitWriteOutcome> =>
+      ipcRenderer.invoke('git:unstage', workspaceID, path),
+    discard: (workspaceID: string, status: GitFileStatus, staged: boolean): Promise<GitWriteOutcome> =>
+      ipcRenderer.invoke('git:discard', workspaceID, status, staged),
   },
 }
 

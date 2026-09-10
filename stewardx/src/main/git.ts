@@ -98,3 +98,25 @@ export function gitFailureMessage(result: GitResult, context: string): string | 
   const output = Buffer.concat([result.stdout, result.stderr]).toString('utf8').trim()
   return `${context}:\n${output.length > 0 ? output : `git exited with status ${result.status}.`}`
 }
+
+/**
+ * Serializes every git write across the whole app onto one FIFO queue (survey §5 "Serialization of
+ * writes", `ChangedFilesView.swift:60-63`): two writes at once contend for `.git/index.lock` and the
+ * loser fails. One queue, not one per workspace — two workspaces can be two worktrees of one
+ * repository, sharing a single `.git`. `gitQueue` below is the one app-wide instance every write
+ * channel (stage/unstage/discard now, Task 8's fetch/pull/push later) enqueues onto.
+ */
+export class GitQueue {
+  private tail: Promise<void> = Promise.resolve()
+
+  run<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.tail.then(task, task)
+    this.tail = result.then(
+      () => undefined,
+      () => undefined,
+    )
+    return result
+  }
+}
+
+export const gitQueue = new GitQueue()
