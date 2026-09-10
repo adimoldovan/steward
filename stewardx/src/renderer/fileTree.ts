@@ -1,15 +1,10 @@
 import { h, type View } from './dom.ts'
-import { compareEntries, iconFor, type FileTreeNode } from '../shared/fileTree.ts'
+import { compareEntries } from '../shared/fileTree.ts'
 import { copyText } from '../shared/filePath.ts'
 import type { Workspace } from '../shared/workspace.ts'
-import type { DirectoryEntry, WatchSignal } from '../main/fileSystem.ts'
-
-/** `FileBrowserView.swift:953` — the copy button's checkmark reset delay. */
-const COPY_RESET_MS = 1200
-/** No ported constant for this: Steward's indent comes from a native `DisclosureGroup`, which has
- * no fixed px value in the survey. Picked to read like a conventional VS Code-style tree. */
-const INDENT_PX = 16
-const ROW_BASE_PADDING_PX = 4
+import type { ListResult, WatchSignal } from '../main/fileSystem.ts'
+import { fileRow, type FileRowOptions, type FlatEntry } from './fileTreeRows.ts'
+import { openContextMenu, type MenuItem } from './fileTreeMenu.ts'
 
 export interface FileTreeCallbacks {
   /** Single click on a file: select it and open (or reuse) its preview tab. Never called for a directory. */
@@ -25,26 +20,9 @@ interface Row {
   readonly view: View
 }
 
-/** One row's worth of what `render` needs — the model itself is a flat list, not a tree of containers. */
-interface FlatEntry {
-  readonly path: string
-  readonly name: string
-  readonly depth: number
-  readonly isDirectory: boolean
-  readonly hasChildren: boolean
-  readonly expanded: boolean
-}
-
-function asNode(entry: DirectoryEntry): FileTreeNode {
-  return entry.isDirectory
-    ? { path: entry.path, name: entry.name, isDirectory: true, children: null }
-    : { path: entry.path, name: entry.name, isDirectory: false, children: null }
-}
-
-function onlyMouse(handler: (event: MouseEvent) => void): (event: Event) => void {
-  return (event) => {
-    if (event instanceof MouseEvent) handler(event)
-  }
+interface Message {
+  readonly title: string
+  readonly detail?: string
 }
 
 function defaultCopyToClipboard(text: string): void {
@@ -63,9 +41,17 @@ export class FileTreeView implements View {
   private messageEl: HTMLElement | null = null
   private workspaceID: string | null = null
   private root: string | null = null
-  /** One directory's children, keyed by the exact path `list()` was called with — never reconstructed. */
-  private readonly cache = new Map<string, readonly DirectoryEntry[]>()
+  /** One directory's listing, keyed by the exact path `list()` was called with — never reconstructed. */
+  private readonly cache = new Map<string, ListResult>()
   private readonly pending = new Set<string>()
+  /**
+   * Bumped on every cache-clearing event (a workspace switch, a tree-change signal). A `load()`
+   * started before the bump is still allowed to finish, but its result is discarded rather than
+   * written into a cache a newer load already owns — otherwise a slow, now-stale listing that lands
+   * after a fresh one silently overwrites it, and the tree shows pre-change contents until the next
+   * signal happens to arrive.
+   */
+  private generation = 0
   /**
    * One expansion set per workspace, retained for the life of this view — like Steward's
    * `BrowserExpansion`, which is never persisted to disk and never pruned (survey §3). Keyed by the
@@ -89,24 +75,23 @@ export class FileTreeView implements View {
   /**
    * Switches to `workspace` (or to nothing). Owns the watcher's lifetime: stops the previous
    * workspace's watch and starts this one's, so nothing keeps watching a workspace this view no
-   * longer shows. Resolves once the root listing has loaded, for tests; production doesn't need to
-   * await it.
+   * longer shows.
    */
-  show(workspace: Workspace | null): Promise<void> {
+  show(workspace: Workspace | null): void {
     const id = workspace?.id ?? null
-    if (id === this.workspaceID) return Promise.resolve()
+    if (id === this.workspaceID) return
+    this.closeContextMenu()
     this.stopWatch()
     this.workspaceID = id
     this.root = workspace?.path ?? null
+    this.generation += 1
     this.cache.clear()
     this.pending.clear()
-    let loaded = Promise.resolve()
     if (id !== null && this.root !== null) {
       window.stewardx.files.watch(id)
-      loaded = this.load(this.root)
+      this.ensureLoaded(this.root)
     }
     this.render()
-    return loaded
   }
 
   dispose(): void {
@@ -126,27 +111,39 @@ export class FileTreeView implements View {
 
   private readonly onFilesChanged = (workspaceID: string, signal: WatchSignal): void => {
     if (workspaceID !== this.workspaceID || !signal.treeChanged) return
+    this.generation += 1
     this.cache.clear()
     this.pending.clear()
-    if (this.root !== null) void this.load(this.root)
+    if (this.root !== null) this.ensureLoaded(this.root)
     this.render()
   }
 
-  /** Loads and caches one directory's children, then re-renders. Safe to call more than once for the same path. */
-  private async load(path: string): Promise<void> {
+  /**
+   * Loads and caches one directory's listing, then re-renders — unless a newer generation has
+   * started in the meantime, in which case this result is stale and is dropped on the floor.
+   * ponytail: each resolving peek re-renders the whole row list, so the first paint of a root with
+   * many directories does one reconcile per directory rather than one for the batch. Cheap at the
+   * sizes a personal workspace tree has; coalesce on a microtask if a large tree ever makes it slow.
+   */
+  private async load(path: string, generation: number): Promise<void> {
     const workspaceID = this.workspaceID
     if (workspaceID === null || this.pending.has(path)) return
     this.pending.add(path)
-    const entries = await window.stewardx.files.list(workspaceID, path).catch(() => [] as DirectoryEntry[])
+    const result = await window.stewardx.files
+      .list(workspaceID, path)
+      .catch((): ListResult => ({ kind: 'unavailable' }))
+    // A stale load (its generation superseded while it was in flight) must not clear `pending`
+    // either: that entry belongs to the fresh load that superseded it, and clearing it here would
+    // let a third, redundant load start for the same path while the fresh one is still in flight.
+    if (this.disposed || this.generation !== generation) return
     this.pending.delete(path)
-    if (this.disposed || this.workspaceID !== workspaceID) return
-    this.cache.set(path, entries)
+    this.cache.set(path, result)
     this.render()
   }
 
   private ensureLoaded(path: string): void {
     if (this.cache.has(path) || this.pending.has(path)) return
-    void this.load(path)
+    void this.load(path, this.generation)
   }
 
   private expanded(): Set<string> {
@@ -168,11 +165,12 @@ export class FileTreeView implements View {
   }
 
   /**
-   * The whole visible row set, root-first. A directory earns a twisty only once its own children
-   * are known to be non-empty (survey §2, `FileBrowserView.swift:600`) — so every directory reached
-   * by this walk is eagerly peeked one level ahead, exactly as `FileNode` does (survey §1,
+   * The whole visible row set, root-first. A directory earns a twisty only once its own listing is
+   * known to hold something (survey §2, `FileBrowserView.swift:600`) — so every directory reached by
+   * this walk is eagerly peeked one level ahead, exactly as `FileNode` does (survey §1,
    * `FileNode.swift:16-21`), whether or not it is itself expanded. An unpeeked directory renders as
-   * a leaf until its peek resolves and a fresh render reveals the twisty.
+   * a leaf until its peek resolves and a fresh render reveals the twisty. `unavailable` (a directory
+   * that vanished between listings) renders the same as empty — only the root gets a distinct message.
    */
   private flatten(): FlatEntry[] {
     const root = this.root
@@ -180,13 +178,13 @@ export class FileTreeView implements View {
     const expandedSet = this.expanded()
     const rows: FlatEntry[] = []
     const walk = (dirPath: string, depth: number): void => {
-      const children = this.cache.get(dirPath)
-      if (children === undefined) return
-      const sorted = [...children].sort((a, b) => compareEntries(asNode(a), asNode(b)))
+      const result = this.cache.get(dirPath)
+      if (result === undefined || result.kind !== 'ok') return
+      const sorted = [...result.entries].sort((a, b) => compareEntries(a, b))
       for (const entry of sorted) {
         if (entry.isDirectory) this.ensureLoaded(entry.path)
-        const childList = entry.isDirectory ? this.cache.get(entry.path) : undefined
-        const hasChildren = childList !== undefined && childList.length > 0
+        const childResult = entry.isDirectory ? this.cache.get(entry.path) : undefined
+        const hasChildren = childResult !== undefined && childResult.kind === 'ok' && childResult.entries.length > 0
         const isExpanded = entry.isDirectory && expandedSet.has(entry.path)
         rows.push({
           path: entry.path,
@@ -206,19 +204,27 @@ export class FileTreeView implements View {
   private render(): void {
     if (this.disposed) return
     const root = this.root
-    // flatten() returns [] whenever root is null, so the placeholder root never reaches buildRow.
+    // flatten() returns [] whenever root is null, so the placeholder root never reaches fileRow.
     this.reconcile(this.flatten(), root ?? '')
-    const rootChildren = root === null ? undefined : this.cache.get(root)
-    this.setMessage(rootChildren !== undefined && rootChildren.length === 0 ? 'Empty Folder' : null)
+    const rootResult = root === null ? undefined : this.cache.get(root)
+    if (rootResult === undefined) this.setMessage(null)
+    else if (rootResult.kind === 'unavailable') this.setMessage({ title: 'Folder Unavailable', detail: root ?? undefined })
+    else if (rootResult.entries.length === 0) this.setMessage({ title: 'Empty Folder' })
+    else this.setMessage(null)
   }
 
-  private setMessage(text: string | null): void {
+  private setMessage(message: Message | null): void {
     if (this.messageEl !== null) {
       this.messageEl.remove()
       this.messageEl = null
     }
-    if (text === null) return
-    this.messageEl = h('div', { class: 'file-tree-message' }, text)
+    if (message === null) return
+    this.messageEl = h(
+      'div',
+      { class: 'file-tree-message' },
+      h('div', { class: 'file-tree-message__title' }, message.title),
+      message.detail !== undefined ? h('div', { class: 'file-tree-message__detail' }, message.detail) : null,
+    )
     this.el.append(this.messageEl)
   }
 
@@ -254,91 +260,21 @@ export class FileTreeView implements View {
   }
 
   private buildRow(entry: FlatEntry, root: string): View {
-    const twistyEl = entry.hasChildren
-      ? h('i', {
-          class: `codicon codicon-chevron-${entry.expanded ? 'down' : 'right'} file-row__twisty`,
-          onClick: onlyMouse((event) => {
-            event.stopPropagation()
-            this.toggle(entry.path)
-          }),
-        })
-      : h('span', { class: 'file-row__twisty file-row__twisty--empty' })
-
-    const iconEl = h('i', {
-      class: `codicon codicon-${entry.isDirectory ? 'folder' : iconFor(entry.name)} file-row__icon`,
-    })
-    const nameEl = h('span', { class: 'file-row__name', title: entry.name }, entry.name)
-    const mainEl = h(
-      'div',
-      {
-        class: 'file-row__main',
-        // Single click selects and opens a preview tab; double click additionally pins. Both fire —
-        // the "open then promote" sequence — via the native click event's own count, not a bug to
-        // suppress (survey §2, `FileBrowserView.swift:828-834`). Directories aren't previewable or
-        // pinnable at all (`isOpenable`/`!node.isDirectory`), so this click target has no handler for them.
-        onClick: entry.isDirectory
-          ? null
-          : onlyMouse((event) => {
-              this.callbacks.onOpen(entry.path)
-              if (event.detail === 2) this.callbacks.onOpenPinned(entry.path)
-            }),
-      },
-      iconEl,
-      nameEl,
-    )
-
-    const copyIconEl = h('i', { class: 'codicon codicon-copy' })
-    let copyTimer: ReturnType<typeof setTimeout> | null = null
-    const copyEl = h(
-      'button',
-      {
-        class: 'file-row__copy',
-        type: 'button',
-        title: 'Copy path (Shift for absolute)',
-        'aria-label': `Copy path of ${entry.name}`,
-        onClick: onlyMouse((event) => {
-          event.stopPropagation()
-          this.copyToClipboard(copyText(entry.path, root, event.shiftKey))
-          copyEl.setAttribute('class', 'file-row__copy file-row__copy--done')
-          copyIconEl.setAttribute('class', 'codicon codicon-check')
-          if (copyTimer !== null) clearTimeout(copyTimer)
-          copyTimer = setTimeout(() => {
-            copyEl.setAttribute('class', 'file-row__copy')
-            copyIconEl.setAttribute('class', 'codicon codicon-copy')
-            copyTimer = null
-          }, COPY_RESET_MS)
-        }),
-      },
-      copyIconEl,
-    )
-
-    const el = h(
-      'div',
-      {
-        class: 'file-row',
-        style: `padding-left: ${ROW_BASE_PADDING_PX + entry.depth * INDENT_PX}px`,
-        'data-path': entry.path,
-        'data-depth': String(entry.depth),
-        onContextmenu: onlyMouse((event) => this.showContextMenu(event, entry, root)),
-      },
-      twistyEl,
-      mainEl,
-      copyEl,
-    )
-    return {
-      el,
-      dispose: () => {
-        if (copyTimer !== null) clearTimeout(copyTimer)
-        el.remove()
-      },
+    const options: FileRowOptions = {
+      root,
+      onToggle: (path) => this.toggle(path),
+      onOpen: this.callbacks.onOpen,
+      onOpenPinned: this.callbacks.onOpenPinned,
+      copyToClipboard: this.copyToClipboard,
+      onContextMenu: (event, contextEntry) => this.showContextMenu(event, contextEntry, root),
     }
+    return fileRow(entry, options)
   }
 
   private showContextMenu(event: MouseEvent, entry: FlatEntry, root: string): void {
-    event.preventDefault()
     this.closeContextMenu()
     const workspaceID = this.workspaceID
-    const items: Array<{ label: string; run: () => void }> = [
+    const items: MenuItem[] = [
       { label: 'Copy Path', run: () => this.copyToClipboard(copyText(entry.path, root, true)) },
       { label: 'Copy Relative Path', run: () => this.copyToClipboard(copyText(entry.path, root, false)) },
       { label: 'Copy Name', run: () => this.copyToClipboard(entry.name) },
@@ -349,39 +285,7 @@ export class FileTreeView implements View {
         },
       },
     ]
-    const menuEl = h(
-      'div',
-      { class: 'file-tree-menu', role: 'menu', style: `left: ${event.clientX}px; top: ${event.clientY}px` },
-      ...items.map((item) =>
-        h(
-          'div',
-          {
-            class: 'file-tree-menu__item',
-            role: 'menuitem',
-            tabindex: 0,
-            onClick: onlyMouse(() => {
-              item.run()
-              this.closeContextMenu()
-            }),
-          },
-          item.label,
-        ),
-      ),
-    )
-    document.body.append(menuEl)
-    const onOutside = (mouseEvent: Event): void => {
-      if (mouseEvent.target instanceof Node && !menuEl.contains(mouseEvent.target)) this.closeContextMenu()
-    }
-    const onKey = (keyEvent: Event): void => {
-      if (keyEvent instanceof KeyboardEvent && keyEvent.key === 'Escape') this.closeContextMenu()
-    }
-    document.addEventListener('mousedown', onOutside, true)
-    document.addEventListener('keydown', onKey, true)
-    this.closeMenu = () => {
-      menuEl.remove()
-      document.removeEventListener('mousedown', onOutside, true)
-      document.removeEventListener('keydown', onKey, true)
-    }
+    this.closeMenu = openContextMenu(event, items)
   }
 
   private closeContextMenu(): void {

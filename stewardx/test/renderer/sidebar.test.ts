@@ -84,7 +84,7 @@ function stubApi(overrides: {
       },
     },
     files: {
-      list: () => Promise.resolve([]),
+      list: () => Promise.resolve({ kind: 'ok', entries: [] }),
       read: () => Promise.resolve({ kind: 'denied' }),
       write: () => Promise.resolve({ outcome: 'denied' }),
       watch: () => {},

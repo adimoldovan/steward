@@ -53,11 +53,34 @@ export async function isContained(root: string, path: string): Promise<boolean> 
   return (await contained(root, path)) !== null
 }
 
+/**
+ * Whether `path` is a directory that can actually be listed — contained, present, and a directory
+ * (through a symlink or not; `stat` follows one). `listDirectory` deliberately can't answer this
+ * itself: an unreadable directory and a missing one both read as `[]`, on purpose (survey §1 —
+ * Steward treats permission-denied as "an empty expandable folder, not an error"), so nothing in its
+ * own return value says whether there was ever a directory there at all. That distinction matters
+ * exactly once — telling a workspace root on a dead mount apart from a workspace root that is
+ * genuinely empty — which is what this exists for.
+ */
+export async function isListableDirectory(root: string, path: string): Promise<boolean> {
+  if ((await contained(root, path)) === null) return false
+  const info = await stat(path).catch(() => null)
+  return info !== null && info.isDirectory()
+}
+
 export interface DirectoryEntry {
   readonly path: string
   readonly name: string
   readonly isDirectory: boolean
 }
+
+/**
+ * What `files:list` actually hands the renderer — `listDirectory`'s bare array plus the one bit it
+ * can't express: whether there was a listable directory there at all. `unavailable` covers a missing
+ * path, a plain file, and a path outside the root alike; `ok` with zero entries covers both a
+ * genuinely empty directory and one that exists but can't be read (the deliberate Task 4 rule).
+ */
+export type ListResult = { readonly kind: 'ok'; readonly entries: readonly DirectoryEntry[] } | { readonly kind: 'unavailable' }
 
 /**
  * The real paths of `root`, of `dirPath`, and of every directory between them — the ancestor set a

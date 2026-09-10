@@ -11,8 +11,8 @@ import {
   writeCollapsedGroups,
   writeSplitRatio,
 } from './configStore.ts'
-import type { DirectoryEntry, FileContents, WatchSignal, WriteOptions, WriteResult } from './fileSystem.ts'
-import { FileWatchers, isContained, listDirectory, readFileContents, writeFileContents } from './fileSystem.ts'
+import type { FileContents, ListResult, WatchSignal, WriteOptions, WriteResult } from './fileSystem.ts'
+import { FileWatchers, isContained, isListableDirectory, listDirectory, readFileContents, writeFileContents } from './fileSystem.ts'
 import { defaultSpawn } from './pty.ts'
 import { SessionManager } from './sessions.ts'
 
@@ -36,6 +36,15 @@ async function workspaceRoot(workspaceID: unknown): Promise<string | null> {
   if (!result.ok) return null
   const workspace = result.workspaces.find((candidate) => candidate.id === workspaceID)
   return workspace === undefined ? null : expandTilde(workspace.path, homedir())
+}
+
+/**
+ * The renderer never expands `~` itself (it has no `homedir()`), so every path it sends across the
+ * bridge needs the same treatment `workspaceRoot` already gives the root — otherwise a workspace
+ * whose stored path carries a `~` renders as an empty tree the moment the renderer asks to list it.
+ */
+function resolveIncomingPath(path: string): string {
+  return expandTilde(path, homedir())
 }
 
 function writeOptions(value: unknown): WriteOptions {
@@ -111,10 +120,12 @@ export function registerHandlers(): SessionManager {
 
   ipcMain.handle(
     'files:list',
-    async (_event, workspaceID: unknown, dirPath: unknown): Promise<DirectoryEntry[]> => {
+    async (_event, workspaceID: unknown, dirPath: unknown): Promise<ListResult> => {
       const root = await workspaceRoot(workspaceID)
-      if (root === null || typeof dirPath !== 'string') return []
-      return listDirectory(root, dirPath)
+      if (root === null || typeof dirPath !== 'string') return { kind: 'unavailable' }
+      const path = resolveIncomingPath(dirPath)
+      if (!(await isListableDirectory(root, path))) return { kind: 'unavailable' }
+      return { kind: 'ok', entries: await listDirectory(root, path) }
     },
   )
   ipcMain.handle(
@@ -122,7 +133,7 @@ export function registerHandlers(): SessionManager {
     async (_event, workspaceID: unknown, filePath: unknown): Promise<FileContents> => {
       const root = await workspaceRoot(workspaceID)
       if (root === null || typeof filePath !== 'string') return { kind: 'denied' }
-      return readFileContents(root, filePath)
+      return readFileContents(root, resolveIncomingPath(filePath))
     },
   )
   ipcMain.handle(
@@ -132,14 +143,15 @@ export function registerHandlers(): SessionManager {
       if (root === null || typeof filePath !== 'string' || typeof text !== 'string') {
         return { outcome: 'denied' }
       }
-      return writeFileContents(root, filePath, text, writeOptions(options))
+      return writeFileContents(root, resolveIncomingPath(filePath), text, writeOptions(options))
     },
   )
   ipcMain.on('files:reveal', (_event, workspaceID: unknown, filePath: unknown) => {
     if (typeof workspaceID !== 'string' || typeof filePath !== 'string') return
     void (async () => {
       const root = await workspaceRoot(workspaceID)
-      if (root !== null && (await isContained(root, filePath))) shell.showItemInFolder(filePath)
+      const path = resolveIncomingPath(filePath)
+      if (root !== null && (await isContained(root, path))) shell.showItemInFolder(path)
     })()
   })
 

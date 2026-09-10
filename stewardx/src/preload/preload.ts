@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import type { ReadResult } from '../main/configStore.ts'
-import type { DirectoryEntry, FileContents, WatchSignal, WriteResult } from '../main/fileSystem.ts'
+import type { FileContents, ListResult, WatchSignal, WriteResult } from '../main/fileSystem.ts'
 import type { MenuChannel } from '../main/menu.ts'
 import type { SessionKey, TerminalState } from '../shared/session.ts'
 
@@ -67,7 +67,7 @@ const api = {
    * itself. A path outside it lists empty and reads and writes as `denied`.
    */
   files: {
-    list: (workspaceID: string, dirPath: string): Promise<DirectoryEntry[]> =>
+    list: (workspaceID: string, dirPath: string): Promise<ListResult> =>
       ipcRenderer.invoke('files:list', workspaceID, dirPath),
     read: (workspaceID: string, filePath: string): Promise<FileContents> =>
       ipcRenderer.invoke('files:read', workspaceID, filePath),

@@ -11,6 +11,7 @@ import {
   isConflict,
   isContained,
   isHighChurnGitInternal,
+  isListableDirectory,
   listDirectory,
   readFileContents,
   writeFileContents,
@@ -220,6 +221,33 @@ describe('isContained', () => {
     expect(await isContained(root, join(root, 'a.txt'))).toBe(true)
     expect(await isContained(root, outside)).toBe(false)
     expect(await isContained(root, join(root, 'escape', 'secret.txt'))).toBe(false)
+  })
+})
+
+describe('isListableDirectory', () => {
+  it('is true for a real directory, including through a symlink', async () => {
+    await mkdir(join(root, 'src'))
+    await symlink(join(root, 'src'), join(root, 'link'))
+
+    expect(await isListableDirectory(root, root)).toBe(true)
+    expect(await isListableDirectory(root, join(root, 'src'))).toBe(true)
+    expect(await isListableDirectory(root, join(root, 'link'))).toBe(true)
+  })
+
+  it('is false for a missing path, a plain file, and a path outside the root — the three cases listDirectory cannot tell apart on its own', async () => {
+    await writeFile(join(root, 'a.txt'), 'x')
+
+    expect(await isListableDirectory(root, join(root, 'does-not-exist'))).toBe(false)
+    expect(await isListableDirectory(root, join(root, 'a.txt'))).toBe(false)
+    expect(await isListableDirectory(root, outside)).toBe(false)
+  })
+
+  it('is still true for a directory that exists but cannot be read — unlike listDirectory, this only asks whether it is a directory', async () => {
+    await mkdir(join(root, 'locked'))
+    await chmod(join(root, 'locked'), 0o000)
+
+    expect(await isListableDirectory(root, join(root, 'locked'))).toBe(true)
+    expect(await listDirectory(root, join(root, 'locked'))).toEqual([])
   })
 })
 

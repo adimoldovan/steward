@@ -38,8 +38,14 @@ export const DEFAULT_IGNORED_NAMES: readonly string[] = [
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'accent' })
 
+/** What `compareEntries` needs — just enough that a raw directory-listing entry qualifies too, with no wrapping. */
+export interface SortableEntry {
+  readonly name: string
+  readonly isDirectory: boolean
+}
+
 /** Directories before files, then Finder-style ordering: numeric and case-insensitive. */
-export function compareEntries(a: FileTreeNode, b: FileTreeNode): number {
+export function compareEntries(a: SortableEntry, b: SortableEntry): number {
   if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1
   return collator.compare(a.name, b.name)
 }
