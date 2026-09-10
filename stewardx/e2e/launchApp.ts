@@ -259,7 +259,9 @@ export async function clickMenuItem(app: ElectronApplication, labels: readonly s
       items = item.submenu?.items ?? []
     }
     if (item === undefined) throw new Error('An empty menu path names no item')
-    item.click(undefined, BrowserWindow.getAllWindows()[0], undefined)
+    const win = BrowserWindow.getAllWindows()[0]
+    if (win === undefined) throw new Error('No BrowserWindow is open')
+    item.click(undefined, win, undefined)
     return item.checked
   }, labels)
 }

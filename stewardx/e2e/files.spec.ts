@@ -72,18 +72,19 @@ async function measureTail(window: Page, needle: string): Promise<TailMeasuremen
     const line = [...document.querySelectorAll('.editor-pane .view-line')].find((candidate) =>
       (candidate.textContent ?? '').includes(text),
     )
-    if (line === undefined) return null
+    if (line === undefined) return { ok: false as const, reason: `no rendered line holds ${text}` }
     const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT)
     let last: Text | null = null
     while (walker.nextNode() !== null) last = walker.currentNode as Text
-    if (last === null || last.data.length === 0) return null
+    if (last === null || last.data.length === 0) return { ok: false as const, reason: 'the matching line has no text node' }
     const range = document.createRange()
     range.setStart(last, last.data.length - 1)
     range.setEnd(last, last.data.length)
     const char = range.getBoundingClientRect()
     const guard = document.querySelector('.editor-pane .overflow-guard')?.getBoundingClientRect()
-    if (guard === undefined) return null
+    if (guard === undefined) return { ok: false as const, reason: 'no .overflow-guard element' }
     return {
+      ok: true as const,
       text: last.data.slice(-1),
       charLeft: char.left,
       charRight: char.right,
@@ -91,7 +92,7 @@ async function measureTail(window: Page, needle: string): Promise<TailMeasuremen
       viewportRight: guard.right,
     }
   }, needle)
-  if (measured === null) throw new Error(`No rendered line holds ${needle}`)
+  if (!measured.ok) throw new Error(measured.reason)
   return measured
 }
 
@@ -138,6 +139,32 @@ test('a 500-character line scrolls sideways to its last character with word wrap
       })
       .toBe(true)
     // The rect that moved is still the rect of the last character, not of something that replaced it.
+    expect((await measureTail(window, TAIL)).text).toBe(TAIL)
+
+    // Home is cursorLineStart, the mirror of the ⌘→ above: it puts the tail back out of view so the
+    // drag below is not vacuous.
+    await window.keyboard.press('Home')
+    await expect
+      .poll(async () => tailIsVisible(await measureTail(window, TAIL)), {
+        message: 'Home did not scroll the tail back out of view',
+      })
+      .toBe(false)
+
+    // The ⌘→ leg above proves the caret can reach the tail. This leg proves the horizontal
+    // scrollbar itself exists and moves the viewport — dragging Monaco's own slider, not the caret.
+    const slider = window.locator('.editor-pane .scrollbar.horizontal .slider')
+    const box = await slider.boundingBox()
+    if (box === null) throw new Error('no horizontal slider')
+    await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await window.mouse.down()
+    await window.mouse.move(box.x + 2000, box.y + box.height / 2, { steps: 10 })
+    await window.mouse.up()
+
+    await expect
+      .poll(async () => tailIsVisible(await measureTail(window, TAIL)), {
+        message: 'dragging the horizontal slider never brought the tail into view',
+      })
+      .toBe(true)
     expect((await measureTail(window, TAIL)).text).toBe(TAIL)
   } finally {
     await close()

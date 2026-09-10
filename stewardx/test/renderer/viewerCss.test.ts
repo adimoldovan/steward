@@ -42,4 +42,10 @@ describe('viewer.css alert', () => {
     expect(rule).toContain('inset: 0')
     expect(ruleFor('.file-viewer')).toContain('position: relative')
   })
+
+  // The 240px minimum column is narrower than the alert's 360px width; this is what stops it
+  // overflowing rather than the flex-shrink it would otherwise fall back on.
+  it('shrinks to fit a column narrower than its width', () => {
+    expect(ruleFor('.viewer-alert')).toContain('width: min(360px, 100%)')
+  })
 })
