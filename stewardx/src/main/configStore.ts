@@ -194,10 +194,15 @@ class DebouncedRecordFile<T> {
   }
 }
 
-/** The two ratios of `split(tree, split(viewer, terminals))`, each the first child's share. */
+/**
+ * The ratios of `split(tree, split(viewer, terminals))`, plus the changed-files pane's own
+ * tree/changes split, each the first child's share. `changes` is optional so a record Phase 3 wrote
+ * — tree and viewer only — still loads; a workspace with no repo pane never gets one.
+ */
 export interface ColumnRatios {
   readonly tree: number
   readonly viewer: number
+  readonly changes?: number
 }
 
 const layoutFile = new DebouncedRecordFile<ColumnRatios>(LAYOUT_FILE)
@@ -214,12 +219,19 @@ export function readColumnRatios(workspaceID: string): ColumnRatios | null {
   const tree = ratio('tree' in entry ? entry.tree : null)
   const viewer = ratio('viewer' in entry ? entry.viewer : null)
   if (tree === null || viewer === null) return null
-  return { tree, viewer }
+  const changes = ratio('changes' in entry ? entry.changes : null)
+  return changes === null ? { tree, viewer } : { tree, viewer, changes }
 }
 
 export function writeColumnRatios(workspaceID: string, ratios: ColumnRatios): void {
   if (!isRatio(ratios.tree) || !isRatio(ratios.viewer)) return
-  layoutFile.set(workspaceID, { tree: ratios.tree, viewer: ratios.viewer })
+  if (ratios.changes !== undefined && !isRatio(ratios.changes)) return
+  layoutFile.set(
+    workspaceID,
+    ratios.changes === undefined
+      ? { tree: ratios.tree, viewer: ratios.viewer }
+      : { tree: ratios.tree, viewer: ratios.viewer, changes: ratios.changes },
+  )
 }
 
 function decodeTabs(entry: unknown): TabsSnapshot | null {

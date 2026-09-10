@@ -107,6 +107,23 @@ describe('column ratios', () => {
     writeColumnRatios('b', { tree: 0.5, viewer: Number.NaN })
     await expect(readFile(layoutPath(), 'utf8')).rejects.toThrow()
   })
+
+  it('loads a tree/viewer-only record Phase 3 wrote, with no changes field at all', async () => {
+    await mkdir(configDir, { recursive: true })
+    await writeFile(layoutPath(), JSON.stringify({ a: { tree: 0.25, viewer: 0.6 } }), 'utf8')
+
+    expect(readColumnRatios('a')).toEqual({ tree: 0.25, viewer: 0.6 })
+  })
+
+  it('round trips the changes ratio alongside tree and viewer', () => {
+    writeColumnRatios('a', { tree: 0.25, viewer: 0.6, changes: 0.7 })
+    expect(readColumnRatios('a')).toEqual({ tree: 0.25, viewer: 0.6, changes: 0.7 })
+  })
+
+  it('refuses to store an out-of-range changes ratio, leaving nothing written at all', async () => {
+    writeColumnRatios('a', { tree: 0.25, viewer: 0.6, changes: 1.5 })
+    await expect(readFile(layoutPath(), 'utf8')).rejects.toThrow()
+  })
 })
 
 describe('open files', () => {

@@ -63,6 +63,10 @@ interface Stubs {
   releaseTreeVisible: (() => void) | null
   /** Stands in for a corrupt or missing file: the main side answers `null`, meaning restore nothing. */
   openFilesAnswer: (workspaceID: string) => TabsSnapshot | null
+  /** The ids `workspaces:gitRepos` answers — empty unless a test opts a workspace into the changed-files pane. */
+  gitRepoIDs: string[]
+  holdGitRepos: boolean
+  releaseGitRepos: (() => void) | null
 }
 
 const tree: Record<string, DirectoryEntry[]> = {
@@ -88,6 +92,9 @@ function makeStubs(): Stubs {
     releaseRatios: null,
     releaseTreeVisible: null,
     openFilesAnswer: (id) => stubs.openFiles.get(id) ?? null,
+    gitRepoIDs: [],
+    holdGitRepos: false,
+    releaseGitRepos: null,
   }
   return stubs
 }
@@ -96,7 +103,13 @@ function stubApi(stubs: Stubs): StewardXApi {
   const changed = new Set<(workspaceID: string, signal: WatchSignal) => void>()
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
-    workspaces: { read: () => Promise.resolve({ ok: true, workspaces: [] }), gitRepos: () => Promise.resolve([]) },
+    workspaces: {
+      read: () => Promise.resolve({ ok: true, workspaces: [] }),
+      gitRepos: () =>
+        held(stubs.holdGitRepos, (release) => {
+          stubs.releaseGitRepos = release
+        }).then(() => stubs.gitRepoIDs),
+    },
     uiState: {
       collapsedGroups: () => Promise.resolve([]),
       setCollapsedGroups: () => Promise.resolve(),
@@ -757,6 +770,86 @@ describe('hiding the left column', () => {
     expect(tabPaths(view)).toEqual(['/a/one.txt'])
     expect(fractionsOf(splitters(view)[0]!)[0]).toBe(0.3)
     expect(fractionsOf(splitters(view)[1]!)[0]).toBe(0.4)
+
+    view.dispose()
+  })
+})
+
+describe('the changed-files pane', () => {
+  it('splits the left column into tree over changes only for a workspace the gitRepos set names', async () => {
+    const stubs = makeStubs()
+    stubs.gitRepoIDs = ['a']
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = mount(stubs)
+    view.show(workspace('a', '/a'))
+    await tick()
+
+    const [outer, treeInner, inner] = splitters(view)
+    expect(splitters(view)).toHaveLength(3)
+    expect(outer!.children[0]).toBe(treeInner)
+    expect(outer!.children[2]).toBe(inner)
+    // Rows, not columns: no `splitter--columns` on the tree/changes divider.
+    expect(treeInner!.className).not.toContain('splitter--columns')
+    expect(treeInner!.children[0]?.className).toContain('file-tree')
+    expect(treeInner!.children[2]?.className).toContain('changed-files')
+
+    view.dispose()
+  })
+
+  it('mounts no changed-files pane, and no inner split, for a workspace outside the gitRepos set', async () => {
+    const stubs = makeStubs()
+    stubs.gitRepoIDs = ['some-other-workspace']
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = mount(stubs)
+    view.show(workspace('a', '/a'))
+    await tick()
+
+    expect(splitters(view)).toHaveLength(2)
+    expect(splitters(view)[0]!.children[0]?.className).toContain('file-tree')
+    expect(view.el.querySelector('.changed-files')).toBeNull()
+
+    view.dispose()
+  })
+
+  it('remounts with the pane once the gitRepos answer arrives after the workspace is already showing', async () => {
+    const stubs = makeStubs()
+    stubs.gitRepoIDs = ['a']
+    stubs.holdGitRepos = true
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = mount(stubs)
+    view.show(workspace('a', '/a'))
+    await tick()
+
+    // The gitRepos answer hasn't landed yet, so the column is still just the bare tree.
+    expect(splitters(view)).toHaveLength(2)
+    expect(view.el.querySelector('.changed-files')).toBeNull()
+
+    stubs.releaseGitRepos!()
+    await tick()
+
+    expect(splitters(view)).toHaveLength(3)
+    expect(view.el.querySelector('.changed-files')).not.toBeNull()
+
+    view.dispose()
+  })
+
+  it('remounts across a switch that crosses the repo/non-repo line, in either direction', async () => {
+    const stubs = makeStubs()
+    stubs.gitRepoIDs = ['a']
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = mount(stubs)
+
+    view.show(workspace('a', '/a'))
+    await tick()
+    expect(view.el.querySelector('.changed-files')).not.toBeNull()
+
+    view.show(workspace('b', '/b'))
+    await tick()
+    expect(view.el.querySelector('.changed-files')).toBeNull()
+
+    view.show(workspace('a', '/a'))
+    await tick()
+    expect(view.el.querySelector('.changed-files')).not.toBeNull()
 
     view.dispose()
   })

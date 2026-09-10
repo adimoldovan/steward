@@ -1,3 +1,4 @@
+import { ChangedFilesView } from './changedFiles.ts'
 import { h, type View } from './dom.ts'
 import { FileTreeView } from './fileTree.ts'
 import { FileViewerView, type FileViewerOptions } from './fileViewer.ts'
@@ -15,6 +16,15 @@ export const MIN_VIEWER_PX = 240
 export const MIN_TERMINALS_PX = 360
 export const DEFAULT_TREE_RATIO = 0.2
 export const DEFAULT_VIEWER_RATIO = 0.5
+
+/**
+ * The left column's own inner split, for a git repo workspace only (`leftColumn`,
+ * `WorkspaceView.swift:668-690`): the tree above, the changed-files pane below, minThickness 120/100
+ * weight 2/1.
+ */
+export const MIN_CHANGES_TREE_PX = 120
+export const MIN_CHANGES_PX = 100
+export const DEFAULT_CHANGES_RATIO = 2 / 3
 
 /** What the outer split's right-hand side has to hold: the inner split at both its minimums. */
 const MIN_RIGHT_PX = MIN_VIEWER_PX + DIVIDER_PX + MIN_TERMINALS_PX
@@ -42,11 +52,19 @@ export class WorkspaceColumnsView implements View {
   private readonly inner: SplitterView
   private outer: SplitterView | null = null
   private tree: FileTreeView | null = null
+  private changedFiles: ChangedFilesView | null = null
+  /** The tree/changes rows split, mounted only for a git repo workspace — see `mountColumns`. */
+  private treeInner: SplitterView | null = null
+  /** Which layout `mountColumns` last built, so a workspace switch remounts only when this changes. */
+  private mountedAsRepo: boolean | null = null
+  /** Populated once from `workspaces:gitRepos` — see the constructor. Not re-fetched per switch. */
+  private gitRepoIDs = new Set<string>()
 
   private workspace: Workspace | null = null
   private workspaceID: string | null = null
   private treeRatio = DEFAULT_TREE_RATIO
   private viewerRatio = DEFAULT_VIEWER_RATIO
+  private changesRatio = DEFAULT_CHANGES_RATIO
   /**
    * Starts hidden and is turned on by the persisted setting, never the other way round: mounting
    * the tree first would start a recursive watch on a column the reader has hidden, for as long as
@@ -95,6 +113,20 @@ export class WorkspaceColumnsView implements View {
         this.setTreeVisible(visible)
         this.treeVisibilityKnown = true
       })
+    // A one-time answer, like the sidebar's own `loadGitRepoIDs` — not re-polled per switch. If it
+    // lands after a workspace already showing turns out to be a repo, this is what remounts the pane.
+    void window.stewardx.workspaces
+      .gitRepos()
+      .catch((): string[] => [])
+      .then((ids) => {
+        if (this.disposed) return
+        this.gitRepoIDs = new Set(ids)
+        if (this.treeVisible && this.isRepo(this.workspaceID) !== this.mountedAsRepo) this.mountColumns()
+      })
+  }
+
+  private isRepo(id: string | null): boolean {
+    return id !== null && this.gitRepoIDs.has(id)
   }
 
   /** Switches every column to `workspace`, then restores that workspace's ratios and tabs. */
@@ -115,7 +147,14 @@ export class WorkspaceColumnsView implements View {
     this.ratiosTouched = false
     this.generation += 1
     if (id !== null) window.stewardx.files.watch(id)
-    this.tree?.show(workspace)
+    // A remount only when this switch crosses the repo/non-repo line — an ordinary switch between
+    // two workspaces of the same kind keeps the tree's expansion state instead of losing it.
+    if (this.treeVisible && this.isRepo(id) !== this.mountedAsRepo) {
+      this.mountColumns()
+    } else {
+      this.tree?.show(workspace)
+      this.changedFiles?.show(workspace)
+    }
     this.viewer.show(workspace)
     this.applyRatios(id, this.generation)
     this.restoreOpenFiles(id, this.generation)
@@ -140,6 +179,10 @@ export class WorkspaceColumnsView implements View {
     this.disposers.length = 0
     this.tree?.dispose()
     this.tree = null
+    this.changedFiles?.dispose()
+    this.changedFiles = null
+    this.treeInner?.dispose()
+    this.treeInner = null
     this.outer?.dispose()
     this.outer = null
     this.inner.dispose()
@@ -155,20 +198,43 @@ export class WorkspaceColumnsView implements View {
   private mountColumns(): void {
     this.tree?.dispose()
     this.tree = null
+    this.changedFiles?.dispose()
+    this.changedFiles = null
+    this.treeInner?.dispose()
+    this.treeInner = null
     this.outer?.dispose()
     this.outer = null
     if (!this.treeVisible) {
+      this.mountedAsRepo = null
       this.el.append(this.inner.el)
       return
     }
+    const isRepo = this.isRepo(this.workspaceID)
+    this.mountedAsRepo = isRepo
     const tree = new FileTreeView({
       onOpen: (path) => this.viewer.open(path),
       onOpenPinned: (path) => this.viewer.openPinned(path),
     })
     this.tree = tree
     tree.show(this.workspace)
+
+    let leftEl: HTMLElement = tree.el
+    if (isRepo) {
+      const changedFiles = new ChangedFilesView({ onOpenDiff: () => {} })
+      this.changedFiles = changedFiles
+      changedFiles.show(this.workspace)
+      this.treeInner = new SplitterView(
+        tree.el,
+        changedFiles.el,
+        this.changesRatio,
+        (ratio) => this.commitRatios({ changes: ratio }),
+        { axis: 'rows', minStart: MIN_CHANGES_TREE_PX, minEnd: MIN_CHANGES_PX },
+      )
+      leftEl = this.treeInner.el
+    }
+
     this.outer = new SplitterView(
-      tree.el,
+      leftEl,
       this.inner.el,
       this.treeRatio,
       (ratio) => this.commitRatios({ tree: ratio }),
@@ -177,17 +243,22 @@ export class WorkspaceColumnsView implements View {
     this.el.append(this.outer.el)
   }
 
-  private commitRatios(change: { tree?: number; viewer?: number }): void {
+  private commitRatios(change: { tree?: number; viewer?: number; changes?: number }): void {
     this.treeRatio = change.tree ?? this.treeRatio
     this.viewerRatio = change.viewer ?? this.viewerRatio
+    this.changesRatio = change.changes ?? this.changesRatio
     this.ratiosTouched = true
     const id = this.workspaceID
     if (id === null) return
-    window.stewardx.uiState.setColumnRatios(id, { tree: this.treeRatio, viewer: this.viewerRatio })
+    window.stewardx.uiState.setColumnRatios(id, {
+      tree: this.treeRatio,
+      viewer: this.viewerRatio,
+      changes: this.changesRatio,
+    })
   }
 
   private applyRatios(id: string | null, generation: number): void {
-    this.setRatios(DEFAULT_TREE_RATIO, DEFAULT_VIEWER_RATIO)
+    this.setRatios(DEFAULT_TREE_RATIO, DEFAULT_VIEWER_RATIO, DEFAULT_CHANGES_RATIO)
     if (id === null) return
     void window.stewardx.uiState
       .columnRatios(id)
@@ -197,15 +268,17 @@ export class WorkspaceColumnsView implements View {
         // A drag inside the round trip is already on disk; letting the older answer win would put
         // the screen and the file out of step until the next switch.
         if (this.ratiosTouched) return
-        this.setRatios(ratios.tree, ratios.viewer)
+        this.setRatios(ratios.tree, ratios.viewer, ratios.changes ?? DEFAULT_CHANGES_RATIO)
       })
   }
 
-  private setRatios(tree: number, viewer: number): void {
+  private setRatios(tree: number, viewer: number, changes: number): void {
     this.treeRatio = tree
     this.viewerRatio = viewer
+    this.changesRatio = changes
     this.outer?.setRatio(tree)
     this.inner.setRatio(viewer)
+    this.treeInner?.setRatio(changes)
   }
 
   private restoreOpenFiles(id: string | null, generation: number): void {

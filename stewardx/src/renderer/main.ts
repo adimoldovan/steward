@@ -7,6 +7,7 @@ import './theme.css'
 import './sidebar.css'
 import './panes.css'
 import './fileTree.css'
+import './changedFiles.css'
 import './viewer.css'
 
 const panes = new WorkspacePanesView()
