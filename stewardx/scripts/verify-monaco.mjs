@@ -13,6 +13,10 @@ app.dock?.hide()
 const PAGE = 'out/renderer/verify-monaco.html'
 const BUNDLE = 'out/renderer/verify-monaco.js'
 
+// Monaco's own admission that it gave up on the worker and is answering on the main thread instead.
+// It logs this and carries on returning correct answers, so no check would notice on its own.
+const FALLBACK = 'Falling back to loading web worker code in main thread'
+
 function pageCSP() {
   const html = readFileSync('src/renderer/index.html', 'utf8')
   const csp = /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(html)?.[1]
@@ -25,7 +29,7 @@ function pageCSP() {
 function build() {
   esbuild.buildSync({
     stdin: {
-      contents: "import { runMonacoChecks } from './monaco-checks.ts'\nwindow.runMonacoChecks = runMonacoChecks\n",
+      contents: "import { monacoChecks } from './monaco-checks.ts'\nwindow.monacoChecks = monacoChecks\n",
       resolveDir: 'scripts',
       loader: 'js',
     },
@@ -33,8 +37,6 @@ function build() {
     bundle: true,
     platform: 'browser',
     format: 'esm',
-    loader: { '.ttf': 'file' },
-    assetNames: '[name]',
     logLevel: 'warning',
   })
   writeFileSync(
@@ -75,15 +77,23 @@ app
     const { window, complaints } = open()
     await window.loadFile(resolve(PAGE))
     try {
-      const results = await window.webContents.executeJavaScript('window.runMonacoChecks()')
-      for (const [name, detail] of Object.entries(results)) console.log(`verify:monaco ok — ${name}: ${detail}`)
-      app.exit(0)
+      const names = await window.webContents.executeJavaScript('Object.keys(window.monacoChecks)')
+      for (const name of names) {
+        const detail = await window.webContents.executeJavaScript(`window.monacoChecks[${JSON.stringify(name)}]()`)
+        const fallback = complaints.find((complaint) => complaint.includes(FALLBACK))
+        if (fallback !== undefined) throw new Error(`Monaco answered on the main thread: ${fallback}`)
+        console.log(`verify:monaco ok — ${name}: ${detail}`)
+      }
     } catch (error) {
       // A blocked worker or stylesheet shows up as a console complaint and nothing else, so the
       // page's own account of what went wrong is worth more than the failed check alone.
       const message = error instanceof Error ? error.message : String(error)
       throw new Error(complaints.length === 0 ? message : `${message}\n  page said: ${complaints.join('\n  page said: ')}`)
     }
+    // Passing checks are not proof of a quiet page: a CSP violation or a missing file that no
+    // assertion happens to depend on would otherwise leave no trace of itself anywhere.
+    for (const complaint of complaints) console.log(`verify:monaco note — page said: ${complaint}`)
+    app.exit(0)
   })
   .catch((error) => {
     console.log(`verify:monaco FAILED — ${error instanceof Error ? error.message : String(error)}`)

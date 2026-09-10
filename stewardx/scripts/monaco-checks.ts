@@ -43,11 +43,13 @@ async function workerAnswers(): Promise<string> {
   const getWorker = environment?.getWorker
   if (environment === undefined || getWorker === undefined) throw new Error('MonacoEnvironment.getWorker was never set')
   // Monaco answers on the main thread instead when `getWorker` throws, so counting the workers it
-  // builds is what separates "the worker ran" from "the fallback did".
+  // builds is what separates "the worker ran" from "the fallback did". Counting after the call is
+  // the whole point: a throw has to leave the count at zero.
   let built = 0
   environment.getWorker = (id, label) => {
+    const worker = getWorker.call(environment, id, label)
     built += 1
-    return getWorker.call(environment, id, label)
+    return worker
   }
   const diff = monaco.editor.createDiffEditor(host(), { automaticLayout: false })
   diff.setModel({
@@ -61,7 +63,7 @@ async function workerAnswers(): Promise<string> {
   return `${built} worker built, and it diffed line ${changed}`
 }
 
-function roundTrip(): string {
+async function roundTrip(): Promise<string> {
   const editor = editorOn('')
   const text = 'first\nsecond\nthird'
   editor.setValue(text)
@@ -75,7 +77,9 @@ async function folds(): Promise<string> {
   const editor = editorOn(FOLDABLE)
   const lineCount = FOLDABLE.split('\n').length
   if (hiddenLines(editor, lineCount).length > 0) throw new Error('lines were hidden before anything was folded')
-  await editor.getAction('editor.foldAll')?.run()
+  const foldAll = editor.getAction('editor.foldAll')
+  if (foldAll === null) throw new Error('there is no editor.foldAll action; the folding contribution is not loaded')
+  await foldAll.run()
   const hidden = await settle('folding hid no line at all', () => {
     const lines = hiddenLines(editor, lineCount)
     return lines.length > 0 ? lines : undefined
@@ -99,11 +103,10 @@ async function scrollsSideways(): Promise<string> {
   return `${LONG_LINE.length} characters, scrollWidth ${scrollWidth} > contentWidth ${contentWidth}`
 }
 
-export async function runMonacoChecks(): Promise<Record<string, string>> {
-  return {
-    worker: await workerAnswers(),
-    'round trip': roundTrip(),
-    folding: await folds(),
-    'word wrap off': await scrollsSideways(),
-  }
+// Run in order: the worker check has to wrap `getWorker` before anything else builds an editor.
+export const monacoChecks: Record<string, () => Promise<string>> = {
+  worker: workerAnswers,
+  'round trip': roundTrip,
+  folding: folds,
+  'word wrap off': scrollsSideways,
 }
