@@ -212,6 +212,13 @@ export class FileViewerView implements View {
   private readonly disposers: Array<() => void> = []
 
   private workspace: Workspace | null = null
+  /**
+   * One store per workspace, kept for the life of this view rather than rebuilt on every switch.
+   * That is what `WorkspaceFilesManager` holds its sessions outside the view tree for: a store
+   * disposed on the way out takes every unsaved edit with it, and the tab's dirty dot — the only
+   * warning there is — goes with the tab.
+   */
+  private readonly stores = new Map<string, DocumentStore>()
   private store: DocumentStore | null = null
   private storeUnsubscribe: (() => void) | null = null
   private tabs: TabsState = emptyTabs
@@ -287,7 +294,6 @@ export class FileViewerView implements View {
     this.editor?.show(null)
     this.storeUnsubscribe?.()
     this.storeUnsubscribe = null
-    this.store?.dispose()
     this.store = null
     this.workspace = workspace
     this.tabs = emptyTabs
@@ -297,7 +303,8 @@ export class FileViewerView implements View {
     this.statGeneration += 1
     this.previewGeneration += 1
     if (workspace !== null) {
-      const store = new DocumentStore(workspace.id, this.options.createBuffer)
+      const store = this.stores.get(workspace.id) ?? new DocumentStore(workspace.id, this.options.createBuffer)
+      this.stores.set(workspace.id, store)
       this.store = store
       this.storeUnsubscribe = store.onChange(() => this.render())
     }
@@ -356,7 +363,8 @@ export class FileViewerView implements View {
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
     this.storeUnsubscribe?.()
-    this.store?.dispose()
+    for (const store of this.stores.values()) store.dispose()
+    this.stores.clear()
     this.clearPane()
     this.revokePreview()
     this.tabBar.dispose()

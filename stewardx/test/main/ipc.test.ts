@@ -27,7 +27,12 @@ let home: string
 let stewardDir: string
 let originalHome: string | undefined
 
+// The two per-workspace stores coalesce their writes on a timer. Nothing here leaves one pending
+// today, but a case that did would flush into whichever temp directory the next test set up — so
+// the timers are faked and drained, as `uiStateStore.test.ts` does. Only the two functions the
+// write policy uses: faking more would reach into the `fs/promises` calls every case awaits.
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   originalHome = process.env.HOME
   home = await mkdtemp(join(tmpdir(), 'stewardx-ipc-home-'))
   stewardDir = join(home, 'steward-config')
@@ -40,6 +45,8 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.runOnlyPendingTimers()
+  vi.useRealTimers()
   if (originalHome === undefined) delete process.env.HOME
   else process.env.HOME = originalHome
   delete process.env.STEWARDX_STEWARD_CONFIG_DIR
@@ -210,7 +217,7 @@ describe('uiState:columnRatios and uiState:openFiles', () => {
 
     expect(await readTabs({}, 'w1')).toEqual({
       openFiles: [{ url: '~/tilde.txt', isPreview: false }],
-      activeURL: null,
+      activeURL: '~/tilde.txt',
     })
   })
 })

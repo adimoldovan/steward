@@ -239,6 +239,23 @@ function decodeTabs(entry: unknown): TabsSnapshot | null {
   return { openFiles: tabs, activeURL: active }
 }
 
+/**
+ * The stored active tab, or — when its file has gone — the tab that slid into its place, clamped to
+ * the last one. That is the rule `close` already uses for the tab that takes over from a closed
+ * one, and it beats handing back nothing: open tabs with no active tab show an empty pane, and the
+ * viewer's Cmd-W closes the window rather than a tab when nothing is active.
+ */
+function survivingActive(decoded: TabsSnapshot, openFiles: readonly Tab[]): string | null {
+  const stored = decoded.activeURL
+  if (stored === null || openFiles.some((tab) => tab.url === stored)) return stored
+  const storedIndex = decoded.openFiles.findIndex((tab) => tab.url === stored)
+  if (storedIndex === -1) return null
+  const survivorsBefore = decoded.openFiles
+    .slice(0, storedIndex)
+    .filter((tab) => openFiles.some((survivor) => survivor.url === tab.url)).length
+  return openFiles[Math.min(survivorsBefore, openFiles.length - 1)]?.url ?? null
+}
+
 async function exists(path: string): Promise<boolean> {
   try {
     await stat(expandTilde(path, homedir()))
@@ -260,8 +277,7 @@ export async function readOpenFiles(workspaceID: string): Promise<TabsSnapshot |
   const present = await Promise.all(decoded.openFiles.map((tab) => exists(tab.url)))
   const openFiles = decoded.openFiles.filter((_tab, index) => present[index])
   if (openFiles.length === 0) return null
-  const activeURL = openFiles.some((tab) => tab.url === decoded.activeURL) ? decoded.activeURL : null
-  return { openFiles, activeURL }
+  return { openFiles, activeURL: survivingActive(decoded, openFiles) }
 }
 
 /** Takes `unknown`: the payload arrives over IPC, so `decodeTabs` is the only thing that may vouch for it. */

@@ -54,6 +54,12 @@ export class WorkspaceColumnsView implements View {
    */
   private treeVisible = false
   /**
+   * Set by whichever of the menu and the persisted read got there first. Both write the same field,
+   * and the read is the slow one, so without this a View ▸ Show File Tree pressed inside the round
+   * trip would be undone by an answer that predates it.
+   */
+  private treeVisibilityKnown = false
+  /**
    * The last tab snapshot the viewer reported, and the last one believed to be on disk. Together
    * they are Steward's `removeDuplicates` and `dropFirst` (survey-documents §6): the first stops a
    * re-render that changed no tab from writing, and the second stops the empty set a workspace
@@ -64,6 +70,8 @@ export class WorkspaceColumnsView implements View {
   private restored = false
   /** Bumped on every workspace switch, so a slow read cannot land in the workspace that replaced it. */
   private generation = 0
+  /** Whether the divider has been dragged since this workspace was shown — see `applyRatios`. */
+  private ratiosTouched = false
   private readonly disposers: Array<() => void> = []
   private disposed = false
 
@@ -83,7 +91,9 @@ export class WorkspaceColumnsView implements View {
       .fileTreeVisible()
       .catch((): boolean => true)
       .then((visible) => {
-        if (!this.disposed) this.setTreeVisible(visible)
+        if (this.disposed || this.treeVisibilityKnown) return
+        this.setTreeVisible(visible)
+        this.treeVisibilityKnown = true
       })
   }
 
@@ -94,11 +104,17 @@ export class WorkspaceColumnsView implements View {
     // including a re-selection of the one already showing.
     this.terminals.show(workspace)
     if (id === this.workspaceID) return
+    // The watch belongs here rather than to the file tree, which was its first consumer but is not
+    // its only one: the document store reloads an externally edited file on the same signal, and
+    // the viewer re-stats the open tab on it. Both stay on screen when the tree is hidden.
+    this.stopWatch()
     this.workspace = workspace
     this.workspaceID = id
     this.restored = false
     this.persisted = null
+    this.ratiosTouched = false
     this.generation += 1
+    if (id !== null) window.stewardx.files.watch(id)
     this.tree?.show(workspace)
     this.viewer.show(workspace)
     this.applyRatios(id, this.generation)
@@ -111,6 +127,7 @@ export class WorkspaceColumnsView implements View {
    * columns take the whole width.
    */
   setTreeVisible(visible: boolean): void {
+    this.treeVisibilityKnown = true
     if (visible === this.treeVisible) return
     this.treeVisible = visible
     this.mountColumns()
@@ -118,6 +135,7 @@ export class WorkspaceColumnsView implements View {
 
   dispose(): void {
     this.disposed = true
+    this.stopWatch()
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
     this.tree?.dispose()
@@ -128,6 +146,10 @@ export class WorkspaceColumnsView implements View {
     this.viewer.dispose()
     this.terminals.dispose()
     this.el.remove()
+  }
+
+  private stopWatch(): void {
+    if (this.workspaceID !== null) window.stewardx.files.unwatch(this.workspaceID)
   }
 
   private mountColumns(): void {
@@ -158,6 +180,7 @@ export class WorkspaceColumnsView implements View {
   private commitRatios(change: { tree?: number; viewer?: number }): void {
     this.treeRatio = change.tree ?? this.treeRatio
     this.viewerRatio = change.viewer ?? this.viewerRatio
+    this.ratiosTouched = true
     const id = this.workspaceID
     if (id === null) return
     window.stewardx.uiState.setColumnRatios(id, { tree: this.treeRatio, viewer: this.viewerRatio })
@@ -171,6 +194,9 @@ export class WorkspaceColumnsView implements View {
       .catch(() => null)
       .then((ratios) => {
         if (this.disposed || generation !== this.generation || ratios === null) return
+        // A drag inside the round trip is already on disk; letting the older answer win would put
+        // the screen and the file out of step until the next switch.
+        if (this.ratiosTouched) return
         this.setRatios(ratios.tree, ratios.viewer)
       })
   }

@@ -140,6 +140,10 @@ export function snapshot(state: TabsState): TabsSnapshot {
  * Replays a persisted snapshot: `open` for preview entries, `openInNewTab` for pinned ones, in
  * order, so the at-most-one-preview invariant holds by construction. A no-op if any tab is
  * already open, so a workspace already in use is never clobbered by a stale restore.
+ *
+ * A `null` active url means "no preference", and leaves the replay's own last tab active. Clearing
+ * it instead would produce open tabs with nothing active — a state nothing else here can reach,
+ * and one the viewer reads as an empty column whose Cmd-W closes the window.
  */
 export function restore(state: TabsState, snapshotToRestore: TabsSnapshot): TabsState {
   if (state.tabs.length > 0) return state
@@ -148,5 +152,6 @@ export function restore(state: TabsState, snapshotToRestore: TabsSnapshot): Tabs
   for (const tab of snapshotToRestore.openFiles) {
     next = tab.isPreview ? replacePreview(next, tab.url, () => false).state : openInNewTab(next, tab.url)
   }
+  if (snapshotToRestore.activeURL === null) return next
   return setActiveURL(next, snapshotToRestore.activeURL)
 }

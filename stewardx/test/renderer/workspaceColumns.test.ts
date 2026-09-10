@@ -32,6 +32,15 @@ function workspace(id: string, path: string): Workspace {
   }
 }
 
+/**
+ * Resolves at once unless the test asked to hold this read open, in which case it hands the test the
+ * resolver. `hold` is false by default so every other case is unaffected.
+ */
+function held(hold: boolean, keep: (release: () => void) => void): Promise<void> {
+  if (!hold) return Promise.resolve()
+  return new Promise<void>((resolve) => keep(resolve))
+}
+
 /** happy-dom lays nothing out, so every splitter would clamp to an even split without this. */
 class FakeResizeObserver {
   observe(): void {}
@@ -47,6 +56,11 @@ interface Stubs {
   readonly tabWrites: Array<[string, TabsSnapshot]>
   readonly menuHandlers: Map<MenuChannel, Set<(checked: boolean) => void>>
   fileTreeVisible: boolean
+  /** Set before mounting to hold a read open, so a test can act inside the IPC round trip. */
+  holdRatios: boolean
+  holdTreeVisible: boolean
+  releaseRatios: (() => void) | null
+  releaseTreeVisible: (() => void) | null
   /** Stands in for a corrupt or missing file: the main side answers `null`, meaning restore nothing. */
   openFilesAnswer: (workspaceID: string) => TabsSnapshot | null
 }
@@ -69,6 +83,10 @@ function makeStubs(): Stubs {
     tabWrites: [],
     menuHandlers: new Map(),
     fileTreeVisible: true,
+    holdRatios: false,
+    holdTreeVisible: false,
+    releaseRatios: null,
+    releaseTreeVisible: null,
     openFilesAnswer: (id) => stubs.openFiles.get(id) ?? null,
   }
   return stubs
@@ -86,8 +104,22 @@ function stubApi(stubs: Stubs): StewardXApi {
       setSplitRatio: () => Promise.resolve(),
       wordWrap: () => Promise.resolve(false),
       setWordWrap: () => Promise.resolve(),
-      fileTreeVisible: () => Promise.resolve(stubs.fileTreeVisible),
-      columnRatios: (id) => Promise.resolve(stubs.ratios.get(id) ?? null),
+      // Both answers are read when the call is made, not when it resolves — as the main process
+      // reads the file. Resolving late off live state would let an action taken inside the round
+      // trip change the answer the round trip carries, and a guard against a stale read could then
+      // be deleted with no test noticing.
+      fileTreeVisible: () => {
+        const answer = stubs.fileTreeVisible
+        return held(stubs.holdTreeVisible, (release) => {
+          stubs.releaseTreeVisible = release
+        }).then(() => answer)
+      },
+      columnRatios: (id) => {
+        const answer = stubs.ratios.get(id) ?? null
+        return held(stubs.holdRatios, (release) => {
+          stubs.releaseRatios = release
+        }).then(() => answer)
+      },
       setColumnRatios: (id, ratios) => {
         stubs.ratioWrites.push([id, ratios])
         stubs.ratios.set(id, ratios)
@@ -179,6 +211,7 @@ function mount(
   stubs: Stubs,
   shown: Array<string | null> = [],
   buffers = new Map<string, FakeBuffer>(),
+  created: string[] = [],
 ): WorkspaceColumnsView {
   const view = new WorkspaceColumnsView({
     terminals: fakeTerminals(shown),
@@ -187,6 +220,7 @@ function mount(
       createBuffer: (path, text) => {
         const buffer = new FakeBuffer(text)
         buffers.set(path, buffer)
+        created.push(path)
         return buffer
       },
     },
@@ -197,6 +231,16 @@ function mount(
 
 function fireMenu(stubs: Stubs, channel: MenuChannel, checked: boolean): void {
   for (const handler of [...(stubs.menuHandlers.get(channel) ?? [])]) handler(checked)
+}
+
+function dragDivider(splitter: HTMLElement, from: number, to: number): void {
+  const divider = splitter.querySelector('.splitter__divider')
+  if (!(divider instanceof HTMLElement)) throw new Error('no divider')
+  divider.setPointerCapture = vi.fn()
+  divider.releasePointerCapture = vi.fn()
+  divider.dispatchEvent(new PointerEvent('pointerdown', { clientX: from, pointerId: 1, bubbles: true }))
+  divider.dispatchEvent(new PointerEvent('pointermove', { clientX: to, pointerId: 1, bubbles: true }))
+  divider.dispatchEvent(new PointerEvent('pointerup', { clientX: to, pointerId: 1, bubbles: true }))
 }
 
 function splitters(view: WorkspaceColumnsView): HTMLElement[] {
@@ -389,6 +433,31 @@ describe('what the columns remember', () => {
     relaunched.dispose()
   })
 
+  // The reviewer's case: a branch switch deletes the active file, and the restored column must not
+  // come back with tabs and no active one — that shows an empty pane, and Cmd-W then closes the
+  // window rather than a tab.
+  it('never restores tabs with no active tab, even when the stored active names none', async () => {
+    const stubs = makeStubs()
+    stubs.openFiles.set('a', {
+      openFiles: [
+        { url: '/a/one.txt', isPreview: false },
+        { url: '/a/two.txt', isPreview: false },
+      ],
+      activeURL: null,
+    })
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = mount(stubs)
+
+    view.show(workspace('a', '/a'))
+    await tick()
+
+    expect(tabPaths(view)).toEqual(['/a/one.txt', '/a/two.txt'])
+    expect(view.el.querySelector('.tab--active')?.getAttribute('data-path')).toBe('/a/two.txt')
+    expect(view.el.querySelector('.viewer-message__title')?.textContent).not.toBe('No File Selected')
+
+    view.dispose()
+  })
+
   it('opens with no tabs and raises nothing when the stored tabs cannot be read', async () => {
     const stubs = makeStubs()
     stubs.openFiles.set('a', { openFiles: [{ url: '/a/one.txt', isPreview: false }], activeURL: '/a/one.txt' })
@@ -473,6 +542,93 @@ describe('the tree and the viewer', () => {
   })
 })
 
+describe('a read that lands after the reader has already acted', () => {
+  // The same class of bug the tab restore guards against: the answer predates the action, so
+  // letting it win puts the screen and the file out of step until the next workspace switch.
+  it('keeps a drag made inside the round trip, rather than the ratios the read was fetching', async () => {
+    const stubs = makeStubs()
+    stubs.ratios.set('a', { tree: 0.3, viewer: 0.4 })
+    stubs.holdRatios = true
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = mount(stubs)
+    view.show(workspace('a', '/a'))
+    await tick()
+
+    dragDivider(splitters(view)[0]!, 320, 400)
+    const dragged = fractionsOf(splitters(view)[0]!)[0]!
+    expect(stubs.ratioWrites).toHaveLength(1)
+
+    stubs.releaseRatios!()
+    await tick()
+
+    expect(fractionsOf(splitters(view)[0]!)[0]).toBe(dragged)
+    expect(fractionsOf(splitters(view)[0]!)[0]).not.toBe(0.3)
+    // And the next switch reads back what the drag wrote, not the value the stale read carried.
+    expect(stubs.ratios.get('a')?.tree).toBe(dragged)
+
+    view.dispose()
+  })
+
+  it('keeps a View menu toggle made inside the round trip, rather than the persisted answer', async () => {
+    const stubs = makeStubs()
+    stubs.fileTreeVisible = false
+    stubs.holdTreeVisible = true
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = mount(stubs)
+    view.show(workspace('a', '/a'))
+    await tick()
+
+    fireMenu(stubs, 'menu:toggleFileTree', true)
+    await tick()
+    expect(view.el.querySelector('.file-tree')).not.toBeNull()
+
+    stubs.releaseTreeVisible!()
+    await tick()
+
+    expect(view.el.querySelector('.file-tree')).not.toBeNull()
+
+    view.dispose()
+  })
+})
+
+describe('unsaved edits across a workspace switch', () => {
+  // Steward held its documents in `WorkspaceFilesManager`, keyed by workspace id and outside the
+  // view tree, precisely so open files survived a switch. Rebuilding one store per switch would
+  // drop every unsaved edit on an everyday action, with only the tab's dirty dot as a warning —
+  // and it disappears with the tab.
+  it('keeps a dirty buffer, its edits and its dot when the reader switches away and back', async () => {
+    const stubs = makeStubs()
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const buffers = new Map<string, FakeBuffer>()
+    const created: string[] = []
+    const view = mount(stubs, [], buffers, created)
+    view.show(workspace('a', '/a'))
+    await tick()
+
+    click(rowFor(view, '/a/one.txt'), 1)
+    click(rowFor(view, '/a/one.txt'), 2)
+    await tick()
+    buffers.get('/a/one.txt')!.setValue('unsaved work')
+    expect(view.el.querySelector('.tab__dot')).not.toBeNull()
+
+    view.show(workspace('b', '/b'))
+    await tick()
+    view.show(workspace('a', '/a'))
+    await tick()
+
+    expect(tabPaths(view)).toEqual(['/a/one.txt'])
+    expect(buffers.get('/a/one.txt')!.getValue()).toBe('unsaved work')
+    // The dot is the whole point: a buffer kept alive that the column reports as clean would let
+    // the next close throw the edits away with no prompt.
+    expect(view.el.querySelector('.tab__dot')).not.toBeNull()
+    // And the buffer was never rebuilt: a second one for the same path would have loaded the disk
+    // text, so counting creations is what separates "kept" from "reloaded and lucky".
+    expect(created).toEqual(['/a/one.txt'])
+
+    view.dispose()
+  })
+})
+
 describe('the conflict alert', () => {
   // Column-modal, not window-modal: the backdrop covers this column so the terminals beside it stay
   // readable while a prompt waits. The tree sits outside that backdrop, so it is the one route that
@@ -505,20 +661,18 @@ describe('the conflict alert', () => {
 })
 
 describe('hiding the left column', () => {
-  it('renders no tree at all and stops the watcher, and starts it again when the column comes back', async () => {
+  it('renders no tree at all, and brings the rows back when the column returns', async () => {
     const stubs = makeStubs()
     vi.stubGlobal('stewardx', stubApi(stubs))
     const view = mount(stubs)
     view.show(workspace('a', '/a'))
     await tick()
-    expect(stubs.watchCalls).toEqual(['a'])
 
     fireMenu(stubs, 'menu:toggleFileTree', false)
     await tick()
 
     expect(view.el.querySelector('.file-tree')).toBeNull()
     expect(view.el.querySelector('.file-row')).toBeNull()
-    expect(stubs.unwatchCalls).toEqual(['a'])
     // Two columns now, so the viewer-over-terminals split is mounted on its own.
     expect(splitters(view)).toHaveLength(1)
     expect(view.el.children[0]).toBe(splitters(view)[0])
@@ -528,12 +682,33 @@ describe('hiding the left column', () => {
 
     expect(view.el.querySelector('.file-tree')).not.toBeNull()
     expect(rowFor(view, '/a/one.txt')).not.toBeNull()
-    expect(stubs.watchCalls).toEqual(['a', 'a'])
 
     view.dispose()
   })
 
-  it('never starts a watcher for a column the persisted setting says is hidden', async () => {
+  // The tree was the watch's first consumer, not its only one: the document store reloads an
+  // externally edited file on the same signal and the viewer re-stats the open tab on it, and both
+  // are still on screen with the tree hidden. Stopping the watch with the tree would have turned
+  // off external reload and the deleted-file notice, silently.
+  it('keeps watching the workspace while the tree is hidden', async () => {
+    const stubs = makeStubs()
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = mount(stubs)
+    view.show(workspace('a', '/a'))
+    await tick()
+    expect(stubs.watchCalls).toEqual(['a'])
+
+    fireMenu(stubs, 'menu:toggleFileTree', false)
+    fireMenu(stubs, 'menu:toggleFileTree', true)
+    await tick()
+
+    expect(stubs.unwatchCalls).toEqual([])
+    expect(stubs.watchCalls).toEqual(['a'])
+
+    view.dispose()
+  })
+
+  it('watches a workspace shown while the column is hidden, and stops on switch and on teardown', async () => {
     const stubs = makeStubs()
     stubs.fileTreeVisible = false
     vi.stubGlobal('stewardx', stubApi(stubs))
@@ -542,11 +717,16 @@ describe('hiding the left column', () => {
 
     view.show(workspace('a', '/a'))
     await tick()
-
     expect(view.el.querySelector('.file-tree')).toBeNull()
-    expect(stubs.watchCalls).toEqual([])
+    expect(stubs.watchCalls).toEqual(['a'])
+
+    view.show(workspace('b', '/b'))
+    await tick()
+    expect(stubs.watchCalls).toEqual(['a', 'b'])
+    expect(stubs.unwatchCalls).toEqual(['a'])
 
     view.dispose()
+    expect(stubs.unwatchCalls).toEqual(['a', 'b'])
   })
 
   it('keeps the tabs and the ratios it had while the column was hidden', async () => {

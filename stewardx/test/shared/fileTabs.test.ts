@@ -221,4 +221,27 @@ describe('persistence', () => {
     const restored = restore(state, { openFiles: [{ url: '/z.ts', isPreview: false }], activeURL: '/z.ts' })
     expect(restored).toBe(state)
   })
+
+  // Open tabs with nothing active is a state nothing else here produces, and the viewer reads it as
+  // an empty pane whose Cmd-W closes the window. A snapshot that names no active tab therefore
+  // leaves the replay's own choice standing rather than clearing it.
+  it('leaves the last replayed tab active when the snapshot names none', () => {
+    const restored = restore(emptyTabs, {
+      openFiles: [
+        { url: '/a.ts', isPreview: false },
+        { url: '/b.ts', isPreview: false },
+      ],
+      activeURL: null,
+    })
+    expect(restored.tabs.map((tab) => tab.url)).toEqual(['/a.ts', '/b.ts'])
+    expect(restored.active).toBe('/b.ts')
+  })
+
+  it('does the same for an active url no longer among the tabs', () => {
+    const restored = restore(emptyTabs, {
+      openFiles: [{ url: '/a.ts', isPreview: false }],
+      activeURL: '/gone.ts',
+    })
+    expect(restored.active).toBe('/a.ts')
+  })
 })

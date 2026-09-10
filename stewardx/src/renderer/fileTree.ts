@@ -73,40 +73,32 @@ export class FileTreeView implements View {
   }
 
   /**
-   * Switches to `workspace` (or to nothing). Owns the watcher's lifetime: stops the previous
-   * workspace's watch and starts this one's, so nothing keeps watching a workspace this view no
-   * longer shows.
+   * Switches to `workspace` (or to nothing). It does **not** own the watch: the document store and
+   * the viewer's stat refresh listen to the same signals, and this view can be torn down while both
+   * are still on screen (View ▸ Show File Tree). `WorkspaceColumnsView`, which outlives it, starts
+   * and stops the watch instead — the ruling T3-R7 made when the tree was the only consumer.
    */
   show(workspace: Workspace | null): void {
     const id = workspace?.id ?? null
     if (id === this.workspaceID) return
     this.closeContextMenu()
-    this.stopWatch()
     this.workspaceID = id
     this.root = workspace?.path ?? null
     this.generation += 1
     this.cache.clear()
     this.pending.clear()
-    if (id !== null && this.root !== null) {
-      window.stewardx.files.watch(id)
-      this.ensureLoaded(this.root)
-    }
+    if (id !== null && this.root !== null) this.ensureLoaded(this.root)
     this.render()
   }
 
   dispose(): void {
     this.disposed = true
     this.closeContextMenu()
-    this.stopWatch()
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
     for (const row of this.rows.values()) row.view.dispose()
     this.rows.clear()
     this.el.remove()
-  }
-
-  private stopWatch(): void {
-    if (this.workspaceID !== null) window.stewardx.files.unwatch(this.workspaceID)
   }
 
   private readonly onFilesChanged = (workspaceID: string, signal: WatchSignal): void => {

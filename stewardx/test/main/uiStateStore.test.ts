@@ -130,20 +130,45 @@ describe('open files', () => {
     })
   })
 
-  it('drops an entry whose file has gone, and clears an active path that went with it', async () => {
-    const kept = await realFile('kept.txt')
+  // Handing back `null` here would open the column with tabs and nothing active — an empty pane,
+  // and a Cmd-W that closes the window instead of a tab. The survivor that slid into the gone
+  // tab's place takes over, which is what closing a tab already does.
+  it('drops an entry whose file has gone and activates the tab that slid into its place', async () => {
+    const first = await realFile('first.txt')
+    const last = await realFile('last.txt')
     const gone = join(files, 'gone.txt')
     writeOpenFiles('a', {
       openFiles: [
+        { url: first, isPreview: false },
         { url: gone, isPreview: false },
-        { url: kept, isPreview: true },
+        { url: last, isPreview: true },
       ],
       activeURL: gone,
     })
 
     await expect(readOpenFiles('a')).resolves.toEqual({
-      openFiles: [{ url: kept, isPreview: true }],
-      activeURL: null,
+      openFiles: [
+        { url: first, isPreview: false },
+        { url: last, isPreview: true },
+      ],
+      activeURL: last,
+    })
+  })
+
+  it('clamps to the last surviving tab when everything after the gone one went too', async () => {
+    const first = await realFile('first.txt')
+    writeOpenFiles('a', {
+      openFiles: [
+        { url: first, isPreview: false },
+        { url: join(files, 'gone-a.txt'), isPreview: false },
+        { url: join(files, 'gone-b.txt'), isPreview: false },
+      ],
+      activeURL: join(files, 'gone-b.txt'),
+    })
+
+    await expect(readOpenFiles('a')).resolves.toEqual({
+      openFiles: [{ url: first, isPreview: false }],
+      activeURL: first,
     })
   })
 

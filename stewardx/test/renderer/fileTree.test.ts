@@ -464,29 +464,19 @@ describe('FileTreeView context menu', () => {
   })
 })
 
+// The watch is no longer this view's to start or stop. The document store and the viewer's stat
+// refresh listen to the same signals and stay on screen when the tree is hidden, so
+// `WorkspaceColumnsView` owns it — see `workspaceColumns.test.ts`.
 describe('FileTreeView watcher lifetime', () => {
-  it('starts a watch when it shows a workspace and stops the previous one on switch', () => {
+  it('neither starts nor stops a watch of its own', () => {
     vi.stubGlobal('stewardx', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' }))
-    expect(watchCalls).toEqual(['w1'])
-    expect(unwatchCalls).toEqual([])
-
     view.show(workspace({ id: 'w2' }))
-    expect(watchCalls).toEqual(['w1', 'w2'])
-    expect(unwatchCalls).toEqual(['w1'])
-
     view.dispose()
-  })
 
-  it('stops the watch on dispose, so nothing keeps watching a torn-down view', () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace({ id: 'w1' }))
+    expect(watchCalls).toEqual([])
     expect(unwatchCalls).toEqual([])
-
-    view.dispose()
-    expect(unwatchCalls).toEqual(['w1'])
   })
 })
 
