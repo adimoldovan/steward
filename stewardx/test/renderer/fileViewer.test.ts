@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { FileViewerView, SPINNER_DELAY_MS, type ViewerEditor } from '../../src/renderer/fileViewer.ts'
+import { FileViewerView, SPINNER_DELAY_MS, type ViewerDiffEditor, type ViewerEditor } from '../../src/renderer/fileViewer.ts'
+import type { DiffDisplay } from '../../src/renderer/diffEditor.ts'
 import type { DocumentBuffer, FileDocument } from '../../src/renderer/documents.ts'
+import type { GitDiffResult } from '../../src/shared/gitDiff.ts'
+import type { GitFileStatus, WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
 import type { FileContents, PathKind, WatchSignal, WriteResult } from '../../src/main/fileSystem.ts'
 import type { MenuChannel } from '../../src/main/menu.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
+import type { TabsSnapshot } from '../../src/shared/fileTabs.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 
 function workspace(id = 'w1'): Workspace {
@@ -59,8 +63,36 @@ class FakeEditor implements ViewerEditor {
   }
 }
 
+/** Records what the viewer hands the diff editor — and, standing in for the models, what it holds. */
+class FakeDiffEditor implements ViewerDiffEditor {
+  readonly el = document.createElement('div')
+  shown: DiffDisplay | null = null
+  disposeCount = 0
+
+  show(diff: DiffDisplay | null): void {
+    this.shown = diff
+  }
+
+  dispose(): void {
+    this.disposeCount += 1
+  }
+}
+
+const cleanStatus: WorkspaceGitStatus = {
+  repositoryRoot: '/root',
+  branch: { type: 'named', name: 'main' },
+  aheadCount: 0,
+  behindCount: 0,
+  staged: [],
+  unstaged: [],
+  statusUnreadable: false,
+}
+
 interface Options {
   readonly reads?: Record<string, FileContents>
+  /** Answers `git:status`; called again on every diff load, which is the whole of ruling P4-R14. */
+  readonly status?: () => Promise<WorkspaceGitStatus>
+  readonly diff?: (status: GitFileStatus, staged: boolean) => Promise<GitDiffResult>
   /** Full control of the read, for the tests that need one that never resolves. */
   readonly readFn?: (path: string) => Promise<FileContents>
   readonly kinds?: Record<string, PathKind>
@@ -75,6 +107,11 @@ interface Options {
 interface Harness {
   readonly view: FileViewerView
   readonly editors: FakeEditor[]
+  readonly diffEditors: FakeDiffEditor[]
+  /** Every path the store asked to read — a diff url appearing here means one reached `DocumentStore`. */
+  readonly readCalls: string[]
+  readonly statusCalls: string[]
+  readonly diffCalls: Array<{ status: GitFileStatus; staged: boolean }>
   readonly wordWraps: boolean[]
   readonly closeWindowCalls: { count: number }
   readonly revealCalls: Array<[string, string]>
@@ -93,6 +130,10 @@ function open(options: Options = {}): Harness {
   const menuHandlers = new Map<MenuChannel, Set<(checked: boolean) => void>>()
   const changedHandlers = new Set<(workspaceID: string, signal: WatchSignal) => void>()
   const editors: FakeEditor[] = []
+  const diffEditors: FakeDiffEditor[] = []
+  const readCalls: string[] = []
+  const statusCalls: string[] = []
+  const diffCalls: Array<{ status: GitFileStatus; staged: boolean }> = []
   const wordWraps: boolean[] = []
   const closeWindowCalls = { count: 0 }
   const revealCalls: Array<[string, string]> = []
@@ -144,8 +185,10 @@ function open(options: Options = {}): Harness {
     },
     files: {
       list: () => Promise.resolve({ kind: 'unavailable' }),
-      read: (_id, path) =>
-        options.readFn?.(path) ?? Promise.resolve(options.reads?.[path] ?? { kind: 'denied' }),
+      read: (_id, path) => {
+        readCalls.push(path)
+        return options.readFn?.(path) ?? Promise.resolve(options.reads?.[path] ?? { kind: 'denied' })
+      },
       pathKind: (_id, path) => Promise.resolve(options.kinds?.[path] ?? 'file'),
       bytes: (_id, path) => {
         bytesCalls.push(path)
@@ -168,19 +211,17 @@ function open(options: Options = {}): Harness {
       },
     },
     git: {
-      status: () =>
-        Promise.resolve({
-          repositoryRoot: null,
-          branch: { type: 'unknown' },
-          aheadCount: 0,
-          behindCount: 0,
-          staged: [],
-          unstaged: [],
-          statusUnreadable: false,
-        }),
+      status: (id) => {
+        statusCalls.push(id)
+        return options.status?.() ?? Promise.resolve(cleanStatus)
+      },
       stage: () => Promise.resolve({ ok: true }),
       unstage: () => Promise.resolve({ ok: true }),
       discard: () => Promise.resolve({ ok: true }),
+      diff: (_id, status, staged) => {
+        diffCalls.push({ status, staged })
+        return options.diff?.(status, staged) ?? Promise.resolve({ kind: 'empty' as const })
+      },
     },
   }
 
@@ -190,6 +231,11 @@ function open(options: Options = {}): Harness {
       wordWraps.push(wordWrap)
       const editor = new FakeEditor()
       editors.push(editor)
+      return editor
+    },
+    createDiffEditor: () => {
+      const editor = new FakeDiffEditor()
+      diffEditors.push(editor)
       return editor
     },
     createBuffer,
@@ -204,6 +250,10 @@ function open(options: Options = {}): Harness {
   return {
     view,
     editors,
+    diffEditors,
+    readCalls,
+    statusCalls,
+    diffCalls,
     wordWraps,
     closeWindowCalls,
     revealCalls,
@@ -1147,5 +1197,286 @@ describe('FileViewerView word wrap', () => {
     h.view.open('/root/a.ts')
     await tick()
     expect(h.wordWraps).toEqual([false])
+  })
+})
+
+function entry(overrides: Partial<GitFileStatus> = {}): GitFileStatus {
+  return { kind: 'modified', path: 'src/a.ts', originalPath: null, pathIsValid: true, ...overrides }
+}
+
+function statusWith(side: 'staged' | 'unstaged', entries: GitFileStatus[]): WorkspaceGitStatus {
+  return { ...cleanStatus, staged: side === 'staged' ? entries : [], unstaged: side === 'unstaged' ? entries : [] }
+}
+
+const loadedDiff: GitDiffResult = {
+  kind: 'diff',
+  original: { title: 'HEAD', text: 'old' },
+  modified: { title: 'index', text: 'new' },
+}
+
+/** A promise the test resolves by hand, for the reads that have to be caught in flight. */
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((settle) => {
+    resolve = settle
+  })
+  return { promise, resolve }
+}
+
+const oneUnstaged = () => Promise.resolve(statusWith('unstaged', [entry()]))
+
+describe('FileViewerView diff tabs', () => {
+  it('opens a diff as its own tab, titled with the side, without opening a document for it', async () => {
+    const h = open({ status: oneUnstaged, diff: () => Promise.resolve(loadedDiff) })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+
+    expect(titles(h.view)).toEqual(['a.ts (unstaged)'])
+    // A diff url reaching `DocumentStore` would show up here as a read of a path that is not one.
+    expect(h.readCalls).toEqual([])
+    expect(h.diffEditors[0]?.shown).toEqual({
+      workspaceID: 'w1',
+      path: 'src/a.ts',
+      staged: false,
+      original: { title: 'HEAD', text: 'old' },
+      modified: { title: 'index', text: 'new' },
+    })
+  })
+
+  it('shows the loading pane until the read lands, and the editor after', async () => {
+    const pending = deferred<GitDiffResult>()
+    const h = open({ status: oneUnstaged, diff: () => pending.promise })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+
+    expect(h.view.el.querySelector('.viewer-loading')).not.toBeNull()
+    expect(h.diffEditors[0]?.shown).toBeNull()
+
+    pending.resolve(loadedDiff)
+    await tick()
+    expect(h.view.el.querySelector('.viewer-loading')).toBeNull()
+    expect(h.diffEditors[0]?.shown?.modified.text).toBe('new')
+  })
+
+  /**
+   * `DiffPane.swift:91-94`: git rewrites `.git/` on every operation, so a reset here would blank the
+   * pane on each one. The previous diff stays up until the new read returns.
+   */
+  it('keeps the diff on screen while a files:changed reload runs', async () => {
+    const second = deferred<GitDiffResult>()
+    let call = 0
+    const h = open({
+      status: oneUnstaged,
+      diff: () => (call++ === 0 ? Promise.resolve(loadedDiff) : second.promise),
+    })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+
+    h.fireChanged('w1', { paths: null, treeChanged: false })
+    await tick()
+    expect(h.view.el.querySelector('.viewer-loading')).toBeNull()
+    expect(h.diffEditors[0]?.shown?.original.text).toBe('old')
+
+    second.resolve({ ...loadedDiff, original: { title: 'HEAD', text: 'older' } })
+    await tick()
+    expect(h.diffEditors[0]?.shown?.original.text).toBe('older')
+  })
+
+  /** The other half of the same rule: a different source is a different diff, so it starts empty. */
+  it('resets to the loading pane when the side changes', async () => {
+    const staged = deferred<GitDiffResult>()
+    const h = open({
+      status: () => Promise.resolve({ ...cleanStatus, staged: [entry()], unstaged: [entry()] }),
+      diff: (_status, isStaged) => (isStaged ? staged.promise : Promise.resolve(loadedDiff)),
+    })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    expect(h.diffEditors[0]?.shown?.original.text).toBe('old')
+
+    h.view.openDiff('src/a.ts', true)
+    await tick()
+    expect(h.view.el.querySelector('.viewer-loading')).not.toBeNull()
+    expect(h.diffEditors[0]?.shown).toBeNull()
+    expect(titles(h.view)).toEqual(['a.ts (staged)'])
+  })
+
+  it('resets when the file changes too', async () => {
+    const other = deferred<GitDiffResult>()
+    const h = open({
+      status: () => Promise.resolve(statusWith('unstaged', [entry(), entry({ path: 'src/b.ts' })])),
+      diff: (status) => (status.path === 'src/b.ts' ? other.promise : Promise.resolve(loadedDiff)),
+    })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    h.view.openDiff('src/b.ts', false)
+    await tick()
+
+    expect(h.view.el.querySelector('.viewer-loading')).not.toBeNull()
+    expect(h.diffEditors[0]?.shown).toBeNull()
+  })
+
+  /**
+   * Ruling P4-R14. The tab carries only a path and a side, so the entry handed to `git:diff` comes
+   * from a fresh status read every time — a remembered one would still say "modified" after the file
+   * was renamed, and its stale `originalPath` would read the wrong blob.
+   */
+  it('looks the status entry up again on every load', async () => {
+    let renamed = false
+    const h = open({
+      status: () =>
+        Promise.resolve(
+          statusWith('unstaged', [
+            renamed ? entry({ kind: 'renamed', originalPath: 'src/was.ts' }) : entry(),
+          ]),
+        ),
+      diff: () => Promise.resolve(loadedDiff),
+    })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    expect(h.diffCalls).toEqual([{ status: entry(), staged: false }])
+
+    renamed = true
+    h.fireChanged('w1', { paths: null, treeChanged: false })
+    await tick()
+    expect(h.statusCalls).toEqual(['w1', 'w1'])
+    expect(h.diffCalls[1]?.status).toEqual(entry({ kind: 'renamed', originalPath: 'src/was.ts' }))
+  })
+
+  it('passes the side the tab names, not the side the entry happens to sit on', async () => {
+    const h = open({ status: () => Promise.resolve(statusWith('staged', [entry()])) })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', true)
+    await tick()
+    expect(h.diffCalls[0]?.staged).toBe(true)
+  })
+
+  it('shows the no-changes state, and asks for no diff, once the path leaves that side', async () => {
+    const h = open({ status: () => Promise.resolve(statusWith('unstaged', [])) })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+
+    expect(textOf(h.view, '.viewer-message__title')).toBe('No Changes')
+    expect(textOf(h.view, '.viewer-message__detail')).toBe('a.ts has no unstaged changes.')
+    expect(h.diffCalls).toEqual([])
+  })
+
+  it('says which side has no changes', async () => {
+    const h = open({ status: () => Promise.resolve(statusWith('unstaged', [entry()])) })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', true)
+    await tick()
+    expect(textOf(h.view, '.viewer-message__detail')).toBe('a.ts has no staged changes.')
+  })
+
+  /** A failed status read reports empty groups too, so reading it as "no changes" would be a lie. */
+  it('reports a failure rather than a clean side when the status read itself failed', async () => {
+    const h = open({ status: () => Promise.resolve({ ...cleanStatus, statusUnreadable: true }) })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    expect(textOf(h.view, '.viewer-message__title')).toBe('Diff Unavailable')
+  })
+
+  it('shows git’s own message when the diff fails, not a generic one', async () => {
+    const h = open({
+      status: oneUnstaged,
+      diff: () => Promise.resolve({ kind: 'error', message: 'fatal: bad object HEAD' }),
+    })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    expect(textOf(h.view, '.viewer-message__title')).toBe('Diff Unavailable')
+    expect(textOf(h.view, '.viewer-message__detail')).toBe('fatal: bad object HEAD')
+  })
+
+  it('names the file in the binary and too-large states', async () => {
+    const binary = open({ status: oneUnstaged, diff: () => Promise.resolve({ kind: 'binary' }) })
+    binary.view.show(workspace())
+    binary.view.openDiff('src/a.ts', false)
+    await tick()
+    expect(textOf(binary.view, '.viewer-message__title')).toBe('Binary File')
+    expect(textOf(binary.view, '.viewer-message__detail')).toContain('a.ts')
+
+    const big = open({ status: oneUnstaged, diff: () => Promise.resolve({ kind: 'tooLarge' }) })
+    big.view.show(workspace())
+    big.view.openDiff('src/a.ts', false)
+    await tick()
+    expect(textOf(big.view, '.viewer-message__title')).toBe('Diff Too Large')
+  })
+
+  it('closes without a prompt — a diff is never dirty — and lets the models go', async () => {
+    const h = open({ status: oneUnstaged, diff: () => Promise.resolve(loadedDiff) })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    expect(h.diffEditors[0]?.shown).not.toBeNull()
+
+    click(h.view, '.tab__close')
+    await tick()
+    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(titles(h.view)).toEqual([])
+    expect(h.diffEditors[0]?.shown).toBeNull()
+  })
+
+  it('lets the models go when a file tab takes over, and gets them back on the way in again', async () => {
+    const h = open({
+      status: oneUnstaged,
+      diff: () => Promise.resolve(loadedDiff),
+      reads: { '/root/b.ts': { kind: 'text', text: 'x' } },
+    })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    h.view.openPinned('/root/b.ts')
+    await tick()
+    expect(h.diffEditors[0]?.shown).toBeNull()
+
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    expect(h.diffEditors[0]?.shown?.original.text).toBe('old')
+  })
+
+  it('lets them go on a workspace switch, and disposes the editor with the view', async () => {
+    const h = open({ status: oneUnstaged, diff: () => Promise.resolve(loadedDiff) })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+
+    h.view.show(workspace('w2'))
+    await tick()
+    expect(h.diffEditors[0]?.shown).toBeNull()
+
+    h.view.dispose()
+    expect(h.diffEditors[0]?.disposeCount).toBe(1)
+  })
+
+  // `snapshot` drops diff tabs, so one in a stored set was hand-written; opening a document for it
+  // would read a path that does not exist.
+  it('never opens a document for a diff url a restore hands it', async () => {
+    const h = open({ status: oneUnstaged, diff: () => Promise.resolve(loadedDiff) })
+    h.view.show(workspace())
+    h.view.restore('w1', {
+      openFiles: [{ url: 'stewardx-diff:staged:src/a.ts', isPreview: false }],
+      activeURL: null,
+    })
+    await tick()
+    expect(h.readCalls).toEqual([])
+  })
+
+  it('reports no diff tab to the tab persistence', async () => {
+    const snapshots: TabsSnapshot[] = []
+    const h = open({ status: oneUnstaged, diff: () => Promise.resolve(loadedDiff) })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    snapshots.push(h.view.tabsSnapshot())
+    expect(snapshots[0]).toEqual({ openFiles: [], activeURL: null })
   })
 })

@@ -122,6 +122,7 @@ function stubApi(stubs: Stubs): StewardXApi {
         stubs.writes.push({ kind: 'discard', workspaceID, status, staged })
         return stubs.writeAnswer()
       },
+      diff: () => Promise.resolve({ kind: 'empty' as const }),
     },
   }
 }

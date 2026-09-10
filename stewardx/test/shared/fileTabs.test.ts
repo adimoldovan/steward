@@ -13,6 +13,7 @@ import {
   snapshot,
   type TabsState,
 } from '../../src/shared/fileTabs.ts'
+import { diffTabURL } from '../../src/shared/diffTab.ts'
 
 const keepNever = () => false
 const keepAlways = () => true
@@ -199,6 +200,19 @@ describe('displayTitle', () => {
   it('does not disambiguate when the parent is empty or root', () => {
     expect(displayTitle('/README.md', ['/README.md', '/nested/README.md'])).toBe('README.md')
   })
+
+  // `DiffSource.title` (survey-diff §8): the two sides of one file have to read as two tabs.
+  it('names the side a diff tab shows', () => {
+    expect(displayTitle(diffTabURL('src/a.txt', true), [])).toBe('a.txt (staged)')
+    expect(displayTitle(diffTabURL('src/a.txt', false), [])).toBe('a.txt (unstaged)')
+  })
+
+  // The suffix already tells the diff apart from the file, so pulling the file tab's parent
+  // directory in as well would be noise on a title that never collided.
+  it('leaves a file tab alone when only a diff of the same name is also open', () => {
+    const open = ['/repo/src/a.txt', diffTabURL('src/a.txt', true)]
+    expect(displayTitle('/repo/src/a.txt', open)).toBe('a.txt')
+  })
 })
 
 describe('persistence', () => {
@@ -214,6 +228,22 @@ describe('persistence', () => {
 
     const restored = restore(emptyTabs, snap)
     expect(restored).toEqual(built)
+  })
+
+  /**
+   * A persisted diff would come back naming a change that may well have been committed since, and
+   * the replay would open a document for a url that is not a path.
+   */
+  it('drops diff tabs, and the active url when it names one', () => {
+    const withDiff = openInNewTab(openInNewTab(emptyTabs, '/a.ts'), diffTabURL('src/a.txt', true))
+    const snap = snapshot(withDiff)
+    expect(snap.openFiles).toEqual([{ url: '/a.ts', isPreview: false }])
+    expect(snap.activeURL).toBeNull()
+  })
+
+  it('keeps a file active when the diff it drops was not the active tab', () => {
+    const built = openInNewTab(openInNewTab(emptyTabs, diffTabURL('src/a.txt', false)), '/a.ts')
+    expect(snapshot(built)).toEqual({ openFiles: [{ url: '/a.ts', isPreview: false }], activeURL: '/a.ts' })
   })
 
   it('is a no-op when any tab is already open', () => {

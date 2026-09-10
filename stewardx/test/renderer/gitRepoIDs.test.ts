@@ -91,6 +91,7 @@ function stubApi(stubs: Stubs): StewardXApi {
       stage: () => Promise.resolve({ ok: true }),
       unstage: () => Promise.resolve({ ok: true }),
       discard: () => Promise.resolve({ ok: true }),
+      diff: () => Promise.resolve({ kind: 'empty' as const }),
     },
   }
 }
@@ -132,8 +133,16 @@ class FakeResizeObserver {
   disconnect(): void {}
 }
 
-function fakeViewer(): { createEditor: () => FakeEditor; createBuffer: (path: string, text: string) => FakeBuffer } {
-  return { createEditor: () => new FakeEditor(), createBuffer: (_path, text) => new FakeBuffer(text) }
+function fakeViewer(): {
+  createEditor: () => FakeEditor
+  createDiffEditor: () => FakeEditor
+  createBuffer: (path: string, text: string) => FakeBuffer
+} {
+  return {
+    createEditor: () => new FakeEditor(),
+    createDiffEditor: () => new FakeEditor(),
+    createBuffer: (_path, text) => new FakeBuffer(text),
+  }
 }
 
 /** Every store a test builds, disposed in `afterEach` regardless of whether the test disposed it itself. */

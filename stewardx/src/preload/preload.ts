@@ -5,6 +5,7 @@ import type { FileContents, ListResult, PathKind, WatchSignal, WriteResult } fro
 import type { GitWriteOutcome } from '../main/gitWrite.ts'
 import type { MenuChannel } from '../main/menu.ts'
 import type { TabsSnapshot } from '../shared/fileTabs.ts'
+import type { GitDiffResult } from '../shared/gitDiff.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import type { SessionKey, TerminalState } from '../shared/session.ts'
 
@@ -141,6 +142,14 @@ const api = {
       ipcRenderer.invoke('git:unstage', workspaceID, path),
     discard: (workspaceID: string, status: GitFileStatus, staged: boolean): Promise<GitWriteOutcome> =>
       ipcRenderer.invoke('git:discard', workspaceID, status, staged),
+    /**
+     * The two full texts one row's diff editor is handed — never a patch. `status` is the *current*
+     * entry from a fresh `status` read, not one remembered when the tab was opened (ruling P4-R14):
+     * only the live entry carries a rename's `originalPath`, which is the one field the path alone
+     * cannot rebuild.
+     */
+    diff: (workspaceID: string, status: GitFileStatus, staged: boolean): Promise<GitDiffResult> =>
+      ipcRenderer.invoke('git:diff', workspaceID, status, staged),
   },
 }
 

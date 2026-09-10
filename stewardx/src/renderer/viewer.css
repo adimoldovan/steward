@@ -88,7 +88,8 @@
   min-height: 0;
 }
 
-.editor-pane {
+.editor-pane,
+.diff-editor-pane {
   flex: 1;
   min-width: 0;
   min-height: 0;

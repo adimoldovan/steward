@@ -1,4 +1,5 @@
 import { h, type View } from './dom.ts'
+import { diffTabURL, isDiffTab, parseDiffTab } from '../shared/diffTab.ts'
 import { displayName } from '../shared/filePath.ts'
 import { MAX_EDITABLE_BYTES } from '../shared/fileTree.ts'
 import {
@@ -27,6 +28,8 @@ import {
 } from '../shared/fileTabClose.ts'
 import { DocumentStore, type CreateBuffer, type DocumentState, type FileDocument, type SaveOutcome } from './documents.ts'
 import { TabBarView } from './tabBar.ts'
+import type { DiffDisplay } from './diffEditor.ts'
+import type { GitDiffResult } from '../shared/gitDiff.ts'
 import {
   alertElement,
   closeConfirmAlert,
@@ -74,6 +77,8 @@ export type Route =
   | { readonly kind: 'image'; readonly path: string; readonly mediaType: string }
   | { readonly kind: 'pdf'; readonly path: string }
   | { readonly kind: 'external'; readonly path: string }
+  /** A diff tab. `result` is `null` while the read that will fill it is still in flight. */
+  | { readonly kind: 'diff'; readonly url: string; readonly result: GitDiffResult | null }
 
 /**
  * Steward's routing order, hoisted out of the view so the whole table is testable without a DOM —
@@ -90,8 +95,13 @@ export function route(
   activePath: string | null,
   pathKind: PathKind | null,
   documentState: DocumentState | null,
+  diffResult: GitDiffResult | null = null,
 ): Route {
   if (activePath === null) return { kind: 'empty' }
+  // Ahead of both lookups below, because neither can answer for a diff: its url is not a path on
+  // disk, so the stat would report `missing` and the store would hold nothing. Steward branches on
+  // the tab kind alone here too (`FileViewerView.swift:293-308`).
+  if (isDiffTab(activePath)) return { kind: 'diff', url: activePath, result: diffResult }
   if (pathKind === 'missing') return { kind: 'empty' }
   if (pathKind === 'directory') return { kind: 'folder', path: activePath }
   if (pathKind === null || documentState === null) return { kind: 'loading', path: activePath }
@@ -143,9 +153,16 @@ export interface ViewerEditor extends View {
   show(document: FileDocument | null): void
 }
 
+/** The same arrangement for the diff editor: injected, so the routing stays testable without Monaco. */
+export interface ViewerDiffEditor extends View {
+  show(diff: DiffDisplay | null): void
+}
+
 export interface FileViewerOptions {
   /** Called once, with the persisted app-wide word-wrap setting. Never called again — one editor per column (ruling T3-R8). */
   readonly createEditor: (wordWrap: boolean) => ViewerEditor
+  /** Built alongside the editor, from the same one read of the setting, and just as long-lived. */
+  readonly createDiffEditor: (wordWrap: boolean) => ViewerDiffEditor
   readonly createBuffer: CreateBuffer
   /** Defaults to the system clipboard; overridable so tests don't need a real one. */
   readonly copyToClipboard?: (text: string) => void
@@ -225,8 +242,18 @@ export class FileViewerView implements View {
   private closeState: CloseState = emptyCloseState
 
   private editor: ViewerEditor | null = null
+  private diffEditor: ViewerDiffEditor | null = null
   private pane: Pane | null = null
   private paneKey: string | null = null
+
+  /**
+   * The diff showing, the `workspace + tab url` it belongs to, and the guard that keeps a slow read
+   * out of the diff that replaced it. `diffResult` is deliberately *not* cleared on a reload — see
+   * `syncDiff`.
+   */
+  private diffResult: GitDiffResult | null = null
+  private diffSource: string | null = null
+  private diffGeneration = 0
 
   /**
    * The current selection's stat, and only the current selection's — one answer, replaced, never a
@@ -282,6 +309,7 @@ export class FileViewerView implements View {
       .then((wordWrap) => {
         if (this.disposed) return
         this.editor = this.options.createEditor(wordWrap)
+        this.diffEditor = this.options.createDiffEditor(wordWrap)
         this.render()
       })
 
@@ -300,6 +328,7 @@ export class FileViewerView implements View {
     // document, and should not be left pointing at a model in a store this view is no longer
     // rendering.
     this.editor?.show(null)
+    this.diffEditor?.show(null)
     this.storeUnsubscribe?.()
     this.storeUnsubscribe = null
     this.store = null
@@ -310,6 +339,9 @@ export class FileViewerView implements View {
     this.activeStat = null
     this.statGeneration += 1
     this.previewGeneration += 1
+    this.diffGeneration += 1
+    this.diffSource = null
+    this.diffResult = null
     if (workspace !== null) {
       const store = this.stores.get(workspace.id) ?? new DocumentStore(workspace.id, this.options.createBuffer)
       this.stores.set(workspace.id, store)
@@ -330,6 +362,20 @@ export class FileViewerView implements View {
     this.refreshStat()
   }
 
+  /**
+   * A click in the changed-files pane. The diff takes the one preview slot exactly as a file does —
+   * Steward's `FileTabs.openDiff` calls the same `replacePreview` (survey-diff §8) — but nothing
+   * here opens a document: a diff tab never reaches the store, so it can never be dirty.
+   */
+  openDiff(path: string, staged: boolean): void {
+    const store = this.store
+    if (store === null || this.alert !== null) return
+    const { state, displaced } = replacePreview(this.tabs, diffTabURL(path, staged), (url) => store.isDirty(url))
+    this.tabs = state
+    if (displaced !== null) store.forget(displaced)
+    this.refreshStat()
+  }
+
   /** What `onTabsChanged` last reported, for a caller that needs to ask rather than wait to be told. */
   tabsSnapshot(): TabsSnapshot {
     return tabsSnapshot(this.tabs)
@@ -347,7 +393,9 @@ export class FileViewerView implements View {
     const next = restoreTabs(this.tabs, snapshot)
     if (next === this.tabs) return
     this.tabs = next
-    for (const tab of next.tabs) store.open(tab.url)
+    // `snapshot` drops diff tabs, so one here came from a hand-edited config; opening a document
+    // for its url would read a path that does not exist.
+    for (const tab of next.tabs) if (!isDiffTab(tab.url)) store.open(tab.url)
     this.refreshStat()
   }
 
@@ -377,6 +425,7 @@ export class FileViewerView implements View {
     this.revokePreview()
     this.tabBar.dispose()
     this.editor?.dispose()
+    this.diffEditor?.dispose()
     this.el.remove()
   }
 
@@ -534,6 +583,15 @@ export class FileViewerView implements View {
     // A stale answer for a path that is no longer shown must not survive into the next route.
     if (this.activeStat !== null && this.activeStat.path !== path) this.activeStat = null
     const generation = ++this.statGeneration
+    if (path !== null && isDiffTab(path)) {
+      this.syncDiff(path, workspaceID)
+      this.render()
+      return
+    }
+    // Leaving a diff tab drops its source, so coming back to it starts from the loading state
+    // rather than from a diff that may be minutes old — Steward's `.id(source)` rebuild.
+    this.diffSource = null
+    this.diffResult = null
     if (path !== null && workspaceID !== null) {
       void window.stewardx.files
         .pathKind(workspaceID, path)
@@ -544,6 +602,63 @@ export class FileViewerView implements View {
           this.render()
         })
     }
+    this.render()
+  }
+
+  /**
+   * Starts the read for the active diff tab. A **change of source** — a different file, or the other
+   * side of the index — resets to the loading state, the way Steward's `.id(source)` rebuilds the
+   * pane. The **same** source again does not: `files:changed` fires constantly because git rewrites
+   * `.git/` on every operation, and blanking the pane on each one would flash it (`DiffPane.swift:91-94`).
+   */
+  private syncDiff(url: string, workspaceID: string | null): void {
+    const generation = ++this.diffGeneration
+    if (workspaceID === null) {
+      this.diffSource = null
+      this.diffResult = null
+      return
+    }
+    const source = `${workspaceID} ${url}`
+    if (source !== this.diffSource) {
+      this.diffSource = source
+      this.diffResult = null
+    }
+    void this.loadDiff(url, workspaceID, generation)
+  }
+
+  /**
+   * Ruling P4-R14: the tab carries a path and a side, never a `GitFileStatus`, so the *current*
+   * entry is looked up on every load. A remembered one would go stale the moment the reader stages
+   * or unstages, and a stale `originalPath` reads the wrong blob.
+   */
+  private async loadDiff(url: string, workspaceID: string, generation: number): Promise<void> {
+    const ref = parseDiffTab(url)
+    if (ref === null) return
+    const status = await window.stewardx.git.status(workspaceID).catch(() => null)
+    if (this.disposed || generation !== this.diffGeneration) return
+    // A failed read is not a clean tree: both report empty groups, and only checking this first
+    // tells them apart (survey-status §7).
+    if (status === null || status.statusUnreadable) {
+      this.setDiffResult({ kind: 'error', message: 'Could not read diff: git status failed.' })
+      return
+    }
+    const side = ref.staged ? status.staged : status.unstaged
+    const entry = side.find((candidate) => candidate.path === ref.path)
+    // Staged, unstaged or discarded since the tab was opened: there is no diff on this side any
+    // more, and the last one read would be a lie.
+    if (entry === undefined) {
+      this.setDiffResult({ kind: 'empty' })
+      return
+    }
+    const result = await window.stewardx.git
+      .diff(workspaceID, entry, ref.staged)
+      .catch((): GitDiffResult => ({ kind: 'error', message: 'Could not read diff: the request failed.' }))
+    if (this.disposed || generation !== this.diffGeneration) return
+    this.setDiffResult(result)
+  }
+
+  private setDiffResult(result: GitDiffResult): void {
+    this.diffResult = result
     this.render()
   }
 
@@ -561,14 +676,19 @@ export class FileViewerView implements View {
     const active = this.tabs.active
     const activeDocument = active === null ? undefined : store?.get(active)
     const stat = this.activeStat !== null && this.activeStat.path === active ? this.activeStat.kind : null
-    const next = route(active, stat, activeDocument?.state ?? null)
+    const next = route(active, stat, activeDocument?.state ?? null, this.diffResult)
 
     // The editor branch is keyed on the editor's existence rather than on the route, because the
     // route cannot see that the word-wrap setting has not arrived yet and the pane must be rebuilt
     // when it does. Every other branch is keyed on its own contents, so a re-render while a file
     // is still loading keeps the same pane — and with it the spinner's delay, which restarting
     // would postpone for ever.
-    const key = next.kind === 'editor' ? `editor:${this.editor === null ? 'pending' : 'ready'}` : JSON.stringify(next)
+    const key =
+      next.kind === 'editor'
+        ? `editor:${this.editor === null ? 'pending' : 'ready'}`
+        : next.kind === 'diff'
+          ? this.diffPaneKey(next)
+          : JSON.stringify(next)
     if (key !== this.paneKey) {
       this.paneKey = key
       this.clearPane()
@@ -579,6 +699,7 @@ export class FileViewerView implements View {
     // a tab closed while an image is showing disposes its Monaco model, and an editor still
     // holding that model is holding a disposed one.
     this.editor?.show(next.kind === 'editor' ? activeDocument ?? null : null)
+    this.diffEditor?.show(next.kind === 'diff' ? this.diffDisplay(next) : null)
     this.renderAlert()
   }
 
@@ -606,6 +727,66 @@ export class FileViewerView implements View {
         return this.binaryPane(next.path, 'pdf', 'application/pdf')
       case 'external':
         return staticPane(this.externalPane(next.path))
+      case 'diff':
+        return this.diffPane(next)
+    }
+  }
+
+  /**
+   * Never the diff texts themselves: they can be megabytes and this is computed on every render,
+   * which is why the diff branch is keyed by hand rather than stringified like the rest.
+   */
+  private diffPaneKey(next: Extract<Route, { kind: 'diff' }>): string {
+    const result = next.result
+    if (result === null) return `diff:${next.url}:loading`
+    if (result.kind === 'error') return `diff:${next.url}:error:${result.message}`
+    if (result.kind === 'diff') return `diff:${next.url}:diff:${this.diffEditor === null ? 'pending' : 'ready'}`
+    return `diff:${next.url}:${result.kind}`
+  }
+
+  /** The two texts the diff editor is handed, or `null` for every state that shows a message instead. */
+  private diffDisplay(next: Extract<Route, { kind: 'diff' }>): DiffDisplay | null {
+    const result = next.result
+    const ref = parseDiffTab(next.url)
+    const workspaceID = this.workspace?.id ?? null
+    if (result === null || result.kind !== 'diff' || ref === null || workspaceID === null) return null
+    return {
+      workspaceID,
+      path: ref.path,
+      staged: ref.staged,
+      original: result.original,
+      modified: result.modified,
+    }
+  }
+
+  private diffPane(next: Extract<Route, { kind: 'diff' }>): Pane {
+    const ref = parseDiffTab(next.url)
+    const name = ref === null ? next.url : displayName(ref.path)
+    const side = ref?.staged === true ? 'staged' : 'unstaged'
+    const result = next.result
+    if (result === null) return this.loadingPane()
+    switch (result.kind) {
+      case 'diff': {
+        const editor = this.diffEditor
+        if (editor === null) return staticPane(h('div', { class: 'viewer-pane' }))
+        // Detached, never disposed — the same arrangement the editor branch above uses.
+        return { el: editor.el, dispose: () => editor.el.remove() }
+      }
+      // `DiffPane.swift:119-124`, verbatim.
+      case 'empty':
+        return staticPane(messagePane('No Changes', `${name} has no ${side} changes.`))
+      case 'binary':
+        return staticPane(messagePane('Binary File', `${name} is binary, so there is no text diff to show.`))
+      case 'tooLarge':
+        return staticPane(
+          messagePane(
+            'Diff Too Large',
+            `${name} is over the ${formatBytes(MAX_EDITABLE_BYTES)} editor limit, so its diff isn’t shown here.`,
+          ),
+        )
+      // git's own message, not a generic one, so the failure is diagnosable (`DiffPane.swift:125-132`).
+      case 'error':
+        return staticPane(messagePane('Diff Unavailable', result.message))
     }
   }
 

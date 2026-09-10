@@ -1,3 +1,4 @@
+import { isDiffTab, parseDiffTab } from './diffTab.ts'
 import { displayName, standardize } from './filePath.ts'
 
 /**
@@ -115,8 +116,15 @@ export function close(state: TabsState, url: string): TabsState {
  * shares the same base name — one level only, and never when the parent is the root or empty.
  */
 export function displayTitle(url: string, openURLs: readonly string[]): string {
+  // `DiffSource.title` (survey-diff §8): the file name plus which side, so a file's two diffs read
+  // as different tabs. The side is spelled the way the pane's own groups and Steward's empty-state
+  // message spell it. A diff never takes part in the parent-directory disambiguation below — the
+  // suffix already tells it apart from the file tab for the same path.
+  const ref = parseDiffTab(url)
+  if (ref !== null) return `${displayName(ref.path)} (${ref.staged ? 'staged' : 'unstaged'})`
+
   const base = displayName(url)
-  const collides = openURLs.some((other) => other !== url && displayName(other) === base)
+  const collides = openURLs.some((other) => other !== url && !isDiffTab(other) && displayName(other) === base)
   if (!collides) return base
 
   const components = standardize(url)
@@ -132,8 +140,17 @@ export interface TabsSnapshot {
   readonly activeURL: string | null
 }
 
+/**
+ * Diff tabs are dropped: a persisted one would come back naming a change that may well have been
+ * committed since, and `restore` would open a tab for a diff of nothing. The active url goes with
+ * them when it names one, so a restore is never asked to activate a tab it was not given.
+ */
 export function snapshot(state: TabsState): TabsSnapshot {
-  return { openFiles: state.tabs, activeURL: state.active }
+  const active = state.active
+  return {
+    openFiles: state.tabs.filter((tab) => !isDiffTab(tab.url)),
+    activeURL: active !== null && isDiffTab(active) ? null : active,
+  }
 }
 
 /**

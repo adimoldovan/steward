@@ -1,4 +1,5 @@
 import { h } from './dom.ts'
+import { DiffEditorView } from './diffEditor.ts'
 import { createMonacoBuffer, EditorView } from './editor.ts'
 import { GitRepoIDStore } from './gitRepoIDs.ts'
 import { SidebarView } from './sidebar.ts'
@@ -23,6 +24,7 @@ const gitRepoIDs = new GitRepoIDStore()
  * editor's setting and nothing else's.
  */
 let editor: EditorView | null = null
+let diffEditor: DiffEditorView | null = null
 
 const columns = new WorkspaceColumnsView({
   terminals: panes,
@@ -30,6 +32,10 @@ const columns = new WorkspaceColumnsView({
     createEditor: (wordWrap) => {
       editor = new EditorView(wordWrap)
       return editor
+    },
+    createDiffEditor: (wordWrap) => {
+      diffEditor = new DiffEditorView(wordWrap)
+      return diffEditor
     },
     createBuffer: createMonacoBuffer,
   },
@@ -40,6 +46,10 @@ const sidebar = new SidebarView((workspace) => columns.show(workspace), gitRepoI
 
 window.stewardx.menu.on('menu:focusClaude', () => panes.focusPane('claude'))
 window.stewardx.menu.on('menu:focusShell', () => panes.focusPane('shell'))
-window.stewardx.menu.on('menu:toggleWordWrap', (wrap) => editor?.setWordWrap(wrap))
+// App-wide, and the diff pane reads the same setting as the file editor (survey-diff §7).
+window.stewardx.menu.on('menu:toggleWordWrap', (wrap) => {
+  editor?.setWordWrap(wrap)
+  diffEditor?.setWordWrap(wrap)
+})
 
 document.getElementById('root')!.append(h('div', { class: 'app-layout' }, sidebar.el, columns.el))

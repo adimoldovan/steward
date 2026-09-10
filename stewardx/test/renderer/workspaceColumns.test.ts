@@ -11,6 +11,7 @@ import type { DirectoryEntry, ListResult, WatchSignal } from '../../src/main/fil
 import type { MenuChannel } from '../../src/main/menu.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
 import type { TabsSnapshot } from '../../src/shared/fileTabs.ts'
+import type { GitFileStatus, WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 
 const WIDTH = 1600
@@ -70,6 +71,10 @@ interface Stubs {
   gitRepoIDs: string[]
   holdGitRepos: boolean
   releaseGitRepos: (() => void) | null
+  /** What `git:status` answers — the changed-files pane's rows, and the diff loader's own lookup. */
+  gitStatus: WorkspaceGitStatus
+  /** Every `git:diff` the viewer made on the pane's behalf. */
+  readonly diffCalls: Array<{ status: GitFileStatus; staged: boolean }>
 }
 
 const tree: Record<string, DirectoryEntry[]> = {
@@ -98,6 +103,16 @@ function makeStubs(): Stubs {
     gitRepoIDs: [],
     holdGitRepos: false,
     releaseGitRepos: null,
+    gitStatus: {
+      repositoryRoot: null,
+      branch: { type: 'unknown' },
+      aheadCount: 0,
+      behindCount: 0,
+      staged: [],
+      unstaged: [],
+      statusUnreadable: false,
+    },
+    diffCalls: [],
   }
   return stubs
 }
@@ -183,19 +198,18 @@ function stubApi(stubs: Stubs): StewardXApi {
       },
     },
     git: {
-      status: () =>
-        Promise.resolve({
-          repositoryRoot: null,
-          branch: { type: 'unknown' },
-          aheadCount: 0,
-          behindCount: 0,
-          staged: [],
-          unstaged: [],
-          statusUnreadable: false,
-        }),
+      status: () => Promise.resolve(stubs.gitStatus),
       stage: () => Promise.resolve({ ok: true }),
       unstage: () => Promise.resolve({ ok: true }),
       discard: () => Promise.resolve({ ok: true }),
+      diff: (_id, status, staged) => {
+        stubs.diffCalls.push({ status, staged })
+        return Promise.resolve({
+          kind: 'diff' as const,
+          original: { title: 'HEAD', text: 'old' },
+          modified: { title: 'worktree', text: 'new' },
+        })
+      },
     },
   } satisfies StewardXApi
 }
@@ -250,6 +264,7 @@ function mount(
     terminals: fakeTerminals(shown),
     viewer: {
       createEditor: () => new FakeEditor(),
+      createDiffEditor: () => new FakeEditor(),
       createBuffer: (path, text) => {
         const buffer = new FakeBuffer(text)
         buffers.set(path, buffer)
@@ -862,6 +877,38 @@ describe('the changed-files pane', () => {
     await tick()
     expect(view.el.querySelector('.changed-files')).not.toBeNull()
 
+    view.dispose()
+  })
+})
+
+describe('the changed-files pane and the viewer', () => {
+  it('opens the clicked row’s diff as a tab in the viewer column', async () => {
+    const stubs = makeStubs()
+    stubs.gitRepoIDs = ['a']
+    stubs.gitStatus = {
+      repositoryRoot: '/a',
+      branch: { type: 'named', name: 'main' },
+      aheadCount: 0,
+      behindCount: 0,
+      staged: [],
+      unstaged: [{ kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }],
+      statusUnreadable: false,
+    }
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = mount(stubs)
+    await tick()
+    view.show(workspace('a', '/a'))
+    await tick()
+
+    const row = view.el.querySelector('.changed-file-row')
+    if (!(row instanceof HTMLElement)) throw new Error('no changed-file row')
+    row.click()
+    await tick()
+
+    expect([...view.el.querySelectorAll('.tab__title')].map((el) => el.textContent)).toEqual(['one.txt (unstaged)'])
+    expect(stubs.diffCalls).toEqual([
+      { status: { kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }, staged: false },
+    ])
     view.dispose()
   })
 })

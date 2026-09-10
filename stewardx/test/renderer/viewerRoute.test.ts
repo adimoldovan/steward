@@ -3,6 +3,8 @@ import { formatBytes, imageTypeFor, route, type Route } from '../../src/renderer
 import { MAX_EDITABLE_BYTES } from '../../src/shared/fileTree.ts'
 import type { DocumentState } from '../../src/renderer/documents.ts'
 import type { PathKind } from '../../src/main/fileSystem.ts'
+import { diffTabURL } from '../../src/shared/diffTab.ts'
+import type { GitDiffResult } from '../../src/shared/gitDiff.ts'
 
 const text: DocumentState = { kind: 'text' }
 const loading: DocumentState = { kind: 'loading' }
@@ -115,5 +117,42 @@ describe('formatBytes', () => {
     expect(formatBytes(1000)).toBe('1.0 KB')
     expect(formatBytes(1_500_000)).toBe('1.5 MB')
     expect(formatBytes(MAX_EDITABLE_BYTES)).toBe('104.9 MB')
+  })
+})
+
+describe('route to a diff', () => {
+  const url = diffTabURL('src/a.txt', true)
+  const loaded: GitDiffResult = {
+    kind: 'diff',
+    original: { title: 'HEAD', text: 'old' },
+    modified: { title: 'index', text: 'new' },
+  }
+
+  it('waits with nothing loaded yet', () => {
+    expect(route(url, null, null)).toEqual<Route>({ kind: 'diff', url, result: null })
+  })
+
+  it('hands the loaded result on', () => {
+    expect(route(url, 'file', null, loaded)).toEqual<Route>({ kind: 'diff', url, result: loaded })
+  })
+
+  /**
+   * The branch has to come *before* the stat and the document lookups: a diff url is not a path on
+   * disk, so the stat says `missing` (which would route to the empty state) and the store, if it had
+   * ever been asked, holds nothing.
+   */
+  it('is decided by the tab kind alone, whatever the stat and the document say', () => {
+    expect(route(url, 'missing', null, loaded)).toEqual<Route>({ kind: 'diff', url, result: loaded })
+    expect(route(url, 'directory', text, loaded)).toEqual<Route>({ kind: 'diff', url, result: loaded })
+    expect(route(url, 'file', text, loaded)).toEqual<Route>({ kind: 'diff', url, result: loaded })
+  })
+
+  it('still shows nothing chosen when no tab is active, diff result or not', () => {
+    expect(route(null, 'file', null, loaded)).toEqual<Route>({ kind: 'empty' })
+  })
+
+  // A stale result belonging to a diff tab that is no longer active must not leak into a file tab.
+  it('ignores a diff result while a file tab is active', () => {
+    expect(route('/root/a.ts', 'file', text, loaded)).toEqual<Route>({ kind: 'editor' })
   })
 })

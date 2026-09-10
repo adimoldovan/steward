@@ -49,3 +49,12 @@ describe('viewer.css alert', () => {
     expect(ruleFor('.viewer-alert')).toContain('width: min(360px, 100%)')
   })
 })
+
+describe('viewer.css diff pane', () => {
+  // Monaco lays itself out against its container: an unsized one renders a zero-height editor.
+  it('gives the diff pane the whole column, as the file editor has', () => {
+    const rule = ruleFor('.diff-editor-pane')
+    expect(rule).toContain('flex: 1')
+    expect(rule).toContain('min-height: 0')
+  })
+})
