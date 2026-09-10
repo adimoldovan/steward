@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { parseGitStatus } from '../../src/shared/gitStatus.ts'
+import {
+  absolutePath,
+  directory,
+  displayName,
+  isDiffViewable,
+  isOpenable,
+  parseGitStatus,
+  type GitFileStatus,
+} from '../../src/shared/gitStatus.ts'
 
 /** UTF-8 encode a `-z` fixture string built with literal `\0`s, matching the Swift tests' shape. */
 function bytes(text: string): Uint8Array {
@@ -259,5 +267,114 @@ describe('parseGitStatus — ahead/behind counts', () => {
     expect(
       parseGitStatus(bytes('## behind...origin/behind [ahead 2, behind 3]\0')).behindCount,
     ).toBe(3)
+  })
+})
+
+describe('parseGitStatus — upstream split (fix round 1, review finding 1)', () => {
+  // A real branch name can never contain "...": git forbids consecutive dots in a single ref.
+  // So proving "split at the first ... " over "split at the last ..." needs a second "..." on
+  // the *upstream* side of the header — synthetic, not something real git would emit, but it's
+  // the only fixture shape that can tell `indexOf` and `lastIndexOf` apart.
+  it('splits the branch name at the first "..." even when a second one follows', () => {
+    expect(parseGitStatus(bytes('## a...b...c [ahead 1]\0')).branch).toEqual({ type: 'named', name: 'a' })
+  })
+})
+
+describe('parseGitStatus — unknown status code fallback (fix round 1, review finding 2)', () => {
+  // Git does not currently emit "S", but the parser's own comment says an unrecognized code must
+  // still show up as modified rather than being dropped or silently mis-typed.
+  it('an unrecognized staged code falls back to modified', () => {
+    const { staged } = parseGitStatus(bytes('S  submodule.txt\0'))
+    expect(staged.map((s) => s.kind)).toEqual(['modified'])
+  })
+
+  it('an unrecognized unstaged code falls back to modified', () => {
+    const { unstaged } = parseGitStatus(bytes(' S submodule.txt\0'))
+    expect(unstaged.map((s) => s.kind)).toEqual(['modified'])
+  })
+})
+
+const validFile: GitFileStatus = { kind: 'modified', path: 'sub/file.txt', originalPath: null, pathIsValid: true }
+const invalidFile: GitFileStatus = { ...validFile, pathIsValid: false }
+const deletedFile: GitFileStatus = { ...validFile, kind: 'deleted' }
+const untrackedDir: GitFileStatus = { kind: 'untracked', path: 'sub/newdir/', originalPath: null, pathIsValid: true }
+const rootFile: GitFileStatus = { kind: 'modified', path: 'file.txt', originalPath: null, pathIsValid: true }
+
+describe('isDiffViewable', () => {
+  it('is true for an ordinary valid, non-directory entry', () => {
+    expect(isDiffViewable(validFile)).toBe(true)
+  })
+
+  it('is false for a non-UTF-8 path', () => {
+    expect(isDiffViewable(invalidFile)).toBe(false)
+  })
+
+  it('is false for an untracked-directory (trailing-slash) entry', () => {
+    expect(isDiffViewable(untrackedDir)).toBe(false)
+  })
+
+  it('is true for a deleted file — its diff still renders the deletion', () => {
+    expect(isDiffViewable(deletedFile)).toBe(true)
+  })
+})
+
+describe('isOpenable', () => {
+  it('is true for an ordinary valid, non-directory, non-deleted entry', () => {
+    expect(isOpenable(validFile)).toBe(true)
+  })
+
+  it('is false for a deleted file even though its diff is viewable', () => {
+    expect(isOpenable(deletedFile)).toBe(false)
+  })
+
+  it('is false for a non-UTF-8 path', () => {
+    expect(isOpenable(invalidFile)).toBe(false)
+  })
+
+  it('is false for an untracked-directory entry', () => {
+    expect(isOpenable(untrackedDir)).toBe(false)
+  })
+})
+
+describe('displayName', () => {
+  it('is the last path component for a nested file', () => {
+    expect(displayName(validFile)).toBe('file.txt')
+  })
+
+  it('is the whole path for a root-level file', () => {
+    expect(displayName(rootFile)).toBe('file.txt')
+  })
+
+  it('trims the trailing slash of an untracked-directory entry before taking the last component', () => {
+    expect(displayName(untrackedDir)).toBe('newdir')
+  })
+})
+
+describe('directory', () => {
+  it('is the parent path for a nested file', () => {
+    expect(directory(validFile)).toBe('sub')
+  })
+
+  it('is null at the repo root', () => {
+    expect(directory(rootFile)).toBeNull()
+  })
+
+  it('trims the trailing slash of an untracked-directory entry before taking the parent', () => {
+    expect(directory(untrackedDir)).toBe('sub')
+  })
+
+  it('is the parent path two levels deep', () => {
+    const nested: GitFileStatus = { ...validFile, path: 'a/b/c.txt' }
+    expect(directory(nested)).toBe('a/b')
+  })
+})
+
+describe('absolutePath', () => {
+  it('joins the repository root and the repo-relative path', () => {
+    expect(absolutePath(validFile, '/Users/adi/code/repo')).toBe('/Users/adi/code/repo/sub/file.txt')
+  })
+
+  it('joins a root-level file directly under the root', () => {
+    expect(absolutePath(rootFile, '/Users/adi/code/repo')).toBe('/Users/adi/code/repo/file.txt')
   })
 })

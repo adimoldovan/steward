@@ -1,3 +1,5 @@
+import { displayName as lastPathComponent, standardize } from './filePath.ts'
+
 /**
  * Pure parser for `git --no-optional-locks status --porcelain=v1 -z --branch --untracked-files=all`
  * output. Ported from `GitStatusParser.swift`/`GitFileStatus.swift` (survey-status.md §3). Task 3
@@ -7,6 +9,11 @@
  * One entry point (`parseGitStatus`) rather than Swift's four separate static functions: Task 3
  * only has one read to hand over, and Task 4 (the two file groups) and Task 8 (branch + ahead/
  * behind badges) both need results from that same read, so one pass produces all of it.
+ *
+ * `GitFileStatus`'s Swift-side computed properties (`isOpenable`, `isDiffViewable`, `displayName`,
+ * `directory`, `url`) are ported below as plain functions over the model rather than as methods —
+ * `GitFileStatus` itself stays data-only for the structured clone. Task 4 (the rows) and Task 5
+ * (the context-menu gating) both consume them.
  */
 
 /** One half of a git `XY` status code, mapped the way `GitStatusParser.kind(for:)` does. */
@@ -205,4 +212,56 @@ export function parseGitStatus(output: Uint8Array): GitStatusResult {
   }
 
   return { staged, unstaged, branch, aheadCount, behindCount }
+}
+
+/** `path` with any trailing slash (an untracked-directory entry) dropped — shared by `displayName` and `directory`. */
+function trimTrailingSlash(path: string): string {
+  return path.endsWith('/') ? path.slice(0, -1) : path
+}
+
+/**
+ * Whether this entry's diff can be shown (`GitFileStatus.isDiffViewable`, f-175). False for a
+ * non-UTF-8 path (can't resolve to the real on-disk file) or an untracked-directory entry (a
+ * trailing-slash row git can't diff as a single file) — true otherwise, deleted files included,
+ * since `git diff` renders a deletion fine.
+ */
+export function isDiffViewable(status: GitFileStatus): boolean {
+  return status.pathIsValid && !status.path.endsWith('/')
+}
+
+/**
+ * Whether this entry's own file can be opened (`GitFileStatus.isOpenable`). Narrower than
+ * `isDiffViewable`: a deleted file has no on-disk source to open, even though its diff still
+ * does (f-175).
+ */
+export function isOpenable(status: GitFileStatus): boolean {
+  return isDiffViewable(status) && status.kind !== 'deleted'
+}
+
+/**
+ * The name to show in a row (`GitFileStatus.displayName`) — the last path component, with an
+ * untracked-directory's trailing slash trimmed first so the directory's own name shows rather
+ * than an empty component.
+ */
+export function displayName(status: GitFileStatus): string {
+  return lastPathComponent(trimTrailingSlash(status.path))
+}
+
+/**
+ * The containing directory of `path` (`GitFileStatus.directory`), or `null` at the repo root.
+ * Trailing slash trimmed like `displayName`.
+ */
+export function directory(status: GitFileStatus): string | null {
+  const components = standardize(trimTrailingSlash(status.path))
+  components.pop()
+  return components.length === 0 ? null : components.join('/')
+}
+
+/**
+ * The absolute path of this entry's file, resolved against the repository root
+ * (`GitFileStatus.url(under:)`). StewardX has no `URL` type, so this returns a plain path string;
+ * `standardize` (from `filePath.ts`) normalizes the root rather than a hand-rolled join.
+ */
+export function absolutePath(status: GitFileStatus, repositoryRoot: string): string {
+  return `/${standardize(repositoryRoot).join('/')}/${status.path}`
 }
