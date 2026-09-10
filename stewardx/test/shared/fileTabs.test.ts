@@ -45,6 +45,15 @@ describe('replacePreview', () => {
     expect(displaced).toBeNull()
   })
 
+  it('never consults keepDisplaced for a tab that is already open', () => {
+    const start = withTabs({ url: '/a.ts', isPreview: false }, { url: '/b.ts', isPreview: true })
+    const keepDisplaced = () => {
+      throw new Error('keepDisplaced must not be called when the url is already open')
+    }
+    expect(() => replacePreview(start, '/a.ts', keepDisplaced)).not.toThrow()
+    expect(() => replacePreview(start, '/b.ts', keepDisplaced)).not.toThrow()
+  })
+
   it('replaces the preview in place, preserving position, and returns the displaced url', () => {
     const start = withTabs({ url: '/a.ts', isPreview: false }, { url: '/b.ts', isPreview: true }, { url: '/c.ts', isPreview: false })
     const { state, displaced } = replacePreview(start, '/new.ts', keepNever)
@@ -102,7 +111,7 @@ describe('pin', () => {
     expect(pin(start, '/missing.ts')).toBe(start)
   })
 
-  it('unpins a preview tab in place and activates it', () => {
+  it('pins a preview tab in place and activates it', () => {
     const start = withTabs({ url: '/a.ts', isPreview: true })
     const state = pin(start, '/a.ts')
     expect(state.tabs).toEqual([{ url: '/a.ts', isPreview: false }])

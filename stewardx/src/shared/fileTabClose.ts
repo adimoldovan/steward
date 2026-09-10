@@ -9,14 +9,16 @@
  * defers a turn, an alert dismissal doesn't race a state write outside SwiftUI.
  */
 
-/** At most one of `pendingClose` / `pendingSaveConflict` is set at a time. */
+/**
+ * At most one alert is ever up at a time, so it's one field, not two independently-nullable
+ * ones: `kind` says which alert `url` belongs to.
+ */
 export interface CloseState {
-  readonly pendingClose: string | null
-  readonly pendingSaveConflict: string | null
+  readonly pending: { readonly kind: 'close' | 'saveConflict'; readonly url: string } | null
   readonly pendingBulk: readonly string[]
 }
 
-export const emptyCloseState: CloseState = { pendingClose: null, pendingSaveConflict: null, pendingBulk: [] }
+export const emptyCloseState: CloseState = { pending: null, pendingBulk: [] }
 
 export interface CloseResult {
   readonly state: CloseState
@@ -26,7 +28,8 @@ export interface CloseResult {
   readonly reportFailure: string | null
 }
 
-function noAction(state: CloseState): CloseResult {
+/** Nothing for the caller to close or report — only `state` may have changed. */
+function stateOnly(state: CloseState): CloseResult {
   return { state, toClose: [], reportFailure: null }
 }
 
@@ -34,43 +37,38 @@ function abortBulk(state: CloseState): CloseState {
   return { ...state, pendingBulk: [] }
 }
 
-/** Clears both pendings — every path that actually closes a tab goes through this first. */
-function clearPendings(state: CloseState): CloseState {
-  return { ...state, pendingClose: null, pendingSaveConflict: null }
-}
-
-function hasPending(state: CloseState): boolean {
-  return state.pendingClose !== null || state.pendingSaveConflict !== null
+function clearPending(state: CloseState): CloseState {
+  return { ...state, pending: null }
 }
 
 /** Pops the bulk queue, re-checking dirtiness on each entry: a file saved or closed while queued is dropped silently. */
-export function advanceBulk(state: CloseState, isDirty: (url: string) => boolean): CloseResult {
+function advanceBulk(state: CloseState, isDirty: (url: string) => boolean): CloseResult {
   let bulk = state.pendingBulk
   while (bulk.length > 0) {
     const [next, ...rest] = bulk
     if (next === undefined) break
     if (isDirty(next)) {
-      return noAction({ ...state, pendingClose: next, pendingBulk: rest })
+      return stateOnly({ ...state, pending: { kind: 'close', url: next }, pendingBulk: rest })
     }
     bulk = rest
   }
-  return noAction({ ...state, pendingBulk: [] })
+  return stateOnly({ ...state, pendingBulk: [] })
 }
 
-/** Ignored while either alert is already pending. Otherwise: dirty asks, clean closes now. */
+/** Ignored while an alert is already pending. Otherwise: dirty asks, clean closes now. */
 export function requestClose(state: CloseState, url: string, isDirty: boolean): CloseResult {
-  if (hasPending(state)) return noAction(state)
-  if (isDirty) return noAction({ ...state, pendingClose: url })
-  return { state: clearPendings(state), toClose: [url], reportFailure: null }
+  if (state.pending !== null) return stateOnly(state)
+  if (isDirty) return stateOnly({ ...state, pending: { kind: 'close', url } })
+  return { state, toClose: [url], reportFailure: null }
 }
 
-/** Ignored while either alert is already pending. Closes every clean file at once; queues the dirty ones and starts the prompts. */
+/** Ignored while an alert is already pending. Closes every clean file at once; queues the dirty ones and starts the prompts. */
 export function requestCloseMany(
   state: CloseState,
   urls: readonly string[],
   isDirty: (url: string) => boolean,
 ): CloseResult {
-  if (hasPending(state)) return noAction(state)
+  if (state.pending !== null) return stateOnly(state)
 
   const clean: string[] = []
   const dirty: string[] = []
@@ -85,8 +83,8 @@ export function requestCloseMany(
 
 /**
  * Save button on the close-confirmation alert. `written` closes and advances the bulk queue;
- * `conflict` opens the save-conflict alert instead, leaving the tab open; `failed` abandons the
- * bulk and reports the failure, leaving the tab open and dirty.
+ * `conflict` opens the save-conflict alert instead, leaving the tab open and the bulk queue
+ * untouched; `failed` abandons the bulk and reports the failure, leaving the tab open and dirty.
  */
 export function saveAndClose(
   state: CloseState,
@@ -94,16 +92,16 @@ export function saveAndClose(
   outcome: 'written' | 'conflict' | 'failed',
   isDirty: (url: string) => boolean,
 ): CloseResult {
-  const cleared: CloseState = { ...state, pendingClose: null }
+  const cleared = clearPending(state)
 
   if (outcome === 'conflict') {
-    return noAction({ ...cleared, pendingSaveConflict: url })
+    return stateOnly({ ...cleared, pending: { kind: 'saveConflict', url } })
   }
   if (outcome === 'failed') {
     return { state: abortBulk(cleared), toClose: [], reportFailure: url }
   }
 
-  const advanced = advanceBulk(clearPendings(cleared), isDirty)
+  const advanced = advanceBulk(cleared, isDirty)
   return { state: advanced.state, toClose: [url], reportFailure: null }
 }
 
@@ -113,18 +111,19 @@ export function dontSaveAndClose(
   url: string,
   isDirty: (url: string) => boolean,
 ): CloseResult {
-  const advanced = advanceBulk(clearPendings(state), isDirty)
+  const advanced = advanceBulk(clearPending(state), isDirty)
   return { state: advanced.state, toClose: [url], reportFailure: null }
 }
 
 /** Cancel on the close-confirmation alert: one cancel stops the whole bulk. */
 export function cancelClose(state: CloseState): CloseResult {
-  return noAction(abortBulk({ ...state, pendingClose: null }))
+  return stateOnly(abortBulk(clearPending(state)))
 }
 
 /**
  * Overwrite button on the save-conflict alert. `written` closes and advances the bulk queue;
- * `failed` abandons the bulk and reports the failure, leaving the tab open.
+ * `failed` abandons the bulk and reports the failure, leaving the tab open — and, like every
+ * other button, dismisses the alert that fired it either way.
  */
 export function overwriteAndClose(
   state: CloseState,
@@ -132,10 +131,11 @@ export function overwriteAndClose(
   outcome: 'written' | 'failed',
   isDirty: (url: string) => boolean,
 ): CloseResult {
+  const cleared = clearPending(state)
   if (outcome === 'failed') {
-    return { state: abortBulk(state), toClose: [], reportFailure: url }
+    return { state: abortBulk(cleared), toClose: [], reportFailure: url }
   }
-  const advanced = advanceBulk(clearPendings(state), isDirty)
+  const advanced = advanceBulk(cleared, isDirty)
   return { state: advanced.state, toClose: [url], reportFailure: null }
 }
 
@@ -145,11 +145,11 @@ export function discardChangesAndClose(
   url: string,
   isDirty: (url: string) => boolean,
 ): CloseResult {
-  const advanced = advanceBulk(clearPendings(state), isDirty)
+  const advanced = advanceBulk(clearPending(state), isDirty)
   return { state: advanced.state, toClose: [url], reportFailure: null }
 }
 
 /** Cancel on the save-conflict alert: one cancel stops the whole bulk. */
 export function cancelSaveConflict(state: CloseState): CloseResult {
-  return noAction(abortBulk({ ...state, pendingSaveConflict: null }))
+  return stateOnly(abortBulk(clearPending(state)))
 }

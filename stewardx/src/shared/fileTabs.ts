@@ -72,11 +72,10 @@ export function openInNewTab(state: TabsState, url: string): TabsState {
   return { ...withTab(state, url, (tab) => ({ ...tab, isPreview: false })), active: url }
 }
 
-/** No-op if `url` isn't open; otherwise unpins it in place and activates it. */
+/** No-op if `url` isn't open; otherwise pins it in place and activates it — same transform as opening it in a new tab. */
 export function pin(state: TabsState, url: string): TabsState {
-  const existing = state.tabs.find((tab) => tab.url === url)
-  if (existing === undefined) return state
-  return { ...withTab(state, url, (tab) => ({ ...tab, isPreview: false })), active: url }
+  if (!state.tabs.some((tab) => tab.url === url)) return state
+  return openInNewTab(state, url)
 }
 
 /** No-op if `url` isn't open; otherwise activates it without changing order or pin state. */
