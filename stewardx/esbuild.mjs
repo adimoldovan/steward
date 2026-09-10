@@ -10,7 +10,8 @@ const node = { platform: 'node', format: 'cjs', external: ['electron', 'node-pty
 const builds = [
   { ...common, ...node, entryPoints: ['src/main/main.ts'], outfile: 'out/main/main.cjs' },
   { ...common, ...node, entryPoints: ['src/preload/preload.ts'], outfile: 'out/preload/preload.cjs' },
-  { ...common, entryPoints: ['src/renderer/main.ts'], outfile: 'out/renderer/main.js', platform: 'browser', format: 'esm', loader: { '.ttf': 'file' }, assetNames: '[name]' },
+  // Minified: this is the bundle Monaco is in, and it is more than half again as large unminified.
+  { ...common, entryPoints: ['src/renderer/main.ts'], outfile: 'out/renderer/main.js', platform: 'browser', format: 'esm', minify: true, loader: { '.ttf': 'file' }, assetNames: '[name]' },
   { ...common, entryPoints: ['monaco-editor/editor/editor.worker.js'], outfile: 'out/renderer/editor.worker.js', platform: 'browser', format: 'esm' },
 ]
 

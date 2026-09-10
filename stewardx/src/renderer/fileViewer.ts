@@ -1,0 +1,729 @@
+import { h, type View } from './dom.ts'
+import { displayName } from '../shared/filePath.ts'
+import { MAX_EDITABLE_BYTES } from '../shared/fileTree.ts'
+import {
+  activate,
+  close as closeTab,
+  emptyTabs,
+  openInNewTab,
+  replacePreview,
+  type TabsState,
+} from '../shared/fileTabs.ts'
+import {
+  cancelClose,
+  cancelSaveConflict,
+  discardChangesAndClose,
+  dontSaveAndClose,
+  emptyCloseState,
+  overwriteAndClose,
+  requestClose,
+  requestCloseMany,
+  saveAndClose,
+  type CloseResult,
+  type CloseState,
+} from '../shared/fileTabClose.ts'
+import { DocumentStore, type CreateBuffer, type DocumentState, type FileDocument, type SaveOutcome } from './documents.ts'
+import { TabBarView } from './tabBar.ts'
+import type { PathKind } from '../main/fileSystem.ts'
+import type { Workspace } from '../shared/workspace.ts'
+
+/** `DelayedProgressView.swift:11` — nothing at all for this long, then a spinner (survey-viewer §1.5). */
+export const SPINNER_DELAY_MS = 400
+
+/**
+ * The extensions the preview draws itself, and the type each blob is labelled with. Steward routed
+ * every one of these to QuickLook by the NUL-byte test alone and never looked at an extension
+ * (survey-viewer §1.1); with no QuickLook to hand off to, an extension is all that is left to tell
+ * a PNG from a tarball. Formats Chromium cannot decode are deliberately absent: an `<img>` that
+ * silently draws nothing is worse than the "can't preview this" pane.
+ */
+const IMAGE_TYPES: Readonly<Record<string, string>> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  svg: 'image/svg+xml',
+  avif: 'image/avif',
+}
+
+export function imageTypeFor(extension: string): string | null {
+  return IMAGE_TYPES[extension] ?? null
+}
+
+/** What the viewer shows below the tab strip. Every branch is decided by `route` and nothing else. */
+export type Route =
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'folder'; readonly path: string }
+  | { readonly kind: 'loading'; readonly path: string }
+  | { readonly kind: 'editor' }
+  | { readonly kind: 'tooLarge'; readonly path: string; readonly byteCount: number }
+  | { readonly kind: 'image'; readonly path: string; readonly mediaType: string }
+  | { readonly kind: 'pdf'; readonly path: string }
+  | { readonly kind: 'external'; readonly path: string }
+
+/**
+ * Steward's routing order, hoisted out of the view so the whole table is testable without a DOM —
+ * the same reason `FilePreviewPresentation` is a free function there (survey-viewer §1.5).
+ *
+ * The order is load-bearing. The live stat is consulted *before* the document, so a file deleted
+ * while it is open falls to the empty state instead of drawing a preview of what used to be there,
+ * whatever its buffer still holds.
+ *
+ * `pathKind` is `null` while the stat is in flight, `documentState` `null` until the store has a
+ * document for the path.
+ */
+export function route(
+  activePath: string | null,
+  pathKind: PathKind | null,
+  documentState: DocumentState | null,
+): Route {
+  if (activePath === null) return { kind: 'empty' }
+  if (pathKind === 'missing') return { kind: 'empty' }
+  if (pathKind === 'directory') return { kind: 'folder', path: activePath }
+  if (pathKind === null || documentState === null) return { kind: 'loading', path: activePath }
+
+  switch (documentState.kind) {
+    case 'loading':
+      return { kind: 'loading', path: activePath }
+    case 'text':
+      return { kind: 'editor' }
+    case 'tooLarge':
+      return { kind: 'tooLarge', path: activePath, byteCount: documentState.byteCount }
+    case 'nonText': {
+      if (documentState.extension === 'pdf') return { kind: 'pdf', path: activePath }
+      const mediaType = imageTypeFor(documentState.extension)
+      if (mediaType !== null) return { kind: 'image', path: activePath, mediaType }
+      return { kind: 'external', path: activePath }
+    }
+    // A read the containment boundary refused, or a buffer already forgotten. Neither can survive
+    // the stat above — a path outside the root reads as `missing` there — so both land here only
+    // as leftovers, and the empty state is the one answer consistent with what the stat would say.
+    case 'denied':
+    case 'closed':
+      return { kind: 'empty' }
+  }
+}
+
+/**
+ * `ByteCountFormatter`'s `.file` style, which is decimal on macOS: 100 MiB reads as "104.9 MB".
+ * Faithful rather than tidy — the notice quotes both the file's size and the limit, and the two
+ * have to be comparable.
+ */
+export function formatBytes(byteCount: number): string {
+  const units = ['bytes', 'KB', 'MB', 'GB', 'TB']
+  let value = byteCount
+  let unit = 0
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000
+    unit += 1
+  }
+  return unit === 0 ? `${value} ${units[0] ?? ''}`.trim() : `${value.toFixed(1)} ${units[unit] ?? ''}`.trim()
+}
+
+/**
+ * The slice of the Monaco editor the viewer uses. Injected rather than imported so the routing and
+ * the tab strip stay testable: happy-dom does no layout, and Monaco's first render reaches for a
+ * canvas it does not have there. `verify:monaco` is where a real editor is driven.
+ */
+export interface ViewerEditor extends View {
+  show(document: FileDocument | null): void
+  focus(): void
+}
+
+export interface FileViewerOptions {
+  /** Called once, with the persisted app-wide word-wrap setting. Never called again — one editor per column (ruling T3-R8). */
+  readonly createEditor: (wordWrap: boolean) => ViewerEditor
+  readonly createBuffer: CreateBuffer
+  /** Defaults to the system clipboard; overridable so tests don't need a real one. */
+  readonly copyToClipboard?: (text: string) => void
+  /** ⌘W's fall-through target. Injected so a test can watch it without a real window closing under it. */
+  readonly closeWindow?: () => void
+}
+
+interface AlertButton {
+  readonly label: string
+  readonly kind?: 'destructive' | 'cancel'
+  readonly run: () => void
+}
+
+interface AlertSpec {
+  readonly title: string
+  readonly message: string
+  readonly buttons: readonly AlertButton[]
+}
+
+interface Pane {
+  readonly el: HTMLElement
+  dispose(): void
+}
+
+function staticPane(el: HTMLElement): Pane {
+  return { el, dispose: () => el.remove() }
+}
+
+function messagePane(title: string, detail: string): HTMLElement {
+  return h(
+    'div',
+    { class: 'viewer-pane viewer-message' },
+    h('div', { class: 'viewer-message__title' }, title),
+    h('div', { class: 'viewer-message__detail' }, detail),
+  )
+}
+
+function defaultCopyToClipboard(text: string): void {
+  void navigator.clipboard?.writeText(text)
+}
+
+/**
+ * The viewer column: the tab strip, whatever the active tab routes to, and the one alert that may
+ * be up over them. It owns the workspace's tab set and its `DocumentStore`; the file tree drives it
+ * through `open`/`openPinned` and knows nothing about either.
+ */
+export class FileViewerView implements View {
+  readonly el = h('div', { class: 'file-viewer' })
+  private readonly bodyEl = h('div', { class: 'viewer-body' })
+  private readonly tabBar: TabBarView
+  private readonly copyToClipboard: (text: string) => void
+  private readonly closeWindow: () => void
+  private readonly disposers: Array<() => void> = []
+
+  private workspace: Workspace | null = null
+  private store: DocumentStore | null = null
+  private storeUnsubscribe: (() => void) | null = null
+  private tabs: TabsState = emptyTabs
+  private closeState: CloseState = emptyCloseState
+
+  private editor: ViewerEditor | null = null
+  private pane: Pane | null = null
+  private paneKey: string | null = null
+
+  /**
+   * The current selection's stat, and only the current selection's — one answer, replaced, never a
+   * map keyed by tab. Steward has no cache here at all (`changeToken` exists to force the stat to
+   * run again, survey-viewer §1.4); this keeps the last answer for the path being shown purely so a
+   * change signal doesn't blink the pane back to a spinner while the fresh stat is in flight.
+   */
+  private activeStat: { readonly path: string; readonly kind: PathKind } | null = null
+  private statGeneration = 0
+  private previewGeneration = 0
+  private previewURL: string | null = null
+
+  private alert: AlertSpec | null = null
+  private renderedAlert: AlertSpec | null = null
+  private alertEl: HTMLElement | null = null
+
+  private disposed = false
+
+  constructor(private readonly options: FileViewerOptions) {
+    this.copyToClipboard = options.copyToClipboard ?? defaultCopyToClipboard
+    this.closeWindow = options.closeWindow ?? (() => window.close())
+    this.tabBar = new TabBarView({
+      onActivate: (url) => this.activateTab(url),
+      onPin: (url) => this.openPinned(url),
+      onClose: (url) => this.requestCloseTab(url),
+      onCloseMany: (urls) => this.requestCloseTabs(urls),
+      onReveal: (url) => this.reveal(url),
+      copyToClipboard: (text) => this.copyToClipboard(text),
+    })
+    this.el.append(this.tabBar.el, this.bodyEl)
+
+    this.disposers.push(window.stewardx.menu.on('menu:save', () => void this.saveActive()))
+    this.disposers.push(window.stewardx.menu.on('menu:closeTab', () => this.closeActiveTabOrWindow()))
+    this.disposers.push(
+      window.stewardx.files.onChanged((workspaceID) => {
+        // Deliberately every batch, not only a tree-changing one: the stat this re-runs is what
+        // notices a file deleted out from under an open tab.
+        if (workspaceID === this.workspace?.id) this.refreshStat()
+      }),
+    )
+    document.addEventListener('keydown', this.onKeyDown)
+    this.disposers.push(() => document.removeEventListener('keydown', this.onKeyDown))
+
+    // The editor is built once, after the persisted setting arrives, and lives as long as this
+    // view: rebuilding it per file would throw away the per-tab caret and scroll it holds.
+    void window.stewardx.uiState
+      .wordWrap()
+      .catch((): boolean => false)
+      .then((wordWrap) => {
+        if (this.disposed) return
+        this.editor = this.options.createEditor(wordWrap)
+        this.render()
+      })
+
+    this.render()
+  }
+
+  /** Switches to `workspace` (or to nothing), dropping the previous one's tabs and buffers. */
+  show(workspace: Workspace | null): void {
+    const id = workspace?.id ?? null
+    if (id === (this.workspace?.id ?? null)) return
+    // Before the store goes: the editor stashes the outgoing tab's view state into a document whose
+    // buffer is about to be disposed, and Monaco should not be left pointing at a dead model.
+    this.editor?.show(null)
+    this.storeUnsubscribe?.()
+    this.storeUnsubscribe = null
+    this.store?.dispose()
+    this.store = null
+    this.workspace = workspace
+    this.tabs = emptyTabs
+    this.closeState = emptyCloseState
+    this.alert = null
+    this.activeStat = null
+    this.statGeneration += 1
+    this.previewGeneration += 1
+    if (workspace !== null) {
+      const store = new DocumentStore(workspace.id, this.options.createBuffer)
+      this.store = store
+      this.storeUnsubscribe = store.onChange(() => this.render())
+    }
+    this.render()
+  }
+
+  /** Single click in the tree: the file takes the one preview slot, displacing whatever was in it. */
+  open(path: string): void {
+    const store = this.store
+    if (store === null) return
+    const { state, displaced } = replacePreview(this.tabs, path, (url) => store.isDirty(url))
+    this.tabs = state
+    if (displaced !== null) store.forget(displaced)
+    store.open(path)
+    this.refreshStat()
+  }
+
+  /** Double click in the tree: pinned, in place if it was already open. */
+  openPinned(path: string): void {
+    const store = this.store
+    if (store === null) return
+    this.tabs = openInNewTab(this.tabs, path)
+    store.open(path)
+    this.refreshStat()
+  }
+
+  dispose(): void {
+    this.disposed = true
+    for (const dispose of this.disposers) dispose()
+    this.disposers.length = 0
+    this.storeUnsubscribe?.()
+    this.store?.dispose()
+    this.clearPane()
+    this.revokePreview()
+    this.tabBar.dispose()
+    this.editor?.dispose()
+    this.el.remove()
+  }
+
+  private activateTab(url: string): void {
+    this.tabs = activate(this.tabs, url)
+    this.refreshStat()
+  }
+
+  private requestCloseTab(url: string): void {
+    if (this.alert !== null) return
+    this.applyCloseResult(requestClose(this.closeState, url, this.store?.isDirty(url) === true))
+  }
+
+  private requestCloseTabs(urls: readonly string[]): void {
+    if (this.alert !== null) return
+    const store = this.store
+    this.applyCloseResult(requestCloseMany(this.closeState, urls, (url) => store?.isDirty(url) === true))
+  }
+
+  /**
+   * ⌘W. With a tab to close it closes one; with none it closes the window, which is the fall-through
+   * Steward gets by disabling its own ⌘W so File ▸ Close catches the key (survey-viewer §8). The
+   * decision turns on the tab set and nothing else — in particular not on where focus happens to
+   * be, so the neutral focus every close leaves behind still closes the *next* tab.
+   */
+  private closeActiveTabOrWindow(): void {
+    // An alert is modal — its backdrop covers the column — and a menu accelerator is the one way
+    // past it, so the same rule is applied here rather than left to the pointer.
+    if (this.alert !== null) return
+    const active = this.tabs.active
+    if (active === null) {
+      this.closeWindow()
+      return
+    }
+    this.requestCloseTab(active)
+  }
+
+  private applyCloseResult(result: CloseResult): void {
+    this.closeState = result.state
+    const store = this.store
+    for (const url of result.toClose) {
+      this.tabs = closeTab(this.tabs, url)
+      store?.forget(url)
+    }
+    this.alert = this.alertForPending()
+    if (result.toClose.length > 0) this.refreshStat()
+    else this.render()
+  }
+
+  /** ⌘S. A clean document is refused by the store, so a file nobody edited cannot raise a conflict. */
+  private async saveActive(): Promise<void> {
+    const path = this.tabs.active
+    const store = this.store
+    if (path === null || store === null || this.alert !== null) return
+    this.handleSaveOutcome(path, await store.save(path))
+  }
+
+  private handleSaveOutcome(path: string, outcome: SaveOutcome): void {
+    if (this.disposed) return
+    if (outcome.outcome === 'conflict') this.showConflictAlert(path)
+    else if (outcome.outcome === 'failed') this.showFailureAlert(path, outcome.message)
+    else if (outcome.outcome === 'denied') this.showFailureAlert(path, deniedReason)
+    else this.render()
+  }
+
+  /**
+   * ⌘S ran into a file that changed on disk. Overwrite and Keep Disk Version are exactly the two
+   * arms the document store already has; Cancel leaves the tab open and dirty.
+   */
+  private showConflictAlert(path: string): void {
+    const store = this.store
+    this.alert = {
+      title: conflictTitle(path),
+      message: conflictMessage,
+      buttons: [
+        {
+          label: 'Overwrite',
+          run: () => {
+            this.dismissAlert()
+            void store?.save(path, { force: true }).then((outcome) => this.handleSaveOutcome(path, outcome))
+          },
+        },
+        {
+          label: 'Keep Disk Version',
+          kind: 'destructive',
+          run: () => {
+            this.dismissAlert()
+            void store?.discardChanges(path)
+          },
+        },
+        { label: 'Cancel', kind: 'cancel', run: () => this.dismissAlert() },
+      ],
+    }
+    this.render()
+  }
+
+  private showFailureAlert(path: string, reason: string): void {
+    this.alert = {
+      title: `Couldn’t save “${displayName(path)}”`,
+      message: `${reason} Your changes are still here, so you can fix the problem and save again.`,
+      buttons: [{ label: 'OK', kind: 'cancel', run: () => this.dismissAlert() }],
+    }
+    this.render()
+  }
+
+  /**
+   * The close machine's own alerts, derived from its pending state rather than raised beside it:
+   * one field decides whether an alert is up, so a bulk close cannot leave a stale one behind.
+   */
+  private alertForPending(): AlertSpec | null {
+    const pending = this.closeState.pending
+    if (pending === null) return null
+    const url = pending.url
+    const store = this.store
+    const isDirty = (candidate: string): boolean => store?.isDirty(candidate) === true
+
+    if (pending.kind === 'saveConflict') {
+      return {
+        title: conflictTitle(url),
+        message: conflictMessage,
+        buttons: [
+          {
+            label: 'Overwrite',
+            run: () => {
+              void store?.save(url, { force: true }).then((outcome) => {
+                const failed = outcome.outcome === 'failed' || outcome.outcome === 'denied'
+                const result = overwriteAndClose(this.closeState, url, failed ? 'failed' : 'written', isDirty)
+                this.applyCloseResult(result)
+                if (result.reportFailure !== null) {
+                  this.showFailureAlert(url, outcome.outcome === 'failed' ? outcome.message : deniedReason)
+                }
+              })
+            },
+          },
+          {
+            label: 'Keep Disk Version',
+            kind: 'destructive',
+            run: () => {
+              // Disk is untouched; the buffer's edits go with the tab it is closing.
+              this.applyCloseResult(discardChangesAndClose(this.closeState, url, isDirty))
+            },
+          },
+          { label: 'Cancel', kind: 'cancel', run: () => this.applyCloseResult(cancelSaveConflict(this.closeState)) },
+        ],
+      }
+    }
+
+    return {
+      title: `Do you want to save the changes you made to ${displayName(url)}?`,
+      message: 'Your changes will be lost if you don’t save them.',
+      buttons: [
+        {
+          label: 'Save',
+          run: () => {
+            void store?.save(url).then((outcome) => {
+              const result = saveAndClose(this.closeState, url, closeOutcome(outcome), isDirty)
+              this.applyCloseResult(result)
+              if (result.reportFailure !== null) {
+                this.showFailureAlert(url, outcome.outcome === 'failed' ? outcome.message : deniedReason)
+              }
+            })
+          },
+        },
+        {
+          label: 'Don’t Save',
+          kind: 'destructive',
+          run: () => this.applyCloseResult(dontSaveAndClose(this.closeState, url, isDirty)),
+        },
+        { label: 'Cancel', kind: 'cancel', run: () => this.applyCloseResult(cancelClose(this.closeState)) },
+      ],
+    }
+  }
+
+  private dismissAlert(): void {
+    this.alert = null
+    this.render()
+  }
+
+  private readonly onKeyDown = (event: Event): void => {
+    if (!(event instanceof KeyboardEvent) || event.key !== 'Escape' || this.alert === null) return
+    const cancel = this.alert.buttons.find((button) => button.kind === 'cancel')
+    if (cancel === undefined) return
+    event.preventDefault()
+    cancel.run()
+  }
+
+  /**
+   * Re-runs the selection's stat and renders. Called on every selection change and on every change
+   * batch — never memoised per tab, which is the whole point of Steward's `changeToken`.
+   */
+  private refreshStat(): void {
+    const path = this.tabs.active
+    const workspaceID = this.workspace?.id ?? null
+    // A stale answer for a path that is no longer shown must not survive into the next route.
+    if (this.activeStat !== null && this.activeStat.path !== path) this.activeStat = null
+    const generation = ++this.statGeneration
+    if (path !== null && workspaceID !== null) {
+      void window.stewardx.files
+        .pathKind(workspaceID, path)
+        .catch((): PathKind => 'missing')
+        .then((kind) => {
+          if (this.disposed || generation !== this.statGeneration) return
+          this.activeStat = { path, kind }
+          this.render()
+        })
+    }
+    this.render()
+  }
+
+  private reveal(url: string): void {
+    const workspaceID = this.workspace?.id ?? null
+    if (workspaceID !== null) window.stewardx.files.reveal(workspaceID, url)
+  }
+
+  private render(): void {
+    if (this.disposed) return
+    const store = this.store
+    this.tabBar.render(this.tabs, (url) => store?.isDirty(url) === true)
+
+    const active = this.tabs.active
+    const activeDocument = active === null ? undefined : store?.get(active)
+    const stat = this.activeStat !== null && this.activeStat.path === active ? this.activeStat.kind : null
+    const next = route(active, stat, activeDocument?.state ?? null)
+
+    // The editor branch is keyed on the editor's existence rather than on the route, because the
+    // route cannot see that the word-wrap setting has not arrived yet and the pane must be rebuilt
+    // when it does. Every other branch is keyed on its own contents, so a re-render while a file
+    // is still loading keeps the same pane — and with it the spinner's delay, which restarting
+    // would postpone for ever.
+    const key = next.kind === 'editor' ? `editor:${this.editor === null ? 'pending' : 'ready'}` : JSON.stringify(next)
+    if (key !== this.paneKey) {
+      this.paneKey = key
+      this.clearPane()
+      this.pane = this.buildPane(next)
+      this.bodyEl.append(this.pane.el)
+    }
+    // Pointed at the document on the editor branch and at nothing off it. Letting go matters:
+    // a tab closed while an image is showing disposes its Monaco model, and an editor still
+    // holding that model is holding a disposed one.
+    this.editor?.show(next.kind === 'editor' ? activeDocument ?? null : null)
+    this.renderAlert()
+  }
+
+  private buildPane(next: Route): Pane {
+    switch (next.kind) {
+      case 'empty':
+        return staticPane(messagePane('No File Selected', 'Pick a file from the browser to open it here.'))
+      case 'folder':
+        return staticPane(
+          messagePane('Folder Selected', `${displayName(next.path)} is a folder — pick a file to preview.`),
+        )
+      case 'loading':
+        return this.loadingPane()
+      case 'editor': {
+        const editor = this.editor
+        if (editor === null) return staticPane(h('div', { class: 'viewer-pane' }))
+        // Detached, never disposed: this instance outlives every routing change (ruling T3-R8).
+        return { el: editor.el, dispose: () => editor.el.remove() }
+      }
+      case 'tooLarge':
+        return staticPane(this.tooLargePane(next.path, next.byteCount))
+      case 'image':
+        return this.binaryPane(next.path, 'image', next.mediaType)
+      case 'pdf':
+        return this.binaryPane(next.path, 'pdf', 'application/pdf')
+      case 'external':
+        return staticPane(this.externalPane(next.path))
+    }
+  }
+
+  /** Nothing at all for 400 ms, then a spinner — a flash of one on a fast read reads as a stutter. */
+  private loadingPane(): Pane {
+    const el = h('div', { class: 'viewer-pane viewer-loading' })
+    const timer = setTimeout(() => {
+      el.append(h('div', { class: 'viewer-spinner', role: 'progressbar', 'aria-label': 'Loading' }))
+    }, SPINNER_DELAY_MS)
+    return {
+      el,
+      dispose: () => {
+        clearTimeout(timer)
+        el.remove()
+      },
+    }
+  }
+
+  /** The file is never decoded and no preview is offered instead — QuickLook would itself be heavy (survey-viewer §1.8). */
+  private tooLargePane(path: string, byteCount: number): HTMLElement {
+    const el = messagePane(
+      'File Too Large',
+      `${displayName(path)} is ${formatBytes(byteCount)}, over the ${formatBytes(MAX_EDITABLE_BYTES)} editor limit, so it isn’t opened here to avoid running out of memory.`,
+    )
+    el.append(this.revealButton(path))
+    return el
+  }
+
+  private externalPane(path: string): HTMLElement {
+    const el = messagePane(
+      'Open Externally',
+      `${displayName(path)} isn’t text, an image, or a PDF, so it isn’t shown here.`,
+    )
+    el.append(this.revealButton(path))
+    return el
+  }
+
+  private revealButton(path: string): HTMLElement {
+    return h(
+      'button',
+      { class: 'viewer-action', type: 'button', onClick: () => this.reveal(path) },
+      'Reveal in Finder',
+    )
+  }
+
+  /**
+   * Bytes over the bridge, drawn from a blob URL this view creates and revokes. Neither `<img>` nor
+   * `<embed>` may take a `file://` URL: the renderer's own origin is `file://` too, and in Chromium
+   * every `file://` URL reports that same origin string — so an origin check could not tell a
+   * workspace file from the app even if one were wanted here. The blob is what the page's CSP
+   * admits, and the containment check on the far side of `files.bytes` is what bounds it.
+   */
+  private binaryPane(path: string, kind: 'image' | 'pdf', mediaType: string): Pane {
+    const el = h('div', { class: 'viewer-pane viewer-preview' })
+    const workspaceID = this.workspace?.id ?? null
+    const generation = ++this.previewGeneration
+    if (workspaceID !== null) {
+      void window.stewardx.files
+        .bytes(workspaceID, path)
+        .catch((): Uint8Array<ArrayBuffer> | null => null)
+        .then((bytes) => {
+          // A superseded pane's bytes must not land in the pane that replaced it, and must not
+          // leave a blob URL behind that nothing will revoke.
+          if (this.disposed || generation !== this.previewGeneration) return
+          if (bytes === null) {
+            el.append(messagePane('Can’t Read This File', `${displayName(path)} could not be read.`))
+            return
+          }
+          const url = URL.createObjectURL(new Blob([bytes], { type: mediaType }))
+          this.previewURL = url
+          el.append(
+            kind === 'image'
+              ? h('img', { class: 'viewer-image', src: url, alt: displayName(path) })
+              : h('embed', { class: 'viewer-pdf', src: url, type: 'application/pdf' }),
+          )
+        })
+    }
+    return {
+      el,
+      dispose: () => {
+        this.revokePreview()
+        el.remove()
+      },
+    }
+  }
+
+  private revokePreview(): void {
+    if (this.previewURL === null) return
+    URL.revokeObjectURL(this.previewURL)
+    this.previewURL = null
+  }
+
+  private clearPane(): void {
+    this.pane?.dispose()
+    this.pane = null
+  }
+
+  private renderAlert(): void {
+    if (this.alert === this.renderedAlert) return
+    this.renderedAlert = this.alert
+    this.alertEl?.remove()
+    this.alertEl = null
+    const spec = this.alert
+    if (spec === null) return
+    this.alertEl = h(
+      'div',
+      { class: 'viewer-alert-backdrop' },
+      h(
+        'div',
+        { class: 'viewer-alert', role: 'alertdialog' },
+        h('div', { class: 'viewer-alert__title' }, spec.title),
+        h('div', { class: 'viewer-alert__message' }, spec.message),
+        h(
+          'div',
+          { class: 'viewer-alert__buttons' },
+          ...spec.buttons.map((button) =>
+            h(
+              'button',
+              {
+                class: `viewer-alert__button${button.kind === undefined ? '' : ` viewer-alert__button--${button.kind}`}`,
+                type: 'button',
+                onClick: () => button.run(),
+              },
+              button.label,
+            ),
+          ),
+        ),
+      ),
+    )
+    this.el.append(this.alertEl)
+  }
+}
+
+const conflictMessage =
+  'Its contents changed since you started editing. Overwriting replaces those changes with your version; keeping the disk version discards your edits and loads the version on disk.'
+
+const deniedReason = 'The file is outside this workspace’s folder.'
+
+function conflictTitle(path: string): string {
+  return `“${displayName(path)}” changed on disk`
+}
+
+/** A document saved or closed between the prompt and the answer reports `noop`, which closes as cleanly as a write. */
+function closeOutcome(outcome: SaveOutcome): 'written' | 'conflict' | 'failed' {
+  if (outcome.outcome === 'conflict') return 'conflict'
+  if (outcome.outcome === 'failed' || outcome.outcome === 'denied') return 'failed'
+  return 'written'
+}

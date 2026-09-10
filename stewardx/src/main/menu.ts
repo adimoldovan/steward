@@ -6,6 +6,7 @@ export type MenuChannel =
   | 'menu:focusClaude'
   | 'menu:focusShell'
   | 'menu:save'
+  | 'menu:closeTab'
 
 /**
  * ⌘ rather than ⌃ throughout: xterm's textarea takes every keystroke, and a terminal program never
@@ -48,7 +49,13 @@ export function menuTemplate(
       submenu: [
         { label: 'Save', accelerator: 'Cmd+S', click: sends('menu:save') },
         { type: 'separator' },
-        { role: 'close' },
+        // ⌘W closes the active file tab and, with nothing left to close, closes the window — the
+        // fall-through Steward gets from disabling its own ⌘W button so File ▸ Close catches the
+        // key (survey-viewer §8). A menu accelerator here is unconditional, so the renderer makes
+        // that decision instead. Close Window keeps the item and takes ⇧⌘W, because two items
+        // sharing ⌘W would show the key twice and let the menu, not the tab set, pick the winner.
+        { label: 'Close Tab', accelerator: 'Cmd+W', click: sends('menu:closeTab') },
+        { role: 'close', accelerator: 'Shift+Cmd+W' },
       ],
     },
     {

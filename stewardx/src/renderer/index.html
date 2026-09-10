@@ -5,7 +5,11 @@
     <!-- 'unsafe-inline' is for xterm.js alone: it applies its theme and measured cell dimensions
          through <style> elements it creates at runtime, which 'self' blocks silently, leaving a
          terminal with no dimensions rather than an error. Nothing else here is widened. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:;" />
+    <!-- blob: appears three times for the image and PDF previews, which get their bytes over the
+         bridge rather than as a file:// src. Measured, not guessed: an <img> needs img-src, and
+         Chromium's PDF viewer needs both object-src (the plugin's own data) and frame-src (the
+         viewer is a subframe). Missing either one fails as a blank pane. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; object-src blob:; frame-src blob:;" />
     <title>StewardX</title>
     <link rel="stylesheet" href="./main.css" />
   </head>

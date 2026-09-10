@@ -4,10 +4,7 @@ import { watch } from 'node:fs'
 import { open, readdir, readFile, realpath, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { isWithin, relativeTo } from '../shared/filePath.ts'
-import { DEFAULT_IGNORED_NAMES, extensionOf } from '../shared/fileTree.ts'
-
-/** `FileDocument.maxEditableByteCount` (survey §1). */
-const MAX_TEXT_BYTES = 100 * 1024 * 1024
+import { DEFAULT_IGNORED_NAMES, extensionOf, MAX_EDITABLE_BYTES } from '../shared/fileTree.ts'
 /** `data.prefix(8192).contains(0)` (survey §1). */
 const SNIFF_BYTES = 8192
 /** `FileSystemWatcher.latency` (survey §5). */
@@ -53,19 +50,51 @@ export async function isContained(root: string, path: string): Promise<boolean> 
   return (await contained(root, path)) !== null
 }
 
+/** What a path is right now, which is the only thing the viewer routes its top level on. */
+export type PathKind = 'file' | 'directory' | 'missing'
+
 /**
- * Whether `path` is a directory that can actually be listed — contained, present, and a directory
- * (through a symlink or not; `stat` follows one). `listDirectory` deliberately can't answer this
- * itself: an unreadable directory and a missing one both read as `[]`, on purpose (survey §1 —
- * Steward treats permission-denied as "an empty expandable folder, not an error"), so nothing in its
- * own return value says whether there was ever a directory there at all. That distinction matters
- * exactly once — telling a workspace root on a dead mount apart from a workspace root that is
- * genuinely empty — which is what this exists for.
+ * `FileViewerView.previewState`'s live stat (survey-viewer §1.4), on this side of the bridge
+ * because the renderer has no `node:fs`. Symlinks are followed, as Steward follows them
+ * deliberately — `.isDirectoryKey` "describes the link itself, not its target" — and the path is
+ * never rewritten to its real spelling, so what the caller gets back describes the path it named.
+ *
+ * A path the boundary refuses is `missing` rather than a fourth case: the viewer's answer to a
+ * refused path and to a vanished one is the same empty state, and a distinct kind would only be a
+ * distinction the caller then has to collapse itself.
+ */
+export async function pathKind(root: string, path: string): Promise<PathKind> {
+  if ((await contained(root, path)) === null) return 'missing'
+  const info = await stat(path).catch(() => null)
+  if (info === null) return 'missing'
+  return info.isDirectory() ? 'directory' : 'file'
+}
+
+/**
+ * Whether `path` is a directory that can actually be listed — contained, present, and a directory.
+ * `listDirectory` deliberately can't answer this itself: an unreadable directory and a missing one
+ * both read as `[]`, on purpose (survey §1 — Steward treats permission-denied as "an empty
+ * expandable folder, not an error"), so nothing in its own return value says whether there was ever
+ * a directory there at all. That distinction matters exactly once — telling a workspace root on a
+ * dead mount apart from a workspace root that is genuinely empty — which is what this exists for.
  */
 export async function isListableDirectory(root: string, path: string): Promise<boolean> {
-  if ((await contained(root, path)) === null) return false
-  const info = await stat(path).catch(() => null)
-  return info !== null && info.isDirectory()
+  return (await pathKind(root, path)) === 'directory'
+}
+
+/**
+ * The raw bytes of one file, for the image and PDF previews — which cannot take a `file://` URL and
+ * so are handed a blob the renderer builds from these. Same containment boundary as every other
+ * read; `null` covers a refused path, an unreadable one, and one over the editable cap alike, which
+ * is all the caller can do anything with. The cap is not the preview's own rule so much as a bound
+ * on what may cross the bridge at once: routing only asks for a file `readFileContents` already
+ * classified below it.
+ */
+export async function readFileBytes(root: string, filePath: string): Promise<Uint8Array | null> {
+  if ((await contained(root, filePath)) === null) return null
+  const data = await readFile(filePath).catch(() => null)
+  if (data === null || data.length > MAX_EDITABLE_BYTES) return null
+  return data
 }
 
 export interface DirectoryEntry {
@@ -172,13 +201,13 @@ export async function readFileContents(root: string, filePath: string): Promise<
   const nonText: FileContents = { kind: 'nonText', extension: extensionOf(basename(filePath)) }
 
   const info = await stat(filePath).catch(() => null)
-  if (info !== null && info.isFile() && info.size > MAX_TEXT_BYTES) {
+  if (info !== null && info.isFile() && info.size > MAX_EDITABLE_BYTES) {
     return { kind: 'tooLarge', byteCount: info.size }
   }
 
   const data = await readFile(filePath).catch(() => null)
   if (data === null) return nonText
-  if (data.length > MAX_TEXT_BYTES) return { kind: 'tooLarge', byteCount: data.length }
+  if (data.length > MAX_EDITABLE_BYTES) return { kind: 'tooLarge', byteCount: data.length }
   if (data.subarray(0, SNIFF_BYTES).includes(0)) return nonText
 
   try {

@@ -13,6 +13,8 @@ import {
   isHighChurnGitInternal,
   isListableDirectory,
   listDirectory,
+  pathKind,
+  readFileBytes,
   readFileContents,
   writeFileContents,
 } from '../../src/main/fileSystem.ts'
@@ -718,5 +720,68 @@ describe('FileWatchers over a live fs.watch', () => {
     await watchers.start('missing', join(root, 'nowhere'))
 
     expect(watchers.isWatching('missing')).toBe(false)
+  })
+})
+
+describe('pathKind', () => {
+  it('names a file, a directory, and a path that is not there', async () => {
+    await writeFile(join(root, 'a.txt'), 'x')
+    await mkdir(join(root, 'src'))
+
+    expect(await pathKind(root, join(root, 'a.txt'))).toBe('file')
+    expect(await pathKind(root, join(root, 'src'))).toBe('directory')
+    expect(await pathKind(root, join(root, 'gone.txt'))).toBe('missing')
+  })
+
+  // Steward resolves the selection before asking, because `.isDirectoryKey` "describes the link
+  // itself, not its target" — so a link to a folder is a folder, exactly as the tree treats it.
+  it('follows a symlink to its target', async () => {
+    await mkdir(join(root, 'real'))
+    await writeFile(join(root, 'real', 'a.txt'), 'x')
+    await symlink(join(root, 'real'), join(root, 'linkDir'))
+    await symlink(join(root, 'real', 'a.txt'), join(root, 'linkFile'))
+
+    expect(await pathKind(root, join(root, 'linkDir'))).toBe('directory')
+    expect(await pathKind(root, join(root, 'linkFile'))).toBe('file')
+  })
+
+  it('reports anything outside the root as missing, symlink or not', async () => {
+    await writeFile(join(outside, 'secret.txt'), 'x')
+    await symlink(join(outside, 'secret.txt'), join(root, 'escape'))
+
+    expect(await pathKind(root, join(outside, 'secret.txt'))).toBe('missing')
+    expect(await pathKind(root, join(root, '..', 'secret.txt'))).toBe('missing')
+    expect(await pathKind(root, join(root, 'escape'))).toBe('missing')
+  })
+})
+
+describe('readFileBytes', () => {
+  it('returns the bytes untouched', async () => {
+    const bytes = Buffer.from([0x89, 0x50, 0x00, 0xff, 0xfe])
+    await writeFile(join(root, 'a.png'), bytes)
+
+    expect([...(await readFileBytes(root, join(root, 'a.png')) ?? [])]).toEqual([...bytes])
+  })
+
+  it('refuses a path outside the root, a directory, and a file that is not there', async () => {
+    await writeFile(join(outside, 'secret.txt'), 'x')
+    await symlink(join(outside, 'secret.txt'), join(root, 'escape'))
+    await mkdir(join(root, 'src'))
+
+    expect(await readFileBytes(root, join(outside, 'secret.txt'))).toBeNull()
+    expect(await readFileBytes(root, join(root, '..', 'secret.txt'))).toBeNull()
+    expect(await readFileBytes(root, join(root, 'escape'))).toBeNull()
+    expect(await readFileBytes(root, join(root, 'src'))).toBeNull()
+    expect(await readFileBytes(root, join(root, 'gone.png'))).toBeNull()
+  })
+
+  // The same cap `readFileContents` applies, so nothing the classifier already called too large can
+  // be pulled across the bridge whole by asking for its bytes instead.
+  it('refuses a file over the editable cap', async () => {
+    const handle = await open(join(root, 'huge.png'), 'w')
+    await handle.truncate(MAX_TEXT_BYTES + 1)
+    await handle.close()
+
+    expect(await readFileBytes(root, join(root, 'huge.png'))).toBeNull()
   })
 })

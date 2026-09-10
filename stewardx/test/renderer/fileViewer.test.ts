@@ -1,0 +1,910 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { FileViewerView, SPINNER_DELAY_MS, type ViewerEditor } from '../../src/renderer/fileViewer.ts'
+import type { DocumentBuffer, FileDocument } from '../../src/renderer/documents.ts'
+import type { FileContents, PathKind, WatchSignal, WriteResult } from '../../src/main/fileSystem.ts'
+import type { MenuChannel } from '../../src/main/menu.ts'
+import type { StewardXApi } from '../../src/preload/preload.ts'
+import type { Workspace } from '../../src/shared/workspace.ts'
+
+function workspace(id = 'w1'): Workspace {
+  return {
+    id,
+    name: 'project',
+    path: '/root',
+    parentID: null,
+    group: null,
+    archivedAt: null,
+    plainWorktree: false,
+    claudeCommand: null,
+    remoteCommand: null,
+  }
+}
+
+/** A buffer with no Monaco behind it: happy-dom does no layout, so a real model is not the point here. */
+function createBuffer(_path: string, text: string): DocumentBuffer {
+  let value = text
+  const listeners = new Set<() => void>()
+  return {
+    getValue: () => value,
+    setValue: (next) => {
+      value = next
+      for (const listener of [...listeners]) listener()
+    },
+    onDidChangeContent: (listener) => {
+      listeners.add(listener)
+      return { dispose: () => listeners.delete(listener) }
+    },
+    dispose: () => listeners.clear(),
+  }
+}
+
+/** Records what the viewer asks of the one editor it is given — and how many it asked to be built. */
+class FakeEditor implements ViewerEditor {
+  readonly el = document.createElement('div')
+  shown: FileDocument | null = null
+  disposeCount = 0
+
+  show(target: FileDocument | null): void {
+    this.shown = target
+  }
+
+  focus(): void {}
+
+  dispose(): void {
+    this.disposeCount += 1
+  }
+}
+
+interface Options {
+  readonly reads?: Record<string, FileContents>
+  /** Full control of the read, for the tests that need one that never resolves. */
+  readonly readFn?: (path: string) => Promise<FileContents>
+  readonly kinds?: Record<string, PathKind>
+  readonly wordWrap?: boolean
+  readonly bytes?: Record<string, Uint8Array<ArrayBuffer>>
+  readonly write?: (path: string, text: string, force: boolean) => WriteResult
+}
+
+interface Harness {
+  readonly view: FileViewerView
+  readonly editors: FakeEditor[]
+  readonly wordWraps: boolean[]
+  readonly closeWindowCalls: { count: number }
+  readonly revealCalls: Array<[string, string]>
+  readonly bytesCalls: string[]
+  readonly saves: Array<{ path: string; text: string; force: boolean }>
+  fire(channel: MenuChannel): void
+  fireChanged(workspaceID: string, signal: WatchSignal): void
+}
+
+const built: FileViewerView[] = []
+
+function open(options: Options = {}): Harness {
+  const menuHandlers = new Map<MenuChannel, Set<() => void>>()
+  const changedHandlers = new Set<(workspaceID: string, signal: WatchSignal) => void>()
+  const editors: FakeEditor[] = []
+  const wordWraps: boolean[] = []
+  const closeWindowCalls = { count: 0 }
+  const revealCalls: Array<[string, string]> = []
+  const bytesCalls: string[] = []
+  const saves: Array<{ path: string; text: string; force: boolean }> = []
+
+  const api: StewardXApi = {
+    versions: { electron: '1', node: '1', chrome: '1' },
+    workspaces: { read: () => Promise.resolve({ ok: true, workspaces: [] }), gitRepos: () => Promise.resolve([]) },
+    uiState: {
+      collapsedGroups: () => Promise.resolve([]),
+      setCollapsedGroups: () => Promise.resolve(),
+      splitRatio: () => Promise.resolve(0.5),
+      setSplitRatio: () => Promise.resolve(),
+      wordWrap: () => Promise.resolve(options.wordWrap ?? false),
+      setWordWrap: () => Promise.resolve(),
+    },
+    menu: {
+      on: (channel, cb) => {
+        let set = menuHandlers.get(channel)
+        if (set === undefined) {
+          set = new Set()
+          menuHandlers.set(channel, set)
+        }
+        set.add(cb)
+        return () => {
+          set.delete(cb)
+        }
+      },
+    },
+    terminals: {
+      open: () => Promise.resolve(),
+      attach: () => Promise.resolve({ buffered: '', alive: false }),
+      detach: () => {},
+      write: () => {},
+      writeBinary: () => {},
+      resize: () => {},
+      restart: () => Promise.resolve(true),
+      setForeground: () => {},
+      onData: () => () => {},
+      onExit: () => () => {},
+      onState: () => () => {},
+    },
+    files: {
+      list: () => Promise.resolve({ kind: 'unavailable' }),
+      read: (_id, path) =>
+        options.readFn?.(path) ?? Promise.resolve(options.reads?.[path] ?? { kind: 'denied' }),
+      pathKind: (_id, path) => Promise.resolve(options.kinds?.[path] ?? 'file'),
+      bytes: (_id, path) => {
+        bytesCalls.push(path)
+        return Promise.resolve(options.bytes?.[path] ?? null)
+      },
+      write: (_id, path, text, writeOptions) => {
+        saves.push({ path, text, force: writeOptions.force })
+        return Promise.resolve(options.write?.(path, text, writeOptions.force) ?? { outcome: 'written' })
+      },
+      watch: () => {},
+      unwatch: () => {},
+      reveal: (id, path) => {
+        revealCalls.push([id, path])
+      },
+      onChanged: (cb) => {
+        changedHandlers.add(cb)
+        return () => {
+          changedHandlers.delete(cb)
+        }
+      },
+    },
+  }
+
+  window.stewardx = api
+  const view = new FileViewerView({
+    createEditor: (wordWrap) => {
+      wordWraps.push(wordWrap)
+      const editor = new FakeEditor()
+      editors.push(editor)
+      return editor
+    },
+    createBuffer,
+    copyToClipboard: () => {},
+    closeWindow: () => {
+      closeWindowCalls.count += 1
+    },
+  })
+  built.push(view)
+  return {
+    view,
+    editors,
+    wordWraps,
+    closeWindowCalls,
+    revealCalls,
+    bytesCalls,
+    saves,
+    fire: (channel) => {
+      for (const handler of [...(menuHandlers.get(channel) ?? [])]) handler()
+    },
+    fireChanged: (workspaceID, signal) => {
+      for (const handler of [...changedHandlers]) handler(workspaceID, signal)
+    },
+  }
+}
+
+/** Drains every pending microtask, including chained ones, before the next assertion. */
+function tick(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+function titles(view: FileViewerView): string[] {
+  return [...view.el.querySelectorAll('.tab__title')].map((el) => el.textContent ?? '')
+}
+
+function textOf(view: FileViewerView, selector: string): string | null {
+  return view.el.querySelector(selector)?.textContent ?? null
+}
+
+function alertButtons(view: FileViewerView): string[] {
+  return [...view.el.querySelectorAll('.viewer-alert__button')].map((el) => el.textContent ?? '')
+}
+
+function click(view: FileViewerView, selector: string, label?: string): void {
+  const target = [...view.el.querySelectorAll(selector)].find(
+    (el) => label === undefined || el.textContent === label,
+  )
+  if (!(target instanceof HTMLElement)) throw new Error(`no ${selector}${label === undefined ? '' : ` "${label}"`}`)
+  target.click()
+}
+
+/**
+ * Edits through the buffer the store created, which is the event the store actually listens on —
+ * and reaches it the way production does, from the document the viewer handed its editor.
+ */
+function edit(harness: Harness, text: string): void {
+  const buffer = harness.editors[0]?.shown?.buffer
+  if (buffer === undefined || buffer === null) throw new Error('the editor was never shown a loaded document')
+  buffer.setValue(text)
+}
+
+afterEach(() => {
+  for (const view of built.splice(0)) view.dispose()
+  vi.useRealTimers()
+  document.body.replaceChildren()
+})
+
+describe('FileViewerView routing', () => {
+  it('starts on the empty state, with the tab strip still drawn', async () => {
+    const h = open()
+    h.view.show(workspace())
+    await tick()
+    expect(h.view.el.querySelector('.tab-bar')).not.toBeNull()
+    expect(textOf(h.view, '.viewer-message__title')).toBe('No File Selected')
+    expect(textOf(h.view, '.viewer-message__detail')).toBe('Pick a file from the browser to open it here.')
+  })
+
+  it('shows the editor for a text file, and hands it the document', async () => {
+    const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'one' } } })
+    h.view.show(workspace())
+    h.view.open('/root/a.ts')
+    await tick()
+    expect(h.editors).toHaveLength(1)
+    expect(h.view.el.contains(h.editors[0]?.el ?? null)).toBe(true)
+    expect(h.editors[0]?.shown?.path).toBe('/root/a.ts')
+  })
+
+  it('shows the folder message when the stat says the path is a directory', async () => {
+    const h = open({
+      kinds: { '/root/pkg': 'directory' },
+      reads: { '/root/pkg': { kind: 'nonText', extension: '' } },
+    })
+    h.view.show(workspace())
+    h.view.open('/root/pkg')
+    await tick()
+    expect(textOf(h.view, '.viewer-message__title')).toBe('Folder Selected')
+    expect(textOf(h.view, '.viewer-message__detail')).toBe('pkg is a folder — pick a file to preview.')
+  })
+
+  it('quotes both sizes on the too-large notice, decodes nothing, and offers Reveal in Finder', async () => {
+    const h = open({ reads: { '/root/big.bin': { kind: 'tooLarge', byteCount: 209_715_200 } } })
+    h.view.show(workspace())
+    h.view.open('/root/big.bin')
+    await tick()
+    expect(textOf(h.view, '.viewer-message__title')).toBe('File Too Large')
+    expect(textOf(h.view, '.viewer-message__detail')).toBe(
+      'big.bin is 209.7 MB, over the 104.9 MB editor limit, so it isn’t opened here to avoid running out of memory.',
+    )
+    expect(h.bytesCalls).toEqual([])
+    click(h.view, '.viewer-action')
+    expect(h.revealCalls).toEqual([['w1', '/root/big.bin']])
+  })
+
+  it('offers the external hand-off for a binary it cannot draw', async () => {
+    const h = open({ reads: { '/root/a.zip': { kind: 'nonText', extension: 'zip' } } })
+    h.view.show(workspace())
+    h.view.open('/root/a.zip')
+    await tick()
+    expect(textOf(h.view, '.viewer-message__title')).toBe('Open Externally')
+    click(h.view, '.viewer-action')
+    expect(h.revealCalls).toEqual([['w1', '/root/a.zip']])
+  })
+})
+
+describe('FileViewerView image and PDF previews', () => {
+  const png = new Uint8Array([137, 80, 78, 71])
+
+  it('draws an image from a blob url built from bytes fetched over the bridge', async () => {
+    const h = open({
+      reads: { '/root/a.png': { kind: 'nonText', extension: 'png' } },
+      bytes: { '/root/a.png': png },
+    })
+    h.view.show(workspace())
+    h.view.open('/root/a.png')
+    await tick()
+    const img = h.view.el.querySelector('img')
+    expect(h.bytesCalls).toEqual(['/root/a.png'])
+    expect(img?.getAttribute('src')).toMatch(/^blob:/)
+    expect(img?.getAttribute('alt')).toBe('a.png')
+  })
+
+  // A raw file:// src would be blocked by the page's CSP with nothing in the console to say so.
+  it('never puts a file:// url in front of the browser', async () => {
+    const h = open({
+      reads: { '/root/a.png': { kind: 'nonText', extension: 'png' } },
+      bytes: { '/root/a.png': png },
+    })
+    h.view.show(workspace())
+    h.view.open('/root/a.png')
+    await tick()
+    expect(h.view.el.innerHTML).not.toContain('file://')
+  })
+
+  it('embeds a pdf, typed so Chromium hands it to its own viewer', async () => {
+    const h = open({
+      reads: { '/root/a.pdf': { kind: 'nonText', extension: 'pdf' } },
+      bytes: { '/root/a.pdf': new Uint8Array([37, 80, 68, 70]) },
+    })
+    h.view.show(workspace())
+    h.view.open('/root/a.pdf')
+    await tick()
+    const embed = h.view.el.querySelector('embed')
+    expect(embed?.getAttribute('type')).toBe('application/pdf')
+    expect(embed?.getAttribute('src')).toMatch(/^blob:/)
+  })
+
+  it('revokes the blob url when it routes away', async () => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL')
+    const h = open({
+      reads: {
+        '/root/a.png': { kind: 'nonText', extension: 'png' },
+        '/root/b.ts': { kind: 'text', text: 'x' },
+      },
+      bytes: { '/root/a.png': png },
+    })
+    h.view.show(workspace())
+    h.view.open('/root/a.png')
+    await tick()
+    const url = h.view.el.querySelector('img')?.getAttribute('src')
+    expect(revoke).not.toHaveBeenCalled()
+
+    h.view.openPinned('/root/b.ts')
+    await tick()
+    expect(revoke).toHaveBeenCalledWith(url)
+    revoke.mockRestore()
+  })
+
+  it('revokes the blob url on dispose', async () => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL')
+    const h = open({
+      reads: { '/root/a.png': { kind: 'nonText', extension: 'png' } },
+      bytes: { '/root/a.png': png },
+    })
+    h.view.show(workspace())
+    h.view.open('/root/a.png')
+    await tick()
+    const url = h.view.el.querySelector('img')?.getAttribute('src')
+
+    h.view.dispose()
+    expect(revoke).toHaveBeenCalledWith(url)
+    revoke.mockRestore()
+  })
+
+  it('hides the editor on a non-text branch but never disposes it', async () => {
+    const h = open({
+      reads: {
+        '/root/a.ts': { kind: 'text', text: 'one' },
+        '/root/a.png': { kind: 'nonText', extension: 'png' },
+      },
+      bytes: { '/root/a.png': png },
+    })
+    h.view.show(workspace())
+    h.view.open('/root/a.ts')
+    await tick()
+    const editor = h.editors[0]
+    expect(editor).toBeDefined()
+
+    h.view.openPinned('/root/a.png')
+    await tick()
+    expect(h.view.el.contains(editor?.el ?? null)).toBe(false)
+    expect(editor?.disposeCount).toBe(0)
+
+    h.view.open('/root/a.ts')
+    await tick()
+    // The same instance came back — a second one would mean the caret and scroll were thrown away.
+    expect(h.editors).toHaveLength(1)
+    expect(h.view.el.contains(editor?.el ?? null)).toBe(true)
+  })
+
+  // Closing the tab disposes its Monaco model, so an editor still pointed at it would be holding a
+  // disposed one. It lets go on the way off the text branch instead.
+  it('points the editor at nothing while a non-text branch is showing', async () => {
+    const h = open({
+      reads: {
+        '/root/a.ts': { kind: 'text', text: 'one' },
+        '/root/a.png': { kind: 'nonText', extension: 'png' },
+      },
+      bytes: { '/root/a.png': png },
+    })
+    h.view.show(workspace())
+    h.view.open('/root/a.ts')
+    await tick()
+    expect(h.editors[0]?.shown?.path).toBe('/root/a.ts')
+
+    h.view.openPinned('/root/a.png')
+    await tick()
+    expect(h.editors[0]?.shown).toBeNull()
+  })
+})
+
+describe('FileViewerView loading', () => {
+  it('shows nothing for 400 ms, then a spinner', async () => {
+    vi.useFakeTimers()
+    const pending: { resolve?: (contents: FileContents) => void } = {}
+    const h = open({
+      readFn: () =>
+        new Promise<FileContents>((resolve) => {
+          pending.resolve = resolve
+        }),
+    })
+    h.view.show(workspace())
+    h.view.open('/root/slow.ts')
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(h.view.el.querySelector('.viewer-loading')).not.toBeNull()
+    expect(h.view.el.querySelector('.viewer-spinner')).toBeNull()
+
+    await vi.advanceTimersByTimeAsync(SPINNER_DELAY_MS - 1)
+    expect(h.view.el.querySelector('.viewer-spinner')).toBeNull()
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(h.view.el.querySelector('.viewer-spinner')).not.toBeNull()
+
+    pending.resolve?.({ kind: 'text', text: 'done' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.view.el.querySelector('.viewer-loading')).toBeNull()
+  })
+
+  // A change signal re-renders while a file is still loading. Rebuilding the pane there would
+  // restart the delay every time, so a spinner would never appear while anything else churned.
+  it('keeps the delay running across a re-render that stays on the loading branch', async () => {
+    vi.useFakeTimers()
+    const h = open({ readFn: () => new Promise<FileContents>(() => undefined) })
+    h.view.show(workspace())
+    h.view.open('/root/slow.ts')
+    await vi.advanceTimersByTimeAsync(0)
+
+    await vi.advanceTimersByTimeAsync(SPINNER_DELAY_MS - 50)
+    h.fireChanged('w1', { paths: ['/root/other.ts'], treeChanged: false })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.view.el.querySelector('.viewer-spinner')).toBeNull()
+
+    await vi.advanceTimersByTimeAsync(50)
+    expect(h.view.el.querySelector('.viewer-spinner')).not.toBeNull()
+  })
+
+  it('drops the pending spinner when the pane goes away', async () => {
+    vi.useFakeTimers()
+    const h = open({ readFn: () => new Promise<FileContents>(() => undefined) })
+    h.view.show(workspace())
+    h.view.open('/root/slow.ts')
+    await vi.advanceTimersByTimeAsync(0)
+    const pane = h.view.el.querySelector('.viewer-loading')
+
+    h.view.dispose()
+    await vi.advanceTimersByTimeAsync(SPINNER_DELAY_MS)
+    expect(pane?.querySelector('.viewer-spinner')).toBeNull()
+  })
+})
+
+describe('FileViewerView live stat', () => {
+  it('falls to the empty state when the open file is deleted', async () => {
+    const kinds: Record<string, PathKind> = { '/root/a.ts': 'file' }
+    const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'one' } }, kinds })
+    h.view.show(workspace())
+    h.view.open('/root/a.ts')
+    await tick()
+    expect(h.view.el.querySelector('.viewer-message__title')).toBeNull()
+
+    kinds['/root/a.ts'] = 'missing'
+    h.fireChanged('w1', { paths: ['/root/a.ts'], treeChanged: true })
+    await tick()
+    expect(textOf(h.view, '.viewer-message__title')).toBe('No File Selected')
+    // The tab is still open — it is the preview that fell away, as Steward's does.
+    expect(titles(h.view)).toEqual(['a.ts'])
+  })
+
+  it('ignores a change signal for another workspace', async () => {
+    const kinds: Record<string, PathKind> = { '/root/a.ts': 'file' }
+    const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'one' } }, kinds })
+    h.view.show(workspace())
+    h.view.open('/root/a.ts')
+    await tick()
+
+    kinds['/root/a.ts'] = 'missing'
+    h.fireChanged('other', { paths: ['/root/a.ts'], treeChanged: true })
+    await tick()
+    expect(h.view.el.querySelector('.viewer-message__title')).toBeNull()
+  })
+
+  it('does not carry one tab’s stat over to the next', async () => {
+    const kinds: Record<string, PathKind> = { '/root/a.ts': 'file', '/root/gone.ts': 'missing' }
+    const h = open({
+      reads: { '/root/a.ts': { kind: 'text', text: 'one' }, '/root/gone.ts': { kind: 'text', text: 'two' } },
+      kinds,
+    })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    expect(h.view.el.querySelector('.viewer-message__title')).toBeNull()
+
+    h.view.openPinned('/root/gone.ts')
+    await tick()
+    expect(textOf(h.view, '.viewer-message__title')).toBe('No File Selected')
+  })
+})
+
+describe('FileViewerView tab strip', () => {
+  it('marks the preview tab and pins it on a double click', async () => {
+    const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } } })
+    h.view.show(workspace())
+    h.view.open('/root/a.ts')
+    await tick()
+    expect(h.view.el.querySelector('.tab')?.classList.contains('tab--preview')).toBe(true)
+
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    expect(h.view.el.querySelector('.tab')?.classList.contains('tab--preview')).toBe(false)
+  })
+
+  it('shows a dot only while the document is dirty', async () => {
+    const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'one' } } })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    expect(h.view.el.querySelector('.tab__dot')).toBeNull()
+
+    edit(h, 'one\n')
+    await tick()
+    expect(h.view.el.querySelector('.tab__dot')).not.toBeNull()
+
+    edit(h, 'one')
+    await tick()
+    expect(h.view.el.querySelector('.tab__dot')).toBeNull()
+  })
+
+  it('disambiguates two tabs that share a base name', async () => {
+    const h = open({
+      reads: {
+        '/root/one/index.ts': { kind: 'text', text: 'a' },
+        '/root/two/index.ts': { kind: 'text', text: 'b' },
+      },
+    })
+    h.view.show(workspace())
+    h.view.openPinned('/root/one/index.ts')
+    h.view.openPinned('/root/two/index.ts')
+    await tick()
+    expect(titles(h.view)).toEqual(['index.ts — one', 'index.ts — two'])
+  })
+
+  it('closes a clean tab from its close button', async () => {
+    const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } } })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    click(h.view, '.tab__close')
+    await tick()
+    expect(titles(h.view)).toEqual([])
+  })
+
+  it('drops the previous workspace’s tabs on a switch', async () => {
+    const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } } })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    h.view.show(workspace('w2'))
+    await tick()
+    expect(titles(h.view)).toEqual([])
+  })
+})
+
+describe('FileViewerView ⌘W', () => {
+  it('closes tabs one at a time, and only closes the window once there are none', async () => {
+    const h = open({
+      reads: { '/root/a.ts': { kind: 'text', text: 'a' }, '/root/b.ts': { kind: 'text', text: 'b' } },
+    })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    h.view.openPinned('/root/b.ts')
+    await tick()
+    expect(titles(h.view)).toHaveLength(2)
+
+    h.fire('menu:closeTab')
+    await tick()
+    expect(titles(h.view)).toEqual(['a.ts'])
+    expect(h.closeWindowCalls.count).toBe(0)
+
+    // The press right after a close is the one Steward's focus gate had to admit explicitly: it
+    // lands on neutral focus, and refusing it there would close the window with a tab still open.
+    h.fire('menu:closeTab')
+    await tick()
+    expect(titles(h.view)).toEqual([])
+    expect(h.closeWindowCalls.count).toBe(0)
+
+    h.fire('menu:closeTab')
+    await tick()
+    expect(h.closeWindowCalls.count).toBe(1)
+  })
+
+  it('closes the window when there was never a tab', async () => {
+    const h = open()
+    h.view.show(workspace())
+    await tick()
+    h.fire('menu:closeTab')
+    expect(h.closeWindowCalls.count).toBe(1)
+  })
+
+  it('asks rather than closing when the active tab is dirty, and does not close the window', async () => {
+    const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'one' } } })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    edit(h, 'mine')
+    await tick()
+
+    h.fire('menu:closeTab')
+    await tick()
+    expect(alertButtons(h.view)).toEqual(['Save', 'Don’t Save', 'Cancel'])
+    expect(titles(h.view)).toEqual(['a.ts'])
+    expect(h.closeWindowCalls.count).toBe(0)
+
+    // A second press while the alert is up must not slip past it to the window either.
+    h.fire('menu:closeTab')
+    await tick()
+    expect(h.closeWindowCalls.count).toBe(0)
+  })
+})
+
+describe('FileViewerView saving', () => {
+  it('saves the active file when the ⌘S menu item fires', async () => {
+    const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'one' } } })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    edit(h, 'one\ntwo')
+
+    h.fire('menu:save')
+    await tick()
+    expect(h.saves).toEqual([{ path: '/root/a.ts', text: 'one\ntwo', force: false }])
+    expect(h.view.el.querySelector('.tab__dot')).toBeNull()
+  })
+
+  it('asks before overwriting a file that changed on disk', async () => {
+    const h = open({
+      reads: { '/root/a.ts': { kind: 'text', text: 'one' } },
+      write: (_path, _text, force) => (force ? { outcome: 'written' } : { outcome: 'conflict' }),
+    })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    edit(h, 'mine')
+
+    h.fire('menu:save')
+    await tick()
+    expect(textOf(h.view, '.viewer-alert__title')).toBe('“a.ts” changed on disk')
+    expect(alertButtons(h.view)).toEqual(['Overwrite', 'Keep Disk Version', 'Cancel'])
+
+    click(h.view, '.viewer-alert__button', 'Overwrite')
+    await tick()
+    expect(h.saves.at(-1)).toEqual({ path: '/root/a.ts', text: 'mine', force: true })
+    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(h.view.el.querySelector('.tab__dot')).toBeNull()
+  })
+
+  it('takes the disk version when the conflict alert says to', async () => {
+    const reads: Record<string, FileContents> = { '/root/a.ts': { kind: 'text', text: 'one' } }
+    const h = open({ reads, write: () => ({ outcome: 'conflict' }) })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    edit(h, 'mine')
+
+    h.fire('menu:save')
+    await tick()
+    reads['/root/a.ts'] = { kind: 'text', text: 'theirs' }
+    click(h.view, '.viewer-alert__button', 'Keep Disk Version')
+    await tick()
+    expect(h.editors[0]?.shown?.text).toBe('theirs')
+    expect(h.view.el.querySelector('.tab__dot')).toBeNull()
+    expect(h.saves).toHaveLength(1)
+  })
+
+  it('leaves everything alone when the conflict alert is cancelled', async () => {
+    const h = open({
+      reads: { '/root/a.ts': { kind: 'text', text: 'one' } },
+      write: () => ({ outcome: 'conflict' }),
+    })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    edit(h, 'mine')
+
+    h.fire('menu:save')
+    await tick()
+    click(h.view, '.viewer-alert__button', 'Cancel')
+    await tick()
+    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(h.view.el.querySelector('.tab__dot')).not.toBeNull()
+    expect(h.saves).toHaveLength(1)
+  })
+
+  it('leaves the tab open and dirty when the write fails, and says why', async () => {
+    const h = open({
+      reads: { '/root/a.ts': { kind: 'text', text: 'one' } },
+      write: () => ({ outcome: 'failed', message: 'Read-only file system.' }),
+    })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    edit(h, 'mine')
+
+    h.fire('menu:save')
+    await tick()
+    expect(textOf(h.view, '.viewer-alert__title')).toBe('Couldn’t save “a.ts”')
+    expect(textOf(h.view, '.viewer-alert__message')).toBe(
+      'Read-only file system. Your changes are still here, so you can fix the problem and save again.',
+    )
+    expect(alertButtons(h.view)).toEqual(['OK'])
+
+    click(h.view, '.viewer-alert__button', 'OK')
+    await tick()
+    expect(titles(h.view)).toEqual(['a.ts'])
+    expect(h.view.el.querySelector('.tab__dot')).not.toBeNull()
+    expect(h.saves).toHaveLength(1)
+  })
+
+  it('asks before closing a dirty tab, and Don’t Save drops the edits', async () => {
+    const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'one' } } })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    edit(h, 'mine')
+    await tick()
+
+    click(h.view, '.tab__close')
+    await tick()
+    expect(textOf(h.view, '.viewer-alert__title')).toBe('Do you want to save the changes you made to a.ts?')
+    expect(alertButtons(h.view)).toEqual(['Save', 'Don’t Save', 'Cancel'])
+
+    click(h.view, '.viewer-alert__button', 'Don’t Save')
+    await tick()
+    expect(titles(h.view)).toEqual([])
+    expect(h.saves).toEqual([])
+  })
+
+  it('saves and then closes when the close alert says Save', async () => {
+    const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'one' } } })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    edit(h, 'mine')
+    await tick()
+
+    click(h.view, '.tab__close')
+    await tick()
+    click(h.view, '.viewer-alert__button', 'Save')
+    await tick()
+    expect(h.saves).toEqual([{ path: '/root/a.ts', text: 'mine', force: false }])
+    expect(titles(h.view)).toEqual([])
+  })
+
+  // Close All is the bulk queue's only caller. It closes every clean tab at once and then asks
+  // about the dirty ones one at a time, re-checking each on the way.
+  it('closes the clean tabs at once and prompts for each dirty one in turn', async () => {
+    const h = open({
+      reads: {
+        '/root/a.ts': { kind: 'text', text: 'a' },
+        '/root/b.ts': { kind: 'text', text: 'b' },
+        '/root/c.ts': { kind: 'text', text: 'c' },
+      },
+    })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    h.view.openPinned('/root/b.ts')
+    h.view.openPinned('/root/c.ts')
+    await tick()
+    // b and c are edited; a stays clean. The editor only ever holds the active document, so each
+    // is dirtied while it is the one showing.
+    edit(h, 'c edited')
+    h.view.openPinned('/root/b.ts')
+    await tick()
+    edit(h, 'b edited')
+    await tick()
+
+    const bTab = [...h.view.el.querySelectorAll('.tab')].find((el) => el.getAttribute('data-path') === '/root/b.ts')
+    bTab?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+    const closeAll = [...document.querySelectorAll('.file-tree-menu__item')].find(
+      (el) => el.textContent === 'Close All',
+    )
+    if (!(closeAll instanceof HTMLElement)) throw new Error('no Close All')
+    closeAll.click()
+    await tick()
+
+    // The clean tab is gone already; the first dirty one is being asked about.
+    expect(titles(h.view)).toEqual(['b.ts', 'c.ts'])
+    expect(textOf(h.view, '.viewer-alert__title')).toBe('Do you want to save the changes you made to b.ts?')
+
+    click(h.view, '.viewer-alert__button', 'Don’t Save')
+    await tick()
+    expect(textOf(h.view, '.viewer-alert__title')).toBe('Do you want to save the changes you made to c.ts?')
+
+    click(h.view, '.viewer-alert__button', 'Don’t Save')
+    await tick()
+    expect(titles(h.view)).toEqual([])
+    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
+  })
+
+  it('stops the whole bulk close on one Cancel', async () => {
+    const h = open({
+      reads: { '/root/a.ts': { kind: 'text', text: 'a' }, '/root/b.ts': { kind: 'text', text: 'b' } },
+    })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    edit(h, 'a edited')
+    h.view.openPinned('/root/b.ts')
+    await tick()
+    edit(h, 'b edited')
+    await tick()
+
+    const aTab = [...h.view.el.querySelectorAll('.tab')].find((el) => el.getAttribute('data-path') === '/root/a.ts')
+    aTab?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+    const closeAll = [...document.querySelectorAll('.file-tree-menu__item')].find(
+      (el) => el.textContent === 'Close All',
+    )
+    if (!(closeAll instanceof HTMLElement)) throw new Error('no Close All')
+    closeAll.click()
+    await tick()
+
+    click(h.view, '.viewer-alert__button', 'Cancel')
+    await tick()
+    expect(titles(h.view)).toEqual(['a.ts', 'b.ts'])
+    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
+  })
+
+  it('closes the tab when the close-path conflict alert keeps the disk version', async () => {
+    const h = open({
+      reads: { '/root/a.ts': { kind: 'text', text: 'one' } },
+      write: () => ({ outcome: 'conflict' }),
+    })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    edit(h, 'mine')
+    await tick()
+
+    click(h.view, '.tab__close')
+    await tick()
+    click(h.view, '.viewer-alert__button', 'Save')
+    await tick()
+    click(h.view, '.viewer-alert__button', 'Keep Disk Version')
+    await tick()
+    expect(titles(h.view)).toEqual([])
+    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
+  })
+
+  // The close path's own conflict: Steward routes it to a second alert rather than to the failure
+  // one, and one Cancel there stops the whole close.
+  it('raises the conflict alert from a dirty close, and Escape cancels it', async () => {
+    const h = open({
+      reads: { '/root/a.ts': { kind: 'text', text: 'one' } },
+      write: () => ({ outcome: 'conflict' }),
+    })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    edit(h, 'mine')
+    await tick()
+
+    click(h.view, '.tab__close')
+    await tick()
+    click(h.view, '.viewer-alert__button', 'Save')
+    await tick()
+    expect(textOf(h.view, '.viewer-alert__title')).toBe('“a.ts” changed on disk')
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await tick()
+    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(titles(h.view)).toEqual(['a.ts'])
+  })
+})
+
+describe('FileViewerView word wrap', () => {
+  it('mounts the editor with the persisted setting, not a literal', async () => {
+    const h = open({ wordWrap: true, reads: { '/root/a.ts': { kind: 'text', text: 'x' } } })
+    h.view.show(workspace())
+    h.view.open('/root/a.ts')
+    await tick()
+    expect(h.wordWraps).toEqual([true])
+  })
+
+  it('passes the setting through when it is off, too', async () => {
+    const h = open({ wordWrap: false, reads: { '/root/a.ts': { kind: 'text', text: 'x' } } })
+    h.view.show(workspace())
+    h.view.open('/root/a.ts')
+    await tick()
+    expect(h.wordWraps).toEqual([false])
+  })
+})

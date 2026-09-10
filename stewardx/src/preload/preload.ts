@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import type { ReadResult } from '../main/configStore.ts'
-import type { FileContents, ListResult, WatchSignal, WriteResult } from '../main/fileSystem.ts'
+import type { FileContents, ListResult, PathKind, WatchSignal, WriteResult } from '../main/fileSystem.ts'
 import type { MenuChannel } from '../main/menu.ts'
 import type { SessionKey, TerminalState } from '../shared/session.ts'
 
@@ -74,6 +74,19 @@ const api = {
       ipcRenderer.invoke('files:list', workspaceID, dirPath),
     read: (workspaceID: string, filePath: string): Promise<FileContents> =>
       ipcRenderer.invoke('files:read', workspaceID, filePath),
+    /** A live stat, re-run rather than cached — the viewer's top-level routing turns on it. */
+    pathKind: (workspaceID: string, filePath: string): Promise<PathKind> =>
+      ipcRenderer.invoke('files:pathKind', workspaceID, filePath),
+    /**
+     * Raw bytes, for the image and PDF previews. Neither `<img>` nor `<embed>` may take a `file://`
+     * URL, so the bytes come across here and the renderer builds a blob URL it also revokes.
+     *
+     * `Uint8Array<ArrayBuffer>`, not the main side's looser `Uint8Array`: what arrives here is
+     * whatever Electron's structured clone rebuilt, which is always ArrayBuffer-backed — and only
+     * that form is a `BlobPart`.
+     */
+    bytes: (workspaceID: string, filePath: string): Promise<Uint8Array<ArrayBuffer> | null> =>
+      ipcRenderer.invoke('files:bytes', workspaceID, filePath),
     write: (
       workspaceID: string,
       filePath: string,

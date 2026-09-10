@@ -88,6 +88,8 @@ function stubApi(overrides: {
     files: {
       list: () => Promise.resolve({ kind: 'ok', entries: [] }),
       read: () => Promise.resolve({ kind: 'denied' }),
+      pathKind: () => Promise.resolve('missing'),
+      bytes: () => Promise.resolve(null),
       write: () => Promise.resolve({ outcome: 'denied' }),
       watch: () => {},
       unwatch: () => {},

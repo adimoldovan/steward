@@ -15,6 +15,13 @@ export type FileTreeNode =
   | (FileEntryBase & { readonly isDirectory: false; readonly children: null })
   | (FileEntryBase & { readonly isDirectory: true; readonly children: readonly FileTreeNode[] | null })
 
+/**
+ * `FileDocument.maxEditableByteCount` (survey §1). Shared rather than main-process-private because
+ * the viewer's "File Too Large" notice quotes the same limit back to the reader, and two spellings
+ * of it would drift into a notice naming a cap the classifier does not use.
+ */
+export const MAX_EDITABLE_BYTES = 100 * 1024 * 1024
+
 /** Verbatim from `FileNode.defaultIgnoredNames` (survey §1). A custom set replaces this one. */
 export const DEFAULT_IGNORED_NAMES: readonly string[] = [
   '.git',

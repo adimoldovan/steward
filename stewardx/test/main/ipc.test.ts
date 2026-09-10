@@ -123,3 +123,44 @@ describe('uiState:wordWrap', () => {
     expect(await read({})).toBe(true)
   })
 })
+
+describe('files:pathKind and files:bytes', () => {
+  it('tells a file, a directory and a vanished path apart, expanding a tilde on the way', async () => {
+    await mkdir(join(home, 'project', 'src'), { recursive: true })
+    await writeFile(join(home, 'project', 'a.txt'), 'x')
+    await writeWorkspaces([{ id: 'w1', name: 'project', path: '~/project' }])
+    const pathKind = handlers.get('files:pathKind')
+
+    expect(await pathKind?.(null, 'w1', '~/project/a.txt')).toBe('file')
+    expect(await pathKind?.(null, 'w1', '~/project/src')).toBe('directory')
+    expect(await pathKind?.(null, 'w1', '~/project/nope.txt')).toBe('missing')
+  })
+
+  // The same boundary `list`, `read` and `write` enforce, and the reason the bytes go through the
+  // main process at all: a preview must not be a way to read anything the rest of the bridge won't.
+  it('refuses a path outside the workspace, and an unknown workspace, from both', async () => {
+    await mkdir(join(home, 'project'), { recursive: true })
+    await writeFile(join(home, 'secret.txt'), 'private')
+    await writeWorkspaces([{ id: 'w1', name: 'project', path: '~/project' }])
+    const pathKind = handlers.get('files:pathKind')
+    const bytes = handlers.get('files:bytes')
+
+    expect(await pathKind?.(null, 'w1', join(home, 'project', '..', 'secret.txt'))).toBe('missing')
+    expect(await bytes?.(null, 'w1', join(home, 'project', '..', 'secret.txt'))).toBeNull()
+    expect(await pathKind?.(null, 'w1', join(home, 'secret.txt'))).toBe('missing')
+    expect(await bytes?.(null, 'w1', join(home, 'secret.txt'))).toBeNull()
+    expect(await pathKind?.(null, 'nope', join(home, 'project'))).toBe('missing')
+    expect(await bytes?.(null, 'nope', join(home, 'project'))).toBeNull()
+  })
+
+  it('hands back the file’s bytes verbatim, not a decode of them', async () => {
+    await mkdir(join(home, 'project'), { recursive: true })
+    // Bytes that are not valid UTF-8: `files:read` classifies this as nonText, which is exactly
+    // what routes it here, so a lossy round trip would corrupt every image it previews.
+    await writeFile(join(home, 'project', 'a.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]))
+    await writeWorkspaces([{ id: 'w1', name: 'project', path: '~/project' }])
+
+    const bytes = await handlers.get('files:bytes')?.(null, 'w1', join(home, 'project', 'a.png'))
+    expect([...(bytes as Uint8Array)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff])
+  })
+})

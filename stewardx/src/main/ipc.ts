@@ -13,8 +13,17 @@ import {
   writeSplitRatio,
   writeWordWrap,
 } from './configStore.ts'
-import type { FileContents, ListResult, WatchSignal, WriteOptions, WriteResult } from './fileSystem.ts'
-import { FileWatchers, isContained, isListableDirectory, listDirectory, readFileContents, writeFileContents } from './fileSystem.ts'
+import type { FileContents, ListResult, PathKind, WatchSignal, WriteOptions, WriteResult } from './fileSystem.ts'
+import {
+  FileWatchers,
+  isContained,
+  isListableDirectory,
+  listDirectory,
+  pathKind,
+  readFileBytes,
+  readFileContents,
+  writeFileContents,
+} from './fileSystem.ts'
 import { defaultSpawn } from './pty.ts'
 import { SessionManager } from './sessions.ts'
 
@@ -140,6 +149,25 @@ export function registerHandlers(): SessionManager {
       const root = await workspaceRoot(workspaceID)
       if (root === null || typeof filePath !== 'string') return { kind: 'denied' }
       return readFileContents(root, resolveIncomingPath(filePath))
+    },
+  )
+  // The viewer re-runs this on every selection change and every change batch, never caching it: a
+  // file deleted while it is open has to fall to the empty state rather than keep drawing a preview
+  // of what used to be there (survey-viewer §1.4).
+  ipcMain.handle(
+    'files:pathKind',
+    async (_event, workspaceID: unknown, filePath: unknown): Promise<PathKind> => {
+      const root = await workspaceRoot(workspaceID)
+      if (root === null || typeof filePath !== 'string') return 'missing'
+      return pathKind(root, resolveIncomingPath(filePath))
+    },
+  )
+  ipcMain.handle(
+    'files:bytes',
+    async (_event, workspaceID: unknown, filePath: unknown): Promise<Uint8Array | null> => {
+      const root = await workspaceRoot(workspaceID)
+      if (root === null || typeof filePath !== 'string') return null
+      return readFileBytes(root, resolveIncomingPath(filePath))
     },
   )
   ipcMain.handle(

@@ -1,0 +1,215 @@
+.file-viewer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--vscode-editor-background);
+}
+
+/* FileViewerView.swift:143 — the strip is a fixed 30pt and is drawn even with no tabs. */
+.tab-bar {
+  flex: none;
+  display: flex;
+  height: 30px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  background: var(--vscode-tab-inactiveBackground);
+}
+
+.tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 200px;
+  padding: 0 8px;
+  border-right: 1px solid var(--vscode-panel-border);
+  color: var(--vscode-descriptionForeground);
+  cursor: pointer;
+}
+
+.tab--active {
+  background: var(--vscode-tab-activeBackground);
+  color: var(--vscode-foreground);
+}
+
+/* A preview tab is the one reusable slot; italic is how VS Code and Steward both say so. */
+.tab--preview {
+  font-style: italic;
+}
+
+.tab__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--vscode-foreground);
+}
+
+.tab__close {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.tab:hover .tab__close,
+.tab--active .tab__close,
+.tab__close:focus-visible {
+  opacity: 1;
+}
+
+.viewer-body {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.viewer-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.editor-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.viewer-message {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  color: var(--vscode-descriptionForeground);
+}
+
+.viewer-message__title {
+  font-size: 15px;
+  color: var(--vscode-foreground);
+}
+
+.viewer-message__detail {
+  max-width: 380px;
+}
+
+.viewer-action {
+  padding: 4px 12px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  background: var(--vscode-tab-inactiveBackground);
+  color: var(--vscode-foreground);
+  cursor: pointer;
+}
+
+.viewer-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.viewer-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--vscode-panel-border);
+  border-top-color: var(--vscode-focusBorder);
+  border-radius: 50%;
+  animation: viewer-spin 0.8s linear infinite;
+}
+
+@keyframes viewer-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.viewer-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  padding: 8px;
+}
+
+.viewer-image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.viewer-pdf {
+  width: 100%;
+  height: 100%;
+}
+
+/* Modal: the backdrop covers the tab strip too, so no tab can be clicked while an alert is up. */
+.viewer-alert-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.viewer-alert {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 360px;
+  padding: 16px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 6px;
+  background: var(--vscode-sideBar-background);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+.viewer-alert__title {
+  font-weight: 600;
+}
+
+.viewer-alert__message {
+  color: var(--vscode-descriptionForeground);
+}
+
+.viewer-alert__buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.viewer-alert__button {
+  padding: 4px 12px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  background: var(--vscode-tab-inactiveBackground);
+  color: var(--vscode-foreground);
+  cursor: pointer;
+}
+
+.viewer-alert__button--destructive {
+  color: var(--vscode-errorForeground);
+}

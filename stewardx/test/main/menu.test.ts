@@ -38,6 +38,7 @@ describe('menuTemplate', () => {
       'Cmd+2': 'menu:focusClaude',
       'Cmd+3': 'menu:focusShell',
       'Cmd+S': 'menu:save',
+      'Cmd+W': 'menu:closeTab',
     })
   })
 
@@ -71,10 +72,18 @@ describe('menuTemplate', () => {
 
   // Cmd-W is in the File menu, not in `windowMenu` — Electron 44's `windowMenu` is Minimize, Zoom
   // and Bring All to Front. Spelling the File menu out to make room for Save is what could lose it.
-  it('keeps the File and Window menus, so Cmd-W and Cmd-M survive', () => {
+  it('keeps the File and Window menus, so Cmd-M survives', () => {
     const template = menuTemplate(vi.fn())
     expect(rolesOf(template)).toEqual(expect.arrayContaining(['windowMenu']))
     expect(rolesOf(submenuOf(template, 'File'))).toContain('close')
+  })
+
+  // Close Tab takes Cmd-W, so Close Window has to move off it: two items on one accelerator would
+  // show the key twice and let the menu order, not the tab set, decide which one the press reaches.
+  it('gives Close Window Shift+Cmd+W, leaving Cmd+W to the tab', () => {
+    const file = submenuOf(menuTemplate(vi.fn()), 'File')
+    expect(file.find((item) => item.role === 'close')?.accelerator).toBe('Shift+Cmd+W')
+    expect(file.filter((item) => item.accelerator === 'Cmd+W').map((item) => item.label)).toEqual(['Close Tab'])
   })
 
   // The default View menu went with the default menu. Devtools is the one that bites: StewardX runs
