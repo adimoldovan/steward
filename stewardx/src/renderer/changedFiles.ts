@@ -199,6 +199,10 @@ export class ChangedFilesView implements View {
     this.loaded = false
     this.result = null
     this.readSeq += 1
+    // A fetch/pull/push in flight for the workspace switched away from must not carry its spinner
+    // and disabled menu onto the one switched into — `gitQueue` is app-wide, so the new workspace's
+    // own action would queue behind it anyway; this only affects what the header shows meanwhile.
+    this.branchActionInFlight = false
     if (id !== null) this.startRead(id)
     this.render()
   }

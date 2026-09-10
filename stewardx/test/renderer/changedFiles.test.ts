@@ -1137,9 +1137,14 @@ describe('branch header context menu', () => {
     expect(view.el.querySelector('.changed-files-branch__badge--ahead')).toBeNull()
 
     openBranchMenu(view)
-    const pushItem = [...document.body.querySelectorAll('.file-tree-menu__item')].find(
-      (el) => el.textContent === 'Push',
-    )
+    const items = [...document.body.querySelectorAll('.file-tree-menu__item')]
+    const fetchItem = items.find((el) => el.textContent === 'Fetch')
+    const pullItem = items.find((el) => el.textContent === 'Pull')
+    const pushItem = items.find((el) => el.textContent === 'Push')
+    // MUTATION: `{ label: 'Pull', disabled: false, ... }` (only Fetch/Push wired to `inFlight`)
+    // stays green if only one item's `aria-disabled` is read — all three share one boolean.
+    expect(fetchItem?.getAttribute('aria-disabled')).toBe('true')
+    expect(pullItem?.getAttribute('aria-disabled')).toBe('true')
     expect(pushItem?.getAttribute('aria-disabled')).toBe('true')
     // MUTATION: an item that reads as disabled but is still wired up stays green under a check that
     // only reads the class/attribute — clicking it must also do nothing.
@@ -1147,6 +1152,46 @@ describe('branch header context menu', () => {
     await tick()
     expect(stubs.networkCalls).toEqual([{ kind: 'fetch', workspaceID: 'a' }])
 
+    release!({ ok: true })
+    await tick()
+
+    view.dispose()
+  })
+
+  // Finding B7: `gitQueue` is app-wide, so the new workspace's own action would queue behind the old
+  // one anyway — but the header shouldn't show the *old* workspace's spinner and disabled menu while
+  // it waits.
+  it('does not carry an in-flight spinner or a disabled menu over to a workspace switched into', async () => {
+    let release: ((o: GitNetworkOutcome) => void) | null = null
+    const stubs = makeStubs(
+      (id) => Promise.resolve(status({ branch: { type: 'named', name: id === 'a' ? 'main' : 'other' } })),
+      undefined,
+      () => new Promise((resolve) => (release = resolve)),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace({ id: 'a' }))
+    await tick()
+
+    openBranchMenu(view)
+    clickMenuItem('Fetch')
+    await tick()
+    expect(view.el.querySelector('.changed-files-branch__spinner')).not.toBeNull()
+
+    // MUTATION: not resetting `branchActionInFlight` in `show()` leaves the spinner (and every menu
+    // item disabled) showing for workspace "b", which never asked for a fetch of its own.
+    view.show(workspace({ id: 'b' }))
+    await tick()
+
+    expect(view.el.querySelector('.changed-files-branch__spinner')).toBeNull()
+    expect(view.el.querySelector('.changed-files-branch__name')?.textContent).toBe('other')
+
+    openBranchMenu(view)
+    const items = [...document.body.querySelectorAll('.file-tree-menu__item')]
+    expect(items).toHaveLength(3)
+    expect(items.every((el) => el.getAttribute('aria-disabled') !== 'true')).toBe(true)
+
+    // Lets the stale "a" fetch resolve so it doesn't leak into the next test.
     release!({ ok: true })
     await tick()
 

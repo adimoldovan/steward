@@ -15,6 +15,8 @@ import { fetchBranch, pullBranch, pushBranch } from '../../src/main/gitNetwork.t
 
 let repo: string
 let origin: string
+let originalGlobal: string | undefined
+let originalSystem: string | undefined
 
 function git(args: string[], cwd = repo): void {
   execFileSync('/usr/bin/git', args, { cwd })
@@ -29,6 +31,17 @@ function revParse(ref: string, cwd = repo): string {
 }
 
 beforeEach(async () => {
+  // Isolates every git call in this file (both this file's own `execFileSync` helper and the
+  // `runGit` calls inside `fetchBranch`/`pullBranch`/`pushBranch`, which merge `process.env`) from
+  // whatever's in the developer's or CI image's global/system git config — e.g. `push.default =
+  // current` turns the "no upstream" push test into a false alarm (verified). It's also part of
+  // "no test may reach the network": a global `url.<base>.insteadOf` could otherwise rewrite one of
+  // these local paths.
+  originalGlobal = process.env.GIT_CONFIG_GLOBAL
+  originalSystem = process.env.GIT_CONFIG_SYSTEM
+  process.env.GIT_CONFIG_GLOBAL = '/dev/null'
+  process.env.GIT_CONFIG_SYSTEM = '/dev/null'
+
   origin = await mkdtemp(join(tmpdir(), 'stewardx-gitnetwork-origin-'))
   git(['init', '--bare', '-q'], origin)
 
@@ -44,6 +57,10 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  if (originalGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL
+  else process.env.GIT_CONFIG_GLOBAL = originalGlobal
+  if (originalSystem === undefined) delete process.env.GIT_CONFIG_SYSTEM
+  else process.env.GIT_CONFIG_SYSTEM = originalSystem
   await rm(repo, { recursive: true, force: true })
   await rm(origin, { recursive: true, force: true })
 })
@@ -78,10 +95,25 @@ describe('fetchBranch', () => {
     expect(revParse('HEAD')).toBe(localBefore)
   })
 
-  it('reports git\'s own failure text on a bad repository root', async () => {
+  it('reports "could not launch git" — not a git failure — when the cwd itself does not exist', async () => {
     const outcome = await fetchBranch(join(origin, 'does-not-exist'))
-    expect(outcome.ok).toBe(false)
-    if (!outcome.ok) expect(outcome.message.startsWith('Could not fetch')).toBe(true)
+    // Exact string: distinguishes a launch failure from a timeout ("… timed out.") and from a real
+    // git failure ("…:\n<git's own output>"), which `startsWith('Could not fetch')` cannot.
+    expect(outcome).toEqual({ ok: false, message: 'Could not fetch: could not launch git.' })
+  })
+
+  it('reports git\'s own failure text for a real, non-repository directory', async () => {
+    const notARepo = await mkdtemp(join(tmpdir(), 'stewardx-gitnetwork-notarepo-'))
+    try {
+      const outcome = await fetchBranch(notARepo)
+      expect(outcome.ok).toBe(false)
+      if (!outcome.ok) {
+        expect(outcome.message.startsWith('Could not fetch:\n')).toBe(true)
+        expect(outcome.message).toContain('not a git repository')
+      }
+    } finally {
+      await rm(notARepo, { recursive: true, force: true })
+    }
   })
 })
 

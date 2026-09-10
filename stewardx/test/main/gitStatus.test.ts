@@ -280,6 +280,43 @@ describe('readGitStatus', () => {
       await rm(otherClone, { recursive: true, force: true })
     }
   })
+
+  // Finding B3: `readGitStatus` must never reach the network on its own — the behind count is only
+  // as fresh as the last explicit fetch (survey §4, "read for free"). The test above always fetches
+  // before reading, so it can't catch a "helpful" `git fetch` added inside `readGitStatus` itself;
+  // this one deliberately never fetches.
+  it('never fetches on its own — behindCount stays 0 for a remote commit this repo has not fetched', async () => {
+    makeRepoWithBaseline()
+    await write('tracked.txt', 'baseline\n')
+    git(['add', '-A'])
+    git(['commit', '-qm', 'init'])
+    git(['branch', '-M', 'main'])
+    const bare = await mkdtemp(join(tmpdir(), 'stewardx-gitstatus-bare-'))
+    const otherClone = await mkdtemp(join(tmpdir(), 'stewardx-gitstatus-clone-'))
+    try {
+      git(['init', '--bare', '-q'], bare)
+      git(['remote', 'add', 'origin', bare])
+      git(['push', '-q', '-u', 'origin', 'main'])
+
+      git(['clone', '-q', bare, otherClone], repo)
+      git(['config', 'user.email', 'test@example.com'], otherClone)
+      git(['config', 'user.name', 'Test'], otherClone)
+      await write('remote-only.txt', 'x\n', otherClone)
+      git(['add', '-A'], otherClone)
+      git(['commit', '-qm', 'remote commit'], otherClone)
+      git(['push', '-q'], otherClone)
+      // Deliberately no `git fetch` here — `readGitStatus` must not do it either.
+
+      // MUTATION: `await runGit(['fetch', '--quiet'], workspaceRoot)` added inside `readGitStatus`
+      // advances the local `origin/main` ref before the status read, turning `behindCount` into 1.
+      const result = await readGitStatus(repo)
+
+      expect(result.behindCount).toBe(0)
+    } finally {
+      await rm(bare, { recursive: true, force: true })
+      await rm(otherClone, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('paneState', () => {

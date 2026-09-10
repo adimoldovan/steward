@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GitWriteOutcome } from '../../src/main/gitWrite.ts'
 
 /**
- * Proves `ipc.ts`'s three write handlers actually go through `gitQueue`, not merely that `GitQueue`
- * itself serialises (that's `git.test.ts`'s job). `gitWrite.ts` is mocked so this is deterministic
- * and fast — no real `.git/index.lock` race to hope for.
+ * Proves `ipc.ts`'s write and network handlers actually go through `gitQueue`, not merely that
+ * `GitQueue` itself serialises (that's `git.test.ts`'s job). `gitWrite.ts` and `gitNetwork.ts` are
+ * both mocked so this is deterministic and fast — no real `.git/index.lock` race to hope for, and
+ * no real fetch/pull/push to wait on.
  */
 
 type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
@@ -43,6 +44,12 @@ vi.mock('../../src/main/gitWrite.ts', () => ({
   stage: (path: string) => trackedWrite(`stage:${path}`),
   unstage: (path: string) => trackedWrite(`unstage:${path}`),
   discard: (status: { path: string }) => trackedWrite(`discard:${status.path}`),
+}))
+
+vi.mock('../../src/main/gitNetwork.ts', () => ({
+  fetchBranch: () => trackedWrite('fetch'),
+  pullBranch: () => trackedWrite('pull'),
+  pushBranch: () => trackedWrite('push'),
 }))
 
 const { registerHandlers } = await import('../../src/main/ipc.ts')
@@ -92,17 +99,18 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-describe('git:stage / git:unstage / git:discard go through gitQueue', () => {
-  it('never overlaps concurrent writes', async () => {
+describe('git:stage / git:unstage / git:discard / git:fetch / git:pull / git:push go through gitQueue', () => {
+  it('never overlaps concurrent writes and network commands', async () => {
     const repo = join(home, 'repo')
     await makeRepo(repo)
     await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
 
     // MUTATION: replacing `gitQueue.run(() => stage(path, repo))` with `stage(path, repo)` (and the
-    // same for unstage/discard) in ipc.ts leaves `tracking.maxActive` above 1. Arrival order into the
-    // queue isn't asserted here — each handler's own `resolveRepoRoot` prelude (a config read plus a
-    // `rev-parse` spawn) resolves at its own pace, so which of three concurrent calls enqueues first
-    // is not deterministic; FIFO ordering of what *is* enqueued is `GitQueue`'s own unit test's job.
+    // same for unstage/discard/fetch/pull/push) in ipc.ts leaves `tracking.maxActive` above 1.
+    // Arrival order into the queue isn't asserted here — each handler's own `resolveRepoRoot`
+    // prelude (a config read plus a `rev-parse` spawn) resolves at its own pace, so which of six
+    // concurrent calls enqueues first is not deterministic; FIFO ordering of what *is* enqueued is
+    // `GitQueue`'s own unit test's job.
     await Promise.all([
       handlers.get('git:stage')!({}, 'w1', 'a.txt'),
       handlers.get('git:unstage')!({}, 'w1', 'b.txt'),
@@ -112,9 +120,12 @@ describe('git:stage / git:unstage / git:discard go through gitQueue', () => {
         { kind: 'modified', path: 'c.txt', originalPath: null, pathIsValid: true },
         false,
       ),
+      handlers.get('git:fetch')!({}, 'w1'),
+      handlers.get('git:pull')!({}, 'w1'),
+      handlers.get('git:push')!({}, 'w1'),
     ])
 
     expect(tracking.maxActive).toBe(1)
-    expect(tracking.order.sort()).toEqual(['discard:c.txt', 'stage:a.txt', 'unstage:b.txt'])
+    expect(tracking.order.sort()).toEqual(['discard:c.txt', 'fetch', 'pull', 'push', 'stage:a.txt', 'unstage:b.txt'])
   })
 })

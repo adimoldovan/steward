@@ -7,6 +7,7 @@ import type { ReadResult } from '../../src/main/configStore.ts'
 import type { ListResult } from '../../src/main/fileSystem.ts'
 import type { GitWriteOutcome } from '../../src/main/gitWrite.ts'
 import type { GitDiffResult } from '../../src/shared/gitDiff.ts'
+import type { GitNetworkOutcome } from '../../src/shared/gitNetwork.ts'
 import { notARepositoryStatus } from '../../src/shared/gitStatus.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
 
@@ -625,5 +626,92 @@ describe('git:diff', () => {
     expect(runSpy).toHaveBeenCalledTimes(1)
 
     runSpy.mockRestore()
+  })
+})
+
+describe('git:fetch / git:pull / git:push', () => {
+  function git(args: string[], cwd: string): void {
+    execFileSync('/usr/bin/git', args, { cwd })
+  }
+
+  function revParse(ref: string, cwd: string): string {
+    return execFileSync('/usr/bin/git', ['rev-parse', ref], { cwd }).toString('utf8').trim()
+  }
+
+  /** A bare local `origin` plus a clone (`repo`), upstream already configured on `main`. */
+  async function makeOriginAndClone(): Promise<{ origin: string; repo: string }> {
+    const origin = join(home, 'origin')
+    const repo = join(home, 'repo')
+    await mkdir(origin, { recursive: true })
+    git(['init', '--bare', '-q'], origin)
+    await mkdir(repo, { recursive: true })
+    git(['clone', '-q', origin, repo], home)
+    git(['config', 'user.email', 'test@example.com'], repo)
+    git(['config', 'user.name', 'Test'], repo)
+    await writeFile(join(repo, 'tracked.txt'), 'baseline\n')
+    git(['add', '-A'], repo)
+    git(['commit', '-qm', 'init'], repo)
+    git(['branch', '-M', 'main'], repo)
+    git(['push', '-q', '-u', 'origin', 'main'], repo)
+    return { origin, repo }
+  }
+
+  // The workspace sits below the repo root — the same shape as `git:stage`'s nested-workspace case
+  // above — so the channel has to resolve and re-discover a real repository root end to end rather
+  // than trust the raw workspace path.
+  it('runs fetch, pull, and push in the resolved repository root for a nested workspace', async () => {
+    const { origin, repo } = await makeOriginAndClone()
+    const nested = join(repo, 'nested')
+    await mkdir(nested, { recursive: true })
+    await writeWorkspaces([{ id: 'w1', name: 'nested', path: nested }])
+
+    const otherClone = join(home, 'other-clone')
+    git(['clone', '-q', origin, otherClone], home)
+    git(['config', 'user.email', 'test@example.com'], otherClone)
+    git(['config', 'user.name', 'Test'], otherClone)
+    await writeFile(join(otherClone, 'tracked.txt'), 'from origin\n')
+    git(['commit', '-qam', 'remote commit'], otherClone)
+    git(['push', '-q'], otherClone)
+    const remoteCommit = revParse('HEAD', otherClone)
+
+    const fetchResult = (await handlers.get('git:fetch')!({}, 'w1')) as GitNetworkOutcome
+    expect(fetchResult.ok).toBe(true)
+    expect(revParse('origin/main', repo)).toBe(remoteCommit)
+
+    const pullResult = (await handlers.get('git:pull')!({}, 'w1')) as GitNetworkOutcome
+    expect(pullResult.ok).toBe(true)
+    expect(revParse('HEAD', repo)).toBe(remoteCommit)
+
+    await writeFile(join(repo, 'tracked.txt'), 'local change\n')
+    git(['commit', '-qam', 'local commit'], repo)
+    const localCommit = revParse('HEAD', repo)
+
+    const pushResult = (await handlers.get('git:push')!({}, 'w1')) as GitNetworkOutcome
+    expect(pushResult.ok).toBe(true)
+    expect(revParse('main', origin)).toBe(localCommit)
+  })
+
+  it('fails without running git, with the channel-specific message, for an unknown workspace id', async () => {
+    for (const [channel, verb] of [
+      ['git:fetch', 'fetch'],
+      ['git:pull', 'pull'],
+      ['git:push', 'push'],
+    ] as const) {
+      const result = (await handlers.get(channel)!({}, 'does-not-exist')) as GitNetworkOutcome
+      expect(result.ok).toBe(false)
+      expect(!result.ok && result.message).toBe(`Could not ${verb}: not a git repository.`)
+    }
+  })
+
+  it('rejects a non-string workspace id without running git', async () => {
+    for (const [channel, verb] of [
+      ['git:fetch', 'fetch'],
+      ['git:pull', 'pull'],
+      ['git:push', 'push'],
+    ] as const) {
+      const result = (await handlers.get(channel)!({}, 42)) as GitNetworkOutcome
+      expect(result.ok).toBe(false)
+      expect(!result.ok && result.message).toBe(`Could not ${verb}: invalid request.`)
+    }
   })
 })
