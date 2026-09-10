@@ -678,7 +678,20 @@ rather than assumed.
 
 ---
 
-## Phase 3: Files — browser, Monaco, tabs
+## Phase 3: Files — browser, Monaco, tabs — COMPLETE
+
+**Done** in `docs/superpowers/plans/2026-09-10-stewardx-phase-3-files.md` (commits
+1f65ee3..7618646). Four things that plan records against this one. Monaco 0.56's `editor.api.js`
+registers no languages at all, so every file rendered as plain text until the whole
+`basic-languages` contribution was imported by hand — 461 kB, and no dependency spent. A buffer is
+keyed by `monaco.Uri.file(path).with({ query: workspaceID })`, because Monaco keys its model
+registry on `toString()` while resolving language from `fsPath`, which ignores the query: two
+workspaces on one folder therefore get independent buffers and independent dirty state, and plain
+worktrees reach that case. Bracket matching cannot be observed from a hidden window — Monaco skips
+recomputing it without widget focus — so the real-window e2e suite is the only place the third of
+Steward's three editor workarounds is proven gone. And the renderer never expands `~`: main does it
+once where workspaces cross the bridge, with `displayPath` carrying the stored spelling for the one
+label that shows a path.
 
 **Detailed plan:** `docs/superpowers/plans/2026-09-10-stewardx-phase-3-files.md`. It makes four scope
 rulings against the "Replaces" list below, because that list names files this section's own Scope and
