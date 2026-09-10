@@ -92,6 +92,11 @@ export async function isListableDirectory(root: string, path: string): Promise<b
  */
 export async function readFileBytes(root: string, filePath: string): Promise<Uint8Array | null> {
   if ((await contained(root, filePath)) === null) return null
+  // Stat first, as `readFileContents` does and for its reason: reading a file to find out it is too
+  // big allocates the whole thing to throw it away. The re-check after the read is the backstop for
+  // a file that grew in between.
+  const info = await stat(filePath).catch(() => null)
+  if (info !== null && info.isFile() && info.size > MAX_EDITABLE_BYTES) return null
   const data = await readFile(filePath).catch(() => null)
   if (data === null || data.length > MAX_EDITABLE_BYTES) return null
   return data

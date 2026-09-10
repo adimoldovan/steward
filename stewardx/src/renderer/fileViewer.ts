@@ -24,6 +24,14 @@ import {
 } from '../shared/fileTabClose.ts'
 import { DocumentStore, type CreateBuffer, type DocumentState, type FileDocument, type SaveOutcome } from './documents.ts'
 import { TabBarView } from './tabBar.ts'
+import {
+  alertElement,
+  closeConfirmAlert,
+  DENIED_REASON,
+  saveConflictAlert,
+  saveFailureAlert,
+  type AlertSpec,
+} from './viewerAlerts.ts'
 import type { PathKind } from '../main/fileSystem.ts'
 import type { Workspace } from '../shared/workspace.ts'
 
@@ -130,7 +138,6 @@ export function formatBytes(byteCount: number): string {
  */
 export interface ViewerEditor extends View {
   show(document: FileDocument | null): void
-  focus(): void
 }
 
 export interface FileViewerOptions {
@@ -141,18 +148,21 @@ export interface FileViewerOptions {
   readonly copyToClipboard?: (text: string) => void
   /** ⌘W's fall-through target. Injected so a test can watch it without a real window closing under it. */
   readonly closeWindow?: () => void
+  /**
+   * Whether a terminal pane holds focus, which is ⌘W's gate. Injected alongside `closeWindow` so a
+   * test can put focus in a terminal without one; the default reads the real focus.
+   */
+  readonly isTerminalFocused?: () => boolean
 }
 
-interface AlertButton {
-  readonly label: string
-  readonly kind?: 'destructive' | 'cancel'
-  readonly run: () => void
-}
-
-interface AlertSpec {
-  readonly title: string
-  readonly message: string
-  readonly buttons: readonly AlertButton[]
+/**
+ * `ShortcutFocusGate.notATerminal` (survey-viewer §8), read off the DOM rather than off a pane-focus
+ * model StewardX does not have yet. It admits neutral focus for free, which is the subtle half of
+ * the rule: after a close, `activeElement` is `body` or null, neither of which is inside a terminal,
+ * so the next press is taken by the *next* tab rather than by the window.
+ */
+function terminalHasFocus(): boolean {
+  return document.activeElement?.closest('.terminal-pane') != null
 }
 
 interface Pane {
@@ -188,6 +198,7 @@ export class FileViewerView implements View {
   private readonly tabBar: TabBarView
   private readonly copyToClipboard: (text: string) => void
   private readonly closeWindow: () => void
+  private readonly isTerminalFocused: () => boolean
   private readonly disposers: Array<() => void> = []
 
   private workspace: Workspace | null = null
@@ -220,6 +231,7 @@ export class FileViewerView implements View {
   constructor(private readonly options: FileViewerOptions) {
     this.copyToClipboard = options.copyToClipboard ?? defaultCopyToClipboard
     this.closeWindow = options.closeWindow ?? (() => window.close())
+    this.isTerminalFocused = options.isTerminalFocused ?? terminalHasFocus
     this.tabBar = new TabBarView({
       onActivate: (url) => this.activateTab(url),
       onPin: (url) => this.openPinned(url),
@@ -332,17 +344,20 @@ export class FileViewerView implements View {
   }
 
   /**
-   * ⌘W. With a tab to close it closes one; with none it closes the window, which is the fall-through
-   * Steward gets by disabling its own ⌘W so File ▸ Close catches the key (survey-viewer §8). The
-   * decision turns on the tab set and nothing else — in particular not on where focus happens to
-   * be, so the neutral focus every close leaves behind still closes the *next* tab.
+   * ⌘W. It closes the active tab, and closes the window instead when there is nothing to close or
+   * when a terminal holds focus — the fall-through Steward gets by disabling its own ⌘W so File ▸
+   * Close catches the key (survey-viewer §8). Both halves matter: without the terminal gate, a ⌘W
+   * typed in the claude pane closes a file tab in a column the reader is not even looking at; and
+   * the gate has to admit *neutral* focus, or the press right after a close takes the window with a
+   * tab still open. Doing nothing in the terminal case would be a third behaviour matching neither
+   * Steward nor macOS, since Electron's accelerator is already spent on this item.
    */
   private closeActiveTabOrWindow(): void {
     // An alert is modal — its backdrop covers the column — and a menu accelerator is the one way
     // past it, so the same rule is applied here rather than left to the pointer.
     if (this.alert !== null) return
     const active = this.tabs.active
-    if (active === null) {
+    if (active === null || this.isTerminalFocused()) {
       this.closeWindow()
       return
     }
@@ -373,53 +388,36 @@ export class FileViewerView implements View {
     if (this.disposed) return
     if (outcome.outcome === 'conflict') this.showConflictAlert(path)
     else if (outcome.outcome === 'failed') this.showFailureAlert(path, outcome.message)
-    else if (outcome.outcome === 'denied') this.showFailureAlert(path, deniedReason)
+    else if (outcome.outcome === 'denied') this.showFailureAlert(path, DENIED_REASON)
     else this.render()
   }
 
-  /**
-   * ⌘S ran into a file that changed on disk. Overwrite and Keep Disk Version are exactly the two
-   * arms the document store already has; Cancel leaves the tab open and dirty.
-   */
+  /** ⌘S ran into a file that changed on disk. The alert dismisses itself and the store does the rest. */
   private showConflictAlert(path: string): void {
     const store = this.store
-    this.alert = {
-      title: conflictTitle(path),
-      message: conflictMessage,
-      buttons: [
-        {
-          label: 'Overwrite',
-          run: () => {
-            this.dismissAlert()
-            void store?.save(path, { force: true }).then((outcome) => this.handleSaveOutcome(path, outcome))
-          },
-        },
-        {
-          label: 'Keep Disk Version',
-          kind: 'destructive',
-          run: () => {
-            this.dismissAlert()
-            void store?.discardChanges(path)
-          },
-        },
-        { label: 'Cancel', kind: 'cancel', run: () => this.dismissAlert() },
-      ],
-    }
+    this.alert = saveConflictAlert(path, {
+      overwrite: () => {
+        this.dismissAlert()
+        void store?.save(path, { force: true }).then((outcome) => this.handleSaveOutcome(path, outcome))
+      },
+      keepDiskVersion: () => {
+        this.dismissAlert()
+        void store?.discardChanges(path)
+      },
+      cancel: () => this.dismissAlert(),
+    })
     this.render()
   }
 
   private showFailureAlert(path: string, reason: string): void {
-    this.alert = {
-      title: `Couldn’t save “${displayName(path)}”`,
-      message: `${reason} Your changes are still here, so you can fix the problem and save again.`,
-      buttons: [{ label: 'OK', kind: 'cancel', run: () => this.dismissAlert() }],
-    }
+    this.alert = saveFailureAlert(path, reason, () => this.dismissAlert())
     this.render()
   }
 
   /**
    * The close machine's own alerts, derived from its pending state rather than raised beside it:
    * one field decides whether an alert is up, so a bulk close cannot leave a stale one behind.
+   * Every button hands its answer straight back to the machine, which decides what closes next.
    */
   private alertForPending(): AlertSpec | null {
     const pending = this.closeState.pending
@@ -429,60 +427,35 @@ export class FileViewerView implements View {
     const isDirty = (candidate: string): boolean => store?.isDirty(candidate) === true
 
     if (pending.kind === 'saveConflict') {
-      return {
-        title: conflictTitle(url),
-        message: conflictMessage,
-        buttons: [
-          {
-            label: 'Overwrite',
-            run: () => {
-              void store?.save(url, { force: true }).then((outcome) => {
-                const failed = outcome.outcome === 'failed' || outcome.outcome === 'denied'
-                const result = overwriteAndClose(this.closeState, url, failed ? 'failed' : 'written', isDirty)
-                this.applyCloseResult(result)
-                if (result.reportFailure !== null) {
-                  this.showFailureAlert(url, outcome.outcome === 'failed' ? outcome.message : deniedReason)
-                }
-              })
-            },
-          },
-          {
-            label: 'Keep Disk Version',
-            kind: 'destructive',
-            run: () => {
-              // Disk is untouched; the buffer's edits go with the tab it is closing.
-              this.applyCloseResult(discardChangesAndClose(this.closeState, url, isDirty))
-            },
-          },
-          { label: 'Cancel', kind: 'cancel', run: () => this.applyCloseResult(cancelSaveConflict(this.closeState)) },
-        ],
-      }
+      return saveConflictAlert(url, {
+        overwrite: () => {
+          void store?.save(url, { force: true }).then((outcome) => {
+            const failed = outcome.outcome === 'failed' || outcome.outcome === 'denied'
+            this.finishClose(overwriteAndClose(this.closeState, url, failed ? 'failed' : 'written', isDirty), url, outcome)
+          })
+        },
+        // Disk is untouched; the buffer's edits go with the tab it is closing.
+        keepDiskVersion: () => this.applyCloseResult(discardChangesAndClose(this.closeState, url, isDirty)),
+        cancel: () => this.applyCloseResult(cancelSaveConflict(this.closeState)),
+      })
     }
 
-    return {
-      title: `Do you want to save the changes you made to ${displayName(url)}?`,
-      message: 'Your changes will be lost if you don’t save them.',
-      buttons: [
-        {
-          label: 'Save',
-          run: () => {
-            void store?.save(url).then((outcome) => {
-              const result = saveAndClose(this.closeState, url, closeOutcome(outcome), isDirty)
-              this.applyCloseResult(result)
-              if (result.reportFailure !== null) {
-                this.showFailureAlert(url, outcome.outcome === 'failed' ? outcome.message : deniedReason)
-              }
-            })
-          },
-        },
-        {
-          label: 'Don’t Save',
-          kind: 'destructive',
-          run: () => this.applyCloseResult(dontSaveAndClose(this.closeState, url, isDirty)),
-        },
-        { label: 'Cancel', kind: 'cancel', run: () => this.applyCloseResult(cancelClose(this.closeState)) },
-      ],
-    }
+    return closeConfirmAlert(url, {
+      save: () => {
+        void store?.save(url).then((outcome) => {
+          this.finishClose(saveAndClose(this.closeState, url, closeOutcome(outcome), isDirty), url, outcome)
+        })
+      },
+      dontSave: () => this.applyCloseResult(dontSaveAndClose(this.closeState, url, isDirty)),
+      cancel: () => this.applyCloseResult(cancelClose(this.closeState)),
+    })
+  }
+
+  /** Applies a close result and, when it abandoned the bulk over a failed write, says why. */
+  private finishClose(result: CloseResult, url: string, outcome: SaveOutcome): void {
+    this.applyCloseResult(result)
+    if (result.reportFailure === null) return
+    this.showFailureAlert(url, outcome.outcome === 'failed' ? outcome.message : DENIED_REASON)
   }
 
   private dismissAlert(): void {
@@ -632,7 +605,10 @@ export class FileViewerView implements View {
    * admits, and the containment check on the far side of `files.bytes` is what bounds it.
    */
   private binaryPane(path: string, kind: 'image' | 'pdf', mediaType: string): Pane {
-    const el = h('div', { class: 'viewer-pane viewer-preview' })
+    // Reassigned when the read fails: the preview element *becomes* the notice rather than wrapping
+    // one, because `.viewer-preview` is a centring frame for an image, not a message layout. The
+    // dispose below closes over this, so it always removes whichever element is actually mounted.
+    let mounted: HTMLElement = h('div', { class: 'viewer-pane viewer-preview' })
     const workspaceID = this.workspace?.id ?? null
     const generation = ++this.previewGeneration
     if (workspaceID !== null) {
@@ -644,12 +620,15 @@ export class FileViewerView implements View {
           // leave a blob URL behind that nothing will revoke.
           if (this.disposed || generation !== this.previewGeneration) return
           if (bytes === null) {
-            el.append(messagePane('Can’t Read This File', `${displayName(path)} could not be read.`))
+            const notice = messagePane('Can’t Read This File', `${displayName(path)} could not be read.`)
+            notice.append(this.revealButton(path))
+            mounted.replaceWith(notice)
+            mounted = notice
             return
           }
           const url = URL.createObjectURL(new Blob([bytes], { type: mediaType }))
           this.previewURL = url
-          el.append(
+          mounted.append(
             kind === 'image'
               ? h('img', { class: 'viewer-image', src: url, alt: displayName(path) })
               : h('embed', { class: 'viewer-pdf', src: url, type: 'application/pdf' }),
@@ -657,10 +636,14 @@ export class FileViewerView implements View {
         })
     }
     return {
-      el,
+      el: mounted,
       dispose: () => {
+        // Bumped here as well as on the way in, so a load still in flight when this pane goes is
+        // superseded by its own disposal: otherwise it would resolve into a detached element and
+        // mint a blob URL with no pane left to revoke it, holding the whole file for the window's life.
+        this.previewGeneration += 1
         this.revokePreview()
-        el.remove()
+        mounted.remove()
       },
     }
   }
@@ -677,48 +660,17 @@ export class FileViewerView implements View {
   }
 
   private renderAlert(): void {
+    // Identity, not contents: `alertForPending` builds a fresh spec on every transition, so a bulk
+    // close rebuilds the alert's DOM once per prompt. Harmless while nothing inside holds focus.
     if (this.alert === this.renderedAlert) return
     this.renderedAlert = this.alert
     this.alertEl?.remove()
     this.alertEl = null
     const spec = this.alert
     if (spec === null) return
-    this.alertEl = h(
-      'div',
-      { class: 'viewer-alert-backdrop' },
-      h(
-        'div',
-        { class: 'viewer-alert', role: 'alertdialog' },
-        h('div', { class: 'viewer-alert__title' }, spec.title),
-        h('div', { class: 'viewer-alert__message' }, spec.message),
-        h(
-          'div',
-          { class: 'viewer-alert__buttons' },
-          ...spec.buttons.map((button) =>
-            h(
-              'button',
-              {
-                class: `viewer-alert__button${button.kind === undefined ? '' : ` viewer-alert__button--${button.kind}`}`,
-                type: 'button',
-                onClick: () => button.run(),
-              },
-              button.label,
-            ),
-          ),
-        ),
-      ),
-    )
+    this.alertEl = alertElement(spec)
     this.el.append(this.alertEl)
   }
-}
-
-const conflictMessage =
-  'Its contents changed since you started editing. Overwriting replaces those changes with your version; keeping the disk version discards your edits and loads the version on disk.'
-
-const deniedReason = 'The file is outside this workspace’s folder.'
-
-function conflictTitle(path: string): string {
-  return `“${displayName(path)}” changed on disk`
 }
 
 /** A document saved or closed between the prompt and the answer reports `noop`, which closes as cleanly as a write. */

@@ -48,8 +48,6 @@ class FakeEditor implements ViewerEditor {
     this.shown = target
   }
 
-  focus(): void {}
-
   dispose(): void {
     this.disposeCount += 1
   }
@@ -62,6 +60,9 @@ interface Options {
   readonly kinds?: Record<string, PathKind>
   readonly wordWrap?: boolean
   readonly bytes?: Record<string, Uint8Array<ArrayBuffer>>
+  /** Full control of the bytes read, for the test that switches tabs before it resolves. */
+  readonly bytesFn?: (path: string) => Promise<Uint8Array<ArrayBuffer> | null>
+  readonly terminalFocused?: () => boolean
   readonly write?: (path: string, text: string, force: boolean) => WriteResult
 }
 
@@ -133,7 +134,7 @@ function open(options: Options = {}): Harness {
       pathKind: (_id, path) => Promise.resolve(options.kinds?.[path] ?? 'file'),
       bytes: (_id, path) => {
         bytesCalls.push(path)
-        return Promise.resolve(options.bytes?.[path] ?? null)
+        return options.bytesFn?.(path) ?? Promise.resolve(options.bytes?.[path] ?? null)
       },
       write: (_id, path, text, writeOptions) => {
         saves.push({ path, text, force: writeOptions.force })
@@ -166,6 +167,8 @@ function open(options: Options = {}): Harness {
     closeWindow: () => {
       closeWindowCalls.count += 1
     },
+    // Left undefined unless a test asks, so every other ⌘W test runs the real DOM predicate.
+    isTerminalFocused: options.terminalFocused,
   })
   built.push(view)
   return {
@@ -344,6 +347,58 @@ describe('FileViewerView image and PDF previews', () => {
     await tick()
     expect(revoke).toHaveBeenCalledWith(url)
     revoke.mockRestore()
+  })
+
+  // The pane's own disposal has to supersede a load still in flight: otherwise the bytes resolve
+  // into a detached element, mint a URL nothing will revoke, and hold the whole file for the life
+  // of the window. Clicking away from a large image before it lands is the everyday route in.
+  it('mints no blob url at all when the route leaves before the bytes land', async () => {
+    const create = vi.spyOn(URL, 'createObjectURL')
+    const pending: { resolve?: (bytes: Uint8Array<ArrayBuffer> | null) => void } = {}
+    const h = open({
+      reads: {
+        '/root/a.png': { kind: 'nonText', extension: 'png' },
+        '/root/b.ts': { kind: 'text', text: 'x' },
+      },
+      bytesFn: () =>
+        new Promise<Uint8Array<ArrayBuffer> | null>((resolve) => {
+          pending.resolve = resolve
+        }),
+    })
+    h.view.show(workspace())
+    h.view.open('/root/a.png')
+    await tick()
+    expect(h.bytesCalls).toEqual(['/root/a.png'])
+    expect(create).not.toHaveBeenCalled()
+
+    h.view.openPinned('/root/b.ts')
+    await tick()
+    pending.resolve?.(png)
+    await tick()
+
+    expect(create).not.toHaveBeenCalled()
+    expect(h.view.el.querySelector('img')).toBeNull()
+    create.mockRestore()
+  })
+
+  it('shows the unreadable notice, with its button, when the bytes come back null', async () => {
+    const h = open({
+      reads: {
+        '/root/a.png': { kind: 'nonText', extension: 'png' },
+        '/root/b.ts': { kind: 'text', text: 'x' },
+      },
+    })
+    h.view.show(workspace())
+    h.view.open('/root/a.png')
+    await tick()
+    expect(textOf(h.view, '.viewer-message__title')).toBe('Can’t Read This File')
+    click(h.view, '.viewer-action')
+    expect(h.revealCalls).toEqual([['w1', '/root/a.png']])
+
+    // The notice replaced the pane's own element, so the pane has to take the notice away with it.
+    h.view.openPinned('/root/b.ts')
+    await tick()
+    expect(h.view.el.querySelector('.viewer-message__title')).toBeNull()
   })
 
   it('revokes the blob url on dispose', async () => {
@@ -613,6 +668,59 @@ describe('FileViewerView ⌘W', () => {
     h.view.show(workspace())
     await tick()
     h.fire('menu:closeTab')
+    expect(h.closeWindowCalls.count).toBe(1)
+  })
+
+  // `ShortcutFocusGate.notATerminal`: a ⌘W typed in the claude pane must not close a file tab in a
+  // column the reader is not even looking at. Steward's gate falls through to File ▸ Close, which
+  // closes the window, and this matches it rather than inventing a third, inert behaviour.
+  it('closes the window instead of a tab while a terminal holds focus', async () => {
+    let inTerminal = true
+    const h = open({
+      reads: { '/root/a.ts': { kind: 'text', text: 'a' } },
+      terminalFocused: () => inTerminal,
+    })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+
+    h.fire('menu:closeTab')
+    await tick()
+    expect(titles(h.view)).toEqual(['a.ts'])
+    expect(h.closeWindowCalls.count).toBe(1)
+
+    inTerminal = false
+    h.fire('menu:closeTab')
+    await tick()
+    expect(titles(h.view)).toEqual([])
+    expect(h.closeWindowCalls.count).toBe(1)
+  })
+
+  // The default predicate reads the real focus, and the subtle half of the rule is that it admits
+  // *neutral* focus: after a close, activeElement is body, which is not inside a terminal.
+  it('reads the gate off the DOM by default, admitting neutral focus', async () => {
+    const terminal = document.createElement('div')
+    terminal.className = 'terminal-pane'
+    const input = document.createElement('textarea')
+    terminal.append(input)
+    document.body.append(terminal)
+
+    const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } } })
+    document.body.append(h.view.el)
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+
+    input.focus()
+    h.fire('menu:closeTab')
+    await tick()
+    expect(titles(h.view)).toEqual(['a.ts'])
+    expect(h.closeWindowCalls.count).toBe(1)
+
+    input.blur()
+    h.fire('menu:closeTab')
+    await tick()
+    expect(titles(h.view)).toEqual([])
     expect(h.closeWindowCalls.count).toBe(1)
   })
 
