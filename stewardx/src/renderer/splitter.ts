@@ -1,46 +1,76 @@
 import { h, type View } from './dom.ts'
 
-const DIVIDER_PX = 6
+export const DIVIDER_PX = 6
 /** Steward's `minThickness` for a terminal pane (survey §5). */
 const MIN_PANE_PX = 120
 
-export function rowsTemplate(ratio: number): string {
+/** `rows` stacks its children, `columns` sits them side by side. The template string is the same either way. */
+export type SplitterAxis = 'rows' | 'columns'
+
+export interface SplitterOptions {
+  readonly axis?: SplitterAxis
+  /** Minimum px for the first child, and for the second. The three columns each have their own (plan Architecture). */
+  readonly minStart?: number
+  readonly minEnd?: number
+}
+
+export function tracksTemplate(ratio: number): string {
   return `${ratio}fr ${DIVIDER_PX}px ${1 - ratio}fr`
 }
 
-/** Falls back to an even split whenever the container cannot hold two minimum-sized panes. */
-export function clampRatio(ratio: number, height: number): number {
-  const min = MIN_PANE_PX / (height - DIVIDER_PX)
-  if (!(min > 0 && min < 0.5)) return 0.5
-  return Math.min(Math.max(ratio, min), 1 - min)
+/** Falls back to an even split whenever the container cannot hold both minimum-sized panes. */
+export function clampRatio(
+  ratio: number,
+  size: number,
+  minStart: number = MIN_PANE_PX,
+  minEnd: number = MIN_PANE_PX,
+): number {
+  const flexible = size - DIVIDER_PX
+  if (!(flexible > 0)) return 0.5
+  const low = minStart / flexible
+  const high = 1 - minEnd / flexible
+  if (low > high) return 0.5
+  return Math.min(Math.max(ratio, low), high)
 }
 
-/** Two stacked children and one draggable divider. The ratio is the top child's share. */
+/**
+ * Two children and one draggable divider. The ratio is the first child's share. `rows` stacks them
+ * (Phase 2's claude-over-shell); `columns` sits them side by side, which is how the three columns
+ * right of the sidebar are nested — `split(tree, split(viewer, terminals))`.
+ */
 export class SplitterView implements View {
   readonly el: HTMLElement
   private readonly divider: HTMLElement
   private readonly observer: ResizeObserver
-  /** What the user asked for. What is applied is this, clamped to the height of the moment. */
+  private readonly axis: SplitterAxis
+  private readonly minStart: number
+  private readonly minEnd: number
+  /** What the user asked for. What is applied is this, clamped to the size of the moment. */
   private ratio: number
   private dragging = false
 
   constructor(
-    top: HTMLElement,
-    bottom: HTMLElement,
+    start: HTMLElement,
+    end: HTMLElement,
     ratio: number,
     private readonly onCommit: (ratio: number) => void,
+    options: SplitterOptions = {},
   ) {
     this.ratio = ratio
+    this.axis = options.axis ?? 'rows'
+    this.minStart = options.minStart ?? MIN_PANE_PX
+    this.minEnd = options.minEnd ?? MIN_PANE_PX
+    const columns = this.axis === 'columns'
     this.divider = h('div', {
       class: 'splitter__divider',
       role: 'separator',
-      'aria-orientation': 'horizontal',
+      'aria-orientation': columns ? 'vertical' : 'horizontal',
       onPointerdown: this.onPointerDown as EventListener,
       onPointermove: this.onPointerMove as EventListener,
       onPointerup: this.onPointerUp as EventListener,
       onPointercancel: this.onPointerUp as EventListener,
     })
-    this.el = h('div', { class: 'splitter' }, top, this.divider, bottom)
+    this.el = h('div', { class: columns ? 'splitter splitter--columns' : 'splitter' }, start, this.divider, end)
     this.observer = new ResizeObserver(() => this.apply())
     this.observer.observe(this.el)
     this.apply()
@@ -61,9 +91,11 @@ export class SplitterView implements View {
   private readonly onPointerMove = (event: PointerEvent): void => {
     if (!this.dragging) return
     const rect = this.el.getBoundingClientRect()
-    if (rect.height === 0) return
-    const topHeight = event.clientY - rect.top - DIVIDER_PX / 2
-    this.ratio = clampRatio(topHeight / (rect.height - DIVIDER_PX), rect.height)
+    const size = this.axis === 'columns' ? rect.width : rect.height
+    if (size === 0) return
+    const pointer = this.axis === 'columns' ? event.clientX - rect.left : event.clientY - rect.top
+    const startSize = pointer - DIVIDER_PX / 2
+    this.ratio = this.clamp(startSize / (size - DIVIDER_PX), size)
     this.apply()
   }
 
@@ -74,9 +106,16 @@ export class SplitterView implements View {
     this.onCommit(this.ratio)
   }
 
+  private clamp(ratio: number, size: number): number {
+    return clampRatio(ratio, size, this.minStart, this.minEnd)
+  }
+
   private apply(): void {
-    const height = this.el.getBoundingClientRect().height
-    this.el.style.gridTemplateRows = rowsTemplate(clampRatio(this.ratio, height))
+    const rect = this.el.getBoundingClientRect()
+    const size = this.axis === 'columns' ? rect.width : rect.height
+    const template = tracksTemplate(this.clamp(this.ratio, size))
+    if (this.axis === 'columns') this.el.style.gridTemplateColumns = template
+    else this.el.style.gridTemplateRows = template
   }
 
   dispose(): void {

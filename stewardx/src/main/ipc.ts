@@ -5,11 +5,16 @@ import type { SessionKey } from '../shared/session.ts'
 import { expandTilde } from '../shared/workspace.ts'
 import {
   readCollapsedGroups,
+  readColumnRatios,
+  readFileTreeVisible,
   readGitRepoIDs,
+  readOpenFiles,
   readSplitRatio,
   readWordWrap,
   readWorkspaces,
   writeCollapsedGroups,
+  writeColumnRatios,
+  writeOpenFiles,
   writeSplitRatio,
   writeWordWrap,
 } from './configStore.ts'
@@ -82,6 +87,24 @@ export function registerHandlers(): SessionManager {
   ipcMain.handle('uiState:wordWrap', () => readWordWrap())
   ipcMain.handle('uiState:setWordWrap', (_event, wrap: unknown) => {
     if (typeof wrap === 'boolean') return writeWordWrap(wrap)
+  })
+  ipcMain.handle('uiState:fileTreeVisible', () => readFileTreeVisible())
+  // Both of the per-workspace stores below validate their own payload, so a renderer that sends
+  // nonsense writes nothing rather than putting nonsense in the file for the next launch to read.
+  ipcMain.handle('uiState:columnRatios', (_event, workspaceID: unknown) =>
+    typeof workspaceID === 'string' ? readColumnRatios(workspaceID) : null,
+  )
+  ipcMain.on('uiState:setColumnRatios', (_event, workspaceID: unknown, ratios: unknown) => {
+    if (typeof workspaceID !== 'string' || typeof ratios !== 'object' || ratios === null) return
+    const tree = 'tree' in ratios ? ratios.tree : null
+    const viewer = 'viewer' in ratios ? ratios.viewer : null
+    if (typeof tree === 'number' && typeof viewer === 'number') writeColumnRatios(workspaceID, { tree, viewer })
+  })
+  ipcMain.handle('uiState:openFiles', (_event, workspaceID: unknown) =>
+    typeof workspaceID === 'string' ? readOpenFiles(workspaceID) : null,
+  )
+  ipcMain.on('uiState:setOpenFiles', (_event, workspaceID: unknown, snapshot: unknown) => {
+    if (typeof workspaceID === 'string') writeOpenFiles(workspaceID, snapshot)
   })
 
   const sessions = new SessionManager(defaultSpawn, (state) => broadcast('terminals:state', state))

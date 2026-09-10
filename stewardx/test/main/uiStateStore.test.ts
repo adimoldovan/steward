@@ -1,0 +1,190 @@
+import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  readColumnRatios,
+  readFileTreeVisible,
+  readOpenFiles,
+  writeColumnRatios,
+  writeFileTreeVisible,
+  writeOpenFiles,
+} from '../../src/main/configStore.ts'
+
+let configDir: string
+let files: string
+
+/**
+ * Only the two timer functions the write policy uses. Faking `setImmediate` as well would reach
+ * into `fs/promises`, which every assertion here awaits.
+ */
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  configDir = await mkdtemp(join(tmpdir(), 'stewardx-uistate-'))
+  files = await mkdtemp(join(tmpdir(), 'stewardx-uistate-files-'))
+  process.env.STEWARDX_CONFIG_DIR = configDir
+})
+
+afterEach(async () => {
+  // Drains the coalescing window, so a write queued here cannot land in the next test's directory.
+  vi.runOnlyPendingTimers()
+  vi.useRealTimers()
+  delete process.env.STEWARDX_CONFIG_DIR
+  await rm(configDir, { recursive: true, force: true })
+  await rm(files, { recursive: true, force: true })
+})
+
+function layoutPath(): string {
+  return join(configDir, 'layout.json')
+}
+
+function openFilesPath(): string {
+  return join(configDir, 'open-files.json')
+}
+
+async function realFile(name: string): Promise<string> {
+  const path = join(files, name)
+  await writeFile(path, 'contents', 'utf8')
+  return path
+}
+
+describe('column ratios', () => {
+  it('is nothing to restore until a workspace has stored some', () => {
+    expect(readColumnRatios('a')).toBeNull()
+  })
+
+  it('stores ratios per workspace, keyed by id, and keeps a workspace this run never touched', async () => {
+    await mkdir(configDir, { recursive: true })
+    await writeFile(layoutPath(), JSON.stringify({ b: { tree: 0.3, viewer: 0.4 } }), 'utf8')
+
+    writeColumnRatios('a', { tree: 0.25, viewer: 0.6 })
+
+    expect(JSON.parse(await readFile(layoutPath(), 'utf8'))).toEqual({
+      a: { tree: 0.25, viewer: 0.6 },
+      b: { tree: 0.3, viewer: 0.4 },
+    })
+    expect(readColumnRatios('a')).toEqual({ tree: 0.25, viewer: 0.6 })
+    expect(readColumnRatios('b')).toEqual({ tree: 0.3, viewer: 0.4 })
+  })
+
+  it('coalesces a burst into the leading write plus one more when the window closes', async () => {
+    writeColumnRatios('a', { tree: 0.25, viewer: 0.6 })
+    // The leading edge: the first change of a burst is on disk before any timer runs, which is
+    // what keeps a quit right after a drag from losing it — the app registers no quit handler.
+    expect(readColumnRatios('a')).toEqual({ tree: 0.25, viewer: 0.6 })
+
+    writeColumnRatios('a', { tree: 0.4, viewer: 0.6 })
+    expect(JSON.parse(await readFile(layoutPath(), 'utf8'))).toEqual({ a: { tree: 0.25, viewer: 0.6 } })
+
+    vi.advanceTimersByTime(250)
+    expect(JSON.parse(await readFile(layoutPath(), 'utf8'))).toEqual({ a: { tree: 0.4, viewer: 0.6 } })
+  })
+
+  it('reads a queued value back before it reaches disk, so a workspace switch mid-window is current', () => {
+    writeColumnRatios('a', { tree: 0.25, viewer: 0.6 })
+    writeColumnRatios('a', { tree: 0.4, viewer: 0.6 })
+    expect(readColumnRatios('a')).toEqual({ tree: 0.4, viewer: 0.6 })
+  })
+
+  it('restores nothing from a corrupt, half-written, or out-of-range file', async () => {
+    await mkdir(configDir, { recursive: true })
+    for (const text of [
+      '{"a": {"tree": 0.2, "vie',
+      '[]',
+      '{"a": {"tree": 0.2}}',
+      '{"a": {"tree": 0, "viewer": 0.5}}',
+      '{"a": {"tree": 1, "viewer": 0.5}}',
+      '{"a": {"tree": "0.2", "viewer": 0.5}}',
+      '{"a": null}',
+    ]) {
+      await writeFile(layoutPath(), text, 'utf8')
+      expect(readColumnRatios('a')).toBeNull()
+    }
+  })
+
+  it('refuses to store a ratio that is not one', async () => {
+    writeColumnRatios('a', { tree: 1.5, viewer: 0.5 })
+    writeColumnRatios('b', { tree: 0.5, viewer: Number.NaN })
+    await expect(readFile(layoutPath(), 'utf8')).rejects.toThrow()
+  })
+})
+
+describe('open files', () => {
+  it('round trips tabs in order, with their preview flag and the active path', async () => {
+    const one = await realFile('one.txt')
+    const two = await realFile('two.txt')
+    writeOpenFiles('a', {
+      openFiles: [
+        { url: one, isPreview: false },
+        { url: two, isPreview: true },
+      ],
+      activeURL: two,
+    })
+
+    expect(JSON.parse(await readFile(openFilesPath(), 'utf8'))).toEqual({
+      a: { openFiles: [{ url: one, isPreview: false }, { url: two, isPreview: true }], activeURL: two },
+    })
+    await expect(readOpenFiles('a')).resolves.toEqual({
+      openFiles: [{ url: one, isPreview: false }, { url: two, isPreview: true }],
+      activeURL: two,
+    })
+  })
+
+  it('drops an entry whose file has gone, and clears an active path that went with it', async () => {
+    const kept = await realFile('kept.txt')
+    const gone = join(files, 'gone.txt')
+    writeOpenFiles('a', {
+      openFiles: [
+        { url: gone, isPreview: false },
+        { url: kept, isPreview: true },
+      ],
+      activeURL: gone,
+    })
+
+    await expect(readOpenFiles('a')).resolves.toEqual({
+      openFiles: [{ url: kept, isPreview: true }],
+      activeURL: null,
+    })
+  })
+
+  it('restores nothing rather than an empty set when no file survives', async () => {
+    writeOpenFiles('a', { openFiles: [{ url: join(files, 'gone.txt'), isPreview: false }], activeURL: null })
+    await expect(readOpenFiles('a')).resolves.toBeNull()
+  })
+
+  it('is a silent no-op on a corrupt or wrongly shaped file — no throw, nothing to restore', async () => {
+    await mkdir(configDir, { recursive: true })
+    for (const text of [
+      '{"a": {"openFiles": [{"url": "/x", "isPre',
+      'not json at all',
+      '[]',
+      '{"a": {"openFiles": "/x", "activeURL": null}}',
+      '{"a": {"openFiles": [{"url": 7, "isPreview": false}], "activeURL": null}}',
+      '{"a": {"openFiles": [{"url": "/x"}], "activeURL": null}}',
+      '{"a": {"openFiles": [], "activeURL": 7}}',
+    ]) {
+      await writeFile(openFilesPath(), text, 'utf8')
+      await expect(readOpenFiles('a')).resolves.toBeNull()
+    }
+  })
+
+  it('writes nothing for a payload that is not a tab set', async () => {
+    writeOpenFiles('a', { openFiles: [{ url: 7, isPreview: false }], activeURL: null })
+    writeOpenFiles('a', null)
+    await expect(readFile(openFilesPath(), 'utf8')).rejects.toThrow()
+  })
+})
+
+describe('the left column setting', () => {
+  it('is shown until it is hidden, and stays hidden across a read', async () => {
+    await expect(readFileTreeVisible()).resolves.toBe(true)
+    await writeFileTreeVisible(false)
+    await expect(readFileTreeVisible()).resolves.toBe(false)
+  })
+
+  it('falls back to shown when the file is corrupt', async () => {
+    await mkdir(configDir, { recursive: true })
+    await writeFile(join(configDir, 'file-tree-visible.json'), '{oops', 'utf8')
+    await expect(readFileTreeVisible()).resolves.toBe(true)
+  })
+})

@@ -12,8 +12,8 @@ function flatten(template: MenuItemConstructorOptions[]): MenuItemConstructorOpt
 }
 
 /** Electron calls a handler as `(menuItem, browserWindow, event)`; a test cannot make a real `MenuItem`. */
-function invoke(item: MenuItemConstructorOptions, clickedIn?: BaseWindow): void {
-  ;(item.click as unknown as (item: unknown, clickedIn: BaseWindow | undefined) => void)(undefined, clickedIn)
+function invoke(item: MenuItemConstructorOptions, clickedIn?: BaseWindow, checked = false): void {
+  ;(item.click as unknown as (item: unknown, clickedIn: BaseWindow | undefined) => void)({ checked }, clickedIn)
 }
 
 function rolesOf(items: MenuItemConstructorOptions[]): Array<string | undefined> {
@@ -51,10 +51,10 @@ describe('menuTemplate', () => {
     const clickedIn = {} as BaseWindow
 
     invoke(next!, clickedIn)
-    expect(send).toHaveBeenLastCalledWith('menu:selectNext', clickedIn)
+    expect(send).toHaveBeenLastCalledWith('menu:selectNext', clickedIn, false)
 
     invoke(next!)
-    expect(send).toHaveBeenLastCalledWith('menu:selectNext', undefined)
+    expect(send).toHaveBeenLastCalledWith('menu:selectNext', undefined, false)
   })
 
   // Replacing the default menu is what removes ⌘C, ⌘V and ⌘Q from the whole app. A terminal you
@@ -101,5 +101,30 @@ describe('menuTemplate', () => {
   it('leaves Cmd+1 unregistered', () => {
     const accelerators = flatten(menuTemplate(vi.fn())).map((item) => item.accelerator)
     expect(accelerators).not.toContain('Cmd+1')
+  })
+  // Both toggles are checkboxes, so the menu shows what the app is currently doing. Electron flips
+  // `checked` before the handler runs, which is why the new value can be read off the item rather
+  // than tracked beside it.
+  it('starts the two View toggles at the persisted settings and reports the flipped value', () => {
+    const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined, checked: boolean) => void>()
+    const view = submenuOf(menuTemplate(send, { fileTreeVisible: false, wordWrap: true }), 'View')
+
+    const tree = view.find((item) => item.label === 'Show File Tree')
+    const wrap = view.find((item) => item.label === 'Word Wrap')
+    expect(tree?.type).toBe('checkbox')
+    expect(tree?.checked).toBe(false)
+    expect(wrap?.type).toBe('checkbox')
+    expect(wrap?.checked).toBe(true)
+
+    invoke(tree!, undefined, true)
+    expect(send).toHaveBeenLastCalledWith('menu:toggleFileTree', undefined, true)
+    invoke(wrap!, undefined, false)
+    expect(send).toHaveBeenLastCalledWith('menu:toggleWordWrap', undefined, false)
+  })
+
+  it('shows the left column and wraps nothing when nothing has been persisted yet', () => {
+    const view = submenuOf(menuTemplate(vi.fn()), 'View')
+    expect(view.find((item) => item.label === 'Show File Tree')?.checked).toBe(true)
+    expect(view.find((item) => item.label === 'Word Wrap')?.checked).toBe(false)
   })
 })

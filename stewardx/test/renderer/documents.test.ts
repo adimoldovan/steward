@@ -142,6 +142,11 @@ function stubApi(overrides: Partial<StewardXApi['files']> = {}): StewardXApi {
       setSplitRatio: () => Promise.resolve(),
       wordWrap: () => Promise.resolve(false),
       setWordWrap: () => Promise.resolve(),
+      fileTreeVisible: () => Promise.resolve(true),
+      columnRatios: () => Promise.resolve(null),
+      setColumnRatios: () => {},
+      openFiles: () => Promise.resolve(null),
+      setOpenFiles: () => {},
     },
     menu: { on: () => () => {} },
     terminals: {

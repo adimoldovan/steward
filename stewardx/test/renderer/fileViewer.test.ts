@@ -81,7 +81,7 @@ interface Harness {
 const built: FileViewerView[] = []
 
 function open(options: Options = {}): Harness {
-  const menuHandlers = new Map<MenuChannel, Set<() => void>>()
+  const menuHandlers = new Map<MenuChannel, Set<(checked: boolean) => void>>()
   const changedHandlers = new Set<(workspaceID: string, signal: WatchSignal) => void>()
   const editors: FakeEditor[] = []
   const wordWraps: boolean[] = []
@@ -100,6 +100,11 @@ function open(options: Options = {}): Harness {
       setSplitRatio: () => Promise.resolve(),
       wordWrap: () => Promise.resolve(options.wordWrap ?? false),
       setWordWrap: () => Promise.resolve(),
+      fileTreeVisible: () => Promise.resolve(true),
+      columnRatios: () => Promise.resolve(null),
+      setColumnRatios: () => {},
+      openFiles: () => Promise.resolve(null),
+      setOpenFiles: () => {},
     },
     menu: {
       on: (channel, cb) => {
@@ -180,7 +185,7 @@ function open(options: Options = {}): Harness {
     bytesCalls,
     saves,
     fire: (channel) => {
-      for (const handler of [...(menuHandlers.get(channel) ?? [])]) handler()
+      for (const handler of [...(menuHandlers.get(channel) ?? [])]) handler(false)
     },
     fireChanged: (workspaceID, signal) => {
       for (const handler of [...changedHandlers]) handler(workspaceID, signal)

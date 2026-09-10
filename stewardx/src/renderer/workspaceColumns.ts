@@ -1,0 +1,229 @@
+import { h, type View } from './dom.ts'
+import { FileTreeView } from './fileTree.ts'
+import { FileViewerView, type FileViewerOptions } from './fileViewer.ts'
+import { DIVIDER_PX, SplitterView } from './splitter.ts'
+import type { TabsSnapshot } from '../shared/fileTabs.ts'
+import type { Workspace } from '../shared/workspace.ts'
+
+/**
+ * Steward's three columns right of the sidebar (`WorkspaceView.swift:472-491`), as minimum widths
+ * and weights: tree 180/1, viewer 240/2, terminals 360/2. The weights become the two ratios of
+ * `split(tree, split(viewer, terminals))` — 1/(1+2+2) for the tree, then 2/(2+2) for the viewer.
+ */
+export const MIN_TREE_PX = 180
+export const MIN_VIEWER_PX = 240
+export const MIN_TERMINALS_PX = 360
+export const DEFAULT_TREE_RATIO = 0.2
+export const DEFAULT_VIEWER_RATIO = 0.5
+
+/** What the outer split's right-hand side has to hold: the inner split at both its minimums. */
+const MIN_RIGHT_PX = MIN_VIEWER_PX + DIVIDER_PX + MIN_TERMINALS_PX
+
+/** The terminals column, which this view only mounts and switches. Phase 2's `WorkspacePanesView`. */
+export interface TerminalsColumn extends View {
+  show(workspace: Workspace | null): void
+}
+
+export interface WorkspaceColumnsOptions {
+  readonly terminals: TerminalsColumn
+  /** Passed straight to the viewer, minus `onTabsChanged`, which this view supplies to persist tabs. */
+  readonly viewer: Omit<FileViewerOptions, 'onTabsChanged'>
+}
+
+/**
+ * The three columns, and the two things they remember per workspace: the divider ratios and the
+ * open tabs. `SplitterView` takes two children, so they are nested rather than generalised — Phase
+ * 4 and Phase 7 add vertical splits *inside* a column, not more columns.
+ */
+export class WorkspaceColumnsView implements View {
+  readonly el = h('div', { class: 'workspace-columns' })
+  readonly viewer: FileViewerView
+  private readonly terminals: TerminalsColumn
+  private readonly inner: SplitterView
+  private outer: SplitterView | null = null
+  private tree: FileTreeView | null = null
+
+  private workspace: Workspace | null = null
+  private workspaceID: string | null = null
+  private treeRatio = DEFAULT_TREE_RATIO
+  private viewerRatio = DEFAULT_VIEWER_RATIO
+  /**
+   * Starts hidden and is turned on by the persisted setting, never the other way round: mounting
+   * the tree first would start a recursive watch on a column the reader has hidden, for as long as
+   * the read takes.
+   */
+  private treeVisible = false
+  /**
+   * The last tab snapshot the viewer reported, and the last one believed to be on disk. Together
+   * they are Steward's `removeDuplicates` and `dropFirst` (survey-documents §6): the first stops a
+   * re-render that changed no tab from writing, and the second stops the empty set a workspace
+   * shows before its restore lands from overwriting what is stored for it.
+   */
+  private lastSeen = ''
+  private persisted: string | null = null
+  private restored = false
+  /** Bumped on every workspace switch, so a slow read cannot land in the workspace that replaced it. */
+  private generation = 0
+  private readonly disposers: Array<() => void> = []
+  private disposed = false
+
+  constructor(options: WorkspaceColumnsOptions) {
+    this.terminals = options.terminals
+    this.viewer = new FileViewerView({ ...options.viewer, onTabsChanged: this.onTabsChanged })
+    this.inner = new SplitterView(
+      this.viewer.el,
+      this.terminals.el,
+      this.viewerRatio,
+      (ratio) => this.commitRatios({ viewer: ratio }),
+      { axis: 'columns', minStart: MIN_VIEWER_PX, minEnd: MIN_TERMINALS_PX },
+    )
+    this.mountColumns()
+    this.disposers.push(window.stewardx.menu.on('menu:toggleFileTree', (visible) => this.setTreeVisible(visible)))
+    void window.stewardx.uiState
+      .fileTreeVisible()
+      .catch((): boolean => true)
+      .then((visible) => {
+        if (!this.disposed) this.setTreeVisible(visible)
+      })
+  }
+
+  /** Switches every column to `workspace`, then restores that workspace's ratios and tabs. */
+  show(workspace: Workspace | null): void {
+    const id = workspace?.id ?? null
+    // Unconditional: the terminals column reports the foreground workspace on every selection,
+    // including a re-selection of the one already showing.
+    this.terminals.show(workspace)
+    if (id === this.workspaceID) return
+    this.workspace = workspace
+    this.workspaceID = id
+    this.restored = false
+    this.persisted = null
+    this.generation += 1
+    this.tree?.show(workspace)
+    this.viewer.show(workspace)
+    this.applyRatios(id, this.generation)
+    this.restoreOpenFiles(id, this.generation)
+  }
+
+  /**
+   * View ▸ Show File Tree. Hidden means gone, not blank: the tree view is disposed, which is what
+   * stops its recursive filesystem watch, and the outer split goes with it so the two remaining
+   * columns take the whole width.
+   */
+  setTreeVisible(visible: boolean): void {
+    if (visible === this.treeVisible) return
+    this.treeVisible = visible
+    this.mountColumns()
+  }
+
+  dispose(): void {
+    this.disposed = true
+    for (const dispose of this.disposers) dispose()
+    this.disposers.length = 0
+    this.tree?.dispose()
+    this.tree = null
+    this.outer?.dispose()
+    this.outer = null
+    this.inner.dispose()
+    this.viewer.dispose()
+    this.terminals.dispose()
+    this.el.remove()
+  }
+
+  private mountColumns(): void {
+    this.tree?.dispose()
+    this.tree = null
+    this.outer?.dispose()
+    this.outer = null
+    if (!this.treeVisible) {
+      this.el.append(this.inner.el)
+      return
+    }
+    const tree = new FileTreeView({
+      onOpen: (path) => this.viewer.open(path),
+      onOpenPinned: (path) => this.viewer.openPinned(path),
+    })
+    this.tree = tree
+    tree.show(this.workspace)
+    this.outer = new SplitterView(
+      tree.el,
+      this.inner.el,
+      this.treeRatio,
+      (ratio) => this.commitRatios({ tree: ratio }),
+      { axis: 'columns', minStart: MIN_TREE_PX, minEnd: MIN_RIGHT_PX },
+    )
+    this.el.append(this.outer.el)
+  }
+
+  private commitRatios(change: { tree?: number; viewer?: number }): void {
+    this.treeRatio = change.tree ?? this.treeRatio
+    this.viewerRatio = change.viewer ?? this.viewerRatio
+    const id = this.workspaceID
+    if (id === null) return
+    window.stewardx.uiState.setColumnRatios(id, { tree: this.treeRatio, viewer: this.viewerRatio })
+  }
+
+  private applyRatios(id: string | null, generation: number): void {
+    this.setRatios(DEFAULT_TREE_RATIO, DEFAULT_VIEWER_RATIO)
+    if (id === null) return
+    void window.stewardx.uiState
+      .columnRatios(id)
+      .catch(() => null)
+      .then((ratios) => {
+        if (this.disposed || generation !== this.generation || ratios === null) return
+        this.setRatios(ratios.tree, ratios.viewer)
+      })
+  }
+
+  private setRatios(tree: number, viewer: number): void {
+    this.treeRatio = tree
+    this.viewerRatio = viewer
+    this.outer?.setRatio(tree)
+    this.inner.setRatio(viewer)
+  }
+
+  private restoreOpenFiles(id: string | null, generation: number): void {
+    if (id === null) {
+      this.finishRestore(null)
+      return
+    }
+    void window.stewardx.uiState
+      .openFiles(id)
+      .catch((): TabsSnapshot | null => null)
+      .then((snapshot) => {
+        if (this.disposed || generation !== this.generation) return
+        if (snapshot !== null) this.viewer.restore(id, snapshot)
+        this.finishRestore(snapshot)
+      })
+  }
+
+  /**
+   * The baseline becomes what is *stored*, not what is showing, and the viewer is then compared
+   * against it. The two differ in one case that matters: a file opened from the tree before the
+   * read landed makes the restore a no-op, and treating that as already saved would leave the
+   * reader's own tab unwritten until they happened to open another one. `null` — nothing stored,
+   * a corrupt file, or one whose every file has gone — takes the empty set as the baseline, which
+   * is what keeps an empty column from writing over any of them.
+   */
+  private finishRestore(stored: TabsSnapshot | null): void {
+    this.restored = true
+    this.persisted = snapshotKey(stored ?? { openFiles: [], activeURL: null })
+    this.onTabsChanged(this.viewer.tabsSnapshot())
+  }
+
+  private readonly onTabsChanged = (snapshot: TabsSnapshot): void => {
+    this.lastSeen = snapshotKey(snapshot)
+    const id = this.workspaceID
+    if (!this.restored || id === null || this.lastSeen === this.persisted) return
+    this.persisted = this.lastSeen
+    window.stewardx.uiState.setOpenFiles(id, snapshot)
+  }
+}
+
+/** Compares two snapshots by what they mean, so neither key order nor a spare field can fake a change. */
+function snapshotKey(snapshot: TabsSnapshot): string {
+  return JSON.stringify({
+    openFiles: snapshot.openFiles.map((tab) => [tab.url, tab.isPreview]),
+    activeURL: snapshot.activeURL,
+  })
+}

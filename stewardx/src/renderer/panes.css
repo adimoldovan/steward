@@ -1,3 +1,10 @@
+/* The three columns right of the sidebar: tree | viewer | terminals, as two nested splitters. */
+.workspace-columns {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .workspace-panes {
   display: flex;
   min-width: 0;
@@ -20,6 +27,7 @@
 }
 
 .splitter > * {
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
@@ -27,6 +35,12 @@
 .splitter__divider {
   background: var(--vscode-panel-border);
   cursor: row-resize;
+}
+
+/* The only difference between the two axes: which way the divider is dragged. The track template
+   itself is identical, and the view writes it to grid-template-columns instead. */
+.splitter--columns > .splitter__divider {
+  cursor: col-resize;
 }
 
 .terminal-pane {

@@ -5,11 +5,11 @@ import type { TerminalState } from '../../src/shared/session.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
 
-const menuHandlers = new Map<MenuChannel, Set<() => void>>()
+const menuHandlers = new Map<MenuChannel, Set<(checked: boolean) => void>>()
 const stateHandlers = new Set<(state: TerminalState) => void>()
 
 function fireMenu(channel: MenuChannel): void {
-  for (const handler of [...(menuHandlers.get(channel) ?? [])]) handler()
+  for (const handler of [...(menuHandlers.get(channel) ?? [])]) handler(false)
 }
 
 function pushState(state: TerminalState): void {
@@ -60,6 +60,11 @@ function stubApi(overrides: {
       setSplitRatio: vi.fn(() => Promise.resolve()),
       wordWrap: () => Promise.resolve(false),
       setWordWrap: () => Promise.resolve(),
+      fileTreeVisible: () => Promise.resolve(true),
+      columnRatios: () => Promise.resolve(null),
+      setColumnRatios: () => {},
+      openFiles: () => Promise.resolve(null),
+      setOpenFiles: () => {},
     },
     menu: {
       on: (channel, cb) => {
@@ -188,6 +193,11 @@ describe('SidebarView', () => {
           setSplitRatio: vi.fn(() => Promise.resolve()),
           wordWrap: () => Promise.resolve(false),
           setWordWrap: () => Promise.resolve(),
+      fileTreeVisible: () => Promise.resolve(true),
+      columnRatios: () => Promise.resolve(null),
+      setColumnRatios: () => {},
+      openFiles: () => Promise.resolve(null),
+      setOpenFiles: () => {},
         },
       } satisfies StewardXApi,
     )

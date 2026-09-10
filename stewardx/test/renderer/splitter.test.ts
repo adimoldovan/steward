@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { clampRatio, rowsTemplate, SplitterView } from '../../src/renderer/splitter.ts'
+import { clampRatio, tracksTemplate, SplitterView } from '../../src/renderer/splitter.ts'
 
 const HEIGHT = 600
 const DIVIDER = 6
@@ -69,10 +69,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('rowsTemplate', () => {
+describe('tracksTemplate', () => {
   it('maps a ratio onto the two flexible tracks either side of the divider', () => {
-    expect(rowsTemplate(0.5)).toBe('0.5fr 6px 0.5fr')
-    expect(rowsTemplate(0.25)).toBe('0.25fr 6px 0.75fr')
+    expect(tracksTemplate(0.5)).toBe('0.5fr 6px 0.5fr')
+    expect(tracksTemplate(0.25)).toBe('0.25fr 6px 0.75fr')
   })
 })
 

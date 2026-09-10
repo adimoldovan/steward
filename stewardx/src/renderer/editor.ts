@@ -106,6 +106,11 @@ export class EditorView implements View {
     this.editor.focus()
   }
 
+  /** View ▸ Word Wrap. App-wide and persisted by the main process; this is the live half of it. */
+  setWordWrap(wrap: boolean): void {
+    this.editor.updateOptions({ wordWrap: wrap ? 'on' : 'off' })
+  }
+
   dispose(): void {
     this.stashViewState()
     this.editor.dispose()

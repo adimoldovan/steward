@@ -2,7 +2,9 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import type { ReadResult } from '../main/configStore.ts'
 import type { FileContents, ListResult, PathKind, WatchSignal, WriteResult } from '../main/fileSystem.ts'
+import type { ColumnRatios } from '../main/configStore.ts'
 import type { MenuChannel } from '../main/menu.ts'
+import type { TabsSnapshot } from '../shared/fileTabs.ts'
 import type { SessionKey, TerminalState } from '../shared/session.ts'
 
 /** The whole privileged surface the renderer can see. It grows one method at a time. */
@@ -25,10 +27,26 @@ const api = {
     /** App-wide editor word wrap, off unless it was turned on. */
     wordWrap: (): Promise<boolean> => ipcRenderer.invoke('uiState:wordWrap'),
     setWordWrap: (wrap: boolean): Promise<void> => ipcRenderer.invoke('uiState:setWordWrap', wrap),
+    /** App-wide, like word wrap: one answer for every workspace. Shown unless it was hidden. */
+    fileTreeVisible: (): Promise<boolean> => ipcRenderer.invoke('uiState:fileTreeVisible'),
+    /**
+     * The two column ratios and the open tabs, both per workspace, both `null` when there is
+     * nothing to restore. The setters are `send`, not `invoke`: the main side debounces the write
+     * and the renderer has nothing to wait for.
+     */
+    columnRatios: (workspaceID: string): Promise<ColumnRatios | null> =>
+      ipcRenderer.invoke('uiState:columnRatios', workspaceID),
+    setColumnRatios: (workspaceID: string, ratios: ColumnRatios): void =>
+      ipcRenderer.send('uiState:setColumnRatios', workspaceID, ratios),
+    openFiles: (workspaceID: string): Promise<TabsSnapshot | null> =>
+      ipcRenderer.invoke('uiState:openFiles', workspaceID),
+    setOpenFiles: (workspaceID: string, snapshot: TabsSnapshot): void =>
+      ipcRenderer.send('uiState:setOpenFiles', workspaceID, snapshot),
   },
   menu: {
-    on: (channel: MenuChannel, cb: () => void): (() => void) => {
-      const listener = (): void => cb()
+    /** `checked` is the item's new state for the two View-menu toggles, and `false` for every other item. */
+    on: (channel: MenuChannel, cb: (checked: boolean) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, checked: unknown): void => cb(checked === true)
       ipcRenderer.on(channel, listener)
       return () => ipcRenderer.removeListener(channel, listener)
     },

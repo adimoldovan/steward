@@ -55,6 +55,11 @@ function stubApi(tree: Tree, list?: (workspaceID: string, dirPath: string) => Pr
       setSplitRatio: () => Promise.resolve(),
       wordWrap: () => Promise.resolve(false),
       setWordWrap: () => Promise.resolve(),
+      fileTreeVisible: () => Promise.resolve(true),
+      columnRatios: () => Promise.resolve(null),
+      setColumnRatios: () => {},
+      openFiles: () => Promise.resolve(null),
+      setOpenFiles: () => {},
     },
     menu: { on: () => () => {} },
     terminals: {

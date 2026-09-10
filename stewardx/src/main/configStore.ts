@@ -1,7 +1,9 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { decodeWorkspaceFile } from '../shared/decodeConfig.ts'
+import type { Tab, TabsSnapshot } from '../shared/fileTabs.ts'
 import type { Workspace } from '../shared/workspace.ts'
 import { expandTilde, isArchived } from '../shared/workspace.ts'
 import { configDir, stewardConfigDir } from './paths.ts'
@@ -15,6 +17,9 @@ const DEFAULT_SPLIT_RATIO = 0.5
 const WORD_WRAP_FILE = 'word-wrap.json'
 /** `@AppStorage("editorWrapLines")`, whose default is `false` (survey-viewer §2). */
 const DEFAULT_WORD_WRAP = false
+const FILE_TREE_VISIBLE_FILE = 'file-tree-visible.json'
+const LAYOUT_FILE = 'layout.json'
+const OPEN_FILES_FILE = 'open-files.json'
 
 async function isGitRepo(expandedPath: string): Promise<boolean> {
   try {
@@ -109,4 +114,158 @@ export async function writeWordWrap(wrap: boolean): Promise<void> {
   const dir = configDir()
   await mkdir(dir, { recursive: true })
   await writeFile(join(dir, WORD_WRAP_FILE), JSON.stringify(wrap), 'utf8')
+}
+
+/** The left column's visibility: app-wide, not per workspace, and shown until it is hidden. */
+export async function readFileTreeVisible(): Promise<boolean> {
+  try {
+    const text = await readFile(join(configDir(), FILE_TREE_VISIBLE_FILE), 'utf8')
+    const parsed: unknown = JSON.parse(text)
+    return typeof parsed === 'boolean' ? parsed : true
+  } catch {
+    return true
+  }
+}
+
+export async function writeFileTreeVisible(visible: boolean): Promise<void> {
+  const dir = configDir()
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, FILE_TREE_VISIBLE_FILE), JSON.stringify(visible), 'utf8')
+}
+
+/**
+ * A record keyed by workspace id. Steward kept both of these in `UserDefaults`, whose flush timing
+ * the survey marks UNVERIFIED (survey-documents §6); this is the explicit answer to it.
+ *
+ * The debounce leads rather than trails: the first change of a burst is written straight away and
+ * anything arriving in the next 250 ms is coalesced into one more write when the window closes. A
+ * purely trailing debounce would need a flush at quit, and Phase 2 measured that the app must
+ * register no quit handler at all (`test/main/quit.test.ts`) — so the last drag before a ⌘Q is kept
+ * safe by writing early instead of by writing late.
+ *
+ * Each write re-reads the file first, so a workspace this process never touched keeps its entry.
+ */
+const WRITE_DEBOUNCE_MS = 250
+
+class DebouncedRecordFile<T> {
+  private readonly pending = new Map<string, T>()
+  private timer: NodeJS.Timeout | null = null
+
+  constructor(private readonly name: string) {}
+
+  read(): Record<string, unknown> {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(join(configDir(), this.name), 'utf8'))
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {}
+      return parsed as Record<string, unknown>
+    } catch {
+      return {}
+    }
+  }
+
+  /** The pending value wins over what is on disk, so a read between the set and the flush is current. */
+  entry(id: string): unknown {
+    const pending = this.pending.get(id)
+    return pending === undefined ? this.read()[id] : pending
+  }
+
+  set(id: string, value: T): void {
+    this.pending.set(id, value)
+    if (this.timer !== null) return
+    this.write()
+    this.timer = setTimeout(() => {
+      this.timer = null
+      if (this.pending.size > 0) this.write()
+    }, WRITE_DEBOUNCE_MS)
+  }
+
+  private write(): void {
+    if (this.pending.size === 0) return
+    const merged = { ...this.read(), ...Object.fromEntries(this.pending) }
+    this.pending.clear()
+    try {
+      const dir = configDir()
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, this.name), JSON.stringify(merged), 'utf8')
+    } catch {
+      // Losing one write means the next change re-saves it; it never blocks the UI
+      // (`WorkspaceFilesManager.persist`, survey-documents §6).
+    }
+  }
+}
+
+/** The two ratios of `split(tree, split(viewer, terminals))`, each the first child's share. */
+export interface ColumnRatios {
+  readonly tree: number
+  readonly viewer: number
+}
+
+const layoutFile = new DebouncedRecordFile<ColumnRatios>(LAYOUT_FILE)
+const openFilesFile = new DebouncedRecordFile<TabsSnapshot>(OPEN_FILES_FILE)
+
+function ratio(value: unknown): number | null {
+  return isRatio(value) ? value : null
+}
+
+/** `null` for a workspace with nothing stored, and for a file that is missing, corrupt, or half-written. */
+export function readColumnRatios(workspaceID: string): ColumnRatios | null {
+  const entry = layoutFile.entry(workspaceID)
+  if (typeof entry !== 'object' || entry === null) return null
+  const tree = ratio('tree' in entry ? entry.tree : null)
+  const viewer = ratio('viewer' in entry ? entry.viewer : null)
+  if (tree === null || viewer === null) return null
+  return { tree, viewer }
+}
+
+export function writeColumnRatios(workspaceID: string, ratios: ColumnRatios): void {
+  if (!isRatio(ratios.tree) || !isRatio(ratios.viewer)) return
+  layoutFile.set(workspaceID, { tree: ratios.tree, viewer: ratios.viewer })
+}
+
+function decodeTabs(entry: unknown): TabsSnapshot | null {
+  if (typeof entry !== 'object' || entry === null) return null
+  const openFiles = 'openFiles' in entry ? entry.openFiles : null
+  if (!Array.isArray(openFiles)) return null
+  const tabs: Tab[] = []
+  for (const tab of openFiles as unknown[]) {
+    if (typeof tab !== 'object' || tab === null) return null
+    const url = 'url' in tab ? tab.url : null
+    const isPreview = 'isPreview' in tab ? tab.isPreview : null
+    if (typeof url !== 'string' || typeof isPreview !== 'boolean') return null
+    tabs.push({ url, isPreview })
+  }
+  const active = 'activeURL' in entry ? entry.activeURL : null
+  if (active !== null && typeof active !== 'string') return null
+  return { openFiles: tabs, activeURL: active }
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await stat(expandTilde(path, homedir()))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The workspace's tabs as they were left, minus any whose file has since gone. `null` — restore
+ * nothing — for a missing or corrupt file, and also when nothing survives the existence check, so a
+ * workspace whose files all moved is left exactly as it was rather than opened empty
+ * (`WorkspaceFilesSession.restore`, survey-documents §6).
+ */
+export async function readOpenFiles(workspaceID: string): Promise<TabsSnapshot | null> {
+  const decoded = decodeTabs(openFilesFile.entry(workspaceID))
+  if (decoded === null) return null
+  const present = await Promise.all(decoded.openFiles.map((tab) => exists(tab.url)))
+  const openFiles = decoded.openFiles.filter((_tab, index) => present[index])
+  if (openFiles.length === 0) return null
+  const activeURL = openFiles.some((tab) => tab.url === decoded.activeURL) ? decoded.activeURL : null
+  return { openFiles, activeURL }
+}
+
+/** Takes `unknown`: the payload arrives over IPC, so `decodeTabs` is the only thing that may vouch for it. */
+export function writeOpenFiles(workspaceID: string, snapshot: unknown): void {
+  const decoded = decodeTabs(snapshot)
+  if (decoded !== null) openFilesFile.set(workspaceID, decoded)
 }

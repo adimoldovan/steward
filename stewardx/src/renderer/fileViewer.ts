@@ -7,6 +7,9 @@ import {
   emptyTabs,
   openInNewTab,
   replacePreview,
+  restore as restoreTabs,
+  snapshot as tabsSnapshot,
+  type TabsSnapshot,
   type TabsState,
 } from '../shared/fileTabs.ts'
 import {
@@ -153,6 +156,13 @@ export interface FileViewerOptions {
    * test can put focus in a terminal without one; the default reads the real focus.
    */
   readonly isTerminalFocused?: () => boolean
+  /**
+   * The tab set, on every change and on nothing else — the viewer neither knows nor cares that it
+   * is persisted. Called with the snapshot the workspace *currently* shows, so a switch reports the
+   * incoming workspace's empty set before its restore lands; the caller is the one that knows which
+   * workspace that belongs to.
+   */
+  readonly onTabsChanged?: (snapshot: TabsSnapshot) => void
 }
 
 /**
@@ -297,7 +307,7 @@ export class FileViewerView implements View {
   /** Single click in the tree: the file takes the one preview slot, displacing whatever was in it. */
   open(path: string): void {
     const store = this.store
-    if (store === null) return
+    if (store === null || this.alert !== null) return
     const { state, displaced } = replacePreview(this.tabs, path, (url) => store.isDirty(url))
     this.tabs = state
     if (displaced !== null) store.forget(displaced)
@@ -305,10 +315,37 @@ export class FileViewerView implements View {
     this.refreshStat()
   }
 
-  /** Double click in the tree: pinned, in place if it was already open. */
+  /** What `onTabsChanged` last reported, for a caller that needs to ask rather than wait to be told. */
+  tabsSnapshot(): TabsSnapshot {
+    return tabsSnapshot(this.tabs)
+  }
+
+  /**
+   * Replays a persisted tab set. `workspaceID` is checked rather than trusted: the read that
+   * produced this snapshot is asynchronous, and one that lands after the reader has switched
+   * workspaces would otherwise open the previous workspace's files in this one.
+   */
+  restore(workspaceID: string, snapshot: TabsSnapshot): void {
+    const store = this.store
+    if (store === null || workspaceID !== this.workspace?.id) return
+    // `restoreTabs` is a no-op once anything is open, so a click that beat the read stands.
+    const next = restoreTabs(this.tabs, snapshot)
+    if (next === this.tabs) return
+    this.tabs = next
+    for (const tab of next.tabs) store.open(tab.url)
+    this.refreshStat()
+  }
+
+  /**
+   * Double click in the tree: pinned, in place if it was already open.
+   *
+   * Both of these refuse while an alert is up. The alert's backdrop covers this column and no more
+   * — deliberately, so the terminals stay readable — which leaves the file tree as the one way to
+   * change the active tab out from under a prompt that names a file.
+   */
   openPinned(path: string): void {
     const store = this.store
-    if (store === null) return
+    if (store === null || this.alert !== null) return
     this.tabs = openInNewTab(this.tabs, path)
     store.open(path)
     this.refreshStat()
@@ -503,6 +540,7 @@ export class FileViewerView implements View {
     if (this.disposed) return
     const store = this.store
     this.tabBar.render(this.tabs, (url) => store?.isDirty(url) === true)
+    this.options.onTabsChanged?.(tabsSnapshot(this.tabs))
 
     const active = this.tabs.active
     const activeDocument = active === null ? undefined : store?.get(active)

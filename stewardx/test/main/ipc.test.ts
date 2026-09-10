@@ -164,3 +164,53 @@ describe('files:pathKind and files:bytes', () => {
     expect([...(bytes as Uint8Array)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff])
   })
 })
+
+describe('uiState:columnRatios and uiState:openFiles', () => {
+  it('round-trips both per workspace and refuses a payload that is not what it claims to be', async () => {
+    await writeFile(join(home, 'open.txt'), 'x')
+    const readRatios = handlers.get('uiState:columnRatios')!
+    const writeRatios = handlers.get('uiState:setColumnRatios')!
+    const readTabs = handlers.get('uiState:openFiles')!
+    const writeTabs = handlers.get('uiState:setOpenFiles')!
+
+    expect(await readRatios({}, 'w1')).toBeNull()
+    expect(await readTabs({}, 'w1')).toBeNull()
+
+    writeRatios({}, 'w1', { tree: 0.3, viewer: 0.4 })
+    expect(await readRatios({}, 'w1')).toEqual({ tree: 0.3, viewer: 0.4 })
+    expect(await readRatios({}, 'w2')).toBeNull()
+
+    writeTabs({}, 'w1', { openFiles: [{ url: join(home, 'open.txt'), isPreview: true }], activeURL: null })
+    expect(await readTabs({}, 'w1')).toEqual({
+      openFiles: [{ url: join(home, 'open.txt'), isPreview: true }],
+      activeURL: null,
+    })
+
+    // Neither channel may be talked into writing something the next launch would have to survive.
+    writeRatios({}, 'w2', { tree: 'wide', viewer: 0.4 })
+    writeTabs({}, 'w2', 'not a snapshot')
+    expect(await readRatios({}, 'w2')).toBeNull()
+    expect(await readTabs({}, 'w2')).toBeNull()
+  })
+
+  // The stored path is whatever the renderer had, and a workspace path can carry a `~`; the
+  // existence check has to expand it or every tab would look like a file that has gone.
+  it('expands a tilde before deciding whether a stored file still exists', async () => {
+    await writeFile(join(home, 'tilde.txt'), 'x')
+    const readTabs = handlers.get('uiState:openFiles')!
+    const writeTabs = handlers.get('uiState:setOpenFiles')!
+
+    writeTabs({}, 'w1', {
+      openFiles: [
+        { url: '~/tilde.txt', isPreview: false },
+        { url: '~/absent.txt', isPreview: false },
+      ],
+      activeURL: '~/absent.txt',
+    })
+
+    expect(await readTabs({}, 'w1')).toEqual({
+      openFiles: [{ url: '~/tilde.txt', isPreview: false }],
+      activeURL: null,
+    })
+  })
+})

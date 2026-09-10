@@ -7,6 +7,18 @@ export type MenuChannel =
   | 'menu:focusShell'
   | 'menu:save'
   | 'menu:closeTab'
+  | 'menu:toggleFileTree'
+  | 'menu:toggleWordWrap'
+
+/**
+ * What the two View-menu checkboxes start out showing. They are the persisted settings, read before
+ * the menu is built: a checkbox that always started ticked would lie for the whole first session
+ * after the column was hidden.
+ */
+export interface MenuChecks {
+  readonly fileTreeVisible: boolean
+  readonly wordWrap: boolean
+}
 
 /**
  * ⌘ rather than ⌃ throughout: xterm's textarea takes every keystroke, and a terminal program never
@@ -15,15 +27,18 @@ export type MenuChannel =
  *
  * `send` is injected rather than resolved here so the template stays a pure value — an Electron
  * runtime import would make it unloadable under Vitest. It is handed the window Electron says the
- * item was clicked in, which is `undefined` whenever no window is focused — a minimised one, say.
+ * item was clicked in, which is `undefined` whenever no window is focused — a minimised one, say,
+ * and the checkbox item's state *after* Electron has toggled it, which is `false` for every item
+ * that is not a checkbox.
  */
 export function menuTemplate(
-  send: (channel: MenuChannel, clickedIn: BaseWindow | undefined) => void,
+  send: (channel: MenuChannel, clickedIn: BaseWindow | undefined, checked: boolean) => void,
+  checks: MenuChecks = { fileTreeVisible: true, wordWrap: false },
 ): MenuItemConstructorOptions[] {
   const sends =
     (channel: MenuChannel) =>
-    (_item: unknown, clickedIn: BaseWindow | undefined): void =>
-      send(channel, clickedIn)
+    (item: { checked?: boolean } | undefined, clickedIn: BaseWindow | undefined): void =>
+      send(channel, clickedIn, item?.checked === true)
   return [
     {
       // Spelled out rather than left to `role: 'appMenu'`/`'editMenu'`: replacing the default menu
@@ -74,6 +89,17 @@ export function menuTemplate(
     {
       label: 'View',
       submenu: [
+        // Checkboxes rather than a pair of items, because Electron toggles `checked` itself before
+        // the click handler runs — so the item's own state is the new value, and nothing has to be
+        // pushed back into the menu when the renderer applies it.
+        {
+          label: 'Show File Tree',
+          type: 'checkbox',
+          checked: checks.fileTreeVisible,
+          click: sends('menu:toggleFileTree'),
+        },
+        { label: 'Word Wrap', type: 'checkbox', checked: checks.wordWrap, click: sends('menu:toggleWordWrap') },
+        { type: 'separator' },
         { label: 'Focus Claude', accelerator: 'Cmd+2', click: sends('menu:focusClaude') },
         { label: 'Focus Shell', accelerator: 'Cmd+3', click: sends('menu:focusShell') },
         { type: 'separator' },
