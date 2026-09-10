@@ -80,6 +80,24 @@ describe('requestCloseMany', () => {
     expect(resolved.state.pending).toBeNull()
     expect(resolved.state.pendingBulk).toEqual([])
   })
+
+  it('drains a multi-item queue to empty when every remaining entry comes back clean', () => {
+    const dirtyUrls = new Set(['/a.ts', '/b.ts', '/c.ts'])
+    const isDirty = (url: string) => dirtyUrls.has(url)
+
+    const started = requestCloseMany(emptyCloseState, ['/x.ts', '/a.ts', '/b.ts', '/c.ts'], isDirty)
+    expect(started.toClose).toEqual(['/x.ts'])
+    expect(started.state.pending).toEqual({ kind: 'close', url: '/a.ts' })
+    expect(started.state.pendingBulk).toEqual(['/b.ts', '/c.ts'])
+
+    dirtyUrls.delete('/b.ts')
+    dirtyUrls.delete('/c.ts')
+
+    const resolved = dontSaveAndClose(started.state, '/a.ts', isDirty)
+    expect(resolved.toClose).toEqual(['/a.ts'])
+    expect(resolved.state.pending).toBeNull()
+    expect(resolved.state.pendingBulk).toEqual([])
+  })
 })
 
 describe('the confirm-alert buttons', () => {

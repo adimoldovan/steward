@@ -52,7 +52,7 @@ function advanceBulk(state: CloseState, isDirty: (url: string) => boolean): Clos
     }
     bulk = rest
   }
-  return stateOnly({ ...state, pendingBulk: [] })
+  return stateOnly({ ...state, pendingBulk: bulk })
 }
 
 /** Ignored while an alert is already pending. Otherwise: dirty asks, clean closes now. */
