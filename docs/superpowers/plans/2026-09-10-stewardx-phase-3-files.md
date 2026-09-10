@@ -274,7 +274,8 @@ no `realpath`. An unreadable directory returns an empty list, not an error.
 Steward sent every `nonText` file to QuickLook. StewardX has no QuickLook, so `nonText` carries the
 extension so the renderer can pick an image, a PDF, or "Open externally" — see Task 7.
 
-`write(filePath, text, { force })` — UTF-8, verbatim (no line-ending normalisation, no added trailing
+`write(filePath, text, { baseline, force })` — the baseline is what the conflict rule below compares
+against, so it belongs in the signature. UTF-8, verbatim (no line-ending normalisation, no added trailing
 newline, no BOM, no trimming), written to a temp file in the same directory and renamed. Before
 writing, unless `force`, apply the conflict rule verbatim: given the disk text, the baseline, and the
 pending text, it is a conflict only when disk differs from **both**. An unreadable or missing file on
@@ -439,6 +440,22 @@ away, and the caret jumps to the top of the file.
 
 Add the ⌘W menu item in `src/main/menu.ts` in this task, for the reason Task 6 adds ⌘S.
 
+**Four things Task 6 hands you, and every one is easy to drop silently:**
+
+- **Listen for `menu:save`.** Task 6 added the ⌘S menu item, and nothing in the renderer listens for
+  the channel — the key is dead until you wire it. Nothing fails; the shortcut simply does nothing.
+- **Build the conflict alert.** Overwrite, Keep Disk Version, Cancel. Task 6 shipped and tested both
+  arms it needs — `save({ force })` and `discardChanges` — but nothing asks the question yet.
+
+- **Pass the persisted word-wrap setting into the editor.** Task 6 added `uiState.wordWrap()` to the
+  bridge because it is the task that reads it. Mounting the editor with a literal `false` instead
+  would kill both that setting and Task 8's toggle, and nothing would fail — the editor would simply
+  never wrap. Read it and pass it, and test that the value reaches the editor.
+- **Minify the renderer bundle.** This is the commit where Monaco first enters `out/renderer/main.js`,
+  so it is the commit that ships the weight — 5.29 MB unminified when Task 1 measured the check
+  harness. Add `minify: true` to the renderer build in `esbuild.mjs` and record the before and after
+  sizes in your report.
+
 **Acceptance:** happy-dom tests for the routing table, the 400 ms spinner delay, the preview-tab
 italic and the dirty dot, the ⌘W fall-through, and the deleted-file case falling to empty. `npm test`
 clean.
@@ -455,6 +472,15 @@ clean.
 Nest two `SplitterView`s to make three columns to the right of the sidebar: tree, viewer, terminals,
 with the minimum widths and weights in this plan's Architecture table. Do not generalise `SplitterView`
 to N panes.
+
+**Import `fileTree.css` and `viewer.css` in `main.ts`.** Neither ships otherwise: Tasks 5 and 7 wrote
+them, and nothing imports them yet. Their CSS tests read the files off disk, so those tests pass
+whether or not the stylesheets are ever bundled — the tree and the viewer would simply render
+unstyled. Nothing else mounts the viewer either; construct it here.
+
+**The alert layer is column-modal, not window-modal.** Task 7 built the conflict alert inside the
+viewer column, so it does not block the rest of the window. Decide whether that is enough or whether
+it should cover the window, and say which you chose.
 
 Two things are remembered, and they are remembered differently, because Steward remembers them
 differently and for good reasons:
@@ -496,6 +522,12 @@ asserted:
    CodeEditTextView 0.12.1 keeps the text view from growing past the viewport.
 2. Fold a block and assert the folded lines are hidden. Steward's editor had to disable folding
    outright.
+2b. **Put the caret beside a brace and assert the matching-bracket decoration renders.** Steward
+   disabled bracket-pair emphasis to stop a crash, so this is the third of its three editor
+   workarounds and the only one still unproven at the pixel. `verify:monaco` cannot close this gap:
+   Monaco bails out of recomputing brackets unless the editor has widget focus, and the hidden window
+   that check runs in never gets it. This suite has a real window, so it is the only place the
+   decoration itself can be observed.
 3. Click a file in the tree, assert it opens as a preview tab; double click another, assert it pins;
    assert the preview slot was reused in place.
 4. Edit a file, assert the dirty dot, ⌘S, assert the dot clears and the bytes on disk match.
