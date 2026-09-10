@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DocumentStore, type DocumentBuffer } from '../../src/renderer/documents.ts'
-import { createMonacoBuffer } from '../../src/renderer/editor.ts'
+import { bufferURI, createMonacoBuffer } from '../../src/renderer/editor.ts'
 import { monaco } from '../../src/renderer/monaco.ts'
 import { isConflict } from '../../src/main/fileSystem.ts'
 import type { FileContents, WatchSignal, WriteResult } from '../../src/main/fileSystem.ts'
@@ -248,7 +248,8 @@ describe('the document model', () => {
     await tick()
     expect(document.isDirty).toBe(false)
 
-    const model = monaco.editor.getModel(monaco.Uri.file('/root/a.txt'))
+    // Scoped by the store's workspace id, which is what lets two workspaces share a folder.
+    const model = monaco.editor.getModel(bufferURI('/root/a.txt', 'w1'))
     model!.applyEdits([{ range: new monaco.Range(2, 4, 2, 4), text: '\n' }])
 
     expect(document.text).toBe('one\ntwo\n')

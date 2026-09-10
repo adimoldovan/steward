@@ -52,12 +52,28 @@ class ModelBuffer implements DocumentBuffer {
 }
 
 /**
+ * The model's URI carries the workspace in its query, because Monaco keys its models by URI and
+ * throws on a second model for one — and two workspaces can have the same absolute path open at
+ * once (a plain worktree shares its parent's folder). The query is the one part of a `file:` URI
+ * that changes `toString()`, which is the model key, while leaving `uri.path` alone: the language
+ * is resolved from the file name in that path, so it has to survive intact.
+ *
+ * Two buffers on one file are the point, not a compromise. Steward's `FileDocumentStore` is per
+ * workspace with its own storage per document, so two workspaces sharing a folder had two
+ * independent buffers and two independent dirty states; sharing one model would tie them together.
+ * Two buffers saving over each other is what the write's baseline comparison already catches.
+ */
+export function bufferURI(path: string, scope: string): monaco.Uri {
+  return monaco.Uri.file(path).with({ query: scope })
+}
+
+/**
  * The language is left to Monaco, which resolves it from the model's file name, and so is the
  * indentation: `detectIndentation` reads the file's own, falling back to the `tabSize` and
  * `insertSpaces` in `editorOptions`. Setting them here again would overwrite what it found.
  */
-export const createMonacoBuffer: CreateBuffer = (path, text) => {
-  return new ModelBuffer(monaco.editor.createModel(text, undefined, monaco.Uri.file(path)))
+export const createMonacoBuffer: CreateBuffer = (path, text, scope) => {
+  return new ModelBuffer(monaco.editor.createModel(text, undefined, bufferURI(path, scope)))
 }
 
 function modelOf(buffer: DocumentBuffer): monaco.editor.ITextModel {

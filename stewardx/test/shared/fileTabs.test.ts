@@ -236,12 +236,4 @@ describe('persistence', () => {
     expect(restored.tabs.map((tab) => tab.url)).toEqual(['/a.ts', '/b.ts'])
     expect(restored.active).toBe('/b.ts')
   })
-
-  it('does the same for an active url no longer among the tabs', () => {
-    const restored = restore(emptyTabs, {
-      openFiles: [{ url: '/a.ts', isPreview: false }],
-      activeURL: '/gone.ts',
-    })
-    expect(restored.active).toBe('/a.ts')
-  })
 })

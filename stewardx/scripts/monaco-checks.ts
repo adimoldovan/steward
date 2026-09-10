@@ -106,8 +106,8 @@ async function scrollsSideways(): Promise<string> {
 }
 
 /** A loaded document, without the bridge a `DocumentStore` would read it through. */
-function documentOn(path: string, text: string): FileDocument {
-  const document = new FileDocument(path, createMonacoBuffer, () => {})
+function documentOn(path: string, text: string, scope = 'checks'): FileDocument {
+  const document = new FileDocument(path, (p, t) => createMonacoBuffer(p, t, scope), () => {})
   document.applyLoad({ kind: 'text', text })
   return document
 }
@@ -205,7 +205,7 @@ async function caretSurvivesATabSwitch(): Promise<string> {
 // told again when the load lands. Nothing else would ever attach that model.
 async function aLateLoadReachesTheEditor(): Promise<string> {
   const view = paneOn()
-  const document = new FileDocument('/late/a.txt', createMonacoBuffer, () => {})
+  const document = new FileDocument('/late/a.txt', (p, t) => createMonacoBuffer(p, t, 'checks'), () => {})
 
   view.show(document)
   if (view.editor.getModel() !== null) throw new Error('a document that is still loading showed a model')
@@ -215,6 +215,40 @@ async function aLateLoadReachesTheEditor(): Promise<string> {
   if (view.editor.getValue() !== 'loaded') throw new Error('the model the load created never reached the editor')
   view.dispose()
   return 'a load that landed after the tab opened reached the editor'
+}
+
+/**
+ * Monaco refuses a second model on one URI, and the viewer keeps one document store per workspace,
+ * so two workspaces with the same absolute path open have two live models for it. That is a normal
+ * arrangement here: a plain worktree shares its parent's folder by design, and Steward's
+ * `workspaces.json` is full of them. Unscoped, the second `createModel` threw inside the document's
+ * load — an unhandled rejection, and a tab that spun for ever with nothing on screen to say why.
+ *
+ * It lives here as well as in the unit tests because the unit suite's own `FakeBuffer` has no URI
+ * registry at all: a fix only a fake can see is not a fix for this.
+ */
+async function twoWorkspacesShareOneFile(): Promise<string> {
+  const path = '/shared/notes.md'
+  const a = createMonacoBuffer(path, 'from workspace a', 'ws-a')
+  // The line that threw before the URI carried a scope.
+  const b = createMonacoBuffer(path, 'from workspace b', 'ws-b')
+
+  b.setValue('edited in b')
+  if (a.getValue() !== 'from workspace a') {
+    throw new Error(`the two workspaces share a buffer: a reads "${a.getValue()}" after b was edited`)
+  }
+
+  const models = monaco.editor.getModels().filter((model) => model.uri.path === path)
+  if (models.length !== 2) throw new Error(`expected two models for ${path}, found ${String(models.length)}`)
+  // The scope must not cost the language, which Monaco resolves from the file name in `uri.path`.
+  const languages = models.map((model) => model.getLanguageId())
+  if (languages.some((language) => language !== 'markdown')) {
+    throw new Error(`the scoped URI lost the file name: languages were ${languages.join(', ')}`)
+  }
+
+  a.dispose()
+  b.dispose()
+  return `two independent markdown models for ${path}`
 }
 
 // Run in order: the worker check has to wrap `getWorker` before anything else builds an editor.
@@ -227,4 +261,5 @@ export const monacoChecks: Record<string, () => Promise<string>> = {
   'per-tab caret': caretSurvivesATabSwitch,
   'late load': aLateLoadReachesTheEditor,
   'bracket matching': bracketsMatch,
+  'two workspaces, one file': twoWorkspacesShareOneFile,
 }

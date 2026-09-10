@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createMonacoBuffer, editorOptions } from '../../src/renderer/editor.ts'
+import { bufferURI, createMonacoBuffer, editorOptions } from '../../src/renderer/editor.ts'
 import { monaco } from '../../src/renderer/monaco.ts'
 
 // Resolved from this file, not from `process.cwd()`, as the other CSS-reading tests are.
@@ -64,42 +64,65 @@ describe('editorOptions', () => {
 
 describe('createMonacoBuffer', () => {
   it('names the model by its file, and lets go of it on dispose', () => {
-    const buffer = createMonacoBuffer('/root/a.ts', 'one\ntwo')
-    const model = monaco.editor.getModel(monaco.Uri.file('/root/a.ts'))
+    const buffer = createMonacoBuffer('/root/a.ts', 'one\ntwo', 'w1')
+    const model = monaco.editor.getModel(bufferURI('/root/a.ts', 'w1'))
 
     expect(model?.getValue()).toBe('one\ntwo')
+    // The path is what Monaco resolves the language from, so the scope must not disturb it.
+    expect(model?.uri.path).toBe('/root/a.ts')
+    expect(model?.getLanguageId()).toBe('typescript')
 
     buffer.dispose()
-    expect(monaco.editor.getModel(monaco.Uri.file('/root/a.ts'))).toBeNull()
+    expect(monaco.editor.getModel(bufferURI('/root/a.ts', 'w1'))).toBeNull()
+  })
+
+  // Monaco throws on a second model for one URI. Two workspaces can hold the same absolute path
+  // open at once — a plain worktree shares its parent's folder by design — and the viewer now keeps
+  // one document store per workspace, so both models are alive together. Unscoped, the second
+  // `createModel` threw inside the document's load, leaving the tab spinning for ever with an
+  // unhandled rejection and no message.
+  it('gives two workspaces sharing a folder two independent buffers for one path', () => {
+    const a = createMonacoBuffer('/shared/notes.md', 'from a', 'w1')
+    const b = createMonacoBuffer('/shared/notes.md', 'from b', 'w2')
+
+    b.setValue('edited in b')
+    expect(a.getValue()).toBe('from a')
+    expect(b.getValue()).toBe('edited in b')
+    expect(monaco.editor.getModel(bufferURI('/shared/notes.md', 'w1'))?.getLanguageId()).toBe('markdown')
+
+    // And one closing does not take the other's model with it.
+    a.dispose()
+    expect(monaco.editor.getModel(bufferURI('/shared/notes.md', 'w2'))?.getValue()).toBe('edited in b')
+    b.dispose()
   })
 
   // Monaco reads a file's own indentation as it creates the model, and `editorOptions`' four spaces
   // are the fallback for a file that shows no sign of one. Writing them back over the model
   // afterwards would make every tab-indented file save with spaces.
   it('keeps the indentation the file itself uses', () => {
-    createMonacoBuffer('/root/tabs.ts', 'function f() {\n\treturn 1\n}\n')
-    const tabbed = monaco.editor.getModel(monaco.Uri.file('/root/tabs.ts'))
+    createMonacoBuffer('/root/tabs.ts', 'function f() {\n\treturn 1\n}\n', 'w1')
+    const tabbed = monaco.editor.getModel(bufferURI('/root/tabs.ts', 'w1'))
     expect(tabbed?.getOptions().insertSpaces).toBe(false)
 
-    createMonacoBuffer('/root/flat.ts', 'one\ntwo\n')
-    const flat = monaco.editor.getModel(monaco.Uri.file('/root/flat.ts'))
+    createMonacoBuffer('/root/flat.ts', 'one\ntwo\n', 'w1')
+    const flat = monaco.editor.getModel(bufferURI('/root/flat.ts', 'w1'))
     expect(flat?.getOptions().insertSpaces).toBe(true)
     expect(flat?.getOptions().tabSize).toBe(4)
   })
 
   // `editor.api.js` registers no grammar of its own, so a file would colour as plain text.
   it('resolves a grammar from the file name', () => {
-    createMonacoBuffer('/root/app.ts', 'const x = 1')
-    createMonacoBuffer('/root/page.css', 'a { color: red }')
-    createMonacoBuffer('/root/notes.txt', 'hello')
+    createMonacoBuffer('/root/app.ts', 'const x = 1', 'w1')
+    createMonacoBuffer('/root/page.css', 'a { color: red }', 'w1')
+    createMonacoBuffer('/root/notes.txt', 'hello', 'w1')
 
-    expect(monaco.editor.getModel(monaco.Uri.file('/root/app.ts'))?.getLanguageId()).toBe('typescript')
-    expect(monaco.editor.getModel(monaco.Uri.file('/root/page.css'))?.getLanguageId()).toBe('css')
-    expect(monaco.editor.getModel(monaco.Uri.file('/root/notes.txt'))?.getLanguageId()).toBe('plaintext')
+    expect(monaco.editor.getModel(bufferURI('/root/app.ts', 'w1'))?.getLanguageId()).toBe('typescript')
+    expect(monaco.editor.getModel(bufferURI('/root/page.css', 'w1'))?.getLanguageId()).toBe('css')
+    expect(monaco.editor.getModel(bufferURI('/root/notes.txt', 'w1'))?.getLanguageId()).toBe('plaintext')
   })
 
   it('reports an edit through the change event the document model listens on', () => {
-    const buffer = createMonacoBuffer('/root/b.ts', 'one')
+    const buffer = createMonacoBuffer('/root/b.ts', 'one', 'w1')
     let changes = 0
     const subscription = buffer.onDidChangeContent(() => {
       changes += 1

@@ -285,12 +285,17 @@ export class FileViewerView implements View {
     this.render()
   }
 
-  /** Switches to `workspace` (or to nothing), dropping the previous one's tabs and buffers. */
+  /**
+   * Switches to `workspace` (or to nothing). The previous workspace's tabs are dropped and read
+   * back from disk on the way in again; its **buffers are not** — they stay in `stores`, so an
+   * unsaved edit survives a switch.
+   */
   show(workspace: Workspace | null): void {
     const id = workspace?.id ?? null
     if (id === (this.workspace?.id ?? null)) return
-    // Before the store goes: the editor stashes the outgoing tab's view state into a document whose
-    // buffer is about to be disposed, and Monaco should not be left pointing at a dead model.
+    // Before the store is let go of: the editor stashes the outgoing tab's view state into its
+    // document, and should not be left pointing at a model in a store this view is no longer
+    // rendering.
     this.editor?.show(null)
     this.storeUnsubscribe?.()
     this.storeUnsubscribe = null

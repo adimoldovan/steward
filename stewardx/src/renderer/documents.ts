@@ -14,7 +14,13 @@ export interface DocumentBuffer {
   dispose(): void
 }
 
-export type CreateBuffer = (path: string, text: string) => DocumentBuffer
+/**
+ * Builds one document's buffer. `scope` is the workspace id, and it is not decoration: two
+ * workspaces can share a folder — Steward's plain worktrees do so by design, and nested project
+ * paths do it by accident — so an absolute path is not unique across them. Monaco keys its models
+ * by URI and refuses a second on the same one, so the scope has to reach the buffer's identity.
+ */
+export type CreateBuffer = (path: string, text: string, scope: string) => DocumentBuffer
 
 /**
  * What the first read made of the file. Mirrors `FileContents`, minus the text itself, which lives
@@ -58,9 +64,10 @@ export class FileDocument {
   /** Stashed on the way out of the tab, restored on the way back. Only the editor reads it. */
   viewState: monaco.editor.ICodeEditorViewState | null = null
 
+  /** `createBuffer` arrives already bound to its workspace — the store owns that half. */
   constructor(
     readonly path: string,
-    private readonly createBuffer: CreateBuffer,
+    private readonly createBuffer: (path: string, text: string) => DocumentBuffer,
     private readonly notify: (document: FileDocument) => void,
   ) {}
 
@@ -141,8 +148,10 @@ export class FileDocument {
  * a document outlives the preview slot it was opened into, and the tab model (`shared/fileTabs.ts`)
  * never learns what a document is.
  *
- * It listens for change signals but never starts or stops the watcher — the file tree owns that
- * lifetime (ruling T3-R7), and a workspace with no tree showing has no documents open either.
+ * It listens for change signals but never starts or stops the watcher. `WorkspaceColumnsView` owns
+ * that lifetime, above every consumer of the signal — this store reloads an externally edited file
+ * on it and the viewer re-stats the open tab, and both outlive the file tree, which can be hidden
+ * from the View menu. (That supersedes ruling T3-R7, made when the tree was the only consumer.)
  */
 export class DocumentStore {
   private readonly documents = new Map<string, FileDocument>()
@@ -155,10 +164,14 @@ export class DocumentStore {
   private readonly listeners = new Set<(document: FileDocument) => void>()
   private readonly unsubscribe: () => void
 
+  /** Every buffer this store builds is scoped to its workspace, so two stores never collide. */
+  private readonly scopedBuffer: (path: string, text: string) => DocumentBuffer
+
   constructor(
     private readonly workspaceID: string,
-    private readonly createBuffer: CreateBuffer,
+    createBuffer: CreateBuffer,
   ) {
+    this.scopedBuffer = (path, text) => createBuffer(path, text, workspaceID)
     this.unsubscribe = window.stewardx.files.onChanged((changedWorkspaceID, signal) => {
       if (changedWorkspaceID === this.workspaceID) this.reconcile(signal)
     })
@@ -168,7 +181,7 @@ export class DocumentStore {
   open(path: string): FileDocument {
     const existing = this.documents.get(path)
     if (existing !== undefined) return existing
-    const document = new FileDocument(path, this.createBuffer, this.notify)
+    const document = new FileDocument(path, this.scopedBuffer, this.notify)
     this.documents.set(path, document)
     void this.load(document)
     return document
