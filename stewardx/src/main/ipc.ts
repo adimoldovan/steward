@@ -32,10 +32,12 @@ import {
   readFileContents,
   writeFileContents,
 } from './fileSystem.ts'
+import { buildDiff } from './gitDiff.ts'
 import { gitQueue, repositoryRoot } from './git.ts'
 import { readGitStatus, RepositoryRootCache } from './gitStatus.ts'
 import { discard, stage, unstage } from './gitWrite.ts'
 import type { GitWriteOutcome } from './gitWrite.ts'
+import type { GitDiffResult } from '../shared/gitDiff.ts'
 import { defaultSpawn } from './pty.ts'
 import { SessionManager } from './sessions.ts'
 
@@ -323,6 +325,20 @@ export function registerHandlers(): SessionManager {
       const repo = await resolveRepoRoot(workspaceID)
       if (repo === null) return { ok: false, message: 'Could not discard changes: not a git repository.' }
       return gitQueue.run(() => discard(status, staged, repo))
+    },
+  )
+
+  // Read-only, unlike stage/unstage/discard above: never enqueued on `gitQueue`, which serialises
+  // only the writes that contend for `.git/index.lock`.
+  ipcMain.handle(
+    'git:diff',
+    async (_event, workspaceID: unknown, status: unknown, staged: unknown): Promise<GitDiffResult> => {
+      if (typeof workspaceID !== 'string' || !isGitFileStatus(status) || typeof staged !== 'boolean') {
+        return { kind: 'error', message: 'Could not read diff: invalid request.' }
+      }
+      const repo = await resolveRepoRoot(workspaceID)
+      if (repo === null) return { kind: 'error', message: 'Could not read diff: not a git repository.' }
+      return buildDiff(status, staged, repo)
     },
   )
 

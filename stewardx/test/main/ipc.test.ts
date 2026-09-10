@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReadResult } from '../../src/main/configStore.ts'
 import type { ListResult } from '../../src/main/fileSystem.ts'
 import type { GitWriteOutcome } from '../../src/main/gitWrite.ts'
+import type { GitDiffResult } from '../../src/shared/gitDiff.ts'
 import { notARepositoryStatus } from '../../src/shared/gitStatus.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
 
@@ -512,5 +513,96 @@ describe('git:stage / git:unstage / git:discard', () => {
       expect(result.ok).toBe(false)
       expect(!result.ok && result.message).toContain('not a git repository')
     })
+  })
+})
+
+describe('git:diff', () => {
+  function git(args: string[], cwd: string): void {
+    execFileSync('/usr/bin/git', args, { cwd })
+  }
+
+  async function makeRepo(dir: string): Promise<void> {
+    await mkdir(dir, { recursive: true })
+    git(['init', '-q'], dir)
+    git(['config', 'user.email', 'test@example.com'], dir)
+    git(['config', 'user.name', 'Test'], dir)
+    await writeFile(join(dir, 'tracked.txt'), 'baseline\n')
+    git(['add', '-A'], dir)
+    git(['commit', '-qm', 'init'], dir)
+  }
+
+  function fileStatus(overrides: Partial<GitFileStatus> = {}): GitFileStatus {
+    return { kind: 'modified', path: 'tracked.txt', originalPath: null, pathIsValid: true, ...overrides }
+  }
+
+  it('reads a diff against the resolved repository root', async () => {
+    const repo = join(home, 'repo')
+    await makeRepo(repo)
+    await writeFile(join(repo, 'tracked.txt'), 'baseline\nchanged\n')
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+
+    const result = (await handlers.get('git:diff')!({}, 'w1', fileStatus(), false)) as GitDiffResult
+
+    expect(result).toEqual({
+      kind: 'diff',
+      original: { title: 'index', text: 'baseline\n' },
+      modified: { title: 'worktree', text: 'baseline\nchanged\n' },
+    })
+  })
+
+  // MUTATION: passing the workspace root instead of the resolved repository root would read the
+  // wrong file for a nested workspace, the same case `git:stage` above guards against.
+  it('runs the diff in the repository root, not the workspace root, for a nested workspace', async () => {
+    const repo = join(home, 'repo')
+    const nested = join(repo, 'nested')
+    await makeRepo(repo)
+    await mkdir(nested, { recursive: true })
+    await writeFile(join(repo, 'outer.txt'), 'x\n')
+    git(['add', '-A'], repo)
+    git(['commit', '-qm', 'add outer'], repo)
+    await writeFile(join(repo, 'outer.txt'), 'y\n')
+    await writeWorkspaces([{ id: 'w1', name: 'nested', path: nested }])
+
+    const result = (await handlers.get('git:diff')!({}, 'w1', fileStatus({ path: 'outer.txt' }), false)) as GitDiffResult
+
+    expect(result).toEqual({
+      kind: 'diff',
+      original: { title: 'index', text: 'x\n' },
+      modified: { title: 'worktree', text: 'y\n' },
+    })
+  })
+
+  it('fails without running git for an unknown workspace id', async () => {
+    const result = (await handlers.get('git:diff')!({}, 'does-not-exist', fileStatus(), false)) as GitDiffResult
+    expect(result.kind).toBe('error')
+    expect(result.kind === 'error' && result.message).toContain('not a git repository')
+  })
+
+  it('rejects a malformed status object rather than passing it to git', async () => {
+    const repo = join(home, 'repo')
+    await makeRepo(repo)
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+
+    const result = (await handlers.get('git:diff')!({}, 'w1', { kind: 'not-a-real-kind' }, false)) as GitDiffResult
+    expect(result.kind).toBe('error')
+  })
+
+  // MUTATION: routing this handler through `gitQueue.run` (like stage/unstage/discard) would pass
+  // every outcome test above unnoticed — the queue only serializes, it never changes a result. Caught
+  // here by spying on the queue itself: `git:diff` must never call it, only the three writes do.
+  it('does not go through gitQueue — reads are never serialized against writes', async () => {
+    const { gitQueue } = await import('../../src/main/git.ts')
+    const runSpy = vi.spyOn(gitQueue, 'run')
+    const repo = join(home, 'repo')
+    await makeRepo(repo)
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+
+    await handlers.get('git:diff')!({}, 'w1', fileStatus(), false)
+    expect(runSpy).not.toHaveBeenCalled()
+
+    await handlers.get('git:stage')!({}, 'w1', 'tracked.txt')
+    expect(runSpy).toHaveBeenCalledTimes(1)
+
+    runSpy.mockRestore()
   })
 })
