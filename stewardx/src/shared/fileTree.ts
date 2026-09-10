@@ -138,7 +138,7 @@ const CATEGORY_ICONS: Record<FileCategory, string> = {
 }
 
 /** NSString.pathExtension equivalent: `.env` has none, `prod.env` and `bundle.tar.gz` do. */
-function extensionOf(name: string): string {
+export function extensionOf(name: string): string {
   const index = name.lastIndexOf('.')
   if (index <= 0) return ''
   return name.slice(index + 1).toLowerCase()

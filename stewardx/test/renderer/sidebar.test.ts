@@ -83,6 +83,14 @@ function stubApi(overrides: {
         return () => stateHandlers.delete(cb)
       },
     },
+    files: {
+      list: () => Promise.resolve([]),
+      read: () => Promise.resolve({ kind: 'denied' }),
+      write: () => Promise.resolve({ outcome: 'denied' }),
+      watch: () => {},
+      unwatch: () => {},
+      onChanged: () => () => {},
+    },
   }
 }
 

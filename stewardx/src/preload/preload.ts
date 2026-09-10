@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import type { ReadResult } from '../main/configStore.ts'
+import type { DirectoryEntry, FileContents, WriteResult } from '../main/fileSystem.ts'
 import type { MenuChannel } from '../main/menu.ts'
 import type { SessionKey, TerminalState } from '../shared/session.ts'
 
@@ -59,6 +60,31 @@ const api = {
       const listener = (_event: IpcRendererEvent, state: TerminalState): void => cb(state)
       ipcRenderer.on('terminals:state', listener)
       return () => ipcRenderer.removeListener('terminals:state', listener)
+    },
+  },
+  /**
+   * Every path here is confined to the workspace root by the main process, which resolves that root
+   * itself. A path outside it lists empty and reads and writes as `denied`.
+   */
+  files: {
+    list: (workspaceID: string, dirPath: string): Promise<DirectoryEntry[]> =>
+      ipcRenderer.invoke('files:list', workspaceID, dirPath),
+    read: (workspaceID: string, filePath: string): Promise<FileContents> =>
+      ipcRenderer.invoke('files:read', workspaceID, filePath),
+    write: (
+      workspaceID: string,
+      filePath: string,
+      text: string,
+      options: { baseline: string | null; force: boolean },
+    ): Promise<WriteResult> => ipcRenderer.invoke('files:write', workspaceID, filePath, text, options),
+    watch: (workspaceID: string): void => ipcRenderer.send('files:watch', workspaceID),
+    unwatch: (workspaceID: string): void => ipcRenderer.send('files:unwatch', workspaceID),
+    /** `treeChanged` says the browser must re-list; otherwise only the open file need be re-stat'ed. */
+    onChanged: (cb: (workspaceID: string, treeChanged: boolean) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, workspaceID: string, treeChanged: boolean): void =>
+        cb(workspaceID, treeChanged)
+      ipcRenderer.on('files:changed', listener)
+      return () => ipcRenderer.removeListener('files:changed', listener)
     },
   },
 }

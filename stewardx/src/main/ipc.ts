@@ -1,6 +1,8 @@
 import { BrowserWindow, ipcMain } from 'electron'
+import { homedir } from 'node:os'
 import { parseSessionKey } from '../shared/session.ts'
 import type { SessionKey } from '../shared/session.ts'
+import { expandTilde } from '../shared/workspace.ts'
 import {
   readCollapsedGroups,
   readGitRepoIDs,
@@ -9,6 +11,8 @@ import {
   writeCollapsedGroups,
   writeSplitRatio,
 } from './configStore.ts'
+import type { DirectoryEntry, FileContents, WriteOptions, WriteResult } from './fileSystem.ts'
+import { FileWatchers, listDirectory, readFileContents, writeFileContents } from './fileSystem.ts'
 import { defaultSpawn } from './pty.ts'
 import { SessionManager } from './sessions.ts'
 
@@ -20,6 +24,27 @@ function broadcast(channel: string, ...args: unknown[]): void {
 
 function validKey(key: unknown): key is SessionKey {
   return typeof key === 'string' && parseSessionKey(key) !== null
+}
+
+/**
+ * The workspace root every file operation is confined to, resolved here rather than accepted from
+ * the renderer: a root the renderer could name is a boundary it could move.
+ */
+async function workspaceRoot(workspaceID: unknown): Promise<string | null> {
+  if (typeof workspaceID !== 'string') return null
+  const result = await readWorkspaces()
+  if (!result.ok) return null
+  const workspace = result.workspaces.find((candidate) => candidate.id === workspaceID)
+  return workspace === undefined ? null : expandTilde(workspace.path, homedir())
+}
+
+function writeOptions(value: unknown): WriteOptions {
+  if (typeof value !== 'object' || value === null) return { baseline: null, force: false }
+  const baseline = 'baseline' in value ? value.baseline : null
+  return {
+    baseline: typeof baseline === 'string' ? baseline : null,
+    force: 'force' in value && value.force === true,
+  }
 }
 
 /** Returns the session manager so the app can dispose it on quit. */
@@ -71,6 +96,46 @@ export function registerHandlers(): SessionManager {
   ipcMain.on('terminals:setForeground', (_event, workspaceID: unknown) => {
     if (typeof workspaceID === 'string' || workspaceID === null) sessions.setForeground(workspaceID)
   })
+
+  const watchers = new FileWatchers((workspaceID, treeChanged) =>
+    broadcast('files:changed', workspaceID, treeChanged),
+  )
+  ipcMain.on('files:watch', (_event, workspaceID: unknown) => {
+    if (typeof workspaceID !== 'string') return
+    void workspaceRoot(workspaceID).then((root) => {
+      if (root !== null) watchers.start(workspaceID, root)
+    })
+  })
+  ipcMain.on('files:unwatch', (_event, workspaceID: unknown) => {
+    if (typeof workspaceID === 'string') watchers.stop(workspaceID)
+  })
+
+  ipcMain.handle(
+    'files:list',
+    async (_event, workspaceID: unknown, dirPath: unknown): Promise<DirectoryEntry[]> => {
+      const root = await workspaceRoot(workspaceID)
+      if (root === null || typeof dirPath !== 'string') return []
+      return listDirectory(root, dirPath)
+    },
+  )
+  ipcMain.handle(
+    'files:read',
+    async (_event, workspaceID: unknown, filePath: unknown): Promise<FileContents> => {
+      const root = await workspaceRoot(workspaceID)
+      if (root === null || typeof filePath !== 'string') return { kind: 'denied' }
+      return readFileContents(root, filePath)
+    },
+  )
+  ipcMain.handle(
+    'files:write',
+    async (_event, workspaceID: unknown, filePath: unknown, text: unknown, options: unknown): Promise<WriteResult> => {
+      const root = await workspaceRoot(workspaceID)
+      if (root === null || typeof filePath !== 'string' || typeof text !== 'string') {
+        return { outcome: 'denied' }
+      }
+      return writeFileContents(root, filePath, text, writeOptions(options))
+    },
+  )
 
   return sessions
 }
