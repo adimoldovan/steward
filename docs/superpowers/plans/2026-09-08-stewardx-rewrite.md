@@ -680,6 +680,22 @@ rather than assumed.
 
 ## Phase 3: Files — browser, Monaco, tabs
 
+**Detailed plan:** `docs/superpowers/plans/2026-09-10-stewardx-phase-3-files.md`. It makes four scope
+rulings against the "Replaces" list below, because that list names files this section's own Scope and
+Acceptance never mention:
+
+1. **`BrowserPane` is deferred** — it is a `WKWebView` with an address bar, a per-workspace default
+   URL, and the pinned Pull Request tab. It shares the viewer column with the files and nothing else,
+   and it carries its own security surface. **Moved to Phase 7**, which already owns the pull-request
+   detection that feeds its second tab. It must land before Phase 11.
+2. **`WorkspaceFileEnumerator` moves to Phase 5**, with the ⌘K command palette that is its only
+   caller. The file tree never touches it.
+3. **Create, rename, move to trash, and drag-to-move move to Phase 5**, with
+   `Steward/Services/FileOperations.swift`, which Phase 5 already lists. Phase 3 ships a read-only
+   tree. Copy Path / Copy Relative Path / Copy Name stay in Phase 3 — they are `FilePathFormatter`.
+4. **Monaco ships without its language workers.** Steward has no language service, and Monaco's
+   syntax colouring runs on the main thread.
+
 **Goal:** browse and edit files without leaving StewardX.
 
 **Replaces:** `Steward/Files/` except the markdown files (Phase 8) and the diff files (Phase 4) — so `BrowserPane`, `FileBrowserView`, `FileNode`, `FileDocument`, `FileTabs`, `FileTabCloser`, `EditorPane`, `ActiveFileSaver`, `FileSystemWatcher`, `WorkspaceFileEnumerator`, `FileIcon`, `FilePathFormatter`, `BrowserExpansion`, `DelayedProgressView`; plus `Steward/Stores/WorkspaceFilesManager.swift` and `WorkspaceLayoutStore.swift`.
@@ -742,6 +758,11 @@ rather than assumed.
 ---
 
 ## Phase 7: Integrations — GitHub, Fizzy, Linear
+
+**Also carries `Steward/Files/BrowserPane.swift`**, deferred from Phase 3 (see that section). The
+in-column web browser and the pinned Pull Request tab: an Electron `<webview>` or `WebContentsView`,
+the address normalisation rules, the User Agent and viewport presets, and the two kinds of load
+failure. Phase 7 already owns the pull-request detection the second tab is seeded from.
 
 **Replaces:** `Steward/GitHub/`, `Steward/Fizzy/`, `Steward/Linear/`, `Steward/Issues/`, `Steward/Views/RemoteListPane.swift`, `Steward/Services/LoginShellCLI.swift`, `ProcessRunner.swift`, `ShellQuoting.swift`.
 
