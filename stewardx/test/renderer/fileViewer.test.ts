@@ -225,6 +225,9 @@ function open(options: Options = {}): Harness {
         diffCalls.push({ status, staged })
         return options.diff?.(status, staged) ?? Promise.resolve({ kind: 'empty' as const })
       },
+      fetch: () => Promise.resolve({ ok: true }),
+      pull: () => Promise.resolve({ ok: true }),
+      push: () => Promise.resolve({ ok: true }),
     },
   }
 

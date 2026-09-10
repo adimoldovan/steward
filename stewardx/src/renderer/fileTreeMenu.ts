@@ -8,6 +8,8 @@ const MENU_PADDING_PX = 8
 export interface MenuItem {
   readonly label: string
   readonly run: () => void
+  /** Greyed out and inert — present in the menu, not clickable. Defaults to enabled. */
+  readonly disabled?: boolean
 }
 
 /** Keeps the menu's estimated box on screen rather than measuring the real one after layout, so the math is the same in a test as in the app. */
@@ -43,13 +45,17 @@ export function openContextMenu(event: MouseEvent, items: readonly MenuItem[]): 
       h(
         'div',
         {
-          class: 'file-tree-menu__item',
+          class: `file-tree-menu__item${item.disabled === true ? ' file-tree-menu__item--disabled' : ''}`,
           role: 'menuitem',
-          tabindex: 0,
-          onClick: onlyMouse(() => {
-            item.run()
-            close()
-          }),
+          tabindex: item.disabled === true ? -1 : 0,
+          'aria-disabled': item.disabled === true ? 'true' : undefined,
+          onClick:
+            item.disabled === true
+              ? null
+              : onlyMouse(() => {
+                  item.run()
+                  close()
+                }),
         },
         item.label,
       ),

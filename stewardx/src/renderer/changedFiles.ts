@@ -8,10 +8,12 @@ import {
   isDiffViewable,
   isOpenable,
   paneState,
+  type GitBranchStatus,
   type GitFileKind,
   type GitFileStatus,
   type WorkspaceGitStatus,
 } from '../shared/gitStatus.ts'
+import type { GitNetworkOutcome } from '../shared/gitNetwork.ts'
 import type { GitWriteOutcome } from '../main/gitWrite.ts'
 import type { WatchSignal } from '../main/fileSystem.ts'
 import type { Workspace } from '../shared/workspace.ts'
@@ -72,6 +74,33 @@ function failureAlert(message: string, acknowledge: () => void): AlertSpec {
 }
 
 /**
+ * The branch header's label (`ChangedFilesView.swift:285-286`). `null` only for `.unknown` — the
+ * caller draws no header row at all in that case, so a failed/unreadable status never masquerades
+ * as a branch.
+ */
+function branchLabel(status: GitBranchStatus): string | null {
+  switch (status.type) {
+    case 'named':
+      return status.name
+    case 'detached':
+      return 'detached HEAD'
+    case 'unknown':
+      return null
+  }
+}
+
+/**
+ * The header's `.help()` tooltip, verbatim (`ChangedFilesView.swift:263-277`): ahead has a
+ * singular/plural form, behind's "N to pull" doesn't branch on count.
+ */
+function branchTooltip(name: string, ahead: number, behind: number): string {
+  const parts: string[] = []
+  if (ahead > 0) parts.push(`${ahead} un-pushed commit${ahead === 1 ? '' : 's'}`)
+  if (behind > 0) parts.push(`${behind} to pull`)
+  return parts.length === 0 ? `Current branch: ${name}` : `Current branch: ${name} — ${parts.join(', ')}`
+}
+
+/**
  * `ChangedFilesView.swift`'s `discardMessage(for:)`, verbatim (survey §5) — the one that warns a
  * staged discard also drops any separate unstaged half is load-bearing: `restore --source=HEAD
  * --staged --worktree` reverts the whole file, not just the staged half.
@@ -118,10 +147,13 @@ function discardConfirmAlert(
  */
 export class ChangedFilesView implements View {
   readonly el: HTMLElement
+  private readonly headerEl: HTMLElement
   private readonly contentEl: HTMLElement
   private workspaceID: string | null = null
   private loaded = false
   private result: WorkspaceGitStatus | null = null
+  /** Drives the branch header: all three menu items grey out and the badges become a spinner. */
+  private branchActionInFlight = false
   /**
    * Bumped on every read start, not just every workspace switch: a burst of `files:changed` can
    * start a second read while the first is still in flight, and only the one that started last may
@@ -141,9 +173,9 @@ export class ChangedFilesView implements View {
   private alertEl: HTMLElement | null = null
 
   constructor(private readonly callbacks: ChangedFilesOptions) {
-    const headerSlot = h('div', { class: 'changed-files__header' })
+    this.headerEl = h('div', { class: 'changed-files__header' })
     this.contentEl = h('div', { class: 'changed-files__content' })
-    this.el = h('div', { class: 'changed-files' }, headerSlot, this.contentEl)
+    this.el = h('div', { class: 'changed-files' }, this.headerEl, this.contentEl)
     this.disposers.push(window.stewardx.files.onChanged(this.onFilesChanged))
     document.addEventListener('keydown', this.onKeyDown)
     this.disposers.push(() => document.removeEventListener('keydown', this.onKeyDown))
@@ -225,6 +257,7 @@ export class ChangedFilesView implements View {
   private render(): void {
     if (this.disposed) return
     this.contentEl.replaceChildren()
+    this.renderHeader()
     this.renderAlert()
     // Blank, not a spinner: the single frame before the first read for this workspace lands.
     if (!this.loaded || this.result === null) return
@@ -257,6 +290,113 @@ export class ChangedFilesView implements View {
     if (spec === null) return
     this.alertEl = alertElement(spec)
     this.el.append(this.alertEl)
+  }
+
+  /**
+   * The branch header above the changed-files list (survey-branch.md §2a). Absent entirely for
+   * `.unknown` — including whenever the status read itself failed, since a failed read always
+   * carries `.unknown` too, checked here explicitly so a failure can never draw as a branch. The
+   * right-click menu attaches only for a named branch, never a detached HEAD. The ahead/behind
+   * counts are read straight off `this.result` — never re-fetched to freshen them.
+   */
+  private renderHeader(): void {
+    this.headerEl.replaceChildren()
+    const result = this.result
+    if (result === null || result.statusUnreadable) return
+    const label = branchLabel(result.branch)
+    if (label === null) return
+    const attachMenu = result.branch.type === 'named'
+    this.headerEl.append(
+      h(
+        'div',
+        {
+          class: 'changed-files-branch',
+          title: branchTooltip(label, result.aheadCount, result.behindCount),
+          onContextmenu: attachMenu ? onlyMouse((event) => this.showBranchMenu(event)) : null,
+        },
+        h('i', { class: 'codicon codicon-git-branch changed-files-branch__icon' }),
+        h('span', { class: 'changed-files-branch__name' }, label),
+        this.branchActionInFlight
+          ? h('div', {
+              class: 'viewer-spinner changed-files-branch__spinner',
+              role: 'progressbar',
+              'aria-label': 'Working',
+            })
+          : this.branchBadges(result.aheadCount, result.behindCount),
+      ),
+    )
+  }
+
+  private branchBadges(ahead: number, behind: number): HTMLElement {
+    return h(
+      'span',
+      { class: 'changed-files-branch__badges' },
+      ahead > 0
+        ? h(
+            'span',
+            { class: 'changed-files-branch__badge changed-files-branch__badge--ahead' },
+            h('i', { class: 'codicon codicon-arrow-up' }),
+            String(ahead),
+          )
+        : null,
+      behind > 0
+        ? h(
+            'span',
+            { class: 'changed-files-branch__badge changed-files-branch__badge--behind' },
+            h('i', { class: 'codicon codicon-arrow-down' }),
+            String(behind),
+          )
+        : null,
+    )
+  }
+
+  private showBranchMenu(event: MouseEvent): void {
+    this.closeContextMenu()
+    const inFlight = this.branchActionInFlight
+    const items: MenuItem[] = [
+      { label: 'Fetch', disabled: inFlight, run: () => this.performFetch() },
+      { label: 'Pull', disabled: inFlight, run: () => this.performPull() },
+      { label: 'Push', disabled: inFlight, run: () => this.performPush() },
+    ]
+    this.closeMenu = openContextMenu(event, items)
+  }
+
+  private performFetch(): void {
+    this.performBranchAction((id) => window.stewardx.git.fetch(id))
+  }
+
+  private performPull(): void {
+    this.performBranchAction((id) => window.stewardx.git.pull(id))
+  }
+
+  private performPush(): void {
+    this.performBranchAction((id) => window.stewardx.git.push(id))
+  }
+
+  private performBranchAction(run: (id: string) => Promise<GitNetworkOutcome>): void {
+    const id = this.workspaceID
+    if (id === null || this.branchActionInFlight) return
+    this.branchActionInFlight = true
+    this.render()
+    run(id)
+      .then((outcome) => this.afterBranchAction(id, outcome))
+      .catch(() => this.afterBranchAction(id, { ok: false, message: 'The request failed.' }))
+  }
+
+  private afterBranchAction(id: string, outcome: GitNetworkOutcome): void {
+    if (this.disposed) return
+    this.branchActionInFlight = false
+    if (!outcome.ok) {
+      this.alert = failureAlert(outcome.message, () => {
+        this.alert = null
+        this.render()
+      })
+      this.render()
+      return
+    }
+    this.render()
+    // Explicit refresh, same reasoning as `afterWrite`: picks up the fresh ahead/behind counts too.
+    if (id === this.workspaceID) this.startRead(id)
   }
 
   private message(title: string): HTMLElement {

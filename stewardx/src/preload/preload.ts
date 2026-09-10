@@ -6,6 +6,7 @@ import type { GitWriteOutcome } from '../main/gitWrite.ts'
 import type { MenuChannel } from '../main/menu.ts'
 import type { TabsSnapshot } from '../shared/fileTabs.ts'
 import type { GitDiffResult } from '../shared/gitDiff.ts'
+import type { GitNetworkOutcome } from '../shared/gitNetwork.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import type { SessionKey, TerminalState } from '../shared/session.ts'
 
@@ -150,6 +151,13 @@ const api = {
      */
     diff: (workspaceID: string, status: GitFileStatus, staged: boolean): Promise<GitDiffResult> =>
       ipcRenderer.invoke('git:diff', workspaceID, status, staged),
+    /**
+     * The branch header's Fetch/Pull/Push. Read-only ahead/behind counts come from `status` above —
+     * these never trigger a fetch of their own; the behind count is only as fresh as the last one.
+     */
+    fetch: (workspaceID: string): Promise<GitNetworkOutcome> => ipcRenderer.invoke('git:fetch', workspaceID),
+    pull: (workspaceID: string): Promise<GitNetworkOutcome> => ipcRenderer.invoke('git:pull', workspaceID),
+    push: (workspaceID: string): Promise<GitNetworkOutcome> => ipcRenderer.invoke('git:push', workspaceID),
   },
 }
 

@@ -3,6 +3,7 @@ import { ChangedFilesView } from '../../src/renderer/changedFiles.ts'
 import type { WatchSignal } from '../../src/main/fileSystem.ts'
 import type { GitWriteOutcome } from '../../src/main/gitWrite.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
+import type { GitNetworkOutcome } from '../../src/shared/gitNetwork.ts'
 import type { GitFileKind, GitFileStatus, WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 
@@ -53,11 +54,15 @@ type WriteCall =
   | { readonly kind: 'unstage'; readonly workspaceID: string; readonly path: string }
   | { readonly kind: 'discard'; readonly workspaceID: string; readonly status: GitFileStatus; readonly staged: boolean }
 
+type NetworkCall = { readonly kind: 'fetch' | 'pull' | 'push'; readonly workspaceID: string }
+
 interface Stubs {
   readonly calls: string[]
   answer: (workspaceID: string) => Promise<WorkspaceGitStatus>
   readonly writes: WriteCall[]
   writeAnswer: () => Promise<GitWriteOutcome>
+  readonly networkCalls: NetworkCall[]
+  networkAnswer: () => Promise<GitNetworkOutcome>
 }
 
 function stubApi(stubs: Stubs): StewardXApi {
@@ -123,6 +128,18 @@ function stubApi(stubs: Stubs): StewardXApi {
         return stubs.writeAnswer()
       },
       diff: () => Promise.resolve({ kind: 'empty' as const }),
+      fetch: (workspaceID) => {
+        stubs.networkCalls.push({ kind: 'fetch', workspaceID })
+        return stubs.networkAnswer()
+      },
+      pull: (workspaceID) => {
+        stubs.networkCalls.push({ kind: 'pull', workspaceID })
+        return stubs.networkAnswer()
+      },
+      push: (workspaceID) => {
+        stubs.networkCalls.push({ kind: 'push', workspaceID })
+        return stubs.networkAnswer()
+      },
     },
   }
 }
@@ -130,8 +147,9 @@ function stubApi(stubs: Stubs): StewardXApi {
 function makeStubs(
   answer: (workspaceID: string) => Promise<WorkspaceGitStatus>,
   writeAnswer: () => Promise<GitWriteOutcome> = () => Promise.resolve({ ok: true }),
+  networkAnswer: () => Promise<GitNetworkOutcome> = () => Promise.resolve({ ok: true }),
 ): Stubs {
-  return { calls: [], answer, writes: [], writeAnswer }
+  return { calls: [], answer, writes: [], writeAnswer, networkCalls: [], networkAnswer }
 }
 
 beforeEach(() => {
@@ -905,6 +923,281 @@ describe('refresh', () => {
     resolvers.get('b')!(status())
     await tick()
     expect(view.el.querySelector('.changed-files-message__title')?.textContent).toBe('No Changes')
+
+    view.dispose()
+  })
+})
+
+function openBranchMenu(view: ChangedFilesView): void {
+  view.el
+    .querySelector('.changed-files-branch')!
+    .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+}
+
+describe('branch header', () => {
+  it('shows nothing for the default unknown branch — a failure never looks like a branch', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status()))
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    expect(view.el.querySelector('.changed-files-branch')).toBeNull()
+
+    view.dispose()
+  })
+
+  // MUTATION: deriving "no header" purely from `branch.type` (dropping the explicit
+  // `statusUnreadable` check) stays green under every real read, since a failed read always carries
+  // `branch: unknown` too — only this otherwise-impossible combination can catch a dropped guard.
+  it('shows nothing when statusUnreadable is set, even if branch happens to be populated', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ statusUnreadable: true, branch: { type: 'named', name: 'main' } })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    expect(view.el.querySelector('.changed-files-branch')).toBeNull()
+
+    view.dispose()
+  })
+
+  it('shows the branch name with no badges and a bare tooltip when ahead/behind are both zero', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status({ branch: { type: 'named', name: 'main' } })))
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    const header = view.el.querySelector('.changed-files-branch')
+    expect(header?.querySelector('.changed-files-branch__name')?.textContent).toBe('main')
+    expect(header?.getAttribute('title')).toBe('Current branch: main')
+    expect(header?.querySelector('.changed-files-branch__badge--ahead')).toBeNull()
+    expect(header?.querySelector('.changed-files-branch__badge--behind')).toBeNull()
+
+    view.dispose()
+  })
+
+  it('shows "detached HEAD" for a detached branch, with no context menu attached at all', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status({ branch: { type: 'detached' } })))
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    const header = view.el.querySelector('.changed-files-branch')
+    expect(header?.querySelector('.changed-files-branch__name')?.textContent).toBe('detached HEAD')
+
+    // MUTATION: attaching the menu but disabling its items stays green under a check that only
+    // looks for a disabled item — a detached HEAD gets no menu at all, not a greyed-out one.
+    openBranchMenu(view)
+    expect(document.body.querySelector('.file-tree-menu')).toBeNull()
+
+    view.dispose()
+  })
+
+  it('shows only the ahead badge, with an up arrow, when only ahead is above zero', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ branch: { type: 'named', name: 'main' }, aheadCount: 2, behindCount: 0 })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    const ahead = view.el.querySelector('.changed-files-branch__badge--ahead')
+    expect(ahead?.textContent).toBe('2')
+    expect(ahead?.querySelector('.codicon-arrow-up')).not.toBeNull()
+    expect(view.el.querySelector('.changed-files-branch__badge--behind')).toBeNull()
+
+    view.dispose()
+  })
+
+  it('shows only the behind badge, with a down arrow, when only behind is above zero', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ branch: { type: 'named', name: 'main' }, aheadCount: 0, behindCount: 3 })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    const behind = view.el.querySelector('.changed-files-branch__badge--behind')
+    expect(behind?.textContent).toBe('3')
+    expect(behind?.querySelector('.codicon-arrow-down')).not.toBeNull()
+    expect(view.el.querySelector('.changed-files-branch__badge--ahead')).toBeNull()
+
+    view.dispose()
+  })
+
+  it('builds the exact tooltip text — plural ahead, behind with no singular form', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ branch: { type: 'named', name: 'main' }, aheadCount: 2, behindCount: 3 })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    expect(view.el.querySelector('.changed-files-branch')?.getAttribute('title')).toBe(
+      'Current branch: main — 2 un-pushed commits, 3 to pull',
+    )
+
+    view.dispose()
+  })
+
+  it('uses the singular form for exactly one un-pushed commit', async () => {
+    const stubs = makeStubs(() =>
+      Promise.resolve(status({ branch: { type: 'named', name: 'main' }, aheadCount: 1, behindCount: 0 })),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    expect(view.el.querySelector('.changed-files-branch')?.getAttribute('title')).toBe(
+      'Current branch: main — 1 un-pushed commit',
+    )
+
+    view.dispose()
+  })
+})
+
+describe('branch header context menu', () => {
+  it('offers Fetch, Pull, Push in that order for a named branch', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status({ branch: { type: 'named', name: 'main' } })))
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    openBranchMenu(view)
+    expect(menuItemLabels()).toEqual(['Fetch', 'Pull', 'Push'])
+
+    view.dispose()
+  })
+
+  it('runs fetch for the current workspace when Fetch is clicked', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status({ branch: { type: 'named', name: 'main' } })))
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace({ id: 'a' }))
+    await tick()
+
+    openBranchMenu(view)
+    clickMenuItem('Fetch')
+    await tick()
+
+    expect(stubs.networkCalls).toEqual([{ kind: 'fetch', workspaceID: 'a' }])
+
+    view.dispose()
+  })
+
+  it('runs pull and push from their own menu items, not fetch', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status({ branch: { type: 'named', name: 'main' } })))
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace({ id: 'a' }))
+    await tick()
+
+    openBranchMenu(view)
+    clickMenuItem('Pull')
+    await tick()
+    openBranchMenu(view)
+    clickMenuItem('Push')
+    await tick()
+
+    expect(stubs.networkCalls).toEqual([
+      { kind: 'pull', workspaceID: 'a' },
+      { kind: 'push', workspaceID: 'a' },
+    ])
+
+    view.dispose()
+  })
+
+  it('shows a spinner instead of the badges, and disables all three items, while one is in flight', async () => {
+    let release: ((o: GitNetworkOutcome) => void) | null = null
+    const stubs = makeStubs(
+      () => Promise.resolve(status({ branch: { type: 'named', name: 'main' }, aheadCount: 1 })),
+      undefined,
+      () => new Promise((resolve) => (release = resolve)),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace({ id: 'a' }))
+    await tick()
+
+    openBranchMenu(view)
+    clickMenuItem('Fetch')
+    await tick()
+
+    expect(view.el.querySelector('.changed-files-branch__spinner')).not.toBeNull()
+    expect(view.el.querySelector('.changed-files-branch__badge--ahead')).toBeNull()
+
+    openBranchMenu(view)
+    const pushItem = [...document.body.querySelectorAll('.file-tree-menu__item')].find(
+      (el) => el.textContent === 'Push',
+    )
+    expect(pushItem?.getAttribute('aria-disabled')).toBe('true')
+    // MUTATION: an item that reads as disabled but is still wired up stays green under a check that
+    // only reads the class/attribute — clicking it must also do nothing.
+    pushItem!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await tick()
+    expect(stubs.networkCalls).toEqual([{ kind: 'fetch', workspaceID: 'a' }])
+
+    release!({ ok: true })
+    await tick()
+
+    view.dispose()
+  })
+
+  it('shows the "Operation Failed" alert with the outcome message on a failed push', async () => {
+    const stubs = makeStubs(
+      () => Promise.resolve(status({ branch: { type: 'named', name: 'main' } })),
+      undefined,
+      () => Promise.resolve({ ok: false, message: 'Could not push:\nrejected' }),
+    )
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace({ id: 'a' }))
+    await tick()
+
+    openBranchMenu(view)
+    clickMenuItem('Push')
+    await tick()
+
+    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Operation Failed')
+    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe('Could not push:\nrejected')
+
+    alertButton(view, 'OK')
+    expect(view.el.querySelector('.viewer-alert')).toBeNull()
+
+    view.dispose()
+  })
+
+  it('re-reads status after a successful action, so a fresh ahead/behind count replaces the stale one', async () => {
+    let readCount = 0
+    const stubs = makeStubs(() => {
+      readCount += 1
+      return Promise.resolve(
+        status({ branch: { type: 'named', name: 'main' }, aheadCount: readCount === 1 ? 1 : 0 }),
+      )
+    })
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace({ id: 'a' }))
+    await tick()
+    expect(stubs.calls).toEqual(['a'])
+    expect(view.el.querySelector('.changed-files-branch__badge--ahead')).not.toBeNull()
+
+    openBranchMenu(view)
+    clickMenuItem('Push')
+    await tick()
+
+    expect(stubs.calls).toEqual(['a', 'a'])
+    expect(view.el.querySelector('.changed-files-branch__badge--ahead')).toBeNull()
 
     view.dispose()
   })

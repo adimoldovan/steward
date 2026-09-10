@@ -210,6 +210,9 @@ function stubApi(stubs: Stubs): StewardXApi {
           modified: { title: 'worktree', text: 'new' },
         })
       },
+      fetch: () => Promise.resolve({ ok: true }),
+      pull: () => Promise.resolve({ ok: true }),
+      push: () => Promise.resolve({ ok: true }),
     },
   } satisfies StewardXApi
 }

@@ -34,10 +34,12 @@ import {
 } from './fileSystem.ts'
 import { buildDiff } from './gitDiff.ts'
 import { gitQueue, repositoryRoot } from './git.ts'
+import { fetchBranch, pullBranch, pushBranch } from './gitNetwork.ts'
 import { readGitStatus, RepositoryRootCache } from './gitStatus.ts'
 import { discard, stage, unstage } from './gitWrite.ts'
 import type { GitWriteOutcome } from './gitWrite.ts'
 import type { GitDiffResult } from '../shared/gitDiff.ts'
+import type { GitNetworkOutcome } from '../shared/gitNetwork.ts'
 import { defaultSpawn } from './pty.ts'
 import { SessionManager } from './sessions.ts'
 
@@ -327,6 +329,27 @@ export function registerHandlers(): SessionManager {
       return gitQueue.run(() => discard(status, staged, repo))
     },
   )
+
+  // Fetch/pull/push — the branch header's context menu. Same repo-root resolution and `gitQueue`
+  // serialisation as stage/unstage/discard: a hung push must not run beside a stage, or vice versa.
+  ipcMain.handle('git:fetch', async (_event, workspaceID: unknown): Promise<GitNetworkOutcome> => {
+    if (typeof workspaceID !== 'string') return { ok: false, message: 'Could not fetch: invalid request.' }
+    const repo = await resolveRepoRoot(workspaceID)
+    if (repo === null) return { ok: false, message: 'Could not fetch: not a git repository.' }
+    return gitQueue.run(() => fetchBranch(repo))
+  })
+  ipcMain.handle('git:pull', async (_event, workspaceID: unknown): Promise<GitNetworkOutcome> => {
+    if (typeof workspaceID !== 'string') return { ok: false, message: 'Could not pull: invalid request.' }
+    const repo = await resolveRepoRoot(workspaceID)
+    if (repo === null) return { ok: false, message: 'Could not pull: not a git repository.' }
+    return gitQueue.run(() => pullBranch(repo))
+  })
+  ipcMain.handle('git:push', async (_event, workspaceID: unknown): Promise<GitNetworkOutcome> => {
+    if (typeof workspaceID !== 'string') return { ok: false, message: 'Could not push: invalid request.' }
+    const repo = await resolveRepoRoot(workspaceID)
+    if (repo === null) return { ok: false, message: 'Could not push: not a git repository.' }
+    return gitQueue.run(() => pushBranch(repo))
+  })
 
   // Read-only, unlike stage/unstage/discard above: never enqueued on `gitQueue`, which serialises
   // only the writes that contend for `.git/index.lock`.

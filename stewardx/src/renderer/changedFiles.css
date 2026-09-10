@@ -10,6 +10,56 @@
   flex: none;
 }
 
+.changed-files-branch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.changed-files-branch__icon {
+  flex: none;
+}
+
+.changed-files-branch__name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.changed-files-branch__badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.changed-files-branch__badge {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 10px;
+}
+
+.changed-files-branch__badge--ahead {
+  color: #89d185;
+}
+
+.changed-files-branch__badge--behind {
+  color: #4fc1ff;
+}
+
+.changed-files-branch__spinner {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border-width: 2px;
+}
+
 .changed-files__content {
   display: flex;
   flex-direction: column;

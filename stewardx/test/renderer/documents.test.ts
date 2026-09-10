@@ -184,6 +184,9 @@ function stubApi(overrides: Partial<StewardXApi['files']> = {}): StewardXApi {
       unstage: () => Promise.resolve({ ok: true }),
       discard: () => Promise.resolve({ ok: true }),
       diff: () => Promise.resolve({ kind: 'empty' as const }),
+      fetch: () => Promise.resolve({ ok: true as const }),
+      pull: () => Promise.resolve({ ok: true as const }),
+      push: () => Promise.resolve({ ok: true as const }),
     },
   }
 }

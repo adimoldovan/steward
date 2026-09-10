@@ -1,0 +1,52 @@
+import { gitFailureMessage, runGit } from './git.ts'
+import type { GitNetworkOutcome } from '../shared/gitNetwork.ts'
+
+/**
+ * Fetch, pull, push — the changed-files pane's branch header menu (`GitSyncService.swift`/
+ * `GitPullService.swift`, survey-branch.md §1). Every network call carries `http.lowSpeed*` (a
+ * *stalled* transfer errors out; a merely slow one doesn't), a non-interactive environment (a
+ * credential prompt fails immediately instead of hanging), and a two-minute process timeout Steward
+ * never had — `http.lowSpeed*` alone doesn't bound a slow-but-alive transfer, and a hung write blocks
+ * every other write queued behind it on `gitQueue`.
+ */
+
+const LOW_SPEED_ARGS = ['-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=15']
+const NETWORK_TIMEOUT_MS = 2 * 60_000
+
+/** `GIT_SSH_COMMAND` layered onto whatever the process already inherited, never replacing it. */
+function networkEnv(): NodeJS.ProcessEnv {
+  const inherited = process.env.GIT_SSH_COMMAND
+  const base = inherited !== undefined && inherited.length > 0 ? inherited : 'ssh'
+  return {
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_SSH_COMMAND: `${base} -o BatchMode=yes -o ConnectTimeout=10`,
+  }
+}
+
+async function runNetwork(args: readonly string[], context: string, repo: string): Promise<GitNetworkOutcome> {
+  const result = await runGit(args, repo, { timeoutMs: NETWORK_TIMEOUT_MS, env: networkEnv() })
+  const message = gitFailureMessage(result, context)
+  return message === null ? { ok: true } : { ok: false, message }
+}
+
+export function fetchBranch(repo: string): Promise<GitNetworkOutcome> {
+  return runNetwork([...LOW_SPEED_ARGS, 'fetch'], 'Could not fetch', repo)
+}
+
+/**
+ * `rev-parse @{u}` first — no network, a plain local ref check. A non-zero exit (detached HEAD, or a
+ * branch with no upstream) skips `pull` entirely: the app says so itself, rather than letting `pull`
+ * run and fail with git's own wording (`GitSyncService.swift:38-40`).
+ */
+export async function pullBranch(repo: string): Promise<GitNetworkOutcome> {
+  const preflight = await runGit(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], repo)
+  if (preflight.status !== 0) {
+    return { ok: false, message: 'Nothing to pull: the current branch has no upstream configured.' }
+  }
+  return runNetwork([...LOW_SPEED_ARGS, 'pull', '--ff-only'], 'Could not pull', repo)
+}
+
+/** No `-u`/`--set-upstream`: a branch with no upstream fails with git's own message, not an app-authored one. */
+export function pushBranch(repo: string): Promise<GitNetworkOutcome> {
+  return runNetwork([...LOW_SPEED_ARGS, 'push'], 'Could not push', repo)
+}

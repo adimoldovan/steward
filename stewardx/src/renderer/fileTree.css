@@ -117,3 +117,9 @@
 .file-tree-menu__item:focus-visible {
   background: var(--vscode-list-hoverBackground);
 }
+
+.file-tree-menu__item--disabled {
+  opacity: 0.5;
+  cursor: default;
+  pointer-events: none;
+}
