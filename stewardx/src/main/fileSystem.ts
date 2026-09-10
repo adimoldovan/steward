@@ -26,16 +26,18 @@ const IGNORED_NAMES = new Set(DEFAULT_IGNORED_NAMES)
  * under `/tmp` or `/var` has a root whose real path carries a `/private` prefix its own spelling
  * does not, so comparing a resolved target to an unresolved root refuses every path in it.
  *
- * Returns `path` unchanged, not its real path: a directory symlink is browsed *through the link*,
- * so the caller must keep the spelling it was given.
+ * Hands back the resolved root rather than the path, which the caller already has: `listDirectory`
+ * needs it to judge its entries, and resolving it twice would be the same syscall for nothing. The
+ * path itself is never rewritten to its real spelling, because a directory symlink is browsed
+ * *through the link*.
  */
-async function contained(root: string, path: string): Promise<string | null> {
+async function contained(root: string, path: string): Promise<{ realRoot: string } | null> {
   if (!isWithin(path, root)) return null
   const realRoot = await realpath(root).catch(() => null)
   if (realRoot === null) return null
   const real = await resolveExistingPrefix(path)
   if (real === null || !isWithin(real, realRoot)) return null
-  return path
+  return { realRoot }
 }
 
 /** A file about to be created has no real path of its own, so its parent's stands in for it. */
@@ -81,7 +83,8 @@ async function ancestorRealPaths(root: string, dirPath: string): Promise<Set<str
  * An unreadable directory, a missing one, and a path outside the workspace all list as empty.
  */
 export async function listDirectory(root: string, dirPath: string): Promise<DirectoryEntry[]> {
-  if ((await contained(root, dirPath)) === null) return []
+  const inside = await contained(root, dirPath)
+  if (inside === null) return []
   const dirents = await readdir(dirPath, { withFileTypes: true }).catch(() => null)
   if (dirents === null) return []
 
@@ -91,19 +94,27 @@ export async function listDirectory(root: string, dirPath: string): Promise<Dire
     const name = dirent.name
     if (IGNORED_NAMES.has(name)) continue
     const path = join(dirPath, name)
-    entries.push({ path, name, isDirectory: await pointsToBrowsableDirectory(dirent, path, ancestors) })
+    entries.push({ path, name, isDirectory: await isExpandableDirectory(dirent, path, ancestors, inside.realRoot) })
   }
   return entries
 }
 
-async function pointsToBrowsableDirectory(
+/**
+ * Whether this entry gets a disclosure triangle. Not simply "is it a directory": a symlink earns
+ * one only if expanding it would list something. A link that closes a cycle would recurse for ever,
+ * and a link out of the workspace lists empty because containment refuses it — a triangle over
+ * either is a promise the listing cannot keep.
+ */
+async function isExpandableDirectory(
   dirent: { isSymbolicLink(): boolean; isDirectory(): boolean },
   path: string,
   ancestors: ReadonlySet<string>,
+  realRoot: string,
 ): Promise<boolean> {
   if (!dirent.isSymbolicLink()) return dirent.isDirectory()
   const real = await realpath(path).catch(() => null)
   if (real === null) return false
+  if (!isWithin(real, realRoot)) return false
   if (ancestors.has(real)) return false
   const target = await stat(path).catch(() => null)
   return target !== null && target.isDirectory()
@@ -130,6 +141,7 @@ const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
  */
 export async function readFileContents(root: string, filePath: string): Promise<FileContents> {
   if ((await contained(root, filePath)) === null) return { kind: 'denied' }
+  const nonText: FileContents = { kind: 'nonText', extension: extensionOf(basename(filePath)) }
 
   const info = await stat(filePath).catch(() => null)
   if (info !== null && info.isFile() && info.size > MAX_TEXT_BYTES) {
@@ -137,14 +149,14 @@ export async function readFileContents(root: string, filePath: string): Promise<
   }
 
   const data = await readFile(filePath).catch(() => null)
-  if (data === null) return { kind: 'nonText', extension: extensionOf(basename(filePath)) }
+  if (data === null) return nonText
   if (data.length > MAX_TEXT_BYTES) return { kind: 'tooLarge', byteCount: data.length }
-  if (data.subarray(0, SNIFF_BYTES).includes(0)) return { kind: 'nonText', extension: extensionOf(basename(filePath)) }
+  if (data.subarray(0, SNIFF_BYTES).includes(0)) return nonText
 
   try {
     return { kind: 'text', text: utf8.decode(data) }
   } catch {
-    return { kind: 'nonText', extension: extensionOf(basename(filePath)) }
+    return nonText
   }
 }
 
@@ -251,10 +263,54 @@ export function affectsTree(root: string, relativePath: string): boolean {
   return !relative.split('/').some((component) => IGNORED_NAMES.has(component))
 }
 
+/**
+ * One debounced batch, turned into what the renderer is told. Steward's three signals (survey §5),
+ * minus the coarse counter that this shape makes redundant: an emission *is* "something changed".
+ */
+export interface WatchSignal {
+  /**
+   * Absolute paths of everything the batch touched, deduplicated — the signal Steward never
+   * coalesces, because a document reload has to know whether *its* file was among them. `null` is
+   * "something changed and the watcher cannot say what": re-check everything.
+   */
+  readonly paths: readonly string[] | null
+  /** Whether the browser must re-list. */
+  readonly treeChanged: boolean
+}
+
+/**
+ * The whole batch-to-signal decision, pure so it can be tested without a clock. `null` means the
+ * batch is nothing but object-store churn and earns no signal at all.
+ *
+ * An unknown filename — node's docs allow one, and it is the only thing FSEvents' bare-root report
+ * becomes here — poisons the whole batch: the path set cannot be trusted, and the tree is assumed
+ * changed. Failing safe costs one `readdir` per expanded folder; failing unsafe leaves the browser
+ * showing a tree that no longer exists until something else happens to fire.
+ */
+export function batchSignal(root: string, batch: readonly (string | null)[]): WatchSignal | null {
+  const surviving = batch.filter((path) => path === null || !isHighChurnGitInternal(path))
+  if (surviving.length === 0) return null
+  if (surviving.includes(null)) return { paths: null, treeChanged: true }
+
+  const known = surviving.filter((path): path is string => path !== null)
+  return {
+    paths: [...new Set(known.map((path) => join(root, path)))],
+    treeChanged: known.some((path) => affectsTree(root, path)),
+  }
+}
+
+/** Just enough of `fs.FSWatcher` to run one, so a test can drive the parts a real one cannot reach. */
+export interface WatchHandle {
+  on(event: 'change', listener: (eventType: string, filename: string | null) => void): unknown
+  on(event: 'error', listener: (error: unknown) => void): unknown
+  close(): void
+}
+
+export type StartWatch = (root: string) => WatchHandle
+
 interface Watch {
-  readonly watcher: FSWatcher
+  readonly watcher: WatchHandle
   readonly root: string
-  /** `null` is node's "something changed, but not which file" — a coarse signal with no tree signal. */
   pending: (string | null)[]
   timer: NodeJS.Timeout | null
 }
@@ -262,29 +318,43 @@ interface Watch {
 /**
  * One recursive `fs.watch` per workspace, debounced to 200 ms to match FSEvents' coalescing window.
  *
- * Two signals, for Steward's reason (survey §5): a batch that survives the high-churn git filter
- * always reports "something changed", which the viewer re-stats on, while "the tree changed" fires
- * only when a browsable path was touched — otherwise every `changeCount` re-ran a `readdir` per
- * expanded folder to rebuild an identical tree. A batch of nothing but object-store churn reports
- * neither.
+ * `treeChanged` is split out from the emission itself for Steward's reason (survey §5): otherwise
+ * every change re-ran a `readdir` per expanded folder to rebuild an identical tree. A batch of
+ * nothing but object-store churn reports neither.
  *
  * Start and stop only. Whoever opens and closes a workspace decides when to call them.
  */
 export class FileWatchers {
   private readonly watches = new Map<string, Watch>()
+  /** Which workspaces should be watched, which is not yet which ones are — see `start`. */
+  private readonly wanted = new Set<string>()
 
-  constructor(private readonly emit: (workspaceID: string, treeChanged: boolean) => void) {}
+  constructor(
+    private readonly emit: (workspaceID: string, signal: WatchSignal) => void,
+    private readonly startWatch: StartWatch = (root) => watch(root, { recursive: true }),
+  ) {}
 
-  /** Idempotent. A root that cannot be watched leaves the workspace silently unwatched, as Steward's does. */
-  start(workspaceID: string, root: string): void {
-    if (this.watches.has(workspaceID)) return
-    let watcher: FSWatcher
+  /**
+   * Idempotent. A root that cannot be watched leaves the workspace silently unwatched, as Steward's
+   * does.
+   *
+   * `root` may still be resolving, because the caller looks it up from a workspace id. The intent is
+   * recorded before that settles and re-checked after, so a `stop` arriving in between wins: without
+   * it a workspace closed during the lookup would leave a recursive watch over its whole tree that
+   * nothing ever stops, still broadcasting at a renderer that has moved on.
+   */
+  async start(workspaceID: string, root: string | Promise<string | null>): Promise<void> {
+    this.wanted.add(workspaceID)
+    const resolved = await root
+    if (resolved === null || !this.wanted.has(workspaceID) || this.watches.has(workspaceID)) return
+
+    let watcher: WatchHandle
     try {
-      watcher = watch(root, { recursive: true })
+      watcher = this.startWatch(resolved)
     } catch {
       return
     }
-    const entry: Watch = { watcher, root, pending: [], timer: null }
+    const entry: Watch = { watcher, root: resolved, pending: [], timer: null }
     this.watches.set(workspaceID, entry)
     watcher.on('change', (_type, filename) => {
       entry.pending.push(typeof filename === 'string' ? filename : null)
@@ -294,11 +364,17 @@ export class FileWatchers {
   }
 
   stop(workspaceID: string): void {
+    this.wanted.delete(workspaceID)
     const entry = this.watches.get(workspaceID)
     if (entry === undefined) return
     this.watches.delete(workspaceID)
     if (entry.timer !== null) clearTimeout(entry.timer)
     entry.watcher.close()
+  }
+
+  /** Whether `workspaceID` is being watched right now, which a pending `start` does not yet make true. */
+  isWatching(workspaceID: string): boolean {
+    return this.watches.has(workspaceID)
   }
 
   private flush(workspaceID: string): void {
@@ -307,11 +383,7 @@ export class FileWatchers {
     entry.timer = null
     const batch = entry.pending
     entry.pending = []
-    const surviving = batch.filter((path) => path === null || !isHighChurnGitInternal(path))
-    if (surviving.length === 0) return
-    this.emit(
-      workspaceID,
-      surviving.some((path) => path !== null && affectsTree(entry.root, path)),
-    )
+    const signal = batchSignal(entry.root, batch)
+    if (signal !== null) this.emit(workspaceID, signal)
   }
 }

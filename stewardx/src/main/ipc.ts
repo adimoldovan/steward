@@ -11,7 +11,7 @@ import {
   writeCollapsedGroups,
   writeSplitRatio,
 } from './configStore.ts'
-import type { DirectoryEntry, FileContents, WriteOptions, WriteResult } from './fileSystem.ts'
+import type { DirectoryEntry, FileContents, WatchSignal, WriteOptions, WriteResult } from './fileSystem.ts'
 import { FileWatchers, listDirectory, readFileContents, writeFileContents } from './fileSystem.ts'
 import { defaultSpawn } from './pty.ts'
 import { SessionManager } from './sessions.ts'
@@ -97,14 +97,13 @@ export function registerHandlers(): SessionManager {
     if (typeof workspaceID === 'string' || workspaceID === null) sessions.setForeground(workspaceID)
   })
 
-  const watchers = new FileWatchers((workspaceID, treeChanged) =>
-    broadcast('files:changed', workspaceID, treeChanged),
+  const watchers = new FileWatchers((workspaceID, signal: WatchSignal) =>
+    broadcast('files:changed', workspaceID, signal),
   )
+  // The root is still resolving when this returns; `start` re-checks the intent once it has, so an
+  // `unwatch` in the same tick wins.
   ipcMain.on('files:watch', (_event, workspaceID: unknown) => {
-    if (typeof workspaceID !== 'string') return
-    void workspaceRoot(workspaceID).then((root) => {
-      if (root !== null) watchers.start(workspaceID, root)
-    })
+    if (typeof workspaceID === 'string') void watchers.start(workspaceID, workspaceRoot(workspaceID))
   })
   ipcMain.on('files:unwatch', (_event, workspaceID: unknown) => {
     if (typeof workspaceID === 'string') watchers.stop(workspaceID)

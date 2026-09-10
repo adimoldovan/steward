@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import type { ReadResult } from '../main/configStore.ts'
-import type { DirectoryEntry, FileContents, WriteResult } from '../main/fileSystem.ts'
+import type { DirectoryEntry, FileContents, WatchSignal, WriteResult } from '../main/fileSystem.ts'
 import type { MenuChannel } from '../main/menu.ts'
 import type { SessionKey, TerminalState } from '../shared/session.ts'
 
@@ -79,10 +79,13 @@ const api = {
     ): Promise<WriteResult> => ipcRenderer.invoke('files:write', workspaceID, filePath, text, options),
     watch: (workspaceID: string): void => ipcRenderer.send('files:watch', workspaceID),
     unwatch: (workspaceID: string): void => ipcRenderer.send('files:unwatch', workspaceID),
-    /** `treeChanged` says the browser must re-list; otherwise only the open file need be re-stat'ed. */
-    onChanged: (cb: (workspaceID: string, treeChanged: boolean) => void): (() => void) => {
-      const listener = (_event: IpcRendererEvent, workspaceID: string, treeChanged: boolean): void =>
-        cb(workspaceID, treeChanged)
+    /**
+     * One emission per batch, never coalesced: `paths` says which files to re-read (`null` means
+     * the watcher cannot say, so re-read everything) and `treeChanged` whether to re-list.
+     */
+    onChanged: (cb: (workspaceID: string, signal: WatchSignal) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, workspaceID: string, signal: WatchSignal): void =>
+        cb(workspaceID, signal)
       ipcRenderer.on('files:changed', listener)
       return () => ipcRenderer.removeListener('files:changed', listener)
     },

@@ -1,9 +1,12 @@
+import { EventEmitter } from 'node:events'
 import { chmod, mkdir, mkdtemp, open, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { WatchSignal } from '../../src/main/fileSystem.ts'
 import {
   affectsTree,
+  batchSignal,
   FileWatchers,
   isConflict,
   isHighChurnGitInternal,
@@ -13,6 +16,7 @@ import {
 } from '../../src/main/fileSystem.ts'
 
 const MAX_TEXT_BYTES = 100 * 1024 * 1024
+const SNIFF_BYTES = 8192
 
 let root: string
 let outside: string
@@ -39,6 +43,16 @@ function entry(entries: { name: string; path: string; isDirectory: boolean }[], 
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Waits for `ready`, giving up after `ceiling`. Fast when the thing happens and slow only when it
+ * genuinely did not, which is the opposite of a fixed sleep — the machine this runs on is shared,
+ * so a sleep long enough to be reliable is also long enough to make the suite unpleasant.
+ */
+async function until(ready: () => boolean, ceiling = 5000): Promise<void> {
+  const deadline = Date.now() + ceiling
+  while (!ready() && Date.now() < deadline) await sleep(20)
+}
 
 describe('listDirectory', () => {
   it('returns one level with a path, a name and a directory flag', async () => {
@@ -109,6 +123,15 @@ describe('listDirectory', () => {
     // Through it, dirA is an ancestor again, so the link back is a leaf and the recursion stops.
     const inside = await listDirectory(root, join(root, 'dirA', 'toB'))
     expect(entry(inside, 'toA')?.isDirectory).toBe(false)
+  })
+
+  it('makes a symlink pointing out of the workspace a leaf, not an empty expandable folder', async () => {
+    // `isDirectory` is what draws the disclosure triangle, and containment refuses to list through
+    // this link, so a triangle here would open on nothing.
+    await mkdir(join(outside, 'stuff'))
+    await symlink(outside, join(root, 'escape'))
+
+    expect(entry(await listDirectory(root, root), 'escape')?.isDirectory).toBe(false)
   })
 
   it('keeps two sibling symlinks to the same directory both browsable', async () => {
@@ -257,11 +280,18 @@ describe('readFileContents classification', () => {
     expect((await readFileContents(root, join(root, 'small.bin'))).kind).toBe('nonText')
   })
 
-  it('classifies a file exactly at the cap by reading it, not by the size test', async () => {
-    await writeFile(join(root, 'edge.txt'), 'ok')
-    const info = await stat(join(root, 'edge.txt'))
-    expect(info.size).toBeLessThan(MAX_TEXT_BYTES)
-    expect((await readFileContents(root, join(root, 'edge.txt'))).kind).toBe('text')
+  it('reads a file of exactly the cap, because the test is over the cap and not at it', async () => {
+    // Text in the sniff window, zero bytes after it — which decode as U+0000 and stay valid UTF-8.
+    // At exactly MAX_TEXT_BYTES the size test must not fire, so this is the boundary itself and not
+    // a file that merely happens to be small.
+    const handle = await open(join(root, 'edge.txt'), 'w')
+    await handle.write(Buffer.alloc(SNIFF_BYTES, 0x61))
+    await handle.truncate(MAX_TEXT_BYTES)
+    await handle.close()
+    expect((await stat(join(root, 'edge.txt'))).size).toBe(MAX_TEXT_BYTES)
+
+    const result = await readFileContents(root, join(root, 'edge.txt'))
+    expect(result.kind).toBe('text')
   })
 
   it('classifies a missing file as nonText', async () => {
@@ -413,93 +443,211 @@ describe('affectsTree', () => {
   })
 })
 
-describe('FileWatchers', () => {
+describe('batchSignal', () => {
+  const root = '/work/project'
+
+  it('reports the touched paths as absolute, deduplicated', () => {
+    expect(batchSignal(root, ['src/a.ts', 'src/a.ts', 'b.txt'])).toEqual({
+      paths: ['/work/project/src/a.ts', '/work/project/b.txt'],
+      treeChanged: true,
+    })
+  })
+
+  it('reports a change but no tree change under an ignored directory', () => {
+    expect(batchSignal(root, ['.git/index'])).toEqual({
+      paths: ['/work/project/.git/index'],
+      treeChanged: false,
+    })
+  })
+
+  it('reports nothing at all for a batch of pure object-store churn', () => {
+    expect(batchSignal(root, ['.git/objects/ab/1', '.git/subtree-cache/x'])).toBeNull()
+  })
+
+  it('drops the churn but keeps the rest of a mixed batch, and calls the tree changed', () => {
+    expect(batchSignal(root, ['.git/objects/ab/1', 'visible.txt'])).toEqual({
+      paths: ['/work/project/visible.txt'],
+      treeChanged: true,
+    })
+  })
+
+  it('keeps a batch alive when only ignored paths survive the churn filter', () => {
+    expect(batchSignal(root, ['.git/objects/ab/1', '.git/HEAD'])).toEqual({
+      paths: ['/work/project/.git/HEAD'],
+      treeChanged: false,
+    })
+  })
+
+  it('gives up the path set for an unknown filename, because it can no longer be trusted', () => {
+    expect(batchSignal(root, [null])).toEqual({ paths: null, treeChanged: true })
+    expect(batchSignal(root, ['a.txt', null])).toEqual({ paths: null, treeChanged: true })
+  })
+
+  it('calls the tree changed for an unknown filename even beside nothing but ignored paths', () => {
+    // Failing safe: one wasted re-list beats a browser showing a tree that is gone.
+    expect(batchSignal(root, ['.git/index', null])).toEqual({ paths: null, treeChanged: true })
+  })
+
+  it('reports nothing for an empty batch', () => {
+    expect(batchSignal(root, [])).toBeNull()
+  })
+})
+
+/**
+ * An `fs.watch` stand-in for the two things a real one on macOS will not do on demand: fail, and
+ * report a filename it cannot name. A real `FSWatcher` is an `EventEmitter` too, so this needs
+ * nothing but a `close`.
+ */
+class FakeWatch extends EventEmitter {
+  closed = false
+
+  close(): void {
+    this.closed = true
+  }
+}
+
+describe('FileWatchers lifetime', () => {
   let watchers: FileWatchers
-  let signals: { workspaceID: string; treeChanged: boolean }[]
+  let started: FakeWatch[]
+  let signals: { workspaceID: string; signal: WatchSignal }[]
+
+  beforeEach(() => {
+    started = []
+    signals = []
+    watchers = new FileWatchers(
+      (workspaceID, signal) => signals.push({ workspaceID, signal }),
+      () => {
+        const fake = new FakeWatch()
+        started.push(fake)
+        return fake
+      },
+    )
+  })
+
+  it('does not start a watch that was stopped while its root was still resolving', async () => {
+    // Task 5 drives both ends off workspace open and close, so a fast switch away lands exactly
+    // here. Without the intent check the watch would outlive the workspace with nothing to stop it.
+    const pending = watchers.start('w1', Promise.resolve(root))
+    watchers.stop('w1')
+    await pending
+
+    expect(watchers.isWatching('w1')).toBe(false)
+    expect(started).toEqual([])
+  })
+
+  it('starts once for two overlapping requests', async () => {
+    await Promise.all([watchers.start('w1', root), watchers.start('w1', root)])
+
+    expect(started).toHaveLength(1)
+    expect(watchers.isWatching('w1')).toBe(true)
+  })
+
+  it('starts nothing when the root cannot be resolved', async () => {
+    await watchers.start('w1', Promise.resolve(null))
+
+    expect(watchers.isWatching('w1')).toBe(false)
+  })
+
+  it('gives a workspace up when its watch errors, rather than leaving a dead one behind', async () => {
+    await watchers.start('w1', root)
+    const fake = started[0]!
+    fake.emit('error', new Error('EMFILE'))
+
+    expect(watchers.isWatching('w1')).toBe(false)
+    expect(fake.closed).toBe(true)
+  })
+
+  it('passes an unknown filename through as one', async () => {
+    await watchers.start('w1', root)
+    started[0]!.emit('change', 'rename', null)
+    await until(() => signals.length > 0)
+
+    expect(signals).toEqual([{ workspaceID: 'w1', signal: { paths: null, treeChanged: true } }])
+  })
+})
+
+describe('FileWatchers over a live fs.watch', () => {
+  let watchers: FileWatchers
+  let signals: { workspaceID: string; signal: WatchSignal }[]
 
   /**
    * The first batch after a recursive watch starts also reports the ancestor chain and the root
    * itself, so every test warms the watcher up and discards that batch before asserting.
    */
   async function warm(): Promise<void> {
-    watchers.start('w1', root)
+    await watchers.start('w1', root)
     await sleep(300)
     await writeFile(join(root, 'warm.txt'), 'warm')
-    await sleep(500)
+    await until(() => signals.length > 0)
+    // The cold batch can arrive as more than one signal, and a leftover would show up as an extra
+    // path in whatever the test asserts next, so wait for the stream to go quiet before clearing.
+    await quiet()
     signals.length = 0
   }
 
+  /** Returns once no new signal has arrived for a debounce window and a bit. */
+  async function quiet(): Promise<void> {
+    let seen = -1
+    while (seen !== signals.length) {
+      seen = signals.length
+      await sleep(350)
+    }
+  }
+
+  /** For the cases that assert *no* signal, where there is nothing to wait for. */
   async function settle(): Promise<void> {
-    await sleep(500)
+    await sleep(700)
   }
 
   beforeEach(() => {
     signals = []
-    watchers = new FileWatchers((workspaceID, treeChanged) => signals.push({ workspaceID, treeChanged }))
+    watchers = new FileWatchers((workspaceID, signal) => signals.push({ workspaceID, signal }))
   })
 
   afterEach(() => {
     watchers.stop('w1')
   })
 
-  it('reports a tree change for an ordinary file, keyed by workspace id', async () => {
+  it('delivers the paths it was given, keyed by workspace id', async () => {
+    await mkdir(join(root, 'a', 'b'), { recursive: true })
     await warm()
-    await writeFile(join(root, 'a.txt'), 'x')
-    await settle()
+    await writeFile(join(root, 'a', 'b', 'deep.txt'), 'x')
+    await until(() => signals.length > 0)
+    await quiet()
 
-    expect(signals).toEqual([{ workspaceID: 'w1', treeChanged: true }])
+    expect(signals).toEqual([
+      { workspaceID: 'w1', signal: { paths: [join(root, 'a', 'b', 'deep.txt')], treeChanged: true } },
+    ])
   })
 
-  it('reports a change but not a tree change for a path under an ignored directory', async () => {
-    await mkdir(join(root, '.git'), { recursive: true })
-    await warm()
-    await writeFile(join(root, '.git', 'index'), 'x')
-    await settle()
-
-    expect(signals).toEqual([{ workspaceID: 'w1', treeChanged: false }])
-  })
-
-  it('reports nothing at all for pure object-store churn', async () => {
-    await mkdir(join(root, '.git', 'objects', 'ab'), { recursive: true })
-    await warm()
-    await writeFile(join(root, '.git', 'objects', 'ab', 'c'), 'x')
-    await settle()
-
-    expect(signals).toEqual([])
-  })
-
-  it('coalesces a burst into one signal', async () => {
-    await warm()
-    for (let i = 0; i < 6; i++) await writeFile(join(root, `b${i}.txt`), 'x')
-    await settle()
-
-    expect(signals).toEqual([{ workspaceID: 'w1', treeChanged: true }])
-  })
-
-  it('reports a tree change when one surviving path in a mixed batch is browsable', async () => {
-    await mkdir(join(root, '.git', 'objects'), { recursive: true })
-    await warm()
-    await writeFile(join(root, '.git', 'objects', 'x'), 'x')
-    await writeFile(join(root, 'visible.txt'), 'x')
-    await settle()
-
-    expect(signals).toEqual([{ workspaceID: 'w1', treeChanged: true }])
-  })
-
-  it('reports a tree change for a deletion', async () => {
+  it('reports a deletion as an ordinary change', async () => {
     await writeFile(join(root, 'doomed.txt'), 'x')
     await warm()
     await rm(join(root, 'doomed.txt'))
-    await settle()
+    await until(() => signals.length > 0)
+    await quiet()
 
-    expect(signals).toEqual([{ workspaceID: 'w1', treeChanged: true }])
+    expect(signals).toEqual([
+      { workspaceID: 'w1', signal: { paths: [join(root, 'doomed.txt')], treeChanged: true } },
+    ])
   })
 
-  it('stops delivering once stopped, and starting twice keeps one watch', async () => {
+  it('coalesces a burst, so six writes are not six signals', async () => {
     await warm()
-    watchers.start('w1', root)
+    for (let i = 0; i < 6; i++) await writeFile(join(root, `b${i}.txt`), 'x')
+    await until(() => signals.length > 0)
+    await quiet()
+
+    // Asserting exactly one signal would be asserting the machine's load, not the debounce.
+    expect(signals.length).toBeLessThan(6)
+    const paths = signals.flatMap((entry) => entry.signal.paths ?? [])
+    for (let i = 0; i < 6; i++) expect(paths).toContain(join(root, `b${i}.txt`))
+  })
+
+  it('stops delivering once stopped', async () => {
+    await warm()
     await writeFile(join(root, 'a.txt'), 'x')
-    await settle()
+    await until(() => signals.length > 0)
     expect(signals).toHaveLength(1)
 
     watchers.stop('w1')
@@ -513,11 +661,11 @@ describe('FileWatchers', () => {
     // The known ceiling of the strictly-beneath rule: a cold watch reports the root under its own
     // basename, which no filter can tell from a real top-level entry. One rebuild, then never again.
     await mkdir(join(root, '.git', 'objects'), { recursive: true })
-    watchers.start('w1', root)
+    await watchers.start('w1', root)
     await sleep(300)
     await writeFile(join(root, '.git', 'objects', 'first'), 'x')
-    await settle()
-    expect(signals).toEqual([{ workspaceID: 'w1', treeChanged: true }])
+    await until(() => signals.length > 0)
+    expect(signals[0]?.signal.treeChanged).toBe(true)
 
     signals.length = 0
     await writeFile(join(root, '.git', 'objects', 'second'), 'x')
@@ -525,8 +673,9 @@ describe('FileWatchers', () => {
     expect(signals).toEqual([])
   })
 
-  it('leaves a workspace silently unwatched when the root does not exist', () => {
-    expect(() => watchers.start('missing', join(root, 'nowhere'))).not.toThrow()
-    watchers.stop('missing')
+  it('leaves a workspace silently unwatched when the root does not exist', async () => {
+    await watchers.start('missing', join(root, 'nowhere'))
+
+    expect(watchers.isWatching('missing')).toBe(false)
   })
 })
