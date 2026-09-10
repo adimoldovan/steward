@@ -89,6 +89,7 @@ function stubApi(overrides: {
       write: () => Promise.resolve({ outcome: 'denied' }),
       watch: () => {},
       unwatch: () => {},
+      reveal: () => {},
       onChanged: () => () => {},
     },
   }

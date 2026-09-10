@@ -48,6 +48,11 @@ async function resolveExistingPrefix(path: string): Promise<string | null> {
   return parent === null ? null : join(parent, basename(path))
 }
 
+/** The same containment boundary `listDirectory`/`readFileContents`/`writeFileContents` enforce, for callers that only need a yes/no (e.g. revealing a path in Finder). */
+export async function isContained(root: string, path: string): Promise<boolean> {
+  return (await contained(root, path)) !== null
+}
+
 export interface DirectoryEntry {
   readonly path: string
   readonly name: string

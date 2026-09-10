@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, ipcMain, shell } from 'electron'
 import { homedir } from 'node:os'
 import { parseSessionKey } from '../shared/session.ts'
 import type { SessionKey } from '../shared/session.ts'
@@ -12,7 +12,7 @@ import {
   writeSplitRatio,
 } from './configStore.ts'
 import type { DirectoryEntry, FileContents, WatchSignal, WriteOptions, WriteResult } from './fileSystem.ts'
-import { FileWatchers, listDirectory, readFileContents, writeFileContents } from './fileSystem.ts'
+import { FileWatchers, isContained, listDirectory, readFileContents, writeFileContents } from './fileSystem.ts'
 import { defaultSpawn } from './pty.ts'
 import { SessionManager } from './sessions.ts'
 
@@ -135,6 +135,13 @@ export function registerHandlers(): SessionManager {
       return writeFileContents(root, filePath, text, writeOptions(options))
     },
   )
+  ipcMain.on('files:reveal', (_event, workspaceID: unknown, filePath: unknown) => {
+    if (typeof workspaceID !== 'string' || typeof filePath !== 'string') return
+    void (async () => {
+      const root = await workspaceRoot(workspaceID)
+      if (root !== null && (await isContained(root, filePath))) shell.showItemInFolder(filePath)
+    })()
+  })
 
   return sessions
 }

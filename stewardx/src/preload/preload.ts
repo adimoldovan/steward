@@ -79,6 +79,8 @@ const api = {
     ): Promise<WriteResult> => ipcRenderer.invoke('files:write', workspaceID, filePath, text, options),
     watch: (workspaceID: string): void => ipcRenderer.send('files:watch', workspaceID),
     unwatch: (workspaceID: string): void => ipcRenderer.send('files:unwatch', workspaceID),
+    reveal: (workspaceID: string, filePath: string): void =>
+      ipcRenderer.send('files:reveal', workspaceID, filePath),
     /**
      * One emission per batch, never coalesced: `paths` says which files to re-read (`null` means
      * the watcher cannot say, so re-read everything) and `treeChanged` whether to re-list.

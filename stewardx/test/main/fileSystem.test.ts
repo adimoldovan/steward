@@ -9,6 +9,7 @@ import {
   batchSignal,
   FileWatchers,
   isConflict,
+  isContained,
   isHighChurnGitInternal,
   listDirectory,
   readFileContents,
@@ -207,6 +208,18 @@ describe('containment', () => {
       kind: 'text',
       text: 'hello',
     })
+  })
+})
+
+describe('isContained', () => {
+  it('agrees with the other operations: true inside the root, false outside it and through an escaping symlink', async () => {
+    await writeFile(join(root, 'a.txt'), 'x')
+    await writeFile(join(outside, 'secret.txt'), 'secret')
+    await symlink(outside, join(root, 'escape'))
+
+    expect(await isContained(root, join(root, 'a.txt'))).toBe(true)
+    expect(await isContained(root, outside)).toBe(false)
+    expect(await isContained(root, join(root, 'escape', 'secret.txt'))).toBe(false)
   })
 })
 
