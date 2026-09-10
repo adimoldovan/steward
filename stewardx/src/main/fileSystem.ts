@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import type { FSWatcher } from 'node:fs'
 import { watch } from 'node:fs'
 import { open, readdir, readFile, realpath, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -421,12 +420,17 @@ export class FileWatchers {
   async start(workspaceID: string, root: string | Promise<string | null>): Promise<void> {
     this.wanted.add(workspaceID)
     const resolved = await root
-    if (resolved === null || !this.wanted.has(workspaceID) || this.watches.has(workspaceID)) return
+    if (!this.wanted.has(workspaceID) || this.watches.has(workspaceID)) return
+    if (resolved === null) {
+      this.wanted.delete(workspaceID)
+      return
+    }
 
     let watcher: WatchHandle
     try {
       watcher = this.startWatch(resolved)
     } catch {
+      this.wanted.delete(workspaceID)
       return
     }
     const entry: Watch = { watcher, root: resolved, pending: [], timer: null }

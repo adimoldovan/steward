@@ -7,15 +7,12 @@ import {
   categoryFor,
   compareEntries,
   DEFAULT_IGNORED_NAMES,
-  type FileTreeNode,
   iconFor,
+  type SortableEntry,
 } from '../../src/shared/fileTree.ts'
 
-function entry(name: string, isDirectory: boolean): FileTreeNode {
-  const path = `/root/${name}`
-  return isDirectory
-    ? { path, name, isDirectory: true, children: [] }
-    : { path, name, isDirectory: false, children: null }
+function entry(name: string, isDirectory: boolean): SortableEntry {
+  return { name, isDirectory }
 }
 
 describe('DEFAULT_IGNORED_NAMES', () => {

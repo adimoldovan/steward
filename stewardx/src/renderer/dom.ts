@@ -27,3 +27,10 @@ export function themeValue(name: string): string | undefined {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
   return value === '' ? undefined : value
 }
+
+/** Filters a DOM listener down to real mouse events — `h`'s `Attrs` type takes a plain `EventListener`. */
+export function onlyMouse(handler: (event: MouseEvent) => void): (event: Event) => void {
+  return (event) => {
+    if (event instanceof MouseEvent) handler(event)
+  }
+}

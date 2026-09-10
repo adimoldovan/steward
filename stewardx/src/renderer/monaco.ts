@@ -7,7 +7,8 @@ import 'monaco-editor/editor/contrib/folding/browser/folding.js'
 import 'monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching.js'
 // Monarch grammars for the languages the package already ships. This is colouring on the main
 // thread, not a language service — the TypeScript, JSON, CSS and HTML *workers* stay out (T3-R4).
-// A model named `monaco.Uri.file(path)` picks its grammar off the file extension.
+// A model named by `bufferURI` (a `file:` URI over the path) picks its grammar off the file
+// extension in that URI's path component.
 import 'monaco-editor/basic-languages/monaco.contribution.js'
 
 // Steward runs no language service, so the language workers (TypeScript, JSON, CSS, HTML) would

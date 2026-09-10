@@ -1,20 +1,5 @@
 import { displayName, relativeTo, standardize } from './filePath.ts'
 
-interface FileEntryBase {
-  readonly path: string
-  readonly name: string
-}
-
-/**
- * One entry in the lazy file tree. Ported from `FileNode` (survey §1). A discriminated union on
- * `isDirectory` so a file can never carry a loaded child list: a file's `children` is always
- * `null` (a leaf, draw no triangle); a directory's is `null` when not yet listed, or an array
- * once it is — `[]` covers both an empty directory and an unreadable one.
- */
-export type FileTreeNode =
-  | (FileEntryBase & { readonly isDirectory: false; readonly children: null })
-  | (FileEntryBase & { readonly isDirectory: true; readonly children: readonly FileTreeNode[] | null })
-
 /**
  * `FileDocument.maxEditableByteCount` (survey §1). Shared rather than main-process-private because
  * the viewer's "File Too Large" notice quotes the same limit back to the reader, and two spellings

@@ -15,6 +15,10 @@ export interface Workspace {
   // Absent reads as null; trimmed at decode time, with a whitespace-only value collapsing to
   // null, so a blank edit doesn't change behaviour (survey §7, Workspace.swift:291-294).
   remoteCommand: string | null
+  // Not part of the on-disk shape or the Swift model: the main-process bridge stamps this with
+  // the stored spelling of `path` (e.g. `~/code/steward`) before expanding `path` itself, so the
+  // sidebar can show what Steward shows without doing path arithmetic in the renderer.
+  displayPath?: string
 }
 
 export function isArchived(workspace: Workspace): boolean {

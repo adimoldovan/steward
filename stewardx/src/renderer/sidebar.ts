@@ -129,6 +129,7 @@ export class SidebarView implements View {
       item.kind,
       item.workspace.name,
       item.workspace.path,
+      item.workspace.displayPath,
       item.workspace.plainWorktree,
       item.id === this.selection,
       nameStyle(item.id, this.runningWorkspaceIDs, this.attentionWorkspaceIDs),

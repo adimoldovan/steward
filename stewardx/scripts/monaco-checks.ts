@@ -1,6 +1,6 @@
 // The browser half of `npm run verify:monaco`: it is bundled into out/renderer beside the app's own
 // page, so the worker URL and the CSP it runs under are the ones the app will use. The Electron half
-// (verify-monaco.mjs) loads it and calls `runMonacoChecks`.
+// (verify-monaco.mjs) loads it and runs every check named in `monacoChecks`.
 import { monaco } from '../src/renderer/monaco.ts'
 import { FileDocument } from '../src/renderer/documents.ts'
 import { createMonacoBuffer, EditorView } from '../src/renderer/editor.ts'

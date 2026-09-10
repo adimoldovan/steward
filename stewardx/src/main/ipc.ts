@@ -69,8 +69,8 @@ function resolveIncomingPath(path: string): string {
  * (`~/code/project` for every workspace on a real machine) and the renderer, having no `homedir()`,
  * cannot compare it against the absolute paths every other file channel hands back — Copy Relative
  * Path silently returned an absolute path for all of them. Expanding here fixes the whole class at
- * once rather than one consumer at a time. The cost is that a path *shown* to the user is now the
- * absolute one.
+ * once rather than one consumer at a time. `displayPath` keeps the stored spelling alongside it, so
+ * the sidebar label can show what Steward shows without the renderer doing path arithmetic of its own.
  */
 async function readWorkspacesForRenderer(): Promise<ReadResult> {
   const result = await readWorkspaces()
@@ -78,7 +78,11 @@ async function readWorkspacesForRenderer(): Promise<ReadResult> {
   const home = homedir()
   return {
     ok: true,
-    workspaces: result.workspaces.map((workspace) => ({ ...workspace, path: expandTilde(workspace.path, home) })),
+    workspaces: result.workspaces.map((workspace) => ({
+      ...workspace,
+      displayPath: workspace.path,
+      path: expandTilde(workspace.path, home),
+    })),
   }
 }
 

@@ -1,4 +1,4 @@
-import { h, type View } from './dom.ts'
+import { h, onlyMouse, type View } from './dom.ts'
 import { iconFor } from '../shared/fileTree.ts'
 import { copyText } from '../shared/filePath.ts'
 
@@ -28,12 +28,6 @@ export interface FileRowOptions {
   readonly onOpenPinned: (path: string) => void
   readonly copyToClipboard: (text: string) => void
   readonly onContextMenu: (event: MouseEvent, entry: FlatEntry) => void
-}
-
-function onlyMouse(handler: (event: MouseEvent) => void): (event: Event) => void {
-  return (event) => {
-    if (event instanceof MouseEvent) handler(event)
-  }
 }
 
 /** One 22px row: a twisty (only when the directory actually has something in it), an icon, a name, and a hover-revealed copy button. */

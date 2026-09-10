@@ -16,6 +16,12 @@
   text-align: center;
 }
 
+/* A folder's full path has no spaces to wrap on, and the pane is narrow. */
+.file-tree-message__title,
+.file-tree-message__detail {
+  overflow-wrap: break-word;
+}
+
 /* FileBrowserView.swift:422 — defaultMinListRowHeight. */
 .file-row {
   display: flex;

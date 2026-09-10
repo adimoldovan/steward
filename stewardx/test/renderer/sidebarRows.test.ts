@@ -81,6 +81,17 @@ describe('workspaceRow', () => {
     expect(row.el.querySelector('.codicon-source-control')).toBeNull()
   })
 
+  it('shows displayPath, not the expanded path, when the bridge sends both', () => {
+    const item: SidebarItem = {
+      kind: 'workspace',
+      workspace: workspace({ path: '/Users/adi/code/steward', displayPath: '~/code/steward' }),
+      id: 'a',
+    }
+    const row = workspaceRow(item, { selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn() })
+    expect(row.el.textContent).toContain('~/code/steward')
+    expect(row.el.textContent).not.toContain('/Users/adi/code/steward')
+  })
+
   it('shows the git badge only when the workspace is a git repo', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
     const row = workspaceRow(item, { selected: false, isGitRepo: true, style: 'running', onSelect: vi.fn() })

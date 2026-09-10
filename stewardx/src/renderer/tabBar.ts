@@ -1,4 +1,4 @@
-import { h, type View } from './dom.ts'
+import { h, onlyMouse, type View } from './dom.ts'
 import { displayTitle, type TabsState } from '../shared/fileTabs.ts'
 import { displayName } from '../shared/filePath.ts'
 import { openContextMenu, type MenuItem } from './fileTreeMenu.ts'
@@ -19,12 +19,6 @@ interface TabElement {
   readonly el: HTMLElement
   readonly titleEl: HTMLElement
   readonly dotEl: HTMLElement
-}
-
-function onlyMouse(handler: (event: MouseEvent) => void): (event: Event) => void {
-  return (event) => {
-    if (event instanceof MouseEvent) handler(event)
-  }
 }
 
 /**

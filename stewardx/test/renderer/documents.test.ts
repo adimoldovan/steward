@@ -249,6 +249,25 @@ describe('the document model', () => {
     store.dispose()
   })
 
+  // Monaco refuses a second model on one URI, and a plain worktree shares its parent's folder by
+  // design, so two DocumentStores opening the same absolute path is a normal arrangement, not an
+  // edge case. `scopedBuffer` is what keeps the two composed stores from colliding; nothing else
+  // in this suite builds two stores against the real model at once to prove it.
+  it('lets two DocumentStores open the same path against the real Monaco model without colliding', async () => {
+    const storeA = new DocumentStore('ws-a', createMonacoBuffer)
+    const storeB = new DocumentStore('ws-b', createMonacoBuffer)
+    const documentA = storeA.open('/root/a.txt')
+    const documentB = storeB.open('/root/a.txt')
+    await tick()
+
+    documentB.buffer!.setValue('edited in b')
+
+    expect(documentA.text).toBe('one\ntwo')
+    expect(documentB.text).toBe('edited in b')
+    storeA.dispose()
+    storeB.dispose()
+  })
+
   it('goes dirty on a typed newline and reports the change to its listeners', async () => {
     const store = await loaded()
     const changed: string[] = []

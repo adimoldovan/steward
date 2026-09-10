@@ -1,4 +1,4 @@
-import { h } from './dom.ts'
+import { h, onlyMouse } from './dom.ts'
 
 /** No ported constants — Steward's context menu is a native `Menu`, sized by AppKit. These match `fileTree.css`'s `.file-tree-menu` rule closely enough to keep a menu opened near an edge on screen. */
 const MENU_WIDTH_PX = 180
@@ -8,12 +8,6 @@ const MENU_PADDING_PX = 8
 export interface MenuItem {
   readonly label: string
   readonly run: () => void
-}
-
-function onlyMouse(handler: (event: MouseEvent) => void): (event: Event) => void {
-  return (event) => {
-    if (event instanceof MouseEvent) handler(event)
-  }
 }
 
 /** Keeps the menu's estimated box on screen rather than measuring the real one after layout, so the math is the same in a test as in the app. */

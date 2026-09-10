@@ -67,6 +67,7 @@ describe('workspaces:read', () => {
     const result = (await read({})) as ReadResult
 
     expect(result.ok && result.workspaces.map((workspace) => workspace.path)).toEqual([join(home, 'project')])
+    expect(result.ok && result.workspaces.map((workspace) => workspace.displayPath)).toEqual(['~/project'])
   })
 
   it('leaves an already-absolute path alone', async () => {

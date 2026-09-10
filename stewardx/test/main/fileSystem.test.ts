@@ -639,10 +639,15 @@ describe('FileWatchers over a live fs.watch', () => {
     signals.length = 0
   }
 
-  /** Returns once no new signal has arrived for a debounce window and a bit. */
-  async function quiet(): Promise<void> {
+  /**
+   * Returns once no new signal has arrived for a debounce window and a bit, giving up after
+   * `ceiling` so a pathologically noisy filesystem fails the next assertion instead of hanging
+   * the suite to the vitest timeout.
+   */
+  async function quiet(ceiling = 5000): Promise<void> {
+    const deadline = Date.now() + ceiling
     let seen = -1
-    while (seen !== signals.length) {
+    while (seen !== signals.length && Date.now() < deadline) {
       seen = signals.length
       await sleep(350)
     }

@@ -76,7 +76,7 @@ export function workspaceRow(
       h('span', { class: `sidebar-name name-${options.style}` }, item.workspace.name),
       options.isGitRepo ? h('i', { class: 'codicon codicon-source-control sidebar-git-badge' }) : null,
     ),
-    h('div', { class: 'sidebar-path' }, item.workspace.path),
+    h('div', { class: 'sidebar-path' }, item.workspace.displayPath ?? item.workspace.path),
   )
   return basicView(el)
 }

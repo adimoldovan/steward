@@ -26,3 +26,10 @@ describe('fileTree.css row metrics', () => {
     expect(ruleFor('.file-row__name')).toContain('font-size: 11px')
   })
 })
+
+// R8: an unavailable folder's detail is its full absolute path, which has no spaces to wrap on.
+describe('fileTree.css message wrapping', () => {
+  it('lets the message title and detail wrap a path with no spaces', () => {
+    expect(ruleFor('.file-tree-message__title,\n.file-tree-message__detail')).toContain('overflow-wrap: break-word')
+  })
+})
