@@ -3,7 +3,7 @@ import { DocumentStore, type DocumentBuffer } from '../../src/renderer/documents
 import { bufferURI, createMonacoBuffer } from '../../src/renderer/editor.ts'
 import { monaco } from '../../src/renderer/monaco.ts'
 import { isConflict } from '../../src/main/fileSystem.ts'
-import type { FileContents, WatchSignal, WriteResult } from '../../src/main/fileSystem.ts'
+import type { FileContents, WriteResult } from '../../src/main/fileSystem.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
 
 /** Drains every pending microtask (including chained ones) before the next assertion. */
@@ -125,11 +125,6 @@ class FakeDisk {
 }
 
 let disk: FakeDisk
-let changedHandlers: Set<(workspaceID: string, signal: WatchSignal) => void>
-
-function fireChanged(workspaceID: string, signal: WatchSignal): void {
-  for (const handler of [...changedHandlers]) handler(workspaceID, signal)
-}
 
 function stubApi(overrides: Partial<StewardXApi['files']> = {}): StewardXApi {
   return {
@@ -171,10 +166,7 @@ function stubApi(overrides: Partial<StewardXApi['files']> = {}): StewardXApi {
       watch: () => {},
       unwatch: () => {},
       reveal: () => {},
-      onChanged: (cb) => {
-        changedHandlers.add(cb)
-        return () => changedHandlers.delete(cb)
-      },
+      onChanged: () => () => {},
       ...overrides,
     },
   }
@@ -182,7 +174,6 @@ function stubApi(overrides: Partial<StewardXApi['files']> = {}): StewardXApi {
 
 beforeEach(() => {
   buffers.clear()
-  changedHandlers = new Set()
   disk = new FakeDisk(new Map([['/root/a.txt', { kind: 'text', text: 'one\ntwo' }]]))
   vi.stubGlobal('stewardx', stubApi())
 })
@@ -469,7 +460,7 @@ describe('external reload', () => {
     const store = await loaded()
     disk.set('/root/a.txt', 'rewritten by an agent')
 
-    fireChanged('w1', { paths: ['/root/a.txt'], treeChanged: false })
+    store.reconcile({ paths: ['/root/a.txt'], treeChanged: false })
     await tick()
 
     expect(store.get('/root/a.txt')?.text).toBe('rewritten by an agent')
@@ -484,11 +475,11 @@ describe('external reload', () => {
     const store = await loaded()
     disk.set('/root/a.txt', 'changed')
 
-    fireChanged('w1', { paths: ['/root/b.txt'], treeChanged: true })
+    store.reconcile({ paths: ['/root/b.txt'], treeChanged: true })
     await tick()
     expect(store.get('/root/a.txt')?.text).toBe('one\ntwo')
 
-    fireChanged('w1', { paths: ['/root'], treeChanged: true })
+    store.reconcile({ paths: ['/root'], treeChanged: true })
     await tick()
     expect(store.get('/root/a.txt')?.text).toBe('changed')
     store.dispose()
@@ -498,23 +489,10 @@ describe('external reload', () => {
     const store = await loaded()
     disk.set('/root/a.txt', 'changed')
 
-    fireChanged('w1', { paths: null, treeChanged: false })
+    store.reconcile({ paths: null, treeChanged: false })
     await tick()
 
     expect(store.get('/root/a.txt')?.text).toBe('changed')
-    store.dispose()
-  })
-
-  it('ignores a signal for another workspace', async () => {
-    const store = await loaded()
-    disk.set('/root/a.txt', 'changed')
-    const readsBefore = disk.reads.length
-
-    fireChanged('w2', { paths: null, treeChanged: false })
-    await tick()
-
-    expect(disk.reads.length).toBe(readsBefore)
-    expect(store.get('/root/a.txt')?.text).toBe('one\ntwo')
     store.dispose()
   })
 
@@ -524,7 +502,7 @@ describe('external reload', () => {
     disk.set('/root/a.txt', 'changed on disk')
     const readsBefore = disk.reads.length
 
-    fireChanged('w1', { paths: ['/root/a.txt'], treeChanged: false })
+    store.reconcile({ paths: ['/root/a.txt'], treeChanged: false })
     await tick()
 
     expect(disk.reads.length).toBe(readsBefore)
@@ -538,7 +516,7 @@ describe('external reload', () => {
     disk.set('/root/a.txt', 'changed on disk')
     disk.holdReads = true
 
-    fireChanged('w1', { paths: ['/root/a.txt'], treeChanged: false })
+    store.reconcile({ paths: ['/root/a.txt'], treeChanged: false })
     await tick()
     bufferAt('/root/a.txt').type('!')
     disk.releaseReads()
@@ -556,7 +534,7 @@ describe('external reload', () => {
     const changed: string[] = []
     store.onChange((document) => changed.push(document.path))
 
-    fireChanged('w1', { paths: ['/root'], treeChanged: true })
+    store.reconcile({ paths: ['/root'], treeChanged: true })
     await tick()
 
     expect(disk.reads).toEqual(['/root/a.txt', '/root/a.txt'])
@@ -569,7 +547,7 @@ describe('external reload', () => {
     const store = await loaded()
     disk.remove('/root/a.txt')
 
-    fireChanged('w1', { paths: ['/root/a.txt'], treeChanged: true })
+    store.reconcile({ paths: ['/root/a.txt'], treeChanged: true })
     await tick()
 
     expect(store.get('/root/a.txt')?.text).toBe('one\ntwo')
@@ -580,7 +558,7 @@ describe('external reload', () => {
   it('does not let a read that a save overtook write the pre-save text back', async () => {
     const store = await loaded()
     disk.holdReads = true
-    fireChanged('w1', { paths: ['/root/a.txt'], treeChanged: false })
+    store.reconcile({ paths: ['/root/a.txt'], treeChanged: false })
     await tick()
 
     bufferAt('/root/a.txt').type('!')
@@ -616,7 +594,7 @@ describe('external reload', () => {
     disk.set('/root/a.txt', 'changed')
     const readsBefore = disk.reads.length
 
-    fireChanged('w1', { paths: null, treeChanged: false })
+    store.reconcile({ paths: null, treeChanged: false })
     await tick()
 
     expect(disk.reads.length).toBe(readsBefore)

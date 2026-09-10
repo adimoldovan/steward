@@ -18,6 +18,7 @@ import {
   writeSplitRatio,
   writeWordWrap,
 } from './configStore.ts'
+import type { ReadResult } from './configStore.ts'
 import type { FileContents, ListResult, PathKind, WatchSignal, WriteOptions, WriteResult } from './fileSystem.ts'
 import {
   FileWatchers,
@@ -63,6 +64,24 @@ function resolveIncomingPath(path: string): string {
   return expandTilde(path, homedir())
 }
 
+/**
+ * Workspaces cross the bridge with their paths already expanded. The stored spelling is Steward's
+ * (`~/code/project` for every workspace on a real machine) and the renderer, having no `homedir()`,
+ * cannot compare it against the absolute paths every other file channel hands back — Copy Relative
+ * Path silently returned an absolute path for all of them. Expanding here fixes the whole class at
+ * once rather than one consumer at a time. The cost is that a path *shown* to the user is now the
+ * absolute one.
+ */
+async function readWorkspacesForRenderer(): Promise<ReadResult> {
+  const result = await readWorkspaces()
+  if (!result.ok) return result
+  const home = homedir()
+  return {
+    ok: true,
+    workspaces: result.workspaces.map((workspace) => ({ ...workspace, path: expandTilde(workspace.path, home) })),
+  }
+}
+
 function writeOptions(value: unknown): WriteOptions {
   if (typeof value !== 'object' || value === null) return { baseline: null, force: false }
   const baseline = 'baseline' in value ? value.baseline : null
@@ -74,7 +93,7 @@ function writeOptions(value: unknown): WriteOptions {
 
 /** Returns the session manager so the app can dispose it on quit. */
 export function registerHandlers(): SessionManager {
-  ipcMain.handle('workspaces:read', () => readWorkspaces())
+  ipcMain.handle('workspaces:read', () => readWorkspacesForRenderer())
   ipcMain.handle('workspaces:gitRepos', () => readGitRepoIDs())
   ipcMain.handle('uiState:collapsedGroups', () => readCollapsedGroups())
   ipcMain.handle('uiState:setCollapsedGroups', (_event, names: unknown) =>

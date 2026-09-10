@@ -600,6 +600,17 @@ describe('FileWatchers lifetime', () => {
     expect(fake.closed).toBe(true)
   })
 
+  it('closes the watcher it started when the workspace is stopped', async () => {
+    // The live-watch suite's "stops delivering" case passes without this: `flush` looks the entry
+    // up in a map `stop` has already emptied, so the emission stops whether or not the handle is
+    // closed. Only this pins the handle itself, and with it the file descriptor.
+    await watchers.start('w1', root)
+    watchers.stop('w1')
+
+    expect(started[0]!.closed).toBe(true)
+    expect(watchers.isWatching('w1')).toBe(false)
+  })
+
   it('passes an unknown filename through as one', async () => {
     await watchers.start('w1', root)
     started[0]!.emit('change', 'rename', null)

@@ -148,10 +148,15 @@ export class FileDocument {
  * a document outlives the preview slot it was opened into, and the tab model (`shared/fileTabs.ts`)
  * never learns what a document is.
  *
- * It listens for change signals but never starts or stops the watcher. `WorkspaceColumnsView` owns
- * that lifetime, above every consumer of the signal — this store reloads an externally edited file
- * on it and the viewer re-stats the open tab, and both outlive the file tree, which can be hidden
- * from the View menu. (That supersedes ruling T3-R7, made when the tree was the only consumer.)
+ * It reloads externally edited files on a change signal but subscribes to nothing: `FileViewerView`
+ * holds one store per workspace ever visited, so a subscription per store would fan every batch out
+ * across all of them and add an `ipcRenderer` listener each time. The viewer takes the one signal it
+ * already listens for and calls `reconcile` on the single store the id names.
+ *
+ * Neither does it start or stop the watcher. `WorkspaceColumnsView` owns that lifetime, above every
+ * consumer of the signal — the store and the viewer's stat refresh both outlive the file tree, which
+ * can be hidden from the View menu. (That supersedes ruling T3-R7, made when the tree was the only
+ * consumer.)
  */
 export class DocumentStore {
   private readonly documents = new Map<string, FileDocument>()
@@ -162,7 +167,6 @@ export class DocumentStore {
    */
   private readonly generations = new Map<string, number>()
   private readonly listeners = new Set<(document: FileDocument) => void>()
-  private readonly unsubscribe: () => void
 
   /** Every buffer this store builds is scoped to its workspace, so two stores never collide. */
   private readonly scopedBuffer: (path: string, text: string) => DocumentBuffer
@@ -172,9 +176,6 @@ export class DocumentStore {
     createBuffer: CreateBuffer,
   ) {
     this.scopedBuffer = (path, text) => createBuffer(path, text, workspaceID)
-    this.unsubscribe = window.stewardx.files.onChanged((changedWorkspaceID, signal) => {
-      if (changedWorkspaceID === this.workspaceID) this.reconcile(signal)
-    })
   }
 
   /** The document for `path`, created and its load started on the first ask. */
@@ -262,7 +263,6 @@ export class DocumentStore {
   }
 
   dispose(): void {
-    this.unsubscribe()
     this.listeners.clear()
     for (const document of this.documents.values()) document.dispose()
     this.documents.clear()

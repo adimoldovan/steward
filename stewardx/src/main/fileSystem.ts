@@ -89,6 +89,13 @@ export async function isListableDirectory(root: string, path: string): Promise<b
  * is all the caller can do anything with. The cap is not the preview's own rule so much as a bound
  * on what may cross the bridge at once: routing only asks for a file `readFileContents` already
  * classified below it.
+ *
+ * That leaves one known ceiling, kept on purpose: a 99 MB image is copied into the renderer and held
+ * in a blob for as long as it is on screen, where Steward paid nothing because it handed the file to
+ * QuickLook. A second, smaller preview cap would be a number nobody can justify and would turn files
+ * the app can perfectly well draw into a "too large" notice. The editable cap is one number, applied
+ * once, and it is the one that bounds the bridge; give the preview its own only when a real file has
+ * actually hurt.
  */
 export async function readFileBytes(root: string, filePath: string): Promise<Uint8Array | null> {
   if ((await contained(root, filePath)) === null) return null
@@ -251,6 +258,12 @@ export function isConflict(onDisk: string | null, baseline: string | null, pendi
  * The survey leaves it `UNVERIFIED` whether Foundation's atomic write keeps the replaced file's
  * permissions, so this pins it rather than inheriting the doubt: the temp file is `fchmod`-ed to the
  * original's mode before the rename. A file that did not exist keeps whatever the umask gives it.
+ *
+ * Known and deliberate: a `filePath` that is a symlink is *replaced* by the rename, not written
+ * through. Steward's `Data.write(options: .atomic)` does the same, so this is parity rather than a
+ * regression, and the classification and mode above still follow the link — only the final rename
+ * does not. Writing through would mean resolving the link and re-running containment on the target,
+ * which buys nothing the boundary does not already have.
  */
 export async function writeFileContents(
   root: string,

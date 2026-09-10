@@ -262,10 +262,13 @@ export class FileViewerView implements View {
     this.disposers.push(window.stewardx.menu.on('menu:save', () => void this.saveActive()))
     this.disposers.push(window.stewardx.menu.on('menu:closeTab', () => this.closeActiveTabOrWindow()))
     this.disposers.push(
-      window.stewardx.files.onChanged((workspaceID) => {
+      window.stewardx.files.onChanged((workspaceID, signal) => {
         // Deliberately every batch, not only a tree-changing one: the stat this re-runs is what
         // notices a file deleted out from under an open tab.
         if (workspaceID === this.workspace?.id) this.refreshStat()
+        // The one listener every store shares: a per-store subscription would grow with the number
+        // of workspaces visited and fan every batch out across all of them.
+        this.stores.get(workspaceID)?.reconcile(signal)
       }),
     )
     document.addEventListener('keydown', this.onKeyDown)
@@ -657,8 +660,9 @@ export class FileViewerView implements View {
    */
   private binaryPane(path: string, kind: 'image' | 'pdf', mediaType: string): Pane {
     // Reassigned when the read fails: the preview element *becomes* the notice rather than wrapping
-    // one, because `.viewer-preview` is a centring frame for an image, not a message layout. The
-    // dispose below closes over this, so it always removes whichever element is actually mounted.
+    // one, because `.viewer-preview` is a centring frame for an image, not a message layout. `el` is
+    // a getter and `dispose` closes over the variable, so both always name whichever element is
+    // actually mounted rather than the one this started with.
     let mounted: HTMLElement = h('div', { class: 'viewer-pane viewer-preview' })
     const workspaceID = this.workspace?.id ?? null
     const generation = ++this.previewGeneration
@@ -687,7 +691,9 @@ export class FileViewerView implements View {
         })
     }
     return {
-      el: mounted,
+      get el() {
+        return mounted
+      },
       dispose: () => {
         // Bumped here as well as on the way in, so a load still in flight when this pane goes is
         // superseded by its own disposal: otherwise it would resolve into a detached element and

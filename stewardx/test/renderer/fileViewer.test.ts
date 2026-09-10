@@ -20,8 +20,11 @@ function workspace(id = 'w1'): Workspace {
   }
 }
 
+/** The paths whose buffer has been disposed — in production, a Monaco model actually let go of. */
+const disposedBuffers: string[] = []
+
 /** A buffer with no Monaco behind it: happy-dom does no layout, so a real model is not the point here. */
-function createBuffer(_path: string, text: string): DocumentBuffer {
+function createBuffer(path: string, text: string): DocumentBuffer {
   let value = text
   const listeners = new Set<() => void>()
   return {
@@ -34,7 +37,10 @@ function createBuffer(_path: string, text: string): DocumentBuffer {
       listeners.add(listener)
       return { dispose: () => listeners.delete(listener) }
     },
-    dispose: () => listeners.clear(),
+    dispose: () => {
+      disposedBuffers.push(path)
+      listeners.clear()
+    },
   }
 }
 
@@ -74,6 +80,9 @@ interface Harness {
   readonly revealCalls: Array<[string, string]>
   readonly bytesCalls: string[]
   readonly saves: Array<{ path: string; text: string; force: boolean }>
+  readonly disposedBuffers: string[]
+  /** How many `files:changed` listeners the viewer holds — it must not grow with the workspace count. */
+  changedListenerCount(): number
   fire(channel: MenuChannel): void
   fireChanged(workspaceID: string, signal: WatchSignal): void
 }
@@ -89,6 +98,7 @@ function open(options: Options = {}): Harness {
   const revealCalls: Array<[string, string]> = []
   const bytesCalls: string[] = []
   const saves: Array<{ path: string; text: string; force: boolean }> = []
+  disposedBuffers.length = 0
 
   const api: StewardXApi = {
     versions: { electron: '1', node: '1', chrome: '1' },
@@ -184,6 +194,8 @@ function open(options: Options = {}): Harness {
     revealCalls,
     bytesCalls,
     saves,
+    disposedBuffers,
+    changedListenerCount: () => changedHandlers.size,
     fire: (channel) => {
       for (const handler of [...(menuHandlers.get(channel) ?? [])]) handler(false)
     },
@@ -629,6 +641,34 @@ describe('FileViewerView tab strip', () => {
     expect(titles(h.view)).toEqual([])
   })
 
+  it('lets go of the buffer of the preview it displaces, rather than keeping every previewed file for the session', async () => {
+    // `forget` is the only thing that disposes a Monaco model, and the store outlives every
+    // workspace switch — so without this every file ever single-clicked stays in memory.
+    const h = open({
+      reads: { '/root/a.ts': { kind: 'text', text: 'a' }, '/root/b.ts': { kind: 'text', text: 'b' } },
+    })
+    h.view.show(workspace())
+    h.view.open('/root/a.ts')
+    await tick()
+    expect(h.disposedBuffers).toEqual([])
+
+    h.view.open('/root/b.ts')
+    await tick()
+    expect(h.disposedBuffers).toEqual(['/root/a.ts'])
+  })
+
+  it('replays a persisted tab set only into the workspace it was read for', async () => {
+    // The read that produced the snapshot is asynchronous: one landing after a switch would open
+    // the previous workspace's files in this one.
+    const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } } })
+    h.view.show(workspace('w1'))
+    h.view.show(workspace('w2'))
+    h.view.restore('w1', { openFiles: [{ url: '/root/a.ts', isPreview: false }], activeURL: '/root/a.ts' })
+    await tick()
+
+    expect(titles(h.view)).toEqual([])
+  })
+
   it('drops the previous workspace’s tabs on a switch', async () => {
     const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } } })
     h.view.show(workspace())
@@ -637,6 +677,59 @@ describe('FileViewerView tab strip', () => {
     h.view.show(workspace('w2'))
     await tick()
     expect(titles(h.view)).toEqual([])
+  })
+})
+
+describe('FileViewerView change signals', () => {
+  /** Opens one pinned tab in each of `ids`, recording every read the stores make. */
+  async function withStores(ids: string[]): Promise<{ h: Harness; reads: string[] }> {
+    const reads: string[] = []
+    const h = open({
+      readFn: (path) => {
+        reads.push(path)
+        return Promise.resolve({ kind: 'text', text: 'x' })
+      },
+    })
+    for (const id of ids) {
+      h.view.show(workspace(id))
+      h.view.openPinned(`/root/${id}.ts`)
+      await tick()
+    }
+    reads.length = 0
+    return { h, reads }
+  }
+
+  it('reconciles the store the signal names, and only that one, even when it is not the workspace on screen', async () => {
+    const { h, reads } = await withStores(['w1', 'w2'])
+
+    h.fireChanged('w1', { paths: null, treeChanged: false })
+    await tick()
+    expect(reads).toEqual(['/root/w1.ts'])
+
+    h.fireChanged('w2', { paths: null, treeChanged: false })
+    await tick()
+    expect(reads).toEqual(['/root/w1.ts', '/root/w2.ts'])
+  })
+
+  it('holds one listener however many workspaces it has stores for', async () => {
+    // A subscription per store would add one `ipcRenderer` listener per workspace ever visited and
+    // fan every batch out across all of them (Node's default max is 10).
+    const { h } = await withStores(['w1', 'w2', 'w3', 'w4'])
+
+    expect(h.changedListenerCount()).toBe(1)
+  })
+
+  it('gives the listener back when it is disposed', async () => {
+    // Asserting only that a signal after `dispose` reloads nothing would pass with the
+    // unsubscribe deleted: `dispose` empties the store map too, so the dispatch finds no store.
+    const { h, reads } = await withStores(['w1'])
+    h.view.dispose()
+
+    expect(h.changedListenerCount()).toBe(0)
+
+    h.fireChanged('w1', { paths: null, treeChanged: false })
+    await tick()
+    expect(reads).toEqual([])
   })
 })
 
@@ -865,6 +958,26 @@ describe('FileViewerView saving', () => {
     await tick()
     expect(titles(h.view)).toEqual([])
     expect(h.saves).toEqual([])
+  })
+
+  it('ignores ⌘S while an alert is up, rather than replacing the alert the close machine is waiting on', async () => {
+    const h = open({
+      reads: { '/root/a.ts': { kind: 'text', text: 'one' } },
+      write: () => ({ outcome: 'failed', message: 'disk full' }),
+    })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    edit(h, 'mine')
+    await tick()
+    click(h.view, '.tab__close')
+    await tick()
+
+    h.fire('menu:save')
+    await tick()
+
+    expect(h.saves).toEqual([])
+    expect(alertButtons(h.view)).toEqual(['Save', 'Don’t Save', 'Cancel'])
   })
 
   it('saves and then closes when the close alert says Save', async () => {

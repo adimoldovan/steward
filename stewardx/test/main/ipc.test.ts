@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ReadResult } from '../../src/main/configStore.ts'
 import type { ListResult } from '../../src/main/fileSystem.ts'
 
 type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
@@ -58,7 +59,27 @@ async function writeWorkspaces(workspaces: Array<{ id: string; name: string; pat
   await writeFile(join(stewardDir, 'workspaces.json'), JSON.stringify({ workspaces }))
 }
 
-describe('files:list — tilde expansion (Important 1)', () => {
+describe('workspaces:read', () => {
+  it('hands the renderer an expanded path, so a ~-spelled workspace can be compared against the absolute paths every other channel returns', async () => {
+    await writeWorkspaces([{ id: 'w1', name: 'project', path: '~/project' }])
+
+    const read = handlers.get('workspaces:read')!
+    const result = (await read({})) as ReadResult
+
+    expect(result.ok && result.workspaces.map((workspace) => workspace.path)).toEqual([join(home, 'project')])
+  })
+
+  it('leaves an already-absolute path alone', async () => {
+    await writeWorkspaces([{ id: 'w1', name: 'project', path: join(home, 'project') }])
+
+    const read = handlers.get('workspaces:read')!
+    const result = (await read({})) as ReadResult
+
+    expect(result.ok && result.workspaces.map((workspace) => workspace.path)).toEqual([join(home, 'project')])
+  })
+})
+
+describe('files:list — tilde expansion', () => {
   it('expands a leading ~ in the dirPath the renderer sends, the same way workspaceRoot already expands the root', async () => {
     await mkdir(join(home, 'project', 'src'), { recursive: true })
     await writeFile(join(home, 'project', 'a.txt'), 'x')
@@ -85,7 +106,7 @@ describe('files:list — tilde expansion (Important 1)', () => {
   })
 })
 
-describe('files:list — unavailable vs. empty root (Important 3)', () => {
+describe('files:list — unavailable vs. empty root', () => {
   it('reports a root that does not exist as unavailable, not as an empty listing', async () => {
     await writeWorkspaces([{ id: 'w1', name: 'gone', path: join(home, 'dead-mount') }])
 

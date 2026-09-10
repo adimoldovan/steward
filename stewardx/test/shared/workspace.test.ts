@@ -78,6 +78,13 @@ describe('expandTilde', () => {
   it('leaves an absolute path untouched', () => {
     expect(expandTilde('/opt/notes', home)).toBe('/opt/notes')
   })
+
+  // Workspace paths are expanded once at the renderer bridge and again by the main-side callers
+  // that take a path back from it, so a second pass has to be a no-op.
+  it('is idempotent, so expanding an already-expanded path changes nothing', () => {
+    expect(expandTilde(expandTilde('~/projects/w', home), home)).toBe('/Users/adi/projects/w')
+    expect(expandTilde(expandTilde('~', home), home)).toBe('/Users/adi')
+  })
 })
 
 describe('rootWorkspaces', () => {

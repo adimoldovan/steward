@@ -523,6 +523,45 @@ describe('FileTreeView tree-change signal', () => {
     view.dispose()
   })
 
+  it('does not let a stale load free the pending slot the fresh load for that path now owns', async () => {
+    const calls: string[] = []
+    const resolvers = new Map<string, Array<(result: ListResult) => void>>()
+    const list = (_workspaceID: string, dirPath: string): Promise<ListResult> => {
+      calls.push(dirPath)
+      return new Promise((resolve) => {
+        const queue = resolvers.get(dirPath) ?? []
+        queue.push(resolve)
+        resolvers.set(dirPath, queue)
+      })
+    }
+    const settle = (dirPath: string, index: number, entries: DirectoryEntry[]): void => {
+      resolvers.get(dirPath)![index]!({ kind: 'ok', entries })
+    }
+    const dirs: DirectoryEntry[] = [
+      { path: '/root/src', name: 'src', isDirectory: true },
+      { path: '/root/lib', name: 'lib', isDirectory: true },
+    ]
+    vi.stubGlobal('stewardx', stubApi({}, list))
+
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace({ id: 'w1' }))
+    settle('/root', 0, dirs)
+    await tick() // peeks both directories: the stale loads
+
+    fireChanged('w1', { paths: null, treeChanged: true }) // clears the cache and the pending set
+    settle('/root', 1, dirs)
+    await tick() // peeks both again: the fresh loads, which now own both pending slots
+
+    settle('/root/src', 0, []) // the stale peek of src lands last, after its own replacement started
+    await tick()
+    settle('/root/lib', 1, []) // any later render is the moment a freed slot would be re-filled
+    await tick()
+
+    expect(calls.filter((path) => path === '/root/src')).toHaveLength(2)
+
+    view.dispose()
+  })
+
   it("lets a fresh reload win over a stale in-flight one from before a tree-change signal", async () => {
     const resolvers: Array<(result: ListResult) => void> = []
     const list = (_workspaceID: string, dirPath: string): Promise<ListResult> => {
