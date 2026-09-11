@@ -729,9 +729,31 @@ Acceptance never mention:
 
 ---
 
-## Phase 4: Git — changed files and diff
+## Phase 4: Git — changed files and diff — COMPLETE
 
-**Replaces:** `Steward/Git/` except the worktree files — so `GitProcess`, `GitStatusReader`, `GitStatusParser`, `GitFileStatus`, `GitDiffReader`, `DiffSource`, `WordDiff`, `GitStageService`, `GitSyncService`, `GitRepositoryDetector`, `ChangedFilesView`, `DiffLineNumbers`, `DiffHighlightProvider`, `GenerationalRefresh`, `GitActionError`; plus `Steward/Views/RenameBranchSheet.swift`.
+**Done** in `docs/superpowers/plans/2026-09-10-stewardx-phase-4-git.md` (the commit chain from
+13a4bb0, the phase plan, to the end-to-end suite that closes it). Three things that plan records against this one. A diff is **two full texts**,
+never git's patch (ruling P4-R1): Monaco is handed the before and after and computes the diff, the
+line numbering and the intra-line highlight itself, which is what makes folding possible at all and
+is why `WordDiff`, `DiffHighlightProvider`, `DiffLineNumbers` and `DiffGutterView` have no
+counterpart here. A diff tab differs from a file tab by a **url scheme**, not by a new field (ruling
+P4-R2): `stewardx-diff:staged:<path>`, so a file's staged diff, its unstaged diff and the file
+itself are three tabs with no enum in the key. And **folding is on in the diff, but not for free** —
+Monaco's diff editor overwrites `folding` with `false` on both sub-editors
+(`diffEditorEditors._adjustOptionsForSubEditor`), unconditionally and with no option to say
+otherwise, so the constructor option never reaches them. `DiffEditorView.enableFolding` sets it on
+the sub-editors instead and re-applies it after every `updateOptions` on the diff editor, which is
+what re-runs that adjustment. The e2e suite drives Monaco's own gutter control in a real window; the
+acceptance criterion holds.
+
+One scope ruling against the "Replaces" list below:
+
+1. **Rename Branch moves to Phase 6** (ruling P4-R3). `Steward/Views/RenameBranchSheet.swift` is
+   listed here, but it renames a *worktree's* branch and needs the worktree row and the branch
+   detector that Phase 6 owns. Phase 4 ships the branch header with fetch, pull and push, and
+   nothing that renames.
+
+**Replaces:** `Steward/Git/` except the worktree files — so `GitProcess`, `GitStatusReader`, `GitStatusParser`, `GitFileStatus`, `GitDiffReader`, `DiffSource`, `WordDiff`, `GitStageService`, `GitSyncService`, `GitRepositoryDetector`, `ChangedFilesView`, `DiffLineNumbers`, `DiffHighlightProvider`, `GenerationalRefresh`, `GitActionError`. `Steward/Views/RenameBranchSheet.swift` moves to Phase 6 (ruling P4-R3).
 
 **Adds:** nothing. `child_process` runs git; Monaco's diff editor is already installed.
 
@@ -762,9 +784,9 @@ Acceptance never mention:
 
 ## Phase 6: Worktrees
 
-**Replaces:** `GitWorktreeService`, `WorktreeCoordinator`, `WorktreeBranchDetector`, `WorktreeBranchWatcher`, `AutoPullCoordinator`, `GitPullService`, `Steward/Models/WorktreeName.swift`, `WorktreeNameGenerator.swift`, `NewWorktreeSource.swift`, `Steward/Views/NewWorktreeSheet.swift`, `ArchivedWorktreesView.swift`.
+**Replaces:** `GitWorktreeService`, `WorktreeCoordinator`, `WorktreeBranchDetector`, `WorktreeBranchWatcher`, `AutoPullCoordinator`, `GitPullService`, `Steward/Models/WorktreeName.swift`, `WorktreeNameGenerator.swift`, `NewWorktreeSource.swift`, `Steward/Views/NewWorktreeSheet.swift`, `ArchivedWorktreesView.swift`. **Also carries `Steward/Views/RenameBranchSheet.swift`**, deferred from Phase 4 (ruling P4-R3): it renames a worktree's branch, so it needs the worktree row and `WorktreeBranchDetector` this phase owns.
 
-**Scope:** git worktrees and plain worktrees, the New Worktree sheet with all its sources (blank, card, Linear issue, prompt), the folder row for non-git workspaces, ⇧-click quick create, archive with its dirty check, auto-pull. Read the README's plain-worktree section as the specification; it is precise and current.
+**Scope:** git worktrees and plain worktrees, the New Worktree sheet with all its sources (blank, card, Linear issue, prompt), the folder row for non-git workspaces, ⇧-click quick create, archive with its dirty check, auto-pull, Rename Branch. Read the README's plain-worktree section as the specification; it is precise and current.
 
 **Acceptance:** create a git worktree and a plain worktree; the plain one's Claude pane resumes its own conversation and not its parent's.
 
@@ -846,4 +868,4 @@ failure. Phase 7 already owns the pull-request detection the second tab is seede
 - **Ordering.** Phase 2 before Phase 3 is deliberate: terminals alone make the app usable, and a rewrite that is not usable early does not get finished.
 - **The one-way door.** Phase 5 forks the config. Before it, going back to Steward costs nothing. After it, the two configs drift. Do not merge Phase 5 until Phases 1 to 4 have been used for real work for a week.
 - **The shipped budget holds.** Phase 0 ships 1 package, Phase 2 adds 3, Phase 3 adds 1, Phase 8 adds `markdown-it` — five, then six. Every other phase adds none. Test and build tooling is counted separately and not rationed; Phase 2 adds `@electron/rebuild` to it.
-- **The two faults that justify the rewrite are both proven by an end-to-end test**, in Phase 2 (terminal mouse) and Phase 3 (issue #69). Neither phase merges on a hand-wave.
+- **The two faults that justify the rewrite are both proven by an end-to-end test**, in Phase 2 (terminal mouse) and Phase 3 (issue #69). Neither phase merges on a hand-wave. Phase 4 adds the third of Steward's editor workarounds to that list: folding, proven in the diff pane's own gutter.

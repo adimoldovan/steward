@@ -1,4 +1,5 @@
 import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -38,6 +39,61 @@ const FIXTURE: readonly FixtureShape[] = [
   { id: 'alpha2-w3', name: 'old-experiment', dir: 'wt-old-experiment', parentID: 'alpha2', group: null, archivedAt: 1700000000, plainWorktree: false },
   { id: 'beta2', name: 'billing-worker', dir: 'billing-worker', parentID: null, group: 'Beta', archivedAt: null, plainWorktree: false },
 ]
+
+/**
+ * The one fixture workspace that is a real git repository. It has to be built before the app
+ * launches: `GitRepoIDStore` reads the repository set once at construction, and that answer is what
+ * mounts the changed-files pane at all. `scratch` is the workspace no other spec drives.
+ */
+export const GIT_WORKSPACE_ID = 'lonely'
+
+/** The committed text of `fold.js` — the diff's original side. */
+export const FOLD_HEAD_TEXT = [
+  'function outer() {',
+  "  const alpha = 'HEAD-ALPHA'",
+  "  const beta = 'HEAD-BETA'",
+  '}',
+].join('\n')
+
+/**
+ * Its working-tree text — the diff's modified side, and the region the fold control collapses. One
+ * function, so the modified side has exactly one foldable line; the three body lines carry markers
+ * that appear nowhere else, so a fold that leaves any of them on screen is caught by name.
+ */
+export const FOLD_WORKTREE_TEXT = [
+  'function outer() {',
+  "  const alpha = 'WORKTREE-ALPHA'",
+  "  const beta = 'WORKTREE-BETA'",
+  "  const gamma = 'WORKTREE-GAMMA'",
+  '}',
+].join('\n')
+
+/**
+ * A staged change (`staged.txt`), an unstaged one (`fold.js`) and an untracked file (`fresh.txt`),
+ * on one commit. Identity and hooks come from flags rather than the machine's own git config, so the
+ * fixture is the same repository on any developer's Mac.
+ */
+function buildGitRepository(path: string): void {
+  const git = (...args: string[]): void => {
+    execFileSync(
+      '/usr/bin/git',
+      ['-c', 'user.name=StewardX Fixture', '-c', 'user.email=fixture@stewardx.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.excludesFile=/dev/null', ...args],
+      { cwd: path, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' }, stdio: 'pipe' },
+    )
+  }
+  const write = (name: string, text: string): void => writeFileSync(join(path, name), text, 'utf8')
+
+  write('fold.js', FOLD_HEAD_TEXT)
+  write('staged.txt', 'before\n')
+  git('init', '-b', 'main')
+  git('add', 'fold.js', 'staged.txt')
+  git('commit', '-m', 'base')
+
+  write('fold.js', FOLD_WORKTREE_TEXT)
+  write('staged.txt', 'after\n')
+  write('fresh.txt', 'brand new\n')
+  git('add', 'staged.txt')
+}
 
 export interface FixtureWorkspace {
   id: string
@@ -137,6 +193,7 @@ export async function launchApp(): Promise<LaunchedApp> {
     path: join(root, 'workspaces', shape.dir),
   }))
   for (const workspace of workspaces) mkdirSync(workspace.path, { recursive: true })
+  buildGitRepository(workspacePath(workspaces, GIT_WORKSPACE_ID))
 
   const file = {
     workspaces: FIXTURE.map((shape) => ({
