@@ -108,6 +108,23 @@ trigger is missing.
 file the app itself writes re-triggers on its own writes. A hand-edit while StewardX runs needs
 a relaunch, exactly as in Steward. `File ▸ Re-import from Steward` is the one manual reload.
 
+### Ruling P5-R15 — Task 5 ships as three dispatches
+
+Task 5 as written is six features — a sheet, a context menu, drag and drop, an archived list, a
+menu command with a confirmation, and an error banner — across `sidebar.ts`, `sidebarRows.ts`,
+`menu.ts`, `preload.ts` and at least one new module. One implementer, one diff, one review.
+
+The review is the reason to split. Task 3 shipped correct code with four inert tests, and the
+reviewer found them only because the diff was small enough to read line by line. A six-feature
+diff hides that class of defect, and this is the task whose defects the user sees.
+
+The cut is 5a (error surface and Re-import), 5b (context menu and archived list), 5c (New
+Workspace sheet and drag onto a group), in that order: 5a is the smallest and establishes the
+mutate-from-the-renderer path the other two reuse.
+
+- *Cost if wrong:* two extra review seats. Against a UI task landing wrong in front of the user,
+  that is cheap.
+
 ### Ruling P5-R14 — `moveRoots` deduplicates its ids, diverging from Steward
 
 `moveRoots(list, ['a','a'], …)` emits `a` twice in Steward: `ids.filter(rootIDs.contains)` does not
@@ -340,6 +357,20 @@ New Workspace sheet, row context menu (rename, group, archive, delete), drag ont
 the archived list, and `File ▸ Re-import from Steward` with its confirmation. The `loadError`
 banner required by P5-R3.
 
+Split into three dispatches by P5-R15:
+
+- **5a** — `File ▸ Re-import from Steward` with its confirmation, and the P5-R3 `loadError`
+  banner. `SidebarView.setBanner` and the `{ ok: false, error }` path already exist from Phase 4
+  and Task 4; what is missing is the menu item, the IPC channel onto
+  `ensureStewardXConfig({ overwrite: true })`, the confirmation, and a banner that says what the
+  user can do about it.
+- **5b** — the row context menu (rename, Group, Archive, Delete) and the archived list.
+  `openContextMenu` in `fileTreeMenu.ts` is the precedent and needs no new machinery.
+- **5c** — the New Workspace sheet and drag onto a group. The sheet is the only piece with no
+  StewardX precedent at all, and drag is the only caller of `moveRoots`, whose two Swift tests
+  (`testDragIntoAGroupLandsWhereTheDropLineWas`, `testDragAboveACollapsedGroupLandsBeforeIt`)
+  are parked in the ledger waiting for it.
+
 ### Task 6 — the acceptance criterion
 
 A Playwright test that adds a workspace in StewardX and proves `~/.config/steward/workspaces.json`
@@ -411,3 +442,4 @@ become Phase 5b with no rework.
 | P5-R10 | Does `configStore` cache the parsed config? | No. Stateless: every read and write re-parses. `loadError` is a returned value, not a field. |
 | P5-R11 | When does the first-launch copy from Steward happen? | Once, from `app.whenReady()`. Never as a side effect of a read. |
 | P5-R6 | Who broadcasts `config:changed`? | `configStore` emits at the write; `ipc.ts` subscribes once and forwards. Not the mutation handlers — the one that forgets is a silent staleness bug. |
+| P5-R15 | Is Task 5 one dispatch? | No. Three: 5a the error surface and Re-import, 5b the row context menu and the archived list, 5c the New Workspace sheet and drag onto a group. Six features in one diff is a review no one can hold in their head. |
