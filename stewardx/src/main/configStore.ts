@@ -50,31 +50,33 @@ export async function readWorkspaces(): Promise<ReadResult> {
 
 export type EnsureStewardXConfigResult = 'copied' | 'kept' | 'no-source' | { error: string }
 
+/** Rejects on anything but ENOENT, so an unreadable source is never reported as "never ran Steward". */
 async function pathExists(path: string): Promise<boolean> {
   try {
     await stat(path)
     return true
-  } catch {
-    return false
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
   }
 }
 
 /** Forks Steward's `workspaces.json` into StewardX's own config dir on first launch. */
 export async function ensureStewardXConfig(options?: { overwrite?: boolean }): Promise<EnsureStewardXConfigResult> {
-  const targetPath = join(configDir(), WORKSPACES_FILE)
-  if (!options?.overwrite && (await pathExists(targetPath))) return 'kept'
-
   const sourcePath = join(stewardConfigDir(), WORKSPACES_FILE)
-  if (!(await pathExists(sourcePath))) return 'no-source'
-
+  let bytes: Buffer
   try {
-    const bytes = await readFile(sourcePath)
-    await mkdir(configDir(), { recursive: true })
-    await writeFile(targetPath, bytes)
+    if (!options?.overwrite && (await pathExists(join(configDir(), WORKSPACES_FILE)))) return 'kept'
+    if (!(await pathExists(sourcePath))) return 'no-source'
+    bytes = await readFile(sourcePath)
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
   }
-  return 'copied'
+
+  // Through the atomic write, so a crash mid-copy cannot leave a truncated file that the next
+  // launch reads as "already forked" and then refuses to parse.
+  const written = await atomicWriteWorkspacesFile(bytes)
+  return written.ok ? 'copied' : { error: written.error }
 }
 
 /**
@@ -82,13 +84,15 @@ export async function ensureStewardXConfig(options?: { overwrite?: boolean }): P
  * (survey-store §3): the temp file lives beside the target so the rename stays on one
  * filesystem. A failed write leaves the target untouched and cleans up its own temp file.
  */
-async function atomicWriteWorkspacesFile(contents: string): Promise<{ ok: true } | { ok: false; error: string }> {
+async function atomicWriteWorkspacesFile(
+  contents: string | Buffer,
+): Promise<{ ok: true } | { ok: false; error: string }> {
   const dir = configDir()
-  await mkdir(dir, { recursive: true })
   const path = join(dir, WORKSPACES_FILE)
   const tempPath = join(dir, `.${WORKSPACES_FILE}.${process.pid}.${randomUUID()}.tmp`)
   try {
-    await writeFile(tempPath, contents, 'utf8')
+    await mkdir(dir, { recursive: true })
+    await writeFile(tempPath, contents)
     await rename(tempPath, path)
     return { ok: true }
   } catch (error) {
@@ -97,11 +101,12 @@ async function atomicWriteWorkspacesFile(contents: string): Promise<{ ok: true }
   }
 }
 
-const changeListeners: Array<() => void> = []
+const changeListeners = new Set<() => void>()
 
-/** Task 4 (`ipc.ts`) forwards this to the renderer as `config:changed`. */
-export function onConfigChanged(listener: () => void): void {
-  changeListeners.push(listener)
+/** Task 4 (`ipc.ts`) forwards this to the renderer as `config:changed`. Returns its own disposer. */
+export function onConfigChanged(listener: () => void): () => void {
+  changeListeners.add(listener)
+  return () => changeListeners.delete(listener)
 }
 
 /**
@@ -128,7 +133,14 @@ export async function writeWorkspaces(
   const written = await atomicWriteWorkspacesFile(serializeConfig(document, workspaces))
   if (!written.ok) return written
 
-  for (const listener of changeListeners) listener()
+  // The file is already replaced, so a listener that throws must not report the write as failed.
+  for (const listener of changeListeners) {
+    try {
+      listener()
+    } catch {
+      // A broken subscriber is its own problem.
+    }
+  }
   return { ok: true }
 }
 

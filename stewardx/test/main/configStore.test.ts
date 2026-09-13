@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import {
   ensureStewardXConfig,
   onConfigChanged,
@@ -176,6 +176,16 @@ describe('ensureStewardXConfig', () => {
   it('returns "no-source" and writes nothing when Steward has no file', async () => {
     const outcome = await ensureStewardXConfig()
     expect(outcome).toBe('no-source')
+    expect(await readdir(root)).toEqual(['steward'])
+  })
+
+  it('leaves no temp file behind after a copy', async () => {
+    await writeFile(join(stewardDir, 'workspaces.json'), stewardBytes())
+
+    await ensureStewardXConfig()
+
+    expect(await readdir(stewardxDir)).toEqual(['workspaces.json'])
+    expect(await readdir(stewardDir)).toEqual(['workspaces.json'])
   })
 
   it('returns "kept" and leaves an existing StewardX file untouched', async () => {
@@ -282,9 +292,10 @@ describe('writeWorkspaces', () => {
 
   it('fires onConfigChanged after a successful write, and not after a refused one', async () => {
     let fired = 0
-    onConfigChanged(() => {
+    const dispose = onConfigChanged(() => {
       fired += 1
     })
+    onTestFinished(dispose)
 
     await mkdir(stewardxDir, { recursive: true })
     await writeFile(join(stewardxDir, 'workspaces.json'), '{ not json')
@@ -296,6 +307,25 @@ describe('writeWorkspaces', () => {
     const succeeded = await writeWorkspaces([workspace()])
     expect(succeeded.ok).toBe(true)
     expect(fired).toBe(1)
+  })
+
+  it('reports a write the file system refused, rather than rejecting', async () => {
+    process.env.STEWARDX_CONFIG_DIR = join(stewardxDir, 'workspaces.json', 'nested')
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(join(stewardxDir, 'workspaces.json'), '{"workspaces":[]}')
+
+    const result = await writeWorkspaces([workspace()])
+
+    expect(result.ok).toBe(false)
+  })
+
+  it('survives a change listener that throws, and still reports the write as done', async () => {
+    const dispose = onConfigChanged(() => {
+      throw new Error('subscriber is broken')
+    })
+    onTestFinished(dispose)
+
+    expect(await writeWorkspaces([workspace()])).toEqual({ ok: true })
   })
 })
 
