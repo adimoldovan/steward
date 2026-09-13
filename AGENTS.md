@@ -18,6 +18,10 @@ and no UI framework. Build and test tooling is not rationed. Do not add a shippe
 dependency without changing that doc first.
 
 `npm test` (Vitest) is safe to run any time. `npm run test:e2e` (Playwright) launches the
-real app window, so treat it like `StewardUITests`: only when asked.
+real app window, so treat it like `StewardUITests`: only when asked — with one standing
+exception. **Run the full e2e suite at the end of every phase**, before the phase is closed,
+and fix what it catches. A spec nobody has watched run is not evidence: Phase 4 closed on an
+acceptance criterion that was false for two phases, because its test had never been run and
+the production method its commit message described was never committed (see `c4dfc25`).
 
 Avoid running the UI tests (the `StewardUITests` scheme) — XCUITest launches the app GUI and can disturb me or other agents sharing this machine.
