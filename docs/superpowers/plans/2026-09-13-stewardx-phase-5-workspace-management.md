@@ -108,6 +108,35 @@ trigger is missing.
 file the app itself writes re-triggers on its own writes. A hand-edit while StewardX runs needs
 a relaunch, exactly as in Steward. `File ▸ Re-import from Steward` is the one manual reload.
 
+### Ruling P5-R10 — no in-memory config cache
+
+`configStore` stays stateless. Every read and every write re-reads and re-parses the file; there
+is no cached `ConfigDocument`, no `loadError` field, and no load-once step.
+
+Steward loads once at `init` and keeps the list in memory, so a file that goes bad later leaves
+the good list standing. That model exists because Steward's store is a `@Published` object a
+SwiftUI view is bound to. StewardX's reader is already stateless (survey-stewardx-config §1: no
+cache, no watcher, a fresh parse per IPC call), and P5-R4 gives the renderer a push instead of a
+binding.
+
+- *What it buys:* `canMutate` is evaluated against the file **as it is at the instant of the
+  mutation**, not against a snapshot taken at launch. That is strictly safer than Steward, which
+  can serialize a stale good list over a file that went bad an hour ago.
+- *`loadError` is therefore not a stored field* — it is the `{ ok: false, error }` a read or a
+  write returns. P5-R3's visible reason is that string, surfaced by the renderer.
+- *Cost if wrong:* one 35 KB parse per mutation, at user speed. And Steward's "keep the previous
+  good list" nicety is not reproduced: a hand-edit that breaks the file mid-session makes the
+  sidebar's next reload show the error rather than the last good list.
+
+### Ruling P5-R11 — the first-launch copy is a startup step, not a side effect of a read
+
+`ensureStewardXConfig()` runs once from `app.whenReady()`, before the window is created. A read
+never copies. `File ▸ Re-import from Steward` calls the same function with the overwrite flag set.
+
+- *Why:* a copy hidden inside `readWorkspaces()` fires on the dozens of unrelated `files:*` and
+  `git:*` calls that resolve a workspace root, and each one has to decide whether it is the first.
+  One call site, one decision, and the tests can drive it directly.
+
 ### Ruling P5-R5 — the `src/main/` leak is repaired in this phase, not after it
 
 Ruling P4-R6 says renderer-facing types live in `src/shared/`. Seven types in four files break
@@ -323,4 +352,6 @@ become Phase 5b with no rework.
 | P5-R4 | How does the sidebar learn about a write? | A `config:changed` push. No file watcher, in either app. |
 | P5-R5 | When is the `src/main/` type leak repaired? | Task 2 of this phase. Two of its four files are already open. |
 | P5-R7 | An entry StewardX cannot decode — drop the row, or refuse the file? | Refuse. Phase 1 dropped it, which was safe while StewardX only read. A save would now delete it from the user's file. Steward fails the whole decode on a missing required field, so refusing is both faithful and safe. |
+| P5-R10 | Does `configStore` cache the parsed config? | No. Stateless: every read and write re-parses. `loadError` is a returned value, not a field. |
+| P5-R11 | When does the first-launch copy from Steward happen? | Once, from `app.whenReady()`. Never as a side effect of a read. |
 | P5-R6 | Who broadcasts `config:changed`? | `configStore` emits at the write; `ipc.ts` subscribes once and forwards. Not the mutation handlers — the one that forgets is a silent staleness bug. |
