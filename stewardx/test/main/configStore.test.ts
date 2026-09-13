@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
@@ -309,12 +309,16 @@ describe('writeWorkspaces', () => {
     expect(fired).toBe(1)
   })
 
-  it('reports a write the file system refused, rather than rejecting', async () => {
-    process.env.STEWARDX_CONFIG_DIR = join(stewardxDir, 'workspaces.json', 'nested')
-    await mkdir(stewardxDir, { recursive: true })
-    await writeFile(join(stewardxDir, 'workspaces.json'), '{"workspaces":[]}')
+  // The config directory does not exist yet and cannot be created, so the failure is the `mkdir`
+  // itself — the one step of the atomic write with no earlier read to fail first.
+  it('reports a config directory it cannot create, rather than rejecting', async () => {
+    const sealed = join(root, 'sealed')
+    await mkdir(sealed, { recursive: true })
+    await chmod(sealed, 0o555)
+    process.env.STEWARDX_CONFIG_DIR = join(sealed, 'stewardx')
 
     const result = await writeWorkspaces([workspace()])
+    await chmod(sealed, 0o755)
 
     expect(result.ok).toBe(false)
   })
