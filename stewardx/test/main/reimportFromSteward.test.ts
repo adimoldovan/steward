@@ -28,6 +28,25 @@ function fakeDialog(response: number) {
 }
 
 describe('reimportFromSteward', () => {
+  // The index the code treats as "do it" is 0, so the array's order is load-bearing: swap it and
+  // Cancel performs the re-import. Every other test here drives the stub by index and so agrees
+  // with the swap.
+  it('puts Re-import first and makes Cancel both the default and the escape', async () => {
+    await writeFile(join(stewardDir, 'workspaces.json'), JSON.stringify({ workspaces: [] }))
+    const dialog = fakeDialog(1)
+
+    await reimportFromSteward(dialog, undefined)
+
+    const options = dialog.showMessageBox.mock.calls[0]?.[0] as {
+      buttons: string[]
+      defaultId: number
+      cancelId: number
+    }
+    expect(options.buttons).toEqual(['Re-import', 'Cancel'])
+    expect(options.buttons[options.defaultId]).toBe('Cancel')
+    expect(options.buttons[options.cancelId]).toBe('Cancel')
+  })
+
   it('writes nothing on Cancel', async () => {
     await writeFile(join(stewardDir, 'workspaces.json'), JSON.stringify({ workspaces: [{ id: 'a', name: 'A', path: '/a' }] }))
     const dialog = fakeDialog(1)
