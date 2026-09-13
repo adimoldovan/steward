@@ -195,6 +195,14 @@
   color: var(--vscode-descriptionForeground);
 }
 
+.archived-failure {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 16px 0;
+  color: var(--vscode-errorForeground);
+}
+
 .archived-row__action,
 .archived-modal__done {
   padding: 4px 10px;
@@ -203,6 +211,12 @@
   border: none;
   border-radius: 2px;
   cursor: pointer;
+}
+
+.archived-row__action--secondary {
+  color: var(--vscode-foreground);
+  background: transparent;
+  border: 1px solid var(--vscode-panel-border);
 }
 
 .archived-empty {

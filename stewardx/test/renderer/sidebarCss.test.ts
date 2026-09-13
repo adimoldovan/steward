@@ -24,3 +24,16 @@ describe('sidebar.css selection cascade', () => {
     expect(block).toContain('color: inherit')
   })
 })
+
+// In the archived modal the reversible action (Unarchive) and the irreversible one (Remove) sat on
+// the same primary button style. Both are single-class selectors, so the quieter one only wins by
+// coming later in the file.
+describe('sidebar.css archived modal actions', () => {
+  it('gives Remove a quieter style than Unarchive, in a rule that follows the base one', () => {
+    const base = css.indexOf('.archived-row__action,')
+    const secondary = css.indexOf('.archived-row__action--secondary {')
+    expect(base).toBeGreaterThan(-1)
+    expect(secondary).toBeGreaterThan(base)
+    expect(css.slice(secondary, css.indexOf('}', secondary) + 1)).toContain('background: transparent')
+  })
+})

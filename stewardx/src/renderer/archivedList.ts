@@ -13,6 +13,11 @@ export class ArchivedWorktreesView implements View {
   private readonly listEl: HTMLElement
   private readonly disposers: Array<() => void> = []
   private disposed = false
+  /** The same hazard `SidebarView` guards: this subscribes to the same broadcast, so two
+   * `config:changed` events in a row start two reads and the first can resolve last. */
+  private loadGeneration = 0
+  /** Whether anything has been rendered from a read that worked. */
+  private rendered = false
   readonly ready: Promise<void>
 
   constructor(private readonly onClose: () => void) {
@@ -48,11 +53,29 @@ export class ArchivedWorktreesView implements View {
   }
 
   async load(): Promise<void> {
+    const generation = (this.loadGeneration += 1)
     const result = await window.stewardx.workspaces.read()
-    // A failed read leaves the list as it stands: the sidebar's banner already reports it, and an
-    // emptied modal would read as "nothing is archived", which is a different claim.
-    if (this.disposed || !result.ok) return
-    this.render(result.workspaces)
+    if (this.disposed || generation !== this.loadGeneration) return
+    if (result.ok) {
+      this.rendered = true
+      this.render(result.workspaces)
+      return
+    }
+    // A failed read leaves what is on screen alone: an emptied list would read as "nothing is
+    // archived", which is a different claim. With nothing on screen yet there is nothing to keep,
+    // and the sidebar's banner is behind this modal's backdrop — so say it here instead.
+    if (!this.rendered) this.renderFailure(result.error)
+  }
+
+  private renderFailure(error: string): void {
+    this.listEl.replaceChildren(
+      h(
+        'div',
+        { class: 'archived-failure' },
+        h('i', { class: 'codicon codicon-warning' }),
+        h('span', {}, error),
+      ),
+    )
   }
 
   private render(workspaces: readonly Workspace[]): void {
@@ -95,7 +118,8 @@ export class ArchivedWorktreesView implements View {
       h(
         'button',
         {
-          class: 'archived-row__action',
+          // Quieter than Unarchive on purpose: one of these two is reversible and the other is not.
+          class: 'archived-row__action archived-row__action--secondary',
           type: 'button',
           onClick: () => void this.confirmRemove(worktree),
         },

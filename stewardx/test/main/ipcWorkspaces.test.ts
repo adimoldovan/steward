@@ -19,9 +19,10 @@ interface FakeWindow {
   webContents: { send: ReturnType<typeof vi.fn> }
 }
 
-const { handlers, windows } = vi.hoisted(() => ({
+const { handlers, windows, dialog } = vi.hoisted(() => ({
   handlers: new Map<string, IpcHandler>(),
   windows: [] as FakeWindow[],
+  dialog: { showMessageBox: vi.fn() },
 }))
 
 vi.mock('electron', () => ({
@@ -31,7 +32,7 @@ vi.mock('electron', () => ({
   },
   BrowserWindow: { getAllWindows: () => windows },
   shell: { showItemInFolder: () => {} },
-  dialog: { showMessageBox: () => Promise.resolve({ response: 1 }) },
+  dialog,
 }))
 
 let home: string
@@ -52,6 +53,8 @@ beforeEach(async () => {
   process.env.STEWARDX_CONFIG_DIR = stewardxDir
   handlers.clear()
   windows.length = 0
+  dialog.showMessageBox.mockReset()
+  dialog.showMessageBox.mockResolvedValue({ response: 1 })
   const { registerHandlers } = await import('../../src/main/ipc.ts')
   registerHandlers()
 })
@@ -79,6 +82,10 @@ function readWorkspacesFile(): Promise<string> {
 
 function mutate(payload: unknown): Promise<MutateOutcome> {
   return handlers.get('workspaces:mutate')!({}, payload) as Promise<MutateOutcome>
+}
+
+function confirmRemove(id: unknown): Promise<boolean> {
+  return handlers.get('workspaces:confirmRemove')!({}, id) as Promise<boolean>
 }
 
 function fakeWindow(): FakeWindow {
@@ -221,5 +228,57 @@ describe('config:changed broadcast', () => {
     expect(await writeWorkspaces(current.workspaces)).toEqual({ ok: true })
 
     expect(open.webContents.send).toHaveBeenCalledWith('config:changed')
+  })
+})
+
+// The seam between "the renderer asks" and "the dialog is shown": both sides of it are tested
+// elsewhere, so a handler that answered `true` without ever showing a box went unnoticed.
+describe('workspaces:confirmRemove', () => {
+  it('shows the box built from the list on disk, and answers false for Cancel', async () => {
+    await writeWorkspacesFile([
+      { id: 'a', name: 'Alpha', path: '/a' },
+      { id: 'a1', name: 'fix', path: '/a/fix', parentID: 'a' },
+    ])
+
+    await expect(confirmRemove('a')).resolves.toBe(false)
+
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
+    const call = dialog.showMessageBox.mock.calls[0]!
+    const options = call[call.length - 1] as { message: string; buttons: string[] }
+    expect(options.message).toBe('Remove workspace "Alpha" and its worktree from StewardX?')
+    expect(options.buttons).toEqual(['Remove', 'Cancel'])
+  })
+
+  it('answers true for Remove', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+    dialog.showMessageBox.mockResolvedValue({ response: 0 })
+
+    await expect(confirmRemove('a')).resolves.toBe(true)
+  })
+
+  it('answers false without asking when the id is not a string', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+
+    await expect(confirmRemove(42)).resolves.toBe(false)
+
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+  })
+
+  it('answers false without asking when the config cannot be read', async () => {
+    await writeFile(workspacesFile(), '{ not json')
+    dialog.showMessageBox.mockResolvedValue({ response: 0 })
+
+    await expect(confirmRemove('a')).resolves.toBe(false)
+
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+  })
+
+  it('answers false without asking for an id that is not in the list', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+    dialog.showMessageBox.mockResolvedValue({ response: 0 })
+
+    await expect(confirmRemove('gone')).resolves.toBe(false)
+
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
   })
 })

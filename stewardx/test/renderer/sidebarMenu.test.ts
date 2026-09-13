@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { GitRepoIDStore } from '../../src/renderer/gitRepoIDs.ts'
 import { SidebarView } from '../../src/renderer/sidebar.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
-import type { Mutation } from '../../src/shared/workspaceMutate.ts'
+import type { Mutation, MutateOutcome } from '../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 
 /**
@@ -32,8 +32,11 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
 
 interface Spies {
   mutations: Mutation[]
+  /** What `mutate` answers. A test that cares about a failed write sets it before acting. */
+  outcome: MutateOutcome
   confirmRemove: Mock<(id: string) => Promise<boolean>>
   reveal: Mock<(workspaceID: string, filePath: string) => void>
+  writeText: Mock<(text: string) => Promise<void>>
 }
 
 let spies: Spies
@@ -42,9 +45,17 @@ const stores: GitRepoIDStore[] = []
 function stubApi(read: () => Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>): StewardXApi {
   spies = {
     mutations: [],
+    outcome: { outcome: 'written' },
     confirmRemove: vi.fn(() => Promise.resolve(false)),
     reveal: vi.fn(),
+    writeText: vi.fn(() => Promise.resolve()),
   }
+  // happy-dom ships no clipboard, and `navigator` itself is not writable — the menu reads
+  // `navigator.clipboard` at click time, so the property is what has to be replaced.
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: (text: string) => spies.writeText(text) },
+  })
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     workspaces: {
@@ -52,7 +63,7 @@ function stubApi(read: () => Promise<Awaited<ReturnType<StewardXApi['workspaces'
       gitRepos: () => Promise.resolve([]),
       mutate: (mutation: Mutation) => {
         spies.mutations.push(mutation)
-        return Promise.resolve({ outcome: 'written' as const })
+        return Promise.resolve(spies.outcome)
       },
       confirmRemove: (id: string) => spies.confirmRemove(id),
       onChanged: () => () => {},
@@ -293,6 +304,24 @@ describe('the Group submenu', () => {
     sidebar.dispose()
   })
 
+  // The stored spelling is not the resolved one: `group` is normalized on the way in and on the way
+  // out, so the mark has to be compared against `resolvedGroup(workspace)`, not the raw field.
+  it('marks the current group even when the stored name is padded', async () => {
+    const sidebar = await sidebarFor([
+      workspace({ id: 'p', name: 'personal-thing', group: 'Personal' }),
+      workspace({ id: 'a', name: 'steward', group: '  Work  ' }),
+    ])
+
+    openGroupMenuFor(sidebar, 'steward')
+
+    expect(menuEntries()).toEqual(['Personal', 'Work', '—', 'None', '—', 'New Group…'])
+    const checked = [...document.querySelectorAll('.file-tree-menu__item')]
+      .filter((item) => item.getAttribute('aria-checked') === 'true')
+      .map((item) => item.textContent)
+    expect(checked).toEqual(['Work'])
+    sidebar.dispose()
+  })
+
   it('sends a null group for None', async () => {
     const sidebar = await sidebarFor(fixture)
 
@@ -391,6 +420,163 @@ describe('Remove from StewardX…', () => {
     await tick()
 
     expect(spies.mutations).toEqual([{ op: 'remove', ids: ['a'] }])
+    sidebar.dispose()
+  })
+})
+
+// Brief §5 names three behaviours for the prompt and only Return was held: making Escape or an
+// outside click commit the field left the whole suite green, so an abandoned edit wrote a
+// half-typed name.
+describe('cancelling the name prompt', () => {
+  async function openRenamePrompt(): Promise<SidebarView> {
+    const sidebar = await sidebarFor([workspace()])
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Rename…')
+    const field = document.querySelector('.name-prompt__field') as HTMLInputElement
+    field.value = 'half-typed'
+    return sidebar
+  }
+
+  it('writes nothing on Escape, and closes', async () => {
+    const sidebar = await openRenamePrompt()
+
+    document
+      .querySelector('.name-prompt__field')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(spies.mutations).toEqual([])
+    expect(document.querySelector('.name-prompt')).toBeNull()
+    sidebar.dispose()
+  })
+
+  it('writes nothing on an outside click, and closes', async () => {
+    const sidebar = await openRenamePrompt()
+
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+
+    expect(spies.mutations).toEqual([])
+    expect(document.querySelector('.name-prompt')).toBeNull()
+    sidebar.dispose()
+  })
+
+  it('keeps the prompt open for a mousedown inside it', async () => {
+    const sidebar = await openRenamePrompt()
+
+    document.querySelector('.name-prompt__field')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+
+    expect(document.querySelector('.name-prompt')).not.toBeNull()
+    sidebar.dispose()
+  })
+})
+
+describe('Copy Path', () => {
+  it('copies the workspace path, not its name', async () => {
+    const sidebar = await sidebarFor([workspace({ name: 'steward', path: '/code/steward' })])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Copy Path')
+
+    expect(spies.writeText).toHaveBeenCalledWith('/code/steward')
+    sidebar.dispose()
+  })
+
+  it('survives a clipboard that refuses, rather than leaving the rejection unhandled', async () => {
+    const sidebar = await sidebarFor([workspace()])
+    spies.writeText.mockRejectedValue(new Error('denied'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Copy Path')
+    await tick()
+
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
+    sidebar.dispose()
+  })
+})
+
+// A write that did not land must not be silent: the banner is the only thing that reports it,
+// since a refused write is a no-op and says nothing.
+describe('a failed write', () => {
+  const fixture = [
+    workspace({ id: 'a', name: 'steward' }),
+    workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
+  ]
+
+  it('raises the banner with the write’s own error', async () => {
+    const sidebar = await sidebarFor(fixture)
+    spies.outcome = { outcome: 'failed', error: 'Could not write workspaces.json: boom' }
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Archive')
+    await tick()
+
+    expect(sidebar.el.querySelector('.sidebar-banner')?.textContent).toContain(
+      'Could not write workspaces.json: boom',
+    )
+    sidebar.dispose()
+  })
+
+  it('says nothing for a refused write, which changed nothing by design', async () => {
+    const sidebar = await sidebarFor(fixture)
+    spies.outcome = { outcome: 'refused' }
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Archive')
+    await tick()
+
+    expect(sidebar.el.querySelector('.sidebar-banner')).toBeNull()
+    sidebar.dispose()
+  })
+})
+
+// The `{ ok: false }` path is covered above; this is the other half of the same field — the IPC
+// call itself rejecting, which `load()`'s catch branch handles.
+describe('a rejected read', () => {
+  it('leaves the row menu with the read-only items alone', async () => {
+    const sidebar = await sidebarFor([workspace()])
+    vi.stubGlobal('stewardx', {
+      ...window.stewardx,
+      workspaces: {
+        ...window.stewardx.workspaces,
+        read: () => Promise.reject(new Error('workspaces:read is not registered')),
+      },
+    })
+    await sidebar.load()
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+
+    expect(menuEntries()).toEqual(['Copy Path', 'Reveal in Finder'])
+    sidebar.dispose()
+  })
+})
+
+// One overlay at a time: `openRowMenu` closes whatever is open before it opens its own, and it is
+// the only one of the four whose call can be observed.
+describe('overlay bookkeeping', () => {
+  const fixture = [workspace({ id: 'a', name: 'steward' }), workspace({ id: 'b', name: 'other' })]
+
+  it('leaves one menu open when a second row is right-clicked', async () => {
+    const sidebar = await sidebarFor(fixture)
+    const [first, second] = [...sidebar.el.querySelectorAll('.sidebar-row--workspace')]
+
+    rightClick(first!)
+    rightClick(second!)
+
+    expect(document.querySelectorAll('.file-tree-menu')).toHaveLength(1)
+    sidebar.dispose()
+  })
+
+  it('closes an open prompt when a row is right-clicked', async () => {
+    const sidebar = await sidebarFor(fixture)
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Rename…')
+    expect(document.querySelector('.name-prompt')).not.toBeNull()
+
+    rightClick(sidebar.el.querySelectorAll('.sidebar-row--workspace')[1]!)
+
+    expect(document.querySelector('.name-prompt')).toBeNull()
     sidebar.dispose()
   })
 })

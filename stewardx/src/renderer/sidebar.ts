@@ -266,7 +266,10 @@ export class SidebarView implements View {
     return {
       rename: (event) => this.promptRename(workspace, event),
       openGroupMenu: (event) => this.openGroupMenu(workspace, event),
-      copyPath: () => void navigator.clipboard?.writeText(workspace.path),
+      copyPath: () =>
+        navigator.clipboard?.writeText(workspace.path).catch((error: unknown) => {
+          console.warn('Could not copy the path', error)
+        }),
       reveal: () => window.stewardx.files.reveal(workspace.id, workspace.path),
       remove: () => void this.confirmRemove(workspace),
       archive: () => this.mutate({ op: 'archive', id: workspace.id }),
@@ -275,6 +278,7 @@ export class SidebarView implements View {
 
   /** A second menu rather than a submenu: `openContextMenu` has none, and this task adds none. */
   private openGroupMenu(workspace: Workspace, event: MouseEvent): void {
+    this.closeCurrentOverlay()
     this.closeOverlay = openContextMenu(
       event,
       groupMenuEntries(
@@ -287,6 +291,7 @@ export class SidebarView implements View {
   }
 
   private promptNewGroup(workspace: Workspace, event: MouseEvent): void {
+    this.closeCurrentOverlay()
     this.closeOverlay = openNamePrompt(event, {
       initial: '',
       placeholder: 'Group name',
@@ -300,6 +305,7 @@ export class SidebarView implements View {
   }
 
   private promptRename(workspace: Workspace, event: MouseEvent): void {
+    this.closeCurrentOverlay()
     this.closeOverlay = openNamePrompt(event, {
       initial: workspace.name,
       placeholder: 'Workspace name',

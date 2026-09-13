@@ -25,6 +25,8 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
 
 interface Harness {
   workspaces: Workspace[]
+  /** What the next `read` answers. A failure case swaps this rather than the whole bridge. */
+  read: () => Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>
   mutations: Mutation[]
   confirmRemove: Mock<(id: string) => Promise<boolean>>
   changed: Set<() => void>
@@ -33,11 +35,17 @@ interface Harness {
 let harness: Harness
 
 function stubApi(workspaces: Workspace[]): StewardXApi {
-  harness = { workspaces, mutations: [], confirmRemove: vi.fn(() => Promise.resolve(false)), changed: new Set() }
+  harness = {
+    workspaces,
+    read: () => Promise.resolve({ ok: true as const, workspaces: harness.workspaces }),
+    mutations: [],
+    confirmRemove: vi.fn(() => Promise.resolve(false)),
+    changed: new Set(),
+  }
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     workspaces: {
-      read: () => Promise.resolve({ ok: true as const, workspaces: harness.workspaces }),
+      read: () => harness.read(),
       gitRepos: () => Promise.resolve([]),
       mutate: (mutation: Mutation) => {
         harness.mutations.push(mutation)
@@ -234,5 +242,81 @@ describe('ArchivedWorktreesView', () => {
     view.dispose()
 
     expect(harness.changed.size).toBe(0)
+  })
+})
+
+// The modal sits over the sidebar's banner, so it has to answer for its own reads.
+describe('ArchivedWorktreesView and a failed read', () => {
+  const fixture = [
+    workspace({ id: 'a', name: 'steward' }),
+    workspace({ id: 'old', name: 'archived-first', parentID: 'a', archivedAt: 100 }),
+    workspace({ id: 'new', name: 'archived-last', parentID: 'a', archivedAt: 900 }),
+  ]
+
+  it('keeps the rows it is showing, rather than emptying to the empty state', async () => {
+    const view = await openList(fixture)
+    expect(rowNames(view)).toEqual(['archived-last', 'archived-first'])
+
+    harness.read = () => Promise.resolve({ ok: false as const, error: 'Could not read workspaces.json: boom' })
+    await view.load()
+
+    expect(rowNames(view)).toEqual(['archived-last', 'archived-first'])
+    expect(view.el.querySelector('.archived-empty')).toBeNull()
+    expect(view.el.querySelector('.archived-failure')).toBeNull()
+    view.dispose()
+  })
+
+  it('says so in the body when the first read fails, instead of showing a blank panel', async () => {
+    vi.stubGlobal('stewardx', stubApi(fixture))
+    harness.read = () => Promise.resolve({ ok: false as const, error: 'Could not read workspaces.json: boom' })
+    const view = new ArchivedWorktreesView(() => {})
+    document.body.append(view.el)
+    await view.ready
+
+    expect(view.el.querySelector('.archived-failure')?.textContent).toContain(
+      'Could not read workspaces.json: boom',
+    )
+    expect(view.el.querySelector('.archived-empty')).toBeNull()
+    expect(view.el.querySelectorAll('.archived-row')).toHaveLength(0)
+    view.dispose()
+  })
+
+  it('replaces the failure line with the rows once a read works', async () => {
+    vi.stubGlobal('stewardx', stubApi(fixture))
+    harness.read = () => Promise.resolve({ ok: false as const, error: 'boom' })
+    const view = new ArchivedWorktreesView(() => {})
+    document.body.append(view.el)
+    await view.ready
+    expect(view.el.querySelector('.archived-failure')).not.toBeNull()
+
+    harness.read = () => Promise.resolve({ ok: true as const, workspaces: harness.workspaces })
+    await view.load()
+
+    expect(view.el.querySelector('.archived-failure')).toBeNull()
+    expect(rowNames(view)).toEqual(['archived-last', 'archived-first'])
+    view.dispose()
+  })
+})
+
+// The same hazard `SidebarView` was given a counter for in this task: the modal listens to the same
+// broadcast, so two events in a row start two reads and the first can resolve last.
+describe('ArchivedWorktreesView overlapping loads', () => {
+  type Read = Awaited<ReturnType<StewardXApi['workspaces']['read']>>
+
+  it('renders the newer snapshot when the older read resolves last', async () => {
+    vi.stubGlobal('stewardx', stubApi([]))
+    const resolvers: Array<(value: Read) => void> = []
+    harness.read = () => new Promise<Read>((resolve) => resolvers.push(resolve))
+    const view = new ArchivedWorktreesView(() => {})
+    document.body.append(view.el)
+    const second = view.load()
+
+    resolvers[1]!({ ok: true, workspaces: [workspace({ id: 'new', name: 'newer', archivedAt: 5 })] })
+    await second
+    resolvers[0]!({ ok: true, workspaces: [workspace({ id: 'old', name: 'older', archivedAt: 5 })] })
+    await view.ready
+
+    expect(rowNames(view)).toEqual(['newer'])
+    view.dispose()
   })
 })
