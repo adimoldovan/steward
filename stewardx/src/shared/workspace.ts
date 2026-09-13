@@ -29,16 +29,20 @@ export function isArchived(workspace: Workspace): boolean {
 /**
  * Survey §3: trimmed, interior newlines flattened to spaces, blank collapses to null. Splits on
  * everything Swift's `Character.isNewline` does (Unicode line/paragraph separators included),
- * not just `\r\n`/`\r`/`\n`.
+ * not just `\r\n`/`\r`/`\n`. Port of `Workspace.normalizedGroup`.
  */
-export function resolvedGroup(workspace: Workspace): string | null {
-  if (workspace.group === null) return null
-  const flattened = workspace.group
+export function normalizedGroup(name: string | null): string | null {
+  if (name === null) return null
+  const flattened = name
     .split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/)
     .filter((line) => line.length > 0)
     .join(' ')
   const trimmed = flattened.trim()
   return trimmed === '' ? null : trimmed
+}
+
+export function resolvedGroup(workspace: Workspace): string | null {
+  return normalizedGroup(workspace.group)
 }
 
 /** Only a literal leading `~` or `~/...` expands — everything else is left untouched. */
