@@ -222,11 +222,21 @@ The test that matters: **read a file carrying a top-level `idleEviction` block a
 field StewardX does not model, change one workspace's name, serialize, and prove both survive
 byte for byte.** A mutation of the merge that drops `raw` must turn this red.
 
-### Task 2 — `src/main/configStore.ts`: the stewardx path, the copy, the atomic write
+### Task 2 — the P5-R5 sweep
+
+Move all seven leaked types from `src/main/` to `src/shared/` and update every importer. The
+inventory is 18 importing files across `src/` and `test/`, not the four the survey names as
+sources — see the task brief.
+
+**Split from Task 2b deliberately.** This is a wide mechanical rename with no behaviour change;
+Task 2b is a behavioural rewrite of one file. Reviewing them in one diff means the rename buries
+the rewrite. Two briefs, two reviews, and the sweep lands first so Task 2b writes its new code
+against the final import paths.
+
+### Task 2b — `src/main/configStore.ts`: the stewardx path, the copy, the atomic write
 
 The first-launch copy, the atomic temp-plus-rename, `loadError` / `saveError`, and the
-`canMutate` gate. **Also the P5-R5 sweep**: move all seven leaked types to `src/shared/`, update
-every importer including `test/main/ipc.test.ts` and `test/main/menu.test.ts`.
+`canMutate` gate.
 
 Read: survey-store §3, §4; survey-stewardx-config §1, §5.
 
