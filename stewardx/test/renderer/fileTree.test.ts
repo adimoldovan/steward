@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FileTreeView } from '../../src/renderer/fileTree.ts'
 import { COPY_RESET_MS } from '../../src/renderer/fileTreeRows.ts'
-import type { DirectoryEntry, ListResult, WatchSignal } from '../../src/main/fileSystem.ts'
+import type { DirectoryEntry, ListResult, WatchSignal } from '../../src/shared/fileSystem.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
 

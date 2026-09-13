@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GitRepoIDStore } from '../../src/renderer/gitRepoIDs.ts'
 import { SidebarView } from '../../src/renderer/sidebar.ts'
-import type { MenuChannel } from '../../src/main/menu.ts'
+import type { MenuChannel } from '../../src/shared/menu.ts'
 import type { TerminalState } from '../../src/shared/session.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'

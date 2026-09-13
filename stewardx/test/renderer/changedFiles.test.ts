@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChangedFilesView } from '../../src/renderer/changedFiles.ts'
-import type { WatchSignal } from '../../src/main/fileSystem.ts'
-import type { GitWriteOutcome } from '../../src/main/gitWrite.ts'
+import type { WatchSignal } from '../../src/shared/fileSystem.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
-import type { GitNetworkOutcome } from '../../src/shared/gitNetwork.ts'
+import type { GitNetworkOutcome, GitWriteOutcome } from '../../src/shared/gitNetwork.ts'
 import type { GitFileKind, GitFileStatus, WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 

@@ -2,7 +2,7 @@ import { h, type View } from './dom.ts'
 import { compareEntries } from '../shared/fileTree.ts'
 import { copyText } from '../shared/filePath.ts'
 import type { Workspace } from '../shared/workspace.ts'
-import type { ListResult, WatchSignal } from '../main/fileSystem.ts'
+import type { ListResult, WatchSignal } from '../shared/fileSystem.ts'
 import { fileRow, type FileRowOptions, type FlatEntry } from './fileTreeRows.ts'
 import { openContextMenu, type MenuItem } from './fileTreeMenu.ts'
 

@@ -2,13 +2,12 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
 import { decodeWorkspaceFile } from '../shared/decodeConfig.ts'
 import type { Tab, TabsSnapshot } from '../shared/fileTabs.ts'
 import type { Workspace } from '../shared/workspace.ts'
 import { expandTilde, isArchived } from '../shared/workspace.ts'
 import { configDir, stewardConfigDir } from './paths.ts'
-
-export type ReadResult = { ok: true; workspaces: Workspace[] } | { ok: false; error: string }
 
 const WORKSPACES_FILE = 'workspaces.json'
 const SIDEBAR_STATE_FILE = 'sidebar-state.json'
@@ -192,17 +191,6 @@ class DebouncedRecordFile<T> {
       // (`WorkspaceFilesManager.persist`, survey-documents §6).
     }
   }
-}
-
-/**
- * The ratios of `split(tree, split(viewer, terminals))`, plus the changed-files pane's own
- * tree/changes split, each the first child's share. `changes` is optional so a record Phase 3 wrote
- * — tree and viewer only — still loads; a workspace with no repo pane never gets one.
- */
-export interface ColumnRatios {
-  readonly tree: number
-  readonly viewer: number
-  readonly changes?: number
 }
 
 const layoutFile = new DebouncedRecordFile<ColumnRatios>(LAYOUT_FILE)

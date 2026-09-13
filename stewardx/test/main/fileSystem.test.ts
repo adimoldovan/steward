@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, open, readFile, rm, stat, symlink, writeFile } f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { WatchSignal } from '../../src/main/fileSystem.ts'
+import type { WatchSignal } from '../../src/shared/fileSystem.ts'
 import {
   affectsTree,
   batchSignal,

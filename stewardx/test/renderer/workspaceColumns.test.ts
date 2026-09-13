@@ -6,11 +6,11 @@ import {
   WorkspaceColumnsView,
   type TerminalsColumn,
 } from '../../src/renderer/workspaceColumns.ts'
-import type { ColumnRatios } from '../../src/main/configStore.ts'
-import type { DirectoryEntry, ListResult, WatchSignal } from '../../src/main/fileSystem.ts'
-import type { MenuChannel } from '../../src/main/menu.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
+import type { ColumnRatios } from '../../src/shared/configStore.ts'
 import type { TabsSnapshot } from '../../src/shared/fileTabs.ts'
+import type { DirectoryEntry, ListResult, WatchSignal } from '../../src/shared/fileSystem.ts'
+import type { MenuChannel } from '../../src/shared/menu.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 

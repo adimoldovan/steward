@@ -20,8 +20,9 @@ import {
   writeSplitRatio,
   writeWordWrap,
 } from './configStore.ts'
-import type { ReadResult } from './configStore.ts'
-import type { FileContents, ListResult, PathKind, WatchSignal, WriteOptions, WriteResult } from './fileSystem.ts'
+import type { ReadResult } from '../shared/configStore.ts'
+import type { FileContents, ListResult, PathKind, WatchSignal, WriteResult } from '../shared/fileSystem.ts'
+import type { WriteOptions } from './fileSystem.ts'
 import {
   FileWatchers,
   isContained,
@@ -37,9 +38,8 @@ import { gitQueue, repositoryRoot } from './git.ts'
 import { fetchBranch, pullBranch, pushBranch } from './gitNetwork.ts'
 import { readGitStatus, RepositoryRootCache } from './gitStatus.ts'
 import { discard, stage, unstage } from './gitWrite.ts'
-import type { GitWriteOutcome } from './gitWrite.ts'
 import type { GitDiffResult } from '../shared/gitDiff.ts'
-import type { GitNetworkOutcome } from '../shared/gitNetwork.ts'
+import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts'
 import { defaultSpawn } from './pty.ts'
 import { SessionManager } from './sessions.ts'
 

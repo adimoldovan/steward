@@ -1,6 +1,7 @@
 import type { BaseWindow, MenuItemConstructorOptions } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
-import { menuTemplate, type MenuChannel } from '../../src/main/menu.ts'
+import { menuTemplate } from '../../src/main/menu.ts'
+import type { MenuChannel } from '../../src/shared/menu.ts'
 
 function submenuOf(template: MenuItemConstructorOptions[], label: string): MenuItemConstructorOptions[] {
   const submenu = template.find((item) => item.label === label)?.submenu

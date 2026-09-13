@@ -38,7 +38,7 @@ import {
   saveFailureAlert,
   type AlertSpec,
 } from './viewerAlerts.ts'
-import type { PathKind } from '../main/fileSystem.ts'
+import type { PathKind } from '../shared/fileSystem.ts'
 import type { Workspace } from '../shared/workspace.ts'
 
 /** `DelayedProgressView.swift:11` — nothing at all for this long, then a spinner (survey-viewer §1.5). */

@@ -1,5 +1,6 @@
 import { gitFailureMessage, runGit } from './git.ts'
 import type { GitFileStatus } from '../shared/gitStatus.ts'
+import type { GitWriteOutcome } from '../shared/gitNetwork.ts'
 
 /**
  * The write side of the changed-files pane: stage, unstage, discard. Ported from
@@ -7,8 +8,6 @@ import type { GitFileStatus } from '../shared/gitStatus.ts'
  * a `--` guard so a path beginning with `-` can't be read as an option, and paths reach git as
  * separate argv elements — never a shell string.
  */
-export type GitWriteOutcome = { readonly ok: true } | { readonly ok: false; readonly message: string }
-
 async function run(args: readonly string[], context: string, repo: string): Promise<GitWriteOutcome> {
   const result = await runGit(args, repo)
   const message = gitFailureMessage(result, context)

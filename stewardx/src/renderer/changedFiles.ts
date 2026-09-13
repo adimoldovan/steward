@@ -13,9 +13,8 @@ import {
   type GitFileStatus,
   type WorkspaceGitStatus,
 } from '../shared/gitStatus.ts'
-import type { GitNetworkOutcome } from '../shared/gitNetwork.ts'
-import type { GitWriteOutcome } from '../main/gitWrite.ts'
-import type { WatchSignal } from '../main/fileSystem.ts'
+import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts'
+import type { WatchSignal } from '../shared/fileSystem.ts'
 import type { Workspace } from '../shared/workspace.ts'
 
 /** Every read after the first for a workspace is debounced; a burst of `files:changed` collapses into one. */

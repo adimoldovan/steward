@@ -1,13 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
-import type { ColumnRatios, ReadResult } from '../main/configStore.ts'
-import type { FileContents, ListResult, PathKind, WatchSignal, WriteResult } from '../main/fileSystem.ts'
-import type { GitWriteOutcome } from '../main/gitWrite.ts'
-import type { MenuChannel } from '../main/menu.ts'
+import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
 import type { TabsSnapshot } from '../shared/fileTabs.ts'
+import type { FileContents, ListResult, PathKind, WatchSignal, WriteResult } from '../shared/fileSystem.ts'
 import type { GitDiffResult } from '../shared/gitDiff.ts'
-import type { GitNetworkOutcome } from '../shared/gitNetwork.ts'
+import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
+import type { MenuChannel } from '../shared/menu.ts'
 import type { SessionKey, TerminalState } from '../shared/session.ts'
 
 /** The whole privileged surface the renderer can see. It grows one method at a time. */

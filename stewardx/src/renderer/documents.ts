@@ -1,6 +1,6 @@
 import type * as monaco from 'monaco-editor/editor/editor.api.js'
 import { isWithin } from '../shared/filePath.ts'
-import type { FileContents, WatchSignal, WriteResult } from '../main/fileSystem.ts'
+import type { FileContents, WatchSignal, WriteResult } from '../shared/fileSystem.ts'
 
 /**
  * The slice of a text buffer the document model needs. A Monaco model is the only implementation

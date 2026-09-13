@@ -3,7 +3,7 @@ import { DocumentStore, type DocumentBuffer } from '../../src/renderer/documents
 import { bufferURI, createMonacoBuffer } from '../../src/renderer/editor.ts'
 import { monaco } from '../../src/renderer/monaco.ts'
 import { isConflict } from '../../src/main/fileSystem.ts'
-import type { FileContents, WriteResult } from '../../src/main/fileSystem.ts'
+import type { FileContents, WriteResult } from '../../src/shared/fileSystem.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
 
 /** Drains every pending microtask (including chained ones) before the next assertion. */

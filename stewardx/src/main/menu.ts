@@ -1,14 +1,5 @@
 import type { BaseWindow, MenuItemConstructorOptions } from 'electron'
-
-export type MenuChannel =
-  | 'menu:selectPrevious'
-  | 'menu:selectNext'
-  | 'menu:focusClaude'
-  | 'menu:focusShell'
-  | 'menu:save'
-  | 'menu:closeTab'
-  | 'menu:toggleFileTree'
-  | 'menu:toggleWordWrap'
+import type { MenuChannel } from '../shared/menu.ts'
 
 /**
  * What the two View-menu checkboxes start out showing. They are the persisted settings, read before

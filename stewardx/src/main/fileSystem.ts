@@ -3,6 +3,7 @@ import { watch } from 'node:fs'
 import { open, readdir, readFile, realpath, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { isWithin, relativeTo } from '../shared/filePath.ts'
+import type { DirectoryEntry, FileContents, ListResult, PathKind, WatchSignal, WriteResult } from '../shared/fileSystem.ts'
 import { DEFAULT_IGNORED_NAMES, extensionOf, MAX_EDITABLE_BYTES } from '../shared/fileTree.ts'
 /** `data.prefix(8192).contains(0)` (survey §1). */
 const SNIFF_BYTES = 8192
@@ -48,9 +49,6 @@ async function resolveExistingPrefix(path: string): Promise<string | null> {
 export async function isContained(root: string, path: string): Promise<boolean> {
   return (await contained(root, path)) !== null
 }
-
-/** What a path is right now, which is the only thing the viewer routes its top level on. */
-export type PathKind = 'file' | 'directory' | 'missing'
 
 /**
  * `FileViewerView.previewState`'s live stat (survey-viewer §1.4), on this side of the bridge
@@ -107,20 +105,6 @@ export async function readFileBytes(root: string, filePath: string): Promise<Uin
   if (data === null || data.length > MAX_EDITABLE_BYTES) return null
   return data
 }
-
-export interface DirectoryEntry {
-  readonly path: string
-  readonly name: string
-  readonly isDirectory: boolean
-}
-
-/**
- * What `files:list` actually hands the renderer — `listDirectory`'s bare array plus the one bit it
- * can't express: whether there was a listable directory there at all. `unavailable` covers a missing
- * path, a plain file, and a path outside the root alike; `ok` with zero entries covers both a
- * genuinely empty directory and one that exists but can't be read (the deliberate Task 4 rule).
- */
-export type ListResult = { readonly kind: 'ok'; readonly entries: readonly DirectoryEntry[] } | { readonly kind: 'unavailable' }
 
 /**
  * The real paths of `root`, of `dirPath`, and of every directory between them — the ancestor set a
@@ -188,12 +172,6 @@ async function isExpandableDirectory(
   return target !== null && target.isDirectory()
 }
 
-export type FileContents =
-  | { readonly kind: 'text'; readonly text: string }
-  | { readonly kind: 'nonText'; readonly extension: string }
-  | { readonly kind: 'tooLarge'; readonly byteCount: number }
-  | { readonly kind: 'denied' }
-
 /**
  * `ignoreBOM: true` means "hand the BOM back as U+FEFF", which is what `String(data:encoding:.utf8)`
  * does. `fatal: true` is the whole point: an invalid byte must fail the decode, never be replaced,
@@ -227,10 +205,6 @@ export async function readFileContents(root: string, filePath: string): Promise<
     return nonText
   }
 }
-
-export type WriteResult =
-  | { readonly outcome: 'written' | 'conflict' | 'denied' }
-  | { readonly outcome: 'failed'; readonly message: string }
 
 export interface WriteOptions {
   /** The text the buffer was last known to match on disk. `null` when there is no baseline yet. */
@@ -335,21 +309,6 @@ export function affectsTree(root: string, relativePath: string): boolean {
   const relative = relativeTo(join(root, relativePath), root)
   if (relative === null) return false
   return !relative.split('/').some((component) => IGNORED_NAMES.has(component))
-}
-
-/**
- * One debounced batch, turned into what the renderer is told. Steward's three signals (survey §5),
- * minus the coarse counter that this shape makes redundant: an emission *is* "something changed".
- */
-export interface WatchSignal {
-  /**
-   * Absolute paths of everything the batch touched, deduplicated — the signal Steward never
-   * coalesces, because a document reload has to know whether *its* file was among them. `null` is
-   * "something changed and the watcher cannot say what": re-check everything.
-   */
-  readonly paths: readonly string[] | null
-  /** Whether the browser must re-list. */
-  readonly treeChanged: boolean
 }
 
 /**
