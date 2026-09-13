@@ -16,7 +16,7 @@ function root(id: string, group: string | null = null): Workspace {
   }
 }
 
-function worktree(id: string, parentID: string, archivedAt: string | number | null = null): Workspace {
+function worktree(id: string, parentID: string, archivedAt: number | null = null): Workspace {
   return {
     id,
     name: id,

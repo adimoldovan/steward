@@ -166,12 +166,11 @@ describe('decodeWorkspaceFile', () => {
     })
   })
 
-  it('decodes parentID and a string archivedAt when present', () => {
+  it('decodes a present parentID', () => {
     const result = decodeWorkspaceFile(
       `{ "workspaces": [
         { "id": "a", "name": "A", "path": "~/a" },
-        { "id": "a1", "name": "A1", "path": "~/a", "parentID": "a",
-          "archivedAt": "2026-09-01T12:00:00Z" }
+        { "id": "a1", "name": "A1", "path": "~/a", "parentID": "a" }
       ] }`,
       path,
     )
@@ -183,11 +182,21 @@ describe('decodeWorkspaceFile', () => {
       path: '~/a',
       parentID: 'a',
       group: null,
-      archivedAt: '2026-09-01T12:00:00Z',
+      archivedAt: null,
       plainWorktree: false,
       claudeCommand: null,
       remoteCommand: null,
     })
+  })
+
+  // P5-R9: `archivedAt` is a Swift `Date?` (`.deferredToDate`, a bare number), so a string —
+  // even a well-formed ISO date — fails the whole decode like any other wrong-typed field.
+  it('fails the whole decode when archivedAt is a string', () => {
+    const result = decodeWorkspaceFile(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "archivedAt": "2026-09-01T12:00:00Z" } ] }',
+      path,
+    )
+    expect(result.ok).toBe(false)
   })
 
   // Review finding 1: the real on-disk shape. `Workspace.archivedAt` is a Swift `Date?` and
@@ -225,7 +234,7 @@ describe('decodeWorkspaceFile', () => {
     expect(result.ok).toBe(false)
   })
 
-  it('fails the whole decode when archivedAt is present with a type that is neither string nor number', () => {
+  it('fails the whole decode when archivedAt is present with a non-number type', () => {
     const result = decodeWorkspaceFile(
       '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "archivedAt": true } ] }',
       path,

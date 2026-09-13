@@ -59,7 +59,7 @@ describe('isArchived', () => {
   })
 
   it('is true when archivedAt is set', () => {
-    expect(isArchived(workspace({ id: 'a', archivedAt: '2026-09-01T12:00:00Z' }))).toBe(true)
+    expect(isArchived(workspace({ id: 'a', archivedAt: 810644285.038697 }))).toBe(true)
   })
 })
 
@@ -135,7 +135,7 @@ describe('worktreesOf', () => {
     const list = [
       workspace({ id: 'a' }),
       workspace({ id: 'a1', parentID: 'a' }),
-      workspace({ id: 'a2', parentID: 'a', archivedAt: '2026-09-01T12:00:00Z' }),
+      workspace({ id: 'a2', parentID: 'a', archivedAt: 810644285.038697 }),
     ]
     expect(worktreesOf(list, 'a').map((w) => w.id)).toEqual(['a1'])
   })

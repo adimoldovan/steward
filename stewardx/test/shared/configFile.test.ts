@@ -25,6 +25,12 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
   }
 }
 
+function parseOrThrow(text: string): ConfigDocument {
+  const result = parseConfig(text, path)
+  if (!result.ok) throw new Error(`expected parse to succeed: ${result.error}`)
+  return result.document
+}
+
 describe('parseConfig', () => {
   it('treats empty text as a freshly-created empty document, not an error', () => {
     expect(parseConfig('', path)).toEqual({ ok: true, document: { raw: {}, workspaces: [] } })
@@ -63,6 +69,14 @@ describe('parseConfig', () => {
     expect(result.error).toContain('index 1')
   })
 
+  // P5-R9: a Date is a bare number on the wire; a string (even a well-formed ISO date) is
+  // exactly the naive mistake a hand-edit or an earlier buggy tool makes, and tolerating it
+  // would let `serializeConfig` silently un-archive the workspace (finding 4/5).
+  it('fails the whole parse when archivedAt is a string', () => {
+    const text = '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "archivedAt": "2026-01-01T00:00:00Z" } ] }'
+    expect(parseConfig(text, path).ok).toBe(false)
+  })
+
   it('keeps unmodeled top-level and per-workspace fields on raw', () => {
     const text = `{
       "idleEviction": { "enabled": true, "foregroundIdleMinutes": 30, "outputQuietMinutes": 2 },
@@ -82,23 +96,39 @@ describe('parseConfig', () => {
     expect(rawWorkspaces[0]?.fizzyBoardID).toBe('board-1')
     expect(result.document.workspaces[0]).toEqual(workspace({ id: 'a', name: 'A', path: '~/a' }))
   })
+
+  // finding 10: guards that were correct by hand but held in place by nothing.
+  it('fails when "workspaces" is present but not an array', () => {
+    expect(parseConfig('{ "workspaces": "nope" }', path).ok).toBe(false)
+  })
+
+  it('fails when the top level is not an object', () => {
+    expect(parseConfig('[]', path).ok).toBe(false)
+  })
+
+  it('fails when the "workspaces" key is missing entirely', () => {
+    expect(parseConfig('{ "idleEviction": null }', path).ok).toBe(false)
+  })
+
+  it('fails when a workspace entry is not an object', () => {
+    const result = parseConfig('{ "workspaces": [ "not-an-object" ] }', path)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('index 0')
+  })
 })
 
-describe('serializeConfig — the round-trip that is the point of this task', () => {
+describe('serializeConfig — merge by id (P5-R1, the point of the task)', () => {
   it('preserves an unmodeled top-level block and an unmodeled workspace field across a real edit', () => {
-    const text = `{
+    const document = parseOrThrow(`{
       "idleEviction": { "enabled": true, "foregroundIdleMinutes": 30, "outputQuietMinutes": 2 },
       "workspaces": [
         { "id": "a", "name": "Old Name", "path": "~/a", "fizzyBoardID": "board-1", "workStatus": "inProgress" }
       ]
-    }`
-    const parsed = parseConfig(text, path)
-    expect(parsed.ok).toBe(true)
-    if (!parsed.ok) return
+    }`)
 
-    const renamed = parsed.document.workspaces.map((w) => (w.id === 'a' ? { ...w, name: 'New Name' } : w))
-    const output = serializeConfig(parsed.document, renamed)
-    const written = JSON.parse(output) as Record<string, unknown>
+    const renamed = document.workspaces.map((w) => (w.id === 'a' ? { ...w, name: 'New Name' } : w))
+    const written = JSON.parse(serializeConfig(document, renamed)) as Record<string, unknown>
 
     expect(written.idleEviction).toEqual({
       enabled: true,
@@ -111,108 +141,174 @@ describe('serializeConfig — the round-trip that is the point of this task', ()
     expect(outputWorkspaces[0]?.name).toBe('New Name')
   })
 
-  // If the merge is replaced by a from-scratch serializer (built only from the typed
-  // workspace list), this MUST go red: idleEviction and fizzyBoardID would vanish. Verified
-  // by hand against a from-scratch stub while writing this test.
-  it('would fail the round-trip test above under a from-scratch (non-merging) serializer', () => {
-    function fromScratchSerialize(_document: ConfigDocument, workspaces: readonly Workspace[]): string {
-      return JSON.stringify({ workspaces })
+  // finding 2: the only route that distinguishes a by-id merge from a by-index merge is two
+  // workspaces that each carry their OWN unmodeled field, reordered.
+  it('merges each workspace onto its own raw entry by id, not by position, when reordered', () => {
+    const document = parseOrThrow(`{ "workspaces": [
+      { "id": "a", "name": "A", "path": "~/a", "fizzyBoardID": "BOARD-A" },
+      { "id": "b", "name": "B", "path": "~/b", "fizzyBoardID": "BOARD-B" }
+    ] }`)
+
+    const reordered = [...document.workspaces].reverse()
+    const written = JSON.parse(serializeConfig(document, reordered)) as {
+      workspaces: Array<Record<string, unknown>>
     }
-    const text = `{
-      "idleEviction": { "enabled": true, "foregroundIdleMinutes": 30, "outputQuietMinutes": 2 },
-      "workspaces": [
-        { "id": "a", "name": "Old Name", "path": "~/a", "fizzyBoardID": "board-1" }
-      ]
-    }`
-    const parsed = parseConfig(text, path)
-    if (!parsed.ok) throw new Error('expected parse to succeed')
-    const output = fromScratchSerialize(parsed.document, parsed.document.workspaces)
-    const written = JSON.parse(output) as Record<string, unknown>
-    expect(written.idleEviction).toBeUndefined()
-  })
 
-  it('sorts keys alphabetically at every level with two-space indent', () => {
-    const document: ConfigDocument = { raw: {}, workspaces: [] }
-    const output = serializeConfig(document, [workspace({ id: 'a', name: 'A', group: 'g' })])
-    const lines = output.split('\n')
-    expect(lines[0]).toBe('{')
-    expect(lines[1]).toBe('  "workspaces": [')
-    // "archivedAt" < "claudeCommand" < "group" < "id" < "name" < "parentID" < "path" <
-    // "plainWorktree" < "remoteCommand" alphabetically.
-    const keys = output.match(/^\s{6}"(\w+)":/gm)?.map((line) => line.trim().replace(/[":]/g, ''))
-    expect(keys).toEqual([
-      'archivedAt',
-      'claudeCommand',
-      'group',
-      'id',
-      'name',
-      'parentID',
-      'path',
-      'plainWorktree',
-      'remoteCommand',
-    ])
-  })
-
-  it('emits new-list order, not raw-file order (reorder)', () => {
-    const text = `{ "workspaces": [
-      { "id": "a", "name": "A", "path": "~/a" },
-      { "id": "b", "name": "B", "path": "~/b" }
-    ] }`
-    const parsed = parseConfig(text, path)
-    if (!parsed.ok) throw new Error('expected parse to succeed')
-    const reordered = [...parsed.document.workspaces].reverse()
-    const output = JSON.parse(serializeConfig(parsed.document, reordered)) as { workspaces: Array<{ id: string }> }
-    expect(output.workspaces.map((w) => w.id)).toEqual(['b', 'a'])
+    expect(written.workspaces.map((w) => w.id)).toEqual(['b', 'a'])
+    expect(written.workspaces.find((w) => w.id === 'a')?.fizzyBoardID).toBe('BOARD-A')
+    expect(written.workspaces.find((w) => w.id === 'b')?.fizzyBoardID).toBe('BOARD-B')
   })
 
   it('drops a raw entry whose id is absent from the new list (delete)', () => {
-    const text = `{ "workspaces": [
+    const document = parseOrThrow(`{ "workspaces": [
       { "id": "a", "name": "A", "path": "~/a" },
       { "id": "b", "name": "B", "path": "~/b" }
-    ] }`
-    const parsed = parseConfig(text, path)
-    if (!parsed.ok) throw new Error('expected parse to succeed')
-    const kept = parsed.document.workspaces.filter((w) => w.id !== 'b')
-    const output = JSON.parse(serializeConfig(parsed.document, kept)) as { workspaces: Array<{ id: string }> }
+    ] }`)
+    const kept = document.workspaces.filter((w) => w.id !== 'b')
+    const output = JSON.parse(serializeConfig(document, kept)) as { workspaces: Array<{ id: string }> }
     expect(output.workspaces.map((w) => w.id)).toEqual(['a'])
   })
 
-  it('emits only typed fields for a workspace with no matching raw entry (add)', () => {
+  it('emits only the required fields plus whatever is non-default for a workspace with no matching raw entry (add)', () => {
     const document: ConfigDocument = { raw: {}, workspaces: [] }
     const output = JSON.parse(serializeConfig(document, [workspace({ id: 'new' })])) as {
       workspaces: Array<Record<string, unknown>>
     }
-    expect(output.workspaces).toEqual([
-      {
-        id: 'new',
-        name: 'new',
-        path: '~/new',
-        parentID: null,
-        group: null,
-        archivedAt: null,
-        plainWorktree: false,
-        claudeCommand: null,
-        remoteCommand: null,
-      },
-    ])
+    expect(output.workspaces).toEqual([{ id: 'new', name: 'new', path: '~/new' }])
   })
 
-  it('never writes displayPath', () => {
-    const document: ConfigDocument = { raw: {}, workspaces: [] }
-    const withDisplayPath: Workspace = { ...workspace({ id: 'a' }), displayPath: '~/a' }
+  // finding 3: displayPath is never on the typed-field write path, so the only way to prove
+  // this line does anything is a stale one already sitting in the raw entry.
+  it('never writes displayPath, including a stale one already in the raw entry', () => {
+    const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a" } ] }')
+    ;(document.raw.workspaces as Array<Record<string, unknown>>)[0]!.displayPath = '~/stale/a'
+    const withDisplayPath: Workspace = { ...document.workspaces[0]!, displayPath: '~/a' }
     const output = JSON.parse(serializeConfig(document, [withDisplayPath])) as {
       workspaces: Array<Record<string, unknown>>
     }
     expect(output.workspaces[0]).not.toHaveProperty('displayPath')
   })
 
-  it('writes archivedAt as a number, converting a tolerated string', () => {
-    const document: ConfigDocument = { raw: {}, workspaces: [] }
-    const output = JSON.parse(serializeConfig(document, [workspace({ id: 'a', archivedAt: 810644285.5 })])) as {
+  // finding 7: no fixture anywhere else has a nested object or an object-in-array with
+  // out-of-order keys, so sorting that skips recursion into plain objects (only arrays) was
+  // undetected. `commands` is unmodeled (not part of `Workspace`), so it survives the merge
+  // untouched and still passes through the final sort.
+  it('sorts keys at every level, including nested objects and objects inside arrays', () => {
+    const document = parseOrThrow(`{
+      "zeta": 1,
+      "idleEviction": { "outputQuietMinutes": 2, "enabled": true, "foregroundIdleMinutes": 30 },
+      "workspaces": [
+        { "id": "a", "name": "A", "path": "~/a",
+          "commands": [ { "shortcut": null, "name": "Build", "command": "npm run build" } ] }
+      ]
+    }`)
+    const output = JSON.parse(serializeConfig(document, document.workspaces)) as Record<string, unknown>
+
+    expect(Object.keys(output)).toEqual(['idleEviction', 'workspaces', 'zeta'])
+    expect(Object.keys(output.idleEviction as Record<string, unknown>)).toEqual([
+      'enabled',
+      'foregroundIdleMinutes',
+      'outputQuietMinutes',
+    ])
+    const ws = (output.workspaces as Array<Record<string, unknown>>)[0]!
+    expect(Object.keys(ws)).toEqual(['commands', 'id', 'name', 'path'])
+    const command = (ws.commands as Array<Record<string, unknown>>)[0]!
+    expect(Object.keys(command)).toEqual(['command', 'name', 'shortcut'])
+  })
+
+  // finding 10: a raw entry the parser would never itself produce (a hand-built document), so
+  // the `typeof id === 'string'` guard must be what keeps it from being matched.
+  it('does not match a raw entry whose id is not a string', () => {
+    const document: ConfigDocument = {
+      raw: { workspaces: [{ id: 7, name: 'Old', path: '~/old', fizzyBoardID: 'GHOST' }] },
+      workspaces: [],
+    }
+    const output = JSON.parse(serializeConfig(document, [workspace({ id: '7', name: 'New' })])) as {
       workspaces: Array<Record<string, unknown>>
     }
-    expect(output.workspaces[0]?.archivedAt).toBe(810644285.5)
-    expect(typeof output.workspaces[0]?.archivedAt).toBe('number')
+    expect(output.workspaces[0]).not.toHaveProperty('fizzyBoardID')
+  })
+
+  it('ignores a raw "workspaces" that is not an array and serializes purely from the typed list', () => {
+    const document: ConfigDocument = {
+      raw: { workspaces: 42, idleEviction: { enabled: false, foregroundIdleMinutes: 30, outputQuietMinutes: 2 } },
+      workspaces: [],
+    }
+    const output = JSON.parse(serializeConfig(document, [workspace({ id: 'a' })])) as {
+      workspaces: Array<Record<string, unknown>>
+      idleEviction: unknown
+    }
+    expect(output.workspaces).toEqual([{ id: 'a', name: 'a', path: '~/a' }])
+    expect(output.idleEviction).toEqual({ enabled: false, foregroundIdleMinutes: 30, outputQuietMinutes: 2 })
+  })
+
+  // finding 8: inherent to merge-by-id, not fixed here. Ids can be hand-written slugs (survey
+  // §5), so deleting and re-adding "steward" in the same save picks up the dead row's unmodeled
+  // fields. Acceptable because within a single save an id that is present is the same
+  // workspace — there is no way to tell "recreated" from "renamed in place" from the id alone.
+  it('an added id that collides with a deleted one inherits the dead entry unmodeled fields', () => {
+    const document = parseOrThrow(
+      '{ "workspaces": [ { "id": "x", "name": "Old", "path": "~/old", "fizzyBoardID": "GHOST", "workStatus": "done" } ] }',
+    )
+    const recreated = [workspace({ id: 'x', name: 'New', path: '~/new' })]
+    const output = JSON.parse(serializeConfig(document, recreated)) as {
+      workspaces: Array<Record<string, unknown>>
+    }
+    expect(output.workspaces[0]).toEqual({
+      id: 'x',
+      name: 'New',
+      path: '~/new',
+      fizzyBoardID: 'GHOST',
+      workStatus: 'done',
+    })
+  })
+})
+
+describe('serializeConfig — merge by difference, not by overwrite (P5-R8)', () => {
+  it('serializes an unchanged workspace byte-identical to its raw entry, adding no default fields', () => {
+    const canonicalText = `{
+  "workspaces": [
+    {
+      "id": "a",
+      "name": "A",
+      "path": "~/a"
+    }
+  ]
+}`
+    const document = parseOrThrow(canonicalText)
+    const output = serializeConfig(document, document.workspaces)
+    expect(output).toBe(canonicalText)
+  })
+
+  // Trimming happens at decode time, not at write time: an unchanged field must not be
+  // rewritten even when its decoded (semantic) value differs from its raw spelling.
+  it('does not rewrite remoteCommand whitespace for an unchanged workspace (finding 12)', () => {
+    const document = parseOrThrow(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "remoteCommand": "  orb -m dev  " } ] }',
+    )
+    const output = JSON.parse(serializeConfig(document, document.workspaces)) as {
+      workspaces: Array<Record<string, unknown>>
+    }
+    expect(output.workspaces[0]?.remoteCommand).toBe('  orb -m dev  ')
+  })
+
+  it('deletes a key when a field changes to its default, instead of writing null/false', () => {
+    const document = parseOrThrow(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "group": "Work", "plainWorktree": true } ] }',
+    )
+    const cleared = document.workspaces.map((w) => ({ ...w, group: null, plainWorktree: false }))
+    const output = JSON.parse(serializeConfig(document, cleared)) as { workspaces: Array<Record<string, unknown>> }
+    expect(output.workspaces[0]).not.toHaveProperty('group')
+    expect(output.workspaces[0]).not.toHaveProperty('plainWorktree')
+  })
+
+  // P5-R9: archivedAt round-trips as a plain number, and adding it to a raw entry that never
+  // carried the key leaves every other field (here, an unrelated "group") untouched.
+  it('adds an archivedAt key without touching the rest of an otherwise-unchanged raw entry', () => {
+    const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "group": "Work" } ] }')
+    const archived = document.workspaces.map((w) => ({ ...w, archivedAt: 810644285.5 }))
+    const output = JSON.parse(serializeConfig(document, archived)) as { workspaces: Array<Record<string, unknown>> }
+    expect(output.workspaces[0]).toEqual({ id: 'a', name: 'A', path: '~/a', group: 'Work', archivedAt: 810644285.5 })
   })
 })
 
@@ -228,6 +324,14 @@ describe('the reference-date codec (P5-R2)', () => {
 
   it('converts a known reference-seconds value back to Unix ms', () => {
     expect(fromReferenceDate(0)).toBe(978_307_200_000)
+  })
+
+  // finding 13: both fixed points above sit on the reference epoch, where the additive
+  // constant is the entire answer — a constant-only stub or a sign flip on the OTHER term
+  // would still pass them. A fixed point away from zero pins the non-constant half too.
+  it('converts a fixed point well away from the reference epoch, in both directions', () => {
+    expect(toReferenceDate(1_078_307_200_000)).toBe(100_000_000)
+    expect(fromReferenceDate(100_000_000)).toBe(1_078_307_200_000)
   })
 
   it('round-trips unix milliseconds through the reference-date codec', () => {

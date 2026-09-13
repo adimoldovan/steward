@@ -116,16 +116,13 @@ function decodeWorkspace(raw: unknown): Workspace | null {
   if (rawGroup !== undefined && rawGroup !== null && typeof rawGroup !== 'string') return null
   const group = typeof rawGroup === 'string' ? rawGroup : null
 
-  // `archivedAt` is a Swift `Date?`, and `WorkspaceStore` uses the default `JSONEncoder`/
-  // `JSONDecoder` (no `dateEncodingStrategy`), which is `.deferredToDate` — a Date on disk is a
-  // bare number (seconds since 1970), not an ISO string. Phase 1 needs only presence, so the
-  // value is carried through untouched rather than parsed as a date.
-  const archivedAtType = typeof rawArchivedAt
-  if (rawArchivedAt !== undefined && rawArchivedAt !== null && archivedAtType !== 'string' && archivedAtType !== 'number') {
+  // `archivedAt` is a Swift `Date?` (`.deferredToDate` — a bare number, not an ISO string).
+  // P5-R9: only a number is accepted; any other present type fails the whole decode, same as
+  // every other wrong-typed field.
+  if (rawArchivedAt !== undefined && rawArchivedAt !== null && typeof rawArchivedAt !== 'number') {
     return null
   }
-  const archivedAt =
-    typeof rawArchivedAt === 'string' || typeof rawArchivedAt === 'number' ? rawArchivedAt : null
+  const archivedAt = typeof rawArchivedAt === 'number' ? rawArchivedAt : null
 
   if (rawPlainWorktree !== undefined && rawPlainWorktree !== null && typeof rawPlainWorktree !== 'boolean') {
     return null

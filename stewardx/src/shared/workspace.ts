@@ -5,9 +5,10 @@ export interface Workspace {
   path: string
   parentID: string | null
   group: string | null
-  // A Swift `Date?` encoded by the default `JSONEncoder` (no `dateEncodingStrategy`) is a bare
-  // number, not an ISO string — Phase 1 only tests presence, so the raw value is kept as-is.
-  archivedAt: string | number | null
+  // A Swift `Date?` encoded by the default `JSONEncoder` (`.deferredToDate`) is a bare number
+  // of reference-date seconds, never an ISO string. P5-R9: refused at parse if it is anything
+  // else, so this field is narrower than the on-disk JSON type it comes from.
+  archivedAt: number | null
   // `Bool?`, absent reads as false (Steward/Models/Workspace.swift:123).
   plainWorktree: boolean
   // Absent reads as null (Steward/Models/Workspace.swift).

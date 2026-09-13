@@ -25,10 +25,11 @@ export function fromReferenceDate(referenceSeconds: number): number {
 }
 
 /**
- * Unlike `decodeConfig.ts`'s `decodeWorkspace`, an entry this cannot decode is a load error
- * (a string), not `null` — P5-R7: a dropped row here would delete the workspace from the user's
- * file on the next save, which was safe for Phase 1's read-only use and is not safe once
- * `configFile.ts` writes.
+ * Field-by-field decode, same shape as `decodeConfig.ts:96-148`'s `decodeWorkspace` — that
+ * copy is left alone per the brief, but the two must be kept in sync until it is retired.
+ * Unlike it, an entry this cannot decode is a load error (a string), not `null` — P5-R7: a
+ * dropped row here would delete the workspace from the user's file on the next save, which was
+ * safe for Phase 1's read-only use and is not safe once `configFile.ts` writes.
  */
 function decodeWorkspace(raw: unknown, index: number, path: string): Workspace | string {
   const fail = (detail: string): string => `Could not parse ${path}: workspace at index ${index} ${detail}`
@@ -63,11 +64,12 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
   }
   const group = typeof rawGroup === 'string' ? rawGroup : null
 
-  const archivedAtType = typeof rawArchivedAt
-  if (rawArchivedAt !== undefined && rawArchivedAt !== null && archivedAtType !== 'string' && archivedAtType !== 'number') {
-    return fail(`"${id}" has an "archivedAt" that is neither a string nor a number`)
+  // P5-R9: a Swift `Date?` (`.deferredToDate`) is a bare number, never a string — even a
+  // well-formed ISO date fails the whole decode, same as every other wrong-typed field.
+  if (rawArchivedAt !== undefined && rawArchivedAt !== null && typeof rawArchivedAt !== 'number') {
+    return fail(`"${id}" has a non-number "archivedAt"`)
   }
-  const archivedAt = typeof rawArchivedAt === 'string' || typeof rawArchivedAt === 'number' ? rawArchivedAt : null
+  const archivedAt = typeof rawArchivedAt === 'number' ? rawArchivedAt : null
 
   if (rawPlainWorktree !== undefined && rawPlainWorktree !== null && typeof rawPlainWorktree !== 'boolean') {
     return fail(`"${id}" has a non-boolean "plainWorktree"`)
@@ -86,6 +88,11 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
   const remoteCommand = trimmedRemoteCommand === '' ? null : trimmedRemoteCommand
 
   return { id, name, path: workspacePath, parentID, group, archivedAt, plainWorktree, claudeCommand, remoteCommand }
+}
+
+function decodeWorkspaceOrNull(raw: unknown): Workspace | null {
+  const decoded = decodeWorkspace(raw, 0, '')
+  return typeof decoded === 'string' ? null : decoded
 }
 
 /**
@@ -142,10 +149,63 @@ function sortKeysDeep(value: unknown): unknown {
   return value
 }
 
+type OptionalField = 'parentID' | 'group' | 'archivedAt' | 'plainWorktree' | 'claudeCommand' | 'remoteCommand'
+
+/** Swift's synthesized `Encodable` uses `encodeIfPresent`: a nil/false optional is omitted. */
+const OPTIONAL_FIELD_DEFAULTS: Record<OptionalField, string | number | boolean | null> = {
+  parentID: null,
+  group: null,
+  archivedAt: null,
+  plainWorktree: false,
+  claudeCommand: null,
+  remoteCommand: null,
+}
+
+const OPTIONAL_FIELDS = Object.keys(OPTIONAL_FIELD_DEFAULTS) as OptionalField[]
+
+/** A workspace with no raw entry: only the required fields plus whatever isn't at its default. */
+function encodeWorkspaceFields(workspace: Workspace): Record<string, unknown> {
+  const fields: Record<string, unknown> = { id: workspace.id, name: workspace.name, path: workspace.path }
+  for (const key of OPTIONAL_FIELDS) {
+    if (workspace[key] !== OPTIONAL_FIELD_DEFAULTS[key]) fields[key] = workspace[key]
+  }
+  return fields
+}
+
+/**
+ * P5-R8: merge by difference, not by overwrite. The raw entry is decoded back to a `Workspace`
+ * and compared field by field against the new one; a field that didn't change is left exactly
+ * as the raw entry had it (present or absent, trimmed or not), and a field that changed to its
+ * default has its key deleted rather than written as `null`/`false` — matching what
+ * `encodeIfPresent` does on the Swift side. A workspace nobody touched serializes byte-identical
+ * to its raw entry.
+ */
+function mergeWorkspace(rawEntry: Record<string, unknown> | undefined, workspace: Workspace): Record<string, unknown> {
+  if (rawEntry === undefined) return encodeWorkspaceFields(workspace)
+
+  const baseline = decodeWorkspaceOrNull(rawEntry)
+  const merged: Record<string, unknown> = { ...rawEntry }
+  merged.id = workspace.id
+  merged.name = workspace.name
+  merged.path = workspace.path
+
+  for (const key of OPTIONAL_FIELDS) {
+    const newValue = workspace[key]
+    if (baseline !== null && newValue === baseline[key]) continue
+    if (newValue === OPTIONAL_FIELD_DEFAULTS[key]) delete merged[key]
+    else merged[key] = newValue
+  }
+
+  // Never part of the on-disk shape (`workspace.ts`) — stamped by the main-process bridge.
+  delete merged.displayPath
+  return merged
+}
+
 /**
  * P5-R1: never delete a field StewardX does not model. Each workspace is merged by id onto a
  * copy of its raw entry (index alignment breaks on reorder/delete/add), and every other
- * top-level key of `document.raw` — e.g. `idleEviction` — survives untouched.
+ * top-level key of `document.raw` — e.g. `idleEviction` — survives untouched. A raw entry whose
+ * id is absent from the new list is simply never visited, which is what a delete is.
  *
  * Formatting matches Steward's `[.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]`
  * (survey-store §1): keys sorted alphabetically at every level, two-space indent.
@@ -162,23 +222,7 @@ export function serializeConfig(document: ConfigDocument, workspaces: readonly W
     }
   }
 
-  const serializedWorkspaces = workspaces.map((workspace) => {
-    const merged: Record<string, unknown> = { ...rawByID.get(workspace.id) }
-    merged.id = workspace.id
-    merged.name = workspace.name
-    merged.path = workspace.path
-    merged.parentID = workspace.parentID
-    merged.group = workspace.group
-    merged.plainWorktree = workspace.plainWorktree
-    merged.claudeCommand = workspace.claudeCommand
-    merged.remoteCommand = workspace.remoteCommand
-    // P5-R2: on-disk `archivedAt` is a number of reference-date seconds. `Workspace.archivedAt`
-    // tolerates a string on read (Phase 1); write only the number.
-    merged.archivedAt = workspace.archivedAt === null ? null : Number(workspace.archivedAt)
-    // Never part of the on-disk shape (`workspace.ts`) — stamped by the main-process bridge.
-    delete merged.displayPath
-    return merged
-  })
+  const serializedWorkspaces = workspaces.map((workspace) => mergeWorkspace(rawByID.get(workspace.id), workspace))
 
   const output: Record<string, unknown> = { ...document.raw, workspaces: serializedWorkspaces }
   return JSON.stringify(sortKeysDeep(output), null, 2)
