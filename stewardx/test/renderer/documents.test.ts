@@ -134,6 +134,7 @@ function stubApi(overrides: Partial<StewardXApi['files']> = {}): StewardXApi {
       gitRepos: () => Promise.resolve([]),
       mutate: () => Promise.resolve({ outcome: 'refused' }),
       confirmRemove: () => Promise.resolve(false),
+      onSelect: () => () => {},
       onChanged: () => () => {},
     },
     uiState: {

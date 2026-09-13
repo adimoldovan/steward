@@ -228,3 +228,12 @@
   font-size: 11px;
   color: var(--vscode-descriptionForeground);
 }
+
+/* The insertion line for a row drag: one edge, drawn inside the row so nothing reflows mid-drag. */
+.sidebar-row--drop-above {
+  box-shadow: inset 0 2px 0 0 var(--vscode-focusBorder);
+}
+
+.sidebar-row--drop-below {
+  box-shadow: inset 0 -2px 0 0 var(--vscode-focusBorder);
+}

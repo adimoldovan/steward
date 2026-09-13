@@ -5,6 +5,7 @@ import type { MenuChannel } from '../../src/shared/menu.ts'
 import type { TerminalState } from '../../src/shared/session.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
+import type { Mutation, MutateOutcome } from '../../src/shared/workspaceMutate.ts'
 
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
@@ -61,15 +62,18 @@ function stubApi(overrides: {
   gitRepos?: () => Promise<string[]>
   collapsedGroups?: () => Promise<string[]>
   onChanged?: (cb: () => void) => () => void
+  onSelect?: (cb: (id: string) => void) => () => void
+  mutate?: (mutation: Mutation) => Promise<MutateOutcome>
 }): StewardXApi {
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     workspaces: {
       read: overrides.read ?? (() => Promise.resolve({ ok: true, workspaces: [] })),
       gitRepos: overrides.gitRepos ?? (() => Promise.resolve([])),
-      mutate: () => Promise.resolve({ outcome: 'refused' }),
+      mutate: overrides.mutate ?? (() => Promise.resolve({ outcome: 'refused' })),
       confirmRemove: () => Promise.resolve(false),
       onChanged: overrides.onChanged ?? (() => () => {}),
+      onSelect: overrides.onSelect ?? (() => () => {}),
     },
     uiState: {
       collapsedGroups: overrides.collapsedGroups ?? (() => Promise.resolve([])),
@@ -659,6 +663,246 @@ describe('overlapping loads', () => {
     await second
 
     expect(rowLabels(sidebar)).toEqual(['newer'])
+    sidebar.dispose()
+  })
+})
+
+const ROW_HEIGHT = 20
+
+function rowElements(sidebar: SidebarView): HTMLElement[] {
+  return [...sidebar.el.querySelectorAll('.sidebar-row')] as HTMLElement[]
+}
+
+/** happy-dom lays nothing out, so every row is 0×0 — the drag reads `getBoundingClientRect`. */
+function stubRects(sidebar: SidebarView): void {
+  rowElements(sidebar).forEach((row, index) => {
+    const top = index * ROW_HEIGHT
+    row.getBoundingClientRect = () =>
+      ({ top, height: ROW_HEIGHT, bottom: top + ROW_HEIGHT, left: 0, right: 0, width: 200, x: 0, y: top }) as DOMRect
+  })
+}
+
+/** A whole gesture: press on row `from`, hover the named half of row `over`, release there. */
+function dragRow(sidebar: SidebarView, from: number, over: number, half: 'top' | 'bottom'): void {
+  const rows = rowElements(sidebar)
+  const clientY = over * ROW_HEIGHT + (half === 'top' ? 4 : ROW_HEIGHT - 4)
+  rows[from]!.dispatchEvent(new MouseEvent('dragstart', { bubbles: true }))
+  rows[over]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY }))
+  rows[over]!.dispatchEvent(new MouseEvent('drop', { bubbles: true, clientY }))
+}
+
+async function sidebarWith(
+  workspaces: Workspace[],
+  mutations: Mutation[],
+  onSelect: (workspace: Workspace | null) => void = () => {},
+): Promise<SidebarView> {
+  vi.stubGlobal(
+    'stewardx',
+    stubApi({
+      read: () => Promise.resolve({ ok: true, workspaces }),
+      mutate: (mutation) => {
+        mutations.push(mutation)
+        return Promise.resolve({ outcome: 'written' as const })
+      },
+    }),
+  )
+  const sidebar = newSidebar(onSelect)
+  await sidebar.ready
+  stubRects(sidebar)
+  return sidebar
+}
+
+describe('SidebarView reordering', () => {
+  const three = [
+    workspace({ id: 'a', name: 'a', path: '~/a' }),
+    workspace({ id: 'b', name: 'b', path: '~/b' }),
+    workspace({ id: 'c', name: 'c', path: '~/c' }),
+  ]
+
+  it('makes workspace rows draggable, and group and worktree rows not', async () => {
+    const sidebar = await sidebarWith(
+      [
+        workspace({ id: 'a', name: 'a', group: 'Work' }),
+        workspace({ id: 'a1', name: 'a1', path: '~/a/1', parentID: 'a' }),
+      ],
+      [],
+    )
+
+    expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual([null, 'true', null])
+    sidebar.dispose()
+  })
+
+  // P5-R24: an order resolved against a filtered list anchors to rows that are not all rendered,
+  // and would write a wrong order into the file Steward reads.
+  it('refuses the gesture entirely while the active-only filter is on', async () => {
+    const mutations: Mutation[] = []
+    const sidebar = await sidebarWith(three, mutations)
+
+    // Running, so the filter keeps every row on screen: the refusal is the draggability, not the
+    // rows disappearing.
+    pushState({ running: ['a', 'b', 'c'], attention: [] })
+    sidebar.setShowActiveOnly(true)
+    stubRects(sidebar)
+    expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual([null, null, null])
+
+    dragRow(sidebar, 2, 0, 'top')
+    expect(mutations).toEqual([])
+    sidebar.dispose()
+  })
+
+  it('refuses the gesture entirely after a failed read', async () => {
+    const mutations: Mutation[] = []
+    let ok = true
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () =>
+          Promise.resolve(ok ? { ok: true as const, workspaces: three } : { ok: false as const, error: 'broken' }),
+        mutate: (mutation) => {
+          mutations.push(mutation)
+          return Promise.resolve({ outcome: 'written' as const })
+        },
+      }),
+    )
+    const sidebar = newSidebar()
+    await sidebar.ready
+    stubRects(sidebar)
+    expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual(['true', 'true', 'true'])
+
+    // The rows stay — the last good list is still rendered under the banner — but nothing may move.
+    ok = false
+    await sidebar.load()
+    stubRects(sidebar)
+    expect(sidebar.el.querySelector('.sidebar-banner')).not.toBeNull()
+    expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual([null, null, null])
+
+    dragRow(sidebar, 2, 0, 'top')
+    expect(mutations).toEqual([])
+    sidebar.dispose()
+  })
+
+  it('sends exactly one moveRoots, with the ids, anchor and group resolveDrop returned', async () => {
+    const mutations: Mutation[] = []
+    const sidebar = await sidebarWith(
+      [
+        workspace({ id: 'a', name: 'a', group: 'Work' }),
+        workspace({ id: 'b', name: 'b', path: '~/b' }),
+        workspace({ id: 'c', name: 'c', path: '~/c' }),
+      ],
+      mutations,
+    )
+
+    // Rows: [Work header, a, b, c]. Dropping c above b puts it in Work, in front of b.
+    dragRow(sidebar, 3, 2, 'top')
+
+    expect(mutations).toEqual([{ op: 'moveRoots', ids: ['c'], beforeID: 'b', group: 'Work' }])
+    sidebar.dispose()
+  })
+
+  it('takes the insertion point from which half of the row the pointer is over', async () => {
+    const mutations: Mutation[] = []
+    const sidebar = await sidebarWith(three, mutations)
+
+    dragRow(sidebar, 0, 2, 'top')
+    dragRow(sidebar, 0, 2, 'bottom')
+
+    expect(mutations).toEqual([
+      { op: 'moveRoots', ids: ['a'], beforeID: 'c', group: null },
+      { op: 'moveRoots', ids: ['a'], beforeID: null, group: null },
+    ])
+    sidebar.dispose()
+  })
+
+  it('writes nothing for a zero-distance drag', async () => {
+    const mutations: Mutation[] = []
+    const sidebar = await sidebarWith(three, mutations)
+
+    dragRow(sidebar, 1, 1, 'top')
+    dragRow(sidebar, 1, 1, 'bottom')
+
+    expect(mutations).toEqual([])
+    sidebar.dispose()
+  })
+
+  it('draws one insertion line while the drop is resolvable, and none while it is not', async () => {
+    const sidebar = await sidebarWith(three, [])
+    const rows = rowElements(sidebar)
+
+    rows[0]!.dispatchEvent(new MouseEvent('dragstart', { bubbles: true }))
+    rows[2]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY: 2 * ROW_HEIGHT + 4 }))
+    expect(sidebar.el.querySelectorAll('.sidebar-row--drop-above, .sidebar-row--drop-below')).toHaveLength(1)
+    expect(rows[2]!.classList.contains('sidebar-row--drop-above')).toBe(true)
+
+    // Back over its own gap, which resolves to nothing.
+    rows[0]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY: 4 }))
+    expect(sidebar.el.querySelectorAll('.sidebar-row--drop-above, .sidebar-row--drop-below')).toHaveLength(0)
+    sidebar.dispose()
+  })
+})
+
+describe('SidebarView selection pushed from the main process', () => {
+  async function sidebarWithPush(
+    workspaces: Workspace[],
+    onSelect: (workspace: Workspace | null) => void,
+  ): Promise<{ sidebar: SidebarView; push: (id: string) => void }> {
+    let handler: ((id: string) => void) | null = null
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () => Promise.resolve({ ok: true, workspaces }),
+        onSelect: (cb) => {
+          handler = cb
+          return () => {
+            handler = null
+          }
+        },
+      }),
+    )
+    const sidebar = newSidebar(onSelect)
+    await sidebar.ready
+    return { sidebar, push: (id: string) => handler?.(id) }
+  }
+
+  it('selects the pushed row', async () => {
+    const onSelect = vi.fn()
+    const { sidebar, push } = await sidebarWithPush(
+      [workspace({ id: 'a', name: 'a' }), workspace({ id: 'b', name: 'b', path: '~/b' })],
+      onSelect,
+    )
+
+    push('b')
+    await tick()
+
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }))
+    expect(sidebar.el.querySelectorAll('.sidebar-row--selected')).toHaveLength(1)
+    sidebar.dispose()
+  })
+
+  it('ignores a push naming an id it does not have', async () => {
+    const onSelect = vi.fn()
+    const { sidebar, push } = await sidebarWithPush([workspace({ id: 'a', name: 'a' })], onSelect)
+
+    push('nope')
+    await tick()
+
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(sidebar.el.querySelectorAll('.sidebar-row--selected')).toHaveLength(0)
+    sidebar.dispose()
+  })
+
+  // An archived workspace is in the list but has no row, so selecting it would leave the workspace
+  // column rendering something the sidebar does not show.
+  it('ignores a push naming an archived workspace', async () => {
+    const onSelect = vi.fn()
+    const { sidebar, push } = await sidebarWithPush(
+      [workspace({ id: 'a', name: 'a' }), workspace({ id: 'b', name: 'b', path: '~/b', archivedAt: 810644285 })],
+      onSelect,
+    )
+
+    push('b')
+    await tick()
+
+    expect(onSelect).not.toHaveBeenCalled()
     sidebar.dispose()
   })
 })

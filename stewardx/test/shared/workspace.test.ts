@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  abbreviateTilde,
   expandTilde,
   hasFolderSharingChild,
   isArchived,
@@ -84,6 +85,33 @@ describe('expandTilde', () => {
   it('is idempotent, so expanding an already-expanded path changes nothing', () => {
     expect(expandTilde(expandTilde('~/projects/w', home), home)).toBe('/Users/adi/projects/w')
     expect(expandTilde(expandTilde('~', home), home)).toBe('/Users/adi')
+  })
+})
+
+describe('abbreviateTilde', () => {
+  const home = '/Users/adi'
+
+  it('abbreviates the home directory itself', () => {
+    expect(abbreviateTilde('/Users/adi', home)).toBe('~')
+  })
+
+  it('abbreviates a path under the home directory', () => {
+    expect(abbreviateTilde('/Users/adi/code/steward', home)).toBe('~/code/steward')
+  })
+
+  // The `/` in the prefix test is the whole of this: another user whose name merely starts with
+  // this one's would otherwise be written as a path inside this one's home.
+  it('leaves a path that only shares the prefix absolute', () => {
+    expect(abbreviateTilde('/Users/adiX/y', home)).toBe('/Users/adiX/y')
+  })
+
+  it('leaves a path outside the home directory untouched', () => {
+    expect(abbreviateTilde('/opt/notes', home)).toBe('/opt/notes')
+  })
+
+  it('round-trips with expandTilde', () => {
+    expect(expandTilde(abbreviateTilde('/Users/adi/code/steward', home), home)).toBe('/Users/adi/code/steward')
+    expect(expandTilde(abbreviateTilde('/Users/adi', home), home)).toBe('/Users/adi')
   })
 })
 

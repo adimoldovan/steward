@@ -66,6 +66,7 @@ function stubApi(read: () => Promise<Awaited<ReturnType<StewardXApi['workspaces'
         return Promise.resolve(spies.outcome)
       },
       confirmRemove: (id: string) => spies.confirmRemove(id),
+      onSelect: () => () => {},
       onChanged: () => () => {},
     },
     uiState: {

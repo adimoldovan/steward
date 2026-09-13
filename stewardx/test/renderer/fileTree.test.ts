@@ -52,6 +52,7 @@ function stubApi(tree: Tree, list?: (workspaceID: string, dirPath: string) => Pr
       gitRepos: () => Promise.resolve([]),
       mutate: () => Promise.resolve({ outcome: 'refused' }),
       confirmRemove: () => Promise.resolve(false),
+      onSelect: () => () => {},
       onChanged: () => () => {},
     },
     uiState: {

@@ -74,7 +74,7 @@ describe('groupHeaderRow', () => {
 describe('workspaceRow', () => {
   it('shows the name and path, and the name-style class', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
     expect(row.el.textContent).toContain('steward')
     expect(row.el.textContent).toContain('~/code/steward')
     expect(row.el.querySelector('.name-idle')).not.toBeNull()
@@ -87,14 +87,14 @@ describe('workspaceRow', () => {
       workspace: workspace({ path: '/Users/adi/code/steward', displayPath: '~/code/steward' }),
       id: 'a',
     }
-    const row = workspaceRow(item, { selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
     expect(row.el.textContent).toContain('~/code/steward')
     expect(row.el.textContent).not.toContain('/Users/adi/code/steward')
   })
 
   it('shows the git badge only when the workspace is a git repo', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { selected: false, isGitRepo: true, style: 'running', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: true, style: 'running', onSelect: vi.fn(), onContextMenu: vi.fn() })
     expect(row.el.querySelector('.codicon-source-control')).not.toBeNull()
     expect(row.el.querySelector('.name-running')).not.toBeNull()
   })
@@ -102,21 +102,21 @@ describe('workspaceRow', () => {
   it('calls onSelect when clicked', () => {
     const onSelect = vi.fn()
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn() })
     row.el.dispatchEvent(new Event('click', { bubbles: true }))
     expect(onSelect).toHaveBeenCalledOnce()
   })
 
   it('is focusable via keyboard', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
     expect(row.el.getAttribute('tabindex')).toBe('0')
   })
 
   it('calls onSelect on Enter and Space', () => {
     const onSelect = vi.fn()
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn() })
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
     expect(onSelect).toHaveBeenCalledTimes(2)

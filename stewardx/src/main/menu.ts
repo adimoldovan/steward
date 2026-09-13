@@ -53,6 +53,9 @@ export function menuTemplate(
     {
       label: 'File',
       submenu: [
+        // Handled entirely in the main process, like Re-import below — see `main.ts`.
+        { label: 'Add Workspace…', accelerator: 'Cmd+N', click: sends('menu:addWorkspace') },
+        { type: 'separator' },
         { label: 'Save', accelerator: 'Cmd+S', click: sends('menu:save') },
         { type: 'separator' },
         // No accelerator: rare and destructive, and the trailing ellipsis says it asks before it

@@ -4,6 +4,7 @@ import type { GitRepoIDStore } from './gitRepoIDs.ts'
 import { openNamePrompt } from './namePrompt.ts'
 import { groupMenuEntries, workspaceMenuEntries, worktreeMenuEntries, type RowMenuActions } from './sidebarMenus.ts'
 import { groupHeaderRow, workspaceRow, worktreeRow } from './sidebarRows.ts'
+import { insertionIndex, resolveDrop } from '../shared/sidebarDrop.ts'
 import { buildSidebarItems, selectableRowIDs, type SidebarItem } from '../shared/sidebarItems.ts'
 import { names, togglingCollapse } from '../shared/grouping.ts'
 import { neighbor, type Direction } from '../shared/navigation.ts'
@@ -38,6 +39,10 @@ export class SidebarView implements View {
   private disposed = false
   /** Whether the last read parsed. Every mutating menu item is absent while it did not (P5-R19). */
   private canMutate = true
+  private showActiveOnly = false
+  /** The row the drag started on, as an index into `items`. */
+  private dragFrom: number | null = null
+  private dropLineEl: HTMLElement | null = null
   /** Only the newest `load()` may render: two `config:changed` events in a row start two, and the
    * first can resolve last (Task 4 review). */
   private loadGeneration = 0
@@ -50,7 +55,14 @@ export class SidebarView implements View {
     private readonly onSelect: (workspace: Workspace | null) => void,
     gitRepos: GitRepoIDStore,
   ) {
-    this.listEl = h('div', { class: 'sidebar-list' })
+    this.listEl = h('div', {
+      class: 'sidebar-list',
+      onDragstart: (event: Event) => this.onDragStart(event),
+      onDragover: (event: Event) => this.onDragOver(event),
+      onDrop: (event: Event) => this.onDrop(event),
+      onDragend: () => this.setDropLine(null),
+      onDragleave: (event: Event) => this.onDragLeave(event),
+    })
     this.el = h('div', { class: 'sidebar' }, this.listEl)
     this.gitRepoIDs = gitRepos.ids
     this.disposers.push(
@@ -58,6 +70,7 @@ export class SidebarView implements View {
       window.stewardx.menu.on('menu:selectNext', () => this.step('next')),
       window.stewardx.terminals.onState(this.onTerminalState),
       window.stewardx.workspaces.onChanged(() => void this.load()),
+      window.stewardx.workspaces.onSelect((id) => void this.selectFromMain(id)),
       gitRepos.subscribe((ids) => {
         this.gitRepoIDs = ids
         this.rebuild()
@@ -174,6 +187,7 @@ export class SidebarView implements View {
       item.id === this.selection,
       nameStyle(item.id, this.runningWorkspaceIDs, this.attentionWorkspaceIDs),
       this.gitRepoIDs.has(item.id),
+      this.canDrag(),
     ]
     return JSON.stringify(parts)
   }
@@ -193,7 +207,14 @@ export class SidebarView implements View {
     // was built, and the menu has to be built from the current one.
     const onContextMenu = (event: MouseEvent) => this.openRowMenu(item.id, event)
     return item.kind === 'workspace'
-      ? workspaceRow(item, { selected, style, onSelect, onContextMenu, isGitRepo: this.gitRepoIDs.has(item.id) })
+      ? workspaceRow(item, {
+          selected,
+          style,
+          onSelect,
+          onContextMenu,
+          isGitRepo: this.gitRepoIDs.has(item.id),
+          draggable: this.canDrag(),
+        })
       : worktreeRow(item, { selected, style, onSelect, onContextMenu })
   }
 
@@ -206,7 +227,7 @@ export class SidebarView implements View {
     const items = buildSidebarItems({
       workspaces: this.workspaces,
       selection: this.selection,
-      showActiveOnly: false,
+      showActiveOnly: this.showActiveOnly,
       runningWorkspaceIDs: this.runningWorkspaceIDs,
       attentionWorkspaceIDs: this.attentionWorkspaceIDs,
       collapsedGroups: this.collapsedGroups,
@@ -233,6 +254,105 @@ export class SidebarView implements View {
       index += 1
     }
     this.rows = next
+  }
+
+  /**
+   * The active-only filter, which nothing toggles yet — Steward's own button is a later task. It
+   * lives here rather than as a `rebuild()` constant because reordering has to be refused while it
+   * is on (P5-R24).
+   */
+  setShowActiveOnly(on: boolean): void {
+    this.showActiveOnly = on
+    this.rebuild()
+  }
+
+  /**
+   * P5-R24: a drop resolved against a filtered list anchors to rows that are not all rendered, and
+   * a list that would not parse cannot be written at all. Steward refuses the gesture outright in
+   * both cases rather than trying to correct the result.
+   */
+  private canDrag(): boolean {
+    return this.canMutate && !this.showActiveOnly
+  }
+
+  /** The row element under `target`, and its index into `items` — which is also its DOM position. */
+  private rowAt(target: EventTarget | null): { el: HTMLElement; index: number } | null {
+    if (!(target instanceof Element)) return null
+    const el = target.closest('.sidebar-row')
+    if (!(el instanceof HTMLElement) || el.parentElement !== this.listEl) return null
+    const index = [...this.listEl.children].indexOf(el)
+    return index === -1 ? null : { el, index }
+  }
+
+  private onDragStart(event: Event): void {
+    const row = this.rowAt(event.target)
+    if (!this.canDrag() || row === null || this.items[row.index]?.kind !== 'workspace') {
+      event.preventDefault()
+      return
+    }
+    this.dragFrom = row.index
+    // Read off the event rather than through `instanceof DragEvent`, which happy-dom does not define.
+    const transfer = (event as DragEvent).dataTransfer
+    if (transfer) {
+      transfer.effectAllowed = 'move'
+      transfer.setData('text/plain', this.items[row.index]!.id)
+    }
+  }
+
+  /** `to` from the pointer, and nothing else — every rule about the drop lives in `resolveDrop`. */
+  private insertionFor(event: Event): number | null {
+    const row = this.rowAt(event.target)
+    if (row === null || !(event instanceof MouseEvent)) return null
+    return insertionIndex(row.index, row.el.getBoundingClientRect(), event.clientY)
+  }
+
+  private onDragOver(event: Event): void {
+    if (this.dragFrom === null) return
+    const to = this.insertionFor(event)
+    if (to === null) return
+    // Without this the drop event never fires: the default is "reject".
+    event.preventDefault()
+    const transfer = (event as DragEvent).dataTransfer
+    if (transfer) transfer.dropEffect = 'move'
+    this.setDropLine(resolveDrop(this.items, [this.dragFrom], to) === null ? null : to)
+  }
+
+  private onDragLeave(event: Event): void {
+    if (event.target === this.listEl) this.setDropLine(null)
+  }
+
+  private onDrop(event: Event): void {
+    const from = this.dragFrom
+    this.dragFrom = null
+    this.setDropLine(null)
+    if (from === null) return
+    const to = this.insertionFor(event)
+    if (to === null) return
+    event.preventDefault()
+    const move = resolveDrop(this.items, [from], to)
+    if (move === null) return
+    this.mutate({ op: 'moveRoots', ids: [...move.ids], beforeID: move.before, group: move.group })
+  }
+
+  /** One line, drawn on the row the block would land in front of — or under the last row, appending. */
+  private setDropLine(to: number | null): void {
+    this.dropLineEl?.classList.remove('sidebar-row--drop-above', 'sidebar-row--drop-below')
+    this.dropLineEl = null
+    if (to === null) return
+    const above = to < this.listEl.children.length
+    const el = this.listEl.children[above ? to : this.listEl.children.length - 1]
+    if (!(el instanceof HTMLElement)) return
+    el.classList.add(above ? 'sidebar-row--drop-above' : 'sidebar-row--drop-below')
+    this.dropLineEl = el
+  }
+
+  private async selectFromMain(id: string): Promise<void> {
+    // Re-read first: the write that produced this id broadcast `config:changed` a tick ago, and
+    // the load it started has not landed yet — so the row would not be found.
+    await this.load()
+    const workspace = this.workspaces.find((candidate) => candidate.id === id)
+    if (workspace === undefined || isArchived(workspace)) return
+    this.select(id)
   }
 
   private mutate(mutation: Mutation): void {
@@ -324,6 +444,7 @@ export class SidebarView implements View {
 
   dispose(): void {
     this.disposed = true
+    this.setDropLine(null)
     this.closeCurrentOverlay()
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0

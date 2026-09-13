@@ -12,5 +12,6 @@ export type MenuChannel =
   | 'menu:closeTab'
   | 'menu:toggleFileTree'
   | 'menu:toggleWordWrap'
+  | 'menu:addWorkspace'
   | 'menu:reimportFromSteward'
   | 'menu:showArchived'

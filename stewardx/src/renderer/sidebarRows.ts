@@ -52,6 +52,8 @@ export function groupHeaderRow(
 
 export interface WorkspaceRowOptions {
   selected: boolean
+  /** Off entirely when reordering is refused (P5-R24); the handlers live on the list, not the row. */
+  draggable: boolean
   isGitRepo: boolean
   style: NameStyle
   onSelect: () => void
@@ -66,6 +68,7 @@ export function workspaceRow(
     'div',
     {
       class: `sidebar-row sidebar-row--workspace${options.selected ? ' sidebar-row--selected' : ''}`,
+      draggable: options.draggable,
       role: 'button',
       tabindex: 0,
       onClick: options.onSelect,

@@ -52,6 +52,17 @@ export function expandTilde(path: string, home: string): string {
   return path
 }
 
+/**
+ * The inverse of `expandTilde`, and how a new workspace's `path` is stored (`Workspace.forFolder`).
+ * Only `home` itself and what is genuinely under it abbreviate: the `/` in the prefix test is what
+ * keeps `/Users/adiX/y` from becoming `~X/y`.
+ */
+export function abbreviateTilde(path: string, home: string): string {
+  if (home === '') return path
+  if (path === home) return '~'
+  return path.startsWith(home + '/') ? '~' + path.slice(home.length) : path
+}
+
 /** The ids of the genuine top-level workspaces — those with no `parentID`. */
 function topLevelIDs(list: readonly Workspace[]): Set<string> {
   const ids = new Set<string>()

@@ -52,6 +52,7 @@ function stubApi(workspaces: Workspace[]): StewardXApi {
         return Promise.resolve({ outcome: 'written' as const })
       },
       confirmRemove: (id: string) => harness.confirmRemove(id),
+      onSelect: () => () => {},
       onChanged: (cb: () => void) => {
         harness.changed.add(cb)
         return () => harness.changed.delete(cb)

@@ -41,6 +41,7 @@ function stubApi(stubs: Stubs): StewardXApi {
       },
       mutate: () => Promise.resolve({ outcome: 'refused' }),
       confirmRemove: () => Promise.resolve(false),
+      onSelect: () => () => {},
       onChanged: (cb: () => void) => {
         const listeners = (stubs.configChanged ??= new Set())
         listeners.add(cb)
@@ -262,6 +263,7 @@ describe('GitRepoIDStore', () => {
         },
         mutate: () => Promise.resolve({ outcome: 'refused' }),
         confirmRemove: () => Promise.resolve(false),
+        onSelect: () => () => {},
         onChanged: () => () => {},
       },
     } satisfies StewardXApi)
@@ -293,6 +295,7 @@ describe('GitRepoIDStore', () => {
           }),
         mutate: () => Promise.resolve({ outcome: 'refused' }),
         confirmRemove: () => Promise.resolve(false),
+        onSelect: () => () => {},
         onChanged: () => () => {},
       },
     } satisfies StewardXApi)

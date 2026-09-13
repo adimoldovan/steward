@@ -72,6 +72,7 @@ function stubApi(stubs: Stubs): StewardXApi {
       gitRepos: () => Promise.resolve([]),
       mutate: () => Promise.resolve({ outcome: 'refused' }),
       confirmRemove: () => Promise.resolve(false),
+      onSelect: () => () => {},
       onChanged: () => () => {},
     },
     uiState: {

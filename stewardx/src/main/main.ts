@@ -9,6 +9,7 @@ import {
 } from './configStore.ts'
 import { registerHandlers } from './ipc.ts'
 import { menuTemplate } from './menu.ts'
+import { addWorkspace } from './addWorkspace.ts'
 import { reimportFromSteward } from './reimportFromSteward.ts'
 
 // This file is bundled to CJS, where __dirname is native. esbuild.mjs defines only
@@ -66,6 +67,12 @@ void app.whenReady().then(async () => {
           // Handled entirely here: unlike the toggles above, the renderer has nothing to apply.
           if (channel === 'menu:reimportFromSteward') {
             void reimportFromSteward(dialog, target)
+            return
+          }
+          if (channel === 'menu:addWorkspace') {
+            void addWorkspace(dialog, target, (id) => {
+              if (target !== undefined && !target.isDestroyed()) target.webContents.send('workspaces:select', id)
+            })
             return
           }
           if (target !== undefined && !target.isDestroyed()) target.webContents.send(channel, checked)

@@ -151,6 +151,7 @@ function open(options: Options = {}): Harness {
       gitRepos: () => Promise.resolve([]),
       mutate: () => Promise.resolve({ outcome: 'refused' }),
       confirmRemove: () => Promise.resolve(false),
+      onSelect: () => () => {},
       onChanged: () => () => {},
     },
     uiState: {

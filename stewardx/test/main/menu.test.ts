@@ -38,6 +38,7 @@ describe('menuTemplate', () => {
       'Ctrl+Cmd+]': 'menu:selectNext',
       'Cmd+2': 'menu:focusClaude',
       'Cmd+3': 'menu:focusShell',
+      'Cmd+N': 'menu:addWorkspace',
       'Cmd+S': 'menu:save',
       'Cmd+W': 'menu:closeTab',
     })
@@ -134,7 +135,15 @@ describe('menuTemplate', () => {
     // Between Save and Close Tab, each behind its own separator — not appended at the end, where a
     // destructive command would sit next to Close Window.
     const labels = file.map((entry) => entry.label ?? entry.type ?? entry.role)
-    expect(labels.slice(0, 5)).toEqual(['Save', 'separator', 'Re-import from Steward…', 'separator', 'Close Tab'])
+    expect(labels.slice(0, 7)).toEqual([
+      'Add Workspace…',
+      'separator',
+      'Save',
+      'separator',
+      'Re-import from Steward…',
+      'separator',
+      'Close Tab',
+    ])
 
     invoke(item!)
     expect(send).toHaveBeenCalledWith('menu:reimportFromSteward', undefined, false)
