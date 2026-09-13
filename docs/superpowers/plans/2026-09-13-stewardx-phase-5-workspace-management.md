@@ -512,6 +512,60 @@ become Phase 5b with no rework.
 
 ---
 
+### Ruling P5-R21 — Add Workspace is a native folder picker, not a sheet
+
+The plan calls Task 5c "the New Workspace sheet". The survey found there is no such sheet in
+Steward to port: `WorkspaceListView.addWorkspace()` runs a bare `NSOpenPanel` in directory-only
+mode, and `Workspace.forFolder(at:)` takes the folder's last path component as the name. There is
+no name field, no path field, and no options anywhere in that flow.
+
+So StewardX builds the same thing: `dialog.showOpenDialog` with `properties: ['openDirectory']`,
+in the main process, behind `File ▸ Add Workspace…`. The OS dialog makes a non-existent path and a
+plain file structurally unpickable, exactly as `NSOpenPanel` does — a typed-path field would need
+validation Steward never had to write, to buy a field Steward never had.
+
+- *Cost if wrong:* the name cannot be set at creation time. Task 5b's `Rename…` covers it in one
+  gesture, which is also all Steward offers.
+
+### Ruling P5-R22 — the duplicate-path rule ports, with its preference order collapsed
+
+Steward never errors on a duplicate folder. It finds the existing row at that symlink-resolved
+path, unarchives it, selects it, and creates nothing. That is the behaviour, not a validation
+gap — the comment at `WorkspaceListView.swift:997-1000` argues it deliberately.
+
+`workspace(atExpandedPath:)` prefers, in order: a visible top-level root, any visible row, any
+top-level root, then the first match. StewardX's `Workspace` has no `hidden` field — the concept
+does not exist in the config — so the four steps collapse to three: a non-archived root, any
+non-archived row, then the first match in file order.
+
+- *Cost if wrong:* picking a folder that two rows share selects the other one. Both rows are at
+  the same path, which is the case Steward's own comment calls indistinguishable.
+
+### Ruling P5-R23 — the drop resolution is a pure function; only the DOM layer is new
+
+StewardX has no `List.onMove`. The drag itself is hand-built HTML5 drag-and-drop, which is new
+code with no Swift counterpart. The *resolution* is not: `SidebarDrop.resolve` is a pure function
+over the rendered rows, and `SidebarDropTests` has eleven test methods over it.
+
+So the port keeps that seam exactly. `resolveDrop(items, draggedIndexes, insertionIndex)` lives in
+`src/shared/`, takes the same three inputs SwiftUI's `onMove` supplies, and returns the same
+`{ ids, before, group } | null`. The DOM layer's whole job is turning a pointer position into
+`insertionIndex`. Every one of the eleven Swift tests then ports as a table row, including the
+three parked in the ledger.
+
+- *Cost if wrong:* nothing structural. The seam is where the tests already are.
+
+### Ruling P5-R24 — drag is refused, not corrected, while the list is filtered or unreadable
+
+Steward passes `nil` for the whole `.onMove` handler when `!store.canMutate` or `showActiveOnly`
+is on: a drop anchored to a filtered list resolves against rows that are not all there, and the
+comment says it "can't scramble the order" safely. StewardX carries both refusals, and the
+active-only one matters more here than in Steward, because P5-R19 already hides the mutating menu
+items on a failed read but says nothing about drag.
+
+- *Cost if wrong:* the user must clear the filter before reordering. Against a reorder that writes
+  a wrong order to the file the other app reads, that is nothing.
+
 ## Open questions this plan settles
 
 | # | Question | Ruling |
@@ -534,3 +588,7 @@ become Phase 5b with no rework.
 | P5-R18 | What stops two mutations from racing? | One queue, in `configStore`. The read-mutate-write is `mutateWorkspaces`, not a sequence each handler repeats. |
 | P5-R19 | How does the row menu know it may not mutate? | By the sidebar's last read. A failed read hides every mutating item, as Steward hides them when `canMutate` is false — not disables them. |
 | P5-R20 | Does the archived list offer permanent delete? | Not in this phase. Unarchive and Remove-from-config only. `git worktree remove` needs worktree creation, which StewardX does not have. |
+| P5-R21 | What is the New Workspace sheet? | A native folder picker. Steward has no sheet to port — `NSOpenPanel` plus the folder's last path component as the name. A typed path would need validation Steward never wrote. |
+| P5-R22 | What happens when the picked folder is already a workspace? | It is unarchived and selected, and nothing is created — Steward's behaviour, with its visible/hidden preference steps collapsed, since StewardX has no such field. |
+| P5-R23 | Where does drag-and-drop split? | At `resolveDrop`, a pure function over the rendered rows taking SwiftUI's own three inputs. All eleven `SidebarDropTests` methods port onto it; only the pointer-to-index math is new. |
+| P5-R24 | May the user drag while the active-only filter is on? | No, and not on a failed read either. Steward disables the whole handler in both cases rather than resolve a drop against rows that are not all rendered. |
