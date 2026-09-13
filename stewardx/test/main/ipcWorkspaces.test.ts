@@ -191,4 +191,20 @@ describe('config:changed broadcast', () => {
 
     expect(open.webContents.send).toHaveBeenCalledTimes(2)
   })
+
+  // P5-R6: the broadcast belongs to the writer, not to the mutate handler. Task 7 adds three more
+  // writers, and a broadcast wired at a call site leaves every one of them silently stale. Nothing
+  // above catches that: move the broadcast into the handler and every other case here stays green.
+  it('broadcasts for a write that did not come through the mutate handler', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+    const open = fakeWindow()
+    windows.push(open)
+
+    const { readWorkspaces, writeWorkspaces } = await import('../../src/main/configStore.ts')
+    const current = await readWorkspaces()
+    if (!current.ok) throw new Error(current.error)
+    expect(await writeWorkspaces(current.workspaces)).toEqual({ ok: true })
+
+    expect(open.webContents.send).toHaveBeenCalledWith('config:changed')
+  })
 })
