@@ -108,6 +108,28 @@ trigger is missing.
 file the app itself writes re-triggers on its own writes. A hand-edit while StewardX runs needs
 a relaunch, exactly as in Steward. `File ▸ Re-import from Steward` is the one manual reload.
 
+### Ruling P5-R12 — Task 3 ships only the mutations whose fields StewardX models
+
+The plan's Task 3 lists `setWorkStatus`, `setCommands` and `setWorkspaceSettings` alongside the
+structural mutations. StewardX's `Workspace` (`src/shared/workspace.ts`) has none of the fields
+those three set — no `workStatus`, no `commands`, no `issuesEnabled`, `pullRequestsFilter`,
+`issueSource`, `fizzyBoardID`, `ghCommand`, `autoPullOnActivate` or `browserURL`. A mutation
+cannot set a field the type does not have.
+
+Adding those fields is Task 7's own described work ("per-workspace settings and app settings",
+carrying facts 7, 8 and 9). So the three move to Task 7, which adds each field to `Workspace`,
+to `configFile.ts`'s optional-field table, and to its mutation in one commit.
+
+**Task 3 is therefore:** `add`, `addWorktree`, `remove`, `moveRoots`, `setGroup`, `archive`,
+`unarchive`, and `rename`.
+
+`rename` has no counterpart in Steward — `name` is only ever set by constructing a `Workspace`
+(survey-store §2: "No dedicated rename method"). Task 5's row context menu needs one, so Task 3
+adds it. It is the shortest possible mutation and copies nothing.
+
+- *Cost if wrong:* Task 7 grows by three small functions it was already going to touch the types
+  for. Nothing is rewritten.
+
 ### Ruling P5-R10 — no in-memory config cache
 
 `configStore` stays stateless. Every read and every write re-reads and re-parses the file; there
@@ -272,7 +294,7 @@ Read: survey-store §3, §4; survey-stewardx-config §1, §5.
 ### Task 3 — `src/shared/workspaceMutations.ts`: every mutation as a pure function
 
 add, addWorktree (with the insertion index), remove (with cascade), moveRoots, setGroup,
-archive, unarchive, setWorkStatus, setCommands, setWorkspaceSettings (with the cascade).
+archive, unarchive, rename. The three settings mutations moved to Task 7 — see P5-R12.
 
 Read: survey-store §2, §5, §7. Steward's own tests for these are the port's test suite — find
 them under `StewardTests/` and translate them in the same commit.
@@ -298,6 +320,9 @@ is byte-identical afterwards. Run `npm run test:e2e` only when the user asks.
 ### Task 7 — per-workspace settings and app settings
 
 Read: survey-settings, in full. Carry fact 7, 8 and 9 above.
+
+Per P5-R12 this task also owns `setWorkStatus`, `setCommands` and `setWorkspaceSettings` — it is
+the task that adds the fields they set to `Workspace` and to `configFile.ts`.
 
 ### Task 8 — the shortcut model and the palette matcher
 
@@ -352,6 +377,7 @@ become Phase 5b with no rework.
 | P5-R4 | How does the sidebar learn about a write? | A `config:changed` push. No file watcher, in either app. |
 | P5-R5 | When is the `src/main/` type leak repaired? | Task 2 of this phase. Two of its four files are already open. |
 | P5-R7 | An entry StewardX cannot decode — drop the row, or refuse the file? | Refuse. Phase 1 dropped it, which was safe while StewardX only read. A save would now delete it from the user's file. Steward fails the whole decode on a missing required field, so refusing is both faithful and safe. |
+| P5-R12 | Where do the settings mutations live? | Task 7, with the fields they set. Task 3 keeps the structural seven, and gains `rename`, which Steward has no counterpart for. |
 | P5-R10 | Does `configStore` cache the parsed config? | No. Stateless: every read and write re-parses. `loadError` is a returned value, not a field. |
 | P5-R11 | When does the first-launch copy from Steward happen? | Once, from `app.whenReady()`. Never as a side effect of a read. |
 | P5-R6 | Who broadcasts `config:changed`? | `configStore` emits at the write; `ipc.ts` subscribes once and forwards. Not the mutation handlers — the one that forgets is a silent staleness bug. |
