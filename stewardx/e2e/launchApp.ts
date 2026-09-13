@@ -167,6 +167,8 @@ export interface LaunchedApp {
   stewardConfigDir: string
   /** StewardX's own config directory — empty at launch. */
   configDir: string
+  /** The exact bytes written to Steward's `workspaces.json`, captured before the app ever launches. */
+  stewardWorkspacesBytes: Buffer
   /** Closes the app and removes the fixture. */
   close(): Promise<void>
 }
@@ -211,7 +213,8 @@ export async function launchApp(): Promise<LaunchedApp> {
       claudeCommand: CLAUDE_STAND_IN,
     })),
   }
-  writeFileSync(join(stewardConfigDir, 'workspaces.json'), JSON.stringify(file, null, 2), 'utf8')
+  const stewardWorkspacesBytes = Buffer.from(JSON.stringify(file, null, 2), 'utf8')
+  writeFileSync(join(stewardConfigDir, 'workspaces.json'), stewardWorkspacesBytes)
 
   const probePath = join(root, 'mouse-probe.cjs')
   copyFileSync(join(here, 'mouseProbe.cjs'), probePath)
@@ -233,6 +236,7 @@ export async function launchApp(): Promise<LaunchedApp> {
     probePath,
     stewardConfigDir,
     configDir,
+    stewardWorkspacesBytes,
     close: async () => {
       try {
         // Quitting is what disposes the ptys, so it happens even if an assertion blew up.

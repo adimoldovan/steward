@@ -8,11 +8,13 @@ interface StewardXFile {
 }
 
 test('Add Workspace writes only StewardX’s own file, never Steward’s', async () => {
-  const { app, window, stewardConfigDir, configDir, close } = await launchApp()
+  const { app, window, stewardConfigDir, configDir, stewardWorkspacesBytes, close } = await launchApp()
   try {
     const stewardFile = join(stewardConfigDir, 'workspaces.json')
     const configFile = join(configDir, 'workspaces.json')
-    const before = readFileSync(stewardFile)
+    // Captured before the app ever launches, not read back now: a write made during startup
+    // (e.g. `ensureStewardXConfig`'s fork-from-Steward) would already be baked into a post-launch read.
+    const before = stewardWorkspacesBytes
 
     // Both config dirs sit directly under the fixture root; not one of the eight fixture folders.
     const root = dirname(stewardConfigDir)
@@ -38,10 +40,10 @@ test('Add Workspace writes only StewardX’s own file, never Steward’s', async
 })
 
 test('Rename through the sidebar writes only StewardX’s own file, never Steward’s', async () => {
-  const { window, stewardConfigDir, close } = await launchApp()
+  const { window, stewardConfigDir, stewardWorkspacesBytes, close } = await launchApp()
   try {
     const stewardFile = join(stewardConfigDir, 'workspaces.json')
-    const before = readFileSync(stewardFile)
+    const before = stewardWorkspacesBytes
 
     // No fixture row is named this, so the wait below cannot pass against the wrong row.
     const newName = 'renamed-via-e2e'
