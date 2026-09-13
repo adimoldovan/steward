@@ -19,9 +19,11 @@ dependency without changing that doc first.
 
 `npm test` (Vitest) is safe to run any time. `npm run test:e2e` (Playwright) launches the
 real app window, so treat it like `StewardUITests`: only when asked — with one standing
-exception. **Run the full e2e suite at the end of every phase**, before the phase is closed,
-and fix what it catches. A spec nobody has watched run is not evidence: Phase 4 closed on an
-acceptance criterion that was false for two phases, because its test had never been run and
-the production method its commit message described was never committed (see `c4dfc25`).
+exception. **Run the full e2e suite after every task of the rewrite, and again before a phase
+is closed**, then fix what it catches. A spec nobody has watched run is not evidence. Phase 4
+closed on an acceptance criterion that was false for two phases, because its test had never run
+and the production method its commit message described was never committed (`c4dfc25`). The
+per-task run then caught Phase 5's own acceptance test proving something narrower than its name
+(`f92d31e`), before it went into the record as proven.
 
 Avoid running the UI tests (the `StewardUITests` scheme) — XCUITest launches the app GUI and can disturb me or other agents sharing this machine.
