@@ -318,13 +318,16 @@ describe('ensureStewardXConfig', () => {
     ])
     expect(ensureResult).toBe('copied')
 
+    // Queued, the two orders give `[from-steward, added]` (copy first, then the mutation reads
+    // Steward's list) or `[from-steward]` (mutation first, then the copy replaces it). Both keep
+    // the re-imported row. Unqueued, the mutation reads the old list, the copy lands, and the
+    // mutation's write puts the pre-import list back — losing the re-import with nothing to say so.
     const text = await readFile(join(stewardxDir, 'workspaces.json'), 'utf8')
     const parsed: unknown = JSON.parse(text)
     expect(parsed).toBeTypeOf('object')
     const ids = (parsed as { workspaces: Array<{ id: string }> }).workspaces.map((workspace) => workspace.id)
-    const reimported = JSON.stringify(ids) === JSON.stringify(['from-steward'])
-    const mutated = JSON.stringify(ids) === JSON.stringify(['existing', 'added'])
-    expect(reimported || mutated).toBe(true)
+    expect(ids).toContain('from-steward')
+    expect(ids).not.toContain('existing')
   })
 })
 
