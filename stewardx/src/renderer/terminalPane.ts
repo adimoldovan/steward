@@ -8,6 +8,11 @@ const EXIT_NOTICE = '\r\n[process exited — press ⏎ to restart]\r\n'
 /** ESC then CR. */
 const SHIFT_RETURN = '\x1b\r'
 
+/** Defaults to the system clipboard; overridable so tests don't need a real one. */
+function defaultCopyToClipboard(text: string): void {
+  void navigator.clipboard?.writeText(text)
+}
+
 /** One xterm view over one pty. The pty outlives it: this is the half that gets thrown away. */
 export class TerminalPaneView implements View {
   readonly el: HTMLElement
@@ -20,11 +25,25 @@ export class TerminalPaneView implements View {
   private restarting = false
   private disposed = false
 
-  constructor(private readonly key: SessionKey) {
+  constructor(
+    private readonly key: SessionKey,
+    private readonly copyToClipboard: (text: string) => void = defaultCopyToClipboard,
+  ) {
     this.el = h('div', { class: 'terminal-pane' })
     this.term = new Terminal({
       allowProposedApi: false,
       scrollback: 5000,
+      // Without this, xterm's `shouldForceSelection` has no macOS branch that can fire, so any
+      // program that turns mouse tracking on (vim with `set mouse=a`, tmux, htop, less, Claude
+      // Code) takes the drag and the text cannot be selected at all. Steward avoided that by
+      // refusing mouse reporting outright (`allowMouseReporting = false`, README); this keeps
+      // mouse reporting and gives the reader ⌥-drag as the way past it.
+      macOptionClickForcesSelection: true,
+      // Without this, xterm's `shouldForceSelection` has no macOS branch that can fire, so any
+      // program that turns mouse tracking on (vim with `set mouse=a`, tmux, htop, less, Claude
+      // Code) takes the drag and the text cannot be selected at all. Steward avoided that by
+      // refusing mouse reporting outright (`allowMouseReporting = false`, README); this keeps
+      // mouse reporting and gives the reader ⌥-drag as the way past it.
       fontFamily: themeValue('--vscode-editor-font-family'),
       theme: {
         background: themeValue('--vscode-terminal-background'),
@@ -36,6 +55,8 @@ export class TerminalPaneView implements View {
     this.term.onData(this.onInput)
     this.term.onBinary(this.onBinary)
     this.term.attachCustomKeyEventHandler(this.onKeyEvent)
+    const selection = this.term.onSelectionChange(() => this.copySelection())
+    this.disposers.push(() => selection.dispose())
     this.observer = new ResizeObserver(() => this.scheduleFit())
   }
 
@@ -117,6 +138,18 @@ export class TerminalPaneView implements View {
     event.preventDefault()
     if (!this.exited) window.stewardx.terminals.write(this.key, SHIFT_RETURN)
     return false
+  }
+
+  /**
+   * xterm has no "selection finished" event, so this fires repeatedly through a drag and each
+   * firing copies the selection so far — which keeps the clipboard matching what is on screen.
+   */
+  private copySelection(): void {
+    const text = this.term.getSelection()
+    // Clearing a selection fires this too, with nothing selected. Writing that would wipe the
+    // clipboard on a stray click in the pane.
+    if (text === '') return
+    this.copyToClipboard(text)
   }
 
   private markExited(): void {

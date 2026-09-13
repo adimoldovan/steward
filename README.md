@@ -282,7 +282,13 @@ selecting a Claude Code menu item by clicking it does nothing — use the keyboa
 intentional, and it applies to any mouse-aware program, not just Claude Code: the mouse also
 won't drive `vim` (`set mouse=a`), `tmux`, `htop`, or `less`. Use their keyboard controls.
 
-The trigger is a SwiftTerm 1.13 bug: it mis-encodes a button-less hover as a *left-button*
+**StewardX does the opposite.** xterm.js has no such bug, so mouse reporting stays on and a
+mouse-aware program gets its clicks and drags. That takes the drag away from text selection, so
+**hold ⌥ and drag to select** through such a program (`macOptionClickForcesSelection`), and a
+selection is copied to the clipboard as you make it — no ⌘C needed. A plain shell needs no
+modifier. Proved end to end in `stewardx/e2e/mouse.spec.ts`.
+
+The trigger, for Steward, is a SwiftTerm 1.13 bug: it mis-encodes a button-less hover as a *left-button*
 mouse event when a full-screen program enables any-event mouse tracking (DEC mode 1003), so
 merely hovering over a menu option commits it. SwiftTerm's mouse encoding is `public`, not
 `open`, and the bug can't be narrowed to only motion reporting from outside the library, so

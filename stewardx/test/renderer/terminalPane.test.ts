@@ -61,4 +61,71 @@ describe('TerminalPaneView', () => {
     expect(write.mock.calls.map((call) => call[0])).toEqual(['line one\r\n', '\r\nline two\r\n'])
     pane.dispose()
   })
+
+  /**
+   * Copy on selection. The guard matters more than the copy: clearing a selection fires the same
+   * event with nothing selected, and copying that would wipe the clipboard on a stray click.
+   *
+   * Driven through the listener the constructor actually registers — captured off
+   * `onSelectionChange` rather than exposed by a test-only method — so a pane that stopped
+   * subscribing would fail these, not pass them.
+   */
+  describe('copy on selection', () => {
+    const original = Object.getOwnPropertyDescriptor(Terminal.prototype, 'onSelectionChange')
+
+    afterEach(() => {
+      if (original !== undefined) Object.defineProperty(Terminal.prototype, 'onSelectionChange', original)
+    })
+
+    function paneWithClipboard(selected: string): {
+      copy: ReturnType<typeof vi.fn>
+      fire: () => void
+      pane: TerminalPaneView
+      disposeListener: ReturnType<typeof vi.fn>
+    } {
+      Object.defineProperty(window, 'stewardx', {
+        configurable: true,
+        value: { terminals: { detach: vi.fn() } },
+      })
+      vi.spyOn(Terminal.prototype, 'getSelection').mockReturnValue(selected)
+      let listener: (() => void) | null = null
+      const disposeListener = vi.fn()
+      // Replaced through its descriptor rather than `vi.spyOn`: xterm declares this a readonly
+      // property but implements it as a getter that reaches into the terminal's core, so spying
+      // the property invokes it and throws before the pane is ever built. `afterEach` puts the
+      // original back.
+      Object.defineProperty(Terminal.prototype, 'onSelectionChange', {
+        configurable: true,
+        get: () => (handler: () => void) => {
+          listener = handler
+          return { dispose: disposeListener }
+        },
+      })
+      const copy = vi.fn()
+      const pane = new TerminalPaneView(sessionKey('a', 'claude'), copy)
+      if (listener === null) throw new Error('the pane never subscribed to selection changes')
+      return { copy, fire: listener, pane, disposeListener }
+    }
+
+    it('copies a selection as it is made', () => {
+      const { copy, fire, pane } = paneWithClipboard('selected text')
+      fire()
+      expect(copy).toHaveBeenCalledWith('selected text')
+      pane.dispose()
+    })
+
+    it('leaves the clipboard alone when the selection is cleared', () => {
+      const { copy, fire, pane } = paneWithClipboard('')
+      fire()
+      expect(copy).not.toHaveBeenCalled()
+      pane.dispose()
+    })
+
+    it('unsubscribes on dispose', () => {
+      const { pane, disposeListener } = paneWithClipboard('text')
+      expect(disposeListener).not.toHaveBeenCalled()
+      pane.dispose()
+      expect(disposeListener).toHaveBeenCalled()
+    })
+  })
 })
