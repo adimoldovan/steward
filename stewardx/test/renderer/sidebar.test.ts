@@ -907,9 +907,12 @@ describe('SidebarView reordering', () => {
     list = [three[0]!, three[1]!]
     await sidebar.load()
     stubRects(sidebar)
+    // Below the last row, which is a live insertion point for every row still in the list — so a
+    // refusal here can only come from the dragged id being gone.
     const rows = rowElements(sidebar)
-    rows[0]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY: 4 }))
-    rows[0]!.dispatchEvent(new MouseEvent('drop', { bubbles: true, clientY: 4 }))
+    const clientY = 2 * ROW_HEIGHT - 4
+    rows[1]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY }))
+    rows[1]!.dispatchEvent(new MouseEvent('drop', { bubbles: true, clientY }))
 
     expect(mutations).toEqual([])
     sidebar.dispose()
