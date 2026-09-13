@@ -55,6 +55,10 @@ export function menuTemplate(
       submenu: [
         { label: 'Save', accelerator: 'Cmd+S', click: sends('menu:save') },
         { type: 'separator' },
+        // No accelerator: rare and destructive, and the trailing ellipsis says it asks before it
+        // acts. Handled entirely in the main process — see `main.ts`.
+        { label: 'Re-import from Steward…', click: sends('menu:reimportFromSteward') },
+        { type: 'separator' },
         // ⌘W closes the active file tab and, with nothing left to close, closes the window — the
         // fall-through Steward gets from disabling its own ⌘W button so File ▸ Close catches the
         // key (survey-viewer §8). A menu accelerator here is unconditional, so the renderer makes

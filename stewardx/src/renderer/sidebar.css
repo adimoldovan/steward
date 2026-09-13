@@ -101,10 +101,16 @@
 
 .sidebar-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 8px;
   color: var(--vscode-errorForeground);
   background: var(--vscode-inputValidation-errorBackground);
   border-bottom: 1px solid var(--vscode-inputValidation-errorBorder);
+}
+
+.sidebar-banner__hint {
+  flex-basis: 100%;
+  color: var(--vscode-descriptionForeground);
 }

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu } from 'electron'
+import { app, BrowserWindow, dialog, Menu } from 'electron'
 import { join } from 'node:path'
 import {
   ensureStewardXConfig,
@@ -9,6 +9,7 @@ import {
 } from './configStore.ts'
 import { registerHandlers } from './ipc.ts'
 import { menuTemplate } from './menu.ts'
+import { reimportFromSteward } from './reimportFromSteward.ts'
 
 // This file is bundled to CJS, where __dirname is native. esbuild.mjs defines only
 // `import.meta.url`, so the ESM spellings of this are not available to substitute.
@@ -62,6 +63,11 @@ void app.whenReady().then(async () => {
           if (channel === 'menu:toggleFileTree') void writeFileTreeVisible(checked)
           if (channel === 'menu:toggleWordWrap') void writeWordWrap(checked)
           const target = clickedIn instanceof BrowserWindow ? clickedIn : BrowserWindow.getAllWindows()[0]
+          // Handled entirely here: unlike the toggles above, the renderer has nothing to apply.
+          if (channel === 'menu:reimportFromSteward') {
+            void reimportFromSteward(dialog, target)
+            return
+          }
           if (target !== undefined && !target.isDestroyed()) target.webContents.send(channel, checked)
         },
         { fileTreeVisible, wordWrap },

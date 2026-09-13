@@ -88,10 +88,32 @@ export async function ensureStewardXConfig(options?: { overwrite?: boolean }): P
   return written.ok ? 'copied' : { error: written.error }
 }
 
+const changeListeners = new Set<() => void>()
+
+/** Task 4 (`ipc.ts`) forwards this to the renderer as `config:changed`. Returns its own disposer. */
+export function onConfigChanged(listener: () => void): () => void {
+  changeListeners.add(listener)
+  return () => changeListeners.delete(listener)
+}
+
+function notifyConfigChanged(): void {
+  for (const listener of changeListeners) {
+    try {
+      listener()
+    } catch {
+      // A broken subscriber is its own problem.
+    }
+  }
+}
+
 /**
  * Auxiliary-file-then-rename, matching Foundation's `Data.write(options: .atomic)`
  * (survey-store §3): the temp file lives beside the target so the rename stays on one
  * filesystem. A failed write leaves the target untouched and cleans up its own temp file.
+ *
+ * The one real writer of `workspaces.json` (`writeWorkspacesUnqueued` and `ensureStewardXConfig`'s
+ * copy both land here), so the change notification lives on its success path rather than at either
+ * caller — the same argument P5-R6 makes for the IPC broadcast living at the writer.
  */
 async function atomicWriteWorkspacesFile(
   contents: string | Buffer,
@@ -103,19 +125,12 @@ async function atomicWriteWorkspacesFile(
     await mkdir(dir, { recursive: true })
     await writeFile(tempPath, contents)
     await rename(tempPath, path)
+    notifyConfigChanged()
     return { ok: true }
   } catch (error) {
     await rm(tempPath, { force: true })
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
   }
-}
-
-const changeListeners = new Set<() => void>()
-
-/** Task 4 (`ipc.ts`) forwards this to the renderer as `config:changed`. Returns its own disposer. */
-export function onConfigChanged(listener: () => void): () => void {
-  changeListeners.add(listener)
-  return () => changeListeners.delete(listener)
 }
 
 /**
@@ -164,18 +179,7 @@ async function writeWorkspacesUnqueued(
     document = { raw: {}, workspaces: [] }
   }
 
-  const written = await atomicWriteWorkspacesFile(serializeConfig(document, workspaces))
-  if (!written.ok) return written
-
-  // The file is already replaced, so a listener that throws must not report the write as failed.
-  for (const listener of changeListeners) {
-    try {
-      listener()
-    } catch {
-      // A broken subscriber is its own problem.
-    }
-  }
-  return { ok: true }
+  return atomicWriteWorkspacesFile(serializeConfig(document, workspaces))
 }
 
 /** Off the critical path: a workspace path on a dead mount stats slowly or hangs, and must not gate the sidebar. */

@@ -275,6 +275,9 @@ describe('SidebarView', () => {
     await sidebar.load()
 
     expect(sidebar.el.querySelector('.sidebar-banner')?.textContent).toContain('boom')
+    expect(sidebar.el.querySelector('.sidebar-banner__hint')?.textContent).toContain(
+      'File ▸ Re-import from Steward',
+    )
     expect(sidebar.el.textContent).toContain('steward')
   })
 
@@ -291,6 +294,7 @@ describe('SidebarView', () => {
 
     expect(sidebar.el.querySelector('.sidebar-banner')?.textContent).toContain('workspaces:read is not registered')
     expect(sidebar.el.querySelector('.codicon-warning')).not.toBeNull()
+    expect(sidebar.el.querySelector('.sidebar-banner__hint')).toBeNull()
   })
 
   it('reloads and re-renders when the bridge sends config:changed, keeping unaffected rows', async () => {

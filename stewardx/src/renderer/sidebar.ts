@@ -10,6 +10,8 @@ import { rootWorkspaces, type Workspace } from '../shared/workspace.ts'
 
 const EMPTY_SET: ReadonlySet<string> = new Set()
 
+const REIMPORT_HINT = 'Fix ~/.config/stewardx/workspaces.json, or use File ▸ Re-import from Steward.'
+
 interface Row {
   /** Everything the row was rendered from. Unchanged key, reused element. */
   readonly key: string
@@ -83,7 +85,7 @@ export class SidebarView implements View {
         this.workspaces = workspacesResult.workspaces
         this.setBanner(null)
       } else {
-        this.setBanner(workspacesResult.error)
+        this.setBanner(workspacesResult.error, true)
       }
     } catch (error) {
       this.setBanner(error instanceof Error ? error.message : String(error))
@@ -91,7 +93,12 @@ export class SidebarView implements View {
     this.rebuild()
   }
 
-  private setBanner(message: string | null): void {
+  /**
+   * `hint` is true only for a failed *config read* — a parse error the user can act on. The catch
+   * branch (the IPC call itself rejected: no handler registered, a thrown main-process bug) is not
+   * a config problem, so it gets the raw message and no hint.
+   */
+  private setBanner(message: string | null, hint = false): void {
     if (this.disposed) return
     if (this.bannerEl) {
       this.bannerEl.remove()
@@ -103,6 +110,7 @@ export class SidebarView implements View {
       { class: 'sidebar-banner' },
       h('i', { class: 'codicon codicon-warning' }),
       h('span', {}, message),
+      hint ? h('span', { class: 'sidebar-banner__hint' }, REIMPORT_HINT) : null,
     )
     this.el.insertBefore(this.bannerEl, this.listEl)
   }

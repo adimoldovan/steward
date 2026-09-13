@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import {
   ensureStewardXConfig,
+  mutateWorkspaces,
   onConfigChanged,
   readCollapsedGroups,
   readGitRepoIDs,
@@ -224,6 +225,106 @@ describe('ensureStewardXConfig', () => {
 
     const after = await readFile(join(stewardDir, 'workspaces.json'))
     expect(after.equals(source)).toBe(true)
+  })
+
+  it('fires onConfigChanged on an overwrite copy', async () => {
+    await writeFile(join(stewardDir, 'workspaces.json'), stewardBytes())
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(join(stewardxDir, 'workspaces.json'), Buffer.from('{"workspaces":[]}'))
+    let fired = 0
+    const dispose = onConfigChanged(() => {
+      fired += 1
+    })
+    onTestFinished(dispose)
+
+    expect(await ensureStewardXConfig({ overwrite: true })).toBe('copied')
+
+    expect(fired).toBe(1)
+  })
+
+  it('fires onConfigChanged on the first-launch copy, with no StewardX file present yet', async () => {
+    await writeFile(join(stewardDir, 'workspaces.json'), stewardBytes())
+    let fired = 0
+    const dispose = onConfigChanged(() => {
+      fired += 1
+    })
+    onTestFinished(dispose)
+
+    expect(await ensureStewardXConfig()).toBe('copied')
+
+    expect(fired).toBe(1)
+  })
+
+  it('fires nothing when an existing file is kept', async () => {
+    await writeFile(join(stewardDir, 'workspaces.json'), stewardBytes())
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(join(stewardxDir, 'workspaces.json'), Buffer.from('{"workspaces":[]}'))
+    let fired = 0
+    const dispose = onConfigChanged(() => {
+      fired += 1
+    })
+    onTestFinished(dispose)
+
+    expect(await ensureStewardXConfig()).toBe('kept')
+
+    expect(fired).toBe(0)
+  })
+
+  it('fires nothing when there is no source to copy', async () => {
+    let fired = 0
+    const dispose = onConfigChanged(() => {
+      fired += 1
+    })
+    onTestFinished(dispose)
+
+    expect(await ensureStewardXConfig()).toBe('no-source')
+
+    expect(fired).toBe(0)
+  })
+
+  it('fires nothing when the copy fails to write', async () => {
+    await writeFile(join(stewardDir, 'workspaces.json'), stewardBytes())
+    const sealed = join(root, 'sealed')
+    await mkdir(sealed, { recursive: true })
+    await chmod(sealed, 0o555)
+    process.env.STEWARDX_CONFIG_DIR = join(sealed, 'stewardx')
+    let fired = 0
+    const dispose = onConfigChanged(() => {
+      fired += 1
+    })
+
+    const outcome = await ensureStewardXConfig()
+    await chmod(sealed, 0o755)
+    dispose()
+
+    expect(outcome).toEqual({ error: expect.any(String) })
+    expect(fired).toBe(0)
+  })
+
+  // Both `ensureStewardXConfig` and `mutateWorkspaces` share `configQueue`, so this passes today.
+  // It exists to pin that sharing (controller mutation N4), not to prove anything is broken.
+  it('does not interleave a re-import with a concurrent mutation', async () => {
+    const source = Buffer.from(JSON.stringify({ workspaces: [{ id: 'from-steward', name: 'Steward', path: '/s' }] }))
+    await writeFile(join(stewardDir, 'workspaces.json'), source)
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(
+      join(stewardxDir, 'workspaces.json'),
+      JSON.stringify({ workspaces: [{ id: 'existing', name: 'Existing', path: '/x' }] }),
+    )
+
+    const [ensureResult] = await Promise.all([
+      ensureStewardXConfig({ overwrite: true }),
+      mutateWorkspaces((list) => [...list, { ...list[0]!, id: 'added', name: 'Added' }]),
+    ])
+    expect(ensureResult).toBe('copied')
+
+    const text = await readFile(join(stewardxDir, 'workspaces.json'), 'utf8')
+    const parsed: unknown = JSON.parse(text)
+    expect(parsed).toBeTypeOf('object')
+    const ids = (parsed as { workspaces: Array<{ id: string }> }).workspaces.map((workspace) => workspace.id)
+    const reimported = JSON.stringify(ids) === JSON.stringify(['from-steward'])
+    const mutated = JSON.stringify(ids) === JSON.stringify(['existing', 'added'])
+    expect(reimported || mutated).toBe(true)
   })
 })
 
