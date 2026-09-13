@@ -38,10 +38,16 @@ describe('reimportFromSteward', () => {
     await reimportFromSteward(dialog, undefined)
 
     const options = dialog.showMessageBox.mock.calls[0]?.[0] as {
+      message: string
+      detail: string
       buttons: string[]
       defaultId: number
       cancelId: number
     }
+    expect(options.message).toBe('Re-import workspaces from Steward?')
+    expect(options.detail).toBe(
+      "StewardX's own workspace list will be replaced by Steward's. Anything you changed in StewardX since the first launch will be lost. Steward's file is not modified.",
+    )
     expect(options.buttons).toEqual(['Re-import', 'Cancel'])
     expect(options.buttons[options.defaultId]).toBe('Cancel')
     expect(options.buttons[options.cancelId]).toBe('Cancel')
@@ -86,7 +92,11 @@ describe('reimportFromSteward', () => {
     await reimportFromSteward(dialog, undefined)
 
     expect(dialog.showMessageBox).toHaveBeenLastCalledWith(
-      expect.objectContaining({ type: 'info', message: 'Nothing to re-import.' }),
+      expect.objectContaining({
+        type: 'info',
+        message: 'Nothing to re-import.',
+        detail: 'Steward has no workspaces.json at ~/.config/steward/.',
+      }),
     )
   })
 
@@ -98,13 +108,20 @@ describe('reimportFromSteward', () => {
     process.env.STEWARDX_CONFIG_DIR = join(sealed, 'stewardx')
     const dialog = fakeDialog(0)
 
-    await reimportFromSteward(dialog, undefined)
-    await chmod(sealed, 0o755)
+    // Restored here rather than in `onTestFinished`, which runs after `afterEach` has removed the
+    // temp root — and in a `finally`, so a rejection cannot leave the directory sealed against it.
+    try {
+      await reimportFromSteward(dialog, undefined)
+    } finally {
+      await chmod(sealed, 0o755)
+    }
 
     const call = dialog.showMessageBox.mock.calls[1]![0] as { type: string; message: string; detail: string }
     expect(call.type).toBe('error')
     expect(call.message).toBe('Re-import failed.')
-    expect(call.detail.length).toBeGreaterThan(0)
+    // Verbatim, not merely non-empty: the path is the only part of the message that tells the user
+    // which file the write could not reach.
+    expect(call.detail).toContain(join(sealed, 'stewardx'))
   })
 
   it('shows the confirmation on the given window when one is passed', async () => {

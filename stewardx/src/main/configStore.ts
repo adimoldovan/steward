@@ -125,12 +125,15 @@ async function atomicWriteWorkspacesFile(
     await mkdir(dir, { recursive: true })
     await writeFile(tempPath, contents)
     await rename(tempPath, path)
-    notifyConfigChanged()
-    return { ok: true }
   } catch (error) {
     await rm(tempPath, { force: true })
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
   }
+  // Outside the try: the file is already replaced, so nothing the listeners do may be reported as
+  // a failed write. `notifyConfigChanged` guards each listener too, but that is its choice, not a
+  // property this function should depend on.
+  notifyConfigChanged()
+  return { ok: true }
 }
 
 /**
