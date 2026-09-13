@@ -1,11 +1,15 @@
 import { BrowserWindow, ipcMain, shell } from 'electron'
 import { homedir } from 'node:os'
+import { toReferenceDate } from '../shared/configFile.ts'
 import { notARepositoryStatus } from '../shared/gitStatus.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import { parseSessionKey } from '../shared/session.ts'
 import type { SessionKey } from '../shared/session.ts'
+import { applyMutation, validateMutation } from '../shared/workspaceMutate.ts'
+import type { MutateOutcome } from '../shared/workspaceMutate.ts'
 import { expandTilde } from '../shared/workspace.ts'
 import {
+  onConfigChanged,
   readCollapsedGroups,
   readColumnRatios,
   readFileTreeVisible,
@@ -19,6 +23,7 @@ import {
   writeOpenFiles,
   writeSplitRatio,
   writeWordWrap,
+  writeWorkspaces,
 } from './configStore.ts'
 import type { ReadResult } from '../shared/configStore.ts'
 import type { FileContents, ListResult, PathKind, WatchSignal, WriteResult } from '../shared/fileSystem.ts'
@@ -133,6 +138,19 @@ function writeOptions(value: unknown): WriteOptions {
 export function registerHandlers(): SessionManager {
   ipcMain.handle('workspaces:read', () => readWorkspacesForRenderer())
   ipcMain.handle('workspaces:gitRepos', () => readGitRepoIDs())
+  ipcMain.handle('workspaces:mutate', async (_event, payload: unknown): Promise<MutateOutcome> => {
+    const mutation = validateMutation(payload)
+    if (mutation === null) return { outcome: 'failed', error: 'Invalid workspace mutation payload.' }
+    const result = await readWorkspaces()
+    if (!result.ok) return { outcome: 'failed', error: result.error }
+    const mutated = applyMutation(result.workspaces, mutation, toReferenceDate(Date.now()))
+    if (mutated === null) return { outcome: 'refused' }
+    const written = await writeWorkspaces(mutated)
+    return written.ok ? { outcome: 'written' } : { outcome: 'failed', error: written.error }
+  })
+  // P5-R6: one broadcaster, wired at the write itself. A handler that forgets to broadcast is a
+  // silent staleness bug, so this cannot live at each mutate call site.
+  onConfigChanged(() => broadcast('config:changed'))
   ipcMain.handle('uiState:collapsedGroups', () => readCollapsedGroups())
   ipcMain.handle('uiState:setCollapsedGroups', (_event, names: unknown) =>
     writeCollapsedGroups(Array.isArray(names) ? names.filter((name): name is string => typeof name === 'string') : []),

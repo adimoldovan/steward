@@ -27,6 +27,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
 interface Stubs {
   callCount: number
   ids: string[]
+  configChanged?: Set<() => void>
 }
 
 function stubApi(stubs: Stubs): StewardXApi {
@@ -37,6 +38,12 @@ function stubApi(stubs: Stubs): StewardXApi {
       gitRepos: () => {
         stubs.callCount += 1
         return Promise.resolve(stubs.ids)
+      },
+      mutate: () => Promise.resolve({ outcome: 'refused' }),
+      onChanged: (cb: () => void) => {
+        const listeners = (stubs.configChanged ??= new Set())
+        listeners.add(cb)
+        return () => listeners.delete(cb)
       },
     },
     uiState: {
@@ -209,6 +216,34 @@ describe('GitRepoIDStore', () => {
     expect(stubs.callCount).toBe(2)
   })
 
+  it('refreshes on config:changed, not just on window focus', async () => {
+    const stubs: Stubs = { callCount: 0, ids: [] }
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const store = newStore()
+    await store.ready
+    expect(stubs.callCount).toBe(1)
+
+    stubs.ids = ['a']
+    for (const listener of [...(stubs.configChanged ?? [])]) listener()
+    await tick()
+
+    expect(stubs.callCount).toBe(2)
+    expect([...store.ids]).toEqual(['a'])
+  })
+
+  it('stops refreshing on config:changed once disposed', async () => {
+    const stubs: Stubs = { callCount: 0, ids: [] }
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const store = newStore()
+    await store.ready
+    store.dispose()
+
+    for (const listener of [...(stubs.configChanged ?? [])]) listener()
+    await tick()
+
+    expect(stubs.callCount).toBe(1)
+  })
+
   it('keeps the previous answer, rather than clearing it, when a refresh fails', async () => {
     const stubs: Stubs = { callCount: 0, ids: ['a'] }
     vi.stubGlobal('stewardx', stubApi(stubs))
@@ -224,6 +259,8 @@ describe('GitRepoIDStore', () => {
           stubs.callCount += 1
           return Promise.reject(new Error('boom'))
         },
+        mutate: () => Promise.resolve({ outcome: 'refused' }),
+        onChanged: () => () => {},
       },
     } satisfies StewardXApi)
     window.dispatchEvent(new Event('focus'))

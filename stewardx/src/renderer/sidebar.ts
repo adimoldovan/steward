@@ -45,6 +45,7 @@ export class SidebarView implements View {
       window.stewardx.menu.on('menu:selectPrevious', () => this.step('previous')),
       window.stewardx.menu.on('menu:selectNext', () => this.step('next')),
       window.stewardx.terminals.onState(this.onTerminalState),
+      window.stewardx.workspaces.onChanged(() => void this.load()),
       gitRepos.subscribe((ids) => {
         this.gitRepoIDs = ids
         this.rebuild()

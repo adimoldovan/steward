@@ -6,6 +6,10 @@ import type { TerminalState } from '../../src/shared/session.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
 
+function tick(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
 const menuHandlers = new Map<MenuChannel, Set<(checked: boolean) => void>>()
 const stateHandlers = new Set<(state: TerminalState) => void>()
 /** Every store `newSidebar` builds, disposed in `afterEach` regardless of whether the test disposed its sidebar. */
@@ -56,12 +60,15 @@ function stubApi(overrides: {
   read?: () => Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>
   gitRepos?: () => Promise<string[]>
   collapsedGroups?: () => Promise<string[]>
+  onChanged?: (cb: () => void) => () => void
 }): StewardXApi {
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     workspaces: {
       read: overrides.read ?? (() => Promise.resolve({ ok: true, workspaces: [] })),
       gitRepos: overrides.gitRepos ?? (() => Promise.resolve([])),
+      mutate: () => Promise.resolve({ outcome: 'refused' }),
+      onChanged: overrides.onChanged ?? (() => () => {}),
     },
     uiState: {
       collapsedGroups: overrides.collapsedGroups ?? (() => Promise.resolve([])),
@@ -284,6 +291,37 @@ describe('SidebarView', () => {
 
     expect(sidebar.el.querySelector('.sidebar-banner')?.textContent).toContain('workspaces:read is not registered')
     expect(sidebar.el.querySelector('.codicon-warning')).not.toBeNull()
+  })
+
+  it('reloads and re-renders when the bridge sends config:changed, keeping unaffected rows', async () => {
+    let changedListener: (() => void) | undefined
+    const state = { workspaces: [workspace({ id: 'a', name: 'steward' })] }
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }),
+        onChanged: (cb) => {
+          changedListener = cb
+          return () => {
+            changedListener = undefined
+          }
+        },
+      }),
+    )
+
+    const sidebar = newSidebar(() => {})
+    await sidebar.ready
+    const rowBefore = sidebar.el.querySelector('.sidebar-row--workspace')
+    expect(sidebar.el.textContent).not.toContain('other')
+
+    state.workspaces = [...state.workspaces, workspace({ id: 'b', name: 'other' })]
+    changedListener?.()
+    await tick()
+
+    expect(sidebar.el.textContent).toContain('other')
+    expect(sidebar.el.querySelectorAll('.sidebar-row--workspace')).toHaveLength(2)
+    expect(sidebar.el.querySelector('.sidebar-row--workspace')).toBe(rowBefore)
+    sidebar.dispose()
   })
 
   // Review Minor 3: dispose() while the constructor's own load() is still in flight must stop

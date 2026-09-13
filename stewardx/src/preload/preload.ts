@@ -8,6 +8,7 @@ import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts
 import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import type { MenuChannel } from '../shared/menu.ts'
 import type { SessionKey, TerminalState } from '../shared/session.ts'
+import type { Mutation, MutateOutcome } from '../shared/workspaceMutate.ts'
 
 /** The whole privileged surface the renderer can see. It grows one method at a time. */
 const api = {
@@ -19,6 +20,12 @@ const api = {
   workspaces: {
     read: (): Promise<ReadResult> => ipcRenderer.invoke('workspaces:read'),
     gitRepos: (): Promise<string[]> => ipcRenderer.invoke('workspaces:gitRepos'),
+    mutate: (mutation: Mutation): Promise<MutateOutcome> => ipcRenderer.invoke('workspaces:mutate', mutation),
+    onChanged: (cb: () => void): (() => void) => {
+      const listener = (): void => cb()
+      ipcRenderer.on('config:changed', listener)
+      return () => ipcRenderer.removeListener('config:changed', listener)
+    },
   },
   uiState: {
     collapsedGroups: (): Promise<string[]> => ipcRenderer.invoke('uiState:collapsedGroups'),

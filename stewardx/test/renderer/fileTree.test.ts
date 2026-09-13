@@ -47,7 +47,12 @@ function listResultFor(tree: Tree, dirPath: string): ListResult {
 function stubApi(tree: Tree, list?: (workspaceID: string, dirPath: string) => Promise<ListResult>): StewardXApi {
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
-    workspaces: { read: () => Promise.resolve({ ok: true, workspaces: [] }), gitRepos: () => Promise.resolve([]) },
+    workspaces: {
+      read: () => Promise.resolve({ ok: true, workspaces: [] }),
+      gitRepos: () => Promise.resolve([]),
+      mutate: () => Promise.resolve({ outcome: 'refused' }),
+      onChanged: () => () => {},
+    },
     uiState: {
       collapsedGroups: () => Promise.resolve([]),
       setCollapsedGroups: () => Promise.resolve(),

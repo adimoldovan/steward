@@ -129,7 +129,12 @@ let disk: FakeDisk
 function stubApi(overrides: Partial<StewardXApi['files']> = {}): StewardXApi {
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
-    workspaces: { read: () => Promise.resolve({ ok: true, workspaces: [] }), gitRepos: () => Promise.resolve([]) },
+    workspaces: {
+      read: () => Promise.resolve({ ok: true, workspaces: [] }),
+      gitRepos: () => Promise.resolve([]),
+      mutate: () => Promise.resolve({ outcome: 'refused' }),
+      onChanged: () => () => {},
+    },
     uiState: {
       collapsedGroups: () => Promise.resolve([]),
       setCollapsedGroups: () => Promise.resolve(),

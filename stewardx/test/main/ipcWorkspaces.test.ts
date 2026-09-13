@@ -1,0 +1,194 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { toReferenceDate } from '../../src/shared/configFile.ts'
+import type { MutateOutcome } from '../../src/shared/workspaceMutate.ts'
+
+/**
+ * `workspaces:mutate` and the `config:changed` broadcast, split out of `ipc.test.ts` (as
+ * `ipcGitQueue.test.ts` split out the git-queue cases) because each test here needs its own fresh
+ * `configStore.ts` module: that module keeps `onConfigChanged`'s listeners in a module-level `Set`,
+ * and `registerHandlers()` subscribes to it once per call — so tests sharing one module instance
+ * across `beforeEach` calls would accumulate listeners and over-count broadcasts.
+ */
+
+type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
+interface FakeWindow {
+  isDestroyed: () => boolean
+  webContents: { send: ReturnType<typeof vi.fn> }
+}
+
+const { handlers, windows } = vi.hoisted(() => ({
+  handlers: new Map<string, IpcHandler>(),
+  windows: [] as FakeWindow[],
+}))
+
+vi.mock('electron', () => ({
+  ipcMain: {
+    handle: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),
+    on: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),
+  },
+  BrowserWindow: { getAllWindows: () => windows },
+  shell: { showItemInFolder: () => {} },
+}))
+
+let home: string
+let stewardDir: string
+let stewardxDir: string
+let originalHome: string | undefined
+
+beforeEach(async () => {
+  vi.resetModules()
+  originalHome = process.env.HOME
+  home = await mkdtemp(join(tmpdir(), 'stewardx-ipc-workspaces-home-'))
+  stewardDir = join(home, 'steward-config')
+  stewardxDir = join(home, 'stewardx-config')
+  await mkdir(stewardDir, { recursive: true })
+  await mkdir(stewardxDir, { recursive: true })
+  process.env.HOME = home
+  process.env.STEWARDX_STEWARD_CONFIG_DIR = stewardDir
+  process.env.STEWARDX_CONFIG_DIR = stewardxDir
+  handlers.clear()
+  windows.length = 0
+  const { registerHandlers } = await import('../../src/main/ipc.ts')
+  registerHandlers()
+})
+
+afterEach(async () => {
+  vi.restoreAllMocks()
+  if (originalHome === undefined) delete process.env.HOME
+  else process.env.HOME = originalHome
+  delete process.env.STEWARDX_STEWARD_CONFIG_DIR
+  delete process.env.STEWARDX_CONFIG_DIR
+  await rm(home, { recursive: true, force: true })
+})
+
+function workspacesFile(): string {
+  return join(stewardxDir, 'workspaces.json')
+}
+
+async function writeWorkspacesFile(workspaces: unknown[]): Promise<void> {
+  await writeFile(workspacesFile(), JSON.stringify({ workspaces }, null, 2))
+}
+
+function readWorkspacesFile(): Promise<string> {
+  return readFile(workspacesFile(), 'utf8')
+}
+
+function mutate(payload: unknown): Promise<MutateOutcome> {
+  return handlers.get('workspaces:mutate')!({}, payload) as Promise<MutateOutcome>
+}
+
+function fakeWindow(): FakeWindow {
+  return { isDestroyed: () => false, webContents: { send: vi.fn() } }
+}
+
+describe('workspaces:mutate', () => {
+  it('applies the mutation and writes the result to disk', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+
+    const outcome = await mutate({ op: 'rename', id: 'a', name: 'Renamed' })
+
+    expect(outcome).toEqual({ outcome: 'written' })
+    const onDisk = JSON.parse(await readWorkspacesFile()) as { workspaces: unknown[] }
+    expect(onDisk.workspaces).toEqual([{ id: 'a', name: 'Renamed', path: '/a' }])
+  })
+
+  it('writes nothing at all for a mutation that returns null (a refusal)', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+    const before = await readWorkspacesFile()
+
+    const outcome = await mutate({ op: 'rename', id: 'missing-id', name: 'x' })
+
+    expect(outcome).toEqual({ outcome: 'refused' })
+    expect(await readWorkspacesFile()).toBe(before)
+  })
+
+  it('fails with the parse error on a malformed file, leaving the bytes unchanged', async () => {
+    await writeFile(workspacesFile(), '{ not json')
+    const before = await readWorkspacesFile()
+
+    const outcome = await mutate({ op: 'rename', id: 'a', name: 'x' })
+
+    expect(outcome.outcome).toBe('failed')
+    expect(outcome.outcome === 'failed' && outcome.error).toContain('Could not parse')
+    expect(await readWorkspacesFile()).toBe(before)
+  })
+
+  it('fails on an op outside the union, rather than throwing into the IPC layer', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+
+    const outcome = await mutate({ op: 'obliterate', id: 'a' })
+
+    expect(outcome.outcome).toBe('failed')
+  })
+
+  it('fails on a payload missing a required field, rather than throwing', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+
+    const outcome = await mutate({ op: 'rename', id: 'a' })
+
+    expect(outcome.outcome).toBe('failed')
+  })
+
+  it('stores archivedAt as a reference-date number, matching toReferenceDate exactly', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+    const fixedMillis = Date.parse('2024-06-01T12:00:00.000Z')
+    vi.spyOn(Date, 'now').mockReturnValue(fixedMillis)
+
+    const outcome = await mutate({ op: 'archive', id: 'a' })
+
+    expect(outcome).toEqual({ outcome: 'written' })
+    const onDisk = JSON.parse(await readWorkspacesFile()) as { workspaces: Array<{ archivedAt: number }> }
+    expect(onDisk.workspaces[0]?.archivedAt).toBe(toReferenceDate(fixedMillis))
+  })
+})
+
+describe('config:changed broadcast', () => {
+  it('sends config:changed to every open, non-destroyed window after a successful mutation', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+    const open = fakeWindow()
+    const destroyed: FakeWindow = { isDestroyed: () => true, webContents: { send: vi.fn() } }
+    windows.push(open, destroyed)
+
+    await mutate({ op: 'rename', id: 'a', name: 'Renamed' })
+
+    expect(open.webContents.send).toHaveBeenCalledWith('config:changed')
+    expect(destroyed.webContents.send).not.toHaveBeenCalled()
+  })
+
+  it('does not broadcast after a refused mutation', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+    const open = fakeWindow()
+    windows.push(open)
+
+    await mutate({ op: 'rename', id: 'missing-id', name: 'x' })
+
+    expect(open.webContents.send).not.toHaveBeenCalled()
+  })
+
+  it('does not broadcast after a failed mutation', async () => {
+    await writeFile(workspacesFile(), '{ not json')
+    const open = fakeWindow()
+    windows.push(open)
+
+    await mutate({ op: 'rename', id: 'a', name: 'x' })
+
+    expect(open.webContents.send).not.toHaveBeenCalled()
+  })
+
+  it('subscribes to onConfigChanged exactly once: two mutations do not produce four broadcasts', async () => {
+    await writeWorkspacesFile([
+      { id: 'a', name: 'Alpha', path: '/a' },
+      { id: 'b', name: 'Beta', path: '/b' },
+    ])
+    const open = fakeWindow()
+    windows.push(open)
+
+    await mutate({ op: 'rename', id: 'a', name: 'A2' })
+    await mutate({ op: 'rename', id: 'b', name: 'B2' })
+
+    expect(open.webContents.send).toHaveBeenCalledTimes(2)
+  })
+})
