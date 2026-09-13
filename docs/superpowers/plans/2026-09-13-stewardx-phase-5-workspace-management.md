@@ -312,4 +312,5 @@ become Phase 5b with no rework.
 | P5-R3 | What happens on an unparseable config? | Every mutation frozen, file never written, and — unlike Steward — a visible reason. |
 | P5-R4 | How does the sidebar learn about a write? | A `config:changed` push. No file watcher, in either app. |
 | P5-R5 | When is the `src/main/` type leak repaired? | Task 2 of this phase. Two of its four files are already open. |
+| P5-R7 | An entry StewardX cannot decode — drop the row, or refuse the file? | Refuse. Phase 1 dropped it, which was safe while StewardX only read. A save would now delete it from the user's file. Steward fails the whole decode on a missing required field, so refusing is both faithful and safe. |
 | P5-R6 | Who broadcasts `config:changed`? | `configStore` emits at the write; `ipc.ts` subscribes once and forwards. Not the mutation handlers — the one that forgets is a silent staleness bug. |
