@@ -1,6 +1,6 @@
 import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -156,6 +156,34 @@ async function openApp(root: string, stewardConfigDir: string, configDir: string
   }
 }
 
+/** Every file under `dir`, keyed by its path relative to `dir`, holding its exact bytes. */
+export function snapshotDirectory(dir: string): ReadonlyMap<string, Buffer> {
+  const snapshot = new Map<string, Buffer>()
+  const walk = (current: string, prefix: string): void => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const relative = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+      if (entry.isDirectory()) walk(join(current, entry.name), relative)
+      else snapshot.set(relative, readFileSync(join(current, entry.name)))
+    }
+  }
+  walk(dir, '')
+  return snapshot
+}
+
+/**
+ * Asserts `dir` still holds exactly the files `before` does, byte for byte. Per-file rather than
+ * one combined check, so a failure names the file that changed instead of just the directory.
+ */
+export function expectDirectoryUnchanged(dir: string, before: ReadonlyMap<string, Buffer>, when: string): void {
+  const after = snapshotDirectory(dir)
+  expect(Array.from(after.keys()).sort(), `${when}: ${dir} gained or lost a file`).toEqual(
+    Array.from(before.keys()).sort(),
+  )
+  for (const [path, bytes] of before) {
+    expect(after.get(path)?.equals(bytes) ?? false, `${when}: ${dir}/${path} changed`).toBe(true)
+  }
+}
+
 export interface LaunchedApp {
   app: ElectronApplication
   window: Page
@@ -167,9 +195,15 @@ export interface LaunchedApp {
   stewardConfigDir: string
   /** StewardX's own config directory — empty at launch. */
   configDir: string
-  /** The exact bytes written to Steward's `workspaces.json`, captured before the app ever launches. */
-  stewardWorkspacesBytes: Buffer
-  /** Closes the app and removes the fixture. */
+  /** Steward's config directory, as it stood right before the app was launched. */
+  stewardConfigSnapshot: ReadonlyMap<string, Buffer>
+  /**
+   * Quits the app without removing the fixture, so a spec can read the fixture's files after
+   * shutdown. Idempotent: `close()` calls it, so every other spec's `finally { await close() }`
+   * is unaffected.
+   */
+  quitApp(): Promise<void>
+  /** Quits the app (if not already) and removes the fixture. */
   close(): Promise<void>
 }
 
@@ -213,8 +247,8 @@ export async function launchApp(): Promise<LaunchedApp> {
       claudeCommand: CLAUDE_STAND_IN,
     })),
   }
-  const stewardWorkspacesBytes = Buffer.from(JSON.stringify(file, null, 2), 'utf8')
-  writeFileSync(join(stewardConfigDir, 'workspaces.json'), stewardWorkspacesBytes)
+  writeFileSync(join(stewardConfigDir, 'workspaces.json'), JSON.stringify(file, null, 2), 'utf8')
+  const stewardConfigSnapshot = snapshotDirectory(stewardConfigDir)
 
   const probePath = join(root, 'mouse-probe.cjs')
   copyFileSync(join(here, 'mouseProbe.cjs'), probePath)
@@ -229,6 +263,13 @@ export async function launchApp(): Promise<LaunchedApp> {
     throw error
   }
   const { app, window } = opened
+  let quit = false
+  const quitApp = async (): Promise<void> => {
+    if (quit) return
+    quit = true
+    // Quitting is what disposes the ptys, so it happens even if an assertion blew up.
+    await app.close()
+  }
   return {
     app,
     window,
@@ -236,11 +277,11 @@ export async function launchApp(): Promise<LaunchedApp> {
     probePath,
     stewardConfigDir,
     configDir,
-    stewardWorkspacesBytes,
+    stewardConfigSnapshot,
+    quitApp,
     close: async () => {
       try {
-        // Quitting is what disposes the ptys, so it happens even if an assertion blew up.
-        await app.close()
+        await quitApp()
       } finally {
         rmSync(root, { recursive: true, force: true })
       }

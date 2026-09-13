@@ -1,20 +1,16 @@
 import { test, expect } from '@playwright/test'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { clickMenuItem, launchApp, workspaceRow } from './launchApp.ts'
+import { clickMenuItem, expectDirectoryUnchanged, launchApp, workspaceRow } from './launchApp.ts'
 
 interface StewardXFile {
-  workspaces: readonly { name: string }[]
+  workspaces: readonly { name: string; path: string }[]
 }
 
-test('Add Workspace writes only StewardX’s own file, never Steward’s', async () => {
-  const { app, window, stewardConfigDir, configDir, stewardWorkspacesBytes, close } = await launchApp()
+test('Add Workspace writes only StewardX’s own file, never Steward’s directory', async () => {
+  const { app, window, stewardConfigDir, configDir, stewardConfigSnapshot, quitApp, close } = await launchApp()
   try {
-    const stewardFile = join(stewardConfigDir, 'workspaces.json')
     const configFile = join(configDir, 'workspaces.json')
-    // Captured before the app ever launches, not read back now: a write made during startup
-    // (e.g. `ensureStewardXConfig`'s fork-from-Steward) would already be baked into a post-launch read.
-    const before = stewardWorkspacesBytes
 
     // Both config dirs sit directly under the fixture root; not one of the eight fixture folders.
     const root = dirname(stewardConfigDir)
@@ -28,23 +24,25 @@ test('Add Workspace writes only StewardX’s own file, never Steward’s', async
     await clickMenuItem(app, ['File', 'Add Workspace…'])
     await expect(workspaceRow(window, 'new-project')).toBeVisible()
 
-    const after = readFileSync(stewardFile)
-    expect(after.equals(before)).toBe(true)
+    expectDirectoryUnchanged(stewardConfigDir, stewardConfigSnapshot, 'after Add Workspace')
 
     const stewardxDoc = JSON.parse(readFileSync(configFile, 'utf8')) as StewardXFile
     expect(stewardxDoc.workspaces).toHaveLength(9)
-    expect(stewardxDoc.workspaces.at(-1)?.name).toBe('new-project')
+    const added = stewardxDoc.workspaces.at(-1)
+    expect(added?.name).toBe('new-project')
+    expect(added?.path).toBe(newFolder)
+
+    // Steward's directory has to stay untouched through shutdown too, not just through the click.
+    await quitApp()
+    expectDirectoryUnchanged(stewardConfigDir, stewardConfigSnapshot, 'after quitting')
   } finally {
     await close()
   }
 })
 
-test('Rename through the sidebar writes only StewardX’s own file, never Steward’s', async () => {
-  const { window, stewardConfigDir, stewardWorkspacesBytes, close } = await launchApp()
+test('Rename through the sidebar writes only StewardX’s own file, never Steward’s directory', async () => {
+  const { window, stewardConfigDir, stewardConfigSnapshot, quitApp, close } = await launchApp()
   try {
-    const stewardFile = join(stewardConfigDir, 'workspaces.json')
-    const before = stewardWorkspacesBytes
-
     // No fixture row is named this, so the wait below cannot pass against the wrong row.
     const newName = 'renamed-via-e2e'
     await workspaceRow(window, 'billing-worker').click({ button: 'right' })
@@ -57,8 +55,10 @@ test('Rename through the sidebar writes only StewardX’s own file, never Stewar
 
     await expect(workspaceRow(window, newName)).toBeVisible()
 
-    const after = readFileSync(stewardFile)
-    expect(after.equals(before)).toBe(true)
+    expectDirectoryUnchanged(stewardConfigDir, stewardConfigSnapshot, 'after Rename')
+
+    await quitApp()
+    expectDirectoryUnchanged(stewardConfigDir, stewardConfigSnapshot, 'after quitting')
   } finally {
     await close()
   }
