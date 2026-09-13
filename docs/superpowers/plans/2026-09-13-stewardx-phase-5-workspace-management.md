@@ -108,6 +108,26 @@ trigger is missing.
 file the app itself writes re-triggers on its own writes. A hand-edit while StewardX runs needs
 a relaunch, exactly as in Steward. `File ▸ Re-import from Steward` is the one manual reload.
 
+### Ruling P5-R16 — the change listeners fire at `atomicWriteWorkspacesFile`
+
+Task 2b put the `onConfigChanged` notification at the end of `writeWorkspaces`. That covers the
+mutation path and nothing else. `ensureStewardXConfig` writes the file too — that is what
+`File ▸ Re-import from Steward` does — and it notifies nobody, so a re-import would land on disk
+and leave every open window showing the list it replaced.
+
+Both go through `atomicWriteWorkspacesFile`. Moving the notification there, on the success path
+after the rename, covers every writer there is and every writer Task 7 adds.
+
+This is the same argument P5-R6 makes one level up: the broadcast belongs to the writer, because
+a call site that forgets is a silent staleness bug and nothing reports it. P5-R6 put the
+subscription at `configStore`; P5-R16 puts the emission at the file write.
+
+- *Side effect, deliberate:* the first-launch copy from `app.whenReady()` now emits before any
+  window exists. `broadcast` iterates `BrowserWindow.getAllWindows()`, so it is a no-op. No
+  special case.
+- *Cost if wrong:* none found. The notification is idempotent for the sidebar, whose handler is
+  a reload.
+
 ### Ruling P5-R15 — Task 5 ships as three dispatches
 
 Task 5 as written is six features — a sheet, a context menu, drag and drop, an archived list, a
@@ -443,3 +463,4 @@ become Phase 5b with no rework.
 | P5-R11 | When does the first-launch copy from Steward happen? | Once, from `app.whenReady()`. Never as a side effect of a read. |
 | P5-R6 | Who broadcasts `config:changed`? | `configStore` emits at the write; `ipc.ts` subscribes once and forwards. Not the mutation handlers — the one that forgets is a silent staleness bug. |
 | P5-R15 | Is Task 5 one dispatch? | No. Three: 5a the error surface and Re-import, 5b the row context menu and the archived list, 5c the New Workspace sheet and drag onto a group. Six features in one diff is a review no one can hold in their head. |
+| P5-R16 | Which write fires the change listeners? | `atomicWriteWorkspacesFile`, the one real writer — not `writeWorkspaces`. Otherwise a re-import replaces the file and every open window keeps showing the old list. |
