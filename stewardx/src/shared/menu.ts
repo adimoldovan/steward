@@ -13,3 +13,4 @@ export type MenuChannel =
   | 'menu:toggleFileTree'
   | 'menu:toggleWordWrap'
   | 'menu:reimportFromSteward'
+  | 'menu:showArchived'

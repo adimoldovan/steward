@@ -7,10 +7,16 @@ const MENU_PADDING_PX = 8
 
 export interface MenuItem {
   readonly label: string
-  readonly run: () => void
+  /** Handed the click that picked the item, so an item that opens a second menu can position it. */
+  readonly run: (event: MouseEvent) => void
   /** Greyed out and inert — present in the menu, not clickable. Defaults to enabled. */
   readonly disabled?: boolean
+  /** A radio mark, for a menu that shows which of several values is the current one. */
+  readonly checked?: boolean
 }
+
+/** A divider line. Steward's menus group their items with `Divider()`; this is that, as a value. */
+export type MenuEntry = MenuItem | 'separator'
 
 /** Keeps the menu's estimated box on screen rather than measuring the real one after layout, so the math is the same in a test as in the app. */
 function clampToViewport(x: number, y: number, itemCount: number): { left: number; top: number } {
@@ -22,14 +28,36 @@ function clampToViewport(x: number, y: number, itemCount: number): { left: numbe
   }
 }
 
+function itemElement(item: MenuItem, close: () => void): HTMLElement {
+  return h(
+    'div',
+    {
+      class: `file-tree-menu__item${item.disabled === true ? ' file-tree-menu__item--disabled' : ''}`,
+      role: 'menuitem',
+      tabindex: item.disabled === true ? -1 : 0,
+      'aria-disabled': item.disabled === true ? 'true' : undefined,
+      'aria-checked': item.checked === undefined ? undefined : String(item.checked),
+      onClick:
+        item.disabled === true
+          ? null
+          : onlyMouse((event) => {
+              item.run(event)
+              close()
+            }),
+    },
+    item.checked === true ? h('i', { class: 'codicon codicon-check file-tree-menu__check' }) : null,
+    item.label,
+  )
+}
+
 /**
  * Opens a small positioned menu at `event`'s location, clamped to the viewport, closed by an
  * outside click, Escape, or picking an item. Returns a closer — idempotent, so the caller can call
  * it freely on teardown without checking whether the menu is still open.
  */
-export function openContextMenu(event: MouseEvent, items: readonly MenuItem[]): () => void {
+export function openContextMenu(event: MouseEvent, entries: readonly MenuEntry[]): () => void {
   event.preventDefault()
-  const { left, top } = clampToViewport(event.clientX, event.clientY, items.length)
+  const { left, top } = clampToViewport(event.clientX, event.clientY, entries.length)
   let closed = false
   const close = (): void => {
     if (closed) return
@@ -41,24 +69,10 @@ export function openContextMenu(event: MouseEvent, items: readonly MenuItem[]): 
   const menuEl = h(
     'div',
     { class: 'file-tree-menu', role: 'menu', style: `left: ${left}px; top: ${top}px` },
-    ...items.map((item) =>
-      h(
-        'div',
-        {
-          class: `file-tree-menu__item${item.disabled === true ? ' file-tree-menu__item--disabled' : ''}`,
-          role: 'menuitem',
-          tabindex: item.disabled === true ? -1 : 0,
-          'aria-disabled': item.disabled === true ? 'true' : undefined,
-          onClick:
-            item.disabled === true
-              ? null
-              : onlyMouse(() => {
-                  item.run()
-                  close()
-                }),
-        },
-        item.label,
-      ),
+    ...entries.map((entry) =>
+      entry === 'separator'
+        ? h('div', { class: 'file-tree-menu__separator', role: 'separator' })
+        : itemElement(entry, close),
     ),
   )
   document.body.append(menuEl)

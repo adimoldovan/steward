@@ -128,6 +128,7 @@ function stubApi(stubs: Stubs): StewardXApi {
           stubs.releaseGitRepos = release
         }).then(() => stubs.gitRepoIDs),
       mutate: () => Promise.resolve({ outcome: 'refused' }),
+      confirmRemove: () => Promise.resolve(false),
       onChanged: () => () => {},
     },
     uiState: {

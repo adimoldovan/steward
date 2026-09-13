@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, shell } from 'electron'
+import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { homedir } from 'node:os'
 import { toReferenceDate } from '../shared/configFile.ts'
 import { notARepositoryStatus } from '../shared/gitStatus.ts'
@@ -6,6 +6,7 @@ import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import { parseSessionKey } from '../shared/session.ts'
 import type { SessionKey } from '../shared/session.ts'
 import { applyMutation, validateMutation } from '../shared/workspaceMutate.ts'
+import { confirmRemoveWorkspace } from './confirmRemoveWorkspace.ts'
 import type { MutateOutcome } from '../shared/workspaceMutate.ts'
 import { expandTilde } from '../shared/workspace.ts'
 import {
@@ -145,6 +146,15 @@ export function registerHandlers(): SessionManager {
     // The read-mutate-write itself belongs to `configStore`, which serialises it: two mutations
     // landing together would otherwise both read the same list and the loser's write would vanish.
     return mutateWorkspaces((list) => applyMutation(list, mutation, toReferenceDate(Date.now())))
+  })
+  // The confirmation lives here, not in the renderer, which has no modal until Task 5c. The id is
+  // all the renderer sends: the name and the worktree count the sentence quotes are read here, so
+  // they describe the list the removal will actually run against.
+  ipcMain.handle('workspaces:confirmRemove', async (_event, id: unknown): Promise<boolean> => {
+    if (typeof id !== 'string') return false
+    const current = await readWorkspaces()
+    if (!current.ok) return false
+    return confirmRemoveWorkspace(dialog, BrowserWindow.getAllWindows()[0], current.workspaces, id)
   })
   // P5-R6: one broadcaster, wired at the write itself. A handler that forgets to broadcast is a
   // silent staleness bug, so this cannot live at each mutate call site.

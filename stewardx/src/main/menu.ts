@@ -95,6 +95,9 @@ export function menuTemplate(
         },
         { label: 'Word Wrap', type: 'checkbox', checked: checks.wordWrap, click: sends('menu:toggleWordWrap') },
         { type: 'separator' },
+        // A renderer command, unlike File ▸ Re-import: the modal is drawn by the renderer.
+        { label: 'Archived Worktrees…', click: sends('menu:showArchived') },
+        { type: 'separator' },
         { label: 'Focus Claude', accelerator: 'Cmd+2', click: sends('menu:focusClaude') },
         { label: 'Focus Shell', accelerator: 'Cmd+3', click: sends('menu:focusShell') },
         { type: 'separator' },

@@ -25,6 +25,7 @@ vi.mock('electron', () => ({
   },
   BrowserWindow: { getAllWindows: () => [] },
   shell: { showItemInFolder: () => {} },
+  dialog: { showMessageBox: () => Promise.resolve({ response: 1 }) },
 }))
 
 const { registerHandlers } = await import('../../src/main/ipc.ts')

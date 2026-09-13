@@ -1,4 +1,4 @@
-import { h, type View } from './dom.ts'
+import { h, onlyMouse, type View } from './dom.ts'
 import type { SidebarItem } from '../shared/sidebarItems.ts'
 import type { NameStyle } from '../shared/status.ts'
 import { worktreeLabels } from '../shared/worktreeLabels.ts'
@@ -55,6 +55,7 @@ export interface WorkspaceRowOptions {
   isGitRepo: boolean
   style: NameStyle
   onSelect: () => void
+  onContextMenu: (event: MouseEvent) => void
 }
 
 export function workspaceRow(
@@ -69,6 +70,7 @@ export function workspaceRow(
       tabindex: 0,
       onClick: options.onSelect,
       onKeydown: onEnterOrSpace(options.onSelect),
+      onContextmenu: onlyMouse(options.onContextMenu),
     },
     h(
       'div',
@@ -85,6 +87,7 @@ export interface WorktreeRowOptions {
   selected: boolean
   style: NameStyle
   onSelect: () => void
+  onContextMenu: (event: MouseEvent) => void
 }
 
 export function worktreeRow(
@@ -101,6 +104,7 @@ export function worktreeRow(
       tabindex: 0,
       onClick: options.onSelect,
       onKeydown: onEnterOrSpace(options.onSelect),
+      onContextmenu: onlyMouse(options.onContextMenu),
     },
     h(
       'div',

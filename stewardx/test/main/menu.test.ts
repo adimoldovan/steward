@@ -140,6 +140,19 @@ describe('menuTemplate', () => {
     expect(send).toHaveBeenCalledWith('menu:reimportFromSteward', undefined, false)
   })
 
+  // A renderer command, unlike File ▸ Re-import: without the forward in `main.ts` the modal would
+  // have no way to open at all.
+  it('offers View ▸ Archived Worktrees…, unbound to any key, that sends its channel', () => {
+    const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
+    const item = submenuOf(menuTemplate(send), 'View').find((entry) => entry.label === 'Archived Worktrees…')
+
+    expect(item).toBeDefined()
+    expect(item?.accelerator).toBeUndefined()
+
+    invoke(item!)
+    expect(send).toHaveBeenCalledWith('menu:showArchived', undefined, false)
+  })
+
   it('shows the left column and wraps nothing when nothing has been persisted yet', () => {
     const view = submenuOf(menuTemplate(vi.fn()), 'View')
     expect(view.find((item) => item.label === 'Show File Tree')?.checked).toBe(true)

@@ -1,12 +1,16 @@
 import { h, type View } from './dom.ts'
+import { openContextMenu } from './fileTreeMenu.ts'
 import type { GitRepoIDStore } from './gitRepoIDs.ts'
+import { openNamePrompt } from './namePrompt.ts'
+import { groupMenuEntries, workspaceMenuEntries, worktreeMenuEntries, type RowMenuActions } from './sidebarMenus.ts'
 import { groupHeaderRow, workspaceRow, worktreeRow } from './sidebarRows.ts'
 import { buildSidebarItems, selectableRowIDs, type SidebarItem } from '../shared/sidebarItems.ts'
 import { names, togglingCollapse } from '../shared/grouping.ts'
 import { neighbor, type Direction } from '../shared/navigation.ts'
 import type { TerminalState } from '../shared/session.ts'
 import { nameStyle } from '../shared/status.ts'
-import { rootWorkspaces, type Workspace } from '../shared/workspace.ts'
+import { isArchived, normalizedGroup, rootWorkspaces, type Workspace } from '../shared/workspace.ts'
+import type { Mutation } from '../shared/workspaceMutate.ts'
 
 const EMPTY_SET: ReadonlySet<string> = new Set()
 
@@ -32,6 +36,12 @@ export class SidebarView implements View {
   private rows = new Map<string, Row>()
   private readonly disposers: Array<() => void> = []
   private disposed = false
+  /** Whether the last read parsed. Every mutating menu item is absent while it did not (P5-R19). */
+  private canMutate = true
+  /** Only the newest `load()` may render: two `config:changed` events in a row start two, and the
+   * first can resolve last (Task 4 review). */
+  private loadGeneration = 0
+  private closeOverlay: (() => void) | null = null
   readonly ready: Promise<void>
   /** Resolves once the shared store's first read has landed and this sidebar has picked it up. */
   readonly gitRepoIDsReady: Promise<void>
@@ -75,12 +85,15 @@ export class SidebarView implements View {
   }
 
   async load(): Promise<void> {
+    const generation = (this.loadGeneration += 1)
     try {
       const [workspacesResult, collapsedGroups] = await Promise.all([
         window.stewardx.workspaces.read(),
         window.stewardx.uiState.collapsedGroups(),
       ])
+      if (generation !== this.loadGeneration) return
       this.collapsedGroups = new Set(collapsedGroups)
+      this.canMutate = workspacesResult.ok
       if (workspacesResult.ok) {
         this.workspaces = workspacesResult.workspaces
         this.setBanner(null)
@@ -88,9 +101,25 @@ export class SidebarView implements View {
         this.setBanner(workspacesResult.error, true)
       }
     } catch (error) {
+      if (generation !== this.loadGeneration) return
+      this.canMutate = false
       this.setBanner(error instanceof Error ? error.message : String(error))
     }
+    this.reconcileSelection()
     this.rebuild()
+  }
+
+  /**
+   * A workspace removed or archived while it was selected leaves the workspace column rendering a
+   * row that is no longer in the sidebar — sessions and all. Archived counts: an archived worktree
+   * is still in the list but has no row.
+   */
+  private reconcileSelection(): void {
+    if (this.selection === null) return
+    const selected = this.workspaces.find((workspace) => workspace.id === this.selection)
+    if (selected !== undefined && !isArchived(selected)) return
+    this.selection = null
+    this.onSelect(null)
   }
 
   /**
@@ -160,9 +189,12 @@ export class SidebarView implements View {
     const selected = item.id === this.selection
     const style = nameStyle(item.id, this.runningWorkspaceIDs, this.attentionWorkspaceIDs)
     const onSelect = () => this.select(item.id)
+    // By id, not by the captured `item`: a reused row holds the workspace as it was when the row
+    // was built, and the menu has to be built from the current one.
+    const onContextMenu = (event: MouseEvent) => this.openRowMenu(item.id, event)
     return item.kind === 'workspace'
-      ? workspaceRow(item, { selected, style, onSelect, isGitRepo: this.gitRepoIDs.has(item.id) })
-      : worktreeRow(item, { selected, style, onSelect })
+      ? workspaceRow(item, { selected, style, onSelect, onContextMenu, isGitRepo: this.gitRepoIDs.has(item.id) })
+      : worktreeRow(item, { selected, style, onSelect, onContextMenu })
   }
 
   /**
@@ -203,8 +235,90 @@ export class SidebarView implements View {
     this.rows = next
   }
 
+  private mutate(mutation: Mutation): void {
+    void window.stewardx.workspaces
+      .mutate(mutation)
+      .then((outcome) => {
+        // A refused mutation is a no-op the UI already prevents (an unchanged name, a blank
+        // group); a failed one is a write that did not land, which the user has to be told about.
+        if (outcome.outcome === 'failed') this.setBanner(outcome.error)
+      })
+      .catch((error: unknown) => this.setBanner(error instanceof Error ? error.message : String(error)))
+  }
+
+  private closeCurrentOverlay(): void {
+    this.closeOverlay?.()
+    this.closeOverlay = null
+  }
+
+  private openRowMenu(id: string, event: MouseEvent): void {
+    const workspace = this.workspaces.find((candidate) => candidate.id === id)
+    if (workspace === undefined) return
+    this.closeCurrentOverlay()
+    const isRoot = rootWorkspaces(this.workspaces).some((root) => root.id === id)
+    const entries = isRoot
+      ? workspaceMenuEntries(this.rowActions(workspace), this.canMutate)
+      : worktreeMenuEntries(this.rowActions(workspace), this.canMutate)
+    this.closeOverlay = openContextMenu(event, entries)
+  }
+
+  private rowActions(workspace: Workspace): RowMenuActions {
+    return {
+      rename: (event) => this.promptRename(workspace, event),
+      openGroupMenu: (event) => this.openGroupMenu(workspace, event),
+      copyPath: () => void navigator.clipboard?.writeText(workspace.path),
+      reveal: () => window.stewardx.files.reveal(workspace.id, workspace.path),
+      remove: () => void this.confirmRemove(workspace),
+      archive: () => this.mutate({ op: 'archive', id: workspace.id }),
+    }
+  }
+
+  /** A second menu rather than a submenu: `openContextMenu` has none, and this task adds none. */
+  private openGroupMenu(workspace: Workspace, event: MouseEvent): void {
+    this.closeOverlay = openContextMenu(
+      event,
+      groupMenuEntries(
+        workspace,
+        this.workspaces,
+        (group) => this.mutate({ op: 'setGroup', id: workspace.id, group }),
+        (promptEvent) => this.promptNewGroup(workspace, promptEvent),
+      ),
+    )
+  }
+
+  private promptNewGroup(workspace: Workspace, event: MouseEvent): void {
+    this.closeOverlay = openNamePrompt(event, {
+      initial: '',
+      placeholder: 'Group name',
+      onCommit: (value) => {
+        // No uniqueness check: an existing name joins that group, which is all a group is.
+        const group = normalizedGroup(value)
+        if (group === null) return
+        this.mutate({ op: 'setGroup', id: workspace.id, group })
+      },
+    })
+  }
+
+  private promptRename(workspace: Workspace, event: MouseEvent): void {
+    this.closeOverlay = openNamePrompt(event, {
+      initial: workspace.name,
+      placeholder: 'Workspace name',
+      onCommit: (value) => {
+        const name = value.trim()
+        if (name === '' || name === workspace.name) return
+        this.mutate({ op: 'rename', id: workspace.id, name })
+      },
+    })
+  }
+
+  private async confirmRemove(workspace: Workspace): Promise<void> {
+    if (!(await window.stewardx.workspaces.confirmRemove(workspace.id))) return
+    this.mutate({ op: 'remove', ids: [workspace.id] })
+  }
+
   dispose(): void {
     this.disposed = true
+    this.closeCurrentOverlay()
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
     for (const row of this.rows.values()) row.view.dispose()

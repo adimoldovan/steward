@@ -31,6 +31,7 @@ vi.mock('electron', () => ({
   },
   BrowserWindow: { getAllWindows: () => windows },
   shell: { showItemInFolder: () => {} },
+  dialog: { showMessageBox: () => Promise.resolve({ response: 1 }) },
 }))
 
 let home: string

@@ -1,0 +1,238 @@
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { ArchivedWorktreesView } from '../../src/renderer/archivedList.ts'
+import type { StewardXApi } from '../../src/preload/preload.ts'
+import type { Mutation } from '../../src/shared/workspaceMutate.ts'
+import type { Workspace } from '../../src/shared/workspace.ts'
+
+function tick(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+function workspace(overrides: Partial<Workspace> = {}): Workspace {
+  return {
+    id: 'a',
+    name: 'steward',
+    path: '~/code/steward',
+    parentID: null,
+    group: null,
+    archivedAt: null,
+    plainWorktree: false,
+    claudeCommand: null,
+    remoteCommand: null,
+    ...overrides,
+  }
+}
+
+interface Harness {
+  workspaces: Workspace[]
+  mutations: Mutation[]
+  confirmRemove: Mock<(id: string) => Promise<boolean>>
+  changed: Set<() => void>
+}
+
+let harness: Harness
+
+function stubApi(workspaces: Workspace[]): StewardXApi {
+  harness = { workspaces, mutations: [], confirmRemove: vi.fn(() => Promise.resolve(false)), changed: new Set() }
+  return {
+    versions: { electron: '1', node: '1', chrome: '1' },
+    workspaces: {
+      read: () => Promise.resolve({ ok: true as const, workspaces: harness.workspaces }),
+      gitRepos: () => Promise.resolve([]),
+      mutate: (mutation: Mutation) => {
+        harness.mutations.push(mutation)
+        return Promise.resolve({ outcome: 'written' as const })
+      },
+      confirmRemove: (id: string) => harness.confirmRemove(id),
+      onChanged: (cb: () => void) => {
+        harness.changed.add(cb)
+        return () => harness.changed.delete(cb)
+      },
+    },
+    uiState: {
+      collapsedGroups: () => Promise.resolve([]),
+      setCollapsedGroups: () => Promise.resolve(),
+      splitRatio: () => Promise.resolve(0.5),
+      setSplitRatio: () => Promise.resolve(),
+      wordWrap: () => Promise.resolve(false),
+      setWordWrap: () => Promise.resolve(),
+      fileTreeVisible: () => Promise.resolve(true),
+      columnRatios: () => Promise.resolve(null),
+      setColumnRatios: () => {},
+      openFiles: () => Promise.resolve(null),
+      setOpenFiles: () => {},
+    },
+    menu: { on: () => () => {} },
+    terminals: {
+      open: () => Promise.resolve(),
+      attach: () => Promise.resolve({ buffered: '', alive: false }),
+      detach: () => {},
+      write: () => {},
+      writeBinary: () => {},
+      resize: () => {},
+      restart: () => Promise.resolve(true),
+      setForeground: () => {},
+      onData: () => () => {},
+      onExit: () => () => {},
+      onState: () => () => {},
+    },
+    files: {
+      list: () => Promise.resolve({ kind: 'ok', entries: [] }),
+      read: () => Promise.resolve({ kind: 'denied' }),
+      pathKind: () => Promise.resolve('missing'),
+      bytes: () => Promise.resolve(null),
+      write: () => Promise.resolve({ outcome: 'denied' }),
+      watch: () => {},
+      unwatch: () => {},
+      reveal: () => {},
+      onChanged: () => () => {},
+    },
+    git: {
+      status: () =>
+        Promise.resolve({
+          repositoryRoot: null,
+          branch: { type: 'unknown' as const },
+          aheadCount: 0,
+          behindCount: 0,
+          staged: [],
+          unstaged: [],
+          statusUnreadable: false,
+        }),
+      stage: () => Promise.resolve({ ok: true as const }),
+      unstage: () => Promise.resolve({ ok: true as const }),
+      discard: () => Promise.resolve({ ok: true as const }),
+      diff: () => Promise.resolve({ kind: 'empty' as const }),
+      fetch: () => Promise.resolve({ ok: true as const }),
+      pull: () => Promise.resolve({ ok: true as const }),
+      push: () => Promise.resolve({ ok: true as const }),
+    },
+  }
+}
+
+async function openList(workspaces: Workspace[]): Promise<ArchivedWorktreesView> {
+  vi.stubGlobal('stewardx', stubApi(workspaces))
+  const view = new ArchivedWorktreesView(() => {})
+  document.body.append(view.el)
+  await view.ready
+  return view
+}
+
+function rowNames(view: ArchivedWorktreesView): string[] {
+  return [...view.el.querySelectorAll('.archived-row__name')].map((el) => el.textContent ?? '')
+}
+
+function buttonIn(view: ArchivedWorktreesView, index: number, label: string): HTMLElement {
+  const row = view.el.querySelectorAll('.archived-row')[index]!
+  const button = [...row.querySelectorAll('button')].find((candidate) => candidate.textContent === label)
+  expect(button, `expected a "${label}" button on row ${index}`).toBeDefined()
+  return button!
+}
+
+function fireConfigChanged(): void {
+  for (const listener of [...harness.changed]) listener()
+}
+
+afterEach(() => {
+  document.body.replaceChildren()
+  vi.unstubAllGlobals()
+})
+
+describe('ArchivedWorktreesView', () => {
+  const fixture = [
+    workspace({ id: 'a', name: 'steward' }),
+    workspace({ id: 'live', name: 'live-worktree', parentID: 'a' }),
+    workspace({ id: 'old', name: 'archived-first', parentID: 'a', archivedAt: 100 }),
+    workspace({ id: 'new', name: 'archived-last', parentID: 'a', archivedAt: 900 }),
+  ]
+
+  it('lists only the archived worktrees, most recently archived first', async () => {
+    const view = await openList(fixture)
+
+    expect(rowNames(view)).toEqual(['archived-last', 'archived-first'])
+    expect(view.el.textContent).not.toContain('live-worktree')
+    // Each row names its parent workspace.
+    expect(view.el.querySelector('.archived-row__parent')?.textContent).toBe('steward')
+    view.dispose()
+  })
+
+  it('renders the empty state when nothing is archived', async () => {
+    const view = await openList([workspace({ id: 'a' }), workspace({ id: 'live', parentID: 'a' })])
+
+    expect(view.el.querySelectorAll('.archived-row')).toHaveLength(0)
+    expect(view.el.querySelector('.archived-empty__title')?.textContent).toBe('No Archived Worktrees')
+    expect(view.el.querySelector('.archived-empty__detail')?.textContent).toBe(
+      'Archive a worktree from the sidebar to keep it here.',
+    )
+    view.dispose()
+  })
+
+  it('unarchives without confirming, and drops the row on the next config:changed', async () => {
+    const view = await openList(fixture)
+
+    buttonIn(view, 0, 'Unarchive').dispatchEvent(new Event('click', { bubbles: true }))
+
+    expect(harness.mutations).toEqual([{ op: 'unarchive', id: 'new' }])
+    expect(harness.confirmRemove).not.toHaveBeenCalled()
+    expect(rowNames(view)).toEqual(['archived-last', 'archived-first'])
+
+    // The write's broadcast is what refreshes the list, exactly as it refreshes the sidebar.
+    harness.workspaces = harness.workspaces.map((w) => (w.id === 'new' ? { ...w, archivedAt: null } : w))
+    fireConfigChanged()
+    await tick()
+
+    expect(rowNames(view)).toEqual(['archived-first'])
+    view.dispose()
+  })
+
+  it('confirms before removing, and sends nothing when the confirmation is cancelled', async () => {
+    const view = await openList(fixture)
+
+    buttonIn(view, 0, 'Remove from StewardX…').dispatchEvent(new Event('click', { bubbles: true }))
+    await tick()
+
+    expect(harness.confirmRemove).toHaveBeenCalledWith('new')
+    expect(harness.mutations).toEqual([])
+
+    harness.confirmRemove.mockResolvedValue(true)
+    buttonIn(view, 0, 'Remove from StewardX…').dispatchEvent(new Event('click', { bubbles: true }))
+    await tick()
+
+    expect(harness.mutations).toEqual([{ op: 'remove', ids: ['new'] }])
+    view.dispose()
+  })
+
+  it('shows a worktree whose parent is gone, with no parent name', async () => {
+    const view = await openList([workspace({ id: 'orphan', name: 'orphan', parentID: 'gone', archivedAt: 5 })])
+
+    expect(rowNames(view)).toEqual(['orphan'])
+    expect(view.el.querySelector('.archived-row__parent')).toBeNull()
+    view.dispose()
+  })
+
+  it('closes on Done and on Escape, telling its owner each time', async () => {
+    vi.stubGlobal('stewardx', stubApi([]))
+    const onClose = vi.fn()
+    const done = new ArchivedWorktreesView(onClose)
+    document.body.append(done.el)
+    await done.ready
+
+    done.el.querySelector('.archived-modal__done')!.dispatchEvent(new Event('click', { bubbles: true }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(document.body.querySelector('.archived-modal')).toBeNull()
+
+    const escaped = new ArchivedWorktreesView(onClose)
+    document.body.append(escaped.el)
+    await escaped.ready
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(onClose).toHaveBeenCalledTimes(2)
+    expect(document.body.querySelector('.archived-modal')).toBeNull()
+  })
+
+  it('stops listening for config:changed once closed', async () => {
+    const view = await openList(fixture)
+    view.dispose()
+
+    expect(harness.changed.size).toBe(0)
+  })
+})

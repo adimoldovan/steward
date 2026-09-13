@@ -21,6 +21,8 @@ const api = {
     read: (): Promise<ReadResult> => ipcRenderer.invoke('workspaces:read'),
     gitRepos: (): Promise<string[]> => ipcRenderer.invoke('workspaces:gitRepos'),
     mutate: (mutation: Mutation): Promise<MutateOutcome> => ipcRenderer.invoke('workspaces:mutate', mutation),
+    /** The main-process confirmation for `Remove from StewardX…`; true only when Remove was picked. */
+    confirmRemove: (id: string): Promise<boolean> => ipcRenderer.invoke('workspaces:confirmRemove', id),
     onChanged: (cb: () => void): (() => void) => {
       const listener = (): void => cb()
       ipcRenderer.on('config:changed', listener)

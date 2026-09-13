@@ -123,3 +123,14 @@
   cursor: default;
   pointer-events: none;
 }
+
+.file-tree-menu__separator {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--vscode-panel-border);
+}
+
+.file-tree-menu__check {
+  margin-right: 4px;
+  vertical-align: middle;
+}

@@ -26,6 +26,7 @@ vi.mock('electron', () => ({
   },
   BrowserWindow: { getAllWindows: () => [] },
   shell: { showItemInFolder: () => {} },
+  dialog: { showMessageBox: () => Promise.resolve({ response: 1 }) },
 }))
 
 function trackedWrite(label: string): Promise<GitWriteOutcome> {

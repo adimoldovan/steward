@@ -68,6 +68,7 @@ function stubApi(overrides: {
       read: overrides.read ?? (() => Promise.resolve({ ok: true, workspaces: [] })),
       gitRepos: overrides.gitRepos ?? (() => Promise.resolve([])),
       mutate: () => Promise.resolve({ outcome: 'refused' }),
+      confirmRemove: () => Promise.resolve(false),
       onChanged: overrides.onChanged ?? (() => () => {}),
     },
     uiState: {
@@ -551,5 +552,113 @@ describe('SidebarView', () => {
 
       expect(sidebar.el.querySelectorAll('.sidebar-row')).toHaveLength(0)
     })
+  })
+})
+
+// Task 4 review, parked until this phase made it reachable: removing or archiving the selected
+// workspace left the workspace column rendering a row that is no longer in the sidebar.
+describe('selection reconcile after a reload', () => {
+  it('clears the selection, and says so, when the selected workspace leaves the list', async () => {
+    const state = { workspaces: [workspace({ id: 'a', name: 'steward' }), workspace({ id: 'b', name: 'other' })] }
+    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
+    const onSelect = vi.fn()
+    const sidebar = newSidebar(onSelect)
+    await sidebar.ready
+
+    sidebar.el.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
+    expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'a' }))
+
+    state.workspaces = [workspace({ id: 'b', name: 'other' })]
+    await sidebar.load()
+
+    expect(onSelect).toHaveBeenLastCalledWith(null)
+    expect(sidebar.el.querySelector('.sidebar-row--selected')).toBeNull()
+    sidebar.dispose()
+  })
+
+  // An archived worktree is still in the list — it just has no row — so membership alone is not
+  // the test.
+  it('clears the selection when the selected worktree is archived', async () => {
+    const state = {
+      workspaces: [
+        workspace({ id: 'a', name: 'steward' }),
+        workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
+      ],
+    }
+    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
+    const onSelect = vi.fn()
+    const sidebar = newSidebar(onSelect)
+    await sidebar.ready
+
+    sidebar.el.querySelector('.sidebar-row--worktree')!.dispatchEvent(new Event('click', { bubbles: true }))
+    expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'a1' }))
+
+    state.workspaces = state.workspaces.map((entry) => (entry.id === 'a1' ? { ...entry, archivedAt: 1 } : entry))
+    await sidebar.load()
+
+    expect(onSelect).toHaveBeenLastCalledWith(null)
+    sidebar.dispose()
+  })
+
+  it('leaves a selection that survived the reload alone', async () => {
+    const state = { workspaces: [workspace({ id: 'a', name: 'steward' }), workspace({ id: 'b', name: 'other' })] }
+    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
+    const onSelect = vi.fn()
+    const sidebar = newSidebar(onSelect)
+    await sidebar.ready
+
+    sidebar.el.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
+    onSelect.mockClear()
+
+    state.workspaces = [workspace({ id: 'a', name: 'renamed' }), workspace({ id: 'b', name: 'other' })]
+    await sidebar.load()
+
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(sidebar.el.querySelector('.sidebar-row--selected')).not.toBeNull()
+    sidebar.dispose()
+  })
+})
+
+// Task 4 review: two `config:changed` events in quick succession start two loads, and the first
+// can resolve last — which used to leave the older snapshot on screen for good.
+describe('overlapping loads', () => {
+  type Read = Awaited<ReturnType<StewardXApi['workspaces']['read']>>
+
+  function pendingReads(): { resolvers: Array<(value: Read) => void>; api: StewardXApi } {
+    const resolvers: Array<(value: Read) => void> = []
+    return {
+      resolvers,
+      api: stubApi({ read: () => new Promise<Read>((resolve) => resolvers.push(resolve)) }),
+    }
+  }
+
+  it('renders the newer snapshot when the older load resolves last', async () => {
+    const { resolvers, api } = pendingReads()
+    vi.stubGlobal('stewardx', api)
+    const sidebar = newSidebar()
+    const second = sidebar.load()
+
+    resolvers[1]!({ ok: true, workspaces: [workspace({ id: 'b', name: 'newer' })] })
+    await second
+    resolvers[0]!({ ok: true, workspaces: [workspace({ id: 'a', name: 'older' })] })
+    await sidebar.ready
+
+    expect(rowLabels(sidebar)).toEqual(['newer'])
+    sidebar.dispose()
+  })
+
+  it('renders the newer snapshot when the older load resolves first', async () => {
+    const { resolvers, api } = pendingReads()
+    vi.stubGlobal('stewardx', api)
+    const sidebar = newSidebar()
+    const second = sidebar.load()
+
+    resolvers[0]!({ ok: true, workspaces: [workspace({ id: 'a', name: 'older' })] })
+    await sidebar.ready
+    resolvers[1]!({ ok: true, workspaces: [workspace({ id: 'b', name: 'newer' })] })
+    await second
+
+    expect(rowLabels(sidebar)).toEqual(['newer'])
+    sidebar.dispose()
   })
 })

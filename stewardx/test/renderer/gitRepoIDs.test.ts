@@ -40,6 +40,7 @@ function stubApi(stubs: Stubs): StewardXApi {
         return Promise.resolve(stubs.ids)
       },
       mutate: () => Promise.resolve({ outcome: 'refused' }),
+      confirmRemove: () => Promise.resolve(false),
       onChanged: (cb: () => void) => {
         const listeners = (stubs.configChanged ??= new Set())
         listeners.add(cb)
@@ -260,6 +261,7 @@ describe('GitRepoIDStore', () => {
           return Promise.reject(new Error('boom'))
         },
         mutate: () => Promise.resolve({ outcome: 'refused' }),
+        confirmRemove: () => Promise.resolve(false),
         onChanged: () => () => {},
       },
     } satisfies StewardXApi)
@@ -267,6 +269,42 @@ describe('GitRepoIDStore', () => {
     await tick()
 
     expect(stubs.callCount).toBe(2)
+    expect([...store.ids]).toEqual(['a'])
+  })
+
+  // The `disposed` guard inside `refresh`'s `then`, which nothing pinned: the listener half of it
+  // is carried by `dispose()`'s own `listeners.clear()`, so `ids` is the observable that tells the
+  // guard apart from its absence — a disposed store must not adopt an answer that lands later.
+  it('adopts nothing and notifies nobody when disposed while a refresh is in flight', async () => {
+    const stubs: Stubs = { callCount: 0, ids: ['a'] }
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const store = newStore()
+    await store.ready
+    expect([...store.ids]).toEqual(['a'])
+
+    let resolveIDs!: (ids: string[]) => void
+    vi.stubGlobal('stewardx', {
+      ...stubApi(stubs),
+      workspaces: {
+        read: () => Promise.resolve({ ok: true, workspaces: [] }),
+        gitRepos: () =>
+          new Promise<string[]>((resolve) => {
+            resolveIDs = resolve
+          }),
+        mutate: () => Promise.resolve({ outcome: 'refused' }),
+        confirmRemove: () => Promise.resolve(false),
+        onChanged: () => () => {},
+      },
+    } satisfies StewardXApi)
+
+    const seen: string[][] = []
+    store.subscribe((ids) => seen.push([...ids]))
+    window.dispatchEvent(new Event('focus'))
+    store.dispose()
+    resolveIDs(['a', 'b'])
+    await tick()
+
+    expect(seen).toEqual([])
     expect([...store.ids]).toEqual(['a'])
   })
 

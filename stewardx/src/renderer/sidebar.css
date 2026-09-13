@@ -114,3 +114,103 @@
   flex-basis: 100%;
   color: var(--vscode-descriptionForeground);
 }
+
+.name-prompt {
+  position: fixed;
+  z-index: 1000;
+  width: 220px;
+  padding: 4px;
+  background: var(--vscode-sideBar-background);
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.name-prompt__field {
+  width: 100%;
+  padding: 4px 6px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: 2px;
+}
+
+.archived-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.archived-modal__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 460px;
+  max-height: 70vh;
+  padding: 16px;
+  color: var(--vscode-foreground);
+  background: var(--vscode-sideBar-background);
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.archived-modal__title {
+  font-weight: 600;
+}
+
+.archived-modal__footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.archived-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+}
+
+.archived-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.archived-row__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.archived-row__parent {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.archived-row__action,
+.archived-modal__done {
+  padding: 4px 10px;
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: none;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.archived-empty {
+  padding: 24px 0;
+  text-align: center;
+}
+
+.archived-empty__detail {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}

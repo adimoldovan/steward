@@ -49,4 +49,37 @@ describe('openContextMenu', () => {
     expect(b?.getAttribute('aria-disabled')).toBeNull()
     expect(b?.getAttribute('tabindex')).toBe('0')
   })
+
+  // The sidebar's menus group their items the way Steward's `Divider()` does, and the Group
+  // submenu marks the workspace's current group.
+  it('renders a separator that is not an item, and a radio mark for a checked item', () => {
+    openContextMenu(contextMenuEvent(), [
+      { label: 'Work', checked: true, run: () => {} },
+      'separator',
+      { label: 'None', checked: false, run: () => {} },
+    ])
+
+    const menu = document.body.querySelector('.file-tree-menu')!
+    expect([...menu.children].map((child) => child.getAttribute('role'))).toEqual([
+      'menuitem',
+      'separator',
+      'menuitem',
+    ])
+    const [work, none] = [...menu.querySelectorAll('.file-tree-menu__item')]
+    expect(work?.getAttribute('aria-checked')).toBe('true')
+    expect(work?.querySelector('.codicon-check')).not.toBeNull()
+    expect(none?.getAttribute('aria-checked')).toBe('false')
+    expect(none?.querySelector('.codicon-check')).toBeNull()
+  })
+
+  it('hands the picking click to run, so an item can open a second menu at itself', () => {
+    const run = vi.fn()
+    openContextMenu(contextMenuEvent(), [{ label: 'Group', run }])
+
+    document.body
+      .querySelector('.file-tree-menu__item')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 42, clientY: 7 }))
+
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ clientX: 42, clientY: 7 })
+  })
 })

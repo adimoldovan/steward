@@ -1,4 +1,5 @@
 import { h } from './dom.ts'
+import { ArchivedWorktreesView } from './archivedList.ts'
 import { DiffEditorView } from './diffEditor.ts'
 import { createMonacoBuffer, EditorView } from './editor.ts'
 import { GitRepoIDStore } from './gitRepoIDs.ts'
@@ -43,6 +44,15 @@ const columns = new WorkspaceColumnsView({
 })
 
 const sidebar = new SidebarView((workspace) => columns.show(workspace), gitRepoIDs)
+
+let archivedWorktrees: ArchivedWorktreesView | null = null
+window.stewardx.menu.on('menu:showArchived', () => {
+  archivedWorktrees?.dispose()
+  archivedWorktrees = new ArchivedWorktreesView(() => {
+    archivedWorktrees = null
+  })
+  document.body.append(archivedWorktrees.el)
+})
 
 window.stewardx.menu.on('menu:focusClaude', () => panes.focusPane('claude'))
 window.stewardx.menu.on('menu:focusShell', () => panes.focusPane('shell'))
