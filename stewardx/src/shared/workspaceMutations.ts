@@ -59,7 +59,10 @@ export function moveRoots(
   group: string | null,
 ): Workspace[] | null {
   const rootIDs = new Set(rootWorkspaces(list).map((w) => w.id))
-  const movedIDs = ids.filter((id) => rootIDs.has(id))
+  // P5-R14: dedupe, unlike Steward's `ids.filter(rootIDs.contains)` — a repeated id would
+  // otherwise be spliced and emitted twice, producing the duplicate-id config the next `load()`
+  // rejects. Deliberate divergence; no caller passes a duplicate today.
+  const movedIDs = [...new Set(ids.filter((id) => rootIDs.has(id)))]
   if (movedIDs.length === 0) return null
   const moved = new Set(movedIDs)
 
@@ -93,6 +96,7 @@ export function setGroup(list: readonly Workspace[], id: string, group: string |
   return list.map((w, i) => (i === index ? { ...w, group: normalized } : w))
 }
 
+/** `at` is reference-date seconds (P5-R2), from `toReferenceDate` in `configFile.ts` — not Unix milliseconds. */
 export function archive(list: readonly Workspace[], id: string, at: number): Workspace[] | null {
   const target = list.find((w) => w.id === id)
   if (!target || isArchived(target)) return null
@@ -107,7 +111,8 @@ export function unarchive(list: readonly Workspace[], id: string): Workspace[] |
 
 /** No Steward counterpart (survey-store §2: "No dedicated rename method") — invented for Task 5's row context menu. */
 export function rename(list: readonly Workspace[], id: string, name: string): Workspace[] | null {
+  const trimmed = name.trim()
   const index = list.findIndex((w) => w.id === id)
-  if (index === -1 || name.trim() === '') return null
-  return list.map((w, i) => (i === index ? { ...w, name } : w))
+  if (index === -1 || trimmed === '') return null
+  return list.map((w, i) => (i === index ? { ...w, name: trimmed } : w))
 }

@@ -103,6 +103,17 @@ describe('idsToRemove', () => {
     expect(idsToRemove(list, 'wt')).toEqual(new Set(['wt']))
     expect(idsToRemove(list, 'ghost')).toEqual(new Set(['ghost']))
   })
+
+  // The guard that matters: `a1` is not a genuine top-level workspace (its own parentID is
+  // non-null), so its grandchild `deep` must not be swept in.
+  it('does not cascade into a grandchild of a non-top-level id', () => {
+    const list = [
+      workspace({ id: 'a' }),
+      workspace({ id: 'a1', parentID: 'a' }),
+      workspace({ id: 'deep', parentID: 'a1' }),
+    ]
+    expect(idsToRemove(list, 'a1')).toEqual(new Set(['a1']))
+  })
 })
 
 describe('remove', () => {
@@ -171,10 +182,12 @@ describe('moveRoots', () => {
     expect(ids(moveRoots(list, ['a'], 'ghost', null))).toEqual(['b', 'c', 'a'])
   })
 
-  // testMoveRootsMovesSeveralAsOneBlock
-  it('moves several ids as one block, in the order given, into the target group', () => {
+  // testMoveRootsMovesSeveralAsOneBlock. The group is passed unnormalized to prove moveRoots
+  // normalizes it too, the way setGroup does (Steward: "both ways into a group store the name
+  // in the one form the sidebar matches on").
+  it('moves several ids as one block, in the order given, into the normalized target group', () => {
     const list = [workspace({ id: 'a' }), workspace({ id: 'b' }), workspace({ id: 'c' })]
-    const result = moveRoots(list, ['b', 'c'], 'a', 'Work')
+    const result = moveRoots(list, ['b', 'c'], 'a', '  Work  ')
     expect(ids(result)).toEqual(['b', 'c', 'a'])
     expect(result?.filter((w) => w.group === 'Work').map((w) => w.id)).toEqual(['b', 'c'])
   })
@@ -225,16 +238,23 @@ describe('moveRoots', () => {
     expect(result?.find((w) => w.id === 'a')?.group).toBeNull()
   })
 
-  // testMoveRootsOrdersByWhatTheSidebarShows
+  // testMoveRootsOrdersByWhatTheSidebarShows, strengthened: the Swift fixture (3 roots, moving
+  // the lone ungrouped one) happens to put the anchor at the same index in both the stored and
+  // the display order, so it can't tell the two apart — it stays inert here too if translated
+  // literally. A fourth root separates them: stored order is [a,b,c,d], display order gathers
+  // the "Work" group first as [a,c,b,d], so anchoring on "b" resolves to a different index
+  // depending on which order `indexOf` runs against. Deliberate divergence from the Swift
+  // fixture (see task-3-fix-brief.md finding 3).
   it('reorders the display order, not the raw stored order', () => {
     const list = [
       workspace({ id: 'a', group: 'Work' }),
       workspace({ id: 'b' }),
       workspace({ id: 'c', group: 'Work' }),
+      workspace({ id: 'd' }),
     ]
-    const result = moveRoots(list, ['b'], 'c', 'Work')
-    expect(ids(result)).toEqual(['a', 'b', 'c'])
-    expect(displayOrder(result ?? []).map((w) => w.id)).toEqual(['a', 'b', 'c'])
+    const result = moveRoots(list, ['d'], 'b', 'Work')
+    expect(ids(result)).toEqual(['a', 'c', 'd', 'b'])
+    expect(displayOrder(result ?? []).map((w) => w.id)).toEqual(['a', 'c', 'd', 'b'])
   })
 
   it('never emits an id twice', () => {
@@ -245,13 +265,22 @@ describe('moveRoots', () => {
       workspace({ id: 'c' }),
     ]
     const result = moveRoots(list, ['c', 'a'], 'b', null)
-    const resultIds = ids(result) ?? []
-    expect(resultIds).toHaveLength(new Set(resultIds).size)
-    expect(new Set(resultIds)).toEqual(new Set(['a', 'a1', 'b', 'c']))
+    expect(ids(result)).toEqual(['c', 'a', 'a1', 'b'])
+  })
+
+  // P5-R14: a deliberate divergence from Steward, which does not dedupe here and would emit
+  // "a" twice — the duplicate-id config the next load() rejects.
+  it('dedupes a repeated id in ids rather than emitting it twice', () => {
+    const list = [workspace({ id: 'a' }), workspace({ id: 'b' }), workspace({ id: 'c' })]
+    const result = moveRoots(list, ['a', 'a'], 'c', null)
+    expect(ids(result)).toEqual(['b', 'a', 'c'])
   })
 
   // The behaviour named in the brief: worktreesOf drops archived children from a root's block, so
-  // an archived worktree lands in the leftover pass at the end, not pinned under its parent.
+  // an archived worktree lands in the leftover pass at the end, not pinned under its parent. The
+  // parent must NOT be the last root moved to, or the archived-including "fix" lands the child in
+  // the same slot by coincidence (task-3-fix-brief.md finding 1) — here `a`'s block sits in the
+  // middle of the result, so only the real behaviour puts `a2` after `b`.
   it('puts an archived worktree at the end, not grouped under its moved parent', () => {
     const list = [
       workspace({ id: 'a' }),
@@ -259,8 +288,8 @@ describe('moveRoots', () => {
       workspace({ id: 'a2', parentID: 'a', archivedAt: 100 }),
       workspace({ id: 'b' }),
     ]
-    const result = moveRoots(list, ['b'], 'a', null)
-    expect(ids(result)).toEqual(['b', 'a', 'a1', 'a2'])
+    const result = moveRoots(list, ['a'], 'b', null)
+    expect(ids(result)).toEqual(['a', 'a1', 'b', 'a2'])
   })
 })
 
@@ -288,6 +317,16 @@ describe('setGroup', () => {
     const list = [workspace({ id: 'a' }), workspace({ id: 'a1', parentID: 'a' })]
     const result = setGroup(list, 'a1', 'Work')
     expect(result?.find((w) => w.id === 'a1')?.group).toBe('Work')
+  })
+
+  // testSetGroupKeepsStoredOrder: grouping is a render-time concern, so a hand-ordered file must
+  // not be rewritten just because a workspace joined a group.
+  it('leaves the stored order untouched — grouping is applied only at render time', () => {
+    const list = [workspace({ id: 'a' }), workspace({ id: 'b' }), workspace({ id: 'c' })]
+    const afterA = setGroup(list, 'a', 'Work')
+    const afterC = setGroup(afterA ?? list, 'c', 'Work')
+    expect(ids(afterC)).toEqual(['a', 'b', 'c'])
+    expect(displayOrder(afterC ?? []).map((w) => w.id)).toEqual(['a', 'c', 'b'])
   })
 })
 
@@ -347,6 +386,13 @@ describe('rename', () => {
     const list = [workspace({ id: 'a', name: 'Old' })]
     expect(rename(list, 'a', '')).toBeNull()
     expect(rename(list, 'a', '   ')).toBeNull()
+  })
+
+  // The refusal treats surrounding whitespace as meaningless; the stored value must agree.
+  it('stores the name trimmed', () => {
+    const list = [workspace({ id: 'a', name: 'Old' })]
+    const result = rename(list, 'a', '  New  ')
+    expect(result?.[0]?.name).toBe('New')
   })
 })
 
