@@ -108,6 +108,38 @@ trigger is missing.
 file the app itself writes re-triggers on its own writes. A hand-edit while StewardX runs needs
 a relaunch, exactly as in Steward. `File ▸ Re-import from Steward` is the one manual reload.
 
+### Ruling P5-R17 — `add` and `addWorktree` refuse a duplicate id
+
+Fact 4 says duplicate ids are rejected at **load**, not at add, and freeze the whole store. That
+is Steward's real behaviour and the port copies it at the reading end. At the writing end it is
+a trap: `add` appends whatever it is given, so a double-submit writes a file that the next read
+refuses — and because P5-R10 makes every mutation re-parse first, every mutation is then refused
+too. The user is left with a config only a text editor can repair.
+
+Both `add` and `addWorktree` now return `null` — the refusal convention — when the id is already
+present. Same trade as P5-R14: faithfulness there costs a file the next load rejects, and the
+divergence costs nothing a caller can want.
+
+- *Reachable how:* Task 5c's Create button, double-clicked, before the first write lands. P5-R18
+  closes the race; this closes the corruption it would have written.
+- *Cost if wrong:* a caller that genuinely wanted two rows with one id cannot have it. There is no
+  such caller, and the config format cannot express it.
+
+### Ruling P5-R18 — the read-mutate-write is one queued step, owned by `configStore`
+
+Task 4 put the sequence in the IPC handler: read, apply, write. Two mutations arriving together
+both read the same list, and the second write discards the first. Nothing reports it — the losing
+caller is told `written`.
+
+The sequence moves into `configStore.mutateWorkspaces(apply)` and runs on a `SerialQueue`, the
+class lifted out of `git.ts` where it already guards `.git/index.lock` for exactly this reason.
+The handler keeps only payload validation and the clock.
+
+- *Why the writer and not the handler:* the same argument as P5-R6 and P5-R16. Task 7 adds three
+  more mutations, and a handler that forgets to take the queue is a silent lost update.
+- *Cost if wrong:* mutations are serialised app-wide. They are user-speed and one small file, so
+  the queue is never the bottleneck.
+
 ### Ruling P5-R16 — the change listeners fire at `atomicWriteWorkspacesFile`
 
 Task 2b put the `onConfigChanged` notification at the end of `writeWorkspaces`. That covers the
@@ -464,3 +496,5 @@ become Phase 5b with no rework.
 | P5-R6 | Who broadcasts `config:changed`? | `configStore` emits at the write; `ipc.ts` subscribes once and forwards. Not the mutation handlers — the one that forgets is a silent staleness bug. |
 | P5-R15 | Is Task 5 one dispatch? | No. Three: 5a the error surface and Re-import, 5b the row context menu and the archived list, 5c the New Workspace sheet and drag onto a group. Six features in one diff is a review no one can hold in their head. |
 | P5-R16 | Which write fires the change listeners? | `atomicWriteWorkspacesFile`, the one real writer — not `writeWorkspaces`. Otherwise a re-import replaces the file and every open window keeps showing the old list. |
+| P5-R17 | Does `add` accept an id already in the list? | No. It refuses. Steward accepts it and rejects the duplicate at the next load, which leaves a file no in-app action can repair. |
+| P5-R18 | What stops two mutations from racing? | One queue, in `configStore`. The read-mutate-write is `mutateWorkspaces`, not a sequence each handler repeats. |
