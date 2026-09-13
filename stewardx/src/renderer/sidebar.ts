@@ -40,8 +40,9 @@ export class SidebarView implements View {
   /** Whether the last read parsed. Every mutating menu item is absent while it did not (P5-R19). */
   private canMutate = true
   private showActiveOnly = false
-  /** The row the drag started on, as an index into `items`. */
-  private dragFrom: number | null = null
+  /** The workspace being dragged. An id, not an index: `config:changed` can rebuild `items`
+   * mid-gesture, and a stored index would then name a different row. */
+  private dragID: string | null = null
   private dropLineEl: HTMLElement | null = null
   /** Only the newest `load()` may render: two `config:changed` events in a row start two, and the
    * first can resolve last (Task 4 review). */
@@ -60,7 +61,10 @@ export class SidebarView implements View {
       onDragstart: (event: Event) => this.onDragStart(event),
       onDragover: (event: Event) => this.onDragOver(event),
       onDrop: (event: Event) => this.onDrop(event),
-      onDragend: () => this.setDropLine(null),
+      onDragend: () => {
+        this.dragID = null
+        this.setDropLine(null)
+      },
       onDragleave: (event: Event) => this.onDragLeave(event),
     })
     this.el = h('div', { class: 'sidebar' }, this.listEl)
@@ -290,12 +294,12 @@ export class SidebarView implements View {
       event.preventDefault()
       return
     }
-    this.dragFrom = row.index
+    this.dragID = this.items[row.index]!.id
     // Read off the event rather than through `instanceof DragEvent`, which happy-dom does not define.
     const transfer = (event as DragEvent).dataTransfer
     if (transfer) {
       transfer.effectAllowed = 'move'
-      transfer.setData('text/plain', this.items[row.index]!.id)
+      transfer.setData('text/plain', this.dragID)
     }
   }
 
@@ -306,15 +310,23 @@ export class SidebarView implements View {
     return insertionIndex(row.index, row.el.getBoundingClientRect(), event.clientY)
   }
 
+  /** Where the dragged row sits *now*, or `null` once it has left the list. */
+  private dragIndex(): number | null {
+    if (this.dragID === null) return null
+    const index = this.items.findIndex((item) => item.id === this.dragID)
+    return index === -1 ? null : index
+  }
+
   private onDragOver(event: Event): void {
-    if (this.dragFrom === null) return
+    const from = this.dragIndex()
+    if (from === null) return
     const to = this.insertionFor(event)
     if (to === null) return
     // Without this the drop event never fires: the default is "reject".
     event.preventDefault()
     const transfer = (event as DragEvent).dataTransfer
     if (transfer) transfer.dropEffect = 'move'
-    this.setDropLine(resolveDrop(this.items, [this.dragFrom], to) === null ? null : to)
+    this.setDropLine(resolveDrop(this.items, [from], to) === null ? null : to)
   }
 
   private onDragLeave(event: Event): void {
@@ -322,8 +334,8 @@ export class SidebarView implements View {
   }
 
   private onDrop(event: Event): void {
-    const from = this.dragFrom
-    this.dragFrom = null
+    const from = this.dragIndex()
+    this.dragID = null
     this.setDropLine(null)
     if (from === null) return
     const to = this.insertionFor(event)

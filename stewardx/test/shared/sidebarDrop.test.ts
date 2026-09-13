@@ -98,6 +98,12 @@ describe('resolveDrop', () => {
     expect(resolveDrop(items, [], 0)).toBeNull()
   })
 
+  // `resolvedGroup`, not the raw field: a stored group carrying stray whitespace is the same group
+  // the sidebar renders under, and the payload has to name it the way the file will be grouped by.
+  it('normalizes the group it reads off the row above', () => {
+    expect(resolveDrop([root('a', ' Work '), root('b'), root('c')], [2], 1)?.group).toBe('Work')
+  })
+
   // Not one of the ported ten: none of them lands `to` on a dragged row, so none of them can tell
   // whether the anchor scan skips the block being moved. Anchoring to a row that is about to leave
   // its place is what this catches.

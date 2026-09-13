@@ -838,6 +838,82 @@ describe('SidebarView reordering', () => {
     expect(sidebar.el.querySelectorAll('.sidebar-row--drop-above, .sidebar-row--drop-below')).toHaveLength(0)
     sidebar.dispose()
   })
+
+  // The one position with no row to draw above: `to === items.length` has to mark the last row's
+  // bottom edge instead.
+  it('draws the line under the last row when the drop appends', async () => {
+    const sidebar = await sidebarWith(three, [])
+    const rows = rowElements(sidebar)
+
+    rows[0]!.dispatchEvent(new MouseEvent('dragstart', { bubbles: true }))
+    rows[2]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY: 3 * ROW_HEIGHT - 4 }))
+
+    expect(rows[2]!.classList.contains('sidebar-row--drop-below')).toBe(true)
+    expect(sidebar.el.querySelectorAll('.sidebar-row--drop-above')).toHaveLength(0)
+    sidebar.dispose()
+  })
+
+  // `config:changed` can land mid-gesture — Steward itself writing the file — and rebuild `items`.
+  // A stored index would then name whichever workspace had moved into that slot.
+  it('moves the row the drag started on even when the list is rebuilt mid-gesture', async () => {
+    const mutations: Mutation[] = []
+    let list = three
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () => Promise.resolve({ ok: true, workspaces: list }),
+        mutate: (mutation) => {
+          mutations.push(mutation)
+          return Promise.resolve({ outcome: 'written' as const })
+        },
+      }),
+    )
+    const sidebar = newSidebar()
+    await sidebar.ready
+    stubRects(sidebar)
+
+    // Press on `c`, at index 2.
+    rowElements(sidebar)[2]!.dispatchEvent(new MouseEvent('dragstart', { bubbles: true }))
+    // Someone else reorders the file: index 2 is now `b`.
+    list = [three[0]!, three[2]!, three[1]!]
+    await sidebar.load()
+    stubRects(sidebar)
+    const rows = rowElements(sidebar)
+    rows[0]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY: 4 }))
+    rows[0]!.dispatchEvent(new MouseEvent('drop', { bubbles: true, clientY: 4 }))
+
+    expect(mutations).toEqual([{ op: 'moveRoots', ids: ['c'], beforeID: 'a', group: null }])
+    sidebar.dispose()
+  })
+
+  it('drops nothing when the dragged row leaves the list mid-gesture', async () => {
+    const mutations: Mutation[] = []
+    let list = three
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () => Promise.resolve({ ok: true, workspaces: list }),
+        mutate: (mutation) => {
+          mutations.push(mutation)
+          return Promise.resolve({ outcome: 'written' as const })
+        },
+      }),
+    )
+    const sidebar = newSidebar()
+    await sidebar.ready
+    stubRects(sidebar)
+
+    rowElements(sidebar)[2]!.dispatchEvent(new MouseEvent('dragstart', { bubbles: true }))
+    list = [three[0]!, three[1]!]
+    await sidebar.load()
+    stubRects(sidebar)
+    const rows = rowElements(sidebar)
+    rows[0]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY: 4 }))
+    rows[0]!.dispatchEvent(new MouseEvent('drop', { bubbles: true, clientY: 4 }))
+
+    expect(mutations).toEqual([])
+    sidebar.dispose()
+  })
 })
 
 describe('SidebarView selection pushed from the main process', () => {
@@ -875,6 +951,41 @@ describe('SidebarView selection pushed from the main process', () => {
 
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }))
     expect(sidebar.el.querySelectorAll('.sidebar-row--selected')).toHaveLength(1)
+    sidebar.dispose()
+  })
+
+  // The push arrives a tick after the `config:changed` that the same write broadcast, so the
+  // `load()` that event started has not resolved yet. Without the re-read in `selectFromMain` the
+  // list still lacks the new id and the guard below it drops the selection: Add Workspace would add
+  // a row and select nothing. The fixture has to change between the two reads for that to show.
+  it('re-reads before it selects, so a row added a tick ago is already there', async () => {
+    const before = [workspace({ id: 'a', name: 'a' })]
+    const after = [...before, workspace({ id: 'b', name: 'b', path: '~/b' })]
+    let reads = 0
+    let handler: ((id: string) => void) | null = null
+    const onSelect = vi.fn()
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () => {
+          reads += 1
+          return Promise.resolve({ ok: true, workspaces: reads === 1 ? before : after })
+        },
+        onSelect: (cb) => {
+          handler = cb
+          return () => {}
+        },
+      }),
+    )
+    const sidebar = newSidebar(onSelect)
+    await sidebar.ready
+    expect(rowLabels(sidebar)).toEqual(['a'])
+
+    handler!('b')
+    await tick()
+
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }))
+    expect(rowLabels(sidebar)).toEqual(['a', 'b'])
     sidebar.dispose()
   })
 

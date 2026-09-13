@@ -1,14 +1,36 @@
-import type { BrowserWindow, Dialog, OpenDialogOptions } from 'electron'
+import type { BrowserWindow, Dialog, MessageBoxOptions, OpenDialogOptions } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename } from 'node:path'
 import { abbreviateTilde, expandTilde, isArchived, type Workspace } from '../shared/workspace.ts'
+import type { MutateOutcome } from '../shared/workspaceMutate.ts'
 import { add, unarchive } from '../shared/workspaceMutations.ts'
 import { mutateWorkspaces, readWorkspaces } from './configStore.ts'
 
-function open(dialog: Pick<Dialog, 'showOpenDialog'>, window: BrowserWindow | undefined, options: OpenDialogOptions) {
+type Picker = Pick<Dialog, 'showOpenDialog' | 'showMessageBox'>
+
+function open(dialog: Picker, window: BrowserWindow | undefined, options: OpenDialogOptions) {
   return window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options)
+}
+
+function show(dialog: Picker, window: BrowserWindow | undefined, options: MessageBoxOptions) {
+  return window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options)
+}
+
+/**
+ * True when the write landed. A failed write means no row, so the selection must not go out: the
+ * sidebar would ignore the id and nothing anywhere would say why the folder never appeared.
+ */
+async function wrote(
+  dialog: Picker,
+  window: BrowserWindow | undefined,
+  outcome: Promise<MutateOutcome>,
+): Promise<boolean> {
+  const result = await outcome
+  if (result.outcome !== 'failed') return true
+  await show(dialog, window, { type: 'error', message: 'Could not add the workspace.', detail: result.error })
+  return false
 }
 
 /** A workspace on an unmounted volume must not take the picker down with it. */
@@ -43,7 +65,7 @@ export function forFolder(path: string, home: string): Workspace {
  * unpickable, which is why Steward's `addWorkspace()` has none either.
  */
 export async function addWorkspace(
-  dialog: Pick<Dialog, 'showOpenDialog'>,
+  dialog: Picker,
   window: BrowserWindow | undefined,
   select: (id: string) => void,
 ): Promise<void> {
@@ -70,12 +92,13 @@ export async function addWorkspace(
   const existing =
     matches.find((w) => !isArchived(w) && w.parentID === null) ?? matches.find((w) => !isArchived(w)) ?? matches[0]
   if (existing !== undefined) {
-    if (isArchived(existing)) await mutateWorkspaces((list) => unarchive(list, existing.id))
+    if (isArchived(existing) && !(await wrote(dialog, window, mutateWorkspaces((list) => unarchive(list, existing.id)))))
+      return
     select(existing.id)
     return
   }
 
   const workspace = forFolder(picked, home)
-  await mutateWorkspaces((list) => add(list, workspace))
+  if (!(await wrote(dialog, window, mutateWorkspaces((list) => add(list, workspace))))) return
   select(workspace.id)
 }

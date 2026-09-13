@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addWorkspace } from '../../src/main/addWorkspace.ts'
 import { parseConfig } from '../../src/shared/configFile.ts'
+import type { MessageBoxOptions } from 'electron'
 import type { Workspace } from '../../src/shared/workspace.ts'
 
 let home: string
@@ -40,7 +41,10 @@ function stored(): Workspace[] {
 
 /** `showOpenDialog` has two overloads (with and without a window); the fake answers both. */
 function fakePicker(result: { canceled: boolean; filePaths: string[] }) {
-  return { showOpenDialog: vi.fn().mockResolvedValue(result) as never }
+  return {
+    showOpenDialog: vi.fn().mockResolvedValue(result) as never,
+    showMessageBox: vi.fn().mockResolvedValue({ response: 0 }) as never,
+  }
 }
 
 beforeEach(async () => {
@@ -199,17 +203,47 @@ describe('addWorkspace', () => {
     expect(select).toHaveBeenCalledWith('a')
   })
 
-  // A workspace on a volume that is not mounted resolves to nothing; the picker must still work.
-  it('falls back to the stored path when a row’s folder cannot be resolved', async () => {
-    const picked = join(home, 'code', 'steward')
-    await mkdir(picked, { recursive: true })
-    await seed([workspace({ id: 'gone', path: '/Volumes/unmounted/thing' })])
+  // A workspace on a volume that is not mounted resolves to nothing, and the picker must still
+  // work. The fallback has to be the row's *own* path: a shared sentinel would make every
+  // unresolvable row look like the same folder, and the picked one would match the wrong row.
+  it('falls back to each row’s own path when a folder cannot be resolved', async () => {
+    const picked = join(home, 'nope', 'wanted')
+    await seed([
+      workspace({ id: 'otherDeadMount', path: join(home, 'nope', 'other') }),
+      workspace({ id: 'wanted', path: picked }),
+    ])
     const select = vi.fn()
 
     await addWorkspace(fakePicker({ canceled: false, filePaths: [picked] }), undefined, select)
 
+    expect(select).toHaveBeenCalledWith('wanted')
     expect(stored()).toHaveLength(2)
-    expect(select).toHaveBeenCalledWith(stored()[1]!.id)
+  })
+
+  // A write that does not land means no row, so the selection must not go out — the sidebar would
+  // correctly ignore the id and nothing anywhere would say why the folder never appeared.
+  it('reports a failed write verbatim and sends no selection', async () => {
+    const picked = join(home, 'code', 'steward')
+    await mkdir(picked, { recursive: true })
+    await seed([])
+    // A config directory nothing may write into. Restored in a `finally`, before `afterEach` tries
+    // to remove the temp root.
+    await chmod(configDir, 0o555)
+    const dialog = fakePicker({ canceled: false, filePaths: [picked] })
+    const select = vi.fn()
+
+    try {
+      await addWorkspace(dialog, undefined, select)
+    } finally {
+      await chmod(configDir, 0o755)
+    }
+
+    const options = (dialog.showMessageBox as unknown as { mock: { calls: [MessageBoxOptions][] } }).mock.calls[0]![0]
+    expect(options.type).toBe('error')
+    expect(options.message).toBe('Could not add the workspace.')
+    // The path is the only part that tells the user which file the write could not reach.
+    expect(options.detail).toContain(configDir)
+    expect(select).not.toHaveBeenCalled()
   })
 
   it('writes nothing when the config will not parse', async () => {
