@@ -125,6 +125,40 @@ divergence costs nothing a caller can want.
 - *Cost if wrong:* a caller that genuinely wanted two rows with one id cannot have it. There is no
   such caller, and the config format cannot express it.
 
+### Ruling P5-R19 — the mutating menu items are hidden by a failed read, not disabled
+
+Steward builds its row menu with `if let` on handlers that are nil when `store.canMutate` is
+false, so Group, Workspace Settings and Remove are **absent** from the menu on an unparseable
+config — not greyed out (survey-sidebar-ui §1a). A port that renders every item and toggles
+`disabled` shows three items Steward never shows.
+
+StewardX cannot ask a stored `canMutate`: P5-R10 made it the result of the parse inside the write
+itself. What the sidebar does have is the outcome of its own last read — the same value that
+raises the banner. A failed read means the file is unparseable, so every mutating item is omitted.
+
+The gate is advisory, not the guard. The real refusal stays where P5-R3 put it: `writeWorkspaces`
+re-parses and refuses. A menu built from a stale successful read can still offer an item whose
+write is then refused, and that is the correct order of defences.
+
+- *Cost if wrong:* on a config that broke since the last read, the user picks an item and gets the
+  banner instead of a change. No write happens either way.
+
+### Ruling P5-R20 — the archived list unarchives and removes; it does not delete from disk
+
+Steward's archive modal has a `Delete…` that runs `git worktree remove`, and a 1-week purge that
+force-removes on a timer (survey-sidebar-ui §3c, §4). Neither ships here.
+
+StewardX cannot create a git worktree yet, so it has no worktree of its own to remove from disk;
+what it would be deleting is a directory some other tool made. And the purge deletes user work on
+a clock, in an app whose config is one week old. The honest subset is the two operations that only
+touch `workspaces.json`: **Unarchive**, and **Remove from StewardX** — the same `remove` mutation
+the sidebar's own row uses, which takes nothing off disk.
+
+- *What the user loses:* nothing they cannot do in Steward, which still runs beside this app and
+  still owns the destructive path.
+- *Cost if wrong:* an archived list that can grow without bound. It is a list of rows in a JSON
+  file, and Steward's purge still reaches them.
+
 ### Ruling P5-R18 — the read-mutate-write is one queued step, owned by `configStore`
 
 Task 4 put the sequence in the IPC handler: read, apply, write. Two mutations arriving together
@@ -498,3 +532,5 @@ become Phase 5b with no rework.
 | P5-R16 | Which write fires the change listeners? | `atomicWriteWorkspacesFile`, the one real writer — not `writeWorkspaces`. Otherwise a re-import replaces the file and every open window keeps showing the old list. |
 | P5-R17 | Does `add` accept an id already in the list? | No. It refuses. Steward accepts it and rejects the duplicate at the next load, which leaves a file no in-app action can repair. |
 | P5-R18 | What stops two mutations from racing? | One queue, in `configStore`. The read-mutate-write is `mutateWorkspaces`, not a sequence each handler repeats. |
+| P5-R19 | How does the row menu know it may not mutate? | By the sidebar's last read. A failed read hides every mutating item, as Steward hides them when `canMutate` is false — not disables them. |
+| P5-R20 | Does the archived list offer permanent delete? | Not in this phase. Unarchive and Remove-from-config only. `git worktree remove` needs worktree creation, which StewardX does not have. |
