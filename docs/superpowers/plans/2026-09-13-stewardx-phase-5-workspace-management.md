@@ -381,7 +381,19 @@ Each is quoted with a line citation in the survey named beside it.
 12. The activity log never touches disk. Caps: 200 entries per workspace, 4096 bytes of output per
     entry, 32 directory rings. Redaction strips URL userinfo **before** truncation. Cancelled runs
     are never logged. (survey-activity-services)
-13. `⌃⌘[` / `⌃⌘]` are Previous / Next Workspace. They step the *rendered* row order, wrap at both
+13. A drop resolves to `{ ids, before, group }` over the *rendered* rows: `group` from the first
+    row above the insertion that names one, `before` from the first row at or after it whose
+    anchor is not itself being dragged — a group header anchoring to its first member, which is
+    how a collapsed group with no visible members still takes a drop.
+    (`Steward/Views/SidebarItem.swift:80-127`)
+14. `SidebarDropTests.testAnchorSkipsTheMovedRows` does **not** test what its name claims, and a
+    faithful port inherits the hole. Its case (`[a,b,c]`, dragging `a` and `c` to position 1)
+    starts the forward scan at `b`, which is not dragged, so the anchor is `b` with or without the
+    skip. No case in that file lands the insertion on a dragged row, because the zero-distance
+    rejection refuses every one that would. Task 5c added `[a,b,c]` dragging `a` and `c` to
+    position 2, expecting `before: null`, which is the case that holds the guard.
+    (`StewardTests/SidebarDropTests.swift:94`)
+15. `⌃⌘[` / `⌃⌘]` are Previous / Next Workspace. They step the *rendered* row order, wrap at both
     ends, and enter from the near end when nothing is selected.
     (`Steward/Models/WorkspaceSidebarNavigation.swift:17-41`)
 
