@@ -1,0 +1,315 @@
+# StewardX Phase 5: Workspace management — StewardX starts writing
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to
+> implement this plan task by task.
+
+**Parent plan:** `docs/superpowers/plans/2026-09-08-stewardx-rewrite.md` § Phase 5
+**Spec:** `docs/superpowers/specs/2026-09-08-stewardx-rewrite-design.md`
+**Surveys:** `.superpowers/sdd/2026-09-13-stewardx-phase-5-workspace-management/survey-*.md`
+(store, settings, commands, activity-services, stewardx-config). Each task names the survey
+section its implementer must read. The surveys carry the exact values; this plan carries the
+architecture and the rulings.
+
+**Goal:** you no longer need Steward to manage workspaces.
+
+**Acceptance:** add a workspace in StewardX; Steward's config is untouched. Both apps still open.
+
+---
+
+## This phase is the one-way door
+
+Phases 1 to 4 read `~/.config/steward/workspaces.json` and never wrote it. Two readers cannot
+corrupt a file. This phase makes StewardX a writer of its own copy, and from here the two
+configs drift apart.
+
+The user opened the door on 2026-09-13, after using Phases 1 to 4. The parent plan's gate is
+met.
+
+---
+
+## Global Constraints
+
+Every constraint of the parent plan applies. The four that bind this phase hardest:
+
+- **Shipped dependencies: five, and it stays five.** This phase adds none. The JSON5-tolerant
+  reader it needs already exists (`src/shared/decodeConfig.ts`, Phase 1).
+- **Never write to `~/.config/steward/`.** Read it once, on the first launch of this version,
+  and never again except when the user asks.
+- **No UI framework.** Hand-written DOM through `h()`.
+- **`npm test` stays safe to run unattended.** `npm run test:e2e` only when asked.
+
+---
+
+## The constraint that decides the phase
+
+The spec promises:
+
+> The schema does not change. `workspaces.json` written by either app stays readable by the
+> other, so a fallback to Steward is always possible.
+
+That promise is not free. StewardX models a **strict subset** of Steward's schema, and will
+keep doing so until Phase 10 — `fizzyBoardID`, `workStatus`, `commands`, `issueSource` and the
+top-level `idleEviction` block are all real, live config that no StewardX code reads today.
+
+Steward's own writer drops keys it does not model (Swift's synthesized `Codable`, no
+unknown-key passthrough — survey-store §4). Steward can afford that: it models everything.
+StewardX cannot. A StewardX writer that serializes a typed object deletes every unmodelled
+field on the first save, silently, and the fallback the spec promises dies with it.
+
+### Ruling P5-R1 — the writer round-trips unknown keys
+
+**StewardX keeps the parsed JSON object for every workspace and for the file's top level, and
+merges typed changes onto it on write.** It never serializes a typed object as the whole
+document.
+
+- *Why:* the spec's fallback promise, and `idleEviction` — a top-level, hand-edited, UI-less
+  settings block that nothing in StewardX reads (survey-settings). A `{workspaces: [...]}`
+  serializer deletes it on the first save and the only symptom is that idle eviction quietly
+  stops working.
+- *This deliberately diverges from Steward*, which drops unknown keys. It diverges in the safe
+  direction: StewardX preserves more than Steward does. Survey-store §7.2 asks for a deliberate
+  decision; this is it.
+- *Cost if wrong:* the file accumulates keys nothing reads. Harmless, and visible in a diff.
+
+### Ruling P5-R2 — `archivedAt` keeps Apple's reference-date encoding
+
+Steward encodes `Date` with `JSONEncoder`'s default `.deferredToDate`: **a number of seconds
+since 2001-01-01**, not ISO-8601 and not Unix epoch (survey-store §1).
+
+StewardX writes the same number. `UNIX_EPOCH_TO_REFERENCE_DATE = 978_307_200` seconds.
+
+- *Why:* an ISO string in that field makes the file unreadable by Steward — the fallback dies,
+  and the failure appears as a parse error on a file StewardX says it wrote correctly.
+- *Cost if wrong:* one field, caught by the first round-trip test.
+
+### Ruling P5-R3 — a bad file freezes every mutation, and says so
+
+Steward gates every mutator on `canMutate == (loadError == nil)`, and `save()` itself
+re-checks. A duplicate id or malformed JSON makes the **whole store** read-only, and the file
+is never overwritten (survey-store §2, §4).
+
+StewardX copies the gate and **adds what Steward lacks: a visible reason.** Steward surfaces
+`loadError` in its UI; StewardX must too. An Add Workspace button that silently does nothing is
+worse than an error message.
+
+- *Cost if wrong:* a user hand-edits a typo, and every write is refused with no explanation.
+
+### Ruling P5-R4 — the sidebar gets a config-changed push
+
+`SidebarView.load()` reads the workspace list exactly once. There is no watcher and no push
+channel (survey-stewardx-config §7). Every mutation this phase adds would be invisible until
+relaunch.
+
+Main broadcasts `config:changed` after every successful write; the renderer reloads and
+re-renders. The row reconcile (`rowKey`) already handles insert and remove correctly — only the
+trigger is missing.
+
+**No file watcher on `workspaces.json`.** Steward has none (survey-store §6) and a watcher on a
+file the app itself writes re-triggers on its own writes. A hand-edit while StewardX runs needs
+a relaunch, exactly as in Steward. `File ▸ Re-import from Steward` is the one manual reload.
+
+### Ruling P5-R5 — the `src/main/` leak is repaired in this phase, not after it
+
+Ruling P4-R6 says renderer-facing types live in `src/shared/`. Seven types in four files break
+it today (survey-stewardx-config §5): `ColumnRatios` and `ReadResult` (configStore); `PathKind`,
+`ListResult`, `FileContents`, `WatchSignal`, `WriteResult` (fileSystem); `GitWriteOutcome`
+(gitWrite); `MenuChannel` (menu).
+
+This phase rewrites `configStore.ts` from the ground up and extends the menu, so two of the four
+files are open on the table anyway. The sweep rides along in Task 2 rather than waiting for a
+pass of its own — it has already survived two phases and grows every time.
+
+---
+
+## Architecture
+
+### Where the config lives
+
+| | path |
+|---|---|
+| Steward | `~/.config/steward/workspaces.json` |
+| StewardX | `~/.config/stewardx/workspaces.json` |
+
+On first launch of this version, if StewardX's copy does not exist and Steward's does, StewardX
+**copies** the file byte for byte. Not a parse and re-serialize — a copy, so a config StewardX
+cannot fully model is still transferred whole. From then on StewardX reads and writes only its
+own copy.
+
+`File ▸ Re-import from Steward` repeats the copy on demand, over an existing file, behind a
+confirmation that names what it overwrites.
+
+### The document model
+
+```
+ConfigDocument
+  raw:        the parsed JSON object, kept whole          <- P5-R1
+  workspaces: Workspace[]  (typed view, in file order)
+  loadError:  string | null                               <- P5-R3
+```
+
+A write merges the typed workspace array back onto `raw`, field by field, and serializes with
+sorted keys, two-space indent — matching Steward's `[.prettyPrinted, .sortedKeys,
+.withoutEscapingSlashes]` so the two apps produce diffable files.
+
+### The write itself
+
+Node has no atomic write. Foundation's `Data.write(options: .atomic)` writes a temp file in the
+same directory and renames it (survey-store §3). StewardX does that by hand:
+
+1. `mkdir -p` the config directory.
+2. Write to a temp file **in the same directory** (rename is only atomic within a filesystem).
+3. `fs.rename` over the target.
+
+A failure leaves the file untouched and sets `saveError`. It does **not** roll back the
+in-memory state — Steward's documented behaviour is that memory runs ahead of disk and the
+divergence is surfaced, not hidden (survey-store §7.8).
+
+### Order is the file
+
+There is no `order` field. Position in the array is the order, and worktrees are interleaved
+directly after their parent's block, one level deep (survey-store §5). Every mutation preserves
+that shape. A group is not an object — it is a string on each member, and the group's position
+is the position of its first member.
+
+---
+
+## Facts the port must copy verbatim
+
+Each is quoted with a line citation in the survey named beside it.
+
+1. `archivedAt` is seconds since 2001-01-01. (survey-store §1)
+2. Empty or whitespace-only file is treated as missing, not as a parse failure. (survey-store §4)
+3. Malformed file: keep the previous in-memory list, set `loadError`, never write. (survey-store §4)
+4. Duplicate ids are rejected at **load**, not at add, and freeze the whole store. (survey-store §4)
+5. `remove` of unknown ids saves nothing at all. (survey-store §2)
+6. A new worktree inserts after the parent's existing block, never at the end. (survey-store §5)
+7. `setWorkspaceSettings`'s remote-command cascade is conditional and asymmetric: only on a real
+   change, compares resolved (trimmed) values, skips plain worktrees on a set but reaches them on
+   a clear. All three rules ship together or not at all. (survey-store §7.9)
+8. `pullRequestsFilter` falls back to the legacy `pullRequestsEnabled` bool: filter wins if
+   present; else `false -> "none"`, otherwise `"mine"`. (survey-store §1, survey-settings)
+9. `ghCommand` is snapshotted into a worktree at creation, not inherited live. (survey-settings)
+10. The palette matcher is **substring, not fuzzy**: score is the character offset of the
+    case-insensitive hit in the primary field; a hit only in the secondary field scores
+    `1_000_000 + offset`; no hit is filtered out. Ascending by score, tie-broken by a
+    locale-aware natural compare (`file2` before `file10`). An empty query returns all commands
+    unsorted and zero files. (survey-commands)
+11. Workspace commands are **typed into the running login-shell pty** as `( cd '<root>' && cmd )`,
+    not spawned as subprocesses. They inherit that shell's live environment. (survey-commands)
+12. The activity log never touches disk. Caps: 200 entries per workspace, 4096 bytes of output per
+    entry, 32 directory rings. Redaction strips URL userinfo **before** truncation. Cancelled runs
+    are never logged. (survey-activity-services)
+13. `⌃⌘[` / `⌃⌘]` are Previous / Next Workspace. They step the *rendered* row order, wrap at both
+    ends, and enter from the near end when nothing is selected.
+    (`Steward/Models/WorkspaceSidebarNavigation.swift:17-41`)
+
+---
+
+## Tasks
+
+Tasks 1 to 6 reach the acceptance criterion. Tasks 7 to 12 are the rest of the phase's scope —
+see "Splitting this phase" below.
+
+### Task 1 — `src/shared/configFile.ts`: the document, its codec, and its round-trip
+
+Pure, no Electron, no fs. Parse (reusing `decodeConfig.ts`'s JSON5-tolerant stripper), the typed
+`Workspace` view, the `raw` carrier, the reference-date codec, duplicate-id detection, and
+serialization with sorted keys.
+
+Read: survey-store §1, §4, §5, §7.
+
+The test that matters: **read a file carrying a top-level `idleEviction` block and a workspace
+field StewardX does not model, change one workspace's name, serialize, and prove both survive
+byte for byte.** A mutation of the merge that drops `raw` must turn this red.
+
+### Task 2 — `src/main/configStore.ts`: the stewardx path, the copy, the atomic write
+
+The first-launch copy, the atomic temp-plus-rename, `loadError` / `saveError`, and the
+`canMutate` gate. **Also the P5-R5 sweep**: move all seven leaked types to `src/shared/`, update
+every importer including `test/main/ipc.test.ts` and `test/main/menu.test.ts`.
+
+Read: survey-store §3, §4; survey-stewardx-config §1, §5.
+
+### Task 3 — `src/shared/workspaceMutations.ts`: every mutation as a pure function
+
+add, addWorktree (with the insertion index), remove (with cascade), moveRoots, setGroup,
+archive, unarchive, setWorkStatus, setCommands, setWorkspaceSettings (with the cascade).
+
+Read: survey-store §2, §5, §7. Steward's own tests for these are the port's test suite — find
+them under `StewardTests/` and translate them in the same commit.
+
+### Task 4 — the bridge and the push
+
+The IPC channels for every mutation, and `config:changed` broadcast after every successful
+write. The sidebar reloads and re-renders on it (P5-R4).
+
+Read: survey-stewardx-config §3, §4, §7.
+
+### Task 5 — the UI
+
+New Workspace sheet, row context menu (rename, group, archive, delete), drag onto a group,
+the archived list, and `File ▸ Re-import from Steward` with its confirmation. The `loadError`
+banner required by P5-R3.
+
+### Task 6 — the acceptance criterion
+
+A Playwright test that adds a workspace in StewardX and proves `~/.config/steward/workspaces.json`
+is byte-identical afterwards. Run `npm run test:e2e` only when the user asks.
+
+### Task 7 — per-workspace settings and app settings
+
+Read: survey-settings, in full. Carry fact 7, 8 and 9 above.
+
+### Task 8 — the shortcut model and the palette matcher
+
+Pure, and the highest-value unit tests in the phase. Read: survey-commands §1, §4. Copy the
+matcher's existing test cases verbatim.
+
+### Task 9 — the palette UI, the menu commands, Previous/Next Workspace
+
+Read: survey-commands §2, §5, and fact 13.
+
+### Task 10 — workspace commands
+
+Typed into the pty, not spawned (fact 11). Read: survey-commands §3.
+
+### Task 11 — the activity log, its pane, and refresh on activation
+
+One recording chokepoint, not call sites (fact 12). Refresh on app foreground, not window focus.
+Read: survey-activity-services §1, §2, §3.
+
+### Task 12 — FileOperations, ExternalApps, and the rest of Clipboard
+
+Read: survey-activity-services §4, §5, §6, §7. Note the traps: trash versus permanent delete,
+and folder create is not recursive.
+
+### Task 13 — close-out
+
+Full suite, typecheck, build, `verify:monaco`, `verify:pty`, the Swift tree untouched, the
+dependency count still five.
+
+---
+
+## Splitting this phase
+
+Phase 5's stated goal is "you no longer need Steward to manage workspaces." Tasks 1 to 6 deliver
+exactly that, and the acceptance criterion tests exactly that. Tasks 7 to 12 are a second phase's
+worth of work — the palette, the activity log and all of `FileOperations` are missing from
+StewardX entirely, not merely unported.
+
+They stay in this plan because the parent plan lists them here. If the phase runs long, the
+honest cut is after Task 6: the door is already open, the config is forked, and Tasks 7 to 12
+become Phase 5b with no rework.
+
+---
+
+## Open questions this plan settles
+
+| # | Question | Ruling |
+|---|---|---|
+| P5-R1 | Does the writer preserve fields StewardX does not model? | Yes. Round-trip the raw JSON. Diverges from Steward, in the safe direction. |
+| P5-R2 | How is `archivedAt` encoded? | Seconds since 2001-01-01, copying Swift's `.deferredToDate`. |
+| P5-R3 | What happens on an unparseable config? | Every mutation frozen, file never written, and — unlike Steward — a visible reason. |
+| P5-R4 | How does the sidebar learn about a write? | A `config:changed` push. No file watcher, in either app. |
+| P5-R5 | When is the `src/main/` type leak repaired? | Task 2 of this phase. Two of its four files are already open. |
+| P5-R6 | Who broadcasts `config:changed`? | `configStore` emits at the write; `ipc.ts` subscribes once and forwards. Not the mutation handlers — the one that forgets is a silent staleness bug. |
