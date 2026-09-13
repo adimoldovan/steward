@@ -108,6 +108,21 @@ trigger is missing.
 file the app itself writes re-triggers on its own writes. A hand-edit while StewardX runs needs
 a relaunch, exactly as in Steward. `File ▸ Re-import from Steward` is the one manual reload.
 
+### Ruling P5-R14 — `moveRoots` deduplicates its ids, diverging from Steward
+
+`moveRoots(list, ['a','a'], …)` emits `a` twice in Steward: `ids.filter(rootIDs.contains)` does not
+deduplicate, so the id survives the root filter twice, is spliced twice, and is written twice —
+producing exactly the duplicate-id file Steward's own comment says "the next `load()` rejects".
+
+StewardX deduplicates. This is a deliberate divergence, in the same direction as P5-R1: where
+faithfulness costs a bricked config and the divergence costs nothing, StewardX is safer than
+Steward.
+
+- *Nothing changes today* — no caller passes a duplicate. It removes a way for Task 5's drag
+  handler to brick the config with one bad call.
+- *Cost if wrong:* none that is reachable. A caller who genuinely wanted an id listed twice has no
+  meaning to attach to it.
+
 ### Ruling P5-R13 — one `workspaces:mutate` channel, not one per mutation
 
 Eight mutations would otherwise become eight IPC channels and eight handlers of identical shape,
@@ -390,6 +405,7 @@ become Phase 5b with no rework.
 | P5-R4 | How does the sidebar learn about a write? | A `config:changed` push. No file watcher, in either app. |
 | P5-R5 | When is the `src/main/` type leak repaired? | Task 2 of this phase. Two of its four files are already open. |
 | P5-R7 | An entry StewardX cannot decode — drop the row, or refuse the file? | Refuse. Phase 1 dropped it, which was safe while StewardX only read. A save would now delete it from the user's file. Steward fails the whole decode on a missing required field, so refusing is both faithful and safe. |
+| P5-R14 | Does `moveRoots` copy Steward's duplicate-id hole? | No. It deduplicates. Faithfulness there costs a config the next load refuses; the divergence costs nothing. |
 | P5-R13 | One IPC channel per mutation, or one for all? | One `workspaces:mutate` with a union payload. One handler, so the read-mutate-write sequence and the refusal contract exist once. |
 | P5-R12 | Where do the settings mutations live? | Task 7, with the fields they set. Task 3 keeps the structural seven, and gains `rename`, which Steward has no counterpart for. |
 | P5-R10 | Does `configStore` cache the parsed config? | No. Stateless: every read and write re-parses. `loadError` is a returned value, not a field. |
