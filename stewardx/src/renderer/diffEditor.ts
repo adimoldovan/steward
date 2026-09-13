@@ -117,6 +117,19 @@ export class DiffEditorView implements View {
   constructor(wordWrap: boolean) {
     this.el = h('div', { class: 'diff-editor-pane' })
     this.editor = monaco.editor.createDiffEditor(this.el, diffEditorOptions(wordWrap))
+    this.enableFolding()
+  }
+
+  /**
+   * Monaco overwrites `folding` with false on both sub-editors
+   * (`diffEditorEditors._adjustOptionsForSubEditor`), unconditionally and with no option to say
+   * otherwise, so `diffEditorOptions`' `folding: true` never reaches them. Setting it on the
+   * sub-editors themselves is the only way in — and every `updateOptions` on the diff editor
+   * re-runs that adjustment, so every caller of one has to follow it with this.
+   */
+  private enableFolding(): void {
+    this.editor.getOriginalEditor().updateOptions({ folding: true })
+    this.editor.getModifiedEditor().updateOptions({ folding: true })
   }
 
   /** Points the editor at one diff, or at nothing. */
@@ -127,6 +140,7 @@ export class DiffEditorView implements View {
   /** View ▸ Word Wrap is app-wide and reaches the diff pane too (survey-diff §7). */
   setWordWrap(wrap: boolean): void {
     this.editor.updateOptions({ wordWrap: wrap ? 'on' : 'off' })
+    this.enableFolding()
   }
 
   dispose(): void {
