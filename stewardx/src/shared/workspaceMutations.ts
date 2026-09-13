@@ -10,7 +10,13 @@
 import { displayOrder } from './grouping.ts'
 import { isArchived, normalizedGroup, rootWorkspaces, worktreesOf, type Workspace } from './workspace.ts'
 
-export function add(list: readonly Workspace[], workspace: Workspace): Workspace[] {
+/**
+ * P5-R17: refuses an id already in the list, which Steward's own `add` does not. Steward rejects
+ * duplicates at load instead, so an accidental double-add there writes a file the next launch
+ * refuses and no in-app action can repair — the same trade P5-R14 made for `moveRoots`.
+ */
+export function add(list: readonly Workspace[], workspace: Workspace): Workspace[] | null {
+  if (list.some((w) => w.id === workspace.id)) return null
   return [...list, workspace]
 }
 
@@ -24,6 +30,7 @@ function insertionIndexForChild(list: readonly Workspace[], parentIndex: number,
 export function addWorktree(list: readonly Workspace[], workspace: Workspace): Workspace[] | null {
   const parentID = workspace.parentID
   if (parentID === null) return null
+  if (list.some((w) => w.id === workspace.id)) return null
   const parentIndex = list.findIndex((w) => w.id === parentID)
   if (parentIndex === -1) return null
   const index = insertionIndexForChild(list, parentIndex, parentID)

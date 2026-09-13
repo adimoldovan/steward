@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { SerialQueue } from './serialQueue.ts'
 
 /** The standard macOS shim that dispatches to the active developer-dir git (`GitProcess.swift:7`). Never a PATH lookup. */
 const GIT = '/usr/bin/git'
@@ -106,17 +107,4 @@ export function gitFailureMessage(result: GitResult, context: string): string | 
  * repository, sharing a single `.git`. `gitQueue` below is the one app-wide instance every write
  * channel (stage/unstage/discard now, Task 8's fetch/pull/push later) enqueues onto.
  */
-export class GitQueue {
-  private tail: Promise<void> = Promise.resolve()
-
-  run<T>(task: () => Promise<T>): Promise<T> {
-    const result = this.tail.then(task, task)
-    this.tail = result.then(
-      () => undefined,
-      () => undefined,
-    )
-    return result
-  }
-}
-
-export const gitQueue = new GitQueue()
+export const gitQueue = new SerialQueue()

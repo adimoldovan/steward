@@ -40,9 +40,22 @@ describe('add', () => {
   it('appends to an empty list', () => {
     expect(ids(add([], workspace({ id: 'a' })))).toEqual(['a'])
   })
+
+  // P5-R17. Steward appends regardless and rejects the duplicate at the next load, which leaves a
+  // file no in-app action can repair: every read fails, so every mutation is refused.
+  it('refuses an id already in the list rather than writing a file the next load will reject', () => {
+    const list = [workspace({ id: 'a' })]
+    expect(add(list, workspace({ id: 'a', name: 'Second' }))).toBeNull()
+  })
 })
 
 describe('addWorktree', () => {
+  // P5-R17, as for `add`: a double-submit of one Create click must not duplicate the id.
+  it('refuses an id already in the list', () => {
+    const list = [workspace({ id: 'a' }), workspace({ id: 'a1', parentID: 'a' })]
+    expect(addWorktree(list, workspace({ id: 'a1', parentID: 'a' }))).toBeNull()
+  })
+
   // testAddWorktreeGroupsAfterParent
   it('inserts right after the parent', () => {
     const list = [workspace({ id: 'a' }), workspace({ id: 'b' })]

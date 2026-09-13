@@ -9,6 +9,7 @@ import { applyMutation, validateMutation } from '../shared/workspaceMutate.ts'
 import type { MutateOutcome } from '../shared/workspaceMutate.ts'
 import { expandTilde } from '../shared/workspace.ts'
 import {
+  mutateWorkspaces,
   onConfigChanged,
   readCollapsedGroups,
   readColumnRatios,
@@ -138,15 +139,12 @@ function writeOptions(value: unknown): WriteOptions {
 export function registerHandlers(): SessionManager {
   ipcMain.handle('workspaces:read', () => readWorkspacesForRenderer())
   ipcMain.handle('workspaces:gitRepos', () => readGitRepoIDs())
-  ipcMain.handle('workspaces:mutate', async (_event, payload: unknown): Promise<MutateOutcome> => {
+  ipcMain.handle('workspaces:mutate', (_event, payload: unknown): Promise<MutateOutcome> => {
     const mutation = validateMutation(payload)
-    if (mutation === null) return { outcome: 'failed', error: 'Invalid workspace mutation payload.' }
-    const result = await readWorkspaces()
-    if (!result.ok) return { outcome: 'failed', error: result.error }
-    const mutated = applyMutation(result.workspaces, mutation, toReferenceDate(Date.now()))
-    if (mutated === null) return { outcome: 'refused' }
-    const written = await writeWorkspaces(mutated)
-    return written.ok ? { outcome: 'written' } : { outcome: 'failed', error: written.error }
+    if (mutation === null) return Promise.resolve({ outcome: 'failed', error: 'Invalid workspace mutation payload.' })
+    // The read-mutate-write itself belongs to `configStore`, which serialises it: two mutations
+    // landing together would otherwise both read the same list and the loser's write would vanish.
+    return mutateWorkspaces((list) => applyMutation(list, mutation, toReferenceDate(Date.now())))
   })
   // P5-R6: one broadcaster, wired at the write itself. A handler that forgets to broadcast is a
   // silent staleness bug, so this cannot live at each mutate call site.

@@ -6,9 +6,11 @@ import { join } from 'node:path'
 import { parseConfig, serializeConfig, type ConfigDocument } from '../shared/configFile.ts'
 import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
 import type { Tab, TabsSnapshot } from '../shared/fileTabs.ts'
+import type { MutateOutcome } from '../shared/workspaceMutate.ts'
 import type { Workspace } from '../shared/workspace.ts'
 import { expandTilde, isArchived } from '../shared/workspace.ts'
 import { configDir, stewardConfigDir } from './paths.ts'
+import { SerialQueue } from './serialQueue.ts'
 
 const WORKSPACES_FILE = 'workspaces.json'
 const SIDEBAR_STATE_FILE = 'sidebar-state.json'
@@ -62,6 +64,13 @@ async function pathExists(path: string): Promise<boolean> {
 }
 
 /** Forks Steward's `workspaces.json` into StewardX's own config dir on first launch. */
+/**
+ * Every write of `workspaces.json` runs here, one at a time. Two mutations that overlap would each
+ * read the same list and the second write would discard the first — a lost update with nothing to
+ * report it. `gitQueue` exists for the same reason one level over, at `.git/index.lock`.
+ */
+const configQueue = new SerialQueue()
+
 export async function ensureStewardXConfig(options?: { overwrite?: boolean }): Promise<EnsureStewardXConfigResult> {
   const sourcePath = join(stewardConfigDir(), WORKSPACES_FILE)
   let bytes: Buffer
@@ -75,7 +84,7 @@ export async function ensureStewardXConfig(options?: { overwrite?: boolean }): P
 
   // Through the atomic write, so a crash mid-copy cannot leave a truncated file that the next
   // launch reads as "already forked" and then refuses to parse.
-  const written = await atomicWriteWorkspacesFile(bytes)
+  const written = await configQueue.run(() => atomicWriteWorkspacesFile(bytes))
   return written.ok ? 'copied' : { error: written.error }
 }
 
@@ -110,10 +119,35 @@ export function onConfigChanged(listener: () => void): () => void {
 }
 
 /**
+ * Read, mutate, write, as one turn of the queue — the sequence lives here rather than in the IPC
+ * handler so that no caller can read a list, be overtaken, and write its stale copy back. `apply`
+ * returns `null` to refuse (`workspaceMutations.ts`'s convention), which writes nothing at all and
+ * is reported as `refused`, distinguishable from a write that changed nothing.
+ */
+export function mutateWorkspaces(
+  apply: (list: readonly Workspace[]) => Workspace[] | null,
+): Promise<MutateOutcome> {
+  return configQueue.run(async () => {
+    const current = await readWorkspaces()
+    if (!current.ok) return { outcome: 'failed', error: current.error }
+    const mutated = apply(current.workspaces)
+    if (mutated === null) return { outcome: 'refused' }
+    const written = await writeWorkspacesUnqueued(mutated)
+    return written.ok ? { outcome: 'written' } : { outcome: 'failed', error: written.error }
+  })
+}
+
+export function writeWorkspaces(
+  workspaces: readonly Workspace[],
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  return configQueue.run(() => writeWorkspacesUnqueued(workspaces))
+}
+
+/**
  * P5-R10: no cached document, no `loadError` field — every write re-reads and re-parses, and
  * that parse is `canMutate`. P5-R3: a parse failure writes nothing and reports the error.
  */
-export async function writeWorkspaces(
+async function writeWorkspacesUnqueued(
   workspaces: readonly Workspace[],
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const path = join(configDir(), WORKSPACES_FILE)

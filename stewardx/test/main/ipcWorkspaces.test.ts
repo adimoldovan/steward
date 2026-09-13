@@ -116,6 +116,20 @@ describe('workspaces:mutate', () => {
     expect(await readWorkspacesFile()).toBe(before)
   })
 
+  // Both mutations read before either writes, so an unserialised handler writes the first result
+  // and then overwrites it with the second, losing one rename with nothing to report it.
+  it('does not lose an update when two mutations overlap', async () => {
+    await writeWorkspacesFile([
+      { id: 'a', name: 'Alpha', path: '/a' },
+      { id: 'b', name: 'Beta', path: '/b' },
+    ])
+
+    await Promise.all([mutate({ op: 'rename', id: 'a', name: 'A2' }), mutate({ op: 'rename', id: 'b', name: 'B2' })])
+
+    const onDisk = JSON.parse(await readWorkspacesFile()) as { workspaces: Array<{ name: string }> }
+    expect(onDisk.workspaces.map((w) => w.name)).toEqual(['A2', 'B2'])
+  })
+
   it('fails on an op outside the union, rather than throwing into the IPC layer', async () => {
     await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
 
