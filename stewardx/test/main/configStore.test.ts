@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  ensureStewardXConfig,
+  onConfigChanged,
   readCollapsedGroups,
   readGitRepoIDs,
   readSplitRatio,
@@ -11,7 +13,9 @@ import {
   writeCollapsedGroups,
   writeSplitRatio,
   writeWordWrap,
+  writeWorkspaces,
 } from '../../src/main/configStore.ts'
+import type { Workspace } from '../../src/shared/workspace.ts'
 
 let root: string
 let stewardDir: string
@@ -34,12 +38,12 @@ afterEach(async () => {
 
 describe('readWorkspaces', () => {
   it('decodes a good file', async () => {
-    const repoPath = join(stewardDir, 'repo')
-    const plainPath = join(stewardDir, 'plain')
+    const repoPath = join(stewardxDir, 'repo')
+    const plainPath = join(stewardxDir, 'plain')
     await mkdir(join(repoPath, '.git'), { recursive: true })
     await mkdir(plainPath, { recursive: true })
     await writeFile(
-      join(stewardDir, 'workspaces.json'),
+      join(stewardxDir, 'workspaces.json'),
       JSON.stringify({
         workspaces: [
           { id: 'a', name: 'Repo', path: repoPath },
@@ -60,8 +64,36 @@ describe('readWorkspaces', () => {
     expect(result).toEqual({ ok: true, workspaces: [] })
   })
 
+  it('reads StewardX’s own directory, not Steward’s', async () => {
+    await writeFile(join(stewardDir, 'workspaces.json'), JSON.stringify({ workspaces: [{ id: 's', name: 'Steward Only', path: '/steward' }] }))
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(join(stewardxDir, 'workspaces.json'), JSON.stringify({ workspaces: [{ id: 'x', name: 'StewardX Only', path: '/stewardx' }] }))
+
+    const result = await readWorkspaces()
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error('expected ok')
+    expect(result.workspaces.map((workspace) => workspace.id)).toEqual(['x'])
+  })
+
+  it('reads an empty list when StewardX’s file is missing, even though Steward’s is full', async () => {
+    await writeFile(join(stewardDir, 'workspaces.json'), JSON.stringify({ workspaces: [{ id: 's', name: 'Steward Only', path: '/steward' }] }))
+
+    expect(await readWorkspaces()).toEqual({ ok: true, workspaces: [] })
+  })
+
+  it('reads an empty and a whitespace-only file both as an empty list', async () => {
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(join(stewardxDir, 'workspaces.json'), '')
+    expect(await readWorkspaces()).toEqual({ ok: true, workspaces: [] })
+
+    await writeFile(join(stewardxDir, 'workspaces.json'), '   \n\t  ')
+    expect(await readWorkspaces()).toEqual({ ok: true, workspaces: [] })
+  })
+
   it('fails the whole read on a malformed file', async () => {
-    await writeFile(join(stewardDir, 'workspaces.json'), '{ not json')
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(join(stewardxDir, 'workspaces.json'), '{ not json')
 
     const result = await readWorkspaces()
     expect(result.ok).toBe(false)
@@ -78,12 +110,12 @@ describe('readWorkspaces', () => {
 
 describe('readGitRepoIDs', () => {
   it('reports which workspace ids are git repos', async () => {
-    const repoPath = join(stewardDir, 'repo')
-    const plainPath = join(stewardDir, 'plain')
+    const repoPath = join(stewardxDir, 'repo')
+    const plainPath = join(stewardxDir, 'plain')
     await mkdir(join(repoPath, '.git'), { recursive: true })
     await mkdir(plainPath, { recursive: true })
     await writeFile(
-      join(stewardDir, 'workspaces.json'),
+      join(stewardxDir, 'workspaces.json'),
       JSON.stringify({
         workspaces: [
           { id: 'a', name: 'Repo', path: repoPath },
@@ -98,10 +130,10 @@ describe('readGitRepoIDs', () => {
   // Final review Important 2, "wasted work" half: archived workspaces are stat'ed for a
   // badge no row shows, so they should be skipped.
   it('skips archived workspaces', async () => {
-    const repoPath = join(stewardDir, 'repo')
+    const repoPath = join(stewardxDir, 'repo')
     await mkdir(join(repoPath, '.git'), { recursive: true })
     await writeFile(
-      join(stewardDir, 'workspaces.json'),
+      join(stewardxDir, 'workspaces.json'),
       JSON.stringify({
         workspaces: [{ id: 'a', name: 'Repo', path: repoPath, archivedAt: 1700000000 }],
       }),
@@ -112,6 +144,158 @@ describe('readGitRepoIDs', () => {
 
   it('returns an empty list when the file is missing', async () => {
     expect(await readGitRepoIDs()).toEqual([])
+  })
+})
+
+describe('ensureStewardXConfig', () => {
+  const stewardBytes = () =>
+    Buffer.from(
+      [
+        '{',
+        '  // a hand comment',
+        '  "idleEviction": { "enabled": true, "minutes": 30 },',
+        '  "workspaces": [',
+        '    { "id": "a", "name": "Repo", "path": "/repo", "notModeledByStewardX": "kept anyway" },',
+        '  ],',
+        '}',
+      ].join('\n'),
+      'utf8',
+    )
+
+  it('copies Steward’s file byte for byte', async () => {
+    const source = stewardBytes()
+    await writeFile(join(stewardDir, 'workspaces.json'), source)
+
+    const outcome = await ensureStewardXConfig()
+
+    expect(outcome).toBe('copied')
+    const copied = await readFile(join(stewardxDir, 'workspaces.json'))
+    expect(copied.equals(source)).toBe(true)
+  })
+
+  it('returns "no-source" and writes nothing when Steward has no file', async () => {
+    const outcome = await ensureStewardXConfig()
+    expect(outcome).toBe('no-source')
+  })
+
+  it('returns "kept" and leaves an existing StewardX file untouched', async () => {
+    await writeFile(join(stewardDir, 'workspaces.json'), stewardBytes())
+    await mkdir(stewardxDir, { recursive: true })
+    const existing = Buffer.from(JSON.stringify({ workspaces: [{ id: 'x', name: 'Existing', path: '/x' }] }))
+    await writeFile(join(stewardxDir, 'workspaces.json'), existing)
+
+    const outcome = await ensureStewardXConfig()
+
+    expect(outcome).toBe('kept')
+    const after = await readFile(join(stewardxDir, 'workspaces.json'))
+    expect(after.equals(existing)).toBe(true)
+  })
+
+  it('overwrites an existing StewardX file when overwrite is true', async () => {
+    const source = stewardBytes()
+    await writeFile(join(stewardDir, 'workspaces.json'), source)
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(join(stewardxDir, 'workspaces.json'), Buffer.from('{"workspaces":[]}'))
+
+    const outcome = await ensureStewardXConfig({ overwrite: true })
+
+    expect(outcome).toBe('copied')
+    const after = await readFile(join(stewardxDir, 'workspaces.json'))
+    expect(after.equals(source)).toBe(true)
+  })
+
+  it('never modifies Steward’s file', async () => {
+    const source = stewardBytes()
+    await writeFile(join(stewardDir, 'workspaces.json'), source)
+
+    await ensureStewardXConfig()
+    await ensureStewardXConfig()
+    await ensureStewardXConfig({ overwrite: true })
+
+    const after = await readFile(join(stewardDir, 'workspaces.json'))
+    expect(after.equals(source)).toBe(true)
+  })
+})
+
+describe('writeWorkspaces', () => {
+  const workspace = (overrides: Partial<Workspace> = {}): Workspace => ({
+    id: 'a',
+    name: 'Repo',
+    path: '/repo',
+    parentID: null,
+    group: null,
+    archivedAt: null,
+    plainWorktree: false,
+    claudeCommand: null,
+    remoteCommand: null,
+    ...overrides,
+  })
+
+  it('round-trips: an idleEviction block and an unmodelled workspace field both survive', async () => {
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(
+      join(stewardxDir, 'workspaces.json'),
+      JSON.stringify({
+        idleEviction: { enabled: true, minutes: 30 },
+        workspaces: [{ id: 'a', name: 'Repo', path: '/repo', notModeledByStewardX: 'kept anyway' }],
+      }),
+    )
+
+    const read = await readWorkspaces()
+    if (!read.ok) throw new Error('expected ok')
+    const renamed = read.workspaces.map((entry) => (entry.id === 'a' ? { ...entry, name: 'Renamed' } : entry))
+
+    const result = await writeWorkspaces(renamed)
+    expect(result).toEqual({ ok: true })
+
+    const after = JSON.parse(await readFile(join(stewardxDir, 'workspaces.json'), 'utf8'))
+    expect(after.idleEviction).toEqual({ enabled: true, minutes: 30 })
+    expect(after.workspaces[0].notModeledByStewardX).toBe('kept anyway')
+    expect(after.workspaces[0].name).toBe('Renamed')
+  })
+
+  it('refuses to write onto a malformed file, and leaves it unchanged', async () => {
+    await mkdir(stewardxDir, { recursive: true })
+    const broken = '{ not json'
+    await writeFile(join(stewardxDir, 'workspaces.json'), broken)
+
+    const result = await writeWorkspaces([workspace()])
+
+    expect(result.ok).toBe(false)
+    expect(await readFile(join(stewardxDir, 'workspaces.json'), 'utf8')).toBe(broken)
+  })
+
+  it('creates the file when it is missing', async () => {
+    const result = await writeWorkspaces([workspace()])
+    expect(result).toEqual({ ok: true })
+
+    const after = JSON.parse(await readFile(join(stewardxDir, 'workspaces.json'), 'utf8'))
+    expect(after.workspaces).toHaveLength(1)
+    expect(after.workspaces[0].id).toBe('a')
+  })
+
+  it('leaves no temp file behind after a successful write', async () => {
+    await writeWorkspaces([workspace()])
+
+    expect(await readdir(stewardxDir)).toEqual(['workspaces.json'])
+  })
+
+  it('fires onConfigChanged after a successful write, and not after a refused one', async () => {
+    let fired = 0
+    onConfigChanged(() => {
+      fired += 1
+    })
+
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(join(stewardxDir, 'workspaces.json'), '{ not json')
+    const refused = await writeWorkspaces([workspace()])
+    expect(refused.ok).toBe(false)
+    expect(fired).toBe(0)
+
+    await writeFile(join(stewardxDir, 'workspaces.json'), JSON.stringify({ workspaces: [] }))
+    const succeeded = await writeWorkspaces([workspace()])
+    expect(succeeded.ok).toBe(true)
+    expect(fired).toBe(1)
   })
 })
 

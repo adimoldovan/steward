@@ -1,9 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { parseConfig, serializeConfig, type ConfigDocument } from '../shared/configFile.ts'
 import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
-import { decodeWorkspaceFile } from '../shared/decodeConfig.ts'
 import type { Tab, TabsSnapshot } from '../shared/fileTabs.ts'
 import type { Workspace } from '../shared/workspace.ts'
 import { expandTilde, isArchived } from '../shared/workspace.ts'
@@ -29,9 +30,9 @@ async function isGitRepo(expandedPath: string): Promise<boolean> {
   }
 }
 
-/** Never writes — Steward's config dir stays read-only. */
+/** Reads StewardX's own `workspaces.json`, forked from Steward's copy by `ensureStewardXConfig`. */
 export async function readWorkspaces(): Promise<ReadResult> {
-  const path = join(stewardConfigDir(), WORKSPACES_FILE)
+  const path = join(configDir(), WORKSPACES_FILE)
   let text: string
   try {
     text = await readFile(path, 'utf8')
@@ -42,9 +43,93 @@ export async function readWorkspaces(): Promise<ReadResult> {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
   }
 
-  const decoded = decodeWorkspaceFile(text, path)
-  if (!decoded.ok) return decoded
-  return { ok: true, workspaces: decoded.workspaces }
+  const result = parseConfig(text, path)
+  if (!result.ok) return result
+  return { ok: true, workspaces: [...result.document.workspaces] }
+}
+
+export type EnsureStewardXConfigResult = 'copied' | 'kept' | 'no-source' | { error: string }
+
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await stat(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Forks Steward's `workspaces.json` into StewardX's own config dir on first launch. */
+export async function ensureStewardXConfig(options?: { overwrite?: boolean }): Promise<EnsureStewardXConfigResult> {
+  const targetPath = join(configDir(), WORKSPACES_FILE)
+  if (!options?.overwrite && (await pathExists(targetPath))) return 'kept'
+
+  const sourcePath = join(stewardConfigDir(), WORKSPACES_FILE)
+  if (!(await pathExists(sourcePath))) return 'no-source'
+
+  try {
+    const bytes = await readFile(sourcePath)
+    await mkdir(configDir(), { recursive: true })
+    await writeFile(targetPath, bytes)
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
+  return 'copied'
+}
+
+/**
+ * Auxiliary-file-then-rename, matching Foundation's `Data.write(options: .atomic)`
+ * (survey-store §3): the temp file lives beside the target so the rename stays on one
+ * filesystem. A failed write leaves the target untouched and cleans up its own temp file.
+ */
+async function atomicWriteWorkspacesFile(contents: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const dir = configDir()
+  await mkdir(dir, { recursive: true })
+  const path = join(dir, WORKSPACES_FILE)
+  const tempPath = join(dir, `.${WORKSPACES_FILE}.${process.pid}.${randomUUID()}.tmp`)
+  try {
+    await writeFile(tempPath, contents, 'utf8')
+    await rename(tempPath, path)
+    return { ok: true }
+  } catch (error) {
+    await rm(tempPath, { force: true })
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+const changeListeners: Array<() => void> = []
+
+/** Task 4 (`ipc.ts`) forwards this to the renderer as `config:changed`. */
+export function onConfigChanged(listener: () => void): void {
+  changeListeners.push(listener)
+}
+
+/**
+ * P5-R10: no cached document, no `loadError` field — every write re-reads and re-parses, and
+ * that parse is `canMutate`. P5-R3: a parse failure writes nothing and reports the error.
+ */
+export async function writeWorkspaces(
+  workspaces: readonly Workspace[],
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const path = join(configDir(), WORKSPACES_FILE)
+  let document: ConfigDocument
+  try {
+    const text = await readFile(path, 'utf8')
+    const result = parseConfig(text, path)
+    if (!result.ok) return { ok: false, error: result.error }
+    document = result.document
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+    document = { raw: {}, workspaces: [] }
+  }
+
+  const written = await atomicWriteWorkspacesFile(serializeConfig(document, workspaces))
+  if (!written.ok) return written
+
+  for (const listener of changeListeners) listener()
+  return { ok: true }
 }
 
 /** Off the critical path: a workspace path on a dead mount stats slowly or hangs, and must not gate the sidebar. */

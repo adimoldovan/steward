@@ -31,6 +31,7 @@ const { registerHandlers } = await import('../../src/main/ipc.ts')
 
 let home: string
 let stewardDir: string
+let stewardxDir: string
 let originalHome: string | undefined
 
 // The two per-workspace stores coalesce their writes on a timer. Nothing here leaves one pending
@@ -42,10 +43,12 @@ beforeEach(async () => {
   originalHome = process.env.HOME
   home = await mkdtemp(join(tmpdir(), 'stewardx-ipc-home-'))
   stewardDir = join(home, 'steward-config')
+  stewardxDir = join(home, 'stewardx-config')
   await mkdir(stewardDir, { recursive: true })
+  await mkdir(stewardxDir, { recursive: true })
   process.env.HOME = home
   process.env.STEWARDX_STEWARD_CONFIG_DIR = stewardDir
-  process.env.STEWARDX_CONFIG_DIR = join(home, 'stewardx-config')
+  process.env.STEWARDX_CONFIG_DIR = stewardxDir
   handlers.clear()
   registerHandlers()
 })
@@ -61,7 +64,7 @@ afterEach(async () => {
 })
 
 async function writeWorkspaces(workspaces: Array<{ id: string; name: string; path: string }>): Promise<void> {
-  await writeFile(join(stewardDir, 'workspaces.json'), JSON.stringify({ workspaces }))
+  await writeFile(join(stewardxDir, 'workspaces.json'), JSON.stringify({ workspaces }))
 }
 
 describe('workspaces:read', () => {

@@ -19,13 +19,16 @@ const { readWorkspaces } = await import('../../src/main/configStore.ts')
 
 let root: string
 let stewardDir: string
+let stewardxDir: string
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'stewardx-configstore-hang-'))
   stewardDir = join(root, 'steward')
+  stewardxDir = join(root, 'stewardx')
   await mkdir(stewardDir, { recursive: true })
+  await mkdir(stewardxDir, { recursive: true })
   process.env.STEWARDX_STEWARD_CONFIG_DIR = stewardDir
-  process.env.STEWARDX_CONFIG_DIR = join(root, 'stewardx')
+  process.env.STEWARDX_CONFIG_DIR = stewardxDir
 })
 
 afterEach(async () => {
@@ -37,8 +40,8 @@ afterEach(async () => {
 describe('readWorkspaces (Important 2 regression)', () => {
   it('resolves the workspace list even when the git-repo stat never settles', async () => {
     await writeFile(
-      join(stewardDir, 'workspaces.json'),
-      JSON.stringify({ workspaces: [{ id: 'a', name: 'Stuck', path: join(stewardDir, 'stuck') }] }),
+      join(stewardxDir, 'workspaces.json'),
+      JSON.stringify({ workspaces: [{ id: 'a', name: 'Stuck', path: join(stewardxDir, 'stuck') }] }),
     )
 
     const result = await Promise.race([

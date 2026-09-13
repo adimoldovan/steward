@@ -1,6 +1,12 @@
 import { app, BrowserWindow, Menu } from 'electron'
 import { join } from 'node:path'
-import { readFileTreeVisible, readWordWrap, writeFileTreeVisible, writeWordWrap } from './configStore.ts'
+import {
+  ensureStewardXConfig,
+  readFileTreeVisible,
+  readWordWrap,
+  writeFileTreeVisible,
+  writeWordWrap,
+} from './configStore.ts'
 import { registerHandlers } from './ipc.ts'
 import { menuTemplate } from './menu.ts'
 
@@ -42,6 +48,7 @@ function createWindow(): void {
 registerHandlers()
 
 void app.whenReady().then(async () => {
+  await ensureStewardXConfig()
   const [fileTreeVisible, wordWrap] = await Promise.all([readFileTreeVisible(), readWordWrap()])
   // The window the item was clicked in, or any window there is. `getFocusedWindow()` alone is
   // null while the window is minimised — its menu bar still fires ⌃⌘] and ⌘2 — so the shortcuts
