@@ -265,13 +265,20 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
 })
 
 describe('serializeConfig — merge by difference, not by overwrite (P5-R8)', () => {
+  // The fixture must carry at least one optional field explicitly present AT its default
+  // (rather than simply absent) — only then do overwrite and merge-by-difference diverge:
+  // overwrite deletes an explicit default same as an absent one, merge-by-difference leaves an
+  // untouched key exactly as written. A three-field, all-absent fixture can't tell them apart.
+  // This is also the realistic shape: Steward's own 80-workspace file writes explicit defaults.
   it('serializes an unchanged workspace byte-identical to its raw entry, adding no default fields', () => {
     const canonicalText = `{
   "workspaces": [
     {
+      "archivedAt": null,
       "id": "a",
       "name": "A",
-      "path": "~/a"
+      "path": "~/a",
+      "plainWorktree": false
     }
   ]
 }`
