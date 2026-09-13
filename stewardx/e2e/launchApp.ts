@@ -163,6 +163,10 @@ export interface LaunchedApp {
   workspaces: readonly FixtureWorkspace[]
   /** Absolute path of the mouse probe, inside the fixture root. */
   probePath: string
+  /** Steward's config directory — pre-populated, and never written by StewardX. */
+  stewardConfigDir: string
+  /** StewardX's own config directory — empty at launch. */
+  configDir: string
   /** Closes the app and removes the fixture. */
   close(): Promise<void>
 }
@@ -227,6 +231,8 @@ export async function launchApp(): Promise<LaunchedApp> {
     window,
     workspaces,
     probePath,
+    stewardConfigDir,
+    configDir,
     close: async () => {
       try {
         // Quitting is what disposes the ptys, so it happens even if an assertion blew up.
