@@ -242,6 +242,11 @@ function open(options: Options = {}): Harness {
       pull: () => Promise.resolve({ ok: true }),
       push: () => Promise.resolve({ ok: true }),
     },
+    external: {
+      openInVSCode: () => {},
+      openInITerm: () => {},
+      openOnGitHub: () => {},
+    },
     activity: {
       entries: () => Promise.resolve([]),
       onRefresh: () => () => {},

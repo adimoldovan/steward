@@ -1,0 +1,109 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { GitResult } from '../../src/main/git.ts'
+import { parseRemote, repoURL, resolveOrigin } from '../../src/main/githubRemote.ts'
+
+function gitResult(overrides: Partial<GitResult> = {}): GitResult {
+  return { status: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), timedOut: false, ...overrides }
+}
+
+describe('parseRemote', () => {
+  it('parses SCP-like SSH, stripping the user and the .git suffix', () => {
+    expect(parseRemote('git@github.com:a8c/steward.git')).toBe('https://github.com/a8c/steward')
+  })
+
+  it('parses https, with no .git suffix to strip', () => {
+    expect(parseRemote('https://github.com/a8c/steward')).toBe('https://github.com/a8c/steward')
+  })
+
+  it('parses ssh:// with an explicit port, dropping the port', () => {
+    expect(parseRemote('ssh://git@github.com:22/a8c/steward.git')).toBe('https://github.com/a8c/steward')
+  })
+
+  it('parses git://, with no user to strip', () => {
+    expect(parseRemote('git://github.com/a8c/steward.git')).toBe('https://github.com/a8c/steward')
+  })
+
+  // The host is kept as-is, not pinned to github.com, so a GitHub Enterprise remote resolves.
+  it('keeps a non-github.com host as-is (GitHub Enterprise)', () => {
+    expect(parseRemote('git@github.example.com:a8c/steward.git')).toBe('https://github.example.com/a8c/steward')
+  })
+
+  it('strips a leading and a trailing slash from the path', () => {
+    expect(parseRemote('https://github.com//a8c/steward/')).toBe('https://github.com/a8c/steward')
+  })
+
+  // MUTATION: `components.prefix(2)` becoming "join every component" would fold a nested repo
+  // path into the URL instead of truncating at owner/repo.
+  it('uses only the first two path components', () => {
+    expect(parseRemote('https://github.com/a8c/steward/extra/nesting')).toBe('https://github.com/a8c/steward')
+  })
+
+  it('returns null for an empty string', () => {
+    expect(parseRemote('   ')).toBeNull()
+  })
+
+  it('returns null for a string with no scheme and no colon at all', () => {
+    expect(parseRemote('just-a-local-path')).toBeNull()
+  })
+
+  it('returns null when the path has fewer than two components', () => {
+    expect(parseRemote('git@github.com:a8c')).toBeNull()
+  })
+
+  it('returns null for an empty host', () => {
+    expect(parseRemote('https:///a8c/steward')).toBeNull()
+  })
+})
+
+describe('resolveOrigin', () => {
+  it('parses stdout on a clean exit', () => {
+    expect(resolveOrigin(gitResult({ status: 0, stdout: Buffer.from('git@github.com:a8c/steward.git\n') }))).toBe(
+      'https://github.com/a8c/steward',
+    )
+  })
+
+  // MUTATION: dropping the status check (parsing stdout regardless of exit code) reddens this —
+  // the stdout here is a perfectly parseable remote, so only the status check can reject it.
+  it('is null on a non-zero exit, even when stdout happens to hold a parseable remote', () => {
+    expect(
+      resolveOrigin(gitResult({ status: 128, stdout: Buffer.from('git@github.com:a8c/steward.git\n') })),
+    ).toBeNull()
+  })
+
+  it('is null when a clean exit prints an unrecognisable remote', () => {
+    expect(resolveOrigin(gitResult({ status: 0, stdout: Buffer.from('not a remote\n') }))).toBeNull()
+  })
+})
+
+let repo: string
+let bare: string
+
+beforeEach(async () => {
+  repo = await mkdtemp(join(tmpdir(), 'stewardx-githubremote-repo-'))
+  execFileSync('/usr/bin/git', ['init', '--quiet'], { cwd: repo })
+  bare = await mkdtemp(join(tmpdir(), 'stewardx-githubremote-bare-'))
+})
+
+afterEach(async () => {
+  await rm(repo, { recursive: true, force: true })
+  await rm(bare, { recursive: true, force: true })
+})
+
+describe('repoURL', () => {
+  it('resolves the parsed origin remote of a real repository', async () => {
+    execFileSync('/usr/bin/git', ['remote', 'add', 'origin', 'git@github.com:a8c/steward.git'], { cwd: repo })
+    expect(await repoURL(repo)).toBe('https://github.com/a8c/steward')
+  })
+
+  it('is null when the repository has no origin remote', async () => {
+    expect(await repoURL(repo)).toBeNull()
+  })
+
+  it('is null for a directory that is not a repository', async () => {
+    expect(await repoURL(bare)).toBeNull()
+  })
+})

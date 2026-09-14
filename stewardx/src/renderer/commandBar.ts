@@ -1,5 +1,6 @@
 import { display as displayShortcut, parsedShortcut } from '../shared/commandShortcut.ts'
 import type { WorkspaceCommand } from '../shared/workspace.ts'
+import { copyToClipboard } from './clipboard.ts'
 import { h, onlyMouse, type View } from './dom.ts'
 import { openContextMenu } from './fileTreeMenu.ts'
 
@@ -86,11 +87,7 @@ export class CommandBarView implements View {
     openContextMenu(event, [
       {
         label: 'Copy command',
-        run: () => {
-          navigator.clipboard?.writeText(command.command).catch((error: unknown) => {
-            console.warn('Failed to copy the command', error)
-          })
-        },
+        run: () => copyToClipboard(command.command),
       },
     ])
   }

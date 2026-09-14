@@ -148,6 +148,11 @@ function stubApi(overrides: {
       pull: () => Promise.resolve({ ok: true as const }),
       push: () => Promise.resolve({ ok: true as const }),
     },
+    external: {
+      openInVSCode: () => {},
+      openInITerm: () => {},
+      openOnGitHub: () => {},
+    },
     activity: {
       entries: () => Promise.resolve([]),
       onRefresh: () => () => {},

@@ -188,6 +188,15 @@ const api = {
     pull: (workspaceID: string): Promise<GitNetworkOutcome> => ipcRenderer.invoke('git:pull', workspaceID),
     push: (workspaceID: string): Promise<GitNetworkOutcome> => ipcRenderer.invoke('git:push', workspaceID),
   },
+  /**
+   * The three sidebar-row "jump out to another app" actions (task 12b). Fire-and-forget — a
+   * failure is reported from main via a dialog, not sent back here (ruling P5-R71).
+   */
+  external: {
+    openInVSCode: (workspaceID: string): void => ipcRenderer.send('external:openInVSCode', workspaceID),
+    openInITerm: (workspaceID: string): void => ipcRenderer.send('external:openInITerm', workspaceID),
+    openOnGitHub: (workspaceID: string): void => ipcRenderer.send('external:openOnGitHub', workspaceID),
+  },
   /** The Activity pane (task 11): a read-only, in-memory log of every git command StewardX ran. */
   activity: {
     entries: (workspaceID: string): Promise<readonly ActivityEntry[]> => ipcRenderer.invoke('activity:entries', workspaceID),

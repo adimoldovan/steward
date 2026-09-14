@@ -23,9 +23,28 @@ export interface RowMenuActions {
   readonly reveal: () => void
   readonly remove: () => void
   readonly archive: () => void
+  readonly openOnGitHub: () => void
+  readonly openInVSCode: () => void
+  readonly openInITerm: () => void
 }
 
-export function workspaceMenuEntries(actions: RowMenuActions, canMutate: boolean): MenuEntry[] {
+/**
+ * The three toolbar-pill actions Steward has and StewardX doesn't — joining the row menu beside
+ * Reveal in Finder instead (ruling P5-R70). All three are read-only, so they show regardless of
+ * `canMutate`; `Open on GitHub` alone is further gated on the row being a git repo, the way
+ * Steward gates it (`onOpenOnGitHub != nil`).
+ */
+function externalAppEntries(actions: RowMenuActions, isGitRepo: boolean): MenuEntry[] {
+  const openOnGitHub: MenuEntry[] = isGitRepo ? [{ label: 'Open on GitHub', run: actions.openOnGitHub }] : []
+  return [
+    ...openOnGitHub,
+    { label: 'Open in VS Code', run: actions.openInVSCode },
+    { label: 'Open in iTerm2', run: actions.openInITerm },
+    'separator',
+  ]
+}
+
+export function workspaceMenuEntries(actions: RowMenuActions, canMutate: boolean, isGitRepo: boolean): MenuEntry[] {
   const head: MenuEntry[] = canMutate
     ? [
         { label: 'Rename…', run: actions.rename },
@@ -40,6 +59,7 @@ export function workspaceMenuEntries(actions: RowMenuActions, canMutate: boolean
     : []
   return [
     ...head,
+    ...externalAppEntries(actions, isGitRepo),
     { label: 'Copy Path', run: actions.copyPath },
     { label: 'Reveal in Finder', run: actions.reveal },
     ...tail,
@@ -47,7 +67,7 @@ export function workspaceMenuEntries(actions: RowMenuActions, canMutate: boolean
 }
 
 /** No Group (worktrees are not grouped) and no Remove — a worktree's only way out is Archive. */
-export function worktreeMenuEntries(actions: RowMenuActions, canMutate: boolean): MenuEntry[] {
+export function worktreeMenuEntries(actions: RowMenuActions, canMutate: boolean, isGitRepo: boolean): MenuEntry[] {
   const tail: MenuEntry[] = canMutate
     ? [
         'separator',
@@ -61,6 +81,7 @@ export function worktreeMenuEntries(actions: RowMenuActions, canMutate: boolean)
       ]
     : []
   return [
+    ...externalAppEntries(actions, isGitRepo),
     { label: 'Copy Path', run: actions.copyPath },
     { label: 'Reveal in Finder', run: actions.reveal },
     ...tail,

@@ -1,3 +1,4 @@
+import { copyToClipboard } from './clipboard.ts'
 import { h, type View } from './dom.ts'
 import { diffTabURL, isDiffTab, parseDiffTab } from '../shared/diffTab.ts'
 import { displayName, isWithin, standardize } from '../shared/filePath.ts'
@@ -210,10 +211,6 @@ function messagePane(title: string, detail: string): HTMLElement {
   )
 }
 
-function defaultCopyToClipboard(text: string): void {
-  void navigator.clipboard?.writeText(text)
-}
-
 /**
  * The viewer column: the tab strip, whatever the active tab routes to, and the one alert that may
  * be up over them. It owns the workspace's tab set and its `DocumentStore`; the file tree drives it
@@ -274,7 +271,7 @@ export class FileViewerView implements View {
   private disposed = false
 
   constructor(private readonly options: FileViewerOptions) {
-    this.copyToClipboard = options.copyToClipboard ?? defaultCopyToClipboard
+    this.copyToClipboard = options.copyToClipboard ?? copyToClipboard
     this.closeWindow = options.closeWindow ?? (() => window.close())
     this.isTerminalFocused = options.isTerminalFocused ?? terminalHasFocus
     this.tabBar = new TabBarView({

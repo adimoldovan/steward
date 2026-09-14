@@ -47,8 +47,11 @@ import type { CreateKind, TrashItem } from './fileOperations.ts'
 import type { CreateOutcome, RenameOutcome } from '../shared/fileOperations.ts'
 import { activityKey, activityLog } from './activityLog.ts'
 import type { ActivityEntry } from '../shared/activityLog.ts'
+import { showExternalAppFailure } from './externalAppFailureDialog.ts'
+import { openInITerm, openInVSCode, openWebURL } from './externalApps.ts'
 import { buildDiff } from './gitDiff.ts'
 import { gitQueue, repositoryRoot } from './git.ts'
+import { repoURL } from './githubRemote.ts'
 import { fetchBranch, pullBranch, pushBranch } from './gitNetwork.ts'
 import { readGitStatus, RepositoryRootCache } from './gitStatus.ts'
 import { discard, stage, unstage } from './gitWrite.ts'
@@ -57,6 +60,12 @@ import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts
 import { defaultSpawn } from './pty.ts'
 import type { SpawnPty } from './pty.ts'
 import { SessionManager } from './sessions.ts'
+
+/** Injectable so `npm test` never spawns a real `code`/`open` process. */
+export interface ExternalLaunchers {
+  readonly openInVSCode: (directory: string) => Promise<string | null>
+  readonly openInITerm: (directory: string) => Promise<string | null>
+}
 
 function broadcast(channel: string, ...args: unknown[]): void {
   for (const window of BrowserWindow.getAllWindows()) {
@@ -102,6 +111,15 @@ async function workspaceRoot(workspaceID: unknown): Promise<string | null> {
   if (!result.ok) return null
   const workspace = result.workspaces.find((candidate) => candidate.id === workspaceID)
   return workspace === undefined ? null : expandTilde(workspace.path, homedir())
+}
+
+/** Like `workspaceRoot`, plus the workspace's name — for the one message that quotes it. */
+async function workspaceRootAndName(workspaceID: unknown): Promise<{ root: string; name: string } | null> {
+  if (typeof workspaceID !== 'string') return null
+  const result = await readWorkspaces()
+  if (!result.ok) return null
+  const workspace = result.workspaces.find((candidate) => candidate.id === workspaceID)
+  return workspace === undefined ? null : { root: expandTilde(workspace.path, homedir()), name: workspace.name }
 }
 
 /**
@@ -153,6 +171,7 @@ function writeOptions(value: unknown): WriteOptions {
 export function registerHandlers(
   spawn: SpawnPty = defaultSpawn,
   trashItem: TrashItem = (path) => shell.trashItem(path),
+  launchers: ExternalLaunchers = { openInVSCode, openInITerm },
 ): SessionManager {
   const sessions = new SessionManager(spawn, (state) => broadcast('terminals:state', state))
   sessions.onData((key, data) => broadcast('terminals:data', key, data))
@@ -362,6 +381,41 @@ export function registerHandlers(
       const root = await workspaceRoot(workspaceID)
       const path = resolveIncomingPath(filePath)
       if (root !== null && (await isContained(root, path))) shell.showItemInFolder(path)
+    })()
+  })
+  // The three toolbar-pill actions Steward has and StewardX doesn't (no toolbar): fire-and-forget,
+  // a failure reported from main via `dialog.showMessageBox` (ruling P5-R71), never through
+  // `runGit`/the activity log (ruling P5-R67/P5-R72) — these pass no attribution directory.
+  ipcMain.on('external:openInVSCode', (_event, workspaceID: unknown) => {
+    void (async () => {
+      const root = await workspaceRoot(workspaceID)
+      if (root === null) return
+      const message = await launchers.openInVSCode(root)
+      if (message !== null) await showExternalAppFailure(dialog, BrowserWindow.getAllWindows()[0], message)
+    })()
+  })
+  ipcMain.on('external:openInITerm', (_event, workspaceID: unknown) => {
+    void (async () => {
+      const root = await workspaceRoot(workspaceID)
+      if (root === null) return
+      const message = await launchers.openInITerm(root)
+      if (message !== null) await showExternalAppFailure(dialog, BrowserWindow.getAllWindows()[0], message)
+    })()
+  })
+  ipcMain.on('external:openOnGitHub', (_event, workspaceID: unknown) => {
+    void (async () => {
+      const resolved = await workspaceRootAndName(workspaceID)
+      if (resolved === null) return
+      const url = await repoURL(resolved.root)
+      if (url === null) {
+        await showExternalAppFailure(
+          dialog,
+          BrowserWindow.getAllWindows()[0],
+          `No repository URL could be resolved from ${resolved.name}'s origin remote.`,
+        )
+        return
+      }
+      openWebURL(url, (target) => shell.openExternal(target))
     })()
   })
   // Feeds the command palette's file search (Task 9b). The renderer caches the result for one

@@ -153,6 +153,11 @@ function stubApi(stubs: Stubs): StewardXApi {
         return stubs.networkAnswer()
       },
     },
+    external: {
+      openInVSCode: () => {},
+      openInITerm: () => {},
+      openOnGitHub: () => {},
+    },
     activity: {
       entries: () => Promise.resolve([]),
       onRefresh: () => () => {},

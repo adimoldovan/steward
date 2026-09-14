@@ -1,3 +1,4 @@
+import { copyToClipboard } from './clipboard.ts'
 import { h, type View } from './dom.ts'
 import { openContextMenu } from './fileTreeMenu.ts'
 import type { GitRepoIDStore } from './gitRepoIDs.ts'
@@ -410,9 +411,10 @@ export class SidebarView implements View {
     if (workspace === undefined) return
     this.closeCurrentOverlay()
     const isRoot = rootWorkspaces(this.workspaces).some((root) => root.id === id)
+    const isGitRepo = this.gitRepoIDs.has(id)
     const entries = isRoot
-      ? workspaceMenuEntries(this.rowActions(workspace), this.canMutate)
-      : worktreeMenuEntries(this.rowActions(workspace), this.canMutate)
+      ? workspaceMenuEntries(this.rowActions(workspace), this.canMutate, isGitRepo)
+      : worktreeMenuEntries(this.rowActions(workspace), this.canMutate, isGitRepo)
     this.closeOverlay = openContextMenu(event, entries)
   }
 
@@ -422,13 +424,13 @@ export class SidebarView implements View {
       openGroupMenu: (event) => this.openGroupMenu(workspace, event),
       openWorkStatusMenu: (event) => this.openWorkStatusMenu(workspace, event),
       openSettings: (event) => this.openSettings(workspace, event),
-      copyPath: () =>
-        navigator.clipboard?.writeText(workspace.path).catch((error: unknown) => {
-          console.warn('Could not copy the path', error)
-        }),
+      copyPath: () => copyToClipboard(workspace.path),
       reveal: () => window.stewardx.files.reveal(workspace.id, workspace.path),
       remove: () => void this.confirmRemove(workspace),
       archive: () => this.mutate({ op: 'archive', id: workspace.id }),
+      openOnGitHub: () => window.stewardx.external.openOnGitHub(workspace.id),
+      openInVSCode: () => window.stewardx.external.openInVSCode(workspace.id),
+      openInITerm: () => window.stewardx.external.openInITerm(workspace.id),
     }
   }
 

@@ -39,18 +39,27 @@ interface Spies {
   confirmRemove: Mock<(id: string) => Promise<boolean>>
   reveal: Mock<(workspaceID: string, filePath: string) => void>
   writeText: Mock<(text: string) => Promise<void>>
+  openOnGitHub: Mock<(workspaceID: string) => void>
+  openInVSCode: Mock<(workspaceID: string) => void>
+  openInITerm: Mock<(workspaceID: string) => void>
 }
 
 let spies: Spies
 const stores: GitRepoIDStore[] = []
 
-function stubApi(read: () => Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>): StewardXApi {
+function stubApi(
+  read: () => Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>,
+  gitRepoIDs: readonly string[] = [],
+): StewardXApi {
   spies = {
     mutations: [],
     outcome: { outcome: 'written' },
     confirmRemove: vi.fn(() => Promise.resolve(false)),
     reveal: vi.fn(),
     writeText: vi.fn(() => Promise.resolve()),
+    openOnGitHub: vi.fn(),
+    openInVSCode: vi.fn(),
+    openInITerm: vi.fn(),
   }
   // happy-dom ships no clipboard, and `navigator` itself is not writable — the menu reads
   // `navigator.clipboard` at click time, so the property is what has to be replaced.
@@ -62,7 +71,7 @@ function stubApi(read: () => Promise<Awaited<ReturnType<StewardXApi['workspaces'
     versions: { electron: '1', node: '1', chrome: '1' },
     workspaces: {
       read,
-      gitRepos: () => Promise.resolve([]),
+      gitRepos: () => Promise.resolve([...gitRepoIDs]),
       mutate: (mutation: Mutation) => {
         spies.mutations.push(mutation)
         return Promise.resolve(spies.outcome)
@@ -132,6 +141,11 @@ function stubApi(read: () => Promise<Awaited<ReturnType<StewardXApi['workspaces'
       pull: () => Promise.resolve({ ok: true as const }),
       push: () => Promise.resolve({ ok: true as const }),
     },
+    external: {
+      openInVSCode: (workspaceID: string) => spies.openInVSCode(workspaceID),
+      openInITerm: (workspaceID: string) => spies.openInITerm(workspaceID),
+      openOnGitHub: (workspaceID: string) => spies.openOnGitHub(workspaceID),
+    },
     activity: {
       entries: () => Promise.resolve([]),
       onRefresh: () => () => {},
@@ -139,13 +153,14 @@ function stubApi(read: () => Promise<Awaited<ReturnType<StewardXApi['workspaces'
   }
 }
 
-async function sidebarFor(workspaces: Workspace[]): Promise<SidebarView> {
-  vi.stubGlobal('stewardx', stubApi(() => Promise.resolve({ ok: true as const, workspaces })))
+async function sidebarFor(workspaces: Workspace[], gitRepoIDs: readonly string[] = []): Promise<SidebarView> {
+  vi.stubGlobal('stewardx', stubApi(() => Promise.resolve({ ok: true as const, workspaces }), gitRepoIDs))
   const store = new GitRepoIDStore()
   stores.push(store)
   const sidebar = new SidebarView(() => {}, store)
   document.body.append(sidebar.el)
   await sidebar.ready
+  await sidebar.gitRepoIDsReady
   return sidebar
 }
 
@@ -196,6 +211,32 @@ describe('the workspace row menu', () => {
       'Work Status ▸',
       'Settings…',
       '—',
+      'Open in VS Code',
+      'Open in iTerm2',
+      '—',
+      'Copy Path',
+      'Reveal in Finder',
+      '—',
+      'Remove from StewardX…',
+    ])
+    sidebar.dispose()
+  })
+
+  it('adds Open on GitHub ahead of Open in VS Code when the row is a git repo', async () => {
+    const sidebar = await sidebarFor([workspace()], ['a'])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+
+    expect(menuEntries()).toEqual([
+      'Rename…',
+      'Group ▸',
+      'Work Status ▸',
+      'Settings…',
+      '—',
+      'Open on GitHub',
+      'Open in VS Code',
+      'Open in iTerm2',
+      '—',
       'Copy Path',
       'Reveal in Finder',
       '—',
@@ -227,6 +268,9 @@ describe('the worktree row menu', () => {
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
 
     expect(menuEntries()).toEqual([
+      'Open in VS Code',
+      'Open in iTerm2',
+      '—',
       'Copy Path',
       'Reveal in Finder',
       '—',
@@ -238,6 +282,29 @@ describe('the worktree row menu', () => {
     ])
     expect(menuEntries()).not.toContain('Remove from StewardX…')
     expect(menuEntries()).not.toContain('Group ▸')
+    expect(menuEntries()).not.toContain('Open on GitHub')
+    sidebar.dispose()
+  })
+
+  it('offers Open on GitHub too when the worktree resolves as its own git repo', async () => {
+    const sidebar = await sidebarFor(fixture, ['a1'])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+
+    expect(menuEntries()).toEqual([
+      'Open on GitHub',
+      'Open in VS Code',
+      'Open in iTerm2',
+      '—',
+      'Copy Path',
+      'Reveal in Finder',
+      '—',
+      'Rename…',
+      'Work Status ▸',
+      'Settings…',
+      '—',
+      'Archive',
+    ])
     sidebar.dispose()
   })
 
@@ -278,7 +345,7 @@ describe('a failed read', () => {
 
     rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
 
-    expect(menuEntries()).toEqual(['Copy Path', 'Reveal in Finder'])
+    expect(menuEntries()).toEqual(['Open in VS Code', 'Open in iTerm2', '—', 'Copy Path', 'Reveal in Finder'])
     sidebar.dispose()
   })
 
@@ -291,7 +358,7 @@ describe('a failed read', () => {
 
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
 
-    expect(menuEntries()).toEqual(['Copy Path', 'Reveal in Finder'])
+    expect(menuEntries()).toEqual(['Open in VS Code', 'Open in iTerm2', '—', 'Copy Path', 'Reveal in Finder'])
     sidebar.dispose()
   })
 })
@@ -777,6 +844,40 @@ describe('Copy Path', () => {
   })
 })
 
+describe('the external-app openers', () => {
+  it('sends the workspace id, not its path or name, to each channel', async () => {
+    const sidebar = await sidebarFor([workspace({ id: 'a', name: 'steward' })], ['a'])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Open on GitHub')
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Open in VS Code')
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Open in iTerm2')
+
+    expect(spies.openOnGitHub).toHaveBeenCalledWith('a')
+    expect(spies.openInVSCode).toHaveBeenCalledWith('a')
+    expect(spies.openInITerm).toHaveBeenCalledWith('a')
+    sidebar.dispose()
+  })
+
+  it('offers the same three on a worktree row, addressed by the worktree’s own id', async () => {
+    const sidebar = await sidebarFor(
+      [
+        workspace({ id: 'a', name: 'steward' }),
+        workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
+      ],
+      ['a1'],
+    )
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Open on GitHub')
+
+    expect(spies.openOnGitHub).toHaveBeenCalledWith('a1')
+    sidebar.dispose()
+  })
+})
+
 // A write that did not land must not be silent: the banner is the only thing that reports it,
 // since a refused write is a no-op and says nothing.
 describe('a failed write', () => {
@@ -828,7 +929,7 @@ describe('a rejected read', () => {
 
     rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
 
-    expect(menuEntries()).toEqual(['Copy Path', 'Reveal in Finder'])
+    expect(menuEntries()).toEqual(['Open in VS Code', 'Open in iTerm2', '—', 'Copy Path', 'Reveal in Finder'])
     sidebar.dispose()
   })
 })

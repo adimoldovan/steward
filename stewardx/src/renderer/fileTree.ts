@@ -1,3 +1,4 @@
+import { copyToClipboard } from './clipboard.ts'
 import { h, type View } from './dom.ts'
 import { compareEntries } from '../shared/fileTree.ts'
 import { copyText } from '../shared/filePath.ts'
@@ -48,10 +49,6 @@ interface Message {
   readonly detail?: string
 }
 
-function defaultCopyToClipboard(text: string): void {
-  void navigator.clipboard?.writeText(text)
-}
-
 /**
  * The workspace's file tree: a flat list of 22px rows, one per depth-indented entry, rebuilt from
  * `cache` on every render rather than patched — matching `FileBrowserView.onChange(of: changeToken)`,
@@ -94,7 +91,7 @@ export class FileTreeView implements View {
   private disposed = false
 
   constructor(private readonly callbacks: FileTreeCallbacks) {
-    this.copyToClipboard = callbacks.copyToClipboard ?? defaultCopyToClipboard
+    this.copyToClipboard = callbacks.copyToClipboard ?? copyToClipboard
     this.hasUnsavedEditsUnder = callbacks.hasUnsavedEditsUnder ?? (() => false)
     this.closeTabsUnder = callbacks.closeTabsUnder ?? (() => {})
     this.listEl = h('div', { class: 'file-tree-list' })
