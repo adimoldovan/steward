@@ -244,4 +244,98 @@ describe('settings prompt Commands section', () => {
       { name: 'c', command: 'c-cmd', shortcut: null },
     ])
   })
+
+  // Fix round 1, F5. Both add tests above start from an empty list, where prepend and append are
+  // indistinguishable. MUTATION: `[...commands, built]` → `[built, ...commands]` leaves this red.
+  it('appends a new command after existing ones, not before', () => {
+    const onCommit = open([{ name: 'existing', command: 'existing-cmd', shortcut: null }])
+    openAddEditor()
+    setValue(field('Name'), 'build')
+    setValue(field('Command'), 'make build')
+    buttonLabelled('Add').click()
+    commitPrompt()
+
+    expect(onCommit.mock.calls[0]?.[0].commands).toEqual([
+      { name: 'existing', command: 'existing-cmd', shortcut: null },
+      { name: 'build', command: 'make build', shortcut: null },
+    ])
+  })
+
+  // Fix round 1, F2. Swift's `canCommit` has the same guard, doc'd "a blank name or command is
+  // never a useful button". MUTATION: dropping the guard from `canCommitCommand` leaves this red
+  // from the moment the editor opens — with an empty shortcut field, the state is already `empty`.
+  it('keeps Save disabled until both name and command have real content', () => {
+    open([])
+    openAddEditor()
+
+    expect(saveDisabled()).toBe(true)
+    setValue(field('Name'), 'build')
+    expect(saveDisabled()).toBe(true)
+    setValue(field('Command'), '   ')
+    expect(saveDisabled()).toBe(true)
+    setValue(field('Command'), 'make build')
+    expect(saveDisabled()).toBe(false)
+  })
+
+  // Fix round 1, F3. Row 5 above covers the Cancel *button*; this covers the Escape *key*, which
+  // is bound to the editor's own fields, not the outer prompt's. MUTATION: turning the editor's own
+  // Escape into `saveEdit()` leaves this red — the half-typed command would be saved instead of
+  // discarded, and the list would show it instead of staying empty.
+  it('discards an in-progress add on the editor\'s own Escape, without closing the whole prompt', () => {
+    const onCommit = open([])
+    openAddEditor()
+    setValue(field('Name'), 'build')
+    setValue(field('Command'), 'make build')
+    field('Name').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(document.querySelector('.settings-prompt')).not.toBeNull()
+    expect(document.querySelector('.settings-prompt__commands-empty')).not.toBeNull()
+    commitPrompt()
+    expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ commands: [] }))
+  })
+
+  // Fix round 1, F4. `!el.contains(target)` is the line the whole inline-form design rests on —
+  // it is why a click inside the form doesn't close the prompt and discard the edit. MUTATION:
+  // weakening it to `target !== el` leaves this red — the very first click into the Name field
+  // would close the prompt.
+  it('does not treat a click inside the command editor as an outside click', () => {
+    open([])
+    openAddEditor()
+    field('Name').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+
+    expect(document.querySelector('.settings-prompt')).not.toBeNull()
+  })
+
+  // Fix round 1, F6. happy-dom reports 0 for every layout query, so `getBoundingClientRect` is
+  // stubbed to a tall box the way `splitter.test.ts` stubs it — the only way to exercise the
+  // re-clamp, since it runs synchronously inside `openSettingsPrompt`, before a caller could reach
+  // the element to stub it per-instance. Without the fix, `top` stays at the `PROMPT_HEIGHT_PX`
+  // guess (`min(10, innerHeight - 120)` = `10`) instead of clamping against the real 500px box.
+  it('re-clamps top against the element\'s real height once it is laid out', () => {
+    const originalRect = Element.prototype.getBoundingClientRect
+    const originalInnerHeight = window.innerHeight
+    Element.prototype.getBoundingClientRect = () => ({ top: 0, left: 0, width: 280, height: 500 }) as DOMRect
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 400 })
+    try {
+      open([])
+      const prompt = document.querySelector('.settings-prompt') as HTMLElement
+      expect(prompt.style.top).toBe('0px')
+    } finally {
+      Element.prototype.getBoundingClientRect = originalRect
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight })
+    }
+  })
+
+  // Fix round 1, F8 (regression coverage; not one of the seven required rows, but the fix is
+  // behavioral and cheap to pin). Opening the editor moves focus to its first field; Cancel and
+  // Save both return it to `claudeInput`, so the prompt's own Escape (bound to that element) still
+  // works with the keyboard after abandoning or finishing an edit.
+  it('moves focus into the editor on open and back to the claude field on Cancel', () => {
+    open([])
+    openAddEditor()
+    expect(document.activeElement).toBe(field('Name'))
+
+    buttonLabelled('Cancel').click()
+    expect(document.activeElement).toBe(field('claude'))
+  })
 })

@@ -10,11 +10,11 @@ import type { WorkspaceCommand } from '../shared/workspace.ts'
 
 /** Matches `sidebar.css`'s `.settings-prompt` rule, for the same reason `namePrompt.ts` holds its own. */
 const PROMPT_WIDTH_PX = 280
-/** Two labels plus two fields plus the container's padding and gaps (`sidebar.css`) — the real box
- * is closer to 120px; understating it is what let the clamp below place the prompt so the second
- * field clipped off the bottom edge (task 7b review, MINOR 6). The Commands section (task 10a) can
- * grow well past this; `sidebar.css` caps the prompt's height and scrolls it rather than letting it
- * run off-screen, so this constant only has to seed a reasonable starting position. */
+/** A guess, used only to place the prompt before it exists to measure (task 7b review, MINOR 6).
+ * The Commands section (task 10a) can make the real box run to several times this — `max-height:
+ * 80vh; overflow-y: auto` in `sidebar.css` bounds how *tall* the box may grow, it does not move
+ * it — so `openSettingsPrompt` re-clamps `top` against the element's real height once it is in the
+ * DOM and this guess no longer matters. */
 const PROMPT_HEIGHT_PX = 120
 
 export interface SettingsPromptValues {
@@ -121,7 +121,7 @@ function removeCommand(commands: readonly WorkspaceCommand[], index: number): Wo
 export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOptions): () => void {
   event.preventDefault()
   const left = Math.max(0, Math.min(event.clientX, window.innerWidth - PROMPT_WIDTH_PX))
-  const top = Math.max(0, Math.min(event.clientY, window.innerHeight - PROMPT_HEIGHT_PX))
+  let top = Math.max(0, Math.min(event.clientY, window.innerHeight - PROMPT_HEIGHT_PX))
   let closed = false
   let commands = [...options.initial.commands]
   /** The command editor's target: an index being edited, `'add'` for a new one, or null when the
@@ -168,6 +168,10 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
   const commandsSectionEl = h('div', { class: 'settings-prompt__commands' })
   const renderCommandsSection = (): void => {
     commandsSectionEl.replaceChildren(editTarget === null ? commandsList() : commandEditor(editTarget))
+    // Focus has to move after the element is connected to the document — `nameInput.focus()`
+    // inside `commandEditor` itself is a no-op, since `replaceChildren`'s argument is built (and
+    // returned) before it is attached (task 10a fix round 1, F8).
+    if (editTarget !== null) commandsSectionEl.querySelector('input')?.focus()
   }
 
   function commandsList(): HTMLElement {
@@ -241,6 +245,10 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     const cancelEdit = (): void => {
       editTarget = null
       renderCommandsSection()
+      // The field this Escape/Cancel just removed took focus with it, dropping it to `<body>` —
+      // which stops the prompt's own top-level Escape (bound to `claudeInput`/`remoteInput`
+      // directly) from working until the user clicks a field again (task 10a fix round 1, F8).
+      claudeInput.focus()
     }
     const saveEdit = (): void => {
       const state = classifyShortcutField(shortcutInput.value, taken)
@@ -249,6 +257,7 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
       commands = commitCommand(commands, target, built)
       editTarget = null
       renderCommandsSection()
+      claudeInput.focus()
     }
     const onFieldKeydown = (event: Event): void => {
       if (!(event instanceof KeyboardEvent)) return
@@ -330,6 +339,15 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     commandsSectionEl,
   )
   document.body.append(el)
+  // Re-clamp against the element's real height now that it's laid out (task 10a fix round 1, F6):
+  // the Commands section can make the box far taller than `PROMPT_HEIGHT_PX` guessed, and a
+  // right-click low in the sidebar would otherwise place the bottom of the box below the
+  // viewport with no way to scroll a `position: fixed` element into view.
+  const measuredHeight = el.getBoundingClientRect().height
+  if (measuredHeight > 0) {
+    top = Math.max(0, Math.min(event.clientY, window.innerHeight - measuredHeight))
+    el.style.top = `${top}px`
+  }
   const onOutside = (mouseEvent: Event): void => {
     if (mouseEvent.target instanceof Node && !el.contains(mouseEvent.target)) close()
   }

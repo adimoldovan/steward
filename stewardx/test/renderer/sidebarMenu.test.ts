@@ -544,6 +544,26 @@ describe('Settings…', () => {
     sidebar.dispose()
   })
 
+  // Fix round 1, F1 (MAJOR): `setCommands` fires unconditionally on every Done, so an unseeded
+  // `initial.commands` would silently wipe every command the workspace had. MUTATION: replacing
+  // `commands: commandList(workspace)` with `commands: []` in `sidebar.ts`'s `openSettings` leaves
+  // this red — the round-tripped payload would come back empty.
+  it('round-trips the workspace\'s existing commands unchanged when Done is clicked without touching them', async () => {
+    const commands = [
+      { name: 'build', command: 'make build', shortcut: null },
+      { name: 'test', command: 'make test', shortcut: 'cmd+shift+t' },
+    ]
+    const sidebar = await sidebarFor([workspace({ commands })])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Settings…')
+    const { claude } = fields()
+    claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+
+    expect(spies.mutations).toContainEqual({ op: 'setCommands', id: 'a', commands })
+    sidebar.dispose()
+  })
+
   it('writes nothing on Escape, and closes', async () => {
     const sidebar = await sidebarFor([workspace()])
 
