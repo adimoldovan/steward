@@ -74,8 +74,8 @@ function isWorkspaceSettingsPatch(value: unknown): value is WorkspaceSettingsPat
 }
 
 /** As loose as the on-disk decode (`configFile.ts`'s `decodeWorkspace`) is strict: this only has to
- * keep a malformed payload from reaching a mutation, not re-validate what `writeWorkspaces`'s own
- * re-parse will refuse anyway. */
+ * keep a malformed payload from reaching a mutation, not re-validate what the write's own re-parse
+ * (`configStore.ts`'s `writeWorkspacesUnqueued`) will refuse anyway. */
 function isWorkspace(value: unknown): value is Workspace {
   if (typeof value !== 'object' || value === null) return false
   const candidate = value as Record<string, unknown>

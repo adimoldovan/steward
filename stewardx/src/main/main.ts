@@ -20,7 +20,7 @@ const here = __dirname
 const isDev = !app.isPackaged
 
 /**
- * F9: every startup-time async action fired from the menu (the two persisted toggles, re-import,
+ * Every startup-time async action fired from the menu (the two persisted toggles, re-import,
  * add workspace) floats otherwise — an unhandled rejection in the main process with nothing to
  * show for it. One `.catch` handler shared by all of them, rather than one repeated at each site.
  */
