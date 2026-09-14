@@ -21,6 +21,8 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     plainWorktree: overrides.plainWorktree ?? false,
     claudeCommand: overrides.claudeCommand ?? null,
     remoteCommand: overrides.remoteCommand ?? null,
+    workStatus: overrides.workStatus ?? null,
+    commands: overrides.commands ?? null,
   }
 }
 

@@ -13,6 +13,8 @@ function root(id: string): Workspace {
     plainWorktree: false,
     claudeCommand: null,
     remoteCommand: null,
+    workStatus: null,
+    commands: null,
   }
 }
 
@@ -27,6 +29,8 @@ function worktree(id: string, parentID: string): Workspace {
     plainWorktree: false,
     claudeCommand: null,
     remoteCommand: null,
+    workStatus: null,
+    commands: null,
   }
 }
 

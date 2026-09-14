@@ -21,6 +21,8 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     plainWorktree: false,
     claudeCommand: null,
     remoteCommand: null,
+    workStatus: null,
+    commands: null,
     ...overrides,
   }
 }
@@ -116,6 +118,101 @@ describe('parseConfig', () => {
     if (result.ok) return
     expect(result.error).toContain('index 0')
   })
+
+  it('decodes each of the three workStatus wire tokens to its domain value', () => {
+    const text = `{ "workspaces": [
+      { "id": "a", "name": "A", "path": "~/a", "workStatus": "waiting-for-author-reply" },
+      { "id": "b", "name": "B", "path": "~/b", "workStatus": "waiting-for-ci" },
+      { "id": "c", "name": "C", "path": "~/c", "workStatus": "work-on-it-later" }
+    ] }`
+    const result = parseConfig(text, path)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces.map((w) => w.workStatus)).toEqual([
+      'waitingForAuthorReply',
+      'waitingForCI',
+      'workOnItLater',
+    ])
+  })
+
+  it('workStatus absent or explicit null decodes to null', () => {
+    const text =
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a" }, { "id": "b", "name": "B", "path": "~/b", "workStatus": null } ] }'
+    const result = parseConfig(text, path)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces.map((w) => w.workStatus)).toEqual([null, null])
+  })
+
+  it('fails the whole parse naming the workspace id when workStatus is not a recognized token', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "workStatus": "in-progress" } ] }',
+      path,
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('"a"')
+    expect(result.error).toContain('unknown "workStatus"')
+  })
+
+  it('fails the whole parse naming the workspace id when workStatus is not a string', () => {
+    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "workStatus": 7 } ] }', path)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('"a"')
+    expect(result.error).toContain('non-string "workStatus"')
+  })
+
+  it('decodes a commands array of {name, command} entries', () => {
+    const text =
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "commands": [ { "name": "Build", "command": "npm run build" } ] } ] }'
+    const result = parseConfig(text, path)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces[0]?.commands).toEqual([{ name: 'Build', command: 'npm run build' }])
+  })
+
+  it('an empty commands array decodes to [], not null', () => {
+    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "commands": [] } ] }', path)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces[0]?.commands).toEqual([])
+  })
+
+  it('commands absent or explicit null decodes to null', () => {
+    const text =
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a" }, { "id": "b", "name": "B", "path": "~/b", "commands": null } ] }'
+    const result = parseConfig(text, path)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces.map((w) => w.commands)).toEqual([null, null])
+  })
+
+  it('fails the whole parse naming the workspace id when commands is not an array', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "commands": "nope" } ] }',
+      path,
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('"a"')
+  })
+
+  it('fails the whole parse naming the workspace id when a commands entry is missing name or command', () => {
+    const missingCommand = parseConfig(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "commands": [ { "name": "Build" } ] } ] }',
+      path,
+    )
+    expect(missingCommand.ok).toBe(false)
+    if (missingCommand.ok) return
+    expect(missingCommand.error).toContain('"a"')
+
+    const wrongType = parseConfig(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "commands": [ 7 ] } ] }',
+      path,
+    )
+    expect(wrongType.ok).toBe(false)
+  })
 })
 
 describe('serializeConfig — merge by id (P5-R1, the point of the task)', () => {
@@ -123,7 +220,7 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
     const document = parseOrThrow(`{
       "idleEviction": { "enabled": true, "foregroundIdleMinutes": 30, "outputQuietMinutes": 2 },
       "workspaces": [
-        { "id": "a", "name": "Old Name", "path": "~/a", "fizzyBoardID": "board-1", "workStatus": "inProgress" }
+        { "id": "a", "name": "Old Name", "path": "~/a", "fizzyBoardID": "board-1" }
       ]
     }`)
 
@@ -137,7 +234,6 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
     })
     const outputWorkspaces = written.workspaces as Array<Record<string, unknown>>
     expect(outputWorkspaces[0]?.fizzyBoardID).toBe('board-1')
-    expect(outputWorkspaces[0]?.workStatus).toBe('inProgress')
     expect(outputWorkspaces[0]?.name).toBe('New Name')
   })
 
@@ -248,7 +344,7 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
   // workspace — there is no way to tell "recreated" from "renamed in place" from the id alone.
   it('an added id that collides with a deleted one inherits the dead entry unmodeled fields', () => {
     const document = parseOrThrow(
-      '{ "workspaces": [ { "id": "x", "name": "Old", "path": "~/old", "fizzyBoardID": "GHOST", "workStatus": "done" } ] }',
+      '{ "workspaces": [ { "id": "x", "name": "Old", "path": "~/old", "fizzyBoardID": "GHOST" } ] }',
     )
     const recreated = [workspace({ id: 'x', name: 'New', path: '~/new' })]
     const output = JSON.parse(serializeConfig(document, recreated)) as {
@@ -259,7 +355,6 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
       name: 'New',
       path: '~/new',
       fizzyBoardID: 'GHOST',
-      workStatus: 'done',
     })
   })
 })
@@ -316,6 +411,80 @@ describe('serializeConfig — merge by difference, not by overwrite (P5-R8)', ()
     const archived = document.workspaces.map((w) => ({ ...w, archivedAt: 810644285.5 }))
     const output = JSON.parse(serializeConfig(document, archived)) as { workspaces: Array<Record<string, unknown>> }
     expect(output.workspaces[0]).toEqual({ id: 'a', name: 'A', path: '~/a', group: 'Work', archivedAt: 810644285.5 })
+  })
+
+  // A workspace touching neither new field serializes exactly as before — the "add no default
+  // fields" guarantee still holds once workStatus/commands exist on the type.
+  it('a workspace with neither workStatus nor commands serializes byte-identical to its raw entry', () => {
+    const canonicalText = `{
+  "workspaces": [
+    {
+      "id": "a",
+      "name": "A",
+      "path": "~/a"
+    }
+  ]
+}`
+    const document = parseOrThrow(canonicalText)
+    expect(serializeConfig(document, document.workspaces)).toBe(canonicalText)
+  })
+
+  // Mutation 6: `mergeWorkspace` rewriting an untouched `commands` key. Two independent decodes
+  // of the same raw array (the workspace's own value, and mergeWorkspace's freshly-decoded
+  // baseline) are `!==` by reference, so a reference-equality merge would treat this as changed
+  // and rewrite the key — this must stay byte-identical. The entries carry an unmodeled
+  // "shortcut" (survey §6 item 8; not part of this task's `WorkspaceCommand`), so a rewrite is
+  // visible: a fresh re-encode drops it, byte-identical preservation does not.
+  it('serializes an unchanged workspace with a commands array byte-identical to its raw entry', () => {
+    const canonicalText = `{
+  "workspaces": [
+    {
+      "commands": [
+        {
+          "command": "npm run build",
+          "name": "Build",
+          "shortcut": "cmd+shift+b"
+        },
+        {
+          "command": "npm test",
+          "name": "Test",
+          "shortcut": null
+        }
+      ],
+      "id": "a",
+      "name": "A",
+      "path": "~/a"
+    }
+  ]
+}`
+    const document = parseOrThrow(canonicalText)
+    expect(serializeConfig(document, document.workspaces)).toBe(canonicalText)
+  })
+
+  // The `commands: []` case must survive unchanged too — [] and null are distinct on disk, and
+  // an equality check that treats "both empty" as "both absent" would delete this key.
+  it('serializes an unchanged workspace with commands: [] byte-identical to its raw entry', () => {
+    const canonicalText = `{
+  "workspaces": [
+    {
+      "commands": [],
+      "id": "a",
+      "name": "A",
+      "path": "~/a"
+    }
+  ]
+}`
+    const document = parseOrThrow(canonicalText)
+    expect(serializeConfig(document, document.workspaces)).toBe(canonicalText)
+  })
+
+  // A real edit to workStatus is written back using Steward's own kebab-case wire token, not
+  // the TS union's camelCase spelling.
+  it('encodes a changed workStatus using the kebab-case wire token', () => {
+    const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a" } ] }')
+    const changed = document.workspaces.map((w) => ({ ...w, workStatus: 'waitingForCI' as const }))
+    const output = JSON.parse(serializeConfig(document, changed)) as { workspaces: Array<Record<string, unknown>> }
+    expect(output.workspaces[0]?.workStatus).toBe('waiting-for-ci')
   })
 })
 

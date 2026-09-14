@@ -12,10 +12,14 @@ import {
   moveRoots,
   remove,
   rename,
+  setCommands,
   setGroup,
+  setWorkspaceSettings,
+  setWorkStatus,
   unarchive,
+  type WorkspaceSettingsPatch,
 } from './workspaceMutations.ts'
-import type { Workspace } from './workspace.ts'
+import type { Workspace, WorkspaceCommand, WorkStatus } from './workspace.ts'
 
 export type Mutation =
   | { op: 'add'; workspace: Workspace }
@@ -26,6 +30,9 @@ export type Mutation =
   | { op: 'archive'; id: string }
   | { op: 'unarchive'; id: string }
   | { op: 'rename'; id: string; name: string }
+  | { op: 'setWorkStatus'; id: string; status: WorkStatus | null }
+  | { op: 'setCommands'; id: string; commands: WorkspaceCommand[] }
+  | { op: 'setWorkspaceSettings'; id: string; settings: WorkspaceSettingsPatch }
 
 export type MutateOutcome = { outcome: 'written' } | { outcome: 'refused' } | { outcome: 'failed'; error: string }
 
@@ -35,6 +42,36 @@ function isNullableString(value: unknown): value is string | null {
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === 'string')
+}
+
+const WORK_STATUSES: readonly WorkStatus[] = ['waitingForAuthorReply', 'waitingForCI', 'workOnItLater']
+
+function isWorkStatus(value: unknown): value is WorkStatus {
+  return typeof value === 'string' && (WORK_STATUSES as readonly string[]).includes(value)
+}
+
+function isNullableWorkStatus(value: unknown): value is WorkStatus | null {
+  return value === null || isWorkStatus(value)
+}
+
+function isWorkspaceCommand(value: unknown): value is WorkspaceCommand {
+  if (typeof value !== 'object' || value === null) return false
+  const candidate = value as Record<string, unknown>
+  return typeof candidate.name === 'string' && typeof candidate.command === 'string'
+}
+
+function isWorkspaceCommandArray(value: unknown): value is WorkspaceCommand[] {
+  return Array.isArray(value) && value.every(isWorkspaceCommand)
+}
+
+function isNullableWorkspaceCommandArray(value: unknown): value is WorkspaceCommand[] | null {
+  return value === null || isWorkspaceCommandArray(value)
+}
+
+function isWorkspaceSettingsPatch(value: unknown): value is WorkspaceSettingsPatch {
+  if (typeof value !== 'object' || value === null) return false
+  const candidate = value as Record<string, unknown>
+  return isNullableString(candidate.claudeCommand) && isNullableString(candidate.remoteCommand)
 }
 
 /** As loose as the on-disk decode (`configFile.ts`'s `decodeWorkspace`) is strict: this only has to
@@ -52,7 +89,9 @@ function isWorkspace(value: unknown): value is Workspace {
     (candidate.archivedAt === null || typeof candidate.archivedAt === 'number') &&
     typeof candidate.plainWorktree === 'boolean' &&
     isNullableString(candidate.claudeCommand) &&
-    isNullableString(candidate.remoteCommand)
+    isNullableString(candidate.remoteCommand) &&
+    isNullableWorkStatus(candidate.workStatus) &&
+    isNullableWorkspaceCommandArray(candidate.commands)
   )
 }
 
@@ -85,34 +124,96 @@ export function validateMutation(payload: unknown): Mutation | null {
       return typeof candidate.id === 'string' && typeof candidate.name === 'string'
         ? { op: 'rename', id: candidate.id, name: candidate.name }
         : null
+    case 'setWorkStatus':
+      return typeof candidate.id === 'string' && isNullableWorkStatus(candidate.status)
+        ? { op: 'setWorkStatus', id: candidate.id, status: candidate.status }
+        : null
+    case 'setCommands':
+      return typeof candidate.id === 'string' && isWorkspaceCommandArray(candidate.commands)
+        ? { op: 'setCommands', id: candidate.id, commands: candidate.commands }
+        : null
+    case 'setWorkspaceSettings':
+      return typeof candidate.id === 'string' && isWorkspaceSettingsPatch(candidate.settings)
+        ? { op: 'setWorkspaceSettings', id: candidate.id, settings: candidate.settings }
+        : null
     default:
       return null
   }
 }
 
-/** `at` is reference-date seconds (`toReferenceDate` in `configFile.ts`), used only by `archive`. */
-export function applyMutation(list: readonly Workspace[], mutation: Mutation, at: number): Workspace[] | null {
+export interface MutationResult {
+  list: Workspace[]
+  /** Only set by `setWorkspaceSettings` — the ids whose resolved remote command changed (self
+   * plus any cascaded children). Task 7b's main-process caller reads this to evict sessions;
+   * the other eight ops leave it `undefined`. */
+  changedIDs?: string[]
+}
+
+/**
+ * The full dispatch, ops routed through one function so `setWorkspaceSettings`'s cascade info
+ * isn't thrown away (ruling: widen the dispatch rather than add a second entry point that only
+ * covers one op). `applyMutation` below is a thin wrapper so the other eight ops' call sites —
+ * `configStore.ts`'s `mutateWorkspaces`, keyed to `Workspace[] | null` — need no change.
+ */
+export function applyMutationDetailed(
+  list: readonly Workspace[],
+  mutation: Mutation,
+  at: number,
+): MutationResult | null {
   switch (mutation.op) {
-    case 'add':
-      return add(list, mutation.workspace)
-    case 'addWorktree':
-      return addWorktree(list, mutation.workspace)
+    case 'add': {
+      const next = add(list, mutation.workspace)
+      return next === null ? null : { list: next }
+    }
+    case 'addWorktree': {
+      const next = addWorktree(list, mutation.workspace)
+      return next === null ? null : { list: next }
+    }
     case 'remove': {
       const ids = new Set<string>()
       for (const id of mutation.ids) {
         for (const cascaded of idsToRemove(list, id)) ids.add(cascaded)
       }
-      return remove(list, ids)
+      const next = remove(list, ids)
+      return next === null ? null : { list: next }
     }
-    case 'moveRoots':
-      return moveRoots(list, mutation.ids, mutation.beforeID, mutation.group)
-    case 'setGroup':
-      return setGroup(list, mutation.id, mutation.group)
-    case 'archive':
-      return archive(list, mutation.id, at)
-    case 'unarchive':
-      return unarchive(list, mutation.id)
-    case 'rename':
-      return rename(list, mutation.id, mutation.name)
+    case 'moveRoots': {
+      const next = moveRoots(list, mutation.ids, mutation.beforeID, mutation.group)
+      return next === null ? null : { list: next }
+    }
+    case 'setGroup': {
+      const next = setGroup(list, mutation.id, mutation.group)
+      return next === null ? null : { list: next }
+    }
+    case 'archive': {
+      const next = archive(list, mutation.id, at)
+      return next === null ? null : { list: next }
+    }
+    case 'unarchive': {
+      const next = unarchive(list, mutation.id)
+      return next === null ? null : { list: next }
+    }
+    case 'rename': {
+      const next = rename(list, mutation.id, mutation.name)
+      return next === null ? null : { list: next }
+    }
+    case 'setWorkStatus': {
+      const next = setWorkStatus(list, mutation.id, mutation.status)
+      return next === null ? null : { list: next }
+    }
+    case 'setCommands': {
+      const next = setCommands(list, mutation.id, mutation.commands)
+      return next === null ? null : { list: next }
+    }
+    case 'setWorkspaceSettings': {
+      const outcome = setWorkspaceSettings(list, mutation.id, mutation.settings)
+      return outcome === null ? null : { list: outcome.list, changedIDs: outcome.changedIDs }
+    }
   }
+}
+
+/** `at` is reference-date seconds (`toReferenceDate` in `configFile.ts`), used only by `archive`. */
+export function applyMutation(list: readonly Workspace[], mutation: Mutation, at: number): Workspace[] | null {
+  const result = applyMutationDetailed(list, mutation, at)
+  return result === null ? null : result.list
 }

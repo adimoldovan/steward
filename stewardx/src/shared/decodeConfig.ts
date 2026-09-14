@@ -140,7 +140,21 @@ function decodeWorkspace(raw: unknown): Workspace | null {
   const trimmedRemoteCommand = typeof rawRemoteCommand === 'string' ? rawRemoteCommand.trim() : ''
   const remoteCommand = trimmedRemoteCommand === '' ? null : trimmedRemoteCommand
 
-  return { id, name, path, parentID, group, archivedAt, plainWorktree, claudeCommand, remoteCommand }
+  // This phase-1 copy never modeled workStatus/commands (Task 13 retires it); a fixed null
+  // keeps it satisfying the Workspace type without touching its decode logic.
+  return {
+    id,
+    name,
+    path,
+    parentID,
+    group,
+    archivedAt,
+    plainWorktree,
+    claudeCommand,
+    remoteCommand,
+    workStatus: null,
+    commands: null,
+  }
 }
 
 function loadError(path: string, message: string): DecodeResult {

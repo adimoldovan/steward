@@ -77,6 +77,8 @@ describe('decodeWorkspaceFile', () => {
       plainWorktree: false,
       claudeCommand: null,
       remoteCommand: null,
+      workStatus: null,
+      commands: null,
     })
     expect(result.workspaces[1]).toEqual({
       id: 'notes',
@@ -88,6 +90,8 @@ describe('decodeWorkspaceFile', () => {
       plainWorktree: false,
       claudeCommand: null,
       remoteCommand: null,
+      workStatus: null,
+      commands: null,
     })
   })
 
@@ -163,6 +167,8 @@ describe('decodeWorkspaceFile', () => {
       plainWorktree: false,
       claudeCommand: null,
       remoteCommand: null,
+      workStatus: null,
+      commands: null,
     })
   })
 
@@ -186,6 +192,8 @@ describe('decodeWorkspaceFile', () => {
       plainWorktree: false,
       claudeCommand: null,
       remoteCommand: null,
+      workStatus: null,
+      commands: null,
     })
   })
 
@@ -259,6 +267,8 @@ describe('decodeWorkspaceFile', () => {
       plainWorktree: false,
       claudeCommand: null,
       remoteCommand: null,
+      workStatus: null,
+      commands: null,
     })
   })
 

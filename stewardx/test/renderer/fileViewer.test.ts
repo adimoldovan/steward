@@ -21,6 +21,8 @@ function workspace(id = 'w1'): Workspace {
     plainWorktree: false,
     claudeCommand: null,
     remoteCommand: null,
+    workStatus: null,
+    commands: null,
   }
 }
 

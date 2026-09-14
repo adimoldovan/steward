@@ -9,7 +9,10 @@ import {
   moveRoots,
   remove,
   rename,
+  setCommands,
   setGroup,
+  setWorkspaceSettings,
+  setWorkStatus,
   unarchive,
 } from '../../src/shared/workspaceMutations.ts'
 
@@ -24,6 +27,8 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     plainWorktree: overrides.plainWorktree ?? false,
     claudeCommand: overrides.claudeCommand ?? null,
     remoteCommand: overrides.remoteCommand ?? null,
+    workStatus: overrides.workStatus ?? null,
+    commands: overrides.commands ?? null,
   }
 }
 
@@ -406,6 +411,167 @@ describe('rename', () => {
     const list = [workspace({ id: 'a', name: 'Old' })]
     const result = rename(list, 'a', '  New  ')
     expect(result?.[0]?.name).toBe('New')
+  })
+})
+
+describe('setWorkStatus', () => {
+  it('sets the status', () => {
+    const list = [workspace({ id: 'a' })]
+    const result = setWorkStatus(list, 'a', 'waitingForCI')
+    expect(result?.[0]?.workStatus).toBe('waitingForCI')
+  })
+
+  it('clears the status with null', () => {
+    const list = [workspace({ id: 'a', workStatus: 'waitingForAuthorReply' })]
+    const result = setWorkStatus(list, 'a', null)
+    expect(result?.[0]?.workStatus).toBeNull()
+  })
+
+  it('returns null for an unknown id', () => {
+    const list = [workspace({ id: 'a' })]
+    expect(setWorkStatus(list, 'ghost', 'waitingForCI')).toBeNull()
+  })
+
+  // Survey-store §2 line 99: re-saving the same status is harmless in Steward, so — unlike
+  // most setters in this file — this one does not refuse a no-op write.
+  it('does not refuse re-saving the same status', () => {
+    const list = [workspace({ id: 'a', workStatus: 'workOnItLater' })]
+    const result = setWorkStatus(list, 'a', 'workOnItLater')
+    expect(result?.[0]?.workStatus).toBe('workOnItLater')
+  })
+})
+
+describe('setCommands', () => {
+  it('sets the commands array', () => {
+    const list = [workspace({ id: 'a' })]
+    const result = setCommands(list, 'a', [{ name: 'Build', command: 'npm run build' }])
+    expect(result?.[0]?.commands).toEqual([{ name: 'Build', command: 'npm run build' }])
+  })
+
+  // Survey-store §2 line 100: storing `[]` keeps the key present-but-empty, distinct from `null`.
+  it('storing an empty array stores [], not null', () => {
+    const list = [workspace({ id: 'a', commands: [{ name: 'Old', command: 'echo old' }] })]
+    const result = setCommands(list, 'a', [])
+    expect(result?.[0]?.commands).toEqual([])
+    expect(result?.[0]?.commands).not.toBeNull()
+  })
+
+  it('returns null for an unknown id', () => {
+    const list = [workspace({ id: 'a' })]
+    expect(setCommands(list, 'ghost', [])).toBeNull()
+  })
+})
+
+describe('setWorkspaceSettings', () => {
+  it('returns null for an unknown id', () => {
+    const list = [workspace({ id: 'a' })]
+    expect(setWorkspaceSettings(list, 'ghost', { claudeCommand: null, remoteCommand: null })).toBeNull()
+  })
+
+  it('sets claudeCommand and remoteCommand, trimmed, blank collapsing to null', () => {
+    const list = [workspace({ id: 'a' })]
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: '  claude --model opus  ', remoteCommand: '   ' })
+    expect(result?.list[0]?.claudeCommand).toBe('claude --model opus')
+    expect(result?.list[0]?.remoteCommand).toBeNull()
+  })
+
+  it('reports no changed ids when the resolved remote command does not change', () => {
+    const list = [workspace({ id: 'a', remoteCommand: 'orb -m dev' })]
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: 'claude', remoteCommand: 'orb -m dev' })
+    expect(result?.changedIDs).toEqual([])
+  })
+
+  // Mutation 4 (raw-vs-resolved): a stray-whitespace edit that resolves to the same value must
+  // not read as a change — comparing raw strings instead of trimmed ones would.
+  it('a whitespace-only edit to the same resolved remote command is not a change', () => {
+    const list = [workspace({ id: 'a', remoteCommand: 'orb -m dev' })]
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: '  orb -m dev  ' })
+    expect(result?.changedIDs).toEqual([])
+  })
+
+  // Mutation 3 (drop the changed-only guard): an unrelated save (claudeCommand only, remote
+  // unchanged) must leave a child's own distinct remote command untouched.
+  it('an unrelated settings save does not cascade or touch a child with its own remote command', () => {
+    const list = [
+      workspace({ id: 'a', remoteCommand: 'orb -m dev' }),
+      workspace({ id: 'a1', parentID: 'a', remoteCommand: 'orb -m other' }),
+    ]
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: 'claude', remoteCommand: 'orb -m dev' })
+    expect(result?.changedIDs).toEqual([])
+    expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('orb -m other')
+  })
+
+  // Fact 7: a *set* (new remote non-null) cascades to a non-plain worktree child...
+  it('a set cascades the new remote command to a non-plain worktree child', () => {
+    const list = [
+      workspace({ id: 'a', remoteCommand: null }),
+      workspace({ id: 'a1', parentID: 'a', remoteCommand: null }),
+    ]
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev' })
+    expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('orb -m dev')
+    expect(result?.changedIDs).toEqual(['a', 'a1'])
+  })
+
+  // ...but mutations 1 and 2 (delete/invert the plainWorktree condition) both permit or forbid
+  // this in the wrong direction. Set the same value on both a plain and a non-plain worktree so
+  // only the correct condition tells them apart.
+  it('a set skips a plain worktree child, unlike a same-shaped non-plain sibling', () => {
+    const list = [
+      workspace({ id: 'a', remoteCommand: null }),
+      workspace({ id: 'a1', parentID: 'a', plainWorktree: true, remoteCommand: null }),
+      workspace({ id: 'a2', parentID: 'a', plainWorktree: false, remoteCommand: null }),
+    ]
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev' })
+    expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBeNull()
+    expect(result?.list.find((w) => w.id === 'a2')?.remoteCommand).toBe('orb -m dev')
+    expect(result?.changedIDs).toEqual(['a', 'a2'])
+  })
+
+  // A *clear* (new remote null) still reaches a plain worktree — the asymmetry fact 7 requires,
+  // and exactly what mutation 2 (inverting the condition) gets backwards.
+  it('a clear reaches a plain worktree child too', () => {
+    const list = [
+      workspace({ id: 'a', remoteCommand: 'orb -m dev' }),
+      workspace({ id: 'a1', parentID: 'a', plainWorktree: true, remoteCommand: 'orb -m dev' }),
+    ]
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: null })
+    expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBeNull()
+    expect(result?.changedIDs).toEqual(['a', 'a1'])
+  })
+
+  it('does not touch or list a child whose own resolved remote already matches the new value', () => {
+    const list = [
+      workspace({ id: 'a', remoteCommand: null }),
+      workspace({ id: 'a1', parentID: 'a', remoteCommand: '  orb -m dev  ' }),
+    ]
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev' })
+    // Unchanged (not overwritten to the trimmed spelling) and not reported as changed.
+    expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('  orb -m dev  ')
+    expect(result?.changedIDs).toEqual(['a'])
+  })
+
+  // The cascade reaches archived worktrees too (`allWorktreesOf`, unlike `worktreesOf`).
+  it('cascades to an archived worktree child', () => {
+    const list = [
+      workspace({ id: 'a', remoteCommand: null }),
+      workspace({ id: 'a1', parentID: 'a', archivedAt: 100, remoteCommand: null }),
+    ]
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev' })
+    expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('orb -m dev')
+    expect(result?.changedIDs).toEqual(['a', 'a1'])
+  })
+
+  it('does not cascade to a grandchild or an unrelated workspace', () => {
+    const list = [
+      workspace({ id: 'a', remoteCommand: null }),
+      workspace({ id: 'a1', parentID: 'a', remoteCommand: null }),
+      workspace({ id: 'a1x', parentID: 'a1', remoteCommand: null }),
+      workspace({ id: 'b', remoteCommand: null }),
+    ]
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev' })
+    expect(result?.list.find((w) => w.id === 'a1x')?.remoteCommand).toBeNull()
+    expect(result?.list.find((w) => w.id === 'b')?.remoteCommand).toBeNull()
+    expect(result?.changedIDs).toEqual(['a', 'a1'])
   })
 })
 

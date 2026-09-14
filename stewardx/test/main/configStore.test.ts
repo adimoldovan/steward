@@ -342,6 +342,8 @@ describe('writeWorkspaces', () => {
     plainWorktree: false,
     claudeCommand: null,
     remoteCommand: null,
+    workStatus: null,
+    commands: null,
     ...overrides,
   })
 

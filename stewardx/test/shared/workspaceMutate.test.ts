@@ -1,0 +1,167 @@
+import { describe, expect, it } from 'vitest'
+import {
+  applyMutation,
+  applyMutationDetailed,
+  validateMutation,
+  type Mutation,
+} from '../../src/shared/workspaceMutate.ts'
+import type { Workspace } from '../../src/shared/workspace.ts'
+
+function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
+  return {
+    id: overrides.id,
+    name: overrides.name ?? overrides.id,
+    path: overrides.path ?? `~/${overrides.id}`,
+    parentID: overrides.parentID ?? null,
+    group: overrides.group ?? null,
+    archivedAt: overrides.archivedAt ?? null,
+    plainWorktree: overrides.plainWorktree ?? false,
+    claudeCommand: overrides.claudeCommand ?? null,
+    remoteCommand: overrides.remoteCommand ?? null,
+    workStatus: overrides.workStatus ?? null,
+    commands: overrides.commands ?? null,
+  }
+}
+
+describe('validateMutation — setWorkStatus', () => {
+  it('accepts a valid payload', () => {
+    expect(validateMutation({ op: 'setWorkStatus', id: 'a', status: 'waitingForCI' })).toEqual({
+      op: 'setWorkStatus',
+      id: 'a',
+      status: 'waitingForCI',
+    })
+  })
+
+  it('accepts a null status (clear)', () => {
+    expect(validateMutation({ op: 'setWorkStatus', id: 'a', status: null })).toEqual({
+      op: 'setWorkStatus',
+      id: 'a',
+      status: null,
+    })
+  })
+
+  it('rejects an unrecognized status token', () => {
+    expect(validateMutation({ op: 'setWorkStatus', id: 'a', status: 'in-progress' })).toBeNull()
+  })
+
+  it('rejects a missing id', () => {
+    expect(validateMutation({ op: 'setWorkStatus', status: 'waitingForCI' })).toBeNull()
+  })
+})
+
+describe('validateMutation — setCommands', () => {
+  it('accepts a valid payload', () => {
+    const payload = { op: 'setCommands', id: 'a', commands: [{ name: 'Build', command: 'npm run build' }] }
+    expect(validateMutation(payload)).toEqual(payload)
+  })
+
+  it('accepts an empty array', () => {
+    expect(validateMutation({ op: 'setCommands', id: 'a', commands: [] })).toEqual({
+      op: 'setCommands',
+      id: 'a',
+      commands: [],
+    })
+  })
+
+  it('rejects a commands entry missing a required string field', () => {
+    expect(validateMutation({ op: 'setCommands', id: 'a', commands: [{ name: 'Build' }] })).toBeNull()
+  })
+
+  it('rejects commands that is not an array', () => {
+    expect(validateMutation({ op: 'setCommands', id: 'a', commands: 'nope' })).toBeNull()
+  })
+})
+
+describe('validateMutation — setWorkspaceSettings', () => {
+  it('accepts a valid payload', () => {
+    const payload = { op: 'setWorkspaceSettings', id: 'a', settings: { claudeCommand: 'claude', remoteCommand: null } }
+    expect(validateMutation(payload)).toEqual(payload)
+  })
+
+  it('rejects a settings object missing a field', () => {
+    expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: { claudeCommand: null } })).toBeNull()
+  })
+
+  it('rejects a non-object settings payload', () => {
+    expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: null })).toBeNull()
+  })
+})
+
+describe('validateMutation — unrecognized op', () => {
+  it('returns null rather than throwing', () => {
+    expect(validateMutation({ op: 'setWorkspaceSettingsTypo', id: 'a' })).toBeNull()
+    expect(validateMutation('not an object')).toBeNull()
+  })
+})
+
+describe('applyMutation dispatch for the three new ops', () => {
+  const at = 0
+
+  it('dispatches setWorkStatus', () => {
+    const list = [workspace({ id: 'a' })]
+    const mutation: Mutation = { op: 'setWorkStatus', id: 'a', status: 'waitingForCI' }
+    expect(applyMutation(list, mutation, at)?.[0]?.workStatus).toBe('waitingForCI')
+  })
+
+  it('dispatches setCommands', () => {
+    const list = [workspace({ id: 'a' })]
+    const mutation: Mutation = { op: 'setCommands', id: 'a', commands: [{ name: 'Build', command: 'npm run build' }] }
+    expect(applyMutation(list, mutation, at)?.[0]?.commands).toEqual([{ name: 'Build', command: 'npm run build' }])
+  })
+
+  it('dispatches setWorkspaceSettings and refuses an unknown id like the other ops', () => {
+    const list = [workspace({ id: 'a' })]
+    const mutation: Mutation = {
+      op: 'setWorkspaceSettings',
+      id: 'ghost',
+      settings: { claudeCommand: null, remoteCommand: null },
+    }
+    expect(applyMutation(list, mutation, at)).toBeNull()
+  })
+})
+
+describe('applyMutationDetailed — the widened dispatch that carries changedIDs', () => {
+  const at = 0
+
+  it('reports changedIDs for setWorkspaceSettings when the remote command cascades', () => {
+    const list = [
+      workspace({ id: 'a', remoteCommand: null }),
+      workspace({ id: 'a1', parentID: 'a', remoteCommand: null }),
+    ]
+    const mutation: Mutation = {
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev' },
+    }
+    const result = applyMutationDetailed(list, mutation, at)
+    expect(result?.changedIDs).toEqual(['a', 'a1'])
+    expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('orb -m dev')
+  })
+
+  // The other eight ops carry no cascade concept, so changedIDs stays undefined rather than [].
+  it('leaves changedIDs undefined for every other op', () => {
+    const list = [workspace({ id: 'a' })]
+    const mutation: Mutation = { op: 'setWorkStatus', id: 'a', status: 'waitingForCI' }
+    const result = applyMutationDetailed(list, mutation, at)
+    expect(result?.changedIDs).toBeUndefined()
+  })
+
+  it('applyMutation is exactly applyMutationDetailed with changedIDs dropped', () => {
+    const list = [
+      workspace({ id: 'a', remoteCommand: null }),
+      workspace({ id: 'a1', parentID: 'a', remoteCommand: null }),
+    ]
+    const mutation: Mutation = {
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev' },
+    }
+    expect(applyMutation(list, mutation, at)).toEqual(applyMutationDetailed(list, mutation, at)?.list)
+  })
+
+  it('returns null for a refused mutation, same as applyMutation', () => {
+    const list = [workspace({ id: 'a' })]
+    const mutation: Mutation = { op: 'setGroup', id: 'ghost', group: 'Work' }
+    expect(applyMutationDetailed(list, mutation, at)).toBeNull()
+  })
+})

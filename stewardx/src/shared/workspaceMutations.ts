@@ -8,7 +8,16 @@
  * Steward's "no-op means no save" for e.g. `remove` of unknown ids.
  */
 import { displayOrder } from './grouping.ts'
-import { isArchived, normalizedGroup, rootWorkspaces, worktreesOf, type Workspace } from './workspace.ts'
+import {
+  allWorktreesOf,
+  isArchived,
+  normalizedGroup,
+  rootWorkspaces,
+  worktreesOf,
+  type Workspace,
+  type WorkspaceCommand,
+  type WorkStatus,
+} from './workspace.ts'
 
 /**
  * P5-R17: refuses an id already in the list, which Steward's own `add` does not. Steward rejects
@@ -122,4 +131,88 @@ export function rename(list: readonly Workspace[], id: string, name: string): Wo
   const index = list.findIndex((w) => w.id === id)
   if (index === -1 || trimmed === '') return null
   return list.map((w, i) => (i === index ? { ...w, name: trimmed } : w))
+}
+
+/**
+ * Survey-store §2 line 99 (`WorkspaceStore.swift:236-240`): precondition is only that `id`
+ * exists — unlike most setters here, re-saving the same status is harmless in Steward, so this
+ * does not refuse a no-op write.
+ */
+export function setWorkStatus(list: readonly Workspace[], id: string, status: WorkStatus | null): Workspace[] | null {
+  const index = list.findIndex((w) => w.id === id)
+  if (index === -1) return null
+  return list.map((w, i) => (i === index ? { ...w, workStatus: status } : w))
+}
+
+/**
+ * Survey-store §2 line 100 (`WorkspaceStore.swift:382-386`): storing `[]` keeps the key
+ * present-but-empty rather than clearing it to `null` — the two are distinct on disk.
+ */
+export function setCommands(
+  list: readonly Workspace[],
+  id: string,
+  commands: readonly WorkspaceCommand[],
+): Workspace[] | null {
+  const index = list.findIndex((w) => w.id === id)
+  if (index === -1) return null
+  return list.map((w, i) => (i === index ? { ...w, commands: [...commands] } : w))
+}
+
+export interface WorkspaceSettingsPatch {
+  claudeCommand: string | null
+  remoteCommand: string | null
+}
+
+export interface SettingsOutcome {
+  list: Workspace[]
+  /** Ids whose resolved remote command changed: self, plus any cascaded children. Task 7b evicts these. */
+  changedIDs: string[]
+}
+
+/** `resolvedRemoteCommand` (`Workspace.swift:291-294`, `configFile.ts`'s decode): trim, blank→null. */
+function resolveCommand(value: string | null): string | null {
+  const trimmed = value?.trim() ?? ''
+  return trimmed === '' ? null : trimmed
+}
+
+/**
+ * Survey-store §2 line 101, fact 7 (`WorkspaceStore.swift:412-459`). P5-R25 narrows Steward's
+ * seven-field settings sheet to the two fields StewardX honours; `claudeCommand` and
+ * `remoteCommand` are each resolved (trimmed, blank→null) before being written, matching how
+ * `remoteCommand` is already resolved at decode time.
+ *
+ * The remote-command cascade — fact 7 — ships as one unit, not field-by-field: it cascades to
+ * worktree children only when the *resolved* remote value actually changed, skips plain
+ * worktrees on a *set* (non-null) but still reaches them on a *clear* (null), and compares
+ * resolved values throughout so a stray-whitespace edit can't spuriously evict a session.
+ * Dropping any one of those three conditions produces either a spurious full-tree resave or a
+ * plain worktree stuck on a stale remote prefix forever.
+ */
+export function setWorkspaceSettings(
+  list: readonly Workspace[],
+  id: string,
+  settings: WorkspaceSettingsPatch,
+): SettingsOutcome | null {
+  const index = list.findIndex((w) => w.id === id)
+  if (index === -1) return null
+
+  const target = list[index] as Workspace
+  const previousRemote = resolveCommand(target.remoteCommand)
+  const claudeCommand = resolveCommand(settings.claudeCommand)
+  const remoteCommand = resolveCommand(settings.remoteCommand)
+
+  const next = list.map((w, i) => (i === index ? { ...w, claudeCommand, remoteCommand } : w))
+  if (remoteCommand === previousRemote) return { list: next, changedIDs: [] }
+
+  const changedIDs = [id]
+  const cascaded = new Map<string, Workspace>()
+  for (const child of allWorktreesOf(list, id)) {
+    if (!(remoteCommand === null || !child.plainWorktree)) continue
+    if (resolveCommand(child.remoteCommand) === remoteCommand) continue
+    cascaded.set(child.id, { ...child, remoteCommand })
+    changedIDs.push(child.id)
+  }
+
+  const withCascade = cascaded.size === 0 ? next : next.map((w) => cascaded.get(w.id) ?? w)
+  return { list: withCascade, changedIDs }
 }

@@ -54,6 +54,8 @@ export function forFolder(path: string, home: string): Workspace {
     plainWorktree: false,
     claudeCommand: null,
     remoteCommand: null,
+    workStatus: null,
+    commands: null,
   }
 }
 

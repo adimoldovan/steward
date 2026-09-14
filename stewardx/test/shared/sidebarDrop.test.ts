@@ -14,6 +14,8 @@ function workspace(id: string, group: string | null, parentID: string | null = n
     plainWorktree: false,
     claudeCommand: null,
     remoteCommand: null,
+    workStatus: null,
+    commands: null,
   }
 }
 

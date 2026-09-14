@@ -33,6 +33,8 @@ function workspace(id: string, path: string): Workspace {
     plainWorktree: false,
     claudeCommand: null,
     remoteCommand: null,
+    workStatus: null,
+    commands: null,
   }
 }
 

@@ -1,5 +1,21 @@
 import { jsonPrepass } from './decodeConfig.ts'
+import type { WorkspaceCommand, WorkStatus } from './workspace.ts'
 import type { Workspace } from './workspace.ts'
+
+/**
+ * `WorkStatus`'s Codable raw values (`Steward/Models/Workspace.swift:493-496`) — Steward's own
+ * on-disk tokens, kept exactly as spelled there. The TS union (`workspace.ts`) favors camelCase
+ * identifiers instead, so decode and encode translate between the two; nothing else in this file
+ * should touch these strings directly.
+ */
+const WORK_STATUS_RAW: Record<WorkStatus, string> = {
+  waitingForAuthorReply: 'waiting-for-author-reply',
+  waitingForCI: 'waiting-for-ci',
+  workOnItLater: 'work-on-it-later',
+}
+const WORK_STATUS_FROM_RAW = new Map<string, WorkStatus>(
+  Object.entries(WORK_STATUS_RAW).map(([status, raw]) => [raw, status as WorkStatus]),
+)
 
 export interface ConfigDocument {
   /** The whole parsed file object, kept verbatim. */
@@ -48,6 +64,8 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     plainWorktree: rawPlainWorktree,
     claudeCommand: rawClaudeCommand,
     remoteCommand: rawRemoteCommand,
+    workStatus: rawWorkStatus,
+    commands: rawCommands,
   } = record
 
   if (typeof id !== 'string' || typeof name !== 'string' || typeof workspacePath !== 'string') {
@@ -87,7 +105,48 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
   const trimmedRemoteCommand = typeof rawRemoteCommand === 'string' ? rawRemoteCommand.trim() : ''
   const remoteCommand = trimmedRemoteCommand === '' ? null : trimmedRemoteCommand
 
-  return { id, name, path: workspacePath, parentID, group, archivedAt, plainWorktree, claudeCommand, remoteCommand }
+  if (rawWorkStatus !== undefined && rawWorkStatus !== null && typeof rawWorkStatus !== 'string') {
+    return fail(`"${id}" has a non-string "workStatus"`)
+  }
+  let workStatus: WorkStatus | null = null
+  if (typeof rawWorkStatus === 'string') {
+    const mapped = WORK_STATUS_FROM_RAW.get(rawWorkStatus)
+    if (mapped === undefined) return fail(`"${id}" has an unknown "workStatus"`)
+    workStatus = mapped
+  }
+
+  if (rawCommands !== undefined && rawCommands !== null && !Array.isArray(rawCommands)) {
+    return fail(`"${id}" has a non-array "commands"`)
+  }
+  let commands: WorkspaceCommand[] | null = null
+  if (Array.isArray(rawCommands)) {
+    const decodedCommands: WorkspaceCommand[] = []
+    for (const entry of rawCommands) {
+      if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+        return fail(`"${id}" has a malformed "commands" entry`)
+      }
+      const { name: commandName, command: commandString } = entry as Record<string, unknown>
+      if (typeof commandName !== 'string' || typeof commandString !== 'string') {
+        return fail(`"${id}" has a malformed "commands" entry`)
+      }
+      decodedCommands.push({ name: commandName, command: commandString })
+    }
+    commands = decodedCommands
+  }
+
+  return {
+    id,
+    name,
+    path: workspacePath,
+    parentID,
+    group,
+    archivedAt,
+    plainWorktree,
+    claudeCommand,
+    remoteCommand,
+    workStatus,
+    commands,
+  }
 }
 
 function decodeWorkspaceOrNull(raw: unknown): Workspace | null {
@@ -149,7 +208,15 @@ function sortKeysDeep(value: unknown): unknown {
   return value
 }
 
-type OptionalField = 'parentID' | 'group' | 'archivedAt' | 'plainWorktree' | 'claudeCommand' | 'remoteCommand'
+type OptionalField =
+  | 'parentID'
+  | 'group'
+  | 'archivedAt'
+  | 'plainWorktree'
+  | 'claudeCommand'
+  | 'remoteCommand'
+  | 'workStatus'
+  | 'commands'
 
 /** Swift's synthesized `Encodable` uses `encodeIfPresent`: a nil/false optional is omitted. */
 const OPTIONAL_FIELD_DEFAULTS: Record<OptionalField, string | number | boolean | null> = {
@@ -159,15 +226,41 @@ const OPTIONAL_FIELD_DEFAULTS: Record<OptionalField, string | number | boolean |
   plainWorktree: false,
   claudeCommand: null,
   remoteCommand: null,
+  workStatus: null,
+  commands: null,
 }
 
 const OPTIONAL_FIELDS = Object.keys(OPTIONAL_FIELD_DEFAULTS) as OptionalField[]
+
+/**
+ * Equality for one optional field's stored value. Every field but `commands` is a primitive
+ * (or null), where `===` is exactly "unchanged". `commands` is an array: two structurally-equal
+ * but distinct arrays from independent decodes (the workspace's own value vs. its raw baseline)
+ * are `!==` by reference, so without this an untouched `commands` key would be rewritten on every
+ * save — the regression the brief calls out (§2).
+ */
+function optionalFieldUnchanged(key: OptionalField, a: unknown, b: unknown): boolean {
+  if (key !== 'commands') return a === b
+  if (a === null || b === null) return a === b
+  const left = a as readonly WorkspaceCommand[]
+  const right = b as readonly WorkspaceCommand[]
+  return (
+    left.length === right.length && left.every((c, i) => c.name === right[i]?.name && c.command === right[i]?.command)
+  )
+}
+
+/** The wire spelling for an optional field's domain value — only `workStatus` differs (see `WORK_STATUS_RAW`). */
+function encodeOptionalField(key: OptionalField, value: unknown): unknown {
+  if (key !== 'workStatus') return value
+  return value === null ? null : WORK_STATUS_RAW[value as WorkStatus]
+}
 
 /** A workspace with no raw entry: only the required fields plus whatever isn't at its default. */
 function encodeWorkspaceFields(workspace: Workspace): Record<string, unknown> {
   const fields: Record<string, unknown> = { id: workspace.id, name: workspace.name, path: workspace.path }
   for (const key of OPTIONAL_FIELDS) {
-    if (workspace[key] !== OPTIONAL_FIELD_DEFAULTS[key]) fields[key] = workspace[key]
+    const value = workspace[key]
+    if (!optionalFieldUnchanged(key, value, OPTIONAL_FIELD_DEFAULTS[key])) fields[key] = encodeOptionalField(key, value)
   }
   return fields
 }
@@ -191,9 +284,9 @@ function mergeWorkspace(rawEntry: Record<string, unknown> | undefined, workspace
 
   for (const key of OPTIONAL_FIELDS) {
     const newValue = workspace[key]
-    if (baseline !== null && newValue === baseline[key]) continue
-    if (newValue === OPTIONAL_FIELD_DEFAULTS[key]) delete merged[key]
-    else merged[key] = newValue
+    if (baseline !== null && optionalFieldUnchanged(key, newValue, baseline[key])) continue
+    if (optionalFieldUnchanged(key, newValue, OPTIONAL_FIELD_DEFAULTS[key])) delete merged[key]
+    else merged[key] = encodeOptionalField(key, newValue)
   }
 
   // Never part of the on-disk shape (`workspace.ts`) — stamped by the main-process bridge.

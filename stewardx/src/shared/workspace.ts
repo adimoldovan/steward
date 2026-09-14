@@ -1,3 +1,16 @@
+/**
+ * `Steward/Models/Workspace.swift:493-496`'s manual-status enum. Its on-disk raw values are
+ * kebab-case config tokens (`"waiting-for-author-reply"`, …) — `configFile.ts` maps between
+ * those and these camelCase identifiers at decode/encode time; nothing here writes the wire form.
+ */
+export type WorkStatus = 'waitingForAuthorReply' | 'waitingForCI' | 'workOnItLater'
+
+/** Ported from `Steward/Models/Workspace.swift:417-431`. No id: identity is positional (survey-settings §6 item 8). */
+export interface WorkspaceCommand {
+  name: string
+  command: string
+}
+
 /** Ported from `Steward/Models/Workspace.swift`. See the phase-1 survey, section 1. */
 export interface Workspace {
   id: string
@@ -16,6 +29,11 @@ export interface Workspace {
   // Absent reads as null; trimmed at decode time, with a whitespace-only value collapsing to
   // null, so a blank edit doesn't change behaviour (survey §7, Workspace.swift:291-294).
   remoteCommand: string | null
+  // Absent reads as null; no resolver — set only by "Set Status", read directly (Workspace.swift:132).
+  workStatus: WorkStatus | null
+  // Absent reads as null, distinct from `[]` (a stored empty array survives as present-but-empty).
+  // Read `commandList` rather than this field directly.
+  commands: WorkspaceCommand[] | null
   // Not part of the on-disk shape or the Swift model: the main-process bridge stamps this with
   // the stored spelling of `path` (e.g. `~/code/steward`) before expanding `path` itself, so the
   // sidebar can show what Steward shows without doing path arithmetic in the renderer.
@@ -24,6 +42,11 @@ export interface Workspace {
 
 export function isArchived(workspace: Workspace): boolean {
   return workspace.archivedAt !== null
+}
+
+/** `commands ?? []` (`Workspace.swift:204-206`) — every reader goes through this instead of re-spelling the collapse. */
+export function commandList(workspace: Workspace): readonly WorkspaceCommand[] {
+  return workspace.commands ?? []
 }
 
 /**
@@ -94,6 +117,17 @@ export function rootWorkspaces(list: readonly Workspace[]): Workspace[] {
 export function worktreesOf(list: readonly Workspace[], rootID: string): Workspace[] {
   if (!topLevelIDs(list).has(rootID)) return []
   return list.filter((workspace) => workspace.parentID === rootID && !isArchived(workspace))
+}
+
+/**
+ * Every worktree nested under `rootID`, archived ones included (`WorkspaceStore.allWorktrees(of:)`,
+ * survey-store §2 line 174) — what a cascading top-level delete and the settings-sheet remote-command
+ * cascade both need, since neither may skip an archived child. Same top-level guard as `worktreesOf`,
+ * so a worktree's own id (never a genuine top-level root) yields nothing — cascades only ever go down.
+ */
+export function allWorktreesOf(list: readonly Workspace[], rootID: string): Workspace[] {
+  if (!topLevelIDs(list).has(rootID)) return []
+  return list.filter((workspace) => workspace.parentID === rootID)
 }
 
 /**
