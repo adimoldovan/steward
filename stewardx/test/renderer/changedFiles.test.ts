@@ -150,6 +150,10 @@ function stubApi(stubs: Stubs): StewardXApi {
         return stubs.networkAnswer()
       },
     },
+    activity: {
+      entries: () => Promise.resolve([]),
+      onRefresh: () => () => {},
+    },
   }
 }
 

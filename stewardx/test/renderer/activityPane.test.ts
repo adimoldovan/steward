@@ -1,0 +1,337 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ActivityPaneView, durationLabel, statusLabel, timeLabel } from '../../src/renderer/activityPane.ts'
+import type { StewardXApi } from '../../src/preload/preload.ts'
+import type { ActivityEntry } from '../../src/shared/activityLog.ts'
+import type { Workspace } from '../../src/shared/workspace.ts'
+
+function tick(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+function workspace(overrides: Partial<Workspace> = {}): Workspace {
+  return {
+    id: 'a',
+    name: 'project',
+    path: '/root',
+    parentID: null,
+    group: null,
+    archivedAt: null,
+    plainWorktree: false,
+    claudeCommand: null,
+    remoteCommand: null,
+    workStatus: null,
+    commands: null,
+    ...overrides,
+  }
+}
+
+function entry(overrides: Partial<ActivityEntry> = {}): ActivityEntry {
+  return {
+    id: 'e1',
+    startedAt: new Date(2026, 0, 1, 9, 5, 3).getTime(),
+    durationMs: 120,
+    command: 'git status',
+    outcome: { type: 'exited', code: 0 },
+    output: '',
+    ...overrides,
+  }
+}
+
+interface Stubs {
+  entriesByWorkspace: Map<string, ActivityEntry[]>
+  entriesCalls: string[]
+  refreshHandlers: Set<() => void>
+}
+
+function makeStubs(): Stubs {
+  return { entriesByWorkspace: new Map(), entriesCalls: [], refreshHandlers: new Set() }
+}
+
+function stubApi(stubs: Stubs): StewardXApi {
+  return {
+    versions: { electron: '1', node: '1', chrome: '1' },
+    workspaces: {
+      read: () => Promise.resolve({ ok: true, workspaces: [] }),
+      gitRepos: () => Promise.resolve([]),
+      mutate: () => Promise.resolve({ outcome: 'refused' }),
+      confirmRemove: () => Promise.resolve(false),
+      onSelect: () => () => {},
+      onChanged: () => () => {},
+    },
+    uiState: {
+      collapsedGroups: () => Promise.resolve([]),
+      setCollapsedGroups: () => Promise.resolve(),
+      splitRatio: () => Promise.resolve(0.5),
+      setSplitRatio: () => Promise.resolve(),
+      wordWrap: () => Promise.resolve(false),
+      setWordWrap: () => Promise.resolve(),
+      fileTreeVisible: () => Promise.resolve(true),
+      columnRatios: () => Promise.resolve(null),
+      setColumnRatios: () => {},
+      openFiles: () => Promise.resolve(null),
+      setOpenFiles: () => {},
+    },
+    menu: { on: () => () => {} },
+    terminals: {
+      open: () => Promise.resolve(),
+      attach: () => Promise.resolve({ buffered: '', alive: false }),
+      detach: () => {},
+      write: () => {},
+      writeBinary: () => {},
+      resize: () => {},
+      restart: () => Promise.resolve(true),
+      setForeground: () => {},
+      onData: () => () => {},
+      onExit: () => () => {},
+      onState: () => () => {},
+    },
+    files: {
+      list: () => Promise.resolve({ kind: 'unavailable' }),
+      enumerate: () => Promise.resolve([]),
+      read: () => Promise.resolve({ kind: 'denied' }),
+      pathKind: () => Promise.resolve('missing'),
+      bytes: () => Promise.resolve(null),
+      write: () => Promise.resolve({ outcome: 'denied' }),
+      watch: () => {},
+      unwatch: () => {},
+      reveal: () => {},
+      onChanged: () => () => {},
+    },
+    git: {
+      status: () =>
+        Promise.resolve({
+          repositoryRoot: null,
+          branch: { type: 'unknown' },
+          aheadCount: 0,
+          behindCount: 0,
+          staged: [],
+          unstaged: [],
+          statusUnreadable: false,
+        }),
+      stage: () => Promise.resolve({ ok: true }),
+      unstage: () => Promise.resolve({ ok: true }),
+      discard: () => Promise.resolve({ ok: true }),
+      diff: () => Promise.resolve({ kind: 'empty' as const }),
+      fetch: () => Promise.resolve({ ok: true as const }),
+      pull: () => Promise.resolve({ ok: true as const }),
+      push: () => Promise.resolve({ ok: true as const }),
+    },
+    activity: {
+      entries: (workspaceID: string) => {
+        stubs.entriesCalls.push(workspaceID)
+        return Promise.resolve(stubs.entriesByWorkspace.get(workspaceID) ?? [])
+      },
+      onRefresh: (cb: () => void) => {
+        stubs.refreshHandlers.add(cb)
+        return () => stubs.refreshHandlers.delete(cb)
+      },
+    },
+  }
+}
+
+function header(view: ActivityPaneView): HTMLElement {
+  return view.el.querySelector('.activity-pane__header') as HTMLElement
+}
+
+function rows(view: ActivityPaneView): HTMLElement[] {
+  return [...view.el.querySelectorAll('.activity-row')] as HTMLElement[]
+}
+
+let stubs: Stubs
+
+beforeEach(() => {
+  stubs = makeStubs()
+  vi.stubGlobal('stewardx', stubApi(stubs))
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  document.body.replaceChildren()
+})
+
+describe('ActivityPaneView', () => {
+  it('starts collapsed, with just the header and no fetch', async () => {
+    const view = new ActivityPaneView()
+    document.body.append(view.el)
+    view.show(workspace())
+    await tick()
+
+    expect(header(view).getAttribute('aria-expanded')).toBe('false')
+    expect(view.el.querySelector('.activity-pane__content')?.hasAttribute('hidden')).toBe(true)
+    expect(stubs.entriesCalls).toEqual([])
+    view.dispose()
+  })
+
+  // MUTATION: rendering an entry count into the header (e.g. `Activity (3)`) leaves this red —
+  // the collapsed header must show no count, since a badge would mean fetching while shut.
+  it('the collapsed header shows no count, even with entries recorded', async () => {
+    stubs.entriesByWorkspace.set('a', [entry(), entry({ id: 'e2' })])
+    const view = new ActivityPaneView()
+    document.body.append(view.el)
+    view.show(workspace())
+    await tick()
+
+    expect(header(view).textContent?.trim()).toBe('Activity')
+    view.dispose()
+  })
+
+  it('expanding fetches and shows "Nothing run yet." when there are no entries', async () => {
+    const view = new ActivityPaneView()
+    document.body.append(view.el)
+    view.show(workspace())
+    header(view).click()
+    await tick()
+
+    expect(stubs.entriesCalls).toEqual(['a'])
+    expect(header(view).getAttribute('aria-expanded')).toBe('true')
+    expect(view.el.querySelector('.activity-pane__empty')?.textContent).toBe('Nothing run yet.')
+    expect(rows(view)).toHaveLength(0)
+    view.dispose()
+  })
+
+  it('renders entries in the order the main process returns them (newest first)', async () => {
+    stubs.entriesByWorkspace.set('a', [
+      entry({ id: 'newer', command: 'git fetch' }),
+      entry({ id: 'older', command: 'git status' }),
+    ])
+    const view = new ActivityPaneView()
+    document.body.append(view.el)
+    view.show(workspace())
+    header(view).click()
+    await tick()
+
+    expect(rows(view).map((row) => row.querySelector('.activity-row__command')?.textContent)).toEqual([
+      'git fetch',
+      'git status',
+    ])
+    view.dispose()
+  })
+
+  it('shows a clean-exit row with no status label and a failing row with exit N, colored', async () => {
+    stubs.entriesByWorkspace.set('a', [
+      entry({ id: 'ok', outcome: { type: 'exited', code: 0 } }),
+      entry({ id: 'bad', outcome: { type: 'exited', code: 128 } }),
+    ])
+    const view = new ActivityPaneView()
+    document.body.append(view.el)
+    view.show(workspace())
+    header(view).click()
+    await tick()
+
+    const [ok, bad] = rows(view)
+    expect(ok!.querySelector('.activity-row__status')).toBeNull()
+    expect(ok!.className).not.toContain('activity-row--failure')
+    expect(bad!.querySelector('.activity-row__status')?.textContent).toBe('exit 128')
+    expect(bad!.className).toContain('activity-row--failure')
+    view.dispose()
+  })
+
+  it('a row discloses its output on click, and collapses again on a second click', async () => {
+    stubs.entriesByWorkspace.set('a', [entry({ output: 'clean\n' })])
+    const view = new ActivityPaneView()
+    document.body.append(view.el)
+    view.show(workspace())
+    header(view).click()
+    await tick()
+
+    const label = rows(view)[0]!.querySelector('.activity-row__label') as HTMLElement
+    expect(rows(view)[0]!.querySelector('.activity-row__output')).toBeNull()
+
+    label.click()
+    expect(rows(view)[0]!.querySelector('.activity-row__output')?.textContent).toBe('clean\n')
+
+    rows(view)[0]!.querySelector('.activity-row__label')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(rows(view)[0]!.querySelector('.activity-row__output')).toBeNull()
+    view.dispose()
+  })
+
+  it('shows "No output." for an entry with an empty output', async () => {
+    stubs.entriesByWorkspace.set('a', [entry({ output: '' })])
+    const view = new ActivityPaneView()
+    document.body.append(view.el)
+    view.show(workspace())
+    header(view).click()
+    await tick()
+
+    rows(view)[0]!.querySelector('.activity-row__label')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(rows(view)[0]!.querySelector('.activity-row__output')?.textContent).toBe('No output.')
+    view.dispose()
+  })
+
+  it('re-fetches when the app returns to the foreground, but only while expanded', async () => {
+    const view = new ActivityPaneView()
+    document.body.append(view.el)
+    view.show(workspace())
+    await tick()
+    expect(stubs.entriesCalls).toEqual([])
+
+    for (const cb of stubs.refreshHandlers) cb()
+    await tick()
+    expect(stubs.entriesCalls).toEqual([]) // still collapsed — no fetch
+
+    header(view).click()
+    await tick()
+    expect(stubs.entriesCalls).toEqual(['a'])
+
+    for (const cb of stubs.refreshHandlers) cb()
+    await tick()
+    expect(stubs.entriesCalls).toEqual(['a', 'a'])
+    view.dispose()
+  })
+
+  it('switching workspace while expanded re-fetches for the new one', async () => {
+    stubs.entriesByWorkspace.set('a', [entry({ id: 'from-a' })])
+    stubs.entriesByWorkspace.set('b', [entry({ id: 'from-b' })])
+    const view = new ActivityPaneView()
+    document.body.append(view.el)
+    view.show(workspace({ id: 'a' }))
+    header(view).click()
+    await tick()
+    expect(rows(view).map((row) => row.querySelector('.activity-row__command')?.textContent)).toHaveLength(1)
+
+    view.show(workspace({ id: 'b', name: 'other', path: '/other' }))
+    await tick()
+
+    expect(stubs.entriesCalls).toEqual(['a', 'b'])
+    view.dispose()
+  })
+
+  it('dispose removes the pane from the document', () => {
+    const view = new ActivityPaneView()
+    document.body.append(view.el)
+    view.dispose()
+    expect(document.querySelector('.activity-pane')).toBeNull()
+  })
+})
+
+describe('durationLabel', () => {
+  it('shows milliseconds under one second', () => {
+    expect(durationLabel(42)).toBe('42ms')
+  })
+
+  it('shows one decimal place of seconds at or above one second', () => {
+    expect(durationLabel(1234)).toBe('1.2s')
+  })
+})
+
+describe('statusLabel', () => {
+  it('is empty for a clean exit', () => {
+    expect(statusLabel({ type: 'exited', code: 0 })).toBe('')
+  })
+
+  it('reports the exit code otherwise', () => {
+    expect(statusLabel({ type: 'exited', code: 1 })).toBe('exit 1')
+  })
+
+  it('reports launchFailed and timedOut by name', () => {
+    expect(statusLabel({ type: 'launchFailed' })).toBe('launch failed')
+    expect(statusLabel({ type: 'timedOut' })).toBe('timed out')
+  })
+})
+
+describe('timeLabel', () => {
+  it('formats as zero-padded local HH:MM:SS', () => {
+    const at = new Date(2026, 0, 1, 9, 5, 3)
+    expect(timeLabel(at.getTime())).toBe('09:05:03')
+  })
+})

@@ -239,6 +239,10 @@ function open(options: Options = {}): Harness {
       pull: () => Promise.resolve({ ok: true }),
       push: () => Promise.resolve({ ok: true }),
     },
+    activity: {
+      entries: () => Promise.resolve([]),
+      onRefresh: () => () => {},
+    },
   }
 
   window.stewardx = api

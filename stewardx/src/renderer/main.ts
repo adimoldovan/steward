@@ -16,6 +16,7 @@ import './fileTree.css'
 import './changedFiles.css'
 import './viewer.css'
 import './commandPalette.css'
+import './activityPane.css'
 
 const panes = new WorkspacePanesView({
   // `sidebar` is declared below — safe to close over here since these only run on a later click,

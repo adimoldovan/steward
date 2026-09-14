@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { findExecutable, NATIVE_WALK_IGNORED_NAMES, nativeWalk, scan, type ScanTools } from '../../src/main/fileEnumerator.ts'
+import { activityKey, activityLog } from '../../src/main/activityLog.ts'
 import { GIT } from '../../src/main/git.ts'
 
 /**
@@ -130,6 +131,19 @@ esac`,
     const paths = matches.map((m) => m.relativePath).sort()
     expect(paths).toContain('tracked.txt')
     expect(paths).not.toContain('ignored.txt')
+  })
+
+  // P5-R62: the ⌘K palette's file list must not file a `git ls-files` in the user's activity
+  // every time it opens. `gitMatches` never calls `runGit` at all — it has its own streaming
+  // subprocess runner (`nulSeparatedOutput`), needed to resolve the moment `limit` paths arrive
+  // rather than waiting for the process to `close` — so the tier already can't reach the
+  // recording chokepoint. This pins that absence directly, rather than trusting the source read.
+  it('the git tier records nothing to the Activity log', async () => {
+    activityLog.removeAll()
+    await initRepo(root)
+    await writeFile(join(root, 'tracked.txt'), 'x')
+    await scan(root, { ripgrep: null, git: GIT, ignoredNames: NATIVE_WALK_IGNORED_NAMES, limit: 50 })
+    expect(activityLog.entries(activityKey(root))).toEqual([])
   })
 
   it('git tier does NOT apply the native fallback ignore set — a tracked node_modules survives', async () => {

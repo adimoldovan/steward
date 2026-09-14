@@ -9,6 +9,7 @@ import type { GitDiffResult } from '../../src/shared/gitDiff.ts'
 import type { GitNetworkOutcome, GitWriteOutcome } from '../../src/shared/gitNetwork.ts'
 import { notARepositoryStatus } from '../../src/shared/gitStatus.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
+import { activityKey, activityLog } from '../../src/main/activityLog.ts'
 
 type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 
@@ -428,6 +429,32 @@ describe('git:stage / git:unstage / git:discard', () => {
 
     expect(result.ok).toBe(true)
     expect(porcelain(repo)).toBe('M  outer.txt')
+  })
+
+  // The Activity pane is keyed by workspace root; a nested workspace's write runs in the
+  // repository root above it (the test just above this one). Without `attributedTo`, the entry
+  // would file under the repo root's key instead — a ring the pane, keyed by `nested`, never
+  // reads.
+  //
+  // MUTATION: passing `resolved.repo` instead of `resolved.root` as the third argument to `stage`
+  // in ipc.ts's `git:stage` handler leaves this red — the entry lands under the repo root's key,
+  // and `activityLog.entries(activityKey(nested))` comes back empty.
+  it('files a nested workspace\'s write under the workspace root, not the repository root', async () => {
+    activityLog.removeAll()
+    const repo = join(home, 'repo')
+    const nested = join(repo, 'nested')
+    await makeRepo(repo)
+    await mkdir(nested, { recursive: true })
+    await writeWorkspaces([{ id: 'w1', name: 'nested', path: nested }])
+
+    await handlers.get('git:stage')!({}, 'w1', 'tracked.txt')
+
+    // Both the root-discovery `rev-parse` (already attributed to `nested` by default, since it
+    // runs with cwd `nested`) and the `add` write itself (attributed via `attributedTo`) land
+    // here — none of it under the repository root.
+    expect(activityLog.entries(activityKey(repo))).toEqual([])
+    const commands = activityLog.entries(activityKey(nested)).map((e) => e.command)
+    expect(commands).toContain('git add -- tracked.txt')
   })
 
   it('resolves the repository root itself when no prior git:status call cached it', async () => {

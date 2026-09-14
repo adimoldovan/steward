@@ -221,6 +221,10 @@ function stubApi(stubs: Stubs): StewardXApi {
       pull: () => Promise.resolve({ ok: true }),
       push: () => Promise.resolve({ ok: true }),
     },
+    activity: {
+      entries: () => Promise.resolve([]),
+      onRefresh: () => () => {},
+    },
   } satisfies StewardXApi
 }
 
@@ -351,7 +355,11 @@ describe('the three columns', () => {
     expect(outer!.parentElement).toBe(view.el)
     expect(outer!.children[0]?.className).toContain('file-tree')
     expect(outer!.children[2]).toBe(inner)
-    expect(inner!.children[0]?.className).toContain('file-viewer')
+    // The middle column's own vertical stack (task 11): the file viewer above the Activity pane.
+    const viewerColumn = inner!.children[0] as HTMLElement
+    expect(viewerColumn.className).toContain('workspace-columns__viewer-column')
+    expect(viewerColumn.children[0]?.className).toContain('file-viewer')
+    expect(viewerColumn.children[1]?.className).toContain('activity-pane')
     expect(inner!.children[2]?.className).toContain('workspace-panes')
     // Column dividers, not the row divider Phase 2's terminals use.
     expect(outer!.className).toContain('splitter--columns')

@@ -42,6 +42,8 @@ import {
   writeFileContents,
 } from './fileSystem.ts'
 import { enumerateWorkspaceFiles } from './fileEnumerator.ts'
+import { activityKey, activityLog } from './activityLog.ts'
+import type { ActivityEntry } from '../shared/activityLog.ts'
 import { buildDiff } from './gitDiff.ts'
 import { gitQueue, repositoryRoot } from './git.ts'
 import { fetchBranch, pullBranch, pushBranch } from './gitNetwork.ts'
@@ -322,6 +324,14 @@ export function registerHandlers(spawn: SpawnPty = defaultSpawn): SessionManager
     return root === null ? [] : enumerateWorkspaceFiles(root)
   })
 
+  // The Activity pane's one read. `root` — not a cached repository root — is the key every
+  // `runGit` caller attributes under (`RunGitOptions.attributedTo`), so this is the same identity
+  // the pane's entries were filed against.
+  ipcMain.handle('activity:entries', async (_event, workspaceID: unknown): Promise<readonly ActivityEntry[]> => {
+    const root = await workspaceRoot(workspaceID)
+    return root === null ? [] : activityLog.entries(activityKey(root))
+  })
+
   // Shared with any later channel (staging, diff) that needs the same workspace's repository root:
   // one cache per workspace id, kept here rather than inside `readGitStatus` so the read stays a
   // plain function of its arguments.
@@ -344,12 +354,18 @@ export function registerHandlers(spawn: SpawnPty = defaultSpawn): SessionManager
    * would run a destructive `clean`/`restore` in the wrong directory. A write is user-initiated, so
    * paying one extra `rev-parse` per click to re-discover fresh costs nothing.
    */
-  async function resolveRepoRoot(workspaceID: string): Promise<string | null> {
+  /**
+   * `root` (the workspace root) is what the Activity pane is keyed by; `repo` (the repository
+   * root, possibly its ancestor) is where the write/diff/network commands actually run. Every
+   * caller below passes both into its `gitWrite`/`gitDiff`/`gitNetwork` function so a nested
+   * workspace's entries still file under `root`, not the repository root above it.
+   */
+  async function resolveRepoRoot(workspaceID: string): Promise<{ root: string; repo: string } | null> {
     const root = await workspaceRoot(workspaceID)
     if (root === null) return null
     const discovered = await repositoryRoot(root)
     gitRoots.set(workspaceID, discovered)
-    return discovered
+    return discovered === null ? null : { root, repo: discovered }
   }
 
   // Stage/unstage run immediately on click (reversible); the renderer confirms before calling
@@ -359,17 +375,17 @@ export function registerHandlers(spawn: SpawnPty = defaultSpawn): SessionManager
     if (typeof workspaceID !== 'string' || typeof path !== 'string') {
       return { ok: false, message: 'Could not stage file: invalid request.' }
     }
-    const repo = await resolveRepoRoot(workspaceID)
-    if (repo === null) return { ok: false, message: 'Could not stage file: not a git repository.' }
-    return gitQueue.run(() => stage(path, repo))
+    const resolved = await resolveRepoRoot(workspaceID)
+    if (resolved === null) return { ok: false, message: 'Could not stage file: not a git repository.' }
+    return gitQueue.run(() => stage(path, resolved.repo, resolved.root))
   })
   ipcMain.handle('git:unstage', async (_event, workspaceID: unknown, path: unknown): Promise<GitWriteOutcome> => {
     if (typeof workspaceID !== 'string' || typeof path !== 'string') {
       return { ok: false, message: 'Could not unstage file: invalid request.' }
     }
-    const repo = await resolveRepoRoot(workspaceID)
-    if (repo === null) return { ok: false, message: 'Could not unstage file: not a git repository.' }
-    return gitQueue.run(() => unstage(path, repo))
+    const resolved = await resolveRepoRoot(workspaceID)
+    if (resolved === null) return { ok: false, message: 'Could not unstage file: not a git repository.' }
+    return gitQueue.run(() => unstage(path, resolved.repo, resolved.root))
   })
   ipcMain.handle(
     'git:discard',
@@ -377,9 +393,9 @@ export function registerHandlers(spawn: SpawnPty = defaultSpawn): SessionManager
       if (typeof workspaceID !== 'string' || !isGitFileStatus(status) || typeof staged !== 'boolean') {
         return { ok: false, message: 'Could not discard changes: invalid request.' }
       }
-      const repo = await resolveRepoRoot(workspaceID)
-      if (repo === null) return { ok: false, message: 'Could not discard changes: not a git repository.' }
-      return gitQueue.run(() => discard(status, staged, repo))
+      const resolved = await resolveRepoRoot(workspaceID)
+      if (resolved === null) return { ok: false, message: 'Could not discard changes: not a git repository.' }
+      return gitQueue.run(() => discard(status, staged, resolved.repo, resolved.root))
     },
   )
 
@@ -387,21 +403,21 @@ export function registerHandlers(spawn: SpawnPty = defaultSpawn): SessionManager
   // serialisation as stage/unstage/discard: a hung push must not run beside a stage, or vice versa.
   ipcMain.handle('git:fetch', async (_event, workspaceID: unknown): Promise<GitNetworkOutcome> => {
     if (typeof workspaceID !== 'string') return { ok: false, message: 'Could not fetch: invalid request.' }
-    const repo = await resolveRepoRoot(workspaceID)
-    if (repo === null) return { ok: false, message: 'Could not fetch: not a git repository.' }
-    return gitQueue.run(() => fetchBranch(repo))
+    const resolved = await resolveRepoRoot(workspaceID)
+    if (resolved === null) return { ok: false, message: 'Could not fetch: not a git repository.' }
+    return gitQueue.run(() => fetchBranch(resolved.repo, resolved.root))
   })
   ipcMain.handle('git:pull', async (_event, workspaceID: unknown): Promise<GitNetworkOutcome> => {
     if (typeof workspaceID !== 'string') return { ok: false, message: 'Could not pull: invalid request.' }
-    const repo = await resolveRepoRoot(workspaceID)
-    if (repo === null) return { ok: false, message: 'Could not pull: not a git repository.' }
-    return gitQueue.run(() => pullBranch(repo))
+    const resolved = await resolveRepoRoot(workspaceID)
+    if (resolved === null) return { ok: false, message: 'Could not pull: not a git repository.' }
+    return gitQueue.run(() => pullBranch(resolved.repo, resolved.root))
   })
   ipcMain.handle('git:push', async (_event, workspaceID: unknown): Promise<GitNetworkOutcome> => {
     if (typeof workspaceID !== 'string') return { ok: false, message: 'Could not push: invalid request.' }
-    const repo = await resolveRepoRoot(workspaceID)
-    if (repo === null) return { ok: false, message: 'Could not push: not a git repository.' }
-    return gitQueue.run(() => pushBranch(repo))
+    const resolved = await resolveRepoRoot(workspaceID)
+    if (resolved === null) return { ok: false, message: 'Could not push: not a git repository.' }
+    return gitQueue.run(() => pushBranch(resolved.repo, resolved.root))
   })
 
   // Read-only, unlike stage/unstage/discard above: never enqueued on `gitQueue`, which serialises
@@ -412,9 +428,9 @@ export function registerHandlers(spawn: SpawnPty = defaultSpawn): SessionManager
       if (typeof workspaceID !== 'string' || !isGitFileStatus(status) || typeof staged !== 'boolean') {
         return { kind: 'error', message: 'Could not read diff: invalid request.' }
       }
-      const repo = await resolveRepoRoot(workspaceID)
-      if (repo === null) return { kind: 'error', message: 'Could not read diff: not a git repository.' }
-      return buildDiff(status, staged, repo)
+      const resolved = await resolveRepoRoot(workspaceID)
+      if (resolved === null) return { kind: 'error', message: 'Could not read diff: not a git repository.' }
+      return buildDiff(status, staged, resolved.repo, resolved.root)
     },
   )
 

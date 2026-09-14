@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
+import type { ActivityEntry } from '../shared/activityLog.ts'
 import type { PaletteFileMatch } from '../shared/commandPalette.ts'
 import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
 import type { TabsSnapshot } from '../shared/fileTabs.ts'
@@ -177,6 +178,16 @@ const api = {
     fetch: (workspaceID: string): Promise<GitNetworkOutcome> => ipcRenderer.invoke('git:fetch', workspaceID),
     pull: (workspaceID: string): Promise<GitNetworkOutcome> => ipcRenderer.invoke('git:pull', workspaceID),
     push: (workspaceID: string): Promise<GitNetworkOutcome> => ipcRenderer.invoke('git:push', workspaceID),
+  },
+  /** The Activity pane (task 11): a read-only, in-memory log of every git command StewardX ran. */
+  activity: {
+    entries: (workspaceID: string): Promise<readonly ActivityEntry[]> => ipcRenderer.invoke('activity:entries', workspaceID),
+    /** The app's return to the foreground (survey §3) — the pane re-fetches when this fires. */
+    onRefresh: (cb: () => void): (() => void) => {
+      const listener = (): void => cb()
+      ipcRenderer.on('activity:refresh', listener)
+      return () => ipcRenderer.removeListener('activity:refresh', listener)
+    },
   },
 }
 

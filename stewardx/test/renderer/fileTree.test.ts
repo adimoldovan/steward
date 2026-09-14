@@ -118,6 +118,10 @@ function stubApi(tree: Tree, list?: (workspaceID: string, dirPath: string) => Pr
       pull: () => Promise.resolve({ ok: true as const }),
       push: () => Promise.resolve({ ok: true as const }),
     },
+    activity: {
+      entries: () => Promise.resolve([]),
+      onRefresh: () => () => {},
+    },
   }
 }
 

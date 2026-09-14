@@ -1,6 +1,6 @@
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { gitFailureMessage, runGit } from './git.ts'
+import { attributedToOptions, gitFailureMessage, runGit } from './git.ts'
 import { MAX_EDITABLE_BYTES } from '../shared/fileTree.ts'
 import type { GitDiffResult } from '../shared/gitDiff.ts'
 import type { GitFileStatus } from '../shared/gitStatus.ts'
@@ -17,10 +17,15 @@ import type { GitFileStatus } from '../shared/gitStatus.ts'
  * `a.txt` reports a plain `A`, not `R`), so there is no way to rebuild the case from `path` and
  * `staged` alone.
  */
-export async function buildDiff(status: GitFileStatus, staged: boolean, repo: string): Promise<GitDiffResult> {
+export async function buildDiff(
+  status: GitFileStatus,
+  staged: boolean,
+  repo: string,
+  workspaceRoot: string = repo,
+): Promise<GitDiffResult> {
   const plan = planFor(status, staged)
 
-  const numstat = await runGit(plan.numstatArgs, repo)
+  const numstat = await runGit(plan.numstatArgs, repo, attributedToOptions(repo, workspaceRoot))
   // 128 (a rev:path side that doesn't resolve — e.g. a stale rename whose recorded originalPath no
   // longer exists in HEAD) is handed straight to the side reads below rather than treated as a
   // failure here, so it lands on the same "missing on a side is empty, not an error" rule every
@@ -38,7 +43,10 @@ export async function buildDiff(status: GitFileStatus, staged: boolean, repo: st
     if (numstat.stdout.toString('utf8').startsWith('-\t-')) return { kind: 'binary' }
   }
 
-  const [original, modified] = await Promise.all([readSide(plan.original, repo), readSide(plan.modified, repo)])
+  const [original, modified] = await Promise.all([
+    readSide(plan.original, repo, workspaceRoot),
+    readSide(plan.modified, repo, workspaceRoot),
+  ])
   for (const side of [original, modified]) {
     if (side.kind === 'error') return { kind: 'error', message: side.message }
     if (side.kind === 'tooLarge') return { kind: 'tooLarge' }
@@ -127,12 +135,12 @@ type SideBytes =
   | { readonly kind: 'tooLarge' }
   | { readonly kind: 'error'; readonly message: string }
 
-function readSide(side: SideRead, repo: string): Promise<SideBytes> {
+function readSide(side: SideRead, repo: string, workspaceRoot: string): Promise<SideBytes> {
   switch (side.kind) {
     case 'empty':
       return Promise.resolve({ kind: 'bytes', data: new Uint8Array(0) })
     case 'blob':
-      return readGitBlob(side.rev, side.path, repo)
+      return readGitBlob(side.rev, side.path, repo, workspaceRoot)
     case 'worktree':
       return readWorktreeFile(repo, side.path)
   }
@@ -147,8 +155,8 @@ const BLOB_PREFIX: Record<'HEAD' | 'index' | 'ours', string> = { HEAD: 'HEAD:./'
  * table specifies it, not for any dash-safety it doesn't provide: a `-`-leading path after `HEAD:`/
  * `:` is never re-parsed as an option regardless of `./` (verified directly against real git).
  */
-async function readGitBlob(rev: 'HEAD' | 'index' | 'ours', path: string, repo: string): Promise<SideBytes> {
-  const result = await runGit(['show', `${BLOB_PREFIX[rev]}${path}`], repo)
+async function readGitBlob(rev: 'HEAD' | 'index' | 'ours', path: string, repo: string, workspaceRoot: string): Promise<SideBytes> {
+  const result = await runGit(['show', `${BLOB_PREFIX[rev]}${path}`], repo, attributedToOptions(repo, workspaceRoot))
   // A path missing on this side (deleted, or not yet existing) exits 128 — the table's "empty", not
   // a failure to report.
   if (result.status === 128) return { kind: 'bytes', data: new Uint8Array(0) }

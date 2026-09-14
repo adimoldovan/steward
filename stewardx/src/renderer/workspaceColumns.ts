@@ -1,3 +1,4 @@
+import { ActivityPaneView } from './activityPane.ts'
 import { ChangedFilesView } from './changedFiles.ts'
 import { h, type View } from './dom.ts'
 import { FileTreeView } from './fileTree.ts'
@@ -51,6 +52,9 @@ export interface WorkspaceColumnsOptions {
 export class WorkspaceColumnsView implements View {
   readonly el = h('div', { class: 'workspace-columns' })
   readonly viewer: FileViewerView
+  /** Bottom of the middle column, on every workspace (survey §2) — the file viewer above it. */
+  private readonly activity = new ActivityPaneView()
+  private readonly viewerColumn: HTMLElement
   private readonly terminals: TerminalsColumn
   private readonly inner: SplitterView
   private outer: SplitterView | null = null
@@ -100,8 +104,9 @@ export class WorkspaceColumnsView implements View {
     this.terminals = options.terminals
     this.gitRepoIDs = options.gitRepos.ids
     this.viewer = new FileViewerView({ ...options.viewer, onTabsChanged: this.onTabsChanged })
+    this.viewerColumn = h('div', { class: 'workspace-columns__viewer-column' }, this.viewer.el, this.activity.el)
     this.inner = new SplitterView(
-      this.viewer.el,
+      this.viewerColumn,
       this.terminals.el,
       this.viewerRatio,
       (ratio) => this.commitRatios({ viewer: ratio }),
@@ -159,6 +164,7 @@ export class WorkspaceColumnsView implements View {
       this.changedFiles?.show(workspace)
     }
     this.viewer.show(workspace)
+    this.activity.show(workspace)
     this.applyRatios(id, this.generation)
     this.restoreOpenFiles(id, this.generation)
   }
@@ -190,6 +196,7 @@ export class WorkspaceColumnsView implements View {
     this.outer = null
     this.inner.dispose()
     this.viewer.dispose()
+    this.activity.dispose()
     this.terminals.dispose()
     this.el.remove()
   }

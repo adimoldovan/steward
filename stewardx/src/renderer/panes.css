@@ -5,6 +5,15 @@
   overflow: hidden;
 }
 
+/** The file viewer plus the Activity pane below it — the middle column's own vertical stack. */
+.workspace-columns__viewer-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .workspace-panes {
   display: flex;
   min-width: 0;

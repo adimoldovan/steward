@@ -1,0 +1,117 @@
+.activity-pane {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  max-height: 240px;
+  border-top: 1px solid var(--vscode-panel-border);
+  background: var(--vscode-editor-background);
+}
+
+.activity-pane__header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--vscode-descriptionForeground);
+  cursor: pointer;
+}
+
+.activity-pane__header:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.activity-pane__chevron {
+  flex: none;
+  width: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.activity-pane__content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.activity-pane__empty {
+  padding: 8px;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.activity-row {
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.activity-row__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.activity-row__label:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.activity-row__icon {
+  flex: none;
+}
+
+.activity-row__icon.activity-pane__icon--failure {
+  color: var(--vscode-errorForeground);
+}
+
+.activity-row__icon.activity-pane__icon--ok {
+  color: var(--vscode-descriptionForeground);
+}
+
+.activity-row__command {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-row__spacer {
+  flex: 1;
+  min-width: 4px;
+}
+
+.activity-row__status {
+  flex: none;
+  color: var(--vscode-descriptionForeground);
+}
+
+.activity-row--failure .activity-row__status {
+  color: var(--vscode-errorForeground);
+}
+
+.activity-row__duration,
+.activity-row__time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--vscode-descriptionForeground);
+}
+
+.activity-row__output {
+  margin: 0;
+  padding: 6px 8px 6px 30px;
+  font-family: var(--vscode-editor-font-family);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.activity-row__output--empty {
+  color: var(--vscode-descriptionForeground);
+}

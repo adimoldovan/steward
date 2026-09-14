@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { recordGitRun } from './activityLog.ts'
 import { SerialQueue } from './serialQueue.ts'
 
 /** The standard macOS shim that dispatches to the active developer-dir git (`GitProcess.swift:7`). Never a PATH lookup. */
@@ -12,6 +13,15 @@ export interface RunGitOptions {
   readonly timeoutMs?: number
   /** Layered onto `process.env`, never a replacement — PATH and the rest of the app's own env survive. */
   readonly env?: NodeJS.ProcessEnv
+  /**
+   * Files this run's activity-log entry under this directory instead of `cwd` (P5-R60/attribution).
+   * `gitWrite.ts`/`gitDiff.ts`/`gitNetwork.ts` run in the *repository* root, which for a workspace
+   * nested inside a larger repo sits above the workspace root the Activity pane is keyed by —
+   * without this they'd file under a directory the pane never asks for. Steward's own rule
+   * (`ActivityLog.swift`): "readers running below the workspace root ... pass a required
+   * attributedTo".
+   */
+  readonly attributedTo?: string
 }
 
 /**
@@ -37,6 +47,8 @@ export interface GitResult {
  */
 export function runGit(args: readonly string[], cwd: string, options: RunGitOptions = {}): Promise<GitResult> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const startedAt = Date.now()
+  const directory = options.attributedTo ?? cwd
   return new Promise((resolve) => {
     const child = spawn(GIT, [...args], {
       cwd,
@@ -57,20 +69,37 @@ export function runGit(args: readonly string[], cwd: string, options: RunGitOpti
     child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk))
     child.stderr.on('data', (chunk: Buffer) => stderrChunks.push(chunk))
 
-    child.on('error', () => {
+    child.on('error', (error) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      resolve({ status: null, stdout: Buffer.concat(stdoutChunks), stderr: Buffer.concat(stderrChunks), timedOut: false })
+      const stdout = Buffer.concat(stdoutChunks)
+      const stderr = Buffer.concat(stderrChunks)
+      recordGitRun({ args, directory, startedAt, status: null, timedOut: false, stdout, stderr, launchErrorMessage: error.message })
+      resolve({ status: null, stdout, stderr, timedOut: false })
     })
 
     child.on('close', (code) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      resolve({ status: code, stdout: Buffer.concat(stdoutChunks), stderr: Buffer.concat(stderrChunks), timedOut })
+      const stdout = Buffer.concat(stdoutChunks)
+      const stderr = Buffer.concat(stderrChunks)
+      recordGitRun({ args, directory, startedAt, status: code, timedOut, stdout, stderr, launchErrorMessage: '' })
+      resolve({ status: code, stdout, stderr, timedOut })
     })
   })
+}
+
+/**
+ * `{ attributedTo: workspaceRoot }` when it differs from `repo`, else `undefined` — a caller whose
+ * workspace root coincides with the repository root (the ordinary case) then carries no redundant
+ * option (spreading `undefined` into an object literal is a no-op), so the argv-level tests
+ * pinning `runGit`'s exact call shape (`gitNetworkArgv.test.ts`) see no difference from before
+ * attribution existed.
+ */
+export function attributedToOptions(repo: string, workspaceRoot: string): Pick<RunGitOptions, 'attributedTo'> | undefined {
+  return workspaceRoot === repo ? undefined : { attributedTo: workspaceRoot }
 }
 
 /**

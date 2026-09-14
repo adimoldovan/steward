@@ -1,4 +1,4 @@
-import { gitFailureMessage, runGit } from './git.ts'
+import { attributedToOptions, gitFailureMessage, runGit } from './git.ts'
 import type { GitNetworkOutcome } from '../shared/gitNetwork.ts'
 
 /**
@@ -23,14 +23,19 @@ function networkEnv(): NodeJS.ProcessEnv {
   }
 }
 
-async function runNetwork(args: readonly string[], context: string, repo: string): Promise<GitNetworkOutcome> {
-  const result = await runGit(args, repo, { timeoutMs: NETWORK_TIMEOUT_MS, env: networkEnv() })
+/** `workspaceRoot` defaults to `repo`; ipc.ts passes the real workspace root (`RunGitOptions.attributedTo`). */
+async function runNetwork(args: readonly string[], context: string, repo: string, workspaceRoot: string): Promise<GitNetworkOutcome> {
+  const result = await runGit(args, repo, {
+    timeoutMs: NETWORK_TIMEOUT_MS,
+    env: networkEnv(),
+    ...attributedToOptions(repo, workspaceRoot),
+  })
   const message = gitFailureMessage(result, context)
   return message === null ? { ok: true } : { ok: false, message }
 }
 
-export function fetchBranch(repo: string): Promise<GitNetworkOutcome> {
-  return runNetwork([...LOW_SPEED_ARGS, 'fetch'], 'Could not fetch', repo)
+export function fetchBranch(repo: string, workspaceRoot: string = repo): Promise<GitNetworkOutcome> {
+  return runNetwork([...LOW_SPEED_ARGS, 'fetch'], 'Could not fetch', repo, workspaceRoot)
 }
 
 /**
@@ -38,15 +43,19 @@ export function fetchBranch(repo: string): Promise<GitNetworkOutcome> {
  * branch with no upstream) skips `pull` entirely: the app says so itself, rather than letting `pull`
  * run and fail with git's own wording (`GitSyncService.swift:38-40`).
  */
-export async function pullBranch(repo: string): Promise<GitNetworkOutcome> {
-  const preflight = await runGit(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], repo)
+export async function pullBranch(repo: string, workspaceRoot: string = repo): Promise<GitNetworkOutcome> {
+  const preflight = await runGit(
+    ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'],
+    repo,
+    attributedToOptions(repo, workspaceRoot),
+  )
   if (preflight.status !== 0) {
     return { ok: false, message: 'Nothing to pull: the current branch has no upstream configured.' }
   }
-  return runNetwork([...LOW_SPEED_ARGS, 'pull', '--ff-only'], 'Could not pull', repo)
+  return runNetwork([...LOW_SPEED_ARGS, 'pull', '--ff-only'], 'Could not pull', repo, workspaceRoot)
 }
 
 /** No `-u`/`--set-upstream`: a branch with no upstream fails with git's own message, not an app-authored one. */
-export function pushBranch(repo: string): Promise<GitNetworkOutcome> {
-  return runNetwork([...LOW_SPEED_ARGS, 'push'], 'Could not push', repo)
+export function pushBranch(repo: string, workspaceRoot: string = repo): Promise<GitNetworkOutcome> {
+  return runNetwork([...LOW_SPEED_ARGS, 'push'], 'Could not push', repo, workspaceRoot)
 }

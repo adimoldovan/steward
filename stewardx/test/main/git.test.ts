@@ -3,7 +3,8 @@ import { chmod, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_TIMEOUT_MS, gitFailureMessage, repositoryRoot, runGit } from '../../src/main/git.ts'
+import { activityKey, activityLog } from '../../src/main/activityLog.ts'
+import { attributedToOptions, DEFAULT_TIMEOUT_MS, gitFailureMessage, repositoryRoot, runGit } from '../../src/main/git.ts'
 
 let repo: string
 let bare: string
@@ -164,5 +165,51 @@ describe('gitFailureMessage', () => {
   it('reports a timeout distinctly, even though status is also null', () => {
     const result = { status: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), timedOut: true }
     expect(gitFailureMessage(result, 'Push')).toBe('Push: timed out.')
+  })
+})
+
+// P5-R60: `runGit` is the one recording chokepoint. These pin the wiring itself (not
+// `recordGitRun`'s own mapping rules, which `activityLog.test.ts` owns) — that every real launch
+// actually reaches the log, filed under the right key.
+describe('runGit records into the Activity log', () => {
+  beforeEach(() => {
+    activityLog.removeAll()
+  })
+
+  it('records a real, successful launch under cwd, by default', async () => {
+    await runGit(['status'], repo)
+    const [recorded] = activityLog.entries(activityKey(repo))
+    expect(recorded?.command).toBe('git status')
+    expect(recorded?.outcome).toEqual({ type: 'exited', code: 0 })
+  })
+
+  it('records a launch failure (nonexistent cwd) as launchFailed', async () => {
+    const gone = join(bare, 'does-not-exist')
+    await runGit(['status'], gone)
+    const [recorded] = activityLog.entries(activityKey(gone))
+    expect(recorded?.outcome).toEqual({ type: 'launchFailed' })
+  })
+
+  it('records a timeout as timedOut', async () => {
+    await runGit(['status'], repo, { timeoutMs: 1 })
+    const [recorded] = activityLog.entries(activityKey(repo))
+    expect(recorded?.outcome).toEqual({ type: 'timedOut' })
+  })
+
+  it('files under `attributedTo` instead of `cwd` when given one', async () => {
+    await runGit(['status'], repo, { attributedTo: '/somewhere/else' })
+    expect(activityLog.entries(activityKey(repo))).toEqual([])
+    const [recorded] = activityLog.entries(activityKey('/somewhere/else'))
+    expect(recorded?.command).toBe('git status')
+  })
+})
+
+describe('attributedToOptions', () => {
+  it('is undefined when the workspace root is the repository root', () => {
+    expect(attributedToOptions('/repo', '/repo')).toBeUndefined()
+  })
+
+  it('carries attributedTo when the workspace root sits below the repository root', () => {
+    expect(attributedToOptions('/repo', '/repo/nested')).toEqual({ attributedTo: '/repo/nested' })
   })
 })
