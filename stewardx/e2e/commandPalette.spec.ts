@@ -1,7 +1,14 @@
 import { test, expect } from '@playwright/test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expectPaneText, launchApp, paneText, workspaceRow, type FixtureWorkspace } from './launchApp.ts'
+import {
+  expectPaneText,
+  expectPaneTextUnwrapped,
+  launchApp,
+  paneText,
+  workspaceRow,
+  type FixtureWorkspace,
+} from './launchApp.ts'
 
 // `frontend` (alpha1) is the one fixture workspace `launchApp.ts` gives a command (#87/#29).
 const WORKSPACE = { id: 'alpha1', name: 'frontend' }
@@ -37,7 +44,9 @@ test('Cmd+K lists the workspace commands, filters by typing, runs the highlighte
     await expect(palette).toBeHidden()
     // The exact composed line (fact 11): a cd-scoped subshell, typed into the pty rather than
     // spawned — proof the palette wrote what `commandLine.ts` builds, not just something that runs.
-    await expectPaneText(window, 'shell', `( cd '${frontend.path}' && echo PALETTE-MARKER )`)
+    // Unwrapped: the fixture's temp-dir path routinely runs past the pane's column width, and xterm
+    // hard-wraps mid-path rather than reflowing, so a plain `expectPaneText` needle can never match.
+    await expectPaneTextUnwrapped(window, 'shell', `( cd '${frontend.path}' && echo PALETTE-MARKER )`)
     await expectPaneText(window, 'shell', 'PALETTE-MARKER')
 
     // Cmd+K opens again, and a second press closes it without activating anything.

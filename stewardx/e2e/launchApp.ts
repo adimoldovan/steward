@@ -342,6 +342,32 @@ export async function expectPaneText(window: Page, kind: PaneKind, needle: strin
     .toContain(needle)
 }
 
+/**
+ * `paneText`, but rejoined the way the pty actually sent it rather than the way xterm laid it out.
+ * xterm hard-wraps a line too long for the pane at the column edge — no space added, none removed,
+ * just a row break in the middle of the text — so a long needle (a full shell command line, say)
+ * can straddle two `.xterm-rows` rows and never appear as a `paneText` substring. Stripping each
+ * row's own trailing padding (the blank cells past its real content — real only on a row that
+ * *isn't* a wrapped continuation, since a wrapped one is full to the edge) and joining with no
+ * separator at all reconstructs the original unwrapped text. Any spec asserting on a line that can
+ * be longer than the pane is wide should use this, not `paneText`, for that assertion — it collapses
+ * genuine line breaks too, so it is the wrong tool for anything shorter.
+ */
+export async function unwrappedPaneText(window: Page, kind: PaneKind): Promise<string> {
+  const rows = pane(window, kind).locator('.xterm-rows > div')
+  const lines = await rows.evaluateAll((elements) => elements.map((element) => element.textContent ?? ''))
+  return lines.map((line) => line.replaceAll(' ', ' ').replace(/ +$/, '')).join('')
+}
+
+export async function expectPaneTextUnwrapped(window: Page, kind: PaneKind, needle: string): Promise<void> {
+  await expect
+    .poll(() => unwrappedPaneText(window, kind), {
+      timeout: 20_000,
+      message: `${kind} pane never showed ${needle} (unwrapped)`,
+    })
+    .toContain(needle)
+}
+
 /** Focuses a pane through xterm's own textarea, so nothing is selected as a side effect. */
 export async function focusPane(window: Page, kind: PaneKind): Promise<void> {
   await pane(window, kind).locator('.xterm-helper-textarea').focus()
