@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -68,10 +68,25 @@ describe('createEntry', () => {
     expect((await stat(join(root, 'src'))).isDirectory()).toBe(true)
   })
 
-  it('refuses a directory the workspace root does not contain', async () => {
+  it('refuses a directory the workspace root does not contain, with the exact message', async () => {
     const result = await createEntry(root, outside, 'file', 'notes.txt')
-    expect(result.kind).toBe('failed')
+    expect(result).toEqual({ kind: 'failed', message: 'Couldn’t create notes.txt: outside the workspace.' })
     expect(await readdir(outside)).toEqual([])
+  })
+
+  // F2/F3: the existence pre-check follows symlinks (`stat`), so it does not see a dangling one —
+  // a symlink whose target doesn't exist. Only `open`'s own `wx`/O_EXCL flag stands between that and
+  // silently creating through the link. Also pins the catch-block message's typographic apostrophe,
+  // since the exact errno text isn't portable across platforms.
+  it("refuses to clobber a dangling symlink at the destination — wx's own guard, not the pre-check", async () => {
+    const target = join(root, 'target.txt')
+    await symlink(target, join(root, 'link.txt'))
+
+    const result = await createEntry(root, root, 'file', 'link.txt')
+    expect(result.kind).toBe('failed')
+    if (result.kind === 'failed') expect(result.message).toMatch(/^Couldn’t create link\.txt: /)
+    // The write must never have followed the link and created the (nonexistent) target.
+    expect(await readdir(root)).not.toContain('target.txt')
   })
 })
 
@@ -79,6 +94,15 @@ describe('renameEntry', () => {
   it('an untouched field (whitespace aside) is a silent no-op, not a rename or a "no change" error', async () => {
     await writeFile(join(root, 'notes.txt'), 'x')
     const result = await renameEntry(root, join(root, 'notes.txt'), '  notes.txt  ')
+    expect(result).toEqual({ kind: 'unchanged' })
+  })
+
+  // F1: the case above can't tell "unchanged wins" from "validation runs first and happens to
+  // agree" — 'notes.txt' is a valid name either way. `path.basename('/')` is `''`, so trimming an
+  // empty new name against it is `unchanged` only if the unchanged check runs *before*
+  // `nameValidationError`; reordered, `nameValidationError('')` fails first with "Enter a name."
+  it('the unchanged check runs before validation, not merely alongside a name that would pass anyway', async () => {
+    const result = await renameEntry(root, '/', '')
     expect(result).toEqual({ kind: 'unchanged' })
   })
 
@@ -109,11 +133,39 @@ describe('renameEntry', () => {
     expect(await readdir(root)).toEqual(['ideas.txt'])
   })
 
-  it('refuses a path the workspace root does not contain', async () => {
+  // F4: every other rename test renames an entry already sitting at `root`, where
+  // `dirname(path) === root` — indistinguishable from joining onto `root` directly. A nested
+  // source is the only input that tells "the sibling path" apart from "the workspace root".
+  it('renames to a sibling of the *source*, not to the workspace root, for a nested entry', async () => {
+    await mkdir(join(root, 'src'))
+    await writeFile(join(root, 'src', 'a.ts'), 'x')
+    const result = await renameEntry(root, join(root, 'src', 'a.ts'), 'b.ts')
+    expect(result).toEqual({ kind: 'renamed', path: join(root, 'src', 'b.ts') })
+    expect(await readdir(join(root, 'src'))).toEqual(['b.ts'])
+    expect(await readdir(root)).toEqual(['src'])
+  })
+
+  it('refuses a path the workspace root does not contain, with the exact message', async () => {
     await writeFile(join(outside, 'notes.txt'), 'x')
     const result = await renameEntry(root, join(outside, 'notes.txt'), 'ideas.txt')
-    expect(result.kind).toBe('failed')
+    expect(result).toEqual({ kind: 'failed', message: 'Couldn’t rename notes.txt: outside the workspace.' })
     expect(await readdir(outside)).toEqual(['notes.txt'])
+  })
+
+  // F3: pins the catch-block message's typographic apostrophe with a genuine `fs.rename` failure —
+  // not the friendlier pre-check message, which is already a literal above.
+  it("surfaces a genuine rename failure with a typographic apostrophe, from a directory rename can't write to", async () => {
+    const dir = join(root, 'protected')
+    await mkdir(dir)
+    await writeFile(join(dir, 'a.txt'), 'x')
+    await chmod(dir, 0o500)
+    try {
+      const result = await renameEntry(root, join(dir, 'a.txt'), 'b.txt')
+      expect(result.kind).toBe('failed')
+      if (result.kind === 'failed') expect(result.message).toMatch(/^Couldn’t rename a\.txt: /)
+    } finally {
+      await chmod(dir, 0o700)
+    }
   })
 })
 
@@ -144,11 +196,11 @@ describe('trashEntry', () => {
     expect(message).toBe('Couldn’t move notes.txt to the Trash: boom')
   })
 
-  it('refuses a path the workspace root does not contain, without calling trashItem', async () => {
+  it('refuses a path the workspace root does not contain, with the exact message, without calling trashItem', async () => {
     await writeFile(join(outside, 'notes.txt'), 'x')
     const calls: string[] = []
     const message = await trashEntry(root, join(outside, 'notes.txt'), recordingTrashItem(calls))
-    expect(message).not.toBeNull()
+    expect(message).toBe('Couldn’t move notes.txt to the Trash: outside the workspace.')
     expect(calls).toEqual([])
   })
 })

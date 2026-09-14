@@ -445,7 +445,16 @@ export class FileViewerView implements View {
     this.refreshStat()
   }
 
-  /** A file tab's url is already absolute; a diff tab's is repo-relative and joined onto the workspace root. */
+  /**
+   * A file tab's url is already absolute; a diff tab's (`DiffTabRef.path`) is repo-relative and is
+   * joined onto the *workspace* root here rather than a tracked repository root — `FileViewerView`
+   * holds no `GitStatusResult`, and threading one through just for this comparison is out of
+   * proportion to what it buys. Exact whenever the workspace root is the repository root, which is
+   * the ordinary case. The gap: a workspace nested inside a larger repository resolves to the wrong
+   * absolute path here, so a diff tab there can survive a rename or a trash of its file as a stale
+   * tab that should have closed. No data loss and no wrong write follow from that — just a tab left
+   * open pointing at a path the file no longer has.
+   */
   private absolutePathFor(url: string): string | null {
     const ref = parseDiffTab(url)
     if (ref === null) return url

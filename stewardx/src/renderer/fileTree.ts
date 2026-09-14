@@ -18,8 +18,8 @@ export interface FileTreeCallbacks {
   readonly copyToClipboard?: (text: string) => void
   /**
    * Whether any open tab at or under `path` has unsaved edits — the rename gate (survey §6b,
-   * `hasUnsavedEdits(under:)`). Defaults to "never dirty", so a caller that doesn't wire this up
-   * gets the pre-task-12a behaviour rather than a rename that can never proceed.
+   * `hasUnsavedEdits(under:)`). Optional, defaulting to "never dirty", so a caller that doesn't wire
+   * it up gets an always-allowed rename rather than one that can never proceed.
    */
   readonly hasUnsavedEditsUnder?: (path: string) => boolean
   /**
@@ -370,13 +370,20 @@ export class FileTreeView implements View {
    * On success, expand the target directory so the new entry is visible even if it was collapsed,
    * and — for a file only — open it in the preview tab (`FileBrowserView.swift:291-304`). The row
    * itself comes from the next watcher-driven rebuild, never hand-patched here.
+   *
+   * Deliberately not guarded on `this.generation`: that counter also advances on every
+   * watcher-driven rebuild (`onFilesChanged`), and the 200ms debounce (`src/main/fileSystem.ts`)
+   * means a batch already timing can flush mid-round-trip, well before this create/rename/trash the
+   * reader just asked for returns. A `generation` check here would drop the *outcome of the user's
+   * own action* on the floor — no failure alert, no `onOpen`, no `closeTabsUnder` — leaving a stale
+   * tab open with nothing to say why. Only `this.disposed` (the view itself torn down) is a reason
+   * to discard the result.
    */
   private async commitCreate(kind: CreateKind, directory: string, name: string): Promise<void> {
     const workspaceID = this.workspaceID
     if (workspaceID === null) return
-    const generation = this.generation
     const result = await window.stewardx.files.create(workspaceID, directory, kind, name)
-    if (this.disposed || this.generation !== generation) return
+    if (this.disposed) return
     if (result.kind === 'created') {
       this.expanded().add(directory)
       if (kind === 'file') this.callbacks.onOpen(result.path)
@@ -413,9 +420,8 @@ export class FileTreeView implements View {
       this.showFailureAlert(`Save your changes to “${entry.name}” before renaming it.`)
       return
     }
-    const generation = this.generation
     const result = await window.stewardx.files.rename(workspaceID, entry.path, newName)
-    if (this.disposed || this.generation !== generation) return
+    if (this.disposed) return
     if (result.kind === 'renamed') {
       this.closeTabsUnder(entry.path)
       this.render()
@@ -454,9 +460,8 @@ export class FileTreeView implements View {
   private async commitTrash(entry: FlatEntry): Promise<void> {
     const workspaceID = this.workspaceID
     if (workspaceID === null) return
-    const generation = this.generation
     const message = await window.stewardx.files.trash(workspaceID, entry.path)
-    if (this.disposed || this.generation !== generation) return
+    if (this.disposed) return
     if (message === null) {
       this.closeTabsUnder(entry.path)
       this.render()
