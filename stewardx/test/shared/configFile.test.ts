@@ -235,6 +235,144 @@ describe('parseConfig', () => {
     )
     expect(wrongType.ok).toBe(false)
   })
+
+  // Ported from decodeConfig.test.ts (Task 13, item 2): decodeConfig.ts's decodeWorkspace duplicated
+  // this exact field-by-field contract, and this file's own decodeWorkspace is now the only live
+  // copy of it — these assertions moved here rather than being deleted with the dead function.
+
+  it('loads JSON5 with comments, trailing commas, and an unmodeled legacy key', () => {
+    const text = `
+    {
+      // the projects I'm juggling
+      "workspaces": [
+        {
+          "id": "steward",
+          "name": "Steward",
+          "path": "~/code/ghcom/adimoldovan/steward",
+          "type": "code",
+          "group": "Work",
+        },
+        {
+          "id": "notes",
+          "name": "Notes",
+          "path": "~/notes",
+        },
+      ],
+    }
+    `
+    const result = parseConfig(text, path)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces.map((w) => w.id)).toEqual(['steward', 'notes'])
+    expect(result.document.workspaces[0]?.group).toBe('Work')
+  })
+
+  // Deliberate divergence from Swift (ruling P6): single-quoted strings and unquoted keys are
+  // NOT supported by `jsonPrepass`, so this hand-editable JSON5 surface fails to load rather
+  // than decoding, unlike `.json5Allowed` on the Swift side.
+  it('fails to load single-quoted strings and unquoted keys', () => {
+    const text = `
+    {
+      workspaces: [
+        { id: 'steward', name: 'Steward', path: '~/code/steward' },
+      ],
+    }
+    `
+    expect(parseConfig(text, path).ok).toBe(false)
+  })
+
+  it('fails the whole parse naming the workspace id when parentID is present with the wrong type', () => {
+    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "parentID": 7 } ] }', path)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('non-string "parentID"')
+  })
+
+  it('fails the whole parse naming the workspace id when group is present with the wrong type', () => {
+    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "group": [] } ] }', path)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('non-string "group"')
+  })
+
+  // Review finding 1 (decodeConfig.test.ts): the real on-disk shape. `Workspace.archivedAt` is a
+  // Swift `Date?` and `WorkspaceStore` uses the default `JSONEncoder`/`JSONDecoder`
+  // (`.deferredToDate`), so a Date is written as a bare number, never an ISO string.
+  it('decodes a numeric archivedAt (the real on-disk shape) and keeps the value', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "archivedAt": 810644285.038697 } ] }',
+      path,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces[0]?.archivedAt).toBe(810644285.038697)
+  })
+
+  it('fails the whole parse naming the workspace id when archivedAt is present with a non-number type', () => {
+    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "archivedAt": true } ] }', path)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('non-number "archivedAt"')
+  })
+
+  it('decodes plainWorktree true when present', () => {
+    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "plainWorktree": true } ] }', path)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces[0]?.plainWorktree).toBe(true)
+  })
+
+  it('fails the whole parse naming the workspace id when plainWorktree is present with the wrong type', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "plainWorktree": "yes" } ] }',
+      path,
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('non-boolean "plainWorktree"')
+  })
+
+  it('decodes claudeCommand as given', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "claudeCommand": "claude --model opus" } ] }',
+      path,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces[0]?.claudeCommand).toBe('claude --model opus')
+  })
+
+  it('fails the whole parse naming the workspace id when claudeCommand is present with the wrong type', () => {
+    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "claudeCommand": 7 } ] }', path)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('non-string "claudeCommand"')
+  })
+
+  // survey §7, Workspace.swift:291-294
+  it('trims remoteCommand', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "remoteCommand": "  orb -m dev-vm  " } ] }',
+      path,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces[0]?.remoteCommand).toBe('orb -m dev-vm')
+  })
+
+  it('collapses a whitespace-only remoteCommand to null', () => {
+    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "remoteCommand": "   " } ] }', path)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces[0]?.remoteCommand).toBeNull()
+  })
+
+  it('fails the whole parse naming the workspace id when remoteCommand is present with the wrong type', () => {
+    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "remoteCommand": [] } ] }', path)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('non-string "remoteCommand"')
+  })
 })
 
 describe('serializeConfig — merge by id (P5-R1, the point of the task)', () => {

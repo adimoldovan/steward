@@ -326,6 +326,28 @@ describe('ActivityPaneView', () => {
     view.dispose()
   })
 
+  // Task 11, parked (P5-R45-adjacent NIT): `show()` clears the open-row set on every workspace
+  // switch. Both workspaces' single entry uses `entry()`'s default id ('e1') on purpose — the
+  // scenario the guard exists for is two unrelated entries that happen to share an id, not two
+  // rows of the same run.
+  it('switching workspace collapses a row left open, even when the new entry shares its id', async () => {
+    stubs.entriesByWorkspace.set('a', [entry({ output: 'from a\n' })])
+    stubs.entriesByWorkspace.set('b', [entry({ output: 'from b\n' })])
+    const view = new ActivityPaneView()
+    document.body.append(view.el)
+    view.show(workspace({ id: 'a' }))
+    header(view).click()
+    await tick()
+    rows(view)[0]!.querySelector('.activity-row__label')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(rows(view)[0]!.querySelector('.activity-row__output')?.textContent).toBe('from a\n')
+
+    view.show(workspace({ id: 'b', name: 'other', path: '/other' }))
+    await tick()
+
+    expect(rows(view)[0]!.querySelector('.activity-row__output')).toBeNull()
+    view.dispose()
+  })
+
   it('dispose removes the pane from the document', () => {
     const view = new ActivityPaneView()
     document.body.append(view.el)

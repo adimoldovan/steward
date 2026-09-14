@@ -27,6 +27,7 @@ function build(): Recorder {
     onClose: (url) => closed.push(url),
     onCloseMany: (urls) => closedMany.push([...urls]),
     onReveal: (url) => revealed.push(url),
+    onCopyPath: (url) => copied.push(url),
     copyToClipboard: (text) => copied.push(text),
   }
   const bar = new TabBarView(callbacks)

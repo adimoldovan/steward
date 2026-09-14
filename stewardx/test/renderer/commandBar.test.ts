@@ -141,6 +141,34 @@ describe('CommandBarView', () => {
     bar.dispose()
   })
 
+  // Task 10b, parked: `update()`'s two branches (empty state vs. buttons) are each proven only at
+  // construction time above, never at a same-instance transition between them — the 0↔1 boundary
+  // a workspace switch or a settings edit actually exercises via `WorkspacePanesView.show()`.
+  it('update() from zero commands to one replaces the empty state with a button', () => {
+    const bar = new CommandBarView([], { onRun: () => {}, onOpenSettings: () => {} })
+    document.body.append(bar.el)
+    expect(document.querySelector('.command-bar__empty')).not.toBeNull()
+    expect(buttons()).toHaveLength(0)
+
+    bar.update([command('build', 'make build')])
+
+    expect(document.querySelector('.command-bar__empty')).toBeNull()
+    expect(buttons().map((el) => el.textContent)).toEqual(['build'])
+    bar.dispose()
+  })
+
+  it('update() from one command to zero replaces the button with the empty state', () => {
+    const bar = new CommandBarView([command('build', 'make build')], { onRun: () => {}, onOpenSettings: () => {} })
+    document.body.append(bar.el)
+    expect(buttons()).toHaveLength(1)
+
+    bar.update([])
+
+    expect(buttons()).toHaveLength(0)
+    expect(document.querySelector('.command-bar__empty')?.textContent).toBe('No commands — add one with +')
+    bar.dispose()
+  })
+
   it('dispose removes the bar from the document', () => {
     const bar = new CommandBarView([command('build', 'make build')], { onRun: () => {}, onOpenSettings: () => {} })
     document.body.append(bar.el)

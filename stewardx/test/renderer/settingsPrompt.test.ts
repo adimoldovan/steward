@@ -94,6 +94,20 @@ describe('settings prompt Commands section', () => {
     expect(document.querySelectorAll('.settings-prompt__command-delete')).toHaveLength(2)
   })
 
+  // P5-R55 (F7): Swift names each row in its accessibility label (`"Edit \(command.name)"`); the
+  // HTML `title` doubles as StewardX's tooltip and accessible name, so it carries the row's name.
+  it('names its row in the Edit and Delete titles, not a static label', () => {
+    open([
+      { name: 'build', command: 'make build', shortcut: null },
+      { name: 'test', command: 'make test', shortcut: null },
+    ])
+
+    const editTitles = [...document.querySelectorAll('.settings-prompt__command-edit')].map((el) => el.getAttribute('title'))
+    const deleteTitles = [...document.querySelectorAll('.settings-prompt__command-delete')].map((el) => el.getAttribute('title'))
+    expect(editTitles).toEqual(['Edit build', 'Edit test'])
+    expect(deleteTitles).toEqual(['Delete build', 'Delete test'])
+  })
+
   // Survey §3's quoted doc: an unparseable stored shortcut is ignored, not an error, on the read
   // path. Only the editor's own validation rejects.
   it('ignores an unparseable stored shortcut on the read path instead of erroring', () => {

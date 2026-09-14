@@ -7,6 +7,7 @@ import { runWorkspaceCommand } from './workspaceCommand.ts'
 
 /** Matches `resultsHeight`'s cap in `CommandPaletteView.swift` (`maxResultsHeight`). */
 const MAX_RESULTS_HEIGHT_PX = 360
+const SELECTED_ROW_CLASS = 'command-palette__row--selected'
 
 type Row = { kind: 'command'; command: WorkspaceCommand } | { kind: 'file'; file: PaletteFileMatch }
 
@@ -78,17 +79,22 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
     rowEls[selection]?.scrollIntoView({ block: 'nearest' })
   }
 
+  /** Hover-to-select patches just the previous and new row's class — a mouse sweeping across the
+   * list must not rebuild it on every row, the way arrow-key navigation's `move()` does. */
+  const selectRow = (index: number): void => {
+    if (selection === index) return
+    rowEls[selection]?.classList.remove(SELECTED_ROW_CLASS)
+    selection = index
+    rowEls[index]?.classList.add(SELECTED_ROW_CLASS)
+  }
+
   const commandRow = (row: Row & { kind: 'command' }, index: number): HTMLElement => {
     const shortcut = parsedShortcut(row.command)
     return h(
       'div',
       {
-        class: `command-palette__row${index === selection ? ' command-palette__row--selected' : ''}`,
-        onMouseenter: () => {
-          if (selection === index) return
-          selection = index
-          render()
-        },
+        class: `command-palette__row${index === selection ? ' ' + SELECTED_ROW_CLASS : ''}`,
+        onMouseenter: () => selectRow(index),
         onClick: () => activate(row),
       },
       h('i', { class: 'codicon codicon-terminal command-palette__row-icon' }),
@@ -107,12 +113,8 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
     return h(
       'div',
       {
-        class: `command-palette__row${index === selection ? ' command-palette__row--selected' : ''}`,
-        onMouseenter: () => {
-          if (selection === index) return
-          selection = index
-          render()
-        },
+        class: `command-palette__row${index === selection ? ' ' + SELECTED_ROW_CLASS : ''}`,
+        onMouseenter: () => selectRow(index),
         onClick: () => activate(row),
       },
       h('i', { class: `codicon codicon-${iconFor(row.file.relativePath)} command-palette__row-icon` }),

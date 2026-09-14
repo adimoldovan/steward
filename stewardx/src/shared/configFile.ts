@@ -41,11 +41,11 @@ export function fromReferenceDate(referenceSeconds: number): number {
 }
 
 /**
- * Field-by-field decode, same shape as `decodeConfig.ts:96-148`'s `decodeWorkspace` — that
- * copy is left alone per the brief, but the two must be kept in sync until it is retired.
- * Unlike it, an entry this cannot decode is a load error (a string), not `null` — P5-R7: a
- * dropped row here would delete the workspace from the user's file on the next save, which was
- * safe for Phase 1's read-only use and is not safe once `configFile.ts` writes.
+ * Field-by-field decode (Task 13 retired the Phase 1 `decodeConfig.ts` copy this was kept in
+ * sync with). Unlike that copy, an entry this cannot decode is a load error (a string), not
+ * `null` — P5-R7: a dropped row here would delete the workspace from the user's file on the
+ * next save, which was safe for Phase 1's read-only use and is not safe once `configFile.ts`
+ * writes.
  */
 function decodeWorkspace(raw: unknown, index: number, path: string): Workspace | string {
   const fail = (detail: string): string => `Could not parse ${path}: workspace at index ${index} ${detail}`

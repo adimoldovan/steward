@@ -9,7 +9,7 @@ import {
 import type { StewardXApi } from '../../src/preload/preload.ts'
 import type { ColumnRatios } from '../../src/shared/configStore.ts'
 import type { TabsSnapshot } from '../../src/shared/fileTabs.ts'
-import type { DirectoryEntry, ListResult, WatchSignal } from '../../src/shared/fileSystem.ts'
+import type { DirectoryEntry, WatchSignal } from '../../src/shared/fileSystem.ts'
 import type { MenuChannel } from '../../src/shared/menu.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'

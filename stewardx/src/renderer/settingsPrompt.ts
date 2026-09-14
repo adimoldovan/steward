@@ -213,7 +213,7 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
         {
           class: 'settings-prompt__command-edit',
           type: 'button',
-          title: 'Edit command',
+          title: `Edit ${command.name}`,
           onClick: () => {
             editTarget = index
             renderCommandsSection()
@@ -226,7 +226,7 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
         {
           class: 'settings-prompt__command-delete',
           type: 'button',
-          title: 'Delete command',
+          title: `Delete ${command.name}`,
           onClick: () => {
             commands = removeCommand(commands, index)
             renderCommandsSection()

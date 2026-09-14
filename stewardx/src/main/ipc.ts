@@ -25,7 +25,6 @@ import {
   writeOpenFiles,
   writeSplitRatio,
   writeWordWrap,
-  writeWorkspaces,
 } from './configStore.ts'
 import type { ReadResult } from '../shared/configStore.ts'
 import type { PaletteFileMatch } from '../shared/commandPalette.ts'

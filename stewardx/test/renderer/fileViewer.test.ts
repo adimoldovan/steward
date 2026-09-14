@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { FileViewerView, SPINNER_DELAY_MS, type ViewerDiffEditor, type ViewerEditor } from '../../src/renderer/fileViewer.ts'
+import {
+  DIFF_RELOAD_DEBOUNCE_MS,
+  FileViewerView,
+  SPINNER_DELAY_MS,
+  type ViewerDiffEditor,
+  type ViewerEditor,
+} from '../../src/renderer/fileViewer.ts'
 import type { DiffDisplay } from '../../src/renderer/diffEditor.ts'
 import type { DocumentBuffer, FileDocument } from '../../src/renderer/documents.ts'
 import type { GitDiffResult } from '../../src/shared/gitDiff.ts'
@@ -119,6 +125,7 @@ interface Harness {
   readonly wordWraps: boolean[]
   readonly closeWindowCalls: { count: number }
   readonly revealCalls: Array<[string, string]>
+  readonly copiedText: string[]
   readonly bytesCalls: string[]
   readonly saves: Array<{ path: string; text: string; force: boolean }>
   readonly disposedBuffers: string[]
@@ -142,6 +149,7 @@ function open(options: Options = {}): Harness {
   const wordWraps: boolean[] = []
   const closeWindowCalls = { count: 0 }
   const revealCalls: Array<[string, string]> = []
+  const copiedText: string[] = []
   const bytesCalls: string[] = []
   const saves: Array<{ path: string; text: string; force: boolean }> = []
   disposedBuffers.length = 0
@@ -268,7 +276,7 @@ function open(options: Options = {}): Harness {
       return editor
     },
     createBuffer,
-    copyToClipboard: () => {},
+    copyToClipboard: (text) => copiedText.push(text),
     closeWindow: () => {
       closeWindowCalls.count += 1
     },
@@ -287,6 +295,7 @@ function open(options: Options = {}): Harness {
     wordWraps,
     closeWindowCalls,
     revealCalls,
+    copiedText,
     bytesCalls,
     saves,
     disposedBuffers,
@@ -303,6 +312,11 @@ function open(options: Options = {}): Harness {
 /** Drains every pending microtask, including chained ones, before the next assertion. */
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+/** Real time past a `files:changed`-triggered diff reload's trailing debounce (P4-R16). */
+function tickPastDiffDebounce(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, DIFF_RELOAD_DEBOUNCE_MS + 50))
 }
 
 function titles(view: FileViewerView): string[] {
@@ -1281,6 +1295,27 @@ describe('FileViewerView diff tabs', () => {
     expect(h.saves).toEqual([])
   })
 
+  // Phase 4 follow-up (P4-R16 area): Copy Path on a diff tab used to put the tab's raw
+  // `stewardx-diff:` key on the clipboard — silently wrong rather than inert, since it looks like a
+  // path. It must resolve to the real file path, the same way `absolutePathFor` already does for a
+  // renamed-tab close.
+  it('Copy Path on a diff tab copies the real file path, not the stewardx-diff: url', async () => {
+    const h = open({ status: oneUnstaged, diff: () => Promise.resolve(loadedDiff) })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+
+    const tab = h.view.el.querySelector('.tab')
+    tab?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+    const copyPath = [...document.querySelectorAll('.file-tree-menu__item')].find(
+      (el) => el.textContent === 'Copy Path',
+    )
+    if (!(copyPath instanceof HTMLElement)) throw new Error('no Copy Path')
+    copyPath.click()
+
+    expect(h.copiedText).toEqual(['/root/src/a.ts'])
+  })
+
   it('shows the loading pane until the read lands, and the editor after', async () => {
     const pending = deferred<GitDiffResult>()
     const h = open({ status: oneUnstaged, diff: () => pending.promise })
@@ -1313,13 +1348,30 @@ describe('FileViewerView diff tabs', () => {
     await tick()
 
     h.fireChanged('w1', { paths: null, treeChanged: false })
-    await tick()
+    await tickPastDiffDebounce()
     expect(h.view.el.querySelector('.viewer-loading')).toBeNull()
     expect(h.diffEditors[0]?.shown?.original.text).toBe('old')
 
     second.resolve({ ...loadedDiff, original: { title: 'HEAD', text: 'older' } })
     await tick()
     expect(h.diffEditors[0]?.shown?.original.text).toBe('older')
+  })
+
+  // P4-R16: git rewrites `.git/` on every operation, so a burst of `files:changed` — a rebase,
+  // say — must not spend a `git status` (and a `git diff`) per signal on an open diff.
+  it('coalesces a files:changed burst on an open diff into one reload', async () => {
+    const h = open({ status: oneUnstaged, diff: () => Promise.resolve(loadedDiff) })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    expect(h.statusCalls).toEqual(['w1'])
+
+    h.fireChanged('w1', { paths: null, treeChanged: false })
+    h.fireChanged('w1', { paths: null, treeChanged: false })
+    h.fireChanged('w1', { paths: null, treeChanged: false })
+    await tickPastDiffDebounce()
+
+    expect(h.statusCalls).toEqual(['w1', 'w1'])
   })
 
   /** The other half of the same rule: a different source is a different diff, so it starts empty. */
@@ -1380,7 +1432,7 @@ describe('FileViewerView diff tabs', () => {
 
     renamed = true
     h.fireChanged('w1', { paths: null, treeChanged: false })
-    await tick()
+    await tickPastDiffDebounce()
     expect(h.statusCalls).toEqual(['w1', 'w1'])
     expect(h.diffCalls[1]?.status).toEqual(entry({ kind: 'renamed', originalPath: 'src/was.ts' }))
   })

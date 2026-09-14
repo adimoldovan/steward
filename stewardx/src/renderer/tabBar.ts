@@ -12,6 +12,9 @@ export interface TabBarCallbacks {
   /** Close Others / Close All, which go through the bulk queue rather than one close at a time. */
   readonly onCloseMany: (urls: readonly string[]) => void
   readonly onReveal: (url: string) => void
+  /** `url` for a diff tab is its `stewardx-diff:` key, not a path — resolving it to the real file
+   * path (or leaving a file tab's own url alone) is the caller's job, same as `onReveal`'s. */
+  readonly onCopyPath: (url: string) => void
   readonly copyToClipboard: (text: string) => void
 }
 
@@ -130,7 +133,7 @@ export class TabBarView implements View {
       { label: 'Close', run: () => this.callbacks.onClose(url) },
       { label: 'Close Others', run: () => this.callbacks.onCloseMany(openURLs.filter((other) => other !== url)) },
       { label: 'Close All', run: () => this.callbacks.onCloseMany(openURLs) },
-      { label: 'Copy Path', run: () => this.callbacks.copyToClipboard(url) },
+      { label: 'Copy Path', run: () => this.callbacks.onCopyPath(url) },
       { label: 'Copy Name', run: () => this.callbacks.copyToClipboard(displayName(url)) },
       { label: 'Reveal in Finder', run: () => this.callbacks.onReveal(url) },
     ]

@@ -44,6 +44,8 @@ import type { Workspace } from '../shared/workspace.ts'
 
 /** `DelayedProgressView.swift:11` — nothing at all for this long, then a spinner (survey-viewer §1.5). */
 export const SPINNER_DELAY_MS = 400
+/** P4-R16: matches `changedFiles.ts`'s `DEBOUNCE_MS` for the same `files:changed` burst. */
+export const DIFF_RELOAD_DEBOUNCE_MS = 150
 
 /**
  * The extensions the preview draws itself, and the type each blob is labelled with. Steward routed
@@ -252,6 +254,10 @@ export class FileViewerView implements View {
   private diffResult: GitDiffResult | null = null
   private diffSource: string | null = null
   private diffGeneration = 0
+  /** P4-R16: git rewrites `.git/` on every operation, so an open diff can see a `files:changed`
+   * burst — a rebase, say — spend one to three git calls per batch. Trailing-debounced the same
+   * 150ms `ChangedFilesView` uses; a direct `openDiff`/tab-activation reload stays immediate. */
+  private diffReloadTimer: ReturnType<typeof setTimeout> | null = null
 
   /**
    * The current selection's stat, and only the current selection's — one answer, replaced, never a
@@ -280,6 +286,9 @@ export class FileViewerView implements View {
       onClose: (url) => this.requestCloseTab(url),
       onCloseMany: (urls) => this.requestCloseTabs(urls),
       onReveal: (url) => this.reveal(url),
+      // A diff tab's url is its `stewardx-diff:` key, not a path — resolve it to the real file
+      // path first, the same way `absolutePathFor` already does for closing a renamed tab.
+      onCopyPath: (url) => this.copyToClipboard(this.absolutePathFor(url) ?? url),
       copyToClipboard: (text) => this.copyToClipboard(text),
     })
     this.el.append(this.tabBar.el, this.bodyEl)
@@ -290,7 +299,7 @@ export class FileViewerView implements View {
       window.stewardx.files.onChanged((workspaceID, signal) => {
         // Deliberately every batch, not only a tree-changing one: the stat this re-runs is what
         // notices a file deleted out from under an open tab.
-        if (workspaceID === this.workspace?.id) this.refreshStat()
+        if (workspaceID === this.workspace?.id) this.scheduleStatRefresh()
         // The one listener every store shares: a per-store subscription would grow with the number
         // of workspaces visited and fan every batch out across all of them.
         this.stores.get(workspaceID)?.reconcile(signal)
@@ -461,6 +470,7 @@ export class FileViewerView implements View {
 
   dispose(): void {
     this.disposed = true
+    if (this.diffReloadTimer !== null) clearTimeout(this.diffReloadTimer)
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
     this.storeUnsubscribe?.()
@@ -622,6 +632,21 @@ export class FileViewerView implements View {
    * Re-runs the selection's stat and renders. Called on every selection change and on every change
    * batch — never memoised per tab, which is the whole point of Steward's `changeToken`.
    */
+  /** `refreshStat` for a `files:changed` batch: immediate for a plain file (one cheap `pathKind`
+   * stat), trailing-debounced for an open diff (up to a `git status` and a `git diff` per call). */
+  private scheduleStatRefresh(): void {
+    const path = this.tabs.active
+    if (path === null || !isDiffTab(path)) {
+      this.refreshStat()
+      return
+    }
+    if (this.diffReloadTimer !== null) clearTimeout(this.diffReloadTimer)
+    this.diffReloadTimer = setTimeout(() => {
+      this.diffReloadTimer = null
+      this.refreshStat()
+    }, DIFF_RELOAD_DEBOUNCE_MS)
+  }
+
   private refreshStat(): void {
     const path = this.tabs.active
     const workspaceID = this.workspace?.id ?? null

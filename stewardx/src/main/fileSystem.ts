@@ -3,7 +3,7 @@ import { watch } from 'node:fs'
 import { open, readdir, readFile, realpath, rename, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { isWithin, relativeTo } from '../shared/filePath.ts'
-import type { DirectoryEntry, FileContents, ListResult, PathKind, WatchSignal, WriteResult } from '../shared/fileSystem.ts'
+import type { DirectoryEntry, FileContents, PathKind, WatchSignal, WriteResult } from '../shared/fileSystem.ts'
 import { DEFAULT_IGNORED_NAMES, extensionOf, MAX_EDITABLE_BYTES } from '../shared/fileTree.ts'
 /** `data.prefix(8192).contains(0)` (survey §1). */
 const SNIFF_BYTES = 8192

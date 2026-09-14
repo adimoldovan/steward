@@ -66,8 +66,13 @@ void app.whenReady().then(async () => {
           if (channel === 'menu:toggleWordWrap') void writeWordWrap(checked)
           const target = clickedIn instanceof BrowserWindow ? clickedIn : BrowserWindow.getAllWindows()[0]
           // Handled entirely here: unlike the toggles above, the renderer has nothing to apply.
+          // `reimportFromSteward` reports every failure it recognizes with its own dialog; the
+          // catch here is only for `showMessageBox` itself rejecting, or an unexpected throw —
+          // otherwise the failure would be a silent unhandled rejection in the main process.
           if (channel === 'menu:reimportFromSteward') {
-            void reimportFromSteward(dialog, target)
+            void reimportFromSteward(dialog, target).catch((error: unknown) => {
+              dialog.showErrorBox('Re-import failed', error instanceof Error ? error.message : String(error))
+            })
             return
           }
           if (channel === 'menu:addWorkspace') {

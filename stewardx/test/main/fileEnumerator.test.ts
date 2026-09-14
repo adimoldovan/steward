@@ -1,8 +1,18 @@
-import { execFileSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// Real spawns for every other test in this file; only the two guard tests below override this
+// with `mockReturnValueOnce` for one call, so they get a scriptable fake child instead of a real
+// process — the two guards they pin are unreachable by any real `rg`/`git ls-files` output.
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>()
+  return { ...actual, spawn: vi.fn(actual.spawn) }
+})
+
+import { execFileSync, spawn } from 'node:child_process'
 import { findExecutable, NATIVE_WALK_IGNORED_NAMES, nativeWalk, scan, type ScanTools } from '../../src/main/fileEnumerator.ts'
 import { activityKey, activityLog } from '../../src/main/activityLog.ts'
 import { GIT } from '../../src/main/git.ts'
@@ -282,5 +292,48 @@ describe('scan — subprocess tiers do not hang', () => {
     const matches = await scan(root, tools({ ripgrep: rg, timeoutMs: 150 }))
     expect(Date.now() - start).toBeLessThan(2_000)
     expect(matches.map((m) => m.relativePath)).toEqual(['native-fallback.txt'])
+  })
+})
+
+describe('nulSeparatedOutput — guards unreachable by real tools (P5-R45)', () => {
+  it('drops zero-length entries produced by consecutive NUL separators', async () => {
+    const rg = await stub('rg', ['', 'a.txt', '', 'b.txt'])
+    const matches = await scan(root, tools({ ripgrep: rg }))
+    expect(matches.map((m) => m.relativePath)).toEqual(['a.txt', 'b.txt'])
+  })
+
+  /** A scriptable stand-in for a `ChildProcess`, so a straggler event or a hang can be driven by hand. */
+  function fakeChild(): { stdout: EventEmitter; exitCode: number | null; kill: ReturnType<typeof vi.fn> } & EventEmitter {
+    const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; exitCode: number | null; kill: ReturnType<typeof vi.fn> }
+    child.stdout = new EventEmitter()
+    child.exitCode = null
+    child.kill = vi.fn()
+    return child
+  }
+
+  it('ignores a straggler `data` event that lands after truncation already resolved, instead of re-killing', async () => {
+    const child = fakeChild()
+    vi.mocked(spawn).mockReturnValueOnce(child as never)
+    const p = scan(root, tools({ ripgrep: '/bin/true', limit: 3 }))
+    child.stdout.emit('data', Buffer.from('a.txt\0b.txt\0c.txt\0'))
+    const matches = await p
+    expect(matches.map((m) => m.relativePath)).toEqual(['a.txt', 'b.txt', 'c.txt'])
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.stdout.emit('data', Buffer.from('d.txt\0'))
+    expect(child.kill).toHaveBeenCalledTimes(1)
+  })
+
+  it('kills the hung tool when timeoutMs fires, not just resolves null and abandons it', async () => {
+    const child = fakeChild()
+    vi.mocked(spawn).mockReturnValueOnce(child as never)
+    vi.useFakeTimers()
+    try {
+      const p = scan(root, tools({ ripgrep: '/bin/true', limit: 3, timeoutMs: 100 }))
+      await vi.advanceTimersByTimeAsync(100)
+      await p
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(child.kill).toHaveBeenCalledWith('SIGTERM')
   })
 })

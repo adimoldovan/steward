@@ -135,10 +135,12 @@ function headers(): string[] {
   return [...document.querySelectorAll('.command-palette__header')].map((el) => el.textContent ?? '')
 }
 
+function paletteRows(): HTMLElement[] {
+  return [...document.querySelectorAll('.command-palette__row')] as HTMLElement[]
+}
+
 function selectedIndex(): number {
-  return [...document.querySelectorAll('.command-palette__row')].findIndex((el) =>
-    el.classList.contains('command-palette__row--selected'),
-  )
+  return paletteRows().findIndex((el) => el.classList.contains('command-palette__row--selected'))
 }
 
 function field(): HTMLInputElement {
@@ -222,6 +224,27 @@ describe('openCommandPalette', () => {
     expect(selectedIndex()).toBe(1)
     press('ArrowDown')
     expect(selectedIndex()).toBe(1)
+  })
+
+  // Task 9b, parked: hovering used to call the same full `render()` a keystroke does, rebuilding
+  // every row element on each mouse move across the list. Pinning it against DOM node identity,
+  // not just `selectedIndex()`, is the point — a regressed hover handler could still move the
+  // class to the right row while replacing every element to do it.
+  it('hovering a row toggles the selected class on the existing elements, without rebuilding the list', async () => {
+    vi.stubGlobal('stewardx', stubApi())
+    const ws = workspace({ commands: [command('a', 'echo a'), command('b', 'echo b')] })
+
+    openCommandPalette(ws, { onOpenFile: () => {}, onClose: () => {} })
+    await tick()
+    const before = paletteRows()
+    expect(selectedIndex()).toBe(0)
+
+    before[1]!.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
+
+    expect(selectedIndex()).toBe(1)
+    const after = paletteRows()
+    expect(after[0]).toBe(before[0])
+    expect(after[1]).toBe(before[1])
   })
 
   it('resets the highlight to row 0 on every keystroke, not just when the palette opens', async () => {
