@@ -12,7 +12,7 @@ export function removalMessage(list: readonly Workspace[], id: string): string |
   const worktrees = idsToRemove(list, id).size - 1
   const subject =
     worktrees === 0 ? '' : worktrees === 1 ? ' and its worktree' : ` and its ${worktrees} worktrees`
-  return `Remove workspace "${workspace.name}"${subject} from StewardX?`
+  return `Remove workspace “${workspace.name}”${subject} from StewardX?`
 }
 
 /**
@@ -31,7 +31,7 @@ export async function confirmRemoveWorkspace(
   const options = {
     type: 'warning' as const,
     message,
-    detail: 'This closes its sessions and open tabs. The folders, files, and any git worktrees stay on disk.',
+    detail: 'This closes the running sessions and open tabs. The folders, files, and any git worktrees stay on disk.',
     buttons: ['Remove', 'Cancel'],
     defaultId: 1,
     cancelId: 1,

@@ -29,8 +29,8 @@ export async function buildDiff(
   // 128 (a rev:path side that doesn't resolve — e.g. a stale rename whose recorded originalPath no
   // longer exists in HEAD) is handed straight to the side reads below rather than treated as a
   // failure here, so it lands on the same "missing on a side is empty, not an error" rule every
-  // `git show` 128 already follows (Ruling: review finding 10). Binary detection only matters when
-  // both blobs actually exist, so skipping it in this case loses nothing.
+  // `git show` 128 already follows. Binary detection only matters when both blobs actually exist,
+  // so skipping it in this case loses nothing.
   if (numstat.status !== 128) {
     const noIndex = plan.numstatArgs.includes('--no-index')
     // `--no-index` reports 1 (not 0) whenever the two sides differ, which is the common case here —
@@ -77,8 +77,8 @@ interface DiffPlan {
 
 /**
  * One branch per row of Ruling P4-R1's table, plus `conflicted` — a row the table doesn't carry at
- * all, added per review finding 1: an unmerged path has no stage-0 index entry, so treating it like
- * an ordinary unstaged file (`git show :./<path>`) always exits 128 and renders the whole worktree
+ * all: an unmerged path has no stage-0 index entry, so treating it like an ordinary unstaged file
+ * (`git show :./<path>`) always exits 128 and renders the whole worktree
  * file, conflict markers included, as a fresh addition. Reading stage 2 ("ours", the current branch's
  * content going into the merge) as the original instead gives a real diff against the merge result.
  *

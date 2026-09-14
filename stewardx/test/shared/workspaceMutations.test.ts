@@ -3,7 +3,6 @@ import { displayOrder } from '../../src/shared/grouping.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 import {
   add,
-  addWorktree,
   archive,
   idsToRemove,
   moveRoots,
@@ -51,56 +50,6 @@ describe('add', () => {
   it('refuses an id already in the list rather than writing a file the next load will reject', () => {
     const list = [workspace({ id: 'a' })]
     expect(add(list, workspace({ id: 'a', name: 'Second' }))).toBeNull()
-  })
-})
-
-describe('addWorktree', () => {
-  // P5-R17, as for `add`: a double-submit of one Create click must not duplicate the id.
-  it('refuses an id already in the list', () => {
-    const list = [workspace({ id: 'a' }), workspace({ id: 'a1', parentID: 'a' })]
-    expect(addWorktree(list, workspace({ id: 'a1', parentID: 'a' }))).toBeNull()
-  })
-
-  // testAddWorktreeGroupsAfterParent
-  it('inserts right after the parent', () => {
-    const list = [workspace({ id: 'a' }), workspace({ id: 'b' })]
-    const result = addWorktree(list, workspace({ id: 'a1', parentID: 'a' }))
-    expect(ids(result)).toEqual(['a', 'a1', 'b'])
-  })
-
-  // survey-store §7 item 10: the naive port's mistake is appending at the end.
-  it('inserts past the parent\'s last existing child, not after the parent and not at the end', () => {
-    const list = [
-      workspace({ id: 'a' }),
-      workspace({ id: 'a1', parentID: 'a' }),
-      workspace({ id: 'a2', parentID: 'a' }),
-      workspace({ id: 'b' }),
-      workspace({ id: 'c' }),
-    ]
-    const result = addWorktree(list, workspace({ id: 'a3', parentID: 'a' }))
-    expect(ids(result)).toEqual(['a', 'a1', 'a2', 'a3', 'b', 'c'])
-  })
-
-  // The loop counts every child at that position, archived ones included.
-  it('counts an archived child as part of the parent\'s block', () => {
-    const list = [
-      workspace({ id: 'a' }),
-      workspace({ id: 'a1', parentID: 'a', archivedAt: 100 }),
-      workspace({ id: 'b' }),
-    ]
-    const result = addWorktree(list, workspace({ id: 'a2', parentID: 'a' }))
-    expect(ids(result)).toEqual(['a', 'a1', 'a2', 'b'])
-  })
-
-  // testAddWorktreeIgnoresUnknownParent
-  it('returns null for a parentID naming a workspace not in the list', () => {
-    const list = [workspace({ id: 'a' })]
-    expect(addWorktree(list, workspace({ id: 'x', parentID: 'nope' }))).toBeNull()
-  })
-
-  it('returns null when parentID is null', () => {
-    const list = [workspace({ id: 'a' })]
-    expect(addWorktree(list, workspace({ id: 'x', parentID: null }))).toBeNull()
   })
 })
 

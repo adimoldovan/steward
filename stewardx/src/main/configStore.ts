@@ -177,12 +177,6 @@ export function mutateWorkspacesDetailed(
   })
 }
 
-export function writeWorkspaces(
-  workspaces: readonly Workspace[],
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  return configQueue.run(() => writeWorkspacesUnqueued(workspaces))
-}
-
 /**
  * P5-R10: no cached document, no `loadError` field — every write re-reads and re-parses, and
  * that parse is `canMutate`. P5-R3: a parse failure writes nothing and reports the error.

@@ -137,7 +137,7 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
           'div',
           { class: 'command-palette__empty' },
           query.trim() === ''
-            ? 'No commands yet — add one in workspaces.json. Start typing to search files, too.'
+            ? 'No commands — add one with +. Start typing to search files, too.'
             : 'No matching commands or files.',
         ),
       )

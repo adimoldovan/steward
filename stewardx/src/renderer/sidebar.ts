@@ -140,9 +140,9 @@ export class SidebarView implements View {
     this.reconcileSelection()
     this.rebuild()
     // The selected workspace's own fields can have changed underneath its unchanged id — a
-    // command added through the bar's own "+" (task 10b fix round 1, finding 2) is the case that
-    // surfaced this, but any edit qualifies. `reconcileSelection` already cleared `selection` when
-    // the workspace is gone or archived, so this only re-fires for one that still resolves.
+    // command added through the bar's own "+" is the case that surfaced this, but any edit
+    // qualifies. `reconcileSelection` already cleared `selection` when the workspace is gone or
+    // archived, so this only re-fires for one that still resolves.
     if (this.selection !== null) {
       const fresh = this.workspaces.find((workspace) => workspace.id === this.selection)
       if (fresh !== undefined) this.onSelect(fresh)
@@ -488,9 +488,9 @@ export class SidebarView implements View {
         remoteCommand: workspace.remoteCommand ?? '',
         commands: commandList(workspace),
       },
-      // IMPORTANT 4 (task 7b review): a plain worktree shares its parent's folder and depends on
-      // Claude session pinning, which a remote prefix breaks — the sheet must not offer a way to set
-      // one by hand when `setWorkspaceSettings`'s own cascade goes out of its way to skip it.
+      // A plain worktree shares its parent's folder and depends on Claude session pinning, which a
+      // remote prefix breaks — the sheet must not offer a way to set one by hand when
+      // `setWorkspaceSettings`'s own cascade goes out of its way to skip it.
       showRemoteCommand: !workspace.plainWorktree,
       onCommit: (values) => {
         this.mutate({

@@ -3,7 +3,7 @@ import { isArchived, type Workspace } from '../shared/workspace.ts'
 import type { Mutation } from '../shared/workspaceMutate.ts'
 
 /**
- * `View ▸ Archived Worktrees…` — a modal over the sidebar, as Steward's is (survey §4), not an
+ * `View ▸ Show Archived Worktrees` — a modal over the sidebar, as Steward's is (survey §4), not an
  * inline section. Unarchive and Remove are both config-only: P5-R20 drops Steward's permanent
  * delete and its one-week purge, so there is no retention caption to show and nothing here runs
  * `git worktree remove`.

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   UNIX_EPOCH_TO_REFERENCE_DATE,
-  fromReferenceDate,
   parseConfig,
   serializeConfig,
   toReferenceDate,
@@ -684,20 +683,10 @@ describe('the reference-date codec (P5-R2)', () => {
     expect(toReferenceDate(978_307_200_000)).toBe(0)
   })
 
-  it('converts a known reference-seconds value back to Unix ms', () => {
-    expect(fromReferenceDate(0)).toBe(978_307_200_000)
-  })
-
-  // finding 13: both fixed points above sit on the reference epoch, where the additive
-  // constant is the entire answer — a constant-only stub or a sign flip on the OTHER term
-  // would still pass them. A fixed point away from zero pins the non-constant half too.
-  it('converts a fixed point well away from the reference epoch, in both directions', () => {
+  // Both fixed points above sit on the reference epoch, where the additive constant is the entire
+  // answer — a constant-only stub or a sign flip on the offset would still pass them. A fixed point
+  // away from zero pins the non-constant half too.
+  it('converts a fixed point well away from the reference epoch', () => {
     expect(toReferenceDate(1_078_307_200_000)).toBe(100_000_000)
-    expect(fromReferenceDate(100_000_000)).toBe(1_078_307_200_000)
-  })
-
-  it('round-trips unix milliseconds through the reference-date codec', () => {
-    const now = Date.now()
-    expect(fromReferenceDate(toReferenceDate(now))).toBeCloseTo(now, 6)
   })
 })

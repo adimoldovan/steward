@@ -1,10 +1,7 @@
 import { names } from '../shared/grouping.ts'
-import { WORK_STATUS_LABEL } from '../shared/status.ts'
+import { WORK_STATUS_LABEL, WORK_STATUSES } from '../shared/status.ts'
 import { resolvedGroup, rootWorkspaces, type WorkStatus, type Workspace } from '../shared/workspace.ts'
 import type { MenuEntry } from './fileTreeMenu.ts'
-
-/** `WorkStatus.allCases` (`Workspace.swift:493-496`), in menu order. */
-const WORK_STATUSES: readonly WorkStatus[] = ['waitingForAuthorReply', 'waitingForCI', 'workOnItLater']
 
 /**
  * The two row menus and the Group submenu, as values. Steward builds a structurally different menu

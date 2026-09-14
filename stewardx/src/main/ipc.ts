@@ -380,11 +380,11 @@ export function registerHandlers(
   })
   // The three sidebar-row "jump out to another app" actions Steward puts in its toolbar and
   // StewardX puts in the row menu instead (no toolbar): fire-and-forget, a failure reported from
-  // main via `dialog.showMessageBox` (ruling P5-R71). VS Code and iTerm2 spawn directly and are
-  // never logged (ruling P5-R67): they pass no `attributedTo`, which is what *keeps* a run out of
-  // the Activity pane (`runGit`'s default `attributedTo` is `cwd`, not "off"). Open on GitHub is
-  // the opposite: `repoURL` runs `git remote get-url origin` through `runGit` with no override, so
-  // it attributes to its own `cwd` and *is* logged, on purpose (ruling P5-R72).
+  // main via `dialog.showMessageBox` (ruling P5-R71). VS Code and iTerm2 spawn directly with
+  // `node:child_process.spawn` (`externalApps.ts`) and never reach `runGit` at all, so they never
+  // reach the Activity pane. Open on GitHub is the opposite: `repoURL` runs `git remote get-url
+  // origin` through `runGit` with no override, so it attributes to its own `cwd` and *is* logged,
+  // on purpose (ruling P5-R72).
   const launchChannels = [
     ['external:openInVSCode', launchers.openInVSCode],
     ['external:openInITerm', launchers.openInITerm],

@@ -32,33 +32,41 @@ function helpText(command: WorkspaceCommand): string {
 export class CommandBarView implements View {
   readonly el: HTMLElement
   private readonly stripEl: HTMLElement
+  private readonly addButtonEl: HTMLButtonElement
+  private onOpenSettings: ((event: MouseEvent) => void) | null
 
   constructor(
     commands: readonly WorkspaceCommand[],
     private readonly options: CommandBarOptions,
   ) {
+    this.onOpenSettings = options.onOpenSettings
     this.stripEl = h('div', { class: 'command-bar__strip' })
     const scrollEl = h('div', { class: 'command-bar__scroll' }, this.stripEl)
-    const addButtonEl = h(
+    this.addButtonEl = h(
       'button',
       {
         class: 'command-bar__add',
         type: 'button',
         title: 'Manage commands in workspace settings',
         'aria-label': 'Manage commands',
-        disabled: options.onOpenSettings === null,
-        onClick: onlyMouse((event) => this.options.onOpenSettings?.(event)),
+        disabled: this.onOpenSettings === null,
+        onClick: onlyMouse((event) => this.onOpenSettings?.(event)),
       },
       '+',
-    )
-    this.el = h('div', { class: 'command-bar' }, scrollEl, addButtonEl)
+    ) as HTMLButtonElement
+    this.el = h('div', { class: 'command-bar' }, scrollEl, this.addButtonEl)
     this.update(commands)
   }
 
   /** Rebuilds the strip from `commands` — the constructor's own first render, and
    * `WorkspacePanesView.show()`'s re-render for a workspace whose commands changed underneath an
-   * unchanged id (task 10b fix round 1, finding 2). */
-  update(commands: readonly WorkspaceCommand[]): void {
+   * unchanged id. Passing `onOpenSettings` also refreshes the "+"'s handler and disabled state,
+   * for the same re-show: the id is unchanged but the workspace object or `canMutate()` may not be. */
+  update(commands: readonly WorkspaceCommand[], onOpenSettings?: ((event: MouseEvent) => void) | null): void {
+    if (onOpenSettings !== undefined) {
+      this.onOpenSettings = onOpenSettings
+      this.addButtonEl.disabled = onOpenSettings === null
+    }
     if (commands.length === 0) {
       this.stripEl.replaceChildren(h('div', { class: 'command-bar__empty' }, 'No commands — add one with +'))
       return

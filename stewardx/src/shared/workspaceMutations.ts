@@ -1,7 +1,8 @@
 /**
  * Every mutation of the workspace array, ported from `Steward/Stores/WorkspaceStore.swift`'s
- * mutators (survey-store §2). Pure: no disk, no Electron, no IPC. The caller (`writeWorkspaces`,
- * `src/main/configStore.ts`) writes the returned array through; it is not imported here.
+ * mutators (survey-store §2). Pure: no disk, no Electron, no IPC. The caller
+ * (`mutateWorkspacesDetailed`, `src/main/configStore.ts`) writes the returned array through; it is
+ * not imported here.
  *
  * Refusal convention: a mutation Steward would no-op on returns `null`, never the input array
  * unchanged — a caller writing `null` writes nothing at all, which is the only way to reproduce
@@ -27,23 +28,6 @@ import {
 export function add(list: readonly Workspace[], workspace: Workspace): Workspace[] | null {
   if (list.some((w) => w.id === workspace.id)) return null
   return [...list, workspace]
-}
-
-/** Index just past the parent and any worktrees already grouped under it. */
-function insertionIndexForChild(list: readonly Workspace[], parentIndex: number, parentID: string): number {
-  let index = parentIndex + 1
-  while (index < list.length && list[index]?.parentID === parentID) index += 1
-  return index
-}
-
-export function addWorktree(list: readonly Workspace[], workspace: Workspace): Workspace[] | null {
-  const parentID = workspace.parentID
-  if (parentID === null) return null
-  if (list.some((w) => w.id === workspace.id)) return null
-  const parentIndex = list.findIndex((w) => w.id === parentID)
-  if (parentIndex === -1) return null
-  const index = insertionIndexForChild(list, parentIndex, parentID)
-  return [...list.slice(0, index), workspace, ...list.slice(index)]
 }
 
 /**
@@ -169,7 +153,7 @@ export interface SettingsOutcome {
    * The target's own id when either resolved setting changed, plus any cascaded worktree children
    * whose resolved remote command changed. Task 7b evicts these. The cascade stays remote-only — a
    * `claudeCommand`-only edit never touches a child — because it exists for fact 7 specifically, the
-   * remote prefix, not for `claudeCommand` in general (controller ruling B, task 7b review).
+   * remote prefix, not for `claudeCommand` in general.
    */
   changedIDs: string[]
 }
@@ -210,7 +194,8 @@ export function setWorkspaceSettings(
   const next = list.map((w, i) => (i === index ? { ...w, claudeCommand, remoteCommand } : w))
   if (remoteCommand === previousRemote) {
     // No remote-command cascade to run, but the target itself still needs evicting when only
-    // `claudeCommand` moved — `changedIDs: []` here was the gap the controller ruled BUG 1 on.
+    // `claudeCommand` moved — an empty `changedIDs` here would leave that edit unapplied to the
+    // running session.
     return { list: next, changedIDs: claudeCommand === previousClaude ? [] : [id] }
   }
 

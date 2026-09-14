@@ -119,4 +119,59 @@ describe('WorkspacePanesView', () => {
     expect(document.querySelector('.workspace-panes__shell-side')).toBe(shellSideBefore)
     panes.dispose()
   })
+
+  // MUTATION: reading the `workspace` parameter `show()` closed over — instead of `this.workspace`
+  // — at click time leaves this red. A same-id re-show (the shape a `config:changed` after an edit
+  // produces) must hand both callbacks the *new* object, not the one from the original mount.
+  it('runs a command against the workspace from the latest same-id re-show, not the mount', () => {
+    vi.stubGlobal('stewardx', stubApi())
+    const write = vi.fn()
+    ;(window.stewardx.terminals as unknown as { write: typeof write }).write = write
+    const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true })
+    document.body.append(panes.el)
+    panes.show(workspace({ path: '/code/steward' }))
+
+    panes.show(workspace({ path: '/code/steward-renamed' }))
+    document.querySelector('.command-bar__command')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(write.mock.calls[0]![1] as string).toContain('/code/steward-renamed')
+    expect(write.mock.calls[0]![1] as string).not.toContain('/code/steward\'')
+    panes.dispose()
+  })
+
+  // Same defect, the settings half: the "+"'s prompt must seed from the edited workspace, not the
+  // pre-edit one the bar was first mounted with — the exact data-loss path the review found.
+  it('opens settings for the workspace from the latest same-id re-show, not the mount', () => {
+    vi.stubGlobal('stewardx', stubApi())
+    const onOpenSettings = vi.fn()
+    const panes = new WorkspacePanesView({ onOpenSettings, canMutate: () => true })
+    document.body.append(panes.el)
+    panes.show(workspace({ claudeCommand: 'claude' }))
+
+    panes.show(workspace({ claudeCommand: 'claude --resume' }))
+    document.querySelector('.command-bar__add')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+
+    expect(onOpenSettings).toHaveBeenCalledTimes(1)
+    expect(onOpenSettings.mock.calls[0]![0]).toMatchObject({ claudeCommand: 'claude --resume' })
+    panes.dispose()
+  })
+
+  // MUTATION: leaving the early-return path's `commandBar.update()` call at one argument (dropping
+  // the re-evaluated `openSettingsHandler()`) leaves this red — the "+" stays enabled after
+  // `canMutate()` flips false under an unchanged id, the same bug the row menus rule out elsewhere.
+  it('disables the "+" on a same-id re-show once canMutate() turns false', () => {
+    vi.stubGlobal('stewardx', stubApi())
+    let mutable = true
+    const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => mutable })
+    document.body.append(panes.el)
+    panes.show(workspace())
+    expect((document.querySelector('.command-bar__add') as HTMLButtonElement).disabled).toBe(false)
+
+    mutable = false
+    panes.show(workspace())
+
+    expect((document.querySelector('.command-bar__add') as HTMLButtonElement).disabled).toBe(true)
+    panes.dispose()
+  })
 })

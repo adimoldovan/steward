@@ -29,7 +29,7 @@ function matches(shortcut: CommandShortcut, event: KeyboardEvent): boolean {
 
 /** Whether `event` is exactly ⌘ plus `key` and nothing else — the ⌘K palette toggle's own check
  * (`main.ts`), scoped to the same bare-command modifier set `BARE_COMMAND_RESERVED_KEYS` reserves
- * `k` under (R33), so ⇧⌘K no longer collides with a command bound to it (task 9b defect). */
+ * `k` under (R33), so ⇧⌘K no longer collides with a command bound to it. */
 export function isBareCommandKeydown(event: KeyboardEvent, key: string): boolean {
   return (
     isBareCommand({ command: event.metaKey, control: event.ctrlKey, option: event.altKey, shift: event.shiftKey }) &&
@@ -53,8 +53,8 @@ function overlayOpen(): boolean {
  * (`main.ts`), not one hidden control per command (P5-R59, Steward has no such need). Only a
  * command whose shortcut parses is bound; two sharing one shortcut resolve first-match-by-position,
  * deterministically (10a's duplicate check keeps that to a hand-edited config only). Returns an
- * unbinder that `main.ts` discards on purpose (task 10b review, F8): it is bound once at init and
- * lives for the app's lifetime, with no per-workspace-switch teardown to get wrong — kept for
+ * unbinder that `main.ts` discards on purpose: it is bound once at init and lives for the app's
+ * lifetime, with no per-workspace-switch teardown to get wrong — kept for
  * symmetry with the `disposers` pattern elsewhere, not because anything calls it.
  */
 export function bindCommandShortcuts(getWorkspace: () => Workspace | null): () => void {

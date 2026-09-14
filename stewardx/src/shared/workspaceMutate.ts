@@ -6,7 +6,6 @@
  */
 import {
   add,
-  addWorktree,
   archive,
   idsToRemove,
   moveRoots,
@@ -19,11 +18,11 @@ import {
   unarchive,
   type WorkspaceSettingsPatch,
 } from './workspaceMutations.ts'
+import { WORK_STATUSES } from './status.ts'
 import type { Workspace, WorkspaceCommand, WorkStatus } from './workspace.ts'
 
 export type Mutation =
   | { op: 'add'; workspace: Workspace }
-  | { op: 'addWorktree'; workspace: Workspace }
   | { op: 'remove'; ids: string[] }
   | { op: 'moveRoots'; ids: string[]; beforeID: string | null; group: string | null }
   | { op: 'setGroup'; id: string; group: string | null }
@@ -43,8 +42,6 @@ function isNullableString(value: unknown): value is string | null {
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === 'string')
 }
-
-const WORK_STATUSES: readonly WorkStatus[] = ['waitingForAuthorReply', 'waitingForCI', 'workOnItLater']
 
 function isWorkStatus(value: unknown): value is WorkStatus {
   return typeof value === 'string' && (WORK_STATUSES as readonly string[]).includes(value)
@@ -106,8 +103,6 @@ export function validateMutation(payload: unknown): Mutation | null {
   switch (candidate.op) {
     case 'add':
       return isWorkspace(candidate.workspace) ? { op: 'add', workspace: candidate.workspace } : null
-    case 'addWorktree':
-      return isWorkspace(candidate.workspace) ? { op: 'addWorktree', workspace: candidate.workspace } : null
     case 'remove':
       return isStringArray(candidate.ids) ? { op: 'remove', ids: candidate.ids } : null
     case 'moveRoots':
@@ -165,10 +160,6 @@ export function applyMutationDetailed(
   switch (mutation.op) {
     case 'add': {
       const next = add(list, mutation.workspace)
-      return next === null ? null : { list: next }
-    }
-    case 'addWorktree': {
-      const next = addWorktree(list, mutation.workspace)
       return next === null ? null : { list: next }
     }
     case 'remove': {

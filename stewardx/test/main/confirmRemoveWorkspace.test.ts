@@ -40,12 +40,12 @@ describe('removalMessage', () => {
     const one = workspace({ id: 'a1', name: 'fix', parentID: 'a' })
     const two = workspace({ id: 'a2', name: 'other', parentID: 'a' })
 
-    expect(removalMessage([root], 'a')).toBe('Remove workspace "steward" from StewardX?')
+    expect(removalMessage([root], 'a')).toBe('Remove workspace “steward” from StewardX?')
     expect(removalMessage([root, one], 'a')).toBe(
-      'Remove workspace "steward" and its worktree from StewardX?',
+      'Remove workspace “steward” and its worktree from StewardX?',
     )
     expect(removalMessage([root, one, two], 'a')).toBe(
-      'Remove workspace "steward" and its 2 worktrees from StewardX?',
+      'Remove workspace “steward” and its 2 worktrees from StewardX?',
     )
   })
 
@@ -58,7 +58,7 @@ describe('removalMessage', () => {
       workspace({ id: 'a2', name: 'old', parentID: 'a', archivedAt: 1 }),
     ]
 
-    expect(removalMessage(list, 'a')).toBe('Remove workspace "steward" and its 2 worktrees from StewardX?')
+    expect(removalMessage(list, 'a')).toBe('Remove workspace “steward” and its 2 worktrees from StewardX?')
   })
 
   it('is null for an id that is not in the list', () => {
@@ -79,7 +79,7 @@ describe('confirmRemoveWorkspace', () => {
     expect(options.buttons[options.defaultId]).toBe('Cancel')
     expect(options.buttons[options.cancelId]).toBe('Cancel')
     expect(options.detail).toBe(
-      'This closes its sessions and open tabs. The folders, files, and any git worktrees stay on disk.',
+      'This closes the running sessions and open tabs. The folders, files, and any git worktrees stay on disk.',
     )
   })
 

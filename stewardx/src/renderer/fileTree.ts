@@ -83,6 +83,7 @@ export class FileTreeView implements View {
   private closeMenu: (() => void) | null = null
   private closePrompt: (() => void) | null = null
   private alert: AlertSpec | null = null
+  private renderedAlert: AlertSpec | null = null
   private alertEl: HTMLElement | null = null
   private readonly copyToClipboard: (text: string) => void
   private readonly hasUnsavedEditsUnder: (path: string) => boolean
@@ -98,6 +99,17 @@ export class FileTreeView implements View {
     this.el = h('div', { class: 'file-tree' }, this.listEl)
     this.el.addEventListener('contextmenu', this.onBackgroundContextMenu)
     this.disposers.push(window.stewardx.files.onChanged(this.onFilesChanged))
+    document.addEventListener('keydown', this.onKeyDown)
+    this.disposers.push(() => document.removeEventListener('keydown', this.onKeyDown))
+  }
+
+  /** Escape cancels the open alert — matches `FileViewerView.onKeyDown`. */
+  private readonly onKeyDown = (event: Event): void => {
+    if (!(event instanceof KeyboardEvent) || event.key !== 'Escape' || this.alert === null) return
+    const cancel = this.alert.buttons.find((button) => button.kind === 'cancel')
+    if (cancel === undefined) return
+    event.preventDefault()
+    cancel.run()
   }
 
   /**
@@ -487,6 +499,8 @@ export class FileTreeView implements View {
   }
 
   private renderAlert(): void {
+    if (this.alert === this.renderedAlert) return
+    this.renderedAlert = this.alert
     this.alertEl?.remove()
     this.alertEl = null
     if (this.alert === null) return

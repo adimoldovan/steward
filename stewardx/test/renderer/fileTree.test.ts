@@ -984,6 +984,27 @@ describe('FileTreeView trash', () => {
     view.dispose()
   })
 
+  // MUTATION: no Escape handler (or one that doesn't check `kind === 'cancel'`) leaves this red —
+  // matches `FileViewerView.onKeyDown`/`ChangedFilesView.onKeyDown`, and the Trash confirmation is
+  // the one alert here that must never trap the user.
+  it('cancels the trash confirmation on Escape, matching FileViewerView/ChangedFilesView', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('Move to Trash')
+    expect(view.el.querySelector('.viewer-alert')).not.toBeNull()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(trashCalls).toEqual([])
+
+    view.dispose()
+  })
+
   it('drops the subtree wording for a symlink to a directory — trashing it removes only the link', async () => {
     const tree: Tree = {
       '/root': [{ path: '/root/link', name: 'link', isDirectory: true, isSymlink: true }],

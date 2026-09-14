@@ -10,7 +10,7 @@ import type { WorkspaceCommand } from '../shared/workspace.ts'
 
 /** Matches `sidebar.css`'s `.settings-prompt` rule, for the same reason `namePrompt.ts` holds its own. */
 const PROMPT_WIDTH_PX = 280
-/** A guess, used only to place the prompt before it exists to measure (task 7b review, MINOR 6).
+/** A guess, used only to place the prompt before it exists to measure.
  * The Commands section (task 10a) can make the real box run to several times this — `max-height:
  * 80vh; overflow-y: auto` in `sidebar.css` bounds how *tall* the box may grow, it does not move
  * it — so `openSettingsPrompt` re-clamps `top` against the element's real height once it is in the
@@ -31,7 +31,7 @@ export interface SettingsPromptOptions {
    * False hides the remote-command field entirely, rather than offering it and dropping what gets
    * typed: a plain worktree shares its parent's folder and depends on Claude session pinning, which
    * a remote prefix breaks (`workspaceMutations.ts`'s cascade guard skips plain worktrees on a *set*
-   * for the same reason — task 7b review, IMPORTANT 4). The claude-command field is unaffected.
+   * for the same reason). The claude-command field is unaffected.
    */
   readonly showRemoteCommand: boolean
   /** The raw field text for both fields, plus the finished command list. Trimming and collapsing
@@ -42,7 +42,7 @@ export interface SettingsPromptOptions {
 }
 
 const SHORTCUT_MESSAGES: Record<ParseFailureReason, string> = {
-  reservedKey: 'That shortcut is reserved by the system or app. Try another key or modifiers, e.g. cmd+shift+b.',
+  reservedKey: 'That shortcut is reserved by the system or app. Try another key or modifiers, e.g. cmd+shift+s.',
   missingCommand: 'A shortcut must include ⌘, e.g. cmd+shift+b.',
   malformed: 'Not a valid shortcut. Use ⌘ plus one key, e.g. cmd+shift+b.',
 }
@@ -68,7 +68,7 @@ function classifyShortcutField(raw: string, taken: ReadonlySet<string>): Shortcu
 
 /** The inline hint for a shortcut that can't be used, or null for a blank or usable one. Each
  * invalid reason gets its own message — collapsing them loses exactly what a hand-edited config's
- * `ParseFailure` doc says the UI needs (task 10a brief). */
+ * `ParseFailure` doc says the UI needs. */
 function shortcutFieldMessage(state: ShortcutFieldState): string | null {
   switch (state.kind) {
     case 'empty':
@@ -170,7 +170,7 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     commandsSectionEl.replaceChildren(editTarget === null ? commandsList() : commandEditor(editTarget))
     // Focus has to move after the element is connected to the document — `nameInput.focus()`
     // inside `commandEditor` itself is a no-op, since `replaceChildren`'s argument is built (and
-    // returned) before it is attached (task 10a fix round 1, F8).
+    // returned) before it is attached.
     if (editTarget !== null) commandsSectionEl.querySelector('input')?.focus()
   }
 
@@ -247,7 +247,7 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
       renderCommandsSection()
       // The field this Escape/Cancel just removed took focus with it, dropping it to `<body>` —
       // which stops the prompt's own top-level Escape (bound to `claudeInput`/`remoteInput`
-      // directly) from working until the user clicks a field again (task 10a fix round 1, F8).
+      // directly) from working until the user clicks a field again.
       claudeInput.focus()
     }
     const saveEdit = (): void => {
@@ -339,7 +339,7 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     commandsSectionEl,
   )
   document.body.append(el)
-  // Re-clamp against the element's real height now that it's laid out (task 10a fix round 1, F6):
+  // Re-clamp against the element's real height now that it's laid out:
   // the Commands section can make the box far taller than `PROMPT_HEIGHT_PX` guessed, and a
   // right-click low in the sidebar would otherwise place the bottom of the box below the
   // viewport with no way to scroll a `position: fixed` element into view.

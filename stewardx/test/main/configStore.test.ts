@@ -15,7 +15,6 @@ import {
   writeCollapsedGroups,
   writeSplitRatio,
   writeWordWrap,
-  writeWorkspaces,
 } from '../../src/main/configStore.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 
@@ -395,6 +394,15 @@ describe('writeWorkspaces', () => {
     commands: null,
     ...overrides,
   })
+
+  // There is no standalone `writeWorkspaces` export — every production write goes through
+  // `mutateWorkspacesDetailed` (`ipc.ts`'s `workspaces:mutate` handler), so this drives the same
+  // atomic-write/queue machinery through that entrypoint rather than a test-only wrapper.
+  function writeWorkspaces(workspaces: readonly Workspace[]): Promise<{ ok: true } | { ok: false; error: string }> {
+    return mutateWorkspacesDetailed(() => ({ list: [...workspaces] })).then((outcome) =>
+      outcome.outcome === 'written' ? { ok: true } : { ok: false, error: outcome.outcome === 'failed' ? outcome.error : 'refused' },
+    )
+  }
 
   it('round-trips: an idleEviction block and an unmodelled workspace field both survive', async () => {
     await mkdir(stewardxDir, { recursive: true })

@@ -151,7 +151,7 @@ describe('settings prompt Commands section', () => {
     setValue(field('Command'), 'make build')
     setValue(field('Shortcut (optional)'), 'cmd+s')
 
-    expect(errorMessage()).toBe('That shortcut is reserved by the system or app. Try another key or modifiers, e.g. cmd+shift+b.')
+    expect(errorMessage()).toBe('That shortcut is reserved by the system or app. Try another key or modifiers, e.g. cmd+shift+s.')
     expect(saveDisabled()).toBe(true)
   })
 

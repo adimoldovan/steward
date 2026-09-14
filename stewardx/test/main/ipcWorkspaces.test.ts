@@ -412,13 +412,18 @@ describe('config:changed broadcast', () => {
   // above catches that: move the broadcast into the handler and every other case here stays green.
   it('broadcasts for a write that did not come through the mutate handler', async () => {
     await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+    await writeFile(
+      join(stewardDir, 'workspaces.json'),
+      JSON.stringify({ workspaces: [{ id: 'a', name: 'Alpha (Steward)', path: '/a' }] }, null, 2),
+    )
     const open = fakeWindow()
     windows.push(open)
 
-    const { readWorkspaces, writeWorkspaces } = await import('../../src/main/configStore.ts')
-    const current = await readWorkspaces()
-    if (!current.ok) throw new Error(current.error)
-    expect(await writeWorkspaces(current.workspaces)).toEqual({ ok: true })
+    // `ensureStewardXConfig` re-forking over an existing file (`overwrite: true`) is a real writer
+    // distinct from the mutate handler — it goes straight through `atomicWriteWorkspacesFile`, with
+    // no `mutateWorkspacesDetailed` in between.
+    const { ensureStewardXConfig } = await import('../../src/main/configStore.ts')
+    expect(await ensureStewardXConfig({ overwrite: true })).toBe('copied')
 
     expect(open.webContents.send).toHaveBeenCalledWith('config:changed')
   })
@@ -438,7 +443,7 @@ describe('workspaces:confirmRemove', () => {
     expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
     const call = dialog.showMessageBox.mock.calls[0]!
     const options = call[call.length - 1] as { message: string; buttons: string[] }
-    expect(options.message).toBe('Remove workspace "Alpha" and its worktree from StewardX?')
+    expect(options.message).toBe('Remove workspace “Alpha” and its worktree from StewardX?')
     expect(options.buttons).toEqual(['Remove', 'Cancel'])
   })
 

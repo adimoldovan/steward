@@ -36,6 +36,10 @@ export class WorkspacePanesView implements View {
   private splitter: SplitterView | null = null
   private emptyEl: HTMLElement | null = null
   private workspaceID: string | null = null
+  /** The workspace `onRun`/`onOpenSettings` read at call time, rather than the `show()` parameter
+   * they'd otherwise close over — so a same-id re-show (an edit's `config:changed`) can't leave
+   * either callback armed with the pre-edit object. */
+  private workspace: Workspace | null = null
   private generation = 0
   private ratio = DEFAULT_RATIO
   private readonly disposers: Array<() => void> = []
@@ -57,12 +61,17 @@ export class WorkspacePanesView implements View {
     window.stewardx.terminals.setForeground(id)
     if (id === this.workspaceID) {
       // A re-select of the workspace already showing, with fresh data — a command added, edited or
-      // removed since (task 10b fix round 1, finding 2). Only the bar's own content refreshes; the
-      // terminals and the splitter's saved ratio are untouched.
-      if (workspace !== null) this.commandBar?.update(commandList(workspace))
+      // removed since. Only the bar's own content refreshes; the terminals and the splitter's saved
+      // ratio are untouched. `this.workspace` and the "+"'s handler/disabled state refresh too, so
+      // neither stays armed with the pre-edit object or a stale `canMutate()` read.
+      if (workspace !== null) {
+        this.workspace = workspace
+        this.commandBar?.update(commandList(workspace), this.openSettingsHandler())
+      }
       return
     }
     this.workspaceID = id
+    this.workspace = workspace
     this.teardown()
     const generation = ++this.generation
     if (workspace === null) {
@@ -73,8 +82,10 @@ export class WorkspacePanesView implements View {
     const shell = new TerminalPaneView(sessionKey(workspace.id, 'shell'))
     this.panes = { claude, shell }
     const commandBar = new CommandBarView(commandList(workspace), {
-      onRun: (command) => runWorkspaceCommand(workspace, command),
-      onOpenSettings: this.options.canMutate() ? (event) => this.options.onOpenSettings(workspace, event) : null,
+      onRun: (command) => {
+        if (this.workspace !== null) runWorkspaceCommand(this.workspace, command)
+      },
+      onOpenSettings: this.openSettingsHandler(),
     })
     this.commandBar = commandBar
     const shellSideEl = h('div', { class: 'workspace-panes__shell-side' }, commandBar.el, shell.el)
@@ -86,6 +97,15 @@ export class WorkspacePanesView implements View {
     this.start(workspace.id, generation).catch((error: unknown) => {
       console.warn('Failed to open the workspace terminals', error)
     })
+  }
+
+  /** Built fresh on every `show()` (mount or same-id re-show), so it always reflects the current
+   * `canMutate()` read and, once called, the current `this.workspace` — never one captured stale. */
+  private openSettingsHandler(): ((event: MouseEvent) => void) | null {
+    if (!this.options.canMutate()) return null
+    return (event) => {
+      if (this.workspace !== null) this.options.onOpenSettings(this.workspace, event)
+    }
   }
 
   focusPane(pane: PaneKind): void {

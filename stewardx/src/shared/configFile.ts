@@ -36,10 +36,6 @@ export function toReferenceDate(unixMilliseconds: number): number {
   return unixMilliseconds / 1000 - UNIX_EPOCH_TO_REFERENCE_DATE
 }
 
-export function fromReferenceDate(referenceSeconds: number): number {
-  return (referenceSeconds + UNIX_EPOCH_TO_REFERENCE_DATE) * 1000
-}
-
 /**
  * Field-by-field decode (Task 13 retired the Phase 1 `decodeConfig.ts` copy this was kept in
  * sync with). Unlike that copy, an entry this cannot decode is a load error (a string), not
