@@ -1381,7 +1381,6 @@ describe('FileViewerView diff tabs', () => {
     expect(DIFF_RELOAD_DEBOUNCE_MS).toBe(DEBOUNCE_MS)
   })
 
-  // F6: dispose() clears the pending timer, so a reload it started must not land after teardown.
   it('dispose() during the debounce window cancels the pending reload', async () => {
     const h = open({ status: oneUnstaged, diff: () => Promise.resolve(loadedDiff) })
     h.view.show(workspace())

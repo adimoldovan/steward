@@ -178,8 +178,6 @@ describe('TabBarView', () => {
       clickMenu('Copy Path')
       tabEls(r.bar)[0]?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
       clickMenu('Copy Name')
-      // F8: Copy Path routes through onCopyPath, not copyToClipboard — the two callbacks must be
-      // distinguishable here, not just at fileViewer.ts's level.
       expect(r.copiedPaths).toEqual(['/root/one/index.ts'])
       expect(r.copied).toEqual(['index.ts'])
     })

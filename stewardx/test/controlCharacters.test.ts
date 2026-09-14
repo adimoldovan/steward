@@ -52,10 +52,16 @@ describe('control characters', () => {
     expect(offenders).toEqual([])
   })
 
-  // F1: the check above is correct today, but nothing pins its own logic — narrowing the byte
-  // range or dropping a scan directory ships green. This asserts the byte table directly (both
-  // sides — 0x09/0x0d are never hit by the real tree, so a degenerate table would ship green
-  // too) and proves the walker actually reaches a nested file and names its offset.
+  // The check above cannot detect its own degradation: narrowing the byte range or dropping a scan
+  // directory ships green. Both sides of the table are asserted because 0x09/0x0d are never hit by
+  // the real tree, so a degenerate table would ship green too.
+  it('scans src/, test/ and e2e/, and reaches real files in each', () => {
+    for (const dir of ['src', 'test', 'e2e']) {
+      expect(SCAN_DIRS).toContain(dir)
+      expect(listFiles(join(repoRoot, dir)).length).toBeGreaterThan(0)
+    }
+  })
+
   it('classifies every C0 byte, and the walker reaches a planted byte in a nested directory', async () => {
     const forbidden = [0x00, 0x08, 0x0b, 0x0c, 0x0e, 0x1f]
     const allowed = [0x09, 0x0a, 0x0d, 0x20, 0x41]
