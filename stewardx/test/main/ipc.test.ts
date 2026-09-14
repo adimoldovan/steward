@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { symlinkSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -765,5 +766,43 @@ describe('git:fetch / git:pull / git:push', () => {
       expect(result.ok).toBe(false)
       expect(!result.ok && result.message).toBe(`Could not ${verb}: invalid request.`)
     }
+  })
+})
+
+describe('activity:entries', () => {
+  beforeEach(() => {
+    activityLog.removeAll()
+  })
+
+  // MUTATION: reading with `activityLog.entries(root)` in place of
+  // `activityLog.entries(activityKey(root))` survives every other case in this file, since none of
+  // them reaches the workspace root through a symlink. This one does, so the raw root and its
+  // activityKey differ and only the resolved read finds the entry.
+  it('resolves the workspace root through activityKey before reading, so a symlinked root sees entries filed under its real path', async () => {
+    const real = join(home, 'real')
+    const link = join(home, 'link')
+    await mkdir(real, { recursive: true })
+    symlinkSync(real, link)
+    await writeWorkspaces([{ id: 'w1', name: 'link', path: link }])
+    activityLog.record(
+      {
+        id: 'e1',
+        startedAt: Date.now(),
+        durationMs: 1,
+        command: 'git status',
+        outcome: { type: 'exited', code: 0 },
+        output: '',
+      },
+      activityKey(real),
+    )
+
+    const entries = (await handlers.get('activity:entries')!({}, 'w1')) as unknown[]
+
+    expect(entries).toHaveLength(1)
+  })
+
+  it('returns an empty list for an unknown workspace id', async () => {
+    const entries = (await handlers.get('activity:entries')!({}, 'does-not-exist')) as unknown[]
+    expect(entries).toEqual([])
   })
 })

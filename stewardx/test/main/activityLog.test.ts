@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +10,7 @@ import {
   MAX_DIRECTORIES,
   MAX_ENTRIES_PER_DIRECTORY,
   MAX_OUTPUT_BYTES,
+  REDACTION_SLACK,
   recordGitRun,
   redact,
 } from '../../src/main/activityLog.ts'
@@ -27,6 +28,26 @@ function entry(overrides: Partial<ActivityEntry> = {}): ActivityEntry {
     ...overrides,
   }
 }
+
+// MUTATION: a test that builds its fixtures from these constants can't catch the constants
+// themselves drifting — pin the port's required numbers as literals (survey §1).
+describe('cap values (ported from the Swift originals, verbatim)', () => {
+  it('caps entries per directory at 200', () => {
+    expect(MAX_ENTRIES_PER_DIRECTORY).toBe(200)
+  })
+
+  it('caps captured output at 4096 bytes', () => {
+    expect(MAX_OUTPUT_BYTES).toBe(4096)
+  })
+
+  it('scans 2048 bytes past the output cap for redaction', () => {
+    expect(REDACTION_SLACK).toBe(2048)
+  })
+
+  it('keeps at most 32 directory rings', () => {
+    expect(MAX_DIRECTORIES).toBe(32)
+  })
+})
 
 describe('ActivityLog ring caps', () => {
   it('keeps at most MAX_ENTRIES_PER_DIRECTORY entries per directory, dropping the oldest', () => {
@@ -142,6 +163,19 @@ describe('redact', () => {
     const text = 'fetch https://a:1@x.com/r\npush https://b:2@y.com/r'
     expect(redact(text)).toBe('fetch https://***@x.com/r\npush https://***@y.com/r')
   })
+
+  // MUTATION: widening the userinfo class from `[^/\s]*@` to `[^\s]*@` leaves this red — it would
+  // then reach across the path's `/` to a later, unrelated `@` and redact from the scheme through
+  // to it, turning this plain URL into `https://***@abc`.
+  it('leaves a URL with no userinfo alone, even one with a stray @ past a /', () => {
+    expect(redact('https://github.com/org/repo.git@abc')).toBe('https://github.com/org/repo.git@abc')
+  })
+
+  // MUTATION: same widening — a `/` before the `@` is not valid userinfo, so this must stay
+  // untouched; the wide class would redact through to `host.com`.
+  it('does not treat a / before @ as part of the userinfo', () => {
+    expect(redact('https://a/b@host.com/path')).toBe('https://a/b@host.com/path')
+  })
 })
 
 describe('recordGitRun', () => {
@@ -183,6 +217,24 @@ describe('recordGitRun', () => {
     const [recorded] = activityLog.entries(activityKey(dir))
     expect(recorded!.outcome).toEqual({ type: 'exited', code: 128 })
     expect(isFailure(recorded!.outcome)).toBe(true)
+    expect(recorded!.output).toBe('out\nerr')
+  })
+
+  // MUTATION: always joining with '\n' regardless of whether stdout already ends in one (dropping
+  // the `data[data.length - 1] !== 0x0a` guard) leaves this red — it would double the newline
+  // instead of concatenating directly.
+  it('does not add a second newline when stdout already ends with one', () => {
+    recordGitRun({
+      args: ['status'],
+      directory: dir,
+      startedAt: Date.now(),
+      status: 128,
+      timedOut: false,
+      stdout: Buffer.from('out\n'),
+      stderr: Buffer.from('err'),
+      launchErrorMessage: '',
+    })
+    const [recorded] = activityLog.entries(activityKey(dir))
     expect(recorded!.output).toBe('out\nerr')
   })
 
@@ -233,6 +285,24 @@ describe('recordGitRun', () => {
     expect(recorded!.command).toBe("git diff -- 'my file.txt'")
   })
 
+  // MUTATION: dropping `arg.length === 0 ||` leaves this red — an empty argument would render as
+  // nothing at all, collapsing `git commit -m ''` into `git commit -m`, which reads as one fewer
+  // argument than what actually ran.
+  it('quotes an empty-string argument, so it does not vanish from the command line', () => {
+    recordGitRun({
+      args: ['commit', '-m', ''],
+      directory: dir,
+      startedAt: Date.now(),
+      status: 0,
+      timedOut: false,
+      stdout: Buffer.alloc(0),
+      stderr: Buffer.alloc(0),
+      launchErrorMessage: '',
+    })
+    const [recorded] = activityLog.entries(activityKey(dir))
+    expect(recorded!.command).toBe("git commit -m ''")
+  })
+
   // MUTATION: redacting after truncating (slicing to MAX_OUTPUT_BYTES first, then calling
   // `redact`) leaves this red — the raw secret would survive in the truncated fragment, because
   // the cut lands inside the credential and the `@` the regex needs to match is on the far side
@@ -262,10 +332,31 @@ describe('recordGitRun', () => {
     expect(recorded!.output).toContain('… truncated')
   })
 
-  it('files under the directory\'s realpath, so two spellings of one workspace collapse into one ring', () => {
-    // No filesystem entry needed: activityKey falls back to the raw path, and both spellings here
-    // are already identical strings — this pins that `recordGitRun` really does route the entry
-    // through `activityKey`, not the raw `directory` field.
+  // MUTATION: always cutting at MAX_OUTPUT_BYTES regardless of how much redaction shrank the
+  // scanned window (dropping the `hasUnscannedBytes` compensation) leaves this red — the shown
+  // text would run past what redaction ever looked at, since heavy shrinkage inside the scanned
+  // window leaves less redacted text than MAX_OUTPUT_BYTES to show honestly.
+  it('shortens the display cut by exactly what redaction removed from the scanned window', () => {
+    const credential = `https://user:${'x'.repeat(3000)}@host.com/`
+    const filler = 'a'.repeat(7000 - credential.length)
+    recordGitRun({
+      args: ['remote', 'get-url', 'origin'],
+      directory: dir,
+      startedAt: Date.now(),
+      status: 0,
+      timedOut: false,
+      stdout: Buffer.from(credential + filler),
+      stderr: Buffer.alloc(0),
+      launchErrorMessage: '',
+    })
+    const [recorded] = activityLog.entries(activityKey(dir))
+    expect(recorded!.output).toBe(`https://***@host.com/${'a'.repeat(1073)}\n… truncated (7000 bytes)`)
+  })
+
+  it('files under the raw directory when it cannot be resolved, so recordGitRun really routes through activityKey', () => {
+    // No filesystem entry needed: activityKey falls back to the raw path here, so this only pins
+    // that `recordGitRun` calls `activityKey` at all, not that it collapses two real spellings —
+    // see the symlink test below for that.
     recordGitRun({
       args: ['status'],
       directory: '/does/not/exist/one',
@@ -277,5 +368,42 @@ describe('recordGitRun', () => {
       launchErrorMessage: '',
     })
     expect(activityLog.entries(activityKey('/does/not/exist/one'))).toHaveLength(1)
+  })
+
+  it('collapses two genuinely different spellings of one directory — a symlink and its target — into one ring', () => {
+    const root = mkdtempSync(join(tmpdir(), 'stewardx-activity-symlink-'))
+    try {
+      const real = join(root, 'real')
+      const link = join(root, 'link')
+      mkdirSync(real)
+      symlinkSync(real, link)
+      expect(link).not.toBe(real)
+
+      recordGitRun({
+        args: ['status'],
+        directory: real,
+        startedAt: Date.now(),
+        status: 0,
+        timedOut: false,
+        stdout: Buffer.alloc(0),
+        stderr: Buffer.alloc(0),
+        launchErrorMessage: '',
+      })
+      recordGitRun({
+        args: ['status'],
+        directory: link,
+        startedAt: Date.now(),
+        status: 0,
+        timedOut: false,
+        stdout: Buffer.alloc(0),
+        stderr: Buffer.alloc(0),
+        launchErrorMessage: '',
+      })
+
+      expect(activityLog.entries(activityKey(real))).toHaveLength(2)
+      expect(activityLog.entries(activityKey(link))).toHaveLength(2)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

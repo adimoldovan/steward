@@ -1,4 +1,4 @@
-import { h, onlyMouse, type View } from './dom.ts'
+import { h, type View } from './dom.ts'
 import type { ActivityEntry, ActivityOutcome } from '../shared/activityLog.ts'
 import { isFailure } from '../shared/activityLog.ts'
 import type { Workspace } from '../shared/workspace.ts'
@@ -60,7 +60,6 @@ export class ActivityPaneView implements View {
   private workspaceID: string | null = null
   private expanded = false
   private entries: readonly ActivityEntry[] = []
-  private loaded = false
   private readonly openRows = new Set<string>()
   /** Bumped on every read start, so only the read that started last may write `entries`. */
   private readSeq = 0
@@ -95,7 +94,6 @@ export class ActivityPaneView implements View {
     const id = workspace?.id ?? null
     if (id === this.workspaceID) return
     this.workspaceID = id
-    this.loaded = false
     this.entries = []
     this.openRows.clear()
     this.readSeq += 1
@@ -112,7 +110,7 @@ export class ActivityPaneView implements View {
 
   private toggle(): void {
     this.expanded = !this.expanded
-    if (this.expanded && this.workspaceID !== null && !this.loaded) this.startRead(this.workspaceID)
+    if (this.expanded && this.workspaceID !== null) this.startRead(this.workspaceID)
     this.render()
   }
 
@@ -124,7 +122,6 @@ export class ActivityPaneView implements View {
       .then((entries) => {
         if (this.disposed || seq !== this.readSeq || id !== this.workspaceID) return
         this.entries = entries
-        this.loaded = true
         this.render()
       })
       .catch(() => {

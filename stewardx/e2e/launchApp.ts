@@ -442,7 +442,7 @@ export async function clickMenuItem(app: ElectronApplication, labels: readonly s
 export async function narrowViewerToMinimum(window: Page): Promise<void> {
   // Named by the column it moves rather than by position: the outer divider, which splits the file
   // tree off, is not there at all when the tree is hidden.
-  const divider = window.locator('.file-viewer + .splitter__divider')
+  const divider = window.locator('.workspace-columns__viewer-column + .splitter__divider')
   const grip = await divider.boundingBox()
   if (grip === null) throw new Error('The viewer/terminals divider has no box')
   const y = grip.y + grip.height / 2

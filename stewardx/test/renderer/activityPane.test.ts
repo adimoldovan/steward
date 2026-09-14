@@ -258,6 +258,28 @@ describe('ActivityPaneView', () => {
     view.dispose()
   })
 
+  // MUTATION: refetching only `if (!this.loaded)` leaves this red — the second expand would
+  // render the first expand's entries instead of picking up what ran in between.
+  it('collapse then re-expand re-fetches, showing what ran while it was shut', async () => {
+    stubs.entriesByWorkspace.set('a', [entry({ id: 'first' })])
+    const view = new ActivityPaneView()
+    document.body.append(view.el)
+    view.show(workspace())
+    header(view).click() // expand
+    await tick()
+    expect(stubs.entriesCalls).toEqual(['a'])
+    expect(rows(view).map((row) => row.querySelector('.activity-row__command')?.textContent)).toHaveLength(1)
+
+    header(view).click() // collapse
+    stubs.entriesByWorkspace.set('a', [entry({ id: 'first' }), entry({ id: 'second', command: 'git fetch' })])
+    header(view).click() // re-expand
+    await tick()
+
+    expect(stubs.entriesCalls).toEqual(['a', 'a'])
+    expect(rows(view).map((row) => row.querySelector('.activity-row__command')?.textContent)).toHaveLength(2)
+    view.dispose()
+  })
+
   it('re-fetches when the app returns to the foreground, but only while expanded', async () => {
     const view = new ActivityPaneView()
     document.body.append(view.el)
@@ -311,6 +333,12 @@ describe('durationLabel', () => {
 
   it('shows one decimal place of seconds at or above one second', () => {
     expect(durationLabel(1234)).toBe('1.2s')
+  })
+
+  // MUTATION: widening the boundary from `< 1000` to `<= 1000` leaves this red — exactly 1000ms
+  // would then render as `1000ms` instead of crossing into the seconds format.
+  it('crosses to the seconds format at exactly 1000ms, not just past it', () => {
+    expect(durationLabel(1000)).toBe('1.0s')
   })
 })
 
