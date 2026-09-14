@@ -1,4 +1,5 @@
 import { displayName, relativeTo, standardize } from './filePath.ts'
+import { NATURAL_SORT } from './naturalSort.ts'
 
 /**
  * `FileDocument.maxEditableByteCount` (survey §1). Shared rather than main-process-private because
@@ -28,8 +29,6 @@ export const DEFAULT_IGNORED_NAMES: readonly string[] = [
   'target',
 ]
 
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'accent' })
-
 /** What `compareEntries` needs — just enough that a raw directory-listing entry qualifies too, with no wrapping. */
 export interface SortableEntry {
   readonly name: string
@@ -39,7 +38,7 @@ export interface SortableEntry {
 /** Directories before files, then Finder-style ordering: numeric and case-insensitive. */
 export function compareEntries(a: SortableEntry, b: SortableEntry): number {
   if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1
-  return collator.compare(a.name, b.name)
+  return NATURAL_SORT.compare(a.name, b.name)
 }
 
 /**

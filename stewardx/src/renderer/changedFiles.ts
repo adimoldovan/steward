@@ -1,4 +1,4 @@
-import { h, onlyMouse, type View } from './dom.ts'
+import { h, onEnterOrSpace, onlyMouse, type View } from './dom.ts'
 import { openContextMenu, type MenuItem } from './fileTreeMenu.ts'
 import { alertElement, type AlertSpec } from './viewerAlerts.ts'
 import {
@@ -48,15 +48,6 @@ const BADGE_CLASS: Record<GitFileKind, string> = {
   renamed: 'changed-file-row__badge--renamed',
   copied: 'changed-file-row__badge--renamed',
   untracked: 'changed-file-row__badge--untracked',
-}
-
-function onEnterOrSpace(handler: () => void): (event: Event) => void {
-  return (event) => {
-    if (!(event instanceof KeyboardEvent)) return
-    if (event.key !== 'Enter' && event.key !== ' ') return
-    event.preventDefault()
-    handler()
-  }
 }
 
 /** `"← <originalPath>"` for a rename/copy, otherwise the containing directory (or nothing at the repo root). */

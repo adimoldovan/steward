@@ -204,6 +204,36 @@ describe('settings prompt Commands section', () => {
     expect(document.querySelector('.settings-prompt')).toBeNull()
   })
 
+  // MUTATION: binding Escape to the two top-level fields alone (as this used to) instead of the
+  // document leaves this red — once focus leaves both fields, Escape must still close the whole
+  // prompt.
+  it('closes on Escape even after focus has left both top-level fields', () => {
+    const onCommit = open([])
+    ;(document.activeElement as HTMLElement | null)?.blur()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(document.querySelector('.settings-prompt')).toBeNull()
+    expect(onCommit).not.toHaveBeenCalled()
+  })
+
+  // The document-level Escape above must not reach through an open command editor and take the
+  // whole prompt down with it — the editor's own Escape (bound to its own fields, row 2 above)
+  // is what discards its draft. Dispatched at the document itself, neither handler fires: the
+  // editor's fields are never the event's target, so this proves the guard holds without relying
+  // on which element the key happened to land on.
+  it('leaves the whole prompt and the open editor alone when Escape reaches the document directly', () => {
+    open([])
+    openAddEditor()
+    setValue(field('Name'), 'build')
+    setValue(field('Command'), 'make build')
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(document.querySelector('.settings-prompt')).not.toBeNull()
+    expect(field('Name').value).toBe('build')
+  })
+
   // MUTATION: dropping the shortcut (or the name/command trim) from the built command leaves this
   // red — all three fields must land in the same commit.
   it('commits a new command\'s trimmed name, command and shortcut together on Done', () => {

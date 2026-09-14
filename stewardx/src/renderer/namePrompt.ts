@@ -1,4 +1,5 @@
 import { h } from './dom.ts'
+import { clampToViewport, mountOverlay } from './overlay.ts'
 
 /** Matches `sidebar.css`'s `.name-prompt` rule, for the same reason `fileTreeMenu.ts` holds its own. */
 const PROMPT_WIDTH_PX = 220
@@ -25,15 +26,7 @@ export interface NamePromptOptions {
  */
 export function openNamePrompt(event: MouseEvent, options: NamePromptOptions): () => void {
   event.preventDefault()
-  const left = Math.max(0, Math.min(event.clientX, window.innerWidth - PROMPT_WIDTH_PX))
-  const top = Math.max(0, Math.min(event.clientY, window.innerHeight - PROMPT_HEIGHT_PX))
-  let closed = false
-  const close = (): void => {
-    if (closed) return
-    closed = true
-    el.remove()
-    document.removeEventListener('mousedown', onOutside, true)
-  }
+  const { left, top } = clampToViewport(event.clientX, event.clientY, PROMPT_WIDTH_PX, PROMPT_HEIGHT_PX)
   const errorEl = h('div', { class: 'name-prompt__error', hidden: true })
   const refreshError = (): void => {
     const message = options.validate?.(input.value) ?? null
@@ -53,17 +46,11 @@ export function openNamePrompt(event: MouseEvent, options: NamePromptOptions): (
         const value = input.value
         close()
         options.onCommit(value)
-      } else if (event.key === 'Escape') {
-        close()
       }
     },
   })
   const el = h('div', { class: 'name-prompt', style: `left: ${left}px; top: ${top}px` }, input, errorEl)
-  document.body.append(el)
-  const onOutside = (mouseEvent: Event): void => {
-    if (mouseEvent.target instanceof Node && !el.contains(mouseEvent.target)) close()
-  }
-  document.addEventListener('mousedown', onOutside, true)
+  const close = mountOverlay(el)
   refreshError()
   input.focus()
   input.select()

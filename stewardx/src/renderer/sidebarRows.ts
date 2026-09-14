@@ -1,4 +1,4 @@
-import { h, onlyMouse, type View } from './dom.ts'
+import { h, onEnterOrSpace, onlyMouse, type View } from './dom.ts'
 import type { SidebarItem } from '../shared/sidebarItems.ts'
 import { WORK_STATUS_ICON, WORK_STATUS_LABEL, type NameStyle } from '../shared/status.ts'
 import type { WorkStatus } from '../shared/workspace.ts'
@@ -19,15 +19,6 @@ function workStatusBadge(status: WorkStatus | null): HTMLElement | null {
 
 function basicView(el: HTMLElement): View {
   return { el, dispose: () => el.remove() }
-}
-
-function onEnterOrSpace(handler: () => void): (event: Event) => void {
-  return (event) => {
-    if (!(event instanceof KeyboardEvent)) return
-    if (event.key !== 'Enter' && event.key !== ' ') return
-    event.preventDefault()
-    handler()
-  }
 }
 
 /** Phase 1 has no branch data, only the directory name from the worktree's own path. */

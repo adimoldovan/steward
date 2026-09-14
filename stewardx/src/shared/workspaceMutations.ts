@@ -158,8 +158,10 @@ export interface SettingsOutcome {
   changedIDs: string[]
 }
 
-/** `resolvedRemoteCommand` (`Workspace.swift:291-294`, `configFile.ts`'s decode): trim, blank→null. */
-function resolveCommand(value: string | null): string | null {
+/** `resolvedRemoteCommand` (`Workspace.swift:291-294`): trim, blank→null. Shared with `configFile.ts`'s
+ * decode, which resolves the same field at read time — the two have to agree, since
+ * `setWorkspaceSettings`'s cascade below compares resolved values to decide what to evict. */
+export function resolveCommand(value: string | null): string | null {
   const trimmed = value?.trim() ?? ''
   return trimmed === '' ? null : trimmed
 }

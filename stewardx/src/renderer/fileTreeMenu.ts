@@ -1,4 +1,5 @@
 import { h, onlyMouse } from './dom.ts'
+import { clampToViewport, mountOverlay } from './overlay.ts'
 
 /** No ported constants — Steward's context menu is a native `Menu`, sized by AppKit. These match `fileTree.css`'s `.file-tree-menu` rule closely enough to keep a menu opened near an edge on screen. */
 const MENU_WIDTH_PX = 180
@@ -18,14 +19,10 @@ export interface MenuItem {
 /** A divider line. Steward's menus group their items with `Divider()`; this is that, as a value. */
 export type MenuEntry = MenuItem | 'separator'
 
-/** Keeps the menu's estimated box on screen rather than measuring the real one after layout, so the math is the same in a test as in the app. */
-function clampToViewport(x: number, y: number, itemCount: number): { left: number; top: number } {
-  const width = MENU_WIDTH_PX
-  const height = itemCount * MENU_ITEM_HEIGHT_PX + MENU_PADDING_PX
-  return {
-    left: Math.max(0, Math.min(x, window.innerWidth - width)),
-    top: Math.max(0, Math.min(y, window.innerHeight - height)),
-  }
+/** The menu's estimated box, rather than measuring the real one after layout, so the math is the
+ * same in a test as in the app. */
+function clampMenuToViewport(x: number, y: number, itemCount: number): { left: number; top: number } {
+  return clampToViewport(x, y, MENU_WIDTH_PX, itemCount * MENU_ITEM_HEIGHT_PX + MENU_PADDING_PX)
 }
 
 function itemElement(item: MenuItem, close: () => void): HTMLElement {
@@ -57,32 +54,16 @@ function itemElement(item: MenuItem, close: () => void): HTMLElement {
  */
 export function openContextMenu(event: MouseEvent, entries: readonly MenuEntry[]): () => void {
   event.preventDefault()
-  const { left, top } = clampToViewport(event.clientX, event.clientY, entries.length)
-  let closed = false
-  const close = (): void => {
-    if (closed) return
-    closed = true
-    menuEl.remove()
-    document.removeEventListener('mousedown', onOutside, true)
-    document.removeEventListener('keydown', onKey, true)
-  }
-  const menuEl = h(
+  const { left, top } = clampMenuToViewport(event.clientX, event.clientY, entries.length)
+  const menuEl: HTMLElement = h(
     'div',
     { class: 'file-tree-menu', role: 'menu', style: `left: ${left}px; top: ${top}px` },
     ...entries.map((entry) =>
       entry === 'separator'
         ? h('div', { class: 'file-tree-menu__separator', role: 'separator' })
-        : itemElement(entry, close),
+        : itemElement(entry, () => close()),
     ),
   )
-  document.body.append(menuEl)
-  const onOutside = (mouseEvent: Event): void => {
-    if (mouseEvent.target instanceof Node && !menuEl.contains(mouseEvent.target)) close()
-  }
-  const onKey = (keyEvent: Event): void => {
-    if (keyEvent instanceof KeyboardEvent && keyEvent.key === 'Escape') close()
-  }
-  document.addEventListener('mousedown', onOutside, true)
-  document.addEventListener('keydown', onKey, true)
+  const close = mountOverlay(menuEl)
   return close
 }

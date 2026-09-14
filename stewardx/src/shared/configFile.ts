@@ -1,4 +1,5 @@
 import { jsonPrepass } from './decodeConfig.ts'
+import { resolveCommand } from './workspaceMutations.ts'
 import type { WorkspaceCommand, WorkStatus } from './workspace.ts'
 import type { Workspace } from './workspace.ts'
 
@@ -98,8 +99,7 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
   if (rawRemoteCommand !== undefined && rawRemoteCommand !== null && typeof rawRemoteCommand !== 'string') {
     return fail(`"${id}" has a non-string "remoteCommand"`)
   }
-  const trimmedRemoteCommand = typeof rawRemoteCommand === 'string' ? rawRemoteCommand.trim() : ''
-  const remoteCommand = trimmedRemoteCommand === '' ? null : trimmedRemoteCommand
+  const remoteCommand = resolveCommand(typeof rawRemoteCommand === 'string' ? rawRemoteCommand : null)
 
   if (rawWorkStatus !== undefined && rawWorkStatus !== null && typeof rawWorkStatus !== 'string') {
     return fail(`"${id}" has a non-string "workStatus"`)

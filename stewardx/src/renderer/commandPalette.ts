@@ -1,8 +1,9 @@
 import { display as shortcutDisplay, parsedShortcut } from '../shared/commandShortcut.ts'
-import { results as paletteResults, type PaletteFileMatch, type PaletteResults } from '../shared/commandPalette.ts'
+import { fileName, results as paletteResults, type PaletteFileMatch, type PaletteResults } from '../shared/commandPalette.ts'
 import { iconFor } from '../shared/fileTree.ts'
 import { commandList, type Workspace, type WorkspaceCommand } from '../shared/workspace.ts'
 import { h } from './dom.ts'
+import { mountOverlay } from './overlay.ts'
 import { runWorkspaceCommand } from './workspaceCommand.ts'
 
 /** Matches `resultsHeight`'s cap in `CommandPaletteView.swift` (`maxResultsHeight`). */
@@ -46,14 +47,6 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
   /** The row elements `render` last built, in row order — headers excluded, so this indexes exactly
    * like `selection` does (`rows()`'s flat list), unlike `resultsEl.children`. */
   let rowEls: HTMLElement[] = []
-
-  const close = (): void => {
-    if (closed) return
-    closed = true
-    el.remove()
-    document.removeEventListener('mousedown', onOutside, true)
-    options.onClose()
-  }
 
   const currentResults = (): PaletteResults => paletteResults(query, commandList(workspace), files)
 
@@ -109,7 +102,7 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
   }
 
   const fileRow = (row: Row & { kind: 'file' }, index: number): HTMLElement => {
-    const name = row.file.relativePath.slice(row.file.relativePath.lastIndexOf('/') + 1)
+    const name = fileName(row.file)
     return h(
       'div',
       {
@@ -166,9 +159,6 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
     if (event.key === 'Enter') {
       event.preventDefault()
       activateSelection()
-    } else if (event.key === 'Escape') {
-      event.preventDefault()
-      close()
     } else if (event.key === 'ArrowDown') {
       event.preventDefault()
       move(1)
@@ -203,13 +193,15 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
   )
   const el = h('div', { class: 'command-palette', role: 'dialog', 'aria-label': 'Command Palette' }, panelEl)
 
-  const onOutside = (event: Event): void => {
-    if (event.target instanceof Node && !panelEl.contains(event.target)) close()
-  }
-  document.addEventListener('mousedown', onOutside, true)
+  const close = mountOverlay(el, {
+    boundary: panelEl,
+    onClose: () => {
+      closed = true
+      options.onClose()
+    },
+  })
 
   render()
-  document.body.append(el)
   fieldEl.focus()
 
   // Files are enumerated lazily on each open and cached for that one opening — typing re-filters

@@ -1,4 +1,5 @@
 import { h, type View } from './dom.ts'
+import { onDocumentEscape, registerOverlay } from './overlay.ts'
 import { isArchived, type Workspace } from '../shared/workspace.ts'
 import type { Mutation } from '../shared/workspaceMutate.ts'
 
@@ -38,13 +39,9 @@ export class ArchivedWorktreesView implements View {
       ),
     )
     this.disposers.push(window.stewardx.workspaces.onChanged(() => void this.load()))
-    document.addEventListener('keydown', this.onKey, true)
-    this.disposers.push(() => document.removeEventListener('keydown', this.onKey, true))
+    this.disposers.push(registerOverlay())
+    this.disposers.push(onDocumentEscape(() => this.close()))
     this.ready = this.load()
-  }
-
-  private readonly onKey = (event: Event): void => {
-    if (event instanceof KeyboardEvent && event.key === 'Escape') this.close()
   }
 
   private close(): void {

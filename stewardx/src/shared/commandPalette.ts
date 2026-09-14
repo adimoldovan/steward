@@ -1,3 +1,4 @@
+import { NATURAL_SORT } from './naturalSort.ts'
 import type { WorkspaceCommand } from './workspace.ts'
 
 /**
@@ -19,11 +20,8 @@ export interface PaletteResults {
 // one (`CommandPaletteMatcher.swift:111-114`).
 const BODY_PENALTY = 1_000_000
 
-// Case-insensitive, numeric-aware, width-insensitive — not diacritic-insensitive (R32). One
-// module-level collator: constructing one per comparison is slow.
-const NATURAL = new Intl.Collator(undefined, { numeric: true, sensitivity: 'accent' })
-
-function fileName(file: PaletteFileMatch): string {
+/** The last `/`-segment of a file match's path — what ranks and what shows have to agree. */
+export function fileName(file: PaletteFileMatch): string {
   const index = file.relativePath.lastIndexOf('/')
   return index === -1 ? file.relativePath : file.relativePath.slice(index + 1)
 }
@@ -51,7 +49,7 @@ function fileScore(file: PaletteFileMatch, query: string): number | null {
  * Port of `CommandPaletteMatcher.results` (`CommandPaletteMatcher.swift:42-71`). Case-insensitive
  * substring matching, not fuzzy subsequence matching: a name-tier match always outranks a
  * body/path-tier one, and within a tier a lower offset (earlier match) ranks first, with
- * `NATURAL` as the tie-break. An empty/whitespace-only query returns every command in input
+ * `NATURAL_SORT` as the tie-break. An empty/whitespace-only query returns every command in input
  * order, unsorted and unfiltered, and no files. Files are truncated to `fileLimit` after sorting.
  */
 export function results(
@@ -66,13 +64,13 @@ export function results(
   const matchedCommands = commands
     .map((command) => ({ command, score: commandScore(command, trimmed) }))
     .filter((entry): entry is { command: WorkspaceCommand; score: number } => entry.score !== null)
-    .sort((a, b) => a.score - b.score || NATURAL.compare(a.command.name, b.command.name))
+    .sort((a, b) => a.score - b.score || NATURAL_SORT.compare(a.command.name, b.command.name))
     .map((entry) => entry.command)
 
   const matchedFiles = files
     .map((file) => ({ file, score: fileScore(file, trimmed) }))
     .filter((entry): entry is { file: PaletteFileMatch; score: number } => entry.score !== null)
-    .sort((a, b) => a.score - b.score || NATURAL.compare(a.file.relativePath, b.file.relativePath))
+    .sort((a, b) => a.score - b.score || NATURAL_SORT.compare(a.file.relativePath, b.file.relativePath))
     .slice(0, fileLimit)
     .map((entry) => entry.file)
 

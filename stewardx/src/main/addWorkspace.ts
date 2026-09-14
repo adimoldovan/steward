@@ -1,4 +1,4 @@
-import type { BrowserWindow, Dialog, MessageBoxOptions, OpenDialogOptions } from 'electron'
+import type { BrowserWindow, Dialog } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -7,16 +7,9 @@ import { abbreviateTilde, expandTilde, isArchived, type Workspace } from '../sha
 import type { MutateOutcome } from '../shared/workspaceMutate.ts'
 import { add, unarchive } from '../shared/workspaceMutations.ts'
 import { mutateWorkspaces, readWorkspaces } from './configStore.ts'
+import { showMessageBoxIn, showOpenDialogIn } from './dialog.ts'
 
 type Picker = Pick<Dialog, 'showOpenDialog' | 'showMessageBox'>
-
-function open(dialog: Picker, window: BrowserWindow | undefined, options: OpenDialogOptions) {
-  return window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options)
-}
-
-function show(dialog: Picker, window: BrowserWindow | undefined, options: MessageBoxOptions) {
-  return window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options)
-}
 
 /**
  * True when the write landed. A failed write means no row, so the selection must not go out: the
@@ -29,7 +22,7 @@ async function wrote(
 ): Promise<boolean> {
   const result = await outcome
   if (result.outcome !== 'failed') return true
-  await show(dialog, window, { type: 'error', message: 'Could not add the workspace.', detail: result.error })
+  await showMessageBoxIn(dialog, window, { type: 'error', message: 'Could not add the workspace.', detail: result.error })
   return false
 }
 
@@ -71,7 +64,7 @@ export async function addWorkspace(
   window: BrowserWindow | undefined,
   select: (id: string) => void,
 ): Promise<void> {
-  const result = await open(dialog, window, {
+  const result = await showOpenDialogIn(dialog, window, {
     properties: ['openDirectory'],
     buttonLabel: 'Add Workspace',
     message: 'Choose a folder to add as a workspace.',

@@ -1,5 +1,6 @@
 import { isBareCommand, parsedShortcut, type CommandShortcut } from '../shared/commandShortcut.ts'
 import { commandList, type Workspace } from '../shared/workspace.ts'
+import { isOverlayOpen } from './overlay.ts'
 import { runWorkspaceCommand } from './workspaceCommand.ts'
 
 /**
@@ -37,16 +38,6 @@ export function isBareCommandKeydown(event: KeyboardEvent, key: string): boolean
   )
 }
 
-/** The three overlays that own the keyboard while they're open (`commandPalette.ts`,
- * `settingsPrompt.ts`, `namePrompt.ts`) — each marks its root element with this class, the same
- * thing their own outside-click handlers already key off (`!el.contains(target)`), so this reuses
- * that existing convention rather than adding a fourth. */
-const OVERLAY_SELECTOR = '.command-palette, .settings-prompt, .name-prompt'
-
-function overlayOpen(): boolean {
-  return document.querySelector(OVERLAY_SELECTOR) !== null
-}
-
 /**
  * Binds every workspace command's keyboard shortcut (task 8's parser) to running it — one
  * `document.addEventListener('keydown', …, true)` for the whole list, capture phase like ⌘K
@@ -59,7 +50,7 @@ function overlayOpen(): boolean {
  */
 export function bindCommandShortcuts(getWorkspace: () => Workspace | null): () => void {
   const onKeydown = (event: KeyboardEvent): void => {
-    if (overlayOpen()) return
+    if (isOverlayOpen()) return
     const workspace = getWorkspace()
     if (workspace === null) return
     for (const command of commandList(workspace)) {

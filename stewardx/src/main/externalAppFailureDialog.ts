@@ -1,4 +1,5 @@
 import type { BrowserWindow, Dialog } from 'electron'
+import { showMessageBoxIn } from './dialog.ts'
 
 /**
  * Ruling P5-R71: an external-app launch failure (VS Code, iTerm2, "Open on GitHub") is shown from
@@ -11,7 +12,5 @@ export async function showExternalAppFailure(
   window: BrowserWindow | undefined,
   message: string,
 ): Promise<void> {
-  const options = { type: 'warning' as const, message }
-  if (window) await dialog.showMessageBox(window, options)
-  else await dialog.showMessageBox(options)
+  await showMessageBoxIn(dialog, window, { type: 'warning', message })
 }

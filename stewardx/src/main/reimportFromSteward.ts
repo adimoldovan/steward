@@ -1,9 +1,6 @@
-import type { BrowserWindow, Dialog, MessageBoxOptions } from 'electron'
+import type { BrowserWindow, Dialog } from 'electron'
 import { ensureStewardXConfig } from './configStore.ts'
-
-function show(dialog: Pick<Dialog, 'showMessageBox'>, window: BrowserWindow | undefined, options: MessageBoxOptions) {
-  return window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options)
-}
+import { showMessageBoxIn } from './dialog.ts'
 
 /**
  * The whole `File ▸ Re-import from Steward…` flow: confirm, copy, report. Main-process only —
@@ -15,7 +12,7 @@ export async function reimportFromSteward(
   dialog: Pick<Dialog, 'showMessageBox'>,
   window: BrowserWindow | undefined,
 ): Promise<void> {
-  const confirmation = await show(dialog, window, {
+  const confirmation = await showMessageBoxIn(dialog, window, {
     type: 'warning',
     message: 'Re-import workspaces from Steward?',
     detail:
@@ -28,13 +25,13 @@ export async function reimportFromSteward(
 
   const result = await ensureStewardXConfig({ overwrite: true })
   if (result === 'no-source') {
-    await show(dialog, window, {
+    await showMessageBoxIn(dialog, window, {
       type: 'info',
       message: 'Nothing to re-import.',
       detail: 'Steward has no workspaces.json at ~/.config/steward/.',
     })
   } else if (typeof result === 'object') {
-    await show(dialog, window, { type: 'error', message: 'Re-import failed.', detail: result.error })
+    await showMessageBoxIn(dialog, window, { type: 'error', message: 'Re-import failed.', detail: result.error })
   }
   // 'copied', and 'kept' (unreachable with overwrite: true — same no-dialog path), need nothing here.
 }

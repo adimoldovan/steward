@@ -72,6 +72,17 @@ describe('openContextMenu', () => {
     expect(none?.querySelector('.codicon-check')).toBeNull()
   })
 
+  // MUTATION: narrowing the Escape binding to an element inside the menu (rather than the
+  // document) leaves this red — the menu never takes focus itself, so Escape has to close it from
+  // wherever focus actually is.
+  it('closes on Escape even though nothing inside the menu has focus', () => {
+    openContextMenu(contextMenuEvent(), [{ label: 'X', run: () => {} }])
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(document.body.querySelector('.file-tree-menu')).toBeNull()
+  })
+
   it('hands the picking click to run, so an item can open a second menu at itself', () => {
     const run = vi.fn()
     openContextMenu(contextMenuEvent(), [{ label: 'Group', run }])

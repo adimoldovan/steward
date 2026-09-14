@@ -34,3 +34,13 @@ export function onlyMouse(handler: (event: MouseEvent) => void): (event: Event) 
     if (event instanceof MouseEvent) handler(event)
   }
 }
+
+/** A `role="button"` element's keyboard equivalent of a click: Enter or Space activates it. */
+export function onEnterOrSpace(handler: () => void): (event: Event) => void {
+  return (event) => {
+    if (!(event instanceof KeyboardEvent)) return
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    handler()
+  }
+}

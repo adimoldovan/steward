@@ -1,4 +1,5 @@
 import { h } from './dom.ts'
+import { clampToViewport, mountOverlay } from './overlay.ts'
 import {
   display as displayShortcut,
   parse as parseShortcut,
@@ -120,20 +121,14 @@ function removeCommand(commands: readonly WorkspaceCommand[], index: number): Wo
  */
 export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOptions): () => void {
   event.preventDefault()
-  const left = Math.max(0, Math.min(event.clientX, window.innerWidth - PROMPT_WIDTH_PX))
-  let top = Math.max(0, Math.min(event.clientY, window.innerHeight - PROMPT_HEIGHT_PX))
-  let closed = false
+  const { left, top: initialTop } = clampToViewport(event.clientX, event.clientY, PROMPT_WIDTH_PX, PROMPT_HEIGHT_PX)
+  let top = initialTop
   let commands = [...options.initial.commands]
   /** The command editor's target: an index being edited, `'add'` for a new one, or null when the
-   * Commands section shows the plain list. */
+   * Commands section shows the plain list. Also gates the prompt's own Escape: while an
+   * edit is open, Escape belongs to the editor's own fields (`cancelEdit`), not the whole prompt. */
   let editTarget: number | 'add' | null = null
 
-  const close = (): void => {
-    if (closed) return
-    closed = true
-    el.remove()
-    document.removeEventListener('mousedown', onOutside, true)
-  }
   const commit = (): void => {
     const values: SettingsPromptValues = {
       claudeCommand: claudeInput.value,
@@ -146,7 +141,6 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
   const onKeydown = (event: Event): void => {
     if (!(event instanceof KeyboardEvent)) return
     if (event.key === 'Enter') commit()
-    else if (event.key === 'Escape') close()
   }
   const claudeInput = h('input', {
     class: 'settings-prompt__field settings-prompt__field--claude',
@@ -338,20 +332,16 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     h('label', { class: 'settings-prompt__label' }, 'Commands'),
     commandsSectionEl,
   )
-  document.body.append(el)
+  const close = mountOverlay(el, { shouldCloseOnEscape: () => editTarget === null })
   // Re-clamp against the element's real height now that it's laid out:
   // the Commands section can make the box far taller than `PROMPT_HEIGHT_PX` guessed, and a
   // right-click low in the sidebar would otherwise place the bottom of the box below the
   // viewport with no way to scroll a `position: fixed` element into view.
   const measuredHeight = el.getBoundingClientRect().height
   if (measuredHeight > 0) {
-    top = Math.max(0, Math.min(event.clientY, window.innerHeight - measuredHeight))
+    top = clampToViewport(event.clientX, event.clientY, PROMPT_WIDTH_PX, measuredHeight).top
     el.style.top = `${top}px`
   }
-  const onOutside = (mouseEvent: Event): void => {
-    if (mouseEvent.target instanceof Node && !el.contains(mouseEvent.target)) close()
-  }
-  document.addEventListener('mousedown', onOutside, true)
   claudeInput.focus()
   claudeInput.select()
   return close

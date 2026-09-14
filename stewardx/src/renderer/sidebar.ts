@@ -12,6 +12,7 @@ import {
   type RowMenuActions,
 } from './sidebarMenus.ts'
 import { groupHeaderRow, workspaceRow, worktreeRow } from './sidebarRows.ts'
+import { disposeRows, reconcileRows, type RowEntry } from './rowReconcile.ts'
 import { insertionIndex, resolveDrop } from '../shared/sidebarDrop.ts'
 import { buildSidebarItems, selectableRowIDs, type SidebarItem } from '../shared/sidebarItems.ts'
 import { names, togglingCollapse } from '../shared/grouping.ts'
@@ -32,12 +33,6 @@ const EMPTY_SET: ReadonlySet<string> = new Set()
 
 const REIMPORT_HINT = 'Fix ~/.config/stewardx/workspaces.json, or use File ▸ Re-import from Steward.'
 
-interface Row {
-  /** Everything the row was rendered from. Unchanged key, reused element. */
-  readonly key: string
-  readonly view: View
-}
-
 export class SidebarView implements View {
   readonly el: HTMLElement
   private readonly listEl: HTMLElement
@@ -49,7 +44,7 @@ export class SidebarView implements View {
   private attentionWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
   private selection: string | null = null
   private items: SidebarItem[] = []
-  private rows = new Map<string, Row>()
+  private rows = new Map<string, RowEntry>()
   private readonly disposers: Array<() => void> = []
   private disposed = false
   /** Whether the last read parsed. Every mutating menu item is absent while it did not (P5-R19). */
@@ -261,26 +256,14 @@ export class SidebarView implements View {
     })
     this.items = items
 
-    const previous = this.rows
-    const next = new Map<string, Row>()
-    for (const item of items) {
-      const key = this.rowKey(item)
-      const existing = previous.get(item.id)
-      if (existing !== undefined && existing.key === key) next.set(item.id, existing)
-      else next.set(item.id, { key, view: this.buildRow(item) })
-    }
-    for (const [id, row] of previous) {
-      if (next.get(id) !== row) row.view.dispose()
-    }
-
-    let index = 0
-    for (const row of next.values()) {
-      if (this.listEl.children[index] !== row.view.el) {
-        this.listEl.insertBefore(row.view.el, this.listEl.children[index] ?? null)
-      }
-      index += 1
-    }
-    this.rows = next
+    this.rows = reconcileRows(
+      this.listEl,
+      this.rows,
+      items,
+      (item) => item.id,
+      (item) => this.rowKey(item),
+      (item) => this.buildRow(item),
+    )
   }
 
   /**
@@ -547,7 +530,7 @@ export class SidebarView implements View {
     this.closeCurrentOverlay()
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
-    for (const row of this.rows.values()) row.view.dispose()
+    disposeRows(this.rows)
     this.rows.clear()
     this.el.remove()
   }

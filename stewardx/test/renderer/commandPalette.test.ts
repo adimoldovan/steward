@@ -351,6 +351,21 @@ describe('openCommandPalette', () => {
     expect(document.querySelector('.command-palette')).toBeNull()
   })
 
+  // MUTATION: binding Escape to the search field alone (as this used to) instead of the document
+  // leaves this red — once focus leaves the field, Escape must still close the palette.
+  it('closes on Escape even after focus has left the search field', async () => {
+    vi.stubGlobal('stewardx', stubApi())
+    const onClose = vi.fn()
+    openCommandPalette(workspace({ commands: [] }), { onOpenFile: () => {}, onClose })
+    await tick()
+    field().blur()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('.command-palette')).toBeNull()
+  })
+
   it('shows a command row its parsed shortcut', async () => {
     vi.stubGlobal('stewardx', stubApi())
     const ws = workspace({ commands: [command('build', 'make build', 'cmd+shift+b')] })

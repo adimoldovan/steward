@@ -1,16 +1,7 @@
-import { h, type View } from './dom.ts'
+import { h, onEnterOrSpace, type View } from './dom.ts'
 import type { ActivityEntry, ActivityOutcome } from '../shared/activityLog.ts'
 import { isFailure } from '../shared/activityLog.ts'
 import type { Workspace } from '../shared/workspace.ts'
-
-function onEnterOrSpace(handler: () => void): (event: Event) => void {
-  return (event) => {
-    if (!(event instanceof KeyboardEvent)) return
-    if (event.key !== 'Enter' && event.key !== ' ') return
-    event.preventDefault()
-    handler()
-  }
-}
 
 function pad2(value: number): string {
   return value < 10 ? `0${value}` : `${value}`

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindCommandShortcuts, isBareCommandKeydown } from '../../src/renderer/commandShortcuts.ts'
+import { openContextMenu } from '../../src/renderer/fileTreeMenu.ts'
+import { registerOverlay } from '../../src/renderer/overlay.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
 import { sessionKey } from '../../src/shared/session.ts'
 import type { Workspace, WorkspaceCommand } from '../../src/shared/workspace.ts'
@@ -148,31 +150,44 @@ describe('bindCommandShortcuts', () => {
     expect(writes).toEqual([])
   })
 
-  // MUTATION: dropping the `overlayOpen()` guard leaves this red — the shortcut would fire while
-  // the palette/settings/name prompt owns the keyboard, the exact thing the brief refuses.
-  it.each(['command-palette', 'settings-prompt', 'name-prompt'])(
-    'does not fire while a .%s overlay is open',
-    (overlayClass) => {
-      stubTerminalsWrite()
-      const ws = workspace([command('build', 'make build', 'cmd+shift+b')])
-      bind(() => ws)
-      document.body.append(document.createElement('div'))
-      document.body.lastElementChild!.className = overlayClass
+  // MUTATION: dropping the `isOverlayOpen()` guard leaves this red — the shortcut would fire while
+  // any registered overlay (palette, settings prompt, name prompt, context menu, archived-worktrees
+  // modal) owns the keyboard, the exact thing the brief refuses.
+  it('does not fire while a registered overlay is open', () => {
+    stubTerminalsWrite()
+    const ws = workspace([command('build', 'make build', 'cmd+shift+b')])
+    bind(() => ws)
+    const unregister = registerOverlay()
 
-      dispatch(keydown({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true }))
+    dispatch(keydown({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true }))
 
-      expect(writes).toEqual([])
-    },
-  )
+    expect(writes).toEqual([])
+    unregister()
+  })
+
+  // MUTATION: `overlayOpen()`'s old hand-maintained `OVERLAY_SELECTOR` omitted `.file-tree-menu` —
+  // a shortcut fired straight through an open context menu. `openContextMenu` now registers with
+  // the same owner as the other three overlays, so this stays red if that registration is dropped.
+  it('does not fire while a context menu is open — the selector this replaced missed this one', () => {
+    stubTerminalsWrite()
+    const ws = workspace([command('build', 'make build', 'cmd+shift+b')])
+    bind(() => ws)
+    const closeMenu = openContextMenu(new MouseEvent('contextmenu', { clientX: 0, clientY: 0, cancelable: true }), [
+      { label: 'X', run: () => {} },
+    ])
+
+    dispatch(keydown({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true }))
+
+    expect(writes).toEqual([])
+    closeMenu()
+  })
 
   it('runs again once the overlay closes', () => {
     stubTerminalsWrite()
     const ws = workspace([command('build', 'make build', 'cmd+shift+b')])
     bind(() => ws)
-    const overlay = document.createElement('div')
-    overlay.className = 'name-prompt'
-    document.body.append(overlay)
-    overlay.remove()
+    const unregister = registerOverlay()
+    unregister()
 
     dispatch(keydown({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true }))
 

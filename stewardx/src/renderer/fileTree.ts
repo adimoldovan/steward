@@ -8,6 +8,7 @@ import type { ListResult, WatchSignal } from '../shared/fileSystem.ts'
 import { fileRow, type FileRowOptions, type FlatEntry } from './fileTreeRows.ts'
 import { openContextMenu, type MenuEntry } from './fileTreeMenu.ts'
 import { openNamePrompt } from './namePrompt.ts'
+import { disposeRows, reconcileRows, type RowEntry } from './rowReconcile.ts'
 import { alertElement, type AlertSpec } from './viewerAlerts.ts'
 
 export interface FileTreeCallbacks {
@@ -37,11 +38,6 @@ type CreateKind = 'file' | 'folder'
 function parentOf(path: string): string {
   const index = path.lastIndexOf('/')
   return index <= 0 ? '/' : path.slice(0, index)
-}
-
-interface Row {
-  readonly key: string
-  readonly view: View
 }
 
 interface Message {
@@ -79,7 +75,7 @@ export class FileTreeView implements View {
    * toggle a folder nothing is watching.
    */
   private readonly expandedByWorkspace = new Map<string, Set<string>>()
-  private rows = new Map<string, Row>()
+  private rows = new Map<string, RowEntry>()
   private closeMenu: (() => void) | null = null
   private closePrompt: (() => void) | null = null
   private alert: AlertSpec | null = null
@@ -138,7 +134,7 @@ export class FileTreeView implements View {
     this.closePrompt = null
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
-    for (const row of this.rows.values()) row.view.dispose()
+    disposeRows(this.rows)
     this.rows.clear()
     this.el.remove()
   }
@@ -273,25 +269,14 @@ export class FileTreeView implements View {
    * double-click) would drop the gesture. Only a row whose own content changed gets a new element.
    */
   private reconcile(entries: readonly FlatEntry[], root: string): void {
-    const previous = this.rows
-    const next = new Map<string, Row>()
-    for (const entry of entries) {
-      const key = this.rowKey(entry)
-      const existing = previous.get(entry.path)
-      if (existing !== undefined && existing.key === key) next.set(entry.path, existing)
-      else next.set(entry.path, { key, view: this.buildRow(entry, root) })
-    }
-    for (const [path, row] of previous) {
-      if (next.get(path) !== row) row.view.dispose()
-    }
-    let index = 0
-    for (const row of next.values()) {
-      if (this.listEl.children[index] !== row.view.el) {
-        this.listEl.insertBefore(row.view.el, this.listEl.children[index] ?? null)
-      }
-      index += 1
-    }
-    this.rows = next
+    this.rows = reconcileRows(
+      this.listEl,
+      this.rows,
+      entries,
+      (entry) => entry.path,
+      (entry) => this.rowKey(entry),
+      (entry) => this.buildRow(entry, root),
+    )
   }
 
   private buildRow(entry: FlatEntry, root: string): View {

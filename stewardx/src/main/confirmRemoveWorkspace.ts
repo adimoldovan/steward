@@ -1,6 +1,7 @@
 import type { BrowserWindow, Dialog } from 'electron'
 import type { Workspace } from '../shared/workspace.ts'
 import { idsToRemove } from '../shared/workspaceMutations.ts'
+import { showMessageBoxIn } from './dialog.ts'
 
 /**
  * The count is the cascade's own (`idsToRemove`), so the sentence can never promise less than the
@@ -36,8 +37,6 @@ export async function confirmRemoveWorkspace(
     defaultId: 1,
     cancelId: 1,
   }
-  const confirmation = window
-    ? await dialog.showMessageBox(window, options)
-    : await dialog.showMessageBox(options)
+  const confirmation = await showMessageBoxIn(dialog, window, options)
   return confirmation.response === 0
 }
