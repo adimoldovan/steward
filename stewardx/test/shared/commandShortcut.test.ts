@@ -31,10 +31,30 @@ describe('parse / parseShortcut', () => {
   })
 
   it('accepts modifier aliases', () => {
-    expect(parseShortcut('command+b')?.modifiers.command).toBe(true)
-    expect(parseShortcut('cmd+option+b')?.modifiers.option).toBe(true)
-    expect(parseShortcut('cmd+alt+b')?.modifiers.option).toBe(true)
-    expect(parseShortcut('cmd+control+b')?.modifiers.control).toBe(true)
+    expect(parseShortcut('command+b')?.modifiers).toEqual({
+      control: false,
+      option: false,
+      shift: false,
+      command: true,
+    })
+    expect(parseShortcut('cmd+option+b')?.modifiers).toEqual({
+      control: false,
+      option: true,
+      shift: false,
+      command: true,
+    })
+    expect(parseShortcut('cmd+alt+b')?.modifiers).toEqual({
+      control: false,
+      option: true,
+      shift: false,
+      command: true,
+    })
+    expect(parseShortcut('cmd+control+b')?.modifiers).toEqual({
+      control: true,
+      option: false,
+      shift: false,
+      command: true,
+    })
   })
 
   it('accepts mac modifier symbol tokens', () => {
@@ -171,8 +191,26 @@ describe('parse / parseShortcut', () => {
     }
   })
 
+  // The reservation compares the whole modifier set (F7) — an extra modifier (⌥, here) on a
+  // reserved combo's own keys must still escape it, the same as any other reserved key.
+  it('leaves a menu combo key free with a third modifier added', () => {
+    const shortcut = parseShortcut('ctrl+opt+cmd+[')
+    expect(shortcut).not.toBeNull()
+    expect(shortcut?.character).toBe('[')
+  })
+
+  it('rejects unknown tokens inherited from Object.prototype', () => {
+    // A plain object literal's lookup would resolve these to Object's own members instead of
+    // `undefined` (F4) — must fail exactly like any other unrecognized token.
+    expect(parseShortcut('cmd+constructor+b')).toBeNull()
+    expect(parseShortcut('cmd+__proto__+b')).toBeNull()
+  })
+
   it('reports malformed for structural problems', () => {
-    for (const raw of ['', '   ', 'cmd', 'cmd+shift', 'cmd+a+b', 'cmd+cmd+b', 'cmd+foo+b', 'cmd+b+']) {
+    for (const raw of [
+      '', '   ', 'cmd', 'cmd+shift', 'cmd+a+b', 'cmd+cmd+b', 'cmd+foo+b', 'cmd+b+',
+      'cmd+constructor+b', 'cmd+__proto__+b',
+    ]) {
       expect(parse(raw), `"${raw}" should report malformed`).toEqual({ ok: false, reason: 'malformed' })
     }
   })

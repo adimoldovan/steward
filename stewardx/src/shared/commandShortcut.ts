@@ -21,20 +21,23 @@ export type ParseFailureReason = 'malformed' | 'missingCommand' | 'reservedKey'
 
 export type ParseResult = { ok: true; value: CommandShortcut } | { ok: false; reason: ParseFailureReason }
 
-const MODIFIER_TOKENS: Record<string, keyof Modifiers> = {
-  cmd: 'command',
-  command: 'command',
-  '⌘': 'command',
-  shift: 'shift',
-  '⇧': 'shift',
-  opt: 'option',
-  option: 'option',
-  alt: 'option',
-  '⌥': 'option',
-  ctrl: 'control',
-  control: 'control',
-  '⌃': 'control',
-}
+// A `Map`, not an object literal: a plain object's lookup walks `Object.prototype`, so
+// `MODIFIER_TOKENS['constructor']` would resolve to `Object`'s own constructor instead of
+// `undefined` and let `cmd+constructor+b` parse as a valid shortcut with a junk modifier key.
+const MODIFIER_TOKENS = new Map<string, keyof Modifiers>([
+  ['cmd', 'command'],
+  ['command', 'command'],
+  ['⌘', 'command'],
+  ['shift', 'shift'],
+  ['⇧', 'shift'],
+  ['opt', 'option'],
+  ['option', 'option'],
+  ['alt', 'option'],
+  ['⌥', 'option'],
+  ['ctrl', 'control'],
+  ['control', 'control'],
+  ['⌃', 'control'],
+])
 
 // `CommandShortcut.swift:124-125` — checked only when the modifier set is command and nothing
 // else (R33).
@@ -43,8 +46,9 @@ const BARE_COMMAND_RESERVED_KEYS = new Set([
 ])
 
 // Previous / Next Workspace (⌃⌘[ / ⌃⌘], survey §4 fact 15) — the menu combos from
-// `WorkspaceSidebarNavigation`, compared structurally rather than by `display` (R33). Keep in
-// sync with the key values `[`/`]` in src/shared/navigation.ts.
+// `WorkspaceSidebarNavigation`, compared structurally rather than by `display` (R33).
+// src/shared/navigation.ts carries no key data of its own (R33), only a doc comment naming the
+// same `⌃⌘[` / `⌃⌘]` combos — change both comments together if these keys ever change.
 const RESERVED_COMBOS: readonly CommandShortcut[] = [
   { character: '[', modifiers: { control: true, option: false, shift: false, command: true } },
   { character: ']', modifiers: { control: true, option: false, shift: false, command: true } },
@@ -77,14 +81,18 @@ export function parse(raw: string): ParseResult {
   let character: string | null = null
 
   for (const token of tokens) {
-    const modifier = MODIFIER_TOKENS[token.toLowerCase()]
+    const modifier = MODIFIER_TOKENS.get(token.toLowerCase())
     if (modifier !== undefined) {
       if (modifiers[modifier]) return { ok: false, reason: 'malformed' }
       modifiers[modifier] = true
     } else if ([...token].length === 1) {
-      // R34: code points, not UTF-16 units — a deliberate approximation of Swift's grapheme count.
+      // R34: code points, not UTF-16 units — a deliberate approximation of Swift's grapheme count,
+      // checked on the original token. Swift then takes `.first` of the *lowercased* form (F9): a
+      // lowercase that expands to more than one code point (`'İ'.toLowerCase()`) must still store
+      // only its first code point, not the whole expansion.
       if (character !== null) return { ok: false, reason: 'malformed' }
-      character = token.toLowerCase()
+      const lowered = [...token.toLowerCase()]
+      character = lowered[0] ?? token.toLowerCase()
     } else {
       return { ok: false, reason: 'malformed' }
     }

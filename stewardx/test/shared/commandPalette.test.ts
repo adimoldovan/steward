@@ -7,7 +7,6 @@ const file = (relativePath: string): PaletteFileMatch => ({ path: `/repo/${relat
 
 const build = command('build', 'make build')
 const test = command('test', 'swift test')
-const deploy = command('deploy', './scripts/build-and-ship.sh')
 
 describe('results', () => {
   it('returns every command and no files for an empty query', () => {
@@ -33,8 +32,12 @@ describe('results', () => {
   })
 
   it('ranks a name match above a body-only match', () => {
-    const r = results('build', [deploy, build], [])
-    expect(r.commands).toEqual([build, deploy])
+    // A late name-tier hit (offset 4) against an offset-0 body-tier hit: only the body penalty,
+    // not raw offset order, can put the name match first (F1).
+    const runBuild = command('run-build', 'x') // name hit at offset 4
+    const deployBody = command('deploy', 'build-and-ship.sh') // body hit at offset 0
+    const r = results('build', [deployBody, runBuild], [])
+    expect(r.commands).toEqual([runBuild, deployBody])
   })
 
   it('matches files by name and by a directory segment of the path', () => {
@@ -59,6 +62,30 @@ describe('results', () => {
     expect(r.files.map((f) => f.relativePath)).toEqual(['dir/file1.txt', 'dir/file2.txt', 'dir/file10.txt'])
   })
 
+  // The `ranks` tie-break is shared by commands and files, but only the file side had a test (F6).
+  it('breaks equal-score command ties in natural, numeric-aware order', () => {
+    const build10 = command('build10', 'x')
+    const build2 = command('build2', 'x')
+    const build1 = command('build1', 'x')
+    const r = results('build', [build10, build2, build1], [])
+    expect(r.commands).toEqual([build1, build2, build10])
+  })
+
+  // R32 chose `sensitivity: 'accent'` specifically so accents stay significant; nothing pinned
+  // that choice (F5). Under `'base'` these two compare equal and a stable sort would leave them in
+  // input order — reversed from the correct, accent-aware order asserted here.
+  it('does not fold accents in the natural tie-break', () => {
+    const r = results('file', [], [file('file-é.txt'), file('file-e.txt')])
+    expect(r.files.map((f) => f.relativePath)).toEqual(['file-e.txt', 'file-é.txt'])
+  })
+
+  // `fileName`'s last-segment extraction was untested past one directory level (F2): every other
+  // fixture in this suite is at most one directory deep, so `indexOf`/`lastIndexOf` agree on it.
+  it('extracts the filename from a path more than one directory deep', () => {
+    const r = results('sources', [], [file('a/sources/notes.txt'), file('x/sources.txt')])
+    expect(r.files.map((f) => f.relativePath)).toEqual(['x/sources.txt', 'a/sources/notes.txt'])
+  })
+
   it('matches a query with a path separator against the relative path', () => {
     const r = results('sources/main', [], [file('Sources/Main.swift'), file('Tests/Main.swift')])
     expect(r.files.map((f) => f.relativePath)).toEqual(['Sources/Main.swift'])
@@ -71,9 +98,10 @@ describe('results', () => {
   })
 
   // Not in the Swift suite (its literal `fileLimit` test only checks `.count`, which can't tell
-  // sort-then-truncate from truncate-then-sort since its fixture is already rank-ordered). Input
-  // order deliberately puts worse-ranked (body-tier) files ahead of better-ranked (name-tier)
-  // ones, so keeping the wrong 3 is observable.
+  // sort-then-truncate from truncate-then-sort since its fixture is already rank-ordered). All
+  // five files here are top-level, so all are name-tier (F11 — this is not a tier distinction);
+  // what separates them is match offset (0 vs 4), and input order is deliberately not rank order,
+  // so keeping the wrong 3 is observable.
   it('keeps the best-ranked files, not an arbitrary prefix, when capped', () => {
     const r = results(
       'file',
@@ -87,5 +115,13 @@ describe('results', () => {
   it('is empty when nothing matches', () => {
     const r = results('zzz', [build], [file('Main.swift')])
     expect(isEmpty(r)).toBe(true)
+  })
+
+  // The one existing isEmpty call had both arrays empty, so `&&` vs `||` never mattered (F3). An
+  // empty-query palette always has commands and no files — the single most common state this
+  // predicate is asked about — so both mixed cases need to read as non-empty.
+  it('is not empty when only one side has matches', () => {
+    expect(isEmpty(results('', [build], []))).toBe(false)
+    expect(isEmpty(results('main', [], [file('Main.swift')]))).toBe(false)
   })
 })
