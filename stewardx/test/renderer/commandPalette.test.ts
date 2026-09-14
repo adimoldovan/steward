@@ -245,6 +245,10 @@ describe('openCommandPalette', () => {
     const after = paletteRows()
     expect(after[0]).toBe(before[0])
     expect(after[1]).toBe(before[1])
+
+    // The point of hover-to-select, not just hover-to-highlight: Enter must run the hovered row.
+    press('Enter')
+    expect(harness.writes).toEqual([{ key: sessionKey('ws-1', 'shell'), data: '( cd \'/Users/adi/code/steward\' && echo b )\n' }])
   })
 
   it('resets the highlight to row 0 on every keystroke, not just when the palette opens', async () => {

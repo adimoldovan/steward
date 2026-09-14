@@ -6,6 +6,7 @@ import {
   type ViewerDiffEditor,
   type ViewerEditor,
 } from '../../src/renderer/fileViewer.ts'
+import { DEBOUNCE_MS } from '../../src/renderer/changedFiles.ts'
 import type { DiffDisplay } from '../../src/renderer/diffEditor.ts'
 import type { DocumentBuffer, FileDocument } from '../../src/renderer/documents.ts'
 import type { GitDiffResult } from '../../src/shared/gitDiff.ts'
@@ -1372,6 +1373,27 @@ describe('FileViewerView diff tabs', () => {
     await tickPastDiffDebounce()
 
     expect(h.statusCalls).toEqual(['w1', 'w1'])
+  })
+
+  // F5: the comment on DIFF_RELOAD_DEBOUNCE_MS claims it matches changedFiles.ts's DEBOUNCE_MS —
+  // a genuine cross-module pin, not the constant compared to itself.
+  it('matches changedFiles.ts\'s own debounce constant', () => {
+    expect(DIFF_RELOAD_DEBOUNCE_MS).toBe(DEBOUNCE_MS)
+  })
+
+  // F6: dispose() clears the pending timer, so a reload it started must not land after teardown.
+  it('dispose() during the debounce window cancels the pending reload', async () => {
+    const h = open({ status: oneUnstaged, diff: () => Promise.resolve(loadedDiff) })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    expect(h.statusCalls).toEqual(['w1'])
+
+    h.fireChanged('w1', { paths: null, treeChanged: false })
+    h.view.dispose()
+    await tickPastDiffDebounce()
+
+    expect(h.statusCalls).toEqual(['w1'])
   })
 
   /** The other half of the same rule: a different source is a different diff, so it starts empty. */

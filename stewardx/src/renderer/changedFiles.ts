@@ -18,7 +18,7 @@ import type { WatchSignal } from '../shared/fileSystem.ts'
 import type { Workspace } from '../shared/workspace.ts'
 
 /** Every read after the first for a workspace is debounced; a burst of `files:changed` collapses into one. */
-const DEBOUNCE_MS = 150
+export const DEBOUNCE_MS = 150
 
 export interface ChangedFilesOptions {
   /** The renderer names a path and a side; Task 7 wires the main process's diff opener to this. */

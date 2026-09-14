@@ -628,10 +628,6 @@ export class FileViewerView implements View {
     cancel.run()
   }
 
-  /**
-   * Re-runs the selection's stat and renders. Called on every selection change and on every change
-   * batch — never memoised per tab, which is the whole point of Steward's `changeToken`.
-   */
   /** `refreshStat` for a `files:changed` batch: immediate for a plain file (one cheap `pathKind`
    * stat), trailing-debounced for an open diff (up to a `git status` and a `git diff` per call). */
   private scheduleStatRefresh(): void {
@@ -647,6 +643,10 @@ export class FileViewerView implements View {
     }, DIFF_RELOAD_DEBOUNCE_MS)
   }
 
+  /**
+   * Re-runs the selection's stat and renders. Called on every selection change and on every change
+   * batch — never memoised per tab, which is the whole point of Steward's `changeToken`.
+   */
   private refreshStat(): void {
     const path = this.tabs.active
     const workspaceID = this.workspace?.id ?? null

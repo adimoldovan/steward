@@ -17,6 +17,8 @@ interface Call {
 const invoked: Call[] = []
 const sent: Call[] = []
 const onChannels: string[] = []
+const onListeners: unknown[] = []
+const removed: Array<{ channel: string; listener: unknown }> = []
 let exposedName: string | undefined
 let exposedApi: Record<string, unknown> | undefined
 
@@ -35,10 +37,13 @@ vi.mock('electron', () => ({
     send: (channel: string, ...args: unknown[]): void => {
       sent.push({ channel, args })
     },
-    on: (channel: string, _listener: unknown): void => {
+    on: (channel: string, listener: unknown): void => {
       onChannels.push(channel)
+      onListeners.push(listener)
     },
-    removeListener: (): void => {},
+    removeListener: (channel: string, listener: unknown): void => {
+      removed.push({ channel, listener })
+    },
   },
 }))
 
@@ -51,6 +56,8 @@ beforeEach(() => {
   invoked.length = 0
   sent.length = 0
   onChannels.length = 0
+  onListeners.length = 0
+  removed.length = 0
 })
 
 describe('preload bridge', () => {
@@ -135,8 +142,25 @@ const onCases: ReadonlyArray<[string, string, () => () => void]> = [
   ['activity.onRefresh', 'activity:refresh', () => api.activity.onRefresh(() => {})],
 ]
 
-it.each(onCases)('%s subscribes on %s', (_name, channel, call) => {
+it.each(onCases)('%s subscribes on %s and unsubscribes the same listener from the same channel', (_name, channel, call) => {
   const unsubscribe = call()
   expect(onChannels).toEqual([channel])
   expect(typeof unsubscribe).toBe('function')
+
+  unsubscribe()
+  expect(removed).toEqual([{ channel, listener: onListeners[0] }])
+})
+
+it("menu.on forwards its caller's channel and coerces a missing checked payload to false", () => {
+  const seen: boolean[] = []
+  const unsubscribe = api.menu.on('menu:toggleWordWrap', (checked) => seen.push(checked))
+
+  expect(onChannels).toEqual(['menu:toggleWordWrap'])
+  const listener = onListeners[0] as (event: unknown, checked: unknown) => void
+  listener(undefined, true)
+  listener(undefined, undefined)
+  expect(seen).toEqual([true, false])
+
+  unsubscribe()
+  expect(removed).toEqual([{ channel: 'menu:toggleWordWrap', listener }])
 })

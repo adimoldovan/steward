@@ -9,6 +9,9 @@ interface Recorder {
   readonly closed: string[]
   readonly closedMany: string[][]
   readonly revealed: string[]
+  /** What `onCopyPath` was called with — distinct from `copied` (F8), so a test can tell the two
+   * callbacks apart instead of passing whichever one Copy Path happens to be wired to. */
+  readonly copiedPaths: string[]
   readonly copied: string[]
 }
 
@@ -20,6 +23,7 @@ function build(): Recorder {
   const closed: string[] = []
   const closedMany: string[][] = []
   const revealed: string[] = []
+  const copiedPaths: string[] = []
   const copied: string[] = []
   const callbacks: TabBarCallbacks = {
     onActivate: (url) => activated.push(url),
@@ -27,13 +31,13 @@ function build(): Recorder {
     onClose: (url) => closed.push(url),
     onCloseMany: (urls) => closedMany.push([...urls]),
     onReveal: (url) => revealed.push(url),
-    onCopyPath: (url) => copied.push(url),
+    onCopyPath: (url) => copiedPaths.push(url),
     copyToClipboard: (text) => copied.push(text),
   }
   const bar = new TabBarView(callbacks)
   bars.push(bar)
   document.body.append(bar.el)
-  return { bar, activated, pinned, closed, closedMany, revealed, copied }
+  return { bar, activated, pinned, closed, closedMany, revealed, copiedPaths, copied }
 }
 
 function twoPinned(): TabsState {
@@ -174,7 +178,10 @@ describe('TabBarView', () => {
       clickMenu('Copy Path')
       tabEls(r.bar)[0]?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
       clickMenu('Copy Name')
-      expect(r.copied).toEqual(['/root/one/index.ts', 'index.ts'])
+      // F8: Copy Path routes through onCopyPath, not copyToClipboard — the two callbacks must be
+      // distinguishable here, not just at fileViewer.ts's level.
+      expect(r.copiedPaths).toEqual(['/root/one/index.ts'])
+      expect(r.copied).toEqual(['index.ts'])
     })
 
     it('reveals the tab’s own file', () => {
