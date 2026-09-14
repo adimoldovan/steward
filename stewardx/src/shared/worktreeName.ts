@@ -8,6 +8,8 @@
 const MAX_NAME_LENGTH = 200
 const MAX_SLUG_LENGTH = 40
 
+// Swift's `forbidden` set also carries DEL; here it is checked numerically with the other
+// control characters, since a literal 0x7f in source is banned by `controlCharacters.test.ts`.
 const FORBIDDEN_CHARS = new Set([' ', '~', '^', ':', '?', '*', '[', '\\', '/'])
 
 /**
