@@ -298,9 +298,11 @@ export function isHighChurnGitInternal(relativePath: string): boolean {
  *   spellings in one test, so a batch of pure `.git/` churn cannot rebuild the tree by naming the
  *   root alone (f-207).
  *   The one spelling it cannot separate is the cold-start report of the root under its own
- *   basename, which is indistinguishable from a real top-level entry of that name. That costs one
- *   redundant rebuild on the first batch after a watch starts and nothing after it: node reports
- *   only the leaf path once the watch is warm.
+ *   basename, which is indistinguishable from a real top-level entry of that name. That costs at
+ *   most one redundant rebuild on the first batch after a watch starts and none after it: node
+ *   reports only the leaf path once the watch is warm. At most, because whether a cold batch names
+ *   the root, an ancestor or only the leaf is FSEvents' choice and varies with load — which is why
+ *   the ceiling is pinned over `batchSignal` rather than over a live watch.
  * - Stripping a leading `/private` does not survive: Foundation needed it because resolving a
  *   *deleted* leaf leaves the prefix on while a live one has it resolved away. These paths are
  *   relative and are joined onto the root exactly as the caller spelled it, so the two spellings

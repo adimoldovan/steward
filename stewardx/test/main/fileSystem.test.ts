@@ -516,6 +516,18 @@ describe('batchSignal', () => {
     expect(batchSignal(root, ['.git/objects/ab/1', '.git/subtree-cache/x'])).toBeNull()
   })
 
+  it('rebuilds the tree when a cold batch names the root under its own basename', () => {
+    // The known ceiling of the strictly-beneath rule: a cold watch may report the root itself,
+    // which no filter can tell from a real top-level entry of that name, so a batch of nothing but
+    // object-store churn rebuilds the tree anyway. *May*, not must — whether the report arrives,
+    // and whether it carries the root, the ancestors or only the leaf, is FSEvents' choice and
+    // varies with load, so the ceiling is pinned here rather than over a live watch.
+    expect(batchSignal(root, ['project', '.git/objects/ab/1'])).toEqual({
+      paths: ['/work/project/project'],
+      treeChanged: true,
+    })
+  })
+
   it('drops the churn but keeps the rest of a mixed batch, and calls the tree changed', () => {
     expect(batchSignal(root, ['.git/objects/ab/1', 'visible.txt'])).toEqual({
       paths: ['/work/project/visible.txt'],
@@ -629,12 +641,12 @@ describe('FileWatchers lifetime', () => {
   })
 })
 
-describe('FileWatchers over a live fs.watch', () => {
+describe('FileWatchers over a live fs.watch', { timeout: 20000 }, () => {
   let watchers: FileWatchers
   let signals: { workspaceID: string; signal: WatchSignal }[]
 
   /**
-   * The first batch after a recursive watch starts also reports the ancestor chain and the root
+   * The first batch after a recursive watch starts can also report the ancestor chain and the root
    * itself, so every test warms the watcher up and discards that batch before asserting.
    */
   async function warm(): Promise<void> {
@@ -725,19 +737,20 @@ describe('FileWatchers over a live fs.watch', () => {
     expect(signals).toEqual([])
   })
 
-  it('rebuilds the tree once on the first batch, which names the root and every ancestor', async () => {
-    // The known ceiling of the strictly-beneath rule: a cold watch reports the root under its own
-    // basename, which no filter can tell from a real top-level entry. One rebuild, then never again.
+  it('says nothing at all about object-store churn once the watch is warm', async () => {
+    // Only the *warm* half of the cold-start ceiling can be asserted against a real filesystem.
+    // What a cold batch names is FSEvents' choice, not the code's: under a full-suite load the
+    // first batch here was seen arriving as `.git/objects` alone (filtered away, so no signal at
+    // all) and as `.git` alone (a signal, but `treeChanged: false`), as well as the documented
+    // shape that names the root. The ceiling itself is pinned over `batchSignal`, where the batch
+    // content is stated rather than hoped for. What is the code's own promise, and is tested here,
+    // is that a warm watch stays silent through pure churn — one rebuild at most, then never again.
     await mkdir(join(root, '.git', 'objects'), { recursive: true })
-    await watchers.start('w1', root)
-    await sleep(300)
-    await writeFile(join(root, '.git', 'objects', 'first'), 'x')
-    await until(() => signals.length > 0)
-    expect(signals[0]?.signal.treeChanged).toBe(true)
+    await warm()
 
-    signals.length = 0
-    await writeFile(join(root, '.git', 'objects', 'second'), 'x')
+    await writeFile(join(root, '.git', 'objects', 'churn'), 'x')
     await settle()
+
     expect(signals).toEqual([])
   })
 
