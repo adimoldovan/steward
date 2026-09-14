@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { findExecutable, NATIVE_WALK_IGNORED_NAMES, nativeWalk, scan } from '../../src/main/fileEnumerator.ts'
+import { findExecutable, NATIVE_WALK_IGNORED_NAMES, nativeWalk, scan, type ScanTools } from '../../src/main/fileEnumerator.ts'
 import { GIT } from '../../src/main/git.ts'
 
 /**
@@ -40,6 +40,18 @@ async function initRepo(dir: string): Promise<void> {
   execFileSync(GIT, ['init', '--quiet'], { cwd: dir })
 }
 
+/** Writes an executable stub outside `root` running `body` verbatim as a `/bin/sh` script. */
+async function stubScript(name: string, body: string): Promise<string> {
+  const path = join(bin, name)
+  await writeFile(path, `#!/bin/sh\n${body}\n`)
+  await chmod(path, 0o755)
+  return path
+}
+
+function tools(overrides: Partial<ScanTools> = {}): ScanTools {
+  return { ripgrep: null, git: null, ignoredNames: NATIVE_WALK_IGNORED_NAMES, limit: 50, ...overrides }
+}
+
 describe('findExecutable', () => {
   it('finds a binary via the PATH env override', async () => {
     const path = await stub('mytool', [])
@@ -60,6 +72,38 @@ describe('scan — tier order and fall-through', () => {
       { path: join(root, 'a.txt'), relativePath: 'a.txt' },
       { path: join(root, 'nested/b.txt'), relativePath: 'nested/b.txt' },
     ])
+  })
+
+  it('actually passes `--null` to ripgrep, not just a stub that always emits NUL', async () => {
+    // The stub only speaks NUL when it sees `--null` on its own argv — dropping the flag from the
+    // real call would make it print a single newline-terminated line instead, which the parser
+    // (correctly) never assembles into a path, so the result comes back empty rather than matching.
+    const rg = await stubScript(
+      'rg',
+      `case " $* " in
+  *' --null '*) printf 'a.txt\\0nested/b.txt\\0' ;;
+  *) printf 'missing-null-flag\\n' ;;
+esac`,
+    )
+    const matches = await scan(root, tools({ ripgrep: rg }))
+    expect(matches).toEqual([
+      { path: join(root, 'a.txt'), relativePath: 'a.txt' },
+      { path: join(root, 'nested/b.txt'), relativePath: 'nested/b.txt' },
+    ])
+  })
+
+  it('drops a non-UTF-8 entry rather than garbling it into a path', async () => {
+    // Bytes 0200/0201 (0x80/0x81) are orphan continuation bytes — not valid UTF-8 on their own —
+    // sandwiched between two real, valid paths.
+    const rg = await stubScript('rg', `printf '%b' 'a.txt\\000\\200\\201\\000b.txt\\000'`)
+    const matches = await scan(root, tools({ ripgrep: rg }))
+    expect(matches.map((m) => m.relativePath)).toEqual(['a.txt', 'b.txt'])
+  })
+
+  it('ripgrep tier does NOT apply the native fallback ignore set — a `dist/` rg surfaces survives', async () => {
+    const rg = await stub('rg', ['dist/bundle.js', 'a.txt'])
+    const matches = await scan(root, tools({ ripgrep: rg }))
+    expect(matches.map((m) => m.relativePath)).toContain('dist/bundle.js')
   })
 
   it('falls through to git when the ripgrep stub exits non-zero', async () => {
@@ -160,22 +204,69 @@ describe('scan — tier order and fall-through', () => {
     expect(matches).toEqual([])
   })
 
-  it('maxEntriesScanned backstops the native walk independent of `limit`', async () => {
-    // 3 subdirectories x 3 files = 12 entries visited (3 dirs + 9 files); a cap of 5 must stop the
-    // walk well short of collecting all 9 files, even though `limit` (100) never binds.
-    for (let d = 0; d < 3; d++) {
-      const sub = join(root, `dir${d}`)
-      await mkdir(sub)
-      for (let f = 0; f < 3; f++) {
-        await writeFile(join(sub, `f${f}.txt`), 'x')
-      }
+  it('limit <= 0 never even spawns the ripgrep tier', async () => {
+    // A stub that would prove it ran by touching a sentinel file — a zero-limit scan must never
+    // reach `ripgrepMatches` (let alone spawn a real `rg`) in the first place.
+    const sentinel = join(bin, 'called')
+    const rg = await stubScript('rg', `touch '${sentinel}'\nprintf 'a.txt\\0'`)
+    const matches = await scan(root, tools({ ripgrep: rg, limit: 0 }))
+    expect(matches).toEqual([])
+    await expect(stat(sentinel)).rejects.toThrow()
+  })
+
+  it('maxEntriesScanned counts entries visited, not files collected — a directory-only chain still bounds', async () => {
+    // A 10-deep chain of one subdirectory each, with a single file at the very bottom: 10 directory
+    // entries visited before the file is ever reached. A cap of 5 must stop the walk with *zero*
+    // files collected — `files.length` never grows past 0 until the last step, so a backstop that
+    // (wrongly) counted `files.length` instead of entries visited would never trigger and would walk
+    // all the way down to the file regardless of the cap.
+    let dir = root
+    for (let i = 0; i < 10; i++) {
+      dir = join(dir, `d${i}`)
+      await mkdir(dir)
     }
+    await writeFile(join(dir, 'leaf.txt'), 'x')
+
     const files = await nativeWalk(root, NATIVE_WALK_IGNORED_NAMES, 100, 5)
-    expect(files.length).toBeLessThan(9)
+    expect(files).toHaveLength(0)
   })
 
   it('an empty tree is a real answer, not a fall-through', async () => {
     const matches = await scan(root, { ripgrep: null, git: null, ignoredNames: NATIVE_WALK_IGNORED_NAMES, limit: 50 })
     expect(matches).toEqual([])
+  })
+})
+
+describe('scan — subprocess tiers do not hang', () => {
+  it('BUG 1 regression: resolves at `limit` even when the killed tool leaves a descendant holding stdout, instead of waiting on close', async () => {
+    // `sh -c` backgrounds a `sleep`, then exits itself immediately — the exact "wrapper whose
+    // descendant still holds the pipe" shape the review's stub proved hangs a `close`-based reader:
+    // SIGTERM to the *stub* does nothing to the detached `sleep`, so the pipe's write end stays open
+    // and `close` never fires. Resolving at `limit` instead must return promptly regardless.
+    const rg = await stubScript('rg', `printf 'a.txt\\0b.txt\\0c.txt\\0'\nsh -c 'sleep 30' &\nexit 0`)
+    const start = Date.now()
+    const matches = await scan(root, tools({ ripgrep: rg, limit: 3 }))
+    expect(Date.now() - start).toBeLessThan(2_000)
+    expect(matches.map((m) => m.relativePath)).toEqual(['a.txt', 'b.txt', 'c.txt'])
+  })
+
+  it('ignores a truncated tool\'s eventual non-zero exit — the answer was already handed back', async () => {
+    // Emits `limit` paths immediately, then sleeps well past when `scan` must already have resolved
+    // before exiting non-zero. If truncation ever went back to waiting on the process (as it did
+    // before this fix), the non-zero exit would discard the result and this would come back empty.
+    const rg = await stubScript('rg', `printf 'a.txt\\0b.txt\\0c.txt\\0'\nsleep 1\nexit 7`)
+    const start = Date.now()
+    const matches = await scan(root, tools({ ripgrep: rg, limit: 3 }))
+    expect(Date.now() - start).toBeLessThan(800)
+    expect(matches.map((m) => m.relativePath)).toEqual(['a.txt', 'b.txt', 'c.txt'])
+  })
+
+  it('a tool that hangs without reaching `limit` is bounded by timeoutMs, and the tier falls through', async () => {
+    const rg = await stubScript('rg', `printf 'only-one.txt\\0'\nsleep 30`)
+    await writeFile(join(root, 'native-fallback.txt'), 'x')
+    const start = Date.now()
+    const matches = await scan(root, tools({ ripgrep: rg, timeoutMs: 150 }))
+    expect(Date.now() - start).toBeLessThan(2_000)
+    expect(matches.map((m) => m.relativePath)).toEqual(['native-fallback.txt'])
   })
 })

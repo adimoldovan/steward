@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { PaletteFileMatch } from '../shared/commandPalette.ts'
 import { displayName, relativeTo } from '../shared/filePath.ts'
 import { DEFAULT_IGNORED_NAMES } from '../shared/fileTree.ts'
-import { GIT } from './git.ts'
+import { DEFAULT_TIMEOUT_MS, GIT } from './git.ts'
 
 /**
  * Flattens a workspace's file tree into the palette's file matches (port of
@@ -100,6 +100,8 @@ export interface ScanTools {
   readonly git: string | null
   readonly ignoredNames: ReadonlySet<string>
   readonly limit: number
+  /** Overall bound on each subprocess tier (`nulSeparatedOutput`'s reason below). Defaults to `runGit`'s own timeout. */
+  readonly timeoutMs?: number
 }
 
 /**
@@ -108,14 +110,14 @@ export interface ScanTools {
  * an *empty array* is a real answer (an empty tree).
  */
 export async function scan(root: string, tools: ScanTools): Promise<PaletteFileMatch[]> {
-  const { ripgrep, git, ignoredNames, limit } = tools
+  const { ripgrep, git, ignoredNames, limit, timeoutMs = DEFAULT_TIMEOUT_MS } = tools
   if (limit <= 0) return []
   if (ripgrep !== null) {
-    const matches = await ripgrepMatches(root, ripgrep, limit)
+    const matches = await ripgrepMatches(root, ripgrep, limit, timeoutMs)
     if (matches !== null) return matches
   }
   if (git !== null) {
-    const matches = await gitMatches(root, git, limit)
+    const matches = await gitMatches(root, git, limit, timeoutMs)
     if (matches !== null) return matches
   }
   return nativeMatches(root, ignoredNames, limit)
@@ -126,7 +128,12 @@ export async function scan(root: string, tools: ScanTools): Promise<PaletteFileM
  * nonzero exit — including rg's "no files found" exit 1, where falling through gives the same empty
  * answer).
  */
-async function ripgrepMatches(root: string, executable: string, limit: number): Promise<PaletteFileMatch[] | null> {
+async function ripgrepMatches(
+  root: string,
+  executable: string,
+  limit: number,
+  timeoutMs: number,
+): Promise<PaletteFileMatch[] | null> {
   const args = [
     '--files',
     // Dotfiles like `.gitignore`/`.env` are wanted (same policy as the browser), but `--hidden`
@@ -145,7 +152,7 @@ async function ripgrepMatches(root: string, executable: string, limit: number): 
     '--no-require-git',
     '--null',
   ]
-  const paths = await nulSeparatedOutput(executable, args, root, limit)
+  const paths = await nulSeparatedOutput(executable, args, root, limit, timeoutMs)
   return paths === null ? null : fileMatches(root, paths)
 }
 
@@ -156,9 +163,14 @@ async function ripgrepMatches(root: string, executable: string, limit: number): 
  * larger repo works. `--deduplicate` collapses the per-index-stage repeats `--cached` emits for a
  * conflicted file mid-merge.
  */
-async function gitMatches(root: string, executable: string, limit: number): Promise<PaletteFileMatch[] | null> {
+async function gitMatches(
+  root: string,
+  executable: string,
+  limit: number,
+  timeoutMs: number,
+): Promise<PaletteFileMatch[] | null> {
   const args = ['ls-files', '--cached', '--others', '--exclude-standard', '--deduplicate', '-z']
-  const paths = await nulSeparatedOutput(executable, args, root, limit)
+  const paths = await nulSeparatedOutput(executable, args, root, limit, timeoutMs)
   return paths === null ? null : fileMatches(root, paths)
 }
 
@@ -230,20 +242,35 @@ const MAX_PENDING_ENTRY_BYTES = 1 << 20
  * Runs `executable` with `arguments` in `root` and collects its NUL-separated stdout as up to
  * `limit` strings, terminating the tool once `limit` paths have arrived so a huge tree costs `limit`
  * paths of pipe I/O, not a full listing. Returns `null` when the tool can't run, exits nonzero
- * without having been cut off at `limit`, or streams `MAX_PENDING_ENTRY_BYTES` without a separator —
- * each the caller's signal to fall through to the next tier. Once `limit` is reached the exit status
- * is deliberately ignored: cutting the tool off makes it ambiguous (our kill vs. its own late
- * failure), and `limit` entries are a usable answer either way. stderr is discarded: a tier failing
- * is expected ("not a git repository"), not noise worth logging on every palette open. A non-UTF-8
- * entry is skipped, and so is a trailing entry with no closing NUL at EOF (the tool died mid-write —
- * a fragment, not a path).
+ * without having been cut off at `limit`, streams `MAX_PENDING_ENTRY_BYTES` without a separator, or
+ * runs past `timeoutMs` — each the caller's signal to fall through to the next tier. stderr is
+ * discarded: a tier failing is expected ("not a git repository"), not noise worth logging on every
+ * palette open. A non-UTF-8 entry is skipped, and so is a trailing entry with no closing NUL at EOF
+ * (the tool died mid-write — a fragment, not a path).
+ *
+ * Resolves the moment `limit` is reached, without waiting for the process to exit: a tool whose
+ * output survives it — a wrapper script, a shell function, anything that leaves a descendant holding
+ * the pipe open — would otherwise never fire `close` (which waits on every stdio stream, not just the
+ * process) once SIGTERM'd, hanging this promise forever with `limit` perfectly good paths already in
+ * hand. That is also why the exit status plays no part in the truncated case: there is no exit status
+ * to have yet. `timeoutMs` is the backstop for every other way a tool can fail to finish — including
+ * a non-truncated run whose wrapper outlives its own child — the same shape as `runGit`'s timeout;
+ * on expiry the tier counts as failed even if some paths had already arrived, since a scan that never
+ * got to look at the rest of the tree is not a trustworthy answer to hand back as-is.
  */
-function nulSeparatedOutput(executable: string, args: readonly string[], root: string, limit: number): Promise<string[] | null> {
+function nulSeparatedOutput(
+  executable: string,
+  args: readonly string[],
+  root: string,
+  limit: number,
+  timeoutMs: number,
+): Promise<string[] | null> {
   return new Promise((resolve) => {
     let settled = false
     const finish = (result: string[] | null): void => {
       if (settled) return
       settled = true
+      clearTimeout(timer)
       resolve(result)
     }
 
@@ -256,12 +283,16 @@ function nulSeparatedOutput(executable: string, args: readonly string[], root: s
     }
     child.on('error', () => finish(null))
 
+    const timer = setTimeout(() => {
+      if (child.exitCode === null) child.kill('SIGTERM')
+      finish(null)
+    }, timeoutMs)
+
     let buffer = Buffer.alloc(0)
     const paths: string[] = []
-    let truncated = false
 
     child.stdout?.on('data', (chunk: Buffer) => {
-      if (paths.length >= limit) return // Already truncated and terminating; ignore stragglers.
+      if (settled) return // Already resolved (truncated or timed out); ignore stragglers.
       buffer = Buffer.concat([buffer, chunk])
 
       let cursor = 0
@@ -275,8 +306,8 @@ function nulSeparatedOutput(executable: string, args: readonly string[], root: s
       buffer = buffer.subarray(cursor)
 
       if (paths.length >= limit) {
-        truncated = true
         if (child.exitCode === null) child.kill('SIGTERM')
+        finish(paths)
         return
       }
       if (buffer.length > MAX_PENDING_ENTRY_BYTES) {
@@ -285,8 +316,6 @@ function nulSeparatedOutput(executable: string, args: readonly string[], root: s
       }
     })
 
-    child.on('close', (code) => {
-      finish(truncated || code === 0 ? paths : null)
-    })
+    child.on('close', (code) => finish(code === 0 ? paths : null))
   })
 }

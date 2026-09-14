@@ -147,6 +147,28 @@ describe('files:list — unavailable vs. empty root', () => {
   })
 })
 
+describe('files:enumerate', () => {
+  it('returns an empty list for an unknown workspace id', async () => {
+    await writeWorkspaces([])
+    const enumerate = handlers.get('files:enumerate')!
+    expect(await enumerate({}, 'no-such-workspace')).toEqual([])
+  })
+
+  it('enumerates a real workspace root, path and relativePath both correct', async () => {
+    await mkdir(join(home, 'project', 'src'), { recursive: true })
+    await writeFile(join(home, 'project', 'src', 'a.txt'), 'x')
+    await writeWorkspaces([{ id: 'w1', name: 'project', path: join(home, 'project') }])
+
+    const enumerate = handlers.get('files:enumerate')!
+    const matches = (await enumerate({}, 'w1')) as Array<{ path: string; relativePath: string }>
+
+    expect(matches).toContainEqual({
+      path: join(home, 'project', 'src', 'a.txt'),
+      relativePath: 'src/a.txt',
+    })
+  })
+})
+
 describe('uiState:wordWrap', () => {
   it('round-trips the setting and ignores a value that is not a boolean', async () => {
     const read = handlers.get('uiState:wordWrap')!
