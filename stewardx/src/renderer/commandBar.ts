@@ -51,10 +51,13 @@ export class CommandBarView implements View {
       '+',
     )
     this.el = h('div', { class: 'command-bar' }, scrollEl, addButtonEl)
-    this.render(commands)
+    this.update(commands)
   }
 
-  private render(commands: readonly WorkspaceCommand[]): void {
+  /** Rebuilds the strip from `commands` — the constructor's own first render, and
+   * `WorkspacePanesView.show()`'s re-render for a workspace whose commands changed underneath an
+   * unchanged id (task 10b fix round 1, finding 2). */
+  update(commands: readonly WorkspaceCommand[]): void {
     if (commands.length === 0) {
       this.stripEl.replaceChildren(h('div', { class: 'command-bar__empty' }, 'No commands — add one with +'))
       return

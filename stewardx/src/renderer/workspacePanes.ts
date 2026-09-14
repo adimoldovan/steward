@@ -55,7 +55,13 @@ export class WorkspacePanesView implements View {
     const id = workspace?.id ?? null
     // Attention is defined against the foreground workspace, so every selection change reports one.
     window.stewardx.terminals.setForeground(id)
-    if (id === this.workspaceID) return
+    if (id === this.workspaceID) {
+      // A re-select of the workspace already showing, with fresh data — a command added, edited or
+      // removed since (task 10b fix round 1, finding 2). Only the bar's own content refreshes; the
+      // terminals and the splitter's saved ratio are untouched.
+      if (workspace !== null) this.commandBar?.update(commandList(workspace))
+      return
+    }
     this.workspaceID = id
     this.teardown()
     const generation = ++this.generation

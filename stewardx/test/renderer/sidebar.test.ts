@@ -607,7 +607,11 @@ describe('selection reconcile after a reload', () => {
     sidebar.dispose()
   })
 
-  it('leaves a selection that survived the reload alone', async () => {
+  // task 10b fix round 1, finding 2: `load()` used to leave a surviving selection's stale object
+  // in place, which is exactly what left `main.ts`'s `selectedWorkspace` (and so the command bar,
+  // the ⌘K palette, and the shortcut dispatcher) reading pre-edit data — an edited command's *old*
+  // text would run. Re-notifying with the fresh object is the fix.
+  it('re-notifies with the fresh workspace when the selection survives the reload', async () => {
     const state = { workspaces: [workspace({ id: 'a', name: 'steward' }), workspace({ id: 'b', name: 'other' })] }
     vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
     const onSelect = vi.fn()
@@ -620,8 +624,22 @@ describe('selection reconcile after a reload', () => {
     state.workspaces = [workspace({ id: 'a', name: 'renamed' }), workspace({ id: 'b', name: 'other' })]
     await sidebar.load()
 
-    expect(onSelect).not.toHaveBeenCalled()
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'a', name: 'renamed' }))
     expect(sidebar.el.querySelector('.sidebar-row--selected')).not.toBeNull()
+    sidebar.dispose()
+  })
+
+  it('does not re-notify when nothing is selected', async () => {
+    const state = { workspaces: [workspace({ id: 'a', name: 'steward' })] }
+    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
+    const onSelect = vi.fn()
+    const sidebar = newSidebar(onSelect)
+    await sidebar.ready
+
+    await sidebar.load()
+
+    expect(onSelect).not.toHaveBeenCalled()
     sidebar.dispose()
   })
 })

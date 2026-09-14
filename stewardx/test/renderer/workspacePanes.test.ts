@@ -1,0 +1,122 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { WorkspacePanesView } from '../../src/renderer/workspacePanes.ts'
+import type { StewardXApi } from '../../src/preload/preload.ts'
+import type { Workspace } from '../../src/shared/workspace.ts'
+
+/**
+ * Constructs a real `WorkspacePanesView` — no existing test in this suite does, but it needs no
+ * more than a `StewardXApi` stub: xterm's `Terminal.open`/`ResizeObserver` both work under
+ * happy-dom with nothing special stubbed (task 10b fix round 1, finding 3 — the implementer's
+ * report claimed otherwise, and that claim was wrong).
+ */
+function workspace(overrides: Partial<Workspace> = {}): Workspace {
+  return {
+    id: 'ws-1',
+    name: 'steward',
+    path: '/code/steward',
+    parentID: null,
+    group: null,
+    archivedAt: null,
+    plainWorktree: false,
+    claudeCommand: null,
+    remoteCommand: null,
+    workStatus: null,
+    commands: [{ name: 'build', command: 'make build', shortcut: null }],
+    ...overrides,
+  }
+}
+
+function stubApi(): StewardXApi {
+  return {
+    terminals: {
+      open: () => Promise.resolve(),
+      attach: () => Promise.resolve({ buffered: '', alive: false }),
+      detach: () => {},
+      write: () => {},
+      writeBinary: () => {},
+      resize: () => {},
+      restart: () => Promise.resolve(true),
+      setForeground: () => {},
+      onData: () => () => {},
+      onExit: () => () => {},
+      onState: () => () => {},
+    },
+    uiState: {
+      splitRatio: () => Promise.resolve(0.5),
+      setSplitRatio: () => Promise.resolve(),
+    },
+  } as unknown as StewardXApi
+}
+
+/** Class names of the shell side's direct children, in order. */
+function shellSideChildren(): string[] {
+  return [...document.querySelectorAll('.workspace-panes__shell-side > *')].map((el) => el.className)
+}
+
+afterEach(() => {
+  document.body.replaceChildren()
+  vi.unstubAllGlobals()
+})
+
+describe('WorkspacePanesView', () => {
+  // MUTATION: omitting the bar from `.workspace-panes__shell-side` (mounting only the shell
+  // terminal) leaves this red — P5-R58's whole claim is that the bar sits above the shell inside
+  // the splitter's existing second child, not as a third pane.
+  it('mounts the command bar above the shell terminal, inside the splitter\'s shell side (P5-R58)', () => {
+    vi.stubGlobal('stewardx', stubApi())
+    const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true })
+    document.body.append(panes.el)
+
+    panes.show(workspace())
+
+    expect(shellSideChildren()).toEqual(['command-bar', 'terminal-pane'])
+    panes.dispose()
+  })
+
+  // MUTATION: `onOpenSettings: this.options.canMutate() ? (event) => … : null` collapsed to
+  // always take the enabled branch leaves this red — the brief names the disabled "+" as a rule,
+  // and until this test existed nothing pinned the ternary that joins the two already-tested
+  // halves (`CommandBarView` honouring a null callback, `canMutate` tracking the parse).
+  it('disables the bar\'s "+" exactly when canMutate() says the config cannot be mutated', () => {
+    vi.stubGlobal('stewardx', stubApi())
+    const mutable = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true })
+    document.body.append(mutable.el)
+    mutable.show(workspace({ id: 'a' }))
+    expect((document.querySelector('.command-bar__add') as HTMLButtonElement).disabled).toBe(false)
+    mutable.dispose()
+    document.body.replaceChildren()
+
+    const frozen = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => false })
+    document.body.append(frozen.el)
+    frozen.show(workspace({ id: 'b' }))
+    expect((document.querySelector('.command-bar__add') as HTMLButtonElement).disabled).toBe(true)
+    frozen.dispose()
+  })
+
+  // task 10b fix round 1, finding 2: a re-select of the workspace already showing (same id, fresh
+  // data — the shape `sidebar.ts`'s `load()` now produces after an in-app command edit) refreshes
+  // the bar's buttons without rebuilding the terminals or the splitter.
+  it('refreshes the bar in place on a same-id re-show, rebuilding neither terminal', () => {
+    vi.stubGlobal('stewardx', stubApi())
+    const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true })
+    document.body.append(panes.el)
+    panes.show(workspace({ commands: [{ name: 'build', command: 'make build', shortcut: null }] }))
+    const shellSideBefore = document.querySelector('.workspace-panes__shell-side')
+    const commandLabels = (): string[] =>
+      [...document.querySelectorAll('.command-bar__command')].map((el) => el.textContent ?? '')
+    expect(commandLabels()).toEqual(['build'])
+
+    panes.show(
+      workspace({
+        commands: [
+          { name: 'build', command: 'make build', shortcut: null },
+          { name: 'test', command: 'make test', shortcut: null },
+        ],
+      }),
+    )
+
+    expect(commandLabels()).toEqual(['build', 'test'])
+    expect(document.querySelector('.workspace-panes__shell-side')).toBe(shellSideBefore)
+    panes.dispose()
+  })
+})

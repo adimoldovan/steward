@@ -138,6 +138,14 @@ export class SidebarView implements View {
     }
     this.reconcileSelection()
     this.rebuild()
+    // The selected workspace's own fields can have changed underneath its unchanged id — a
+    // command added through the bar's own "+" (task 10b fix round 1, finding 2) is the case that
+    // surfaced this, but any edit qualifies. `reconcileSelection` already cleared `selection` when
+    // the workspace is gone or archived, so this only re-fires for one that still resolves.
+    if (this.selection !== null) {
+      const fresh = this.workspaces.find((workspace) => workspace.id === this.selection)
+      if (fresh !== undefined) this.onSelect(fresh)
+    }
   }
 
   /**
