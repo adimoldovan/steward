@@ -217,13 +217,12 @@ describe('settings prompt Commands section', () => {
     expect(onCommit).not.toHaveBeenCalled()
   })
 
-  // The document-level Escape above must not reach through an open command editor and take the
-  // whole prompt down with it — the editor's own Escape (bound to its own fields, row 2 above)
-  // is what discards its draft. Dispatched at the document itself, neither handler fires: the
-  // editor's fields are never the event's target, so this proves the guard holds without relying
-  // on which element the key happened to land on.
-  it('leaves the whole prompt and the open editor alone when Escape reaches the document directly', () => {
-    open([])
+  // Escape always does something: with an edit open, the document listener cancels *that edit*
+  // rather than closing the whole prompt out from under it. Dispatched at the document itself
+  // (not at a field), so neither field's own handler is on the event's path — only the top-level
+  // gate decides this.
+  it('cancels an open edit on Escape reaching the document directly, without closing the whole prompt', () => {
+    const onCommit = open([])
     openAddEditor()
     setValue(field('Name'), 'build')
     setValue(field('Command'), 'make build')
@@ -231,7 +230,22 @@ describe('settings prompt Commands section', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 
     expect(document.querySelector('.settings-prompt')).not.toBeNull()
-    expect(field('Name').value).toBe('build')
+    expect(document.querySelector('.settings-prompt__commands-empty')).not.toBeNull()
+    commitPrompt()
+    expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ commands: [] }))
+  })
+
+  // Escape with focus still on the field itself, not blurred first — the case the document-level
+  // rebind could most easily get wrong, since a field-level binding would have masked it.
+  // MUTATION: gating the document handler's close branch on anything but "no editor open" leaves
+  // this red.
+  it('closes on Escape from the Claude field itself, with no editor open', () => {
+    const onCommit = open([])
+
+    field('claude').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(document.querySelector('.settings-prompt')).toBeNull()
+    expect(onCommit).not.toHaveBeenCalled()
   })
 
   // MUTATION: dropping the shortcut (or the name/command trim) from the built command leaves this

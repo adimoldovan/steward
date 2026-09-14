@@ -1,5 +1,5 @@
 import { h } from './dom.ts'
-import { clampToViewport, mountOverlay } from './overlay.ts'
+import { clampToViewport, mountOverlay, onDocumentEscape } from './overlay.ts'
 import {
   display as displayShortcut,
   parse as parseShortcut,
@@ -125,8 +125,8 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
   let top = initialTop
   let commands = [...options.initial.commands]
   /** The command editor's target: an index being edited, `'add'` for a new one, or null when the
-   * Commands section shows the plain list. Also gates the prompt's own Escape: while an
-   * edit is open, Escape belongs to the editor's own fields (`cancelEdit`), not the whole prompt. */
+   * Commands section shows the plain list. Also decides what the prompt's own Escape does: cancel
+   * the open edit, or — with no edit open — close the whole prompt. */
   let editTarget: number | 'add' | null = null
 
   const commit = (): void => {
@@ -166,6 +166,16 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     // inside `commandEditor` itself is a no-op, since `replaceChildren`'s argument is built (and
     // returned) before it is attached.
     if (editTarget !== null) commandsSectionEl.querySelector('input')?.focus()
+  }
+
+  /** Discards an open edit and returns to the list view. Shared by the editor's own Cancel button
+   * and the prompt's top-level Escape (which calls this instead of closing while an edit is open).
+   * `claudeInput.focus()` keeps the Enter-commit path reachable — without it, focus stays on the
+   * now-removed field and an Enter goes nowhere until the user clicks a field again. */
+  const cancelEdit = (): void => {
+    editTarget = null
+    renderCommandsSection()
+    claudeInput.focus()
   }
 
   function commandsList(): HTMLElement {
@@ -236,14 +246,6 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     const excludeIndex = target === 'add' ? null : target
     const taken = shortcutDisplays(commands, excludeIndex)
 
-    const cancelEdit = (): void => {
-      editTarget = null
-      renderCommandsSection()
-      // The field this Escape/Cancel just removed took focus with it, dropping it to `<body>` —
-      // which stops the prompt's own top-level Escape (bound to `claudeInput`/`remoteInput`
-      // directly) from working until the user clicks a field again.
-      claudeInput.focus()
-    }
     const saveEdit = (): void => {
       const state = classifyShortcutField(shortcutInput.value, taken)
       if (!canCommitCommand(nameInput.value, commandInput.value, state)) return
@@ -253,10 +255,11 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
       renderCommandsSection()
       claudeInput.focus()
     }
+    // No Escape branch here — the top-level document listener (below) already calls `cancelEdit`
+    // while an edit is open, and it fires for a keydown anywhere in the prompt, this field included.
     const onFieldKeydown = (event: Event): void => {
       if (!(event instanceof KeyboardEvent)) return
       if (event.key === 'Enter') saveEdit()
-      else if (event.key === 'Escape') cancelEdit()
     }
     const refresh = (): void => {
       const state = classifyShortcutField(shortcutInput.value, taken)
@@ -332,7 +335,13 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     h('label', { class: 'settings-prompt__label' }, 'Commands'),
     commandsSectionEl,
   )
-  const close = mountOverlay(el, { shouldCloseOnEscape: () => editTarget === null })
+  // `mountOverlay`'s own Escape stays gated off (`shouldCloseOnEscape: () => false`) — this handler
+  // owns Escape instead, so it always does something: cancel the open edit, or close the prompt.
+  const unbindEditorEscape = onDocumentEscape(() => {
+    if (editTarget !== null) cancelEdit()
+    else close()
+  })
+  const close = mountOverlay(el, { shouldCloseOnEscape: () => false, onClose: unbindEditorEscape })
   // Re-clamp against the element's real height now that it's laid out:
   // the Commands section can make the box far taller than `PROMPT_HEIGHT_PX` guessed, and a
   // right-click low in the sidebar would otherwise place the bottom of the box below the

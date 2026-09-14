@@ -8,8 +8,7 @@ export interface RowEntry {
 /**
  * A keyed reconcile over a flat row list, not a rebuild: recreating a row's element out from under
  * an in-flight click (e.g. the second click of a double-click) would drop the gesture. Only a row
- * whose key changed gets a new element; the rest are `insertBefore`d into place. Shared by
- * `FileTreeView` and `SidebarView`, which used to carry byte-identical copies of this.
+ * whose key changed gets a new element; the rest are `insertBefore`d into place.
  */
 export function reconcileRows<T, K>(
   listEl: HTMLElement,

@@ -1,7 +1,6 @@
 /**
- * The one owner of the positioned-overlay machine — clamp to viewport, close on an outside mousedown or Escape,
- * idempotent close — that `fileTreeMenu.ts`, `namePrompt.ts`, `settingsPrompt.ts` and `commandPalette.ts` used to
- * each hand-roll. Escape now always closes from the document, not just from an input that still has focus.
+ * The one owner of the positioned-overlay machine: clamp to viewport, close on an outside mousedown or Escape,
+ * an idempotent close. Escape always closes from the document, not just from an input that still has focus.
  */
 
 /** Clamps a `width`×`height` box anchored at `(x, y)` into the viewport. */

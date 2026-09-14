@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { ArchivedWorktreesView } from '../../src/renderer/archivedList.ts'
+import { isOverlayOpen } from '../../src/renderer/overlay.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
 import type { Mutation } from '../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
@@ -251,6 +252,21 @@ describe('ArchivedWorktreesView', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     expect(onClose).toHaveBeenCalledTimes(2)
     expect(document.body.querySelector('.archived-modal')).toBeNull()
+  })
+
+  // MUTATION: dropping the `registerOverlay()` call leaves this red — without it, a workspace
+  // command's shortcut fires underneath this modal (the same bug .file-tree-menu had, before it
+  // registered too).
+  it('registers with the overlay owner while open, so a shortcut is suppressed underneath it', async () => {
+    vi.stubGlobal('stewardx', stubApi([]))
+    const view = new ArchivedWorktreesView(() => {})
+    document.body.append(view.el)
+    await view.ready
+
+    expect(isOverlayOpen()).toBe(true)
+
+    view.dispose()
+    expect(isOverlayOpen()).toBe(false)
   })
 
   it('stops listening for config:changed once closed', async () => {
