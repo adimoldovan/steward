@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { rooted, script, vmWorkspaceRoot } from '../../src/shared/remoteShell.ts'
+import { bridgeRoot, rooted, script, vmWorkspaceRoot } from '../../src/shared/remoteShell.ts'
 
 // survey §7
 describe('vmWorkspaceRoot', () => {
@@ -17,6 +17,26 @@ describe('vmWorkspaceRoot', () => {
 
   it('returns null for a path that is not a bridge path', () => {
     expect(vmWorkspaceRoot('/Users/adi/code/thing')).toBeNull()
+  })
+})
+
+describe('bridgeRoot', () => {
+  it('extracts the bridge prefix, dropping everything past the machine name', () => {
+    expect(bridgeRoot('/Users/adi/OrbStack/dev-vm/srv/app')).toBe('/Users/adi/OrbStack/dev-vm')
+  })
+
+  it('extracts the bridge prefix for a different user and machine', () => {
+    expect(bridgeRoot('/Users/x/OrbStack/dev-vm/home/x/proj')).toBe('/Users/x/OrbStack/dev-vm')
+  })
+
+  it('returns the bridge root itself unchanged when the path names no deeper VM path', () => {
+    expect(bridgeRoot('/Users/adi/OrbStack/dev-vm')).toBe('/Users/adi/OrbStack/dev-vm')
+  })
+
+  // MUTATION: returning the input path instead of null here is indistinguishable from the "not a
+  // bridge path" case reading as "ready" downstream — the whole reason this function exists.
+  it('returns null for a path that is not a bridge path', () => {
+    expect(bridgeRoot('/Users/adi/code/thing')).toBeNull()
   })
 })
 

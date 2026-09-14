@@ -23,6 +23,19 @@ export function vmWorkspaceRoot(bridgePath: string): string | null {
   return '/' + components.slice(5).join('/')
 }
 
+/**
+ * The bridge prefix itself — `/Users/<user>/OrbStack/<machine>` — or null when `path` isn't a
+ * bridge path. That prefix is what has to resolve *inside* the VM, as a symlink to `/`, for a git
+ * worktree of a remote workspace to work: `git worktree add` runs Mac-side and records absolute
+ * paths in the worktree's `.git` and the repo's `.git/worktrees/<name>/gitdir`, so the VM's git
+ * reads Mac paths. Ported from `RemoteShell.swift:65-68`.
+ */
+export function bridgeRoot(bridgePath: string): string | null {
+  const components = bridgeComponents(bridgePath)
+  if (components === null) return null
+  return '/' + components.slice(1, 5).join('/')
+}
+
 /** `<remote> sh -c '<script>'`. Ported from `Steward/Services/RemoteShell.swift:47-49`. */
 export function script(body: string, remote: string): string {
   return `${remote} sh -c ${singleQuoted(body)}`

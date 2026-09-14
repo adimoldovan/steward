@@ -1,7 +1,11 @@
+import { spawn as nodeSpawn } from 'node:child_process'
 import { mkdir, readdir, realpath, rmdir, stat } from 'node:fs/promises'
-import { dirname } from 'node:path'
-import { gitFailureMessage, runGit } from './git.ts'
+import { dirname, join } from 'node:path'
 import type { GitWriteOutcome } from '../shared/gitNetwork.ts'
+import { script } from '../shared/remoteShell.ts'
+import { singleQuoted } from '../shared/shellQuoting.ts'
+import type { Spawn } from './externalApps.ts'
+import { gitFailureMessage, runGit } from './git.ts'
 
 /**
  * The git layer for worktrees (#55), ported from `Steward/Git/GitWorktreeService.swift` minus the
@@ -235,4 +239,189 @@ export async function existingWorktrees(repo: string): Promise<ExistingWorktrees
   const resolvedRepo = await realpath(repo).catch(() => repo)
   const worktrees = parseWorktreeList(result.stdout.toString('utf8'), resolvedRepo)
   return { type: 'worktrees', worktrees }
+}
+
+/**
+ * The remote bridge probe (f-244): whether the Mac's bridge path for a remote workspace also
+ * resolves *inside* its VM — the precondition for creating a worktree there, since
+ * `git worktree add` writes absolute Mac paths into the worktree's `.git` and the repo's
+ * `.git/worktrees/<name>/gitdir`, and the VM's git reads those same files. It resolves exactly
+ * when the VM carries `/Users/<user>/OrbStack/<machine>` as a symlink to `/`
+ * (`remoteShell.ts`'s `bridgeRoot`). Ported from `GitWorktreeService.swift:76-152`.
+ */
+
+/**
+ * What the far side echoes for each answer. Distinctive enough not to collide with shell chatter,
+ * and neither is a substring of the other. Shared by the script and its reader so they can't drift.
+ */
+const BRIDGE_READY_TOKEN = 'steward-bridge-ok'
+const BRIDGE_MISSING_TOKEN = 'steward-bridge-absent'
+
+/**
+ * The far-side script that answers whether the repo at `macPath` is visible inside the remote
+ * machine. Pure, so both the quoting and the shape are unit-testable.
+ *
+ * It answers on **stdout** and lets the exit status fall where it may, because the status can't
+ * carry the answer: `orb` exits 1 for a machine that doesn't exist, which is the same 1 a false
+ * `test` produces — so a status-based reading tells a user whose VM was renamed to go create a
+ * symlink that already exists. A token that only the far side can print has no such ambiguity: no
+ * token at all means the script never ran.
+ *
+ * What it looks for is the repo's `.git`, not merely a directory at `macPath`: that proves the far
+ * side is seeing *this repository* through the symlink, where a bare directory test also passes for
+ * a half-done setup (the `sudo mkdir -p` run with the full path, so the machine holds a real, empty
+ * `…/OrbStack/<machine>/…` tree and no symlink at all).
+ *
+ * `macPath/.git` is single-quoted, so a path carrying a quote or a space can't break out of the
+ * script.
+ */
+export function bridgeProbeCommand(macPath: string): string {
+  const gitPath = singleQuoted(join(macPath, '.git'))
+  return `if test -e ${gitPath}; then echo ${BRIDGE_READY_TOKEN}; else echo ${BRIDGE_MISSING_TOKEN}; fi`
+}
+
+/** Three-valued outcome of a bridge probe run. */
+export type BridgeProbe =
+  | { readonly type: 'ready' }
+  | { readonly type: 'missing' }
+  /** The probe never got an answer, so naming the symlink would be a guess — and a misleading one
+   *  for a machine that's asleep, renamed, or gone. `detail` is the far side's own first line of
+   *  stderr, when there was one. */
+  | { readonly type: 'unreachable'; readonly detail: string | null }
+
+/** The outcome of spawning the probe's login shell: a completed run's exit status (unused by the
+ *  classifier — the status can't carry the answer) plus its captured streams, or `status: null` for
+ *  a launch failure or a timeout kill. */
+export interface BridgeProbeRun {
+  readonly status: number | null
+  readonly stdout: string
+  readonly stderr: string
+}
+
+/** The first non-empty, trimmed line of `text`, or `null` when there is none — a CLI's readable
+ *  first line of stderr on failure, the way `gh`/`fizzy` report "not authenticated" and the like. */
+function firstNonEmptyLine(text: string): string | null {
+  return text.split('\n').map((line) => line.trim()).find((line) => line !== '') ?? null
+}
+
+/**
+ * Read a probe run's answer. Split out from `remoteBridgeProbe` so the classification is testable
+ * without a machine to talk to.
+ *
+ * Matched against whole *lines*, trimmed — a line that merely contains a token isn't an answer. The
+ * probe's own command line carries both tokens, so a login shell that echoes what it runs (a
+ * `preexec` hook, a wrapper) would otherwise hand back `ready`, the one answer that lets a broken
+ * worktree be created, off nothing but shell chatter. The refusing token is checked first for the
+ * same reason: ambiguity has to land on the refusing side.
+ */
+export function bridgeProbeResult(run: BridgeProbeRun): BridgeProbe {
+  if (run.status === null) return { type: 'unreachable', detail: null }
+  const lines = run.stdout.split('\n').map((line) => line.trim())
+  if (lines.includes(BRIDGE_MISSING_TOKEN)) return { type: 'missing' }
+  if (lines.includes(BRIDGE_READY_TOKEN)) return { type: 'ready' }
+  return { type: 'unreachable', detail: firstNonEmptyLine(run.stderr) }
+}
+
+/** How long to wait for the probe before giving up — generous, since it only trips on a genuinely
+ *  stuck machine, not a merely slow one. */
+const BRIDGE_PROBE_TIMEOUT_MS = 30_000
+
+function runLoginShell(command: string, spawnFn: Spawn, timeoutMs: number): Promise<BridgeProbeRun> {
+  return new Promise((resolve) => {
+    let settled = false
+    const shell = process.env.SHELL ?? '/bin/zsh'
+    const child = spawnFn(shell, ['-l', '-i', '-c', command], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const stdoutChunks: Buffer[] = []
+    const stderrChunks: Buffer[] = []
+
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      child.kill('SIGTERM')
+      resolve({ status: null, stdout: '', stderr: '' })
+    }, timeoutMs)
+
+    child.stdout?.on('data', (chunk: Buffer) => stdoutChunks.push(chunk))
+    child.stderr?.on('data', (chunk: Buffer) => stderrChunks.push(chunk))
+
+    child.on('error', () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({ status: null, stdout: '', stderr: '' })
+    })
+
+    child.on('close', (code) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({
+        status: code,
+        stdout: Buffer.concat(stdoutChunks).toString('utf8'),
+        stderr: Buffer.concat(stderrChunks).toString('utf8'),
+      })
+    })
+  })
+}
+
+/**
+ * Run the bridge probe for the Mac-side path `macPath` against the machine `remote` points at.
+ * Runs through a login-interactive shell (`-l -i -c`, `externalApps.ts`'s argv shape) so `orb`
+ * resolves on the user's `PATH`, the same reason `ExternalApps` launches `code` that way — spawned
+ * directly here rather than through a shared runner, since there isn't one yet in StewardX (the
+ * shared login-shell runner, with its concurrency limiter, is Phase 7's).
+ *
+ * Costs one login-shell spawn before every worktree creation of a remote workspace, so a wedged
+ * machine leaves the row's "+" spinning until the 30s timeout.
+ *
+ * `spawnFn` is injected so no test ever spawns a real shell.
+ */
+export async function remoteBridgeProbe(macPath: string, remote: string, spawnFn: Spawn = nodeSpawn): Promise<BridgeProbe> {
+  const line = script(bridgeProbeCommand(macPath), remote)
+  const run = await runLoginShell(line, spawnFn, BRIDGE_PROBE_TIMEOUT_MS)
+  return bridgeProbeResult(run)
+}
+
+const REFUSAL_PREFIX = "Can't create a worktree of "
+
+/**
+ * `parent.expandedPath` isn't an OrbStack bridge path at all, so no probe can run — there is no
+ * symlink that would make one resolve. Verbatim from `WorktreeCoordinator.swift:538-543`.
+ */
+export function notABridgePathMessage(parentName: string, expandedPath: string, remote: string): string {
+  return (
+    `${REFUSAL_PREFIX}${parentName}: its path (${expandedPath}) isn't an OrbStack bridge path, so the ` +
+    `worktree git creates here has no counterpart inside ${remote}. Point the workspace ` +
+    `at the machine's bridge path (~/OrbStack/<machine>/…) instead.`
+  )
+}
+
+/**
+ * The probe answered `missing`: `bridge` doesn't resolve inside `remote`, so the two commands that
+ * fix it, one per line, ready to paste into a root shell. Both paths are single-quoted — they're
+ * meant to be pasted, and a path with a space would otherwise read as two arguments and make `ln`
+ * do something else entirely. Verbatim from `WorktreeCoordinator.swift:546-556`.
+ */
+export function bridgeMissingMessage(parentName: string, bridge: string, remote: string): string {
+  return (
+    `${REFUSAL_PREFIX}${parentName}: ${bridge} doesn't resolve inside ${remote}, so git's worktree links — ` +
+    `written with this Mac's paths — would be dead there. Run this once in the VM, then ` +
+    `try again:\n` +
+    `sudo mkdir -p ${singleQuoted(dirname(bridge))}\n` +
+    `sudo ln -sfn / ${singleQuoted(bridge)}`
+  )
+}
+
+/**
+ * The probe answered `unreachable`: the machine never answered, so naming the symlink would be a
+ * guess — and a misleading one for a machine that's asleep, renamed, or gone, which has nothing
+ * wrong with its symlink. Never mentions `ln -sfn` for that reason. Verbatim from
+ * `WorktreeCoordinator.swift:557-562`.
+ */
+export function bridgeUnreachableMessage(parentName: string, bridge: string, remote: string, detail: string | null): string {
+  return (
+    `${REFUSAL_PREFIX}${parentName}: couldn't check whether ${bridge} resolves inside ${remote} — the machine ` +
+    `didn't answer. Is it running, and is the remote command on your PATH?` +
+    (detail !== null ? `\n${detail}` : '')
+  )
 }
