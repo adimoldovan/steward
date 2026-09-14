@@ -352,6 +352,12 @@ export async function expectPaneText(window: Page, kind: PaneKind, needle: strin
  * separator at all reconstructs the original unwrapped text. Any spec asserting on a line that can
  * be longer than the pane is wide should use this, not `paneText`, for that assertion — it collapses
  * genuine line breaks too, so it is the wrong tool for anything shorter.
+ *
+ * Caveat: stripping trailing padding cannot tell "the wrap fell here" from "there was a real space
+ * here". If the wrap column ever lands exactly on a space *inside* the asserted needle, that space
+ * is stripped along with the padding and the needle can never match — deterministic for a given
+ * fixture path and window size, not flaky, but a confusing 20s timeout if it happens. A needle that
+ * dies this way needs a different fixture path length or window size, not a different assertion.
  */
 export async function unwrappedPaneText(window: Page, kind: PaneKind): Promise<string> {
   const rows = pane(window, kind).locator('.xterm-rows > div')
