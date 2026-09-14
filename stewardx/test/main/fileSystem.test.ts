@@ -519,9 +519,7 @@ describe('batchSignal', () => {
   it('rebuilds the tree when a cold batch names the root under its own basename', () => {
     // The known ceiling of the strictly-beneath rule: a cold watch may report the root itself,
     // which no filter can tell from a real top-level entry of that name, so a batch of nothing but
-    // object-store churn rebuilds the tree anyway. *May*, not must — whether the report arrives,
-    // and whether it carries the root, the ancestors or only the leaf, is FSEvents' choice and
-    // varies with load, so the ceiling is pinned here rather than over a live watch.
+    // object-store churn rebuilds the tree anyway.
     expect(batchSignal(root, ['project', '.git/objects/ab/1'])).toEqual({
       paths: ['/work/project/project'],
       treeChanged: true,
@@ -641,7 +639,10 @@ describe('FileWatchers lifetime', () => {
   })
 })
 
-describe('FileWatchers over a live fs.watch', { timeout: 20000 }, () => {
+// Vitest's 5s default was always 2-4x too tight for this block's own ceilings: a test that calls
+// `warm()` and then waits for its own signal designs for 300 + until 5000 + quiet 5350, twice over
+// — about 21s. The timeout only makes those ceilings reachable; it adds no wait when they are not.
+describe('FileWatchers over a live fs.watch', { timeout: 22000 }, () => {
   let watchers: FileWatchers
   let signals: { workspaceID: string; signal: WatchSignal }[]
 
@@ -738,13 +739,11 @@ describe('FileWatchers over a live fs.watch', { timeout: 20000 }, () => {
   })
 
   it('says nothing at all about object-store churn once the watch is warm', async () => {
-    // Only the *warm* half of the cold-start ceiling can be asserted against a real filesystem.
     // What a cold batch names is FSEvents' choice, not the code's: under a full-suite load the
     // first batch here was seen arriving as `.git/objects` alone (filtered away, so no signal at
     // all) and as `.git` alone (a signal, but `treeChanged: false`), as well as the documented
-    // shape that names the root. The ceiling itself is pinned over `batchSignal`, where the batch
-    // content is stated rather than hoped for. What is the code's own promise, and is tested here,
-    // is that a warm watch stays silent through pure churn — one rebuild at most, then never again.
+    // shape that names the root. Only the code's own promise is asserted here — that a warm watch
+    // stays silent through pure churn.
     await mkdir(join(root, '.git', 'objects'), { recursive: true })
     await warm()
 
