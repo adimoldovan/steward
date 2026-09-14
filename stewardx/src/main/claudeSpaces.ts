@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { encodeProjectPath } from '../shared/claudeCommand.ts'
@@ -58,6 +58,21 @@ export function seedSpace(id: string, sessionID: string): void {
     writeFileSync(sidecarFile(id), sessionID, 'utf8')
   } catch {
     // Best-effort.
+  }
+}
+
+/**
+ * Drop `id`'s sidecar directory, so the space stops resuming a session it no longer owns. The undo
+ * of `seedSpace`: the creation rollback when a child loses the race to be added, and the permanent
+ * delete of a plain worktree. Best-effort, and a no-op for a git-backed worktree, which has no
+ * sidecar. Claude Code's own transcript store under `~/.claude/projects/` is never touched — the
+ * conversation outlives the pinning.
+ */
+export function removeSpace(id: string): void {
+  try {
+    rmSync(sidecarDir(id), { recursive: true, force: true })
+  } catch {
+    // Best-effort: a sidecar that can't be removed only costs a stale resume id for a dead space.
   }
 }
 

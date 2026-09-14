@@ -1,0 +1,1259 @@
+import { describe, expect, it } from 'vitest'
+import type { GitWriteOutcome } from '../../src/shared/gitNetwork.ts'
+import type { Workspace } from '../../src/shared/workspace.ts'
+import {
+  noRepositoryMessage,
+  subpath,
+  WorktreeFlows,
+  worktreeContainer,
+  type NewWorktreeSource,
+  type StoreOutcome,
+  type WorktreeFlowDeps,
+  type WorktreeStore,
+} from '../../src/shared/worktreeFlows.ts'
+
+const HOME = '/Users/me'
+
+function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
+  return {
+    id: overrides.id,
+    name: overrides.name ?? overrides.id,
+    path: overrides.path ?? `~/${overrides.id}`,
+    parentID: overrides.parentID ?? null,
+    group: overrides.group ?? null,
+    archivedAt: overrides.archivedAt ?? null,
+    plainWorktree: overrides.plainWorktree ?? false,
+    claudeCommand: overrides.claudeCommand ?? null,
+    remoteCommand: overrides.remoteCommand ?? null,
+    workStatus: overrides.workStatus ?? null,
+    autoPullOnActivate: overrides.autoPullOnActivate ?? null,
+    commands: overrides.commands ?? null,
+  }
+}
+
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((settle) => {
+    resolve = settle
+  })
+  return { promise, resolve }
+}
+
+/**
+ * The store seam under test. `mutate` runs `apply` against its own live list, so a test can drop a
+ * concurrent change in through `beforeApply` and see whether the flow's lookup notices.
+ */
+class FakeStore implements WorktreeStore {
+  list: Workspace[]
+  readable = true
+  /** Forced outcome for the *write*; `apply` still runs, as a real refusal from disk would. */
+  writeOutcome: StoreOutcome | null = null
+  /** Runs immediately before `apply`, standing in for another window's write. */
+  beforeApply: (() => void) | null = null
+  applyCount = 0
+
+  constructor(list: Workspace[], private readonly events: string[]) {
+    this.list = list
+  }
+
+  read(): Promise<readonly Workspace[] | null> {
+    return Promise.resolve(this.readable ? this.list : null)
+  }
+
+  mutate(apply: (list: readonly Workspace[]) => Workspace[] | null): Promise<StoreOutcome> {
+    this.applyCount += 1
+    this.beforeApply?.()
+    const next = apply(this.list)
+    this.events.push('store.write')
+    if (this.writeOutcome !== null) return Promise.resolve(this.writeOutcome)
+    if (next === null) return Promise.resolve('refused')
+    this.list = next
+    return Promise.resolve('written')
+  }
+}
+
+interface GitKnobs {
+  addResult?: GitWriteOutcome
+  removeResult?: GitWriteOutcome
+  renameResult?: GitWriteOutcome
+  hasUncommitted?: boolean
+  currentBranch?: string | null
+  existingBranches?: readonly string[]
+  /** Held open to keep an in-flight gate closed while a test fires a second call. */
+  holdDirtyCheck?: Promise<void>
+  holdRemove?: Promise<void>
+  holdRename?: Promise<void>
+}
+
+interface Harness {
+  flows: WorktreeFlows
+  store: FakeStore
+  events: string[]
+  rec: {
+    addWorktree: { branch: string; path: string; repo: string; newBranch: boolean }[]
+    removeWorktree: { path: string; repo: string; force: boolean }[]
+    rename: { from: string; to: string; repo: string }[]
+    dirtyChecks: string[]
+    bridgeChecks: { name: string; path: string; remote: string }[]
+    selected: string[]
+    evictedSessions: string[]
+    evictedState: string[]
+    seededInput: { id: string; contents: string }[]
+    ensured: { id: string; sessionID: string }[]
+    seeded: { id: string; sessionID: string }[]
+    removedSpaces: string[]
+    confirms: { id: string; force: boolean }[]
+    branchRenamed: number
+    createdDirectories: string[]
+  }
+}
+
+interface HarnessOptions {
+  git?: GitKnobs
+  /** Paths holding a `.git`, expanded. */
+  gitPaths?: readonly string[]
+  /** Expanded path to its resolved (symlink-free) spelling; identity when absent. */
+  resolved?: Record<string, string>
+  existingDirectories?: readonly string[]
+  createDirectoryError?: string
+  /** Held open so a test can inspect the gates while a plain creation is in flight. */
+  holdCreateDirectory?: Promise<void>
+  bridgeRefusal?: string | null
+  confirm?: boolean
+  mostRecentSession?: string | null
+}
+
+function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
+  const events: string[] = []
+  const store = new FakeStore(list, events)
+  const git = options.git ?? {}
+  let ids = 0
+  const rec: Harness['rec'] = {
+    addWorktree: [],
+    removeWorktree: [],
+    rename: [],
+    dirtyChecks: [],
+    bridgeChecks: [],
+    selected: [],
+    evictedSessions: [],
+    evictedState: [],
+    seededInput: [],
+    ensured: [],
+    seeded: [],
+    removedSpaces: [],
+    confirms: [],
+    branchRenamed: 0,
+    createdDirectories: [],
+  }
+
+  const deps: WorktreeFlowDeps = {
+    store,
+    home: HOME,
+    newID: () => `id-${(ids += 1)}`,
+    git: {
+      async addWorktree(branch, path, repo, newBranch) {
+        rec.addWorktree.push({ branch, path, repo, newBranch })
+        events.push('git.addWorktree')
+        return git.addResult ?? { ok: true }
+      },
+      async removeWorktree(path, repo, force) {
+        rec.removeWorktree.push({ path, repo, force })
+        await git.holdRemove
+        return git.removeResult ?? { ok: true }
+      },
+      async hasUncommittedChanges(path) {
+        rec.dirtyChecks.push(path)
+        await git.holdDirtyCheck
+        return git.hasUncommitted ?? false
+      },
+      async existingBranchNames() {
+        return new Set(git.existingBranches ?? [])
+      },
+      async renameBranch(from, to, repo) {
+        rec.rename.push({ from, to, repo })
+        await git.holdRename
+        return git.renameResult ?? { ok: true }
+      },
+      async currentBranch() {
+        return git.currentBranch === undefined ? 'main' : git.currentBranch
+      },
+    },
+    async hasDotGit(path) {
+      return (options.gitPaths ?? []).includes(path)
+    },
+    async createDirectory(path) {
+      rec.createdDirectories.push(path)
+      await options.holdCreateDirectory
+      return options.createDirectoryError ?? null
+    },
+    async directoryExists(path) {
+      return (options.existingDirectories ?? []).includes(path)
+    },
+    resolvePath: (path) => options.resolved?.[path] ?? path,
+    async remoteBridgeRefusal(name, path, remote) {
+      rec.bridgeChecks.push({ name, path, remote })
+      return options.bridgeRefusal ?? null
+    },
+    evictSession: (id) => {
+      rec.evictedSessions.push(id)
+      events.push('evictSession')
+    },
+    evictPersistedState: (id) => {
+      rec.evictedState.push(id)
+      events.push('evictPersistedState')
+    },
+    seedClaudeInput: (target, contents) => rec.seededInput.push({ id: target.id, contents }),
+    async confirmPermanentDelete(id, force) {
+      rec.confirms.push({ id, force })
+      events.push('confirm')
+      return options.confirm ?? true
+    },
+    ensureSpace: (id, sessionID) => {
+      rec.ensured.push({ id, sessionID })
+      events.push('ensureSpace')
+    },
+    seedSpace: (id, sessionID) => {
+      rec.seeded.push({ id, sessionID })
+      events.push('seedSpace')
+    },
+    removeSpace: (id) => {
+      rec.removedSpaces.push(id)
+      events.push('removeSpace')
+    },
+    mostRecentClaudeSessionID: () => options.mostRecentSession ?? null,
+    onSelect: (id) => rec.selected.push(id),
+    onBranchRenamed: () => {
+      rec.branchRenamed += 1
+    },
+  }
+
+  const flows = new WorktreeFlows(deps)
+  return { flows, store, events, rec }
+}
+
+const blank = (name: string): NewWorktreeSource => ({ kind: 'blank', name })
+
+// MARK: - Containment
+
+describe('subpath', () => {
+  const parent = '/Users/me/a8c'
+
+  it('reads an empty or blank field as the parent folder itself', () => {
+    expect(subpath('', parent, HOME)).toBe('')
+    expect(subpath('   ', parent, HOME)).toBe('')
+    expect(subpath('/Users/me/a8c', parent, HOME)).toBe('')
+    expect(subpath('/Users/me/a8c/', parent, HOME)).toBe('')
+  })
+
+  it('answers with a path relative to the parent', () => {
+    expect(subpath('projects/dash', parent, HOME)).toBe('projects/dash')
+    expect(subpath('projects/dash/', parent, HOME)).toBe('projects/dash')
+    expect(subpath('./projects//dash', parent, HOME)).toBe('projects/dash')
+    expect(subpath('/Users/me/a8c/projects/dash', parent, HOME)).toBe('projects/dash')
+    expect(subpath('~/a8c/projects/dash', parent, HOME)).toBe('projects/dash')
+  })
+
+  it('keeps a path that looks like an escape but normalizes back inside', () => {
+    expect(subpath('sub/../other', parent, HOME)).toBe('other')
+    expect(subpath('projects/../lib', parent, HOME)).toBe('lib')
+    expect(subpath('/Users/me/a8c/x/../y', parent, HOME)).toBe('y')
+  })
+
+  it('refuses every way out of the parent', () => {
+    expect(subpath('../sibling', parent, HOME)).toBeNull()
+    expect(subpath('projects/../../sibling', parent, HOME)).toBeNull()
+    expect(subpath('/Users/me/other', parent, HOME)).toBeNull()
+    expect(subpath('~/elsewhere', parent, HOME)).toBeNull()
+    expect(subpath('/', parent, HOME)).toBeNull()
+    // A sibling whose name merely starts with the parent's isn't inside it.
+    expect(subpath('/Users/me/a8c-old/x', parent, HOME)).toBeNull()
+  })
+})
+
+describe('worktreeContainer', () => {
+  it('is the repo folder with a -worktrees suffix, beside the repo', () => {
+    expect(worktreeContainer('/Users/me/code/steward')).toBe('/Users/me/code/steward-worktrees')
+    expect(worktreeContainer('/Users/me/code/steward/')).toBe('/Users/me/code/steward-worktrees')
+  })
+})
+
+// MARK: - The in-flight gates
+
+describe('the creation gate', () => {
+  it('collapses two creations for one parent and lets two parents through', async () => {
+    const one = workspace({ id: 'repo' })
+    const two = workspace({ id: 'other' })
+    const { flows, rec } = harness([one, two], { gitPaths: ['/Users/me/repo', '/Users/me/other'] })
+
+    await Promise.all([
+      flows.createBlankWorktree('alpha', one),
+      flows.createBlankWorktree('beta', one),
+      flows.createBlankWorktree('gamma', two),
+    ])
+
+    expect(rec.addWorktree.map((call) => call.branch)).toEqual(['alpha', 'gamma'])
+  })
+
+  it('releases once the creation finishes', async () => {
+    const repo = workspace({ id: 'repo' })
+    const { flows, rec } = harness([repo], { gitPaths: ['/Users/me/repo'] })
+
+    await flows.createBlankWorktree('alpha', repo)
+    await flows.createBlankWorktree('beta', repo)
+
+    expect(rec.addWorktree.map((call) => call.branch)).toEqual(['alpha', 'beta'])
+  })
+})
+
+describe('the rename gate', () => {
+  it('collapses two renames of one worktree and lets two worktrees through', async () => {
+    const hold = deferred<void>()
+    const repo = workspace({ id: 'repo' })
+    const one = workspace({ id: 'wt1', parentID: 'repo' })
+    const two = workspace({ id: 'wt2', parentID: 'repo' })
+    const { flows, rec } = harness([repo, one, two], { git: { holdRename: hold.promise } })
+
+    const runs = [
+      flows.renameBranch(one, 'a'),
+      flows.renameBranch(one, 'b'),
+      flows.renameBranch(two, 'c'),
+    ]
+    hold.resolve()
+    await Promise.all(runs)
+
+    expect(rec.rename.map((call) => call.to)).toEqual(['a', 'c'])
+    expect(flows.renamingIDs.size).toBe(0)
+  })
+})
+
+describe('the archive gate', () => {
+  it('spins while the dirty check runs, so a second click is swallowed', async () => {
+    const hold = deferred<void>()
+    const repo = workspace({ id: 'repo' })
+    const child = workspace({ id: 'wt', parentID: 'repo' })
+    const { flows, rec } = harness([repo, child], { git: { holdDirtyCheck: hold.promise } })
+
+    const first = flows.archiveWorktree(child)
+    expect(flows.archivingIDs.has('wt')).toBe(true)
+    const second = flows.archiveWorktree(child)
+    hold.resolve()
+    await Promise.all([first, second])
+
+    expect(rec.dirtyChecks).toEqual(['/Users/me/wt'])
+    expect(flows.archivingIDs.size).toBe(0)
+  })
+})
+
+describe('the removal gate', () => {
+  it('swallows a second delete of the same worktree and lets another through', async () => {
+    const hold = deferred<void>()
+    const repo = workspace({ id: 'repo' })
+    const one = workspace({ id: 'wt1', parentID: 'repo', archivedAt: 1 })
+    const two = workspace({ id: 'wt2', parentID: 'repo', archivedAt: 1 })
+    const { flows, rec } = harness([repo, one, two], {
+      git: { holdRemove: hold.promise },
+      existingDirectories: ['/Users/me/wt1', '/Users/me/wt2'],
+    })
+
+    const runs = [
+      flows.permanentlyDeleteWorktree(one, false),
+      flows.permanentlyDeleteWorktree(one, false),
+      flows.permanentlyDeleteWorktree(two, false),
+    ]
+    hold.resolve()
+    await Promise.all(runs)
+
+    expect(rec.removeWorktree.map((call) => call.path)).toEqual(['/Users/me/wt1', '/Users/me/wt2'])
+  })
+})
+
+describe('the error list', () => {
+  it('keeps both of two failures that land close together', async () => {
+    const repo = workspace({ id: 'repo' })
+    const { flows } = harness([repo], {
+      gitPaths: ['/Users/me/repo'],
+      git: { addResult: { ok: false, message: 'branch exists' } },
+    })
+
+    await flows.createBlankWorktree('alpha', repo)
+    await flows.createBlankWorktree('beta', repo)
+
+    expect(flows.errors).toEqual(['branch exists', 'branch exists'])
+    flows.dismissError()
+    expect(flows.errors).toEqual(['branch exists'])
+  })
+})
+
+// MARK: - Creation
+
+describe('blank creation', () => {
+  it('adds the nested worktree at the container path and selects it', async () => {
+    const repo = workspace({ id: 'repo', path: '~/code/steward' })
+    const { flows, store, rec } = harness([repo], { gitPaths: ['/Users/me/code/steward'] })
+
+    await flows.createBlankWorktree('alpha', repo)
+
+    expect(rec.addWorktree).toEqual([
+      {
+        branch: 'alpha',
+        path: '/Users/me/code/steward-worktrees/alpha',
+        repo: '/Users/me/code/steward',
+        newBranch: true,
+      },
+    ])
+    const child = store.list[1] as Workspace
+    expect(child.name).toBe('alpha')
+    expect(child.path).toBe('~/code/steward-worktrees/alpha')
+    expect(child.parentID).toBe('repo')
+    expect(child.plainWorktree).toBe(false)
+    expect(rec.selected).toEqual([child.id])
+    expect(flows.errors).toEqual([])
+  })
+
+  it('surfaces a git failure and adds nothing', async () => {
+    const repo = workspace({ id: 'repo' })
+    const { flows, store, rec } = harness([repo], {
+      gitPaths: ['/Users/me/repo'],
+      git: { addResult: { ok: false, message: 'branch exists' } },
+    })
+
+    await flows.createBlankWorktree('alpha', repo)
+
+    expect(flows.errors).toEqual(['branch exists'])
+    expect(store.list).toHaveLength(1)
+    expect(rec.selected).toEqual([])
+  })
+
+  it('hands back the worktree it orphaned when the list refuses the row', async () => {
+    const repo = workspace({ id: 'repo' })
+    const { flows, store } = harness([repo], { gitPaths: ['/Users/me/repo'] })
+    store.writeOutcome = 'refused'
+
+    await flows.createBlankWorktree('alpha', repo)
+
+    expect(flows.errors[0]).toContain('/Users/me/repo-worktrees/alpha')
+    expect(flows.errors[0]).toContain('git worktree remove /Users/me/repo-worktrees/alpha')
+  })
+
+  it('seeds the prompt into the new worktree pane', async () => {
+    const repo = workspace({ id: 'repo' })
+    const { flows, store, rec } = harness([repo], { gitPaths: ['/Users/me/repo'] })
+
+    await flows.openPromptInWorktree('alpha', 'do the thing', repo)
+
+    const child = store.list[1] as Workspace
+    expect(rec.seededInput).toEqual([{ id: child.id, contents: 'do the thing' }])
+  })
+
+  it('does not seed a prompt the creation never delivered', async () => {
+    const repo = workspace({ id: 'repo' })
+    const { flows, rec } = harness([repo], {
+      gitPaths: ['/Users/me/repo'],
+      git: { addResult: { ok: false, message: 'nope' } },
+    })
+
+    await flows.openPromptInWorktree('alpha', 'do the thing', repo)
+
+    expect(rec.seededInput).toEqual([])
+  })
+})
+
+describe('the remote bridge check', () => {
+  const remote = workspace({
+    id: 'remote',
+    path: '/Users/x/OrbStack/dev-vm/srv/app',
+    remoteCommand: 'orb -m dev-vm',
+  })
+
+  it('runs once per creation, before the body, for a remote parent', async () => {
+    const { flows, rec } = harness([remote], { gitPaths: ['/Users/x/OrbStack/dev-vm/srv/app'] })
+
+    await flows.createBlankWorktree('alpha', remote)
+
+    expect(rec.bridgeChecks).toEqual([
+      { name: 'remote', path: '/Users/x/OrbStack/dev-vm/srv/app', remote: 'orb -m dev-vm' },
+    ])
+    expect(rec.addWorktree).toHaveLength(1)
+  })
+
+  it('refuses the creation and reports, running no git at all', async () => {
+    const { flows, store, rec } = harness([remote], {
+      gitPaths: ['/Users/x/OrbStack/dev-vm/srv/app'],
+      bridgeRefusal: 'sudo ln -sfn / …',
+    })
+
+    await flows.createBlankWorktree('alpha', remote)
+
+    expect(rec.addWorktree).toEqual([])
+    expect(store.list).toHaveLength(1)
+    expect(flows.errors).toEqual(['sudo ln -sfn / …'])
+  })
+
+  it('covers adoption too, which creates nothing but is just as dead in a VM', async () => {
+    const { flows, store } = harness([remote], {
+      gitPaths: ['/Users/x/OrbStack/dev-vm/srv/app', '/Users/x/OrbStack/dev-vm/srv/app-worktrees/a'],
+      bridgeRefusal: 'sudo ln -sfn / …',
+    })
+
+    await flows.openExistingWorktree(
+      { path: '/Users/x/OrbStack/dev-vm/srv/app-worktrees/a', branch: 'a' },
+      remote,
+    )
+
+    expect(store.list).toHaveLength(1)
+    expect(flows.errors).toEqual(['sudo ln -sfn / …'])
+  })
+
+  it('never runs for a local parent', async () => {
+    const repo = workspace({ id: 'repo' })
+    const { flows, rec } = harness([repo], { gitPaths: ['/Users/me/repo'] })
+
+    await flows.createBlankWorktree('alpha', repo)
+
+    expect(rec.bridgeChecks).toEqual([])
+  })
+})
+
+// MARK: - The dispatch
+
+describe('createWorktree', () => {
+  it('routes a repo down the git path', async () => {
+    const repo = workspace({ id: 'repo' })
+    const { flows, store, rec } = harness([repo], { gitPaths: ['/Users/me/repo'] })
+
+    await flows.createWorktree(blank('alpha'), '', repo)
+
+    expect(rec.addWorktree.map((call) => call.branch)).toEqual(['alpha'])
+    expect((store.list[1] as Workspace).plainWorktree).toBe(false)
+  })
+
+  it('routes a non-git workspace to a named plain worktree, with no git anywhere near it', async () => {
+    const notes = workspace({ id: 'notes' })
+    const { flows, store, rec } = harness([notes])
+
+    await flows.createWorktree(blank('drafting'), '', notes)
+
+    const child = store.list[1] as Workspace
+    expect(child.name).toBe('drafting')
+    expect(child.plainWorktree).toBe(true)
+    expect(child.path).toBe(notes.path)
+    expect(rec.addWorktree).toEqual([])
+    expect(rec.selected).toEqual([child.id])
+  })
+
+  it('takes the live stat, not a stale detector: a folder that became a repo branches', async () => {
+    const notes = workspace({ id: 'notes' })
+    const { flows, store, rec } = harness([notes], { gitPaths: ['/Users/me/notes'] })
+
+    await flows.createWorktree(blank('drafting'), '', notes)
+
+    expect(rec.addWorktree).toHaveLength(1)
+    expect((store.list[1] as Workspace).plainWorktree).toBe(false)
+  })
+
+  it('names a plain worktree after an issue and reuses it on a second pick', async () => {
+    const notes = workspace({ id: 'notes' })
+    const source: NewWorktreeSource = { kind: 'issue', issue: { worktreeName: 'issue-gh-7' } }
+    const { flows, store, rec } = harness([notes])
+
+    await flows.createWorktree(source, '', notes)
+    const child = store.list[1] as Workspace
+    expect(child.name).toBe('issue-gh-7')
+
+    await flows.createWorktree(source, '', notes)
+
+    expect(store.list).toHaveLength(2)
+    expect(rec.selected).toEqual([child.id, child.id])
+  })
+
+  it('seeds the prompt into a reused plain worktree rather than dropping what was typed', async () => {
+    const notes = workspace({ id: 'notes' })
+    const { flows, store, rec } = harness([notes])
+
+    await flows.createWorktree(blank('outline'), '', notes)
+    const child = store.list[1] as Workspace
+    await flows.createWorktree({ kind: 'prompt', name: 'outline', contents: 'Draft it' }, '', notes)
+
+    expect(store.list).toHaveLength(2)
+    expect(rec.seededInput).toEqual([{ id: child.id, contents: 'Draft it' }])
+  })
+
+  it('reports rather than dropping a PR or Existing source aimed at a non-git workspace', async () => {
+    const notes = workspace({ id: 'notes' })
+    const { flows, store } = harness([notes])
+
+    await flows.createWorktree(
+      { kind: 'pullRequest', pullRequest: { number: 3, worktreeName: 'pr-3' } },
+      '',
+      notes,
+    )
+    await flows.createWorktree({ kind: 'existing', worktree: { path: '/x', branch: null } }, '', notes)
+
+    expect(store.list).toHaveLength(1)
+    expect(flows.errors).toEqual([
+      noRepositoryMessage('notes', '/Users/me/notes'),
+      noRepositoryMessage('notes', '/Users/me/notes'),
+    ])
+  })
+})
+
+// MARK: - Adoption (the Existing tab)
+
+describe('openExistingWorktree', () => {
+  const repo = workspace({ id: 'repo' })
+  const directory = '/Users/me/repo-worktrees/alpha'
+
+  it('adopts the directory git named and selects it, creating nothing', async () => {
+    const { flows, store, rec } = harness([repo], { gitPaths: [directory] })
+
+    await flows.openExistingWorktree({ path: directory, branch: 'alpha' }, repo)
+
+    const child = store.list[1] as Workspace
+    expect(child.name).toBe('alpha')
+    expect(child.path).toBe('~/repo-worktrees/alpha')
+    expect(child.parentID).toBe('repo')
+    expect(rec.addWorktree).toEqual([])
+    expect(rec.selected).toEqual([child.id])
+    expect(flows.errors).toEqual([])
+  })
+
+  it('selects and unarchives the row already on that directory, spelled through a symlink', async () => {
+    const child = workspace({
+      id: 'wt',
+      name: 'alpha',
+      path: '~/repo-links/alpha',
+      parentID: 'repo',
+      archivedAt: 1,
+    })
+    const { flows, store, rec } = harness([repo, child], {
+      gitPaths: [directory],
+      resolved: { '/Users/me/repo-links/alpha': directory },
+    })
+
+    await flows.openExistingWorktree({ path: directory, branch: 'alpha' }, repo)
+
+    expect(store.list).toHaveLength(2)
+    expect((store.list[1] as Workspace).archivedAt).toBeNull()
+    expect(rec.selected).toEqual(['wt'])
+  })
+
+  it('refuses a directory another workspace already holds', async () => {
+    const other = workspace({ id: 'other' })
+    const held = workspace({ id: 'wt', name: 'alpha', path: '~/repo-worktrees/alpha', parentID: 'other' })
+    const { flows, store, rec } = harness([repo, other, held], { gitPaths: [directory] })
+
+    await flows.openExistingWorktree({ path: directory, branch: 'alpha' }, repo)
+
+    expect(store.list).toHaveLength(3)
+    expect(rec.selected).toEqual([])
+    expect(flows.errors[0]).toContain('already open')
+  })
+
+  it('names the archive when the row holding it is archived elsewhere', async () => {
+    const other = workspace({ id: 'other' })
+    const held = workspace({
+      id: 'wt',
+      name: 'alpha',
+      path: '~/repo-worktrees/alpha',
+      parentID: 'other',
+      archivedAt: 1,
+    })
+    const { flows, store } = harness([repo, other, held], { gitPaths: [directory] })
+
+    await flows.openExistingWorktree({ path: directory, branch: 'alpha' }, repo)
+
+    expect(store.list).toHaveLength(3)
+    expect(flows.errors[0]).toContain('in the archive')
+  })
+
+  it('refuses a folder that is no longer a worktree, not merely a missing one', async () => {
+    const { flows, store } = harness([repo], { gitPaths: [] })
+
+    await flows.openExistingWorktree({ path: directory, branch: 'alpha' }, repo)
+
+    expect(store.list).toHaveLength(1)
+    expect(flows.errors[0]).toContain(`There's no worktree at ${directory}`)
+  })
+
+  it('reports when the list refuses the row, without the remove line it never created', async () => {
+    const { flows, store } = harness([repo], { gitPaths: [directory] })
+    store.writeOutcome = 'refused'
+
+    await flows.openExistingWorktree({ path: directory, branch: 'alpha' }, repo)
+
+    expect(flows.errors[0]).toContain("Couldn't add the worktree at")
+    expect(flows.errors[0]).not.toContain('git worktree remove')
+  })
+
+  it('sees a row another window added after the list was read — nothing awaits in that gap', async () => {
+    const { flows, store, rec } = harness([repo], { gitPaths: [directory] })
+    // The second window's write lands between this flow's read and its own write. A lookup made
+    // against the list read earlier would miss it and put a second row on one directory.
+    store.beforeApply = () => {
+      store.beforeApply = null
+      store.list = [
+        ...store.list,
+        workspace({ id: 'other-window', name: 'alpha', path: '~/repo-worktrees/alpha', parentID: 'repo' }),
+      ]
+    }
+
+    await flows.openExistingWorktree({ path: directory, branch: 'alpha' }, repo)
+
+    expect(store.list.filter((entry) => entry.parentID === 'repo')).toHaveLength(1)
+    expect(rec.selected).toEqual(['other-window'])
+    expect(flows.errors).toEqual([])
+  })
+})
+
+// MARK: - Plain worktrees
+
+describe('addPlainWorktree ordering', () => {
+  const notes = workspace({ id: 'notes' })
+
+  it('registers the parent space before the name-reuse branch can return', async () => {
+    // The fixture that catches the reordering: the parent already has a child by this name *and* a
+    // conversation of its own, so a reuse return placed ahead of step 1 leaves it unpinned forever.
+    const declared = workspace({ id: 'declared', name: 'drafting', parentID: 'notes', plainWorktree: true })
+    const { flows, store, rec } = harness([notes, declared], { mostRecentSession: 'session-of-the-parent' })
+
+    await flows.createWorktree(blank('drafting'), '', notes)
+
+    expect(rec.ensured).toEqual([{ id: 'notes', sessionID: 'session-of-the-parent' }])
+    expect(store.list).toHaveLength(2)
+    expect(rec.selected).toEqual(['declared'])
+  })
+
+  it('falls back to a fresh id when the parent has never run claude there', async () => {
+    const { flows, rec } = harness([notes])
+
+    await flows.createWorktree(blank('drafting'), '', notes)
+
+    expect(rec.ensured).toHaveLength(1)
+    expect(rec.ensured[0]?.sessionID).not.toBe('')
+  })
+
+  it('skips the parent space for a child rooted at a sub-folder, which has its own cwd', async () => {
+    const { flows, store, rec } = harness([notes])
+
+    await flows.createWorktree(blank('dashboard'), 'projects/dashboard', notes)
+
+    const child = store.list[1] as Workspace
+    expect(child.path).toBe('~/notes/projects/dashboard')
+    expect(rec.createdDirectories).toEqual(['/Users/me/notes/projects/dashboard'])
+    expect(rec.ensured).toEqual([])
+    expect(rec.seeded.map((call) => call.id)).toEqual([child.id])
+  })
+
+  it('seeds the child space before the add, not after', async () => {
+    const { flows, events } = harness([notes])
+
+    await flows.createWorktree(blank('drafting'), '', notes)
+
+    expect(events).toEqual(['ensureSpace', 'seedSpace', 'store.write'])
+  })
+
+  it('removes the sidecar when the add loses the race', async () => {
+    const { flows, store, rec } = harness([notes])
+    store.writeOutcome = 'refused'
+
+    await flows.createWorktree(blank('drafting'), '', notes)
+
+    expect(rec.seeded).toHaveLength(1)
+    expect(rec.removedSpaces).toEqual([rec.seeded[0]?.id])
+    expect(rec.selected).toEqual([])
+  })
+
+  it('never seeds a sidecar for a child it reused', async () => {
+    const declared = workspace({ id: 'declared', name: 'drafting', parentID: 'notes', plainWorktree: true })
+    const { flows, rec } = harness([notes, declared])
+
+    await flows.createWorktree(blank('drafting'), '', notes)
+
+    expect(rec.seeded).toEqual([])
+    expect(rec.removedSpaces).toEqual([])
+  })
+
+  it('counts archived children in the reuse, and brings the archived one back', async () => {
+    const archived = workspace({
+      id: 'archived',
+      name: 'drafting',
+      parentID: 'notes',
+      plainWorktree: true,
+      archivedAt: 1,
+    })
+    const { flows, store, rec } = harness([notes, archived])
+
+    await flows.createWorktree(blank('drafting'), '', notes)
+
+    expect(store.list).toHaveLength(2)
+    expect((store.list[1] as Workspace).archivedAt).toBeNull()
+    expect(rec.selected).toEqual(['archived'])
+  })
+
+  it('never takes the creation gate: there is no git to wait for, so no spinner', async () => {
+    const hold = deferred<void>()
+    const { flows, rec } = harness([notes], { holdCreateDirectory: hold.promise })
+
+    const run = flows.createWorktree(blank('drafting'), '', notes)
+    // Let the flow reach the held folder creation — deep inside the plain path — before looking.
+    await new Promise((settle) => setTimeout(settle, 0))
+    expect(rec.createdDirectories).toEqual(['/Users/me/notes'])
+    expect(flows.creatingParentIDs.size).toBe(0)
+    hold.resolve()
+    await run
+
+    expect(flows.creatingParentIDs.size).toBe(0)
+  })
+
+  it('refuses a folder outside the parent and says so', async () => {
+    const { flows, store, rec } = harness([notes])
+
+    await flows.createWorktree(blank('dashboard'), '../elsewhere', notes)
+
+    expect(store.list).toHaveLength(1)
+    expect(rec.createdDirectories).toEqual([])
+    expect(flows.errors[0]).toContain('outside')
+  })
+
+  it('reports a folder it could not create', async () => {
+    const { flows, store } = harness([notes], { createDirectoryError: 'EACCES' })
+
+    await flows.createWorktree(blank('dashboard'), 'projects/dashboard', notes)
+
+    expect(store.list).toHaveLength(1)
+    expect(flows.errors[0]).toContain('EACCES')
+  })
+
+  it('refuses a remote parent out loud, since a silent click reads as a bug', async () => {
+    const remote = workspace({ id: 'remote', path: '~/OrbStack/dev-vm/app', remoteCommand: 'orb -m dev-vm' })
+    const { flows, store, rec } = harness([remote])
+
+    await flows.quickCreatePlainWorktree(remote)
+
+    expect(store.list).toHaveLength(1)
+    expect(rec.selected).toEqual([])
+    expect(flows.errors).toEqual([noRepositoryMessage('remote', '/Users/me/OrbStack/dev-vm/app')])
+  })
+
+  it('refuses a nested parent silently — there is no second level to nest under', async () => {
+    const child = workspace({ id: 'child', parentID: 'notes', plainWorktree: true })
+    const { flows, store } = harness([notes, child])
+
+    await flows.quickCreatePlainWorktree(child)
+
+    expect(store.list).toHaveLength(2)
+    expect(flows.errors).toEqual([])
+  })
+
+  it('quick-creates a name that no child, archived ones included, already holds', async () => {
+    const taken = workspace({ id: 'taken', name: 'aurora', parentID: 'notes', archivedAt: 1, plainWorktree: true })
+    const { flows, store, rec } = harness([notes, taken])
+
+    await flows.quickCreatePlainWorktree(notes)
+
+    const child = store.list[2] as Workspace
+    expect(child.name).not.toBe('aurora')
+    expect(child.plainWorktree).toBe(true)
+    expect(rec.seeded.map((call) => call.id)).toEqual([child.id])
+  })
+})
+
+// MARK: - Rename
+
+describe('renameBranch', () => {
+  const repo = workspace({ id: 'repo' })
+  const child = workspace({ id: 'wt', name: 'alpha', parentID: 'repo' })
+
+  it('reads the branch live from the worktree and renames it in the repo', async () => {
+    const { flows, rec } = harness([repo, child], { git: { currentBranch: 'old-branch' } })
+
+    await flows.renameBranch(child, 'new-branch')
+
+    expect(rec.rename).toEqual([{ from: 'old-branch', to: 'new-branch', repo: '/Users/me/repo' }])
+    expect(rec.branchRenamed).toBe(1)
+    expect(flows.errors).toEqual([])
+  })
+
+  it('reports a detached HEAD instead of renaming a branch that is not checked out', async () => {
+    const { flows, rec } = harness([repo, child], { git: { currentBranch: null } })
+
+    await flows.renameBranch(child, 'new-branch')
+
+    expect(rec.rename).toEqual([])
+    expect(rec.branchRenamed).toBe(0)
+    expect(flows.errors[0]).toContain('detached HEAD')
+  })
+
+  it('surfaces a git failure and leaves the branch cache alone', async () => {
+    const { flows, rec } = harness([repo, child], {
+      git: { renameResult: { ok: false, message: 'already exists' } },
+    })
+
+    await flows.renameBranch(child, 'new-branch')
+
+    expect(flows.errors).toEqual(['already exists'])
+    expect(rec.branchRenamed).toBe(0)
+  })
+
+  it('does nothing for a worktree whose parent is not in the list', async () => {
+    const orphan = workspace({ id: 'wt', parentID: 'ghost' })
+    const { flows, rec } = harness([repo], {})
+
+    await flows.renameBranch(orphan, 'new-branch')
+
+    expect(rec.rename).toEqual([])
+    expect(flows.errors).toEqual([])
+  })
+})
+
+// MARK: - Archive
+
+describe('archiveWorktree', () => {
+  const repo = workspace({ id: 'repo' })
+
+  it('archives a clean worktree straight away and evicts its session', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo' })
+    const { flows, store, rec } = harness([repo, child], { git: { hasUncommitted: false } })
+
+    await flows.archiveWorktree(child)
+
+    expect((store.list[1] as Workspace).archivedAt).not.toBeNull()
+    expect(rec.evictedSessions).toEqual(['wt'])
+    expect(flows.confirmingDirtyArchive).toBeNull()
+  })
+
+  it('defers a dirty worktree to a confirmation and archives nothing yet', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo' })
+    const { flows, store, rec } = harness([repo, child], { git: { hasUncommitted: true } })
+
+    await flows.archiveWorktree(child)
+
+    expect(flows.confirmingDirtyArchive?.id).toBe('wt')
+    expect((store.list[1] as Workspace).archivedAt).toBeNull()
+    expect(rec.evictedSessions).toEqual([])
+  })
+
+  it('skips the dirty check for a plain worktree, which has no git worktree of its own', async () => {
+    const plain = workspace({ id: 'p', parentID: 'repo', plainWorktree: true })
+    // `hasUncommitted` would defer to a confirmation *if* the check ran against the shared folder.
+    const { flows, store, rec } = harness([repo, plain], { git: { hasUncommitted: true } })
+
+    await flows.archiveWorktree(plain)
+
+    expect(rec.dirtyChecks).toEqual([])
+    expect((store.list[1] as Workspace).archivedAt).not.toBeNull()
+    expect(flows.confirmingDirtyArchive).toBeNull()
+    expect(rec.evictedSessions).toEqual(['p'])
+  })
+
+  it('keeps the persisted state and the Claude sidecar an archive is not meant to reclaim', async () => {
+    const plain = workspace({ id: 'p', parentID: 'repo', plainWorktree: true })
+    const { flows, store, rec } = harness([repo, plain])
+
+    await flows.archiveWorktree(plain)
+
+    expect((store.list[1] as Workspace).archivedAt).not.toBeNull()
+    expect(rec.evictedState).toEqual([])
+    expect(rec.removedSpaces).toEqual([])
+  })
+
+  it('does not tear down a session for an archive that never landed', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo' })
+    const { flows, store, rec } = harness([repo, child])
+    store.writeOutcome = 'failed'
+
+    await flows.archiveWorktree(child)
+
+    expect(rec.evictedSessions).toEqual([])
+  })
+})
+
+describe('the dirty-archive queue', () => {
+  const repo = workspace({ id: 'repo' })
+  const first = workspace({ id: 'wt1', parentID: 'repo' })
+  const second = workspace({ id: 'wt2', parentID: 'repo' })
+
+  it('presents each queued worktree in turn rather than dropping one', async () => {
+    // Three, not two: with only two, one prompt is shown and one waits, so a single-slot field and
+    // a queue behave identically. The third is the one a single slot would silently overwrite.
+    const third = workspace({ id: 'wt3', parentID: 'repo' })
+    const { flows } = harness([repo, first, second, third], { git: { hasUncommitted: true } })
+
+    await flows.archiveWorktree(first)
+    await flows.archiveWorktree(second)
+    await flows.archiveWorktree(third)
+    expect(flows.confirmingDirtyArchive?.id).toBe('wt1')
+
+    flows.advanceDirtyArchiveQueue()
+    expect(flows.confirmingDirtyArchive?.id).toBe('wt2')
+
+    flows.advanceDirtyArchiveQueue()
+    expect(flows.confirmingDirtyArchive?.id).toBe('wt3')
+
+    flows.advanceDirtyArchiveQueue()
+    expect(flows.confirmingDirtyArchive).toBeNull()
+  })
+
+  it('ignores a second click for the worktree already being confirmed', async () => {
+    const { flows } = harness([repo, first], { git: { hasUncommitted: true } })
+
+    await flows.archiveWorktree(first)
+    await flows.archiveWorktree(first)
+
+    flows.advanceDirtyArchiveQueue()
+    expect(flows.confirmingDirtyArchive).toBeNull()
+  })
+
+  it('ignores a second click for a worktree already waiting in the queue', async () => {
+    const { flows } = harness([repo, first, second], { git: { hasUncommitted: true } })
+
+    await flows.archiveWorktree(first)
+    await flows.archiveWorktree(second)
+    await flows.archiveWorktree(second)
+
+    flows.advanceDirtyArchiveQueue()
+    expect(flows.confirmingDirtyArchive?.id).toBe('wt2')
+    flows.advanceDirtyArchiveQueue()
+    expect(flows.confirmingDirtyArchive).toBeNull()
+  })
+
+  it('advances idempotently, so both the button and the dismissal may call it', async () => {
+    const { flows } = harness([repo, first, second], { git: { hasUncommitted: true } })
+
+    await flows.archiveWorktree(first)
+    await flows.archiveWorktree(second)
+    flows.advanceDirtyArchiveQueue()
+    flows.advanceDirtyArchiveQueue()
+    flows.advanceDirtyArchiveQueue()
+
+    expect(flows.confirmingDirtyArchive).toBeNull()
+  })
+})
+
+// MARK: - Permanent delete and purge
+
+describe('permanentlyDeleteWorktree', () => {
+  const repo = workspace({ id: 'repo' })
+
+  it('asks before anything is evicted, and a decline leaves everything alone', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo', archivedAt: 1 })
+    const { flows, store, rec } = harness([repo, child], { confirm: false })
+
+    await flows.permanentlyDeleteWorktree(child, false)
+
+    expect(rec.confirms).toEqual([{ id: 'wt', force: false }])
+    expect(rec.removeWorktree).toEqual([])
+    expect(rec.evictedState).toEqual([])
+    expect(store.list).toHaveLength(2)
+  })
+
+  it('confirms before the eviction that would drop an unsaved buffer, on every route', async () => {
+    // The plain route drops the entry immediately, with no git step in front of it, so it is the
+    // one where a confirmation asked "later" is asked after the damage.
+    const plain = workspace({ id: 'p', parentID: 'repo', plainWorktree: true, archivedAt: 1 })
+    const plainRun = harness([repo, plain])
+    await plainRun.flows.permanentlyDeleteWorktree(plain, false)
+    expect(plainRun.events).toEqual(['confirm', 'store.write', 'evictPersistedState', 'removeSpace'])
+
+    const child = workspace({ id: 'wt', parentID: 'repo', archivedAt: 1 })
+    const gitRun = harness([repo, child])
+    await gitRun.flows.permanentlyDeleteWorktree(child, false)
+    expect(gitRun.events.indexOf('confirm')).toBe(0)
+    expect(gitRun.events.indexOf('evictPersistedState')).toBeGreaterThan(0)
+  })
+
+  it('removes the git worktree, then reclaims the state and drops the entry', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo', archivedAt: 1 })
+    const { flows, store, rec } = harness([repo, child])
+
+    await flows.permanentlyDeleteWorktree(child, false)
+
+    expect(rec.removeWorktree).toEqual([
+      { path: '/Users/me/wt', repo: '/Users/me/repo', force: false },
+    ])
+    expect(store.list.map((entry) => entry.id)).toEqual(['repo'])
+    expect(rec.evictedState).toEqual(['wt'])
+    expect(rec.removedSpaces).toEqual(['wt'])
+  })
+
+  it('never aims git at the shared folder of a plain worktree', async () => {
+    const plain = workspace({ id: 'p', parentID: 'repo', plainWorktree: true, archivedAt: 1 })
+    const { flows, store, rec } = harness([repo, plain])
+
+    await flows.permanentlyDeleteWorktree(plain, false)
+
+    expect(rec.removeWorktree).toEqual([])
+    expect(store.list.map((entry) => entry.id)).toEqual(['repo'])
+    expect(rec.evictedState).toEqual(['p'])
+    expect(rec.removedSpaces).toEqual(['p'])
+  })
+
+  it('drops a hand-edited orphan whose parent repo is not in the list', async () => {
+    const orphan = workspace({ id: 'wt', parentID: 'ghost', archivedAt: 1 })
+    const { flows, store, rec } = harness([repo, orphan])
+
+    await flows.permanentlyDeleteWorktree(orphan, false)
+
+    expect(rec.removeWorktree).toEqual([])
+    expect(store.list.map((entry) => entry.id)).toEqual(['repo'])
+    expect(rec.evictedState).toEqual(['wt'])
+  })
+
+  it('surfaces a git failure and keeps the entry while the directory is still there', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo', archivedAt: 1 })
+    const { flows, store, rec } = harness([repo, child], {
+      git: { removeResult: { ok: false, message: 'worktree is dirty' } },
+      existingDirectories: ['/Users/me/wt'],
+    })
+
+    await flows.permanentlyDeleteWorktree(child, false)
+
+    expect(flows.errors).toEqual(['worktree is dirty'])
+    expect(store.list).toHaveLength(2)
+    expect(rec.evictedState).toEqual([])
+  })
+
+  it('drops the entry anyway when the directory is already gone, so the purge cannot wedge', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo', archivedAt: 1 })
+    const { flows, store, rec } = harness([repo, child], {
+      git: { removeResult: { ok: false, message: 'is not a working tree' } },
+      existingDirectories: [],
+    })
+
+    await flows.permanentlyDeleteWorktree(child, false)
+
+    expect(flows.errors).toEqual([])
+    expect(store.list.map((entry) => entry.id)).toEqual(['repo'])
+    expect(rec.evictedState).toEqual(['wt'])
+  })
+
+  it('stays quiet when the caller suppressed the error', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo', archivedAt: 1 })
+    const { flows, store } = harness([repo, child], {
+      git: { removeResult: { ok: false, message: 'worktree is dirty' } },
+      existingDirectories: ['/Users/me/wt'],
+    })
+
+    await flows.permanentlyDeleteWorktree(child, true, true)
+
+    expect(flows.errors).toEqual([])
+    expect(store.list).toHaveLength(2)
+  })
+
+  it('keeps the entry when the config refuses the removal, sidecar included', async () => {
+    const plain = workspace({ id: 'p', parentID: 'repo', plainWorktree: true, archivedAt: 1 })
+    const { flows, store, rec } = harness([repo, plain])
+    store.writeOutcome = 'failed'
+
+    await flows.permanentlyDeleteWorktree(plain, false)
+
+    expect(store.list).toHaveLength(2)
+    expect(rec.removedSpaces).toEqual([])
+    expect(rec.evictedState).toEqual([])
+  })
+})
+
+describe('purgeExpiredArchives', () => {
+  it('force-removes each expired archive without prompting or alerting', async () => {
+    const repo = workspace({ id: 'repo' })
+    const one = workspace({ id: 'wt1', parentID: 'repo', archivedAt: 1 })
+    const two = workspace({ id: 'wt2', parentID: 'repo', archivedAt: 1 })
+    const { flows, store, rec } = harness([repo, one, two], {
+      git: { removeResult: { ok: false, message: 'still dirty' } },
+      existingDirectories: ['/Users/me/wt2'],
+    })
+
+    await flows.purgeExpiredArchives(['wt1', 'wt2', 'never-existed'])
+
+    expect(rec.confirms).toEqual([
+      { id: 'wt1', force: true },
+      { id: 'wt2', force: true },
+    ])
+    expect(rec.removeWorktree.map((call) => call.force)).toEqual([true, true])
+    // wt1's directory is gone, so its entry drops despite git's failure; wt2's is still there.
+    expect(store.list.map((entry) => entry.id)).toEqual(['repo', 'wt2'])
+    expect(flows.errors).toEqual([])
+  })
+})
+
+// MARK: - Action-time mutability
+
+describe('an unparseable config', () => {
+  const repo = workspace({ id: 'repo' })
+
+  it('is a quiet no-op for an issue worktree, not a spurious "couldn\'t add"', async () => {
+    const { flows, store, rec } = harness([repo], { gitPaths: ['/Users/me/repo'] })
+    store.readable = false
+
+    await flows.openIssueInWorktree({ worktreeName: 'issue-gh-7' }, repo)
+
+    expect(rec.addWorktree).toEqual([])
+    expect(flows.errors).toEqual([])
+  })
+
+  it('is a quiet no-op for adoption and for a plain worktree', async () => {
+    const notes = workspace({ id: 'notes' })
+    const { flows, store, rec } = harness([repo, notes], { gitPaths: ['/Users/me/repo-worktrees/a'] })
+    store.readable = false
+
+    await flows.openExistingWorktree({ path: '/Users/me/repo-worktrees/a', branch: 'a' }, repo)
+    await flows.createWorktree(blank('drafting'), '', notes)
+
+    expect(rec.selected).toEqual([])
+    expect(rec.ensured).toEqual([])
+    expect(flows.errors).toEqual([])
+  })
+})
+
+// MARK: - Issue and pull-request ladders
+
+describe('openIssueInWorktree', () => {
+  const repo = workspace({ id: 'repo' })
+
+  it('selects the worktree the issue already has, without touching git', async () => {
+    const existing = workspace({ id: 'wt', name: 'issue-gh-7', parentID: 'repo' })
+    const { flows, rec } = harness([repo, existing], { gitPaths: ['/Users/me/repo'] })
+
+    await flows.openIssueInWorktree({ worktreeName: 'issue-gh-7' }, repo)
+
+    expect(rec.selected).toEqual(['wt'])
+    expect(rec.addWorktree).toEqual([])
+  })
+
+  it('attaches an existing branch and creates one otherwise', async () => {
+    const { flows, rec } = harness([repo], {
+      gitPaths: ['/Users/me/repo'],
+      git: { existingBranches: ['issue-gh-7'] },
+    })
+
+    await flows.openIssueInWorktree({ worktreeName: 'issue-gh-7' }, repo)
+    await flows.openIssueInWorktree({ worktreeName: 'issue-gh-8' }, repo)
+
+    expect(rec.addWorktree.map((call) => call.branch)).toEqual(['issue-gh-7', 'issue-gh-8'])
+    expect(rec.addWorktree.map((call) => call.newBranch)).toEqual([false, true])
+  })
+})
+
+describe('openPullRequestInWorktree', () => {
+  const repo = workspace({ id: 'repo' })
+
+  it('selects the worktree the PR already has', async () => {
+    const existing = workspace({ id: 'wt', name: 'pr-12', parentID: 'repo' })
+    const { flows, rec } = harness([repo, existing], { gitPaths: ['/Users/me/repo'] })
+
+    await flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo)
+
+    expect(rec.selected).toEqual(['wt'])
+    expect(flows.errors).toEqual([])
+  })
+
+  it('reports rather than silently doing nothing while the checkout path is unbuilt', async () => {
+    const { flows, store, rec } = harness([repo], { gitPaths: ['/Users/me/repo'] })
+
+    await flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo)
+
+    expect(rec.addWorktree).toEqual([])
+    expect(store.list).toHaveLength(1)
+    expect(flows.errors[0]).toContain('#12')
+  })
+})

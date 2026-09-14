@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -13,6 +22,7 @@ import {
   installHook,
   liveSessionID,
   mostRecentSessionID,
+  removeSpace,
   seedSpace,
 } from '../../src/main/claudeSpaces.ts'
 
@@ -97,6 +107,22 @@ describe('sidecars', () => {
     seedSpace('wt1', ID_A)
     seedSpace('wt1', ID_B)
     expect(liveSessionID('wt1')).toBe(ID_B)
+  })
+
+  it('removeSpace drops the sidecar and leaves other spaces alone', () => {
+    seedSpace('wt1', ID_A)
+    seedSpace('wt2', ID_B)
+
+    removeSpace('wt1')
+
+    expect(hasSpace('wt1')).toBe(false)
+    expect(existsSync(join(temp, 'config', 'claude-sessions', 'wt1'))).toBe(false)
+    expect(liveSessionID('wt2')).toBe(ID_B)
+  })
+
+  it('removeSpace is a no-op for a space that has none', () => {
+    expect(() => removeSpace('never-seeded')).not.toThrow()
+    expect(hasSpace('never-seeded')).toBe(false)
   })
 
 })
