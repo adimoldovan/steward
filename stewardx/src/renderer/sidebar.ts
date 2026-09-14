@@ -17,7 +17,7 @@ import { names, togglingCollapse } from '../shared/grouping.ts'
 import { neighbor, type Direction } from '../shared/navigation.ts'
 import type { TerminalState } from '../shared/session.ts'
 import { nameStyle } from '../shared/status.ts'
-import { isArchived, normalizedGroup, rootWorkspaces, type WorkStatus, type Workspace } from '../shared/workspace.ts'
+import { commandList, isArchived, normalizedGroup, rootWorkspaces, type WorkStatus, type Workspace } from '../shared/workspace.ts'
 import type { Mutation } from '../shared/workspaceMutate.ts'
 
 /** Trim, blank→null — the settings prompt's own resolve, ahead of `setWorkspaceSettings`'s
@@ -460,7 +460,11 @@ export class SidebarView implements View {
   private openSettings(workspace: Workspace, event: MouseEvent): void {
     this.closeCurrentOverlay()
     this.closeOverlay = openSettingsPrompt(event, {
-      initial: { claudeCommand: workspace.claudeCommand ?? '', remoteCommand: workspace.remoteCommand ?? '' },
+      initial: {
+        claudeCommand: workspace.claudeCommand ?? '',
+        remoteCommand: workspace.remoteCommand ?? '',
+        commands: commandList(workspace),
+      },
       // IMPORTANT 4 (task 7b review): a plain worktree shares its parent's folder and depends on
       // Claude session pinning, which a remote prefix breaks — the sheet must not offer a way to set
       // one by hand when `setWorkspaceSettings`'s own cascade goes out of its way to skip it.
@@ -474,6 +478,10 @@ export class SidebarView implements View {
             remoteCommand: resolvedField(values.remoteCommand),
           },
         })
+        // Task 10a: the settings save path also carries the command list — no new mutation or IPC
+        // channel, just the existing `setCommands` fired alongside `setWorkspaceSettings` so one
+        // Done commits both. `configQueue` (`configStore.ts`) serializes the two writes.
+        this.mutate({ op: 'setCommands', id: workspace.id, commands: [...values.commands] })
       },
     })
   }

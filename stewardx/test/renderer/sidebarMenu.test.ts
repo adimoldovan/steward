@@ -518,6 +518,7 @@ describe('Settings…', () => {
         id: 'a',
         settings: { claudeCommand: 'claude --model opus', remoteCommand: null },
       },
+      { op: 'setCommands', id: 'a', commands: [] },
     ])
     sidebar.dispose()
   })
@@ -538,6 +539,7 @@ describe('Settings…', () => {
         id: 'a',
         settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm' },
       },
+      { op: 'setCommands', id: 'a', commands: [] },
     ])
     sidebar.dispose()
   })
@@ -612,6 +614,7 @@ describe('Settings…', () => {
         id: 'a1',
         settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm' },
       },
+      { op: 'setCommands', id: 'a1', commands: [] },
     ])
     sidebar.dispose()
   })

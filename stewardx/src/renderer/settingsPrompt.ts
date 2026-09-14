@@ -1,15 +1,28 @@
 import { h } from './dom.ts'
+import {
+  display as displayShortcut,
+  parse as parseShortcut,
+  parsedShortcut,
+  shortcutDisplays,
+  type ParseFailureReason,
+} from '../shared/commandShortcut.ts'
+import type { WorkspaceCommand } from '../shared/workspace.ts'
 
 /** Matches `sidebar.css`'s `.settings-prompt` rule, for the same reason `namePrompt.ts` holds its own. */
 const PROMPT_WIDTH_PX = 280
 /** Two labels plus two fields plus the container's padding and gaps (`sidebar.css`) — the real box
  * is closer to 120px; understating it is what let the clamp below place the prompt so the second
- * field clipped off the bottom edge (task 7b review, MINOR 6). */
+ * field clipped off the bottom edge (task 7b review, MINOR 6). The Commands section (task 10a) can
+ * grow well past this; `sidebar.css` caps the prompt's height and scrolls it rather than letting it
+ * run off-screen, so this constant only has to seed a reasonable starting position. */
 const PROMPT_HEIGHT_PX = 120
 
 export interface SettingsPromptValues {
   readonly claudeCommand: string
   readonly remoteCommand: string
+  /** In display order. Trimmed and validated already — the editor is the only path that produces
+   * an entry, and it refuses to commit an invalid one (task 10a). */
+  readonly commands: readonly WorkspaceCommand[]
 }
 
 export interface SettingsPromptOptions {
@@ -21,23 +34,100 @@ export interface SettingsPromptOptions {
    * for the same reason — task 7b review, IMPORTANT 4). The claude-command field is unaffected.
    */
   readonly showRemoteCommand: boolean
-  /** The raw field text for both fields. Trimming and collapsing blank to null are the caller's,
-   * same division of labor as `namePrompt.ts` (survey-settings §6 item 6). When the remote field is
-   * hidden, `remoteCommand` is `initial.remoteCommand` unchanged — there is nothing to commit. */
+  /** The raw field text for both fields, plus the finished command list. Trimming and collapsing
+   * blank to null are the caller's, same division of labor as `namePrompt.ts` (survey-settings §6
+   * item 6). When the remote field is hidden, `remoteCommand` is `initial.remoteCommand` unchanged —
+   * there is nothing to commit. */
   readonly onCommit: (values: SettingsPromptValues) => void
+}
+
+const SHORTCUT_MESSAGES: Record<ParseFailureReason, string> = {
+  reservedKey: 'That shortcut is reserved by the system or app. Try another key or modifiers, e.g. cmd+shift+b.',
+  missingCommand: 'A shortcut must include ⌘, e.g. cmd+shift+b.',
+  malformed: 'Not a valid shortcut. Use ⌘ plus one key, e.g. cmd+shift+b.',
+}
+
+/** The state of the editor's shortcut field, so the Save/Add button and the inline hint agree on
+ * one classification (mirrors `WorkspaceSettingsView.swift`'s `ShortcutState`). */
+type ShortcutFieldState =
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'valid' }
+  | { readonly kind: 'invalid'; readonly reason: ParseFailureReason }
+  | { readonly kind: 'duplicate' }
+
+/** Classifies the trimmed shortcut field: blank is `empty` (the shortcut is optional); otherwise it
+ * must parse *and* not collide with another command's shortcut display (`taken`, from
+ * `shortcutDisplays`) to be `valid`. */
+function classifyShortcutField(raw: string, taken: ReadonlySet<string>): ShortcutFieldState {
+  const trimmed = raw.trim()
+  if (trimmed === '') return { kind: 'empty' }
+  const result = parseShortcut(trimmed)
+  if (!result.ok) return { kind: 'invalid', reason: result.reason }
+  return taken.has(displayShortcut(result.value)) ? { kind: 'duplicate' } : { kind: 'valid' }
+}
+
+/** The inline hint for a shortcut that can't be used, or null for a blank or usable one. Each
+ * invalid reason gets its own message — collapsing them loses exactly what a hand-edited config's
+ * `ParseFailure` doc says the UI needs (task 10a brief). */
+function shortcutFieldMessage(state: ShortcutFieldState): string | null {
+  switch (state.kind) {
+    case 'empty':
+    case 'valid':
+      return null
+    case 'invalid':
+      return SHORTCUT_MESSAGES[state.reason]
+    case 'duplicate':
+      return 'That shortcut is already used by another command.'
+  }
+}
+
+/** Enabled only when both required fields have real content and any shortcut typed is usable. */
+function canCommitCommand(name: string, command: string, state: ShortcutFieldState): boolean {
+  if (name.trim() === '' || command.trim() === '') return false
+  return state.kind === 'empty' || state.kind === 'valid'
+}
+
+/** Trims name and command, and collapses a blank shortcut to null — a stray space can't produce a
+ * blank-labelled row or a no-op command. */
+function buildCommand(name: string, command: string, shortcut: string): WorkspaceCommand {
+  const trimmedShortcut = shortcut.trim()
+  return { name: name.trim(), command: command.trim(), shortcut: trimmedShortcut === '' ? null : trimmedShortcut }
+}
+
+/** Commands are keyed by position, not by id (task 10a): `target` is the index being replaced, or
+ * `'add'` to append. Every other position keeps its slot. */
+function commitCommand(
+  commands: readonly WorkspaceCommand[],
+  target: number | 'add',
+  built: WorkspaceCommand,
+): WorkspaceCommand[] {
+  return target === 'add' ? [...commands, built] : commands.map((existing, i) => (i === target ? built : existing))
+}
+
+function removeCommand(commands: readonly WorkspaceCommand[], index: number): WorkspaceCommand[] {
+  return commands.filter((_, i) => i !== index)
 }
 
 /**
  * The two settings StewardX honours (P5-R25): the claude command override (`sessions.ts:51`) and
- * the OrbStack remote-command prefix (`sessions.ts:52,75`). Same positioned-overlay style as
- * `openNamePrompt` — Return commits both fields at once, Escape and an outside click cancel — just
- * with two labeled fields instead of one.
+ * the OrbStack remote-command prefix (`sessions.ts:52,75`), plus the workspace's command list
+ * (f-105, task 10a). Same positioned-overlay style as `openNamePrompt` — Return commits every
+ * field, Escape and an outside click cancel — with the Commands section swapping between a list
+ * and an add/edit form in place, rather than opening a second overlay: it stays a descendant of
+ * `el`, so the existing outside-click check (`!el.contains(target)`) already treats a click inside
+ * it as inside the prompt, and its own Enter/Escape are bound to its own fields, never the two
+ * top-level ones, so they can't fire the outer commit or close.
  */
 export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOptions): () => void {
   event.preventDefault()
   const left = Math.max(0, Math.min(event.clientX, window.innerWidth - PROMPT_WIDTH_PX))
   const top = Math.max(0, Math.min(event.clientY, window.innerHeight - PROMPT_HEIGHT_PX))
   let closed = false
+  let commands = [...options.initial.commands]
+  /** The command editor's target: an index being edited, `'add'` for a new one, or null when the
+   * Commands section shows the plain list. */
+  let editTarget: number | 'add' | null = null
+
   const close = (): void => {
     if (closed) return
     closed = true
@@ -45,9 +135,10 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     document.removeEventListener('mousedown', onOutside, true)
   }
   const commit = (): void => {
-    const values = {
+    const values: SettingsPromptValues = {
       claudeCommand: claudeInput.value,
       remoteCommand: remoteInput === null ? options.initial.remoteCommand : remoteInput.value,
+      commands,
     }
     close()
     options.onCommit(values)
@@ -73,6 +164,161 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
         onKeydown,
       })
     : null
+
+  const commandsSectionEl = h('div', { class: 'settings-prompt__commands' })
+  const renderCommandsSection = (): void => {
+    commandsSectionEl.replaceChildren(editTarget === null ? commandsList() : commandEditor(editTarget))
+  }
+
+  function commandsList(): HTMLElement {
+    return h(
+      'div',
+      { class: 'settings-prompt__commands-list' },
+      commands.length === 0
+        ? h('div', { class: 'settings-prompt__commands-empty' }, 'No commands yet.')
+        : h('div', {}, ...commands.map((command, index) => commandRow(command, index))),
+      h(
+        'button',
+        {
+          class: 'settings-prompt__add-command',
+          type: 'button',
+          onClick: () => {
+            editTarget = 'add'
+            renderCommandsSection()
+          },
+        },
+        '+ Add Command',
+      ),
+    )
+  }
+
+  function commandRow(command: WorkspaceCommand, index: number): HTMLElement {
+    const shortcut = parsedShortcut(command)
+    return h(
+      'div',
+      { class: 'settings-prompt__command-row' },
+      h(
+        'div',
+        { class: 'settings-prompt__command-text' },
+        h('span', { class: 'settings-prompt__command-name' }, command.name),
+        h('span', { class: 'settings-prompt__command-command' }, command.command),
+      ),
+      shortcut === null ? null : h('span', { class: 'settings-prompt__command-shortcut' }, displayShortcut(shortcut)),
+      h(
+        'button',
+        {
+          class: 'settings-prompt__command-edit',
+          type: 'button',
+          title: 'Edit command',
+          onClick: () => {
+            editTarget = index
+            renderCommandsSection()
+          },
+        },
+        'Edit',
+      ),
+      h(
+        'button',
+        {
+          class: 'settings-prompt__command-delete',
+          type: 'button',
+          title: 'Delete command',
+          onClick: () => {
+            commands = removeCommand(commands, index)
+            renderCommandsSection()
+          },
+        },
+        'Delete',
+      ),
+    )
+  }
+
+  function commandEditor(target: number | 'add'): HTMLElement {
+    const existing = target === 'add' ? null : (commands[target] ?? null)
+    const excludeIndex = target === 'add' ? null : target
+    const taken = shortcutDisplays(commands, excludeIndex)
+
+    const cancelEdit = (): void => {
+      editTarget = null
+      renderCommandsSection()
+    }
+    const saveEdit = (): void => {
+      const state = classifyShortcutField(shortcutInput.value, taken)
+      if (!canCommitCommand(nameInput.value, commandInput.value, state)) return
+      const built = buildCommand(nameInput.value, commandInput.value, shortcutInput.value)
+      commands = commitCommand(commands, target, built)
+      editTarget = null
+      renderCommandsSection()
+    }
+    const onFieldKeydown = (event: Event): void => {
+      if (!(event instanceof KeyboardEvent)) return
+      if (event.key === 'Enter') saveEdit()
+      else if (event.key === 'Escape') cancelEdit()
+    }
+    const refresh = (): void => {
+      const state = classifyShortcutField(shortcutInput.value, taken)
+      errorEl.textContent = shortcutFieldMessage(state) ?? ''
+      saveButton.disabled = !canCommitCommand(nameInput.value, commandInput.value, state)
+    }
+
+    const nameInput = h('input', {
+      class: 'settings-prompt__field',
+      type: 'text',
+      value: existing?.name ?? '',
+      placeholder: 'Name',
+      onKeydown: onFieldKeydown,
+      onInput: refresh,
+    })
+    const commandInput = h('input', {
+      class: 'settings-prompt__field',
+      type: 'text',
+      value: existing?.command ?? '',
+      placeholder: 'Command',
+      onKeydown: onFieldKeydown,
+      onInput: refresh,
+    })
+    const shortcutInput = h('input', {
+      class: 'settings-prompt__field',
+      type: 'text',
+      value: existing?.shortcut ?? '',
+      placeholder: 'Shortcut (optional)',
+      onKeydown: onFieldKeydown,
+      onInput: refresh,
+    })
+    const errorEl = h('div', { class: 'settings-prompt__command-error' })
+    const saveButton = h(
+      'button',
+      { class: 'settings-prompt__command-save', type: 'button', onClick: saveEdit },
+      target === 'add' ? 'Add' : 'Save',
+    )
+
+    const editorEl = h(
+      'div',
+      { class: 'settings-prompt__command-editor' },
+      h('label', { class: 'settings-prompt__label' }, 'Name'),
+      nameInput,
+      h('label', { class: 'settings-prompt__label' }, 'Command'),
+      commandInput,
+      h('label', { class: 'settings-prompt__label' }, 'Shortcut'),
+      shortcutInput,
+      errorEl,
+      h(
+        'div',
+        { class: 'settings-prompt__command-editor-actions' },
+        h(
+          'button',
+          { class: 'settings-prompt__command-cancel', type: 'button', onClick: cancelEdit },
+          'Cancel',
+        ),
+        saveButton,
+      ),
+    )
+    refresh()
+    return editorEl
+  }
+
+  renderCommandsSection()
+
   const el = h(
     'div',
     { class: 'settings-prompt', style: `left: ${left}px; top: ${top}px` },
@@ -80,6 +326,8 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     claudeInput,
     options.showRemoteCommand ? h('label', { class: 'settings-prompt__label' }, 'Remote Command') : null,
     remoteInput,
+    h('label', { class: 'settings-prompt__label' }, 'Commands'),
+    commandsSectionEl,
   )
   document.body.append(el)
   const onOutside = (mouseEvent: Event): void => {

@@ -161,6 +161,8 @@
   flex-direction: column;
   gap: 4px;
   padding: 8px;
+  max-height: 80vh;
+  overflow-y: auto;
   background: var(--vscode-sideBar-background);
   border: 1px solid var(--vscode-panel-border);
   border-radius: 4px;
@@ -179,6 +181,86 @@
   background: var(--vscode-input-background);
   border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
   border-radius: 2px;
+}
+
+.settings-prompt__commands-empty {
+  padding: 4px 0;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.settings-prompt__command-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+}
+
+.settings-prompt__command-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-prompt__command-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-prompt__command-command {
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vscode-descriptionForeground);
+}
+
+.settings-prompt__command-shortcut {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.settings-prompt__command-edit,
+.settings-prompt__command-delete,
+.settings-prompt__add-command,
+.settings-prompt__command-save,
+.settings-prompt__command-cancel {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  font-size: 11px;
+  color: var(--vscode-foreground);
+  background: transparent;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 2px;
+}
+
+.settings-prompt__add-command {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.settings-prompt__command-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-prompt__command-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.settings-prompt__command-error {
+  font-size: 11px;
+  color: var(--vscode-list-warningForeground);
+}
+
+.settings-prompt__command-error:empty {
+  display: none;
 }
 
 .archived-modal {
