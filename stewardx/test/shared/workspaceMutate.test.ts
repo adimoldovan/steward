@@ -50,8 +50,17 @@ describe('validateMutation — setWorkStatus', () => {
 })
 
 describe('validateMutation — setCommands', () => {
-  it('accepts a valid payload', () => {
-    const payload = { op: 'setCommands', id: 'a', commands: [{ name: 'Build', command: 'npm run build' }] }
+  it('accepts a valid payload, shortcut included', () => {
+    const payload = {
+      op: 'setCommands',
+      id: 'a',
+      commands: [{ name: 'Build', command: 'npm run build', shortcut: 'cmd+shift+b' }],
+    }
+    expect(validateMutation(payload)).toEqual(payload)
+  })
+
+  it('accepts a null shortcut', () => {
+    const payload = { op: 'setCommands', id: 'a', commands: [{ name: 'Build', command: 'npm run build', shortcut: null }] }
     expect(validateMutation(payload)).toEqual(payload)
   })
 
@@ -64,7 +73,25 @@ describe('validateMutation — setCommands', () => {
   })
 
   it('rejects a commands entry missing a required string field', () => {
-    expect(validateMutation({ op: 'setCommands', id: 'a', commands: [{ name: 'Build' }] })).toBeNull()
+    expect(
+      validateMutation({ op: 'setCommands', id: 'a', commands: [{ name: 'Build', shortcut: null }] }),
+    ).toBeNull()
+  })
+
+  it('rejects a commands entry with a non-string, non-null shortcut', () => {
+    expect(
+      validateMutation({
+        op: 'setCommands',
+        id: 'a',
+        commands: [{ name: 'Build', command: 'npm run build', shortcut: 7 }],
+      }),
+    ).toBeNull()
+  })
+
+  it('rejects a commands entry missing the shortcut key entirely', () => {
+    expect(
+      validateMutation({ op: 'setCommands', id: 'a', commands: [{ name: 'Build', command: 'npm run build' }] }),
+    ).toBeNull()
   })
 
   it('rejects commands that is not an array', () => {
@@ -105,8 +132,14 @@ describe('applyMutation dispatch for the three new ops', () => {
 
   it('dispatches setCommands', () => {
     const list = [workspace({ id: 'a' })]
-    const mutation: Mutation = { op: 'setCommands', id: 'a', commands: [{ name: 'Build', command: 'npm run build' }] }
-    expect(applyMutation(list, mutation, at)?.[0]?.commands).toEqual([{ name: 'Build', command: 'npm run build' }])
+    const mutation: Mutation = {
+      op: 'setCommands',
+      id: 'a',
+      commands: [{ name: 'Build', command: 'npm run build', shortcut: null }],
+    }
+    expect(applyMutation(list, mutation, at)?.[0]?.commands).toEqual([
+      { name: 'Build', command: 'npm run build', shortcut: null },
+    ])
   })
 
   it('dispatches setWorkspaceSettings and refuses an unknown id like the other ops', () => {

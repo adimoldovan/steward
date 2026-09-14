@@ -163,13 +163,34 @@ describe('parseConfig', () => {
     expect(result.error).toContain('non-string "workStatus"')
   })
 
-  it('decodes a commands array of {name, command} entries', () => {
+  it('decodes a commands array of {name, command} entries, shortcut absent reads as null', () => {
     const text =
       '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "commands": [ { "name": "Build", "command": "npm run build" } ] } ] }'
     const result = parseConfig(text, path)
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    expect(result.document.workspaces[0]?.commands).toEqual([{ name: 'Build', command: 'npm run build' }])
+    expect(result.document.workspaces[0]?.commands).toEqual([{ name: 'Build', command: 'npm run build', shortcut: null }])
+  })
+
+  it('decodes a present commands shortcut', () => {
+    const text =
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "commands": [ { "name": "Build", "command": "npm run build", "shortcut": "cmd+shift+b" } ] } ] }'
+    const result = parseConfig(text, path)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces[0]?.commands).toEqual([
+      { name: 'Build', command: 'npm run build', shortcut: 'cmd+shift+b' },
+    ])
+  })
+
+  it('fails the whole parse naming the workspace id when a commands shortcut is not a string', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "commands": [ { "name": "Build", "command": "npm run build", "shortcut": 7 } ] } ] }',
+      path,
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('"a"')
   })
 
   it('an empty commands array decodes to [], not null', () => {
@@ -196,6 +217,7 @@ describe('parseConfig', () => {
     expect(result.ok).toBe(false)
     if (result.ok) return
     expect(result.error).toContain('"a"')
+    expect(result.error).toContain('non-array "commands"')
   })
 
   it('fails the whole parse naming the workspace id when a commands entry is missing name or command', () => {
@@ -432,9 +454,10 @@ describe('serializeConfig — merge by difference, not by overwrite (P5-R8)', ()
   // Mutation 6: `mergeWorkspace` rewriting an untouched `commands` key. Two independent decodes
   // of the same raw array (the workspace's own value, and mergeWorkspace's freshly-decoded
   // baseline) are `!==` by reference, so a reference-equality merge would treat this as changed
-  // and rewrite the key — this must stay byte-identical. The entries carry an unmodeled
-  // "shortcut" (survey §6 item 8; not part of this task's `WorkspaceCommand`), so a rewrite is
-  // visible: a fresh re-encode drops it, byte-identical preservation does not.
+  // and rewrite the key — this must stay byte-identical. `shortcut` is now fully modeled
+  // (round-trips losslessly, see BUG-1's fix), so it can no longer witness a rewrite; one entry
+  // instead carries a genuinely unmodeled extra key ("note" — not part of Steward's
+  // `WorkspaceCommand`), which only raw-entry preservation — not a fresh re-encode — keeps.
   it('serializes an unchanged workspace with a commands array byte-identical to its raw entry', () => {
     const canonicalText = `{
   "workspaces": [
@@ -443,6 +466,7 @@ describe('serializeConfig — merge by difference, not by overwrite (P5-R8)', ()
         {
           "command": "npm run build",
           "name": "Build",
+          "note": "not a modeled field",
           "shortcut": "cmd+shift+b"
         },
         {
@@ -459,6 +483,30 @@ describe('serializeConfig — merge by difference, not by overwrite (P5-R8)', ()
 }`
     const document = parseOrThrow(canonicalText)
     expect(serializeConfig(document, document.workspaces)).toBe(canonicalText)
+  })
+
+  // IMPORTANT-1: the complementary direction — a genuine edit (same array length, so a
+  // length-only comparison would miss it) must reach disk, and a sibling entry's shortcut must
+  // survive the rewrite (this is BUG-1's regression test: editing one command must not lose
+  // every entry's shortcut, including ones the edit never touched).
+  it('serializes a changed commands entry, and an untouched sibling keeps its shortcut', () => {
+    const document = parseOrThrow(`{
+      "workspaces": [
+        { "id": "a", "name": "A", "path": "~/a", "commands": [
+          { "name": "Build", "command": "npm run build", "shortcut": "cmd+shift+b" },
+          { "name": "Test", "command": "npm test", "shortcut": "cmd+u" }
+        ] }
+      ]
+    }`)
+    const edited = document.workspaces.map((w) => ({
+      ...w,
+      commands: (w.commands ?? []).map((c) => (c.name === 'Build' ? { ...c, command: 'npm run build -- --prod' } : c)),
+    }))
+    const output = JSON.parse(serializeConfig(document, edited)) as { workspaces: Array<Record<string, unknown>> }
+    expect(output.workspaces[0]?.commands).toEqual([
+      { name: 'Build', command: 'npm run build -- --prod', shortcut: 'cmd+shift+b' },
+      { name: 'Test', command: 'npm test', shortcut: 'cmd+u' },
+    ])
   })
 
   // The `commands: []` case must survive unchanged too — [] and null are distinct on disk, and

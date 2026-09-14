@@ -125,11 +125,15 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
       if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
         return fail(`"${id}" has a malformed "commands" entry`)
       }
-      const { name: commandName, command: commandString } = entry as Record<string, unknown>
+      const { name: commandName, command: commandString, shortcut: rawShortcut } = entry as Record<string, unknown>
       if (typeof commandName !== 'string' || typeof commandString !== 'string') {
         return fail(`"${id}" has a malformed "commands" entry`)
       }
-      decodedCommands.push({ name: commandName, command: commandString })
+      if (rawShortcut !== undefined && rawShortcut !== null && typeof rawShortcut !== 'string') {
+        return fail(`"${id}" has a malformed "commands" entry`)
+      }
+      const shortcut = typeof rawShortcut === 'string' ? rawShortcut : null
+      decodedCommands.push({ name: commandName, command: commandString, shortcut })
     }
     commands = decodedCommands
   }
@@ -245,14 +249,27 @@ function optionalFieldUnchanged(key: OptionalField, a: unknown, b: unknown): boo
   const left = a as readonly WorkspaceCommand[]
   const right = b as readonly WorkspaceCommand[]
   return (
-    left.length === right.length && left.every((c, i) => c.name === right[i]?.name && c.command === right[i]?.command)
+    left.length === right.length &&
+    left.every(
+      (c, i) =>
+        c.name === right[i]?.name && c.command === right[i]?.command && c.shortcut === right[i]?.shortcut,
+    )
   )
 }
 
-/** The wire spelling for an optional field's domain value — only `workStatus` differs (see `WORK_STATUS_RAW`). */
+/** `encodeIfPresent`-style: a null shortcut omits the key rather than writing `null` (`Workspace.swift:427`'s `String?`). */
+function encodeCommand(c: WorkspaceCommand): Record<string, unknown> {
+  const out: Record<string, unknown> = { name: c.name, command: c.command }
+  if (c.shortcut !== null) out.shortcut = c.shortcut
+  return out
+}
+
+/** The wire spelling for an optional field's domain value — `workStatus` and `commands` are the only fields
+ * whose wire shape differs from their TS representation (see `WORK_STATUS_RAW`, `encodeCommand`). */
 function encodeOptionalField(key: OptionalField, value: unknown): unknown {
-  if (key !== 'workStatus') return value
-  return value === null ? null : WORK_STATUS_RAW[value as WorkStatus]
+  if (key === 'workStatus') return value === null ? null : WORK_STATUS_RAW[value as WorkStatus]
+  if (key === 'commands') return value === null ? null : (value as readonly WorkspaceCommand[]).map(encodeCommand)
+  return value
 }
 
 /** A workspace with no raw entry: only the required fields plus whatever isn't at its default. */

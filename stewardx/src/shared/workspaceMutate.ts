@@ -57,7 +57,9 @@ function isNullableWorkStatus(value: unknown): value is WorkStatus | null {
 function isWorkspaceCommand(value: unknown): value is WorkspaceCommand {
   if (typeof value !== 'object' || value === null) return false
   const candidate = value as Record<string, unknown>
-  return typeof candidate.name === 'string' && typeof candidate.command === 'string'
+  return (
+    typeof candidate.name === 'string' && typeof candidate.command === 'string' && isNullableString(candidate.shortcut)
+  )
 }
 
 function isWorkspaceCommandArray(value: unknown): value is WorkspaceCommand[] {

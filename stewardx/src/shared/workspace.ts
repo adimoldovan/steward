@@ -9,6 +9,10 @@ export type WorkStatus = 'waitingForAuthorReply' | 'waitingForCI' | 'workOnItLat
 export interface WorkspaceCommand {
   name: string
   command: string
+  // Absent reads as null. A hand-editable token like "cmd+shift+b" (#90) — Steward parses it into
+  // a key equivalent + modifiers separately (Task 8) and ignores one that doesn't parse rather
+  // than erroring, so any string is accepted here verbatim, valid token or not.
+  shortcut: string | null
 }
 
 /** Ported from `Steward/Models/Workspace.swift`. See the phase-1 survey, section 1. */

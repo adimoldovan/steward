@@ -444,13 +444,13 @@ describe('setWorkStatus', () => {
 describe('setCommands', () => {
   it('sets the commands array', () => {
     const list = [workspace({ id: 'a' })]
-    const result = setCommands(list, 'a', [{ name: 'Build', command: 'npm run build' }])
-    expect(result?.[0]?.commands).toEqual([{ name: 'Build', command: 'npm run build' }])
+    const result = setCommands(list, 'a', [{ name: 'Build', command: 'npm run build', shortcut: 'cmd+shift+b' }])
+    expect(result?.[0]?.commands).toEqual([{ name: 'Build', command: 'npm run build', shortcut: 'cmd+shift+b' }])
   })
 
   // Survey-store §2 line 100: storing `[]` keeps the key present-but-empty, distinct from `null`.
   it('storing an empty array stores [], not null', () => {
-    const list = [workspace({ id: 'a', commands: [{ name: 'Old', command: 'echo old' }] })]
+    const list = [workspace({ id: 'a', commands: [{ name: 'Old', command: 'echo old', shortcut: null }] })]
     const result = setCommands(list, 'a', [])
     expect(result?.[0]?.commands).toEqual([])
     expect(result?.[0]?.commands).not.toBeNull()

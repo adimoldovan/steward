@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   abbreviateTilde,
+  allWorktreesOf,
+  commandList,
   expandTilde,
   hasFolderSharingChild,
   isArchived,
@@ -194,6 +196,46 @@ describe('worktreesOf', () => {
       workspace({ id: 'child', parentID: 'loop' }),
     ]
     expect(worktreesOf(list, 'loop')).toEqual([])
+  })
+})
+
+describe('allWorktreesOf', () => {
+  // Unlike worktreesOf, an archived child is still included — the settings-sheet remote-command
+  // cascade must reach it too (fact 7).
+  it('includes archived worktrees, unlike worktreesOf', () => {
+    const list = [
+      workspace({ id: 'a' }),
+      workspace({ id: 'a1', parentID: 'a' }),
+      workspace({ id: 'a2', parentID: 'a', archivedAt: 100 }),
+    ]
+    expect(allWorktreesOf(list, 'a').map((w) => w.id)).toEqual(['a1', 'a2'])
+  })
+
+  // MINOR-1: the top-level guard, same as worktreesOf's. A worktree's own id is never a genuine
+  // top-level root, so its own children (grandchildren of the real root) are not returned —
+  // cascades only ever go down one level, from a genuine root.
+  it('returns nothing for an id that is itself a worktree, even though it has children', () => {
+    const list = [
+      workspace({ id: 'a' }),
+      workspace({ id: 'a1', parentID: 'a' }),
+      workspace({ id: 'a1x', parentID: 'a1' }),
+    ]
+    expect(allWorktreesOf(list, 'a1')).toEqual([])
+  })
+
+  it('returns nothing for a parent with no children', () => {
+    expect(allWorktreesOf([workspace({ id: 'a' })], 'a')).toEqual([])
+  })
+})
+
+describe('commandList', () => {
+  it('collapses a null commands field to an empty array', () => {
+    expect(commandList(workspace({ id: 'a', commands: null }))).toEqual([])
+  })
+
+  it('returns a populated commands array as-is', () => {
+    const commands = [{ name: 'Build', command: 'npm run build', shortcut: null }]
+    expect(commandList(workspace({ id: 'a', commands }))).toEqual(commands)
   })
 })
 
