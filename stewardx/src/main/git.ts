@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { SerialQueue } from './serialQueue.ts'
 
 /** The standard macOS shim that dispatches to the active developer-dir git (`GitProcess.swift:7`). Never a PATH lookup. */
-const GIT = '/usr/bin/git'
+export const GIT = '/usr/bin/git'
 
 /** Generous default for a status/log/show read; Task 8 supplies its own for the network commands. */
 export const DEFAULT_TIMEOUT_MS = 30_000

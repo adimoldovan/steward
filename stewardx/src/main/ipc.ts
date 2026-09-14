@@ -28,6 +28,7 @@ import {
   writeWorkspaces,
 } from './configStore.ts'
 import type { ReadResult } from '../shared/configStore.ts'
+import type { PaletteFileMatch } from '../shared/commandPalette.ts'
 import type { FileContents, ListResult, PathKind, WatchSignal, WriteResult } from '../shared/fileSystem.ts'
 import type { WriteOptions } from './fileSystem.ts'
 import {
@@ -40,6 +41,7 @@ import {
   readFileContents,
   writeFileContents,
 } from './fileSystem.ts'
+import { enumerateWorkspaceFiles } from './fileEnumerator.ts'
 import { buildDiff } from './gitDiff.ts'
 import { gitQueue, repositoryRoot } from './git.ts'
 import { fetchBranch, pullBranch, pushBranch } from './gitNetwork.ts'
@@ -312,6 +314,12 @@ export function registerHandlers(spawn: SpawnPty = defaultSpawn): SessionManager
       const path = resolveIncomingPath(filePath)
       if (root !== null && (await isContained(root, path))) shell.showItemInFolder(path)
     })()
+  })
+  // Feeds the command palette's file search (Task 9b). The renderer caches the result for one
+  // palette opening; this always does the full tiered scan.
+  ipcMain.handle('files:enumerate', async (_event, workspaceID: unknown): Promise<PaletteFileMatch[]> => {
+    const root = await workspaceRoot(workspaceID)
+    return root === null ? [] : enumerateWorkspaceFiles(root)
   })
 
   // Shared with any later channel (staging, diff) that needs the same workspace's repository root:
