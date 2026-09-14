@@ -14,6 +14,7 @@ function root(id: string): Workspace {
     claudeCommand: null,
     remoteCommand: null,
     workStatus: null,
+    autoPullOnActivate: null,
     commands: null,
   }
 }
@@ -30,6 +31,7 @@ function worktree(id: string, parentID: string): Workspace {
     claudeCommand: null,
     remoteCommand: null,
     workStatus: null,
+    autoPullOnActivate: null,
     commands: null,
   }
 }

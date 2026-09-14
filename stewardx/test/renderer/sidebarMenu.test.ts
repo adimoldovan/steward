@@ -27,6 +27,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
     claudeCommand: null,
     remoteCommand: null,
     workStatus: null,
+    autoPullOnActivate: null,
     commands: null,
     ...overrides,
   }
@@ -611,7 +612,7 @@ describe('Settings…', () => {
       {
         op: 'setWorkspaceSettings',
         id: 'a',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: null },
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: null, autoPullOnActivate: true },
       },
       { op: 'setCommands', id: 'a', commands: [] },
     ])
@@ -632,7 +633,7 @@ describe('Settings…', () => {
       {
         op: 'setWorkspaceSettings',
         id: 'a',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm' },
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true },
       },
       { op: 'setCommands', id: 'a', commands: [] },
     ])
@@ -727,7 +728,7 @@ describe('Settings…', () => {
       {
         op: 'setWorkspaceSettings',
         id: 'a1',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm' },
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true },
       },
       { op: 'setCommands', id: 'a1', commands: [] },
     ])

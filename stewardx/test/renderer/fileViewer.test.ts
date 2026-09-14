@@ -29,6 +29,7 @@ function workspace(id = 'w1'): Workspace {
     claudeCommand: null,
     remoteCommand: null,
     workStatus: null,
+    autoPullOnActivate: null,
     commands: null,
   }
 }

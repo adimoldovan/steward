@@ -2,10 +2,15 @@ import { describe, expect, it } from 'vitest'
 import {
   abbreviateTilde,
   allWorktreesOf,
+  autoPullsOnActivate,
   commandList,
   expandTilde,
+  forPlainWorktree,
+  forWorktree,
   hasFolderSharingChild,
   isArchived,
+  isGitBackedWorktree,
+  isLiveGitWorktree,
   resolvedGroup,
   rootWorkspaces,
   worktreesOf,
@@ -24,6 +29,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     claudeCommand: overrides.claudeCommand ?? null,
     remoteCommand: overrides.remoteCommand ?? null,
     workStatus: overrides.workStatus ?? null,
+    autoPullOnActivate: overrides.autoPullOnActivate ?? null,
     commands: overrides.commands ?? null,
   }
 }
@@ -268,5 +274,111 @@ describe('hasFolderSharingChild', () => {
 
   it('is false with no children at all', () => {
     expect(hasFolderSharingChild([parent], parent, home)).toBe(false)
+  })
+})
+
+describe('autoPullsOnActivate', () => {
+  it('reads true when the field is absent', () => {
+    expect(autoPullsOnActivate(workspace({ id: 'a', autoPullOnActivate: null }))).toBe(true)
+  })
+
+  it('reads the stored true', () => {
+    expect(autoPullsOnActivate(workspace({ id: 'a', autoPullOnActivate: true }))).toBe(true)
+  })
+
+  // MUTATION: `?? true` misspelled as `|| true`, or collapsing every falsy value instead of just
+  // `null`, would flip this back to true.
+  it('reads the stored false', () => {
+    expect(autoPullsOnActivate(workspace({ id: 'a', autoPullOnActivate: false }))).toBe(false)
+  })
+})
+
+describe('isGitBackedWorktree', () => {
+  it('is false for a top-level workspace', () => {
+    expect(isGitBackedWorktree(workspace({ id: 'a' }))).toBe(false)
+  })
+
+  it('is false for a plain worktree', () => {
+    expect(isGitBackedWorktree(workspace({ id: 'a1', parentID: 'a', plainWorktree: true }))).toBe(false)
+  })
+
+  // Unlike isLiveGitWorktree, an archived git worktree still counts — the archive/delete paths
+  // need this true exactly while a worktree is archived, since that's when they run.
+  it('is true for an archived git worktree', () => {
+    expect(isGitBackedWorktree(workspace({ id: 'a1', parentID: 'a', archivedAt: 100 }))).toBe(true)
+  })
+})
+
+describe('isLiveGitWorktree', () => {
+  it('is false for a top-level workspace', () => {
+    expect(isLiveGitWorktree(workspace({ id: 'a' }))).toBe(false)
+  })
+
+  it('is false for a plain worktree', () => {
+    expect(isLiveGitWorktree(workspace({ id: 'a1', parentID: 'a', plainWorktree: true }))).toBe(false)
+  })
+
+  // The asymmetry with isGitBackedWorktree, deliberately: the detectors must stop polling an
+  // archived worktree even though it is still git-backed.
+  it('is false for an archived git worktree, unlike isGitBackedWorktree', () => {
+    expect(isLiveGitWorktree(workspace({ id: 'a1', parentID: 'a', archivedAt: 100 }))).toBe(false)
+  })
+
+  it('is true for a live (non-archived) git worktree', () => {
+    expect(isLiveGitWorktree(workspace({ id: 'a1', parentID: 'a' }))).toBe(true)
+  })
+})
+
+describe('forWorktree', () => {
+  const home = '/Users/adi'
+
+  it('stores the path tilde-abbreviated, links parentID, and is not a plain worktree', () => {
+    const w = forWorktree('id-1', 'fix-bug', '/Users/adi/code/steward-worktrees/fix-bug', home, 'repo-id')
+    expect(w.id).toBe('id-1')
+    expect(w.name).toBe('fix-bug')
+    expect(w.path).toBe('~/code/steward-worktrees/fix-bug')
+    expect(w.parentID).toBe('repo-id')
+    expect(w.plainWorktree).toBe(false)
+  })
+
+  it('copies a null parent commands list as null, not []', () => {
+    expect(forWorktree('id-1', 'fix-bug', '/x', home, 'repo-id', null).commands).toBeNull()
+  })
+
+  // MUTATION: `commands ?? []` anywhere on this path would flatten a present-but-empty list into
+  // null — both decode back to no buttons, but they are different on disk.
+  it('copies a present-but-empty parent commands list as [], not null', () => {
+    expect(forWorktree('id-1', 'fix-bug', '/x', home, 'repo-id', []).commands).toEqual([])
+  })
+
+  it("copies the parent's remoteCommand", () => {
+    expect(forWorktree('id-1', 'fix-bug', '/x', home, 'repo-id', null, 'orb -m dev').remoteCommand).toBe('orb -m dev')
+  })
+
+  it('leaves remoteCommand null when the parent has none', () => {
+    expect(forWorktree('id-1', 'fix-bug', '/x', home, 'repo-id').remoteCommand).toBeNull()
+  })
+})
+
+describe('forPlainWorktree', () => {
+  it("shares the parent's stored path verbatim with no subpath", () => {
+    expect(forPlainWorktree('id-1', 'second', '~/projects/dashboard', 'parent-id').path).toBe('~/projects/dashboard')
+  })
+
+  it('roots the child at a subpath inside the parent when given one', () => {
+    expect(forPlainWorktree('id-1', 'second', '~/projects', 'parent-id', 'dashboard').path).toBe(
+      '~/projects/dashboard',
+    )
+  })
+
+  it('is a plain worktree with no remoteCommand', () => {
+    const w = forPlainWorktree('id-1', 'second', '~/projects', 'parent-id')
+    expect(w.plainWorktree).toBe(true)
+    expect(w.remoteCommand).toBeNull()
+  })
+
+  it('copies commands verbatim, null vs [] preserved', () => {
+    expect(forPlainWorktree('id-1', 'second', '~/projects', 'parent-id', '', null).commands).toBeNull()
+    expect(forPlainWorktree('id-1', 'second', '~/projects', 'parent-id', '', []).commands).toEqual([])
   })
 })

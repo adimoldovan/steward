@@ -31,6 +31,36 @@ export function add(list: readonly Workspace[], workspace: Workspace): Workspace
 }
 
 /**
+ * Index just past the parent and any worktrees already grouped under it (Steward's
+ * `insertionIndexForChild`, `WorkspaceStore.swift:282`) — where a new child is inserted to keep
+ * the parent's block contiguous. Archived children still count: they are still in the list, and
+ * skipping them would insert the new worktree into the middle of the parent's block.
+ */
+function insertionIndexForChild(list: readonly Workspace[], parentIndex: number, parentID: string): number {
+  let index = parentIndex + 1
+  while (index < list.length && list[index]?.parentID === parentID) index += 1
+  return index
+}
+
+/**
+ * Insert a worktree just past its parent's existing block (Steward's `addWorktree`,
+ * `WorkspaceStore.swift:268`), so the flat stored array stays grouped and the JSON reads
+ * top-down — unlike plain `add`, which is right for a top-level workspace but would leave a
+ * worktree tacked onto the end of the file, away from its parent. Refuses (returns `null`) when
+ * `parentID` is missing or names no workspace in the list, or when `workspace.id` is already
+ * present (P5-R17, same convention as `add`).
+ */
+export function addWorktree(list: readonly Workspace[], workspace: Workspace): Workspace[] | null {
+  const parentID = workspace.parentID
+  if (parentID === null) return null
+  if (list.some((w) => w.id === workspace.id)) return null
+  const parentIndex = list.findIndex((w) => w.id === parentID)
+  if (parentIndex === -1) return null
+  const index = insertionIndexForChild(list, parentIndex, parentID)
+  return [...list.slice(0, index), workspace, ...list.slice(index)]
+}
+
+/**
  * The ids a cascading delete of `id` must remove: `id` itself, plus every worktree under it —
  * archived ones included — when `id` names a genuine top-level workspace. Mirrors
  * `allWorktrees(of:)`; the caller composes this before calling `remove` so the cascade lives in
@@ -145,6 +175,9 @@ export function setCommands(
 export interface WorkspaceSettingsPatch {
   claudeCommand: string | null
   remoteCommand: string | null
+  /** Always an explicit boolean: the settings sheet never leaves the tri-state (survey §1's
+   * absent-means-on) after a save (`WorkspaceSettingsView.swift:77,148,212`). */
+  autoPullOnActivate: boolean
 }
 
 export interface SettingsOutcome {
@@ -193,7 +226,9 @@ export function setWorkspaceSettings(
   const claudeCommand = resolveCommand(settings.claudeCommand)
   const remoteCommand = resolveCommand(settings.remoteCommand)
 
-  const next = list.map((w, i) => (i === index ? { ...w, claudeCommand, remoteCommand } : w))
+  const next = list.map((w, i) =>
+    i === index ? { ...w, claudeCommand, remoteCommand, autoPullOnActivate: settings.autoPullOnActivate } : w,
+  )
   if (remoteCommand === previousRemote) {
     // No remote-command cascade to run, but the target itself still needs evicting when only
     // `claudeCommand` moved — an empty `changedIDs` here would leave that edit unapplied to the

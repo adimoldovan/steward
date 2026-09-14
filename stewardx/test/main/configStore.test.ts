@@ -343,6 +343,7 @@ describe('mutateWorkspacesDetailed', () => {
     claudeCommand: null,
     remoteCommand: null,
     workStatus: null,
+    autoPullOnActivate: null,
     commands: null,
     ...overrides,
   })
@@ -391,6 +392,7 @@ describe('writeWorkspaces', () => {
     claudeCommand: null,
     remoteCommand: null,
     workStatus: null,
+    autoPullOnActivate: null,
     commands: null,
     ...overrides,
   })

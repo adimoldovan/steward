@@ -218,7 +218,7 @@ describe('session eviction after setWorkspaceSettings', () => {
     const outcome = await mutate({
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m new' },
+      settings: { claudeCommand: null, remoteCommand: 'orb -m new', autoPullOnActivate: true },
     })
     expect(outcome).toEqual({ outcome: 'written' })
     expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
@@ -242,7 +242,7 @@ describe('session eviction after setWorkspaceSettings', () => {
     const outcome = await mutate({
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm' },
+      settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true },
     })
     expect(outcome).toEqual({ outcome: 'written' })
     expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
@@ -264,7 +264,7 @@ describe('session eviction after setWorkspaceSettings', () => {
     const outcome = await mutate({
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: 'claude --model opus', remoteCommand: null },
+      settings: { claudeCommand: 'claude --model opus', remoteCommand: null, autoPullOnActivate: true },
     })
     expect(outcome).toEqual({ outcome: 'written' })
     expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
@@ -303,7 +303,7 @@ describe('session eviction after setWorkspaceSettings', () => {
     const outcome = await mutate({
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm' },
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true },
     })
 
     expect(outcome).toEqual({ outcome: 'written' })
@@ -325,7 +325,7 @@ describe('session eviction after setWorkspaceSettings', () => {
     await mutate({
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm' },
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true },
     })
 
     expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
@@ -351,7 +351,7 @@ describe('session eviction after setWorkspaceSettings', () => {
     const outcome = await mutate({
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm' },
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true },
     })
     await chmod(stewardxDir, 0o755)
 

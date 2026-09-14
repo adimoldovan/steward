@@ -70,7 +70,11 @@ function isNullableWorkspaceCommandArray(value: unknown): value is WorkspaceComm
 function isWorkspaceSettingsPatch(value: unknown): value is WorkspaceSettingsPatch {
   if (typeof value !== 'object' || value === null) return false
   const candidate = value as Record<string, unknown>
-  return isNullableString(candidate.claudeCommand) && isNullableString(candidate.remoteCommand)
+  return (
+    isNullableString(candidate.claudeCommand) &&
+    isNullableString(candidate.remoteCommand) &&
+    typeof candidate.autoPullOnActivate === 'boolean'
+  )
 }
 
 /** As loose as the on-disk decode (`configFile.ts`'s `decodeWorkspace`) is strict: this only has to

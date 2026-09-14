@@ -19,6 +19,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     claudeCommand: overrides.claudeCommand ?? null,
     remoteCommand: overrides.remoteCommand ?? null,
     workStatus: overrides.workStatus ?? null,
+    autoPullOnActivate: overrides.autoPullOnActivate ?? null,
     commands: overrides.commands ?? null,
   }
 }
@@ -101,12 +102,38 @@ describe('validateMutation — setCommands', () => {
 
 describe('validateMutation — setWorkspaceSettings', () => {
   it('accepts a valid payload', () => {
-    const payload = { op: 'setWorkspaceSettings', id: 'a', settings: { claudeCommand: 'claude', remoteCommand: null } }
+    const payload = {
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: 'claude', remoteCommand: null, autoPullOnActivate: true },
+    }
     expect(validateMutation(payload)).toEqual(payload)
   })
 
   it('rejects a settings object missing a field', () => {
     expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: { claudeCommand: null } })).toBeNull()
+  })
+
+  // MUTATION: dropping the `autoPullOnActivate` check from `isWorkspaceSettingsPatch` leaves this
+  // red — a payload missing it, or carrying a non-boolean, would otherwise pass through.
+  it('rejects a settings object missing autoPullOnActivate', () => {
+    expect(
+      validateMutation({
+        op: 'setWorkspaceSettings',
+        id: 'a',
+        settings: { claudeCommand: null, remoteCommand: null },
+      }),
+    ).toBeNull()
+  })
+
+  it('rejects a settings object with a non-boolean autoPullOnActivate', () => {
+    expect(
+      validateMutation({
+        op: 'setWorkspaceSettings',
+        id: 'a',
+        settings: { claudeCommand: null, remoteCommand: null, autoPullOnActivate: 'yes' },
+      }),
+    ).toBeNull()
   })
 
   it('rejects a non-object settings payload', () => {
@@ -147,7 +174,7 @@ describe('applyMutation dispatch for the three new ops', () => {
     const mutation: Mutation = {
       op: 'setWorkspaceSettings',
       id: 'ghost',
-      settings: { claudeCommand: null, remoteCommand: null },
+      settings: { claudeCommand: null, remoteCommand: null, autoPullOnActivate: true },
     }
     expect(applyMutation(list, mutation, at)).toBeNull()
   })
@@ -164,7 +191,7 @@ describe('applyMutationDetailed — the widened dispatch that carries changedIDs
     const mutation: Mutation = {
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m dev' },
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev', autoPullOnActivate: true },
     }
     const result = applyMutationDetailed(list, mutation, at)
     expect(result?.changedIDs).toEqual(['a', 'a1'])
@@ -187,7 +214,7 @@ describe('applyMutationDetailed — the widened dispatch that carries changedIDs
     const mutation: Mutation = {
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m dev' },
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev', autoPullOnActivate: true },
     }
     expect(applyMutation(list, mutation, at)).toEqual(applyMutationDetailed(list, mutation, at)?.list)
   })

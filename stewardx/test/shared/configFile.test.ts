@@ -21,6 +21,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     claudeCommand: null,
     remoteCommand: null,
     workStatus: null,
+    autoPullOnActivate: null,
     commands: null,
     ...overrides,
   }
@@ -372,6 +373,43 @@ describe('parseConfig', () => {
     if (result.ok) return
     expect(result.error).toContain('non-string "remoteCommand"')
   })
+
+  it('decodes autoPullOnActivate true when present', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "autoPullOnActivate": true } ] }',
+      path,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces[0]?.autoPullOnActivate).toBe(true)
+  })
+
+  it('decodes autoPullOnActivate false when present', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "autoPullOnActivate": false } ] }',
+      path,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces[0]?.autoPullOnActivate).toBe(false)
+  })
+
+  it('decodes autoPullOnActivate as null when absent', () => {
+    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a" } ] }', path)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces[0]?.autoPullOnActivate).toBeNull()
+  })
+
+  it('fails the whole parse naming the workspace id when autoPullOnActivate is present with the wrong type', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "autoPullOnActivate": "yes" } ] }',
+      path,
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('non-boolean "autoPullOnActivate"')
+  })
 })
 
 describe('serializeConfig — merge by id (P5-R1, the point of the task)', () => {
@@ -551,6 +589,37 @@ describe('serializeConfig — merge by difference, not by overwrite (P5-R8)', ()
       workspaces: Array<Record<string, unknown>>
     }
     expect(output.workspaces[0]?.remoteCommand).toBe('  orb -m dev  ')
+  })
+
+  // P5-R1: the tri-state must not collapse in either direction on an unchanged save — an absent
+  // key turning into an explicit "true" would be invisible until someone hand-edited the file,
+  // since Steward and StewardX read each other's workspaces.json.
+  it('round-trips autoPullOnActivate unchanged: absent stays absent', () => {
+    const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a" } ] }')
+    const output = JSON.parse(serializeConfig(document, document.workspaces)) as {
+      workspaces: Array<Record<string, unknown>>
+    }
+    expect(output.workspaces[0]).not.toHaveProperty('autoPullOnActivate')
+  })
+
+  it('round-trips autoPullOnActivate unchanged: false stays false', () => {
+    const document = parseOrThrow(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "autoPullOnActivate": false } ] }',
+    )
+    const output = JSON.parse(serializeConfig(document, document.workspaces)) as {
+      workspaces: Array<Record<string, unknown>>
+    }
+    expect(output.workspaces[0]?.autoPullOnActivate).toBe(false)
+  })
+
+  it('round-trips autoPullOnActivate unchanged: true stays true', () => {
+    const document = parseOrThrow(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "autoPullOnActivate": true } ] }',
+    )
+    const output = JSON.parse(serializeConfig(document, document.workspaces)) as {
+      workspaces: Array<Record<string, unknown>>
+    }
+    expect(output.workspaces[0]?.autoPullOnActivate).toBe(true)
   })
 
   it('deletes a key when a field changes to its default, instead of writing null/false', () => {

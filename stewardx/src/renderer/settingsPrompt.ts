@@ -21,6 +21,9 @@ const PROMPT_HEIGHT_PX = 120
 export interface SettingsPromptValues {
   readonly claudeCommand: string
   readonly remoteCommand: string
+  /** Always an explicit boolean on commit — the tri-state (absent means on) only ever survives in
+   * a config the sheet hasn't saved. */
+  readonly autoPullOnActivate: boolean
   /** In display order. Trimmed and validated already — the editor is the only path that produces
    * an entry, and it refuses to commit an invalid one (task 10a). */
   readonly commands: readonly WorkspaceCommand[]
@@ -134,6 +137,7 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     const values: SettingsPromptValues = {
       claudeCommand: claudeInput.value,
       remoteCommand: remoteInput === null ? options.initial.remoteCommand : remoteInput.value,
+      autoPullOnActivate: autoPullInput.checked,
       commands,
     }
     close()
@@ -159,6 +163,11 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
         onKeydown,
       })
     : null
+  const autoPullInput = h('input', {
+    class: 'settings-prompt__checkbox-input',
+    type: 'checkbox',
+    checked: options.initial.autoPullOnActivate,
+  })
 
   const commandsSectionEl = h('div', { class: 'settings-prompt__commands' })
   const renderCommandsSection = (): void => {
@@ -333,6 +342,17 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     claudeInput,
     options.showRemoteCommand ? h('label', { class: 'settings-prompt__label' }, 'Remote Command') : null,
     remoteInput,
+    h(
+      'label',
+      { class: 'settings-prompt__checkbox' },
+      autoPullInput,
+      h('span', {}, 'Auto-pull from origin on activate'),
+    ),
+    h(
+      'div',
+      { class: 'settings-prompt__checkbox-footer' },
+      'When this workspace becomes active, fast-forward its current branch from origin if that branch tracks an upstream. Only ever fast-forwards (never merges) and does nothing on a diverged or untracked branch; failures are silent.',
+    ),
     h('label', { class: 'settings-prompt__label' }, 'Commands'),
     commandsSectionEl,
   )

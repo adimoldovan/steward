@@ -34,6 +34,7 @@ function workspace(id: string, path: string): Workspace {
     claudeCommand: null,
     remoteCommand: null,
     workStatus: null,
+    autoPullOnActivate: null,
     commands: null,
   }
 }

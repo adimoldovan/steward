@@ -63,6 +63,7 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     remoteCommand: rawRemoteCommand,
     workStatus: rawWorkStatus,
     commands: rawCommands,
+    autoPullOnActivate: rawAutoPullOnActivate,
   } = record
 
   if (typeof id !== 'string' || typeof name !== 'string' || typeof workspacePath !== 'string') {
@@ -134,6 +135,15 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     commands = decodedCommands
   }
 
+  if (
+    rawAutoPullOnActivate !== undefined &&
+    rawAutoPullOnActivate !== null &&
+    typeof rawAutoPullOnActivate !== 'boolean'
+  ) {
+    return fail(`"${id}" has a non-boolean "autoPullOnActivate"`)
+  }
+  const autoPullOnActivate = typeof rawAutoPullOnActivate === 'boolean' ? rawAutoPullOnActivate : null
+
   return {
     id,
     name,
@@ -146,6 +156,7 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     remoteCommand,
     workStatus,
     commands,
+    autoPullOnActivate,
   }
 }
 
@@ -217,6 +228,7 @@ type OptionalField =
   | 'remoteCommand'
   | 'workStatus'
   | 'commands'
+  | 'autoPullOnActivate'
 
 /** Swift's synthesized `Encodable` uses `encodeIfPresent`: a nil/false optional is omitted. */
 const OPTIONAL_FIELD_DEFAULTS: Record<OptionalField, string | number | boolean | null> = {
@@ -228,6 +240,7 @@ const OPTIONAL_FIELD_DEFAULTS: Record<OptionalField, string | number | boolean |
   remoteCommand: null,
   workStatus: null,
   commands: null,
+  autoPullOnActivate: null,
 }
 
 const OPTIONAL_FIELDS = Object.keys(OPTIONAL_FIELD_DEFAULTS) as OptionalField[]

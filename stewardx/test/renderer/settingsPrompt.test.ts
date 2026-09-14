@@ -12,10 +12,10 @@ function settingsEvent(): MouseEvent {
   return new MouseEvent('contextmenu', { clientX: 10, clientY: 10, bubbles: true, cancelable: true })
 }
 
-function open(commands: readonly WorkspaceCommand[] = []): ReturnType<typeof vi.fn> {
+function open(commands: readonly WorkspaceCommand[] = [], autoPullOnActivate = true): ReturnType<typeof vi.fn> {
   const onCommit = vi.fn()
   openSettingsPrompt(settingsEvent(), {
-    initial: { claudeCommand: '', remoteCommand: '', commands },
+    initial: { claudeCommand: '', remoteCommand: '', autoPullOnActivate, commands },
     showRemoteCommand: true,
     onCommit,
   })
@@ -26,6 +26,10 @@ function field(placeholder: string): HTMLInputElement {
   const el = document.querySelector(`input[placeholder="${placeholder}"]`)
   expect(el, `expected an input with placeholder "${placeholder}"`).not.toBeNull()
   return el as HTMLInputElement
+}
+
+function autoPullCheckbox(): HTMLInputElement {
+  return document.querySelector('.settings-prompt__checkbox-input') as HTMLInputElement
 }
 
 function buttonLabelled(text: string): HTMLButtonElement {
@@ -72,6 +76,34 @@ function commitPrompt(): void {
 
 afterEach(() => {
   document.body.replaceChildren()
+})
+
+describe('settings prompt auto-pull checkbox', () => {
+  it('is checked when seeded on, for an untouched workspace', () => {
+    open([], true)
+    expect(autoPullCheckbox().checked).toBe(true)
+  })
+
+  it('is unchecked when seeded off', () => {
+    open([], false)
+    expect(autoPullCheckbox().checked).toBe(false)
+  })
+
+  // Saving always writes an explicit boolean, whether or not the checkbox was touched.
+  it('commits its seeded value unchanged when left alone', () => {
+    const onCommit = open([], true)
+    commitPrompt()
+    expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ autoPullOnActivate: true }))
+  })
+
+  // MUTATION: reading `options.initial.autoPullOnActivate` instead of the live checkbox state at
+  // commit time leaves this red — a toggle before Done would be silently dropped.
+  it('commits the toggled value, not the seeded one', () => {
+    const onCommit = open([], true)
+    autoPullCheckbox().click()
+    commitPrompt()
+    expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ autoPullOnActivate: false }))
+  })
 })
 
 describe('settings prompt Commands section', () => {

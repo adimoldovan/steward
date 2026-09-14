@@ -3,6 +3,7 @@ import { displayOrder } from '../../src/shared/grouping.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 import {
   add,
+  addWorktree,
   archive,
   idsToRemove,
   moveRoots,
@@ -27,6 +28,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     claudeCommand: overrides.claudeCommand ?? null,
     remoteCommand: overrides.remoteCommand ?? null,
     workStatus: overrides.workStatus ?? null,
+    autoPullOnActivate: overrides.autoPullOnActivate ?? null,
     commands: overrides.commands ?? null,
   }
 }
@@ -50,6 +52,57 @@ describe('add', () => {
   it('refuses an id already in the list rather than writing a file the next load will reject', () => {
     const list = [workspace({ id: 'a' })]
     expect(add(list, workspace({ id: 'a', name: 'Second' }))).toBeNull()
+  })
+})
+
+describe('addWorktree', () => {
+  it('refuses when parentID is absent', () => {
+    const list = [workspace({ id: 'a' })]
+    expect(addWorktree(list, workspace({ id: 'w' }))).toBeNull()
+  })
+
+  it('refuses when parentID names no workspace in the list', () => {
+    const list = [workspace({ id: 'a' })]
+    expect(addWorktree(list, workspace({ id: 'w', parentID: 'ghost' }))).toBeNull()
+  })
+
+  // P5-R17, same convention as `add`.
+  it('refuses a duplicate id', () => {
+    const list = [workspace({ id: 'a' }), workspace({ id: 'a1', parentID: 'a' })]
+    expect(addWorktree(list, workspace({ id: 'a1', parentID: 'a' }))).toBeNull()
+  })
+
+  // Degenerate on its own: with the parent last in the list, parentIndex + 1 and list.length are
+  // the same number, so this alone can't tell "insert right after the parent" apart from "always
+  // append at the end". It only means something paired with the next two, which put something
+  // after the insertion point.
+  it('inserts right after a parent at the end of the list', () => {
+    const list = [workspace({ id: 'other' }), workspace({ id: 'a' })]
+    const result = addWorktree(list, workspace({ id: 'w', parentID: 'a' }))
+    expect(ids(result)).toEqual(['other', 'a', 'w'])
+  })
+
+  it('inserts past two existing children, ahead of an unrelated workspace that follows them', () => {
+    const list = [
+      workspace({ id: 'a' }),
+      workspace({ id: 'a1', parentID: 'a' }),
+      workspace({ id: 'a2', parentID: 'a' }),
+      workspace({ id: 'b' }),
+    ]
+    const result = addWorktree(list, workspace({ id: 'w', parentID: 'a' }))
+    expect(ids(result)).toEqual(['a', 'a1', 'a2', 'w', 'b'])
+  })
+
+  // MUTATION: skipping archived children in the advance would insert the new worktree into the
+  // middle of the parent's block (between "a1" and "b") instead of past the end of it.
+  it('advances past an archived child too', () => {
+    const list = [
+      workspace({ id: 'a' }),
+      workspace({ id: 'a1', parentID: 'a', archivedAt: 100 }),
+      workspace({ id: 'b' }),
+    ]
+    const result = addWorktree(list, workspace({ id: 'w', parentID: 'a' }))
+    expect(ids(result)).toEqual(['a', 'a1', 'w', 'b'])
   })
 })
 
@@ -414,14 +467,50 @@ describe('setCommands', () => {
 describe('setWorkspaceSettings', () => {
   it('returns null for an unknown id', () => {
     const list = [workspace({ id: 'a' })]
-    expect(setWorkspaceSettings(list, 'ghost', { claudeCommand: null, remoteCommand: null })).toBeNull()
+    expect(setWorkspaceSettings(list, 'ghost', { claudeCommand: null, remoteCommand: null, autoPullOnActivate: true })).toBeNull()
   })
 
   it('sets claudeCommand and remoteCommand, trimmed, blank collapsing to null', () => {
     const list = [workspace({ id: 'a' })]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: '  claude --model opus  ', remoteCommand: '   ' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: '  claude --model opus  ', remoteCommand: '   ', autoPullOnActivate: true })
     expect(result?.list[0]?.claudeCommand).toBe('claude --model opus')
     expect(result?.list[0]?.remoteCommand).toBeNull()
+  })
+
+  // The sheet always writes an explicit boolean (survey §1): a save can turn a previously-absent
+  // (tri-state) field into a concrete false, same as it can turn it into true.
+  it('writes autoPullOnActivate as given, including turning an absent value into an explicit false', () => {
+    const list = [workspace({ id: 'a', autoPullOnActivate: null })]
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: null, autoPullOnActivate: false })
+    expect(result?.list[0]?.autoPullOnActivate).toBe(false)
+  })
+
+  // MUTATION: not passing `settings.autoPullOnActivate` through in the no-cascade branch (the
+  // `remoteCommand === previousRemote` early return) would leave this stuck on its old value.
+  it('writes autoPullOnActivate even when there is no remote-command cascade to run', () => {
+    const list = [workspace({ id: 'a', remoteCommand: 'orb -m dev', autoPullOnActivate: true })]
+    const result = setWorkspaceSettings(list, 'a', {
+      claudeCommand: null,
+      remoteCommand: 'orb -m dev',
+      autoPullOnActivate: false,
+    })
+    expect(result?.list[0]?.autoPullOnActivate).toBe(false)
+  })
+
+  // It does not join the remote-command cascade — auto-pull is per workspace, not copied to
+  // worktree children the way remoteCommand is.
+  it('does not cascade autoPullOnActivate to a worktree child', () => {
+    const list = [
+      workspace({ id: 'a', remoteCommand: null, autoPullOnActivate: null }),
+      workspace({ id: 'a1', parentID: 'a', remoteCommand: null, autoPullOnActivate: null }),
+    ]
+    const result = setWorkspaceSettings(list, 'a', {
+      claudeCommand: null,
+      remoteCommand: 'orb -m dev',
+      autoPullOnActivate: false,
+    })
+    expect(result?.list[0]?.autoPullOnActivate).toBe(false)
+    expect(result?.list.find((w) => w.id === 'a1')?.autoPullOnActivate).toBeNull()
   })
 
   // BUG 1 (controller ruling B, task 7b review): `changedIDs` lists the target when *either*
@@ -429,7 +518,7 @@ describe('setWorkspaceSettings', () => {
   // to evict the running session, or the pane keeps the stale command line with no sign of it.
   it('lists the target when claudeCommand changes, even though the resolved remote command does not', () => {
     const list = [workspace({ id: 'a', remoteCommand: 'orb -m dev' })]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: 'claude', remoteCommand: 'orb -m dev' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: 'claude', remoteCommand: 'orb -m dev', autoPullOnActivate: true })
     expect(result?.changedIDs).toEqual(['a'])
   })
 
@@ -437,7 +526,7 @@ describe('setWorkspaceSettings', () => {
   // not read as a change — comparing raw strings instead of trimmed ones would.
   it('a whitespace-only edit to the same resolved remote command is not a change', () => {
     const list = [workspace({ id: 'a', remoteCommand: 'orb -m dev' })]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: '  orb -m dev  ' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: '  orb -m dev  ', autoPullOnActivate: true })
     expect(result?.changedIDs).toEqual([])
   })
 
@@ -449,7 +538,7 @@ describe('setWorkspaceSettings', () => {
       workspace({ id: 'a', remoteCommand: 'orb -m dev' }),
       workspace({ id: 'a1', parentID: 'a', remoteCommand: 'orb -m other' }),
     ]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: 'claude', remoteCommand: 'orb -m dev' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: 'claude', remoteCommand: 'orb -m dev', autoPullOnActivate: true })
     expect(result?.changedIDs).toEqual(['a'])
     expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('orb -m other')
   })
@@ -460,7 +549,7 @@ describe('setWorkspaceSettings', () => {
       workspace({ id: 'a', remoteCommand: null }),
       workspace({ id: 'a1', parentID: 'a', remoteCommand: null }),
     ]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev', autoPullOnActivate: true })
     expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('orb -m dev')
     expect(result?.changedIDs).toEqual(['a', 'a1'])
   })
@@ -474,7 +563,7 @@ describe('setWorkspaceSettings', () => {
       workspace({ id: 'a1', parentID: 'a', plainWorktree: true, remoteCommand: null }),
       workspace({ id: 'a2', parentID: 'a', plainWorktree: false, remoteCommand: null }),
     ]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev', autoPullOnActivate: true })
     expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBeNull()
     expect(result?.list.find((w) => w.id === 'a2')?.remoteCommand).toBe('orb -m dev')
     expect(result?.changedIDs).toEqual(['a', 'a2'])
@@ -487,7 +576,7 @@ describe('setWorkspaceSettings', () => {
       workspace({ id: 'a', remoteCommand: 'orb -m dev' }),
       workspace({ id: 'a1', parentID: 'a', plainWorktree: true, remoteCommand: 'orb -m dev' }),
     ]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: null })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: null, autoPullOnActivate: true })
     expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBeNull()
     expect(result?.changedIDs).toEqual(['a', 'a1'])
   })
@@ -497,7 +586,7 @@ describe('setWorkspaceSettings', () => {
       workspace({ id: 'a', remoteCommand: null }),
       workspace({ id: 'a1', parentID: 'a', remoteCommand: '  orb -m dev  ' }),
     ]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev', autoPullOnActivate: true })
     // Unchanged (not overwritten to the trimmed spelling) and not reported as changed.
     expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('  orb -m dev  ')
     expect(result?.changedIDs).toEqual(['a'])
@@ -509,7 +598,7 @@ describe('setWorkspaceSettings', () => {
       workspace({ id: 'a', remoteCommand: null }),
       workspace({ id: 'a1', parentID: 'a', archivedAt: 100, remoteCommand: null }),
     ]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev', autoPullOnActivate: true })
     expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('orb -m dev')
     expect(result?.changedIDs).toEqual(['a', 'a1'])
   })
@@ -521,7 +610,7 @@ describe('setWorkspaceSettings', () => {
       workspace({ id: 'a1x', parentID: 'a1', remoteCommand: null }),
       workspace({ id: 'b', remoteCommand: null }),
     ]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev', autoPullOnActivate: true })
     expect(result?.list.find((w) => w.id === 'a1x')?.remoteCommand).toBeNull()
     expect(result?.list.find((w) => w.id === 'b')?.remoteCommand).toBeNull()
     expect(result?.changedIDs).toEqual(['a', 'a1'])

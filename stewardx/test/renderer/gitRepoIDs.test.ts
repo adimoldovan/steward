@@ -21,6 +21,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
     claudeCommand: null,
     remoteCommand: null,
     workStatus: null,
+    autoPullOnActivate: null,
     commands: null,
     ...overrides,
   }

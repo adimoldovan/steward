@@ -18,6 +18,7 @@ function workspace(commands: WorkspaceCommand[]): Workspace {
     claudeCommand: null,
     remoteCommand: null,
     workStatus: null,
+    autoPullOnActivate: null,
     commands,
   }
 }

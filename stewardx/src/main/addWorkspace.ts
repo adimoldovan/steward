@@ -49,6 +49,7 @@ export function forFolder(path: string, home: string): Workspace {
     remoteCommand: null,
     workStatus: null,
     commands: null,
+    autoPullOnActivate: null,
   }
 }
 

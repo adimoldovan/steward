@@ -19,7 +19,15 @@ import { names, togglingCollapse } from '../shared/grouping.ts'
 import { neighbor, type Direction } from '../shared/navigation.ts'
 import type { TerminalState } from '../shared/session.ts'
 import { nameStyle } from '../shared/status.ts'
-import { commandList, isArchived, normalizedGroup, rootWorkspaces, type WorkStatus, type Workspace } from '../shared/workspace.ts'
+import {
+  autoPullsOnActivate,
+  commandList,
+  isArchived,
+  normalizedGroup,
+  rootWorkspaces,
+  type WorkStatus,
+  type Workspace,
+} from '../shared/workspace.ts'
 import type { Mutation } from '../shared/workspaceMutate.ts'
 
 /** Trim, blank→null — the settings prompt's own resolve, ahead of `setWorkspaceSettings`'s
@@ -469,6 +477,7 @@ export class SidebarView implements View {
       initial: {
         claudeCommand: workspace.claudeCommand ?? '',
         remoteCommand: workspace.remoteCommand ?? '',
+        autoPullOnActivate: autoPullsOnActivate(workspace),
         commands: commandList(workspace),
       },
       // A plain worktree shares its parent's folder and depends on Claude session pinning, which a
@@ -482,6 +491,7 @@ export class SidebarView implements View {
           settings: {
             claudeCommand: resolvedField(values.claudeCommand),
             remoteCommand: resolvedField(values.remoteCommand),
+            autoPullOnActivate: values.autoPullOnActivate,
           },
         })
         // Task 10a: the settings save path also carries the command list — no new mutation or IPC
