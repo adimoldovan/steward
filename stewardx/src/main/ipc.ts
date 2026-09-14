@@ -153,10 +153,21 @@ export function registerHandlers(spawn: SpawnPty = defaultSpawn): SessionManager
     const result = await mutateWorkspacesDetailed((list) =>
       applyMutationDetailed(list, mutation, toReferenceDate(Date.now())),
     )
-    // Only `setWorkspaceSettings` ever sets `changedIDs` — self plus any cascaded worktree children
-    // whose resolved remote command changed (task 7b brief §2, f-243): a session already running
-    // under the old `claudeCommandLine`/`shellCommandLine` is torn down so the next open rebuilds it.
-    for (const id of result.changedIDs ?? []) sessions.evictWorkspace(id)
+    // Only `setWorkspaceSettings` ever sets `changedIDs` — the target when either resolved setting
+    // changed, plus any cascaded worktree children whose resolved remote command changed (task 7b
+    // brief §2, f-243): a session already running under the old `claudeCommandLine`/
+    // `shellCommandLine` is torn down so the next open rebuilds it.
+    for (const id of result.changedIDs ?? []) {
+      sessions.evictWorkspace(id)
+      // The one id (if any) the renderer is currently looking at: left dead, its two panes would
+      // show no exit notice and no restart affordance (`evictWorkspace`'s doc) — this is the
+      // foreground case of the ordinary open-on-select path, run immediately rather than waiting
+      // for a click away and back. `result.list` is the same in-memory list just written to disk.
+      if (id === sessions.foregroundWorkspaceID) {
+        const workspace = result.list?.find((candidate) => candidate.id === id)
+        if (workspace !== undefined) sessions.open(workspace, result.list ?? [])
+      }
+    }
     return result.outcome === 'failed' ? { outcome: 'failed', error: result.error } : { outcome: result.outcome }
   })
   // The confirmation lives here, not in the renderer, which has no modal until Task 5c. The id is

@@ -214,7 +214,15 @@ export class SessionManager {
    * `claudeCommand` take effect on a session that is already running (survey-settings §6 item 3,
    * f-243): `open()` is a no-op while a record for the id still exists, and `claudeCommandLine`/
    * `shellCommandLine` are only ever resolved from the cached `Workspace`. A no-op for an id with no
-   * open session. Does not reopen — the caller decides whether the workspace is worth resuming now.
+   * open session.
+   *
+   * Never reopens on its own — this method takes only an id, not the fresh `Workspace` and workspace
+   * list `open()` needs. `ipc.ts`'s mutate handler is the caller with both in hand, and it re-opens
+   * immediately when the evicted id is `foregroundWorkspaceID`: killing both panes bumps their
+   * `generation` (`killPane`), which is what suppresses the real pty's `onExit` for a respawn already
+   * in flight (`restart`'s own trick) — so a dropped foreground session, left un-reopened, would show
+   * no exit notice and no restart affordance, just two silently dead panes. A background workspace has
+   * no such visible panes to leave dead, so it is left for the ordinary open-on-select path.
    */
   evictWorkspace(workspaceID: string): void {
     const session = this.sessions.get(workspaceID)
@@ -228,6 +236,11 @@ export class SessionManager {
     this.foreground = workspaceID
     if (workspaceID !== null) this.attention.delete(workspaceID)
     this.publishIfChanged()
+  }
+
+  /** The workspace the renderer currently has open, or `null`. See `evictWorkspace`'s doc. */
+  get foregroundWorkspaceID(): string | null {
+    return this.foreground
   }
 
   state(): TerminalState {

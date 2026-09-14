@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -232,9 +232,6 @@ describe('session eviction after setWorkspaceSettings', () => {
   // MUTATION 2: making the eviction call a no-op entirely (writing the config but never calling
   // `sessions.evictWorkspace`) leaves the old ptys alive and unkilled, so the reopen below is a
   // no-op too and this stays at 2.
-  //
-  // `changedIDs` (`setWorkspaceSettings`) tracks the *resolved remote command*, not `claudeCommand`
-  // — so the settings patch here has to move `remoteCommand` for this session to be evicted at all.
   it('evicts the changed session itself, so a reopen rebuilds it rather than resuming the old one', async () => {
     const path = join(home, 'a')
     await mkdir(path, { recursive: true })
@@ -246,6 +243,28 @@ describe('session eviction after setWorkspaceSettings', () => {
       op: 'setWorkspaceSettings',
       id: 'a',
       settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm' },
+    })
+    expect(outcome).toEqual({ outcome: 'written' })
+    expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
+
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(4)
+  })
+
+  // BUG 1 (controller ruling B): `changedIDs` lists the target when `claudeCommand` alone changes,
+  // even though the resolved remote command does not — through the full IPC path, not only the
+  // shared-mutation unit tests (`test/shared/workspaceMutations.test.ts`).
+  it('evicts the session for a claudeCommand-only change, with the remote command untouched', async () => {
+    const path = join(home, 'a')
+    await mkdir(path, { recursive: true })
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path, remoteCommand: null }])
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(2)
+
+    const outcome = await mutate({
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: 'claude --model opus', remoteCommand: null },
     })
     expect(outcome).toEqual({ outcome: 'written' })
     expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
@@ -266,6 +285,78 @@ describe('session eviction after setWorkspaceSettings', () => {
     // Still open: a second open is a no-op, so no new ptys are spawned.
     await openWorkspace('a')
     expect(recordedPtys).toHaveLength(2)
+  })
+
+  // IMPORTANT 3 (task 7b review, re-ranked first for fix): evicting the *foreground* workspace with
+  // nobody reopening it leaves both visible panes blank and mute (`killPane`'s generation bump
+  // suppresses `terminals:exit`, and the dropped `Session` record makes `restart()` return false) —
+  // until the reader clicks away and back. Reopening it immediately is the fix chosen: it drives the
+  // same `sessions.open()` the ordinary open-on-select path already uses and already proves live.
+  it('reopens the foreground workspace immediately, rather than leaving it dead until a click away and back', async () => {
+    const path = join(home, 'a')
+    await mkdir(path, { recursive: true })
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path, remoteCommand: null }])
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(2)
+    handlers.get('terminals:setForeground')!({}, 'a')
+
+    const outcome = await mutate({
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm' },
+    })
+
+    expect(outcome).toEqual({ outcome: 'written' })
+    // The old pair died in the eviction; a fresh pair spawned right away, with no second
+    // `openWorkspace('a')` call from this test — that is the "immediately" this test is about.
+    expect(recordedPtys).toHaveLength(4)
+    expect(recordedPtys.slice(0, 2).every((pty) => pty.killed)).toBe(true)
+    expect(recordedPtys.slice(2).every((pty) => pty.killed)).toBe(false)
+  })
+
+  it('does not reopen a background workspace it evicted — only the foreground one', async () => {
+    const path = join(home, 'a')
+    await mkdir(path, { recursive: true })
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path, remoteCommand: null }])
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(2)
+    handlers.get('terminals:setForeground')!({}, 'somewhere-else')
+
+    await mutate({
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm' },
+    })
+
+    expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
+    // No third/fourth pty: nobody reopened it on the evicted workspace's behalf.
+    expect(recordedPtys).toHaveLength(2)
+  })
+
+  // IMPORTANT 2: `changedIDs` must not survive onto the `failed` branch (`configStore.ts`'s
+  // `mutateWorkspacesDetailed`) — a write that never reached disk must evict no session. The
+  // reviewer's own mutation (carrying `changedIDs` through on `written.ok === false`) left the full
+  // 1320-test suite green, so this is the test that has to catch it.
+  it('evicts nothing when the write itself fails, even though the mutation would have changed ids', async () => {
+    const path = join(home, 'a')
+    await mkdir(path, { recursive: true })
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path, remoteCommand: null }])
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(2)
+
+    // A read-only config dir: the initial read (inside `mutateWorkspacesDetailed`) still succeeds,
+    // but `atomicWriteWorkspacesFile`'s temp file can't be created — a `written.ok === false`, not
+    // the earlier `current.ok === false` the malformed-file tests above already cover.
+    await chmod(stewardxDir, 0o555)
+    const outcome = await mutate({
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm' },
+    })
+    await chmod(stewardxDir, 0o755)
+
+    expect(outcome.outcome).toBe('failed')
+    expect(recordedPtys.every((pty) => !pty.killed)).toBe(true)
   })
 })
 

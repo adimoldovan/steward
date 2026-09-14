@@ -140,37 +140,40 @@ async function atomicWriteWorkspacesFile(
  * Read, mutate, write, as one turn of the queue — the sequence lives here rather than in the IPC
  * handler so that no caller can read a list, be overtaken, and write its stale copy back. `apply`
  * returns `null` to refuse (`workspaceMutations.ts`'s convention), which writes nothing at all and
- * is reported as `refused`, distinguishable from a write that changed nothing.
+ * is reported as `refused`, distinguishable from a write that changed nothing. A thin wrapper over
+ * `mutateWorkspacesDetailed` — same relationship as `applyMutation` over `applyMutationDetailed`
+ * (`src/shared/workspaceMutate.ts`) — so the queued sequence itself exists in exactly one place.
  */
 export function mutateWorkspaces(
   apply: (list: readonly Workspace[]) => Workspace[] | null,
 ): Promise<MutateOutcome> {
-  return configQueue.run(async () => {
-    const current = await readWorkspaces()
-    if (!current.ok) return { outcome: 'failed', error: current.error }
-    const mutated = apply(current.workspaces)
-    if (mutated === null) return { outcome: 'refused' }
-    const written = await writeWorkspacesUnqueued(mutated)
-    return written.ok ? { outcome: 'written' } : { outcome: 'failed', error: written.error }
+  return mutateWorkspacesDetailed((list) => {
+    const next = apply(list)
+    return next === null ? null : { list: next }
   })
 }
 
 /**
- * Like `mutateWorkspaces`, but for `applyMutationDetailed`: it carries `changedIDs` through so
- * `ipc.ts`'s `workspaces:mutate` handler can evict the sessions of a `setWorkspaceSettings`
- * mutation's changed ids (`sessions.ts`'s `evictWorkspace`) without a second read-mutate-write path
- * (P5-R18) — the queued sequence stays exactly `mutateWorkspaces`'s.
+ * Like `mutateWorkspaces`, but for `applyMutationDetailed`: on a written outcome it also carries the
+ * mutated `list` and `changedIDs` through, so `ipc.ts`'s `workspaces:mutate` handler can evict the
+ * sessions of a `setWorkspaceSettings` mutation's changed ids (`sessions.ts`'s `evictWorkspace`) and
+ * — for whichever of those ids is the foreground workspace — reopen it from the same in-memory list,
+ * without a second disk read or a second read-mutate-write path (P5-R18). Neither field is part of
+ * the `workspaces:mutate` reply the renderer sees; `ipc.ts` reads them and replies with plain
+ * `MutateOutcome`.
  */
 export function mutateWorkspacesDetailed(
   apply: (list: readonly Workspace[]) => MutationResult | null,
-): Promise<MutateOutcome & { changedIDs?: string[] }> {
+): Promise<MutateOutcome & { changedIDs?: string[]; list?: Workspace[] }> {
   return configQueue.run(async () => {
     const current = await readWorkspaces()
     if (!current.ok) return { outcome: 'failed', error: current.error }
     const mutated = apply(current.workspaces)
     if (mutated === null) return { outcome: 'refused' }
     const written = await writeWorkspacesUnqueued(mutated.list)
-    return written.ok ? { outcome: 'written', changedIDs: mutated.changedIDs } : { outcome: 'failed', error: written.error }
+    return written.ok
+      ? { outcome: 'written', changedIDs: mutated.changedIDs, list: mutated.list }
+      : { outcome: 'failed', error: written.error }
   })
 }
 

@@ -165,7 +165,12 @@ export interface WorkspaceSettingsPatch {
 
 export interface SettingsOutcome {
   list: Workspace[]
-  /** Ids whose resolved remote command changed: self, plus any cascaded children. Task 7b evicts these. */
+  /**
+   * The target's own id when either resolved setting changed, plus any cascaded worktree children
+   * whose resolved remote command changed. Task 7b evicts these. The cascade stays remote-only — a
+   * `claudeCommand`-only edit never touches a child — because it exists for fact 7 specifically, the
+   * remote prefix, not for `claudeCommand` in general (controller ruling B, task 7b review).
+   */
   changedIDs: string[]
 }
 
@@ -197,12 +202,17 @@ export function setWorkspaceSettings(
   if (index === -1) return null
 
   const target = list[index] as Workspace
+  const previousClaude = resolveCommand(target.claudeCommand)
   const previousRemote = resolveCommand(target.remoteCommand)
   const claudeCommand = resolveCommand(settings.claudeCommand)
   const remoteCommand = resolveCommand(settings.remoteCommand)
 
   const next = list.map((w, i) => (i === index ? { ...w, claudeCommand, remoteCommand } : w))
-  if (remoteCommand === previousRemote) return { list: next, changedIDs: [] }
+  if (remoteCommand === previousRemote) {
+    // No remote-command cascade to run, but the target itself still needs evicting when only
+    // `claudeCommand` moved — `changedIDs: []` here was the gap the controller ruled BUG 1 on.
+    return { list: next, changedIDs: claudeCommand === previousClaude ? [] : [id] }
+  }
 
   const changedIDs = [id]
   const cascaded = new Map<string, Workspace>()

@@ -452,6 +452,10 @@ export class SidebarView implements View {
     this.closeCurrentOverlay()
     this.closeOverlay = openSettingsPrompt(event, {
       initial: { claudeCommand: workspace.claudeCommand ?? '', remoteCommand: workspace.remoteCommand ?? '' },
+      // IMPORTANT 4 (task 7b review): a plain worktree shares its parent's folder and depends on
+      // Claude session pinning, which a remote prefix breaks — the sheet must not offer a way to set
+      // one by hand when `setWorkspaceSettings`'s own cascade goes out of its way to skip it.
+      showRemoteCommand: !workspace.plainWorktree,
       onCommit: (values) => {
         this.mutate({
           op: 'setWorkspaceSettings',

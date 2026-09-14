@@ -348,7 +348,7 @@ describe('mutateWorkspacesDetailed', () => {
     ...overrides,
   })
 
-  it('carries changedIDs through on a written outcome', async () => {
+  it('carries changedIDs and the mutated list through on a written outcome', async () => {
     await mkdir(stewardxDir, { recursive: true })
     await writeFile(
       join(stewardxDir, 'workspaces.json'),
@@ -360,7 +360,10 @@ describe('mutateWorkspacesDetailed', () => {
       changedIDs: ['a'],
     }))
 
-    expect(outcome).toEqual({ outcome: 'written', changedIDs: ['a'] })
+    expect(outcome.outcome).toBe('written')
+    expect(outcome.changedIDs).toEqual(['a'])
+    // `list`: what `ipc.ts` reopens a foreground eviction from, without a second disk read.
+    expect(outcome.list?.[0]?.name).toBe('Renamed')
     const onDisk = JSON.parse(await readFile(join(stewardxDir, 'workspaces.json'), 'utf8')) as {
       workspaces: Array<{ name: string }>
     }

@@ -2,7 +2,10 @@ import { h } from './dom.ts'
 
 /** Matches `sidebar.css`'s `.settings-prompt` rule, for the same reason `namePrompt.ts` holds its own. */
 const PROMPT_WIDTH_PX = 280
-const PROMPT_HEIGHT_PX = 96
+/** Two labels plus two fields plus the container's padding and gaps (`sidebar.css`) — the real box
+ * is closer to 120px; understating it is what let the clamp below place the prompt so the second
+ * field clipped off the bottom edge (task 7b review, MINOR 6). */
+const PROMPT_HEIGHT_PX = 120
 
 export interface SettingsPromptValues {
   readonly claudeCommand: string
@@ -11,8 +14,16 @@ export interface SettingsPromptValues {
 
 export interface SettingsPromptOptions {
   readonly initial: SettingsPromptValues
+  /**
+   * False hides the remote-command field entirely, rather than offering it and dropping what gets
+   * typed: a plain worktree shares its parent's folder and depends on Claude session pinning, which
+   * a remote prefix breaks (`workspaceMutations.ts`'s cascade guard skips plain worktrees on a *set*
+   * for the same reason — task 7b review, IMPORTANT 4). The claude-command field is unaffected.
+   */
+  readonly showRemoteCommand: boolean
   /** The raw field text for both fields. Trimming and collapsing blank to null are the caller's,
-   * same division of labor as `namePrompt.ts` (survey-settings §6 item 6). */
+   * same division of labor as `namePrompt.ts` (survey-settings §6 item 6). When the remote field is
+   * hidden, `remoteCommand` is `initial.remoteCommand` unchanged — there is nothing to commit. */
   readonly onCommit: (values: SettingsPromptValues) => void
 }
 
@@ -34,7 +45,10 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     document.removeEventListener('mousedown', onOutside, true)
   }
   const commit = (): void => {
-    const values = { claudeCommand: claudeInput.value, remoteCommand: remoteInput.value }
+    const values = {
+      claudeCommand: claudeInput.value,
+      remoteCommand: remoteInput === null ? options.initial.remoteCommand : remoteInput.value,
+    }
     close()
     options.onCommit(values)
   }
@@ -50,19 +64,21 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     placeholder: 'claude',
     onKeydown,
   })
-  const remoteInput = h('input', {
-    class: 'settings-prompt__field settings-prompt__field--remote',
-    type: 'text',
-    value: options.initial.remoteCommand,
-    placeholder: 'e.g. orb -m dev-vm',
-    onKeydown,
-  })
+  const remoteInput = options.showRemoteCommand
+    ? h('input', {
+        class: 'settings-prompt__field settings-prompt__field--remote',
+        type: 'text',
+        value: options.initial.remoteCommand,
+        placeholder: 'e.g. orb -m dev-vm',
+        onKeydown,
+      })
+    : null
   const el = h(
     'div',
     { class: 'settings-prompt', style: `left: ${left}px; top: ${top}px` },
     h('label', { class: 'settings-prompt__label' }, 'Claude Command'),
     claudeInput,
-    h('label', { class: 'settings-prompt__label' }, 'Remote Command'),
+    options.showRemoteCommand ? h('label', { class: 'settings-prompt__label' }, 'Remote Command') : null,
     remoteInput,
   )
   document.body.append(el)

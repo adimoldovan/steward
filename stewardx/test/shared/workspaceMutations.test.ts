@@ -475,10 +475,13 @@ describe('setWorkspaceSettings', () => {
     expect(result?.list[0]?.remoteCommand).toBeNull()
   })
 
-  it('reports no changed ids when the resolved remote command does not change', () => {
+  // BUG 1 (controller ruling B, task 7b review): `changedIDs` lists the target when *either*
+  // resolved setting changed, not only the remote command — a `claudeCommand`-only edit still has
+  // to evict the running session, or the pane keeps the stale command line with no sign of it.
+  it('lists the target when claudeCommand changes, even though the resolved remote command does not', () => {
     const list = [workspace({ id: 'a', remoteCommand: 'orb -m dev' })]
     const result = setWorkspaceSettings(list, 'a', { claudeCommand: 'claude', remoteCommand: 'orb -m dev' })
-    expect(result?.changedIDs).toEqual([])
+    expect(result?.changedIDs).toEqual(['a'])
   })
 
   // Mutation 4 (raw-vs-resolved): a stray-whitespace edit that resolves to the same value must
@@ -489,15 +492,16 @@ describe('setWorkspaceSettings', () => {
     expect(result?.changedIDs).toEqual([])
   })
 
-  // Mutation 3 (drop the changed-only guard): an unrelated save (claudeCommand only, remote
-  // unchanged) must leave a child's own distinct remote command untouched.
-  it('an unrelated settings save does not cascade or touch a child with its own remote command', () => {
+  // Mutation 3 (drop the changed-only guard) + BUG 1: a claudeCommand-only save lists the target —
+  // its own command line is stale — but the cascade is remote-only (fact 7), so it must not touch a
+  // child with its own distinct remote command.
+  it('a claudeCommand-only save lists the target, but does not cascade or touch a child with its own remote command', () => {
     const list = [
       workspace({ id: 'a', remoteCommand: 'orb -m dev' }),
       workspace({ id: 'a1', parentID: 'a', remoteCommand: 'orb -m other' }),
     ]
     const result = setWorkspaceSettings(list, 'a', { claudeCommand: 'claude', remoteCommand: 'orb -m dev' })
-    expect(result?.changedIDs).toEqual([])
+    expect(result?.changedIDs).toEqual(['a'])
     expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('orb -m other')
   })
 

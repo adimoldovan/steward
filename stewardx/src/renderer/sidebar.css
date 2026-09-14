@@ -175,7 +175,6 @@
 .settings-prompt__field {
   width: 100%;
   padding: 4px 6px;
-  margin-bottom: 4px;
   color: var(--vscode-input-foreground);
   background: var(--vscode-input-background);
   border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));

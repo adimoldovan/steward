@@ -555,16 +555,63 @@ describe('Settings…', () => {
     sidebar.dispose()
   })
 
-  it('is offered on a worktree row too', async () => {
+  it('is offered on a worktree row too, remote field included for a git-backed worktree', async () => {
     const sidebar = await sidebarFor([
       workspace({ id: 'a', name: 'steward' }),
-      workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
+      workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a', plainWorktree: false }),
     ])
 
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
     pick('Settings…')
 
     expect(document.querySelector('.settings-prompt')).not.toBeNull()
+    expect(document.querySelector('.settings-prompt__field--remote')).not.toBeNull()
+    sidebar.dispose()
+  })
+
+  // IMPORTANT 4 (task 7b review): a plain worktree shares its parent's folder and depends on Claude
+  // session pinning, which a remote prefix breaks — `workspaceMutations.ts`'s cascade already skips
+  // plain worktrees on a *set* for the same reason. The sheet must not offer a way around that guard.
+  it('hides the remote-command field on a plain worktree row, keeping the claude-command field', async () => {
+    const sidebar = await sidebarFor([
+      workspace({ id: 'a', name: 'steward' }),
+      workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a', plainWorktree: true }),
+    ])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Settings…')
+
+    expect(document.querySelector('.settings-prompt__field--claude')).not.toBeNull()
+    expect(document.querySelector('.settings-prompt__field--remote')).toBeNull()
+    sidebar.dispose()
+  })
+
+  it('does not silently drop a plain worktree\'s existing remote command — it round-trips unchanged', async () => {
+    const sidebar = await sidebarFor([
+      workspace({ id: 'a', name: 'steward' }),
+      workspace({
+        id: 'a1',
+        name: 'fix',
+        path: '~/code/steward/fix',
+        parentID: 'a',
+        plainWorktree: true,
+        remoteCommand: 'orb -m dev-vm',
+      }),
+    ])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Settings…')
+    const claude = document.querySelector('.settings-prompt__field--claude') as HTMLInputElement
+    claude.value = 'claude --model opus'
+    claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+
+    expect(spies.mutations).toEqual([
+      {
+        op: 'setWorkspaceSettings',
+        id: 'a1',
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm' },
+      },
+    ])
     sidebar.dispose()
   })
 })
