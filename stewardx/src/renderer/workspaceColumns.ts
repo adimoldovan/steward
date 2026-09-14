@@ -224,6 +224,8 @@ export class WorkspaceColumnsView implements View {
     const tree = new FileTreeView({
       onOpen: (path) => this.viewer.open(path),
       onOpenPinned: (path) => this.viewer.openPinned(path),
+      hasUnsavedEditsUnder: (path) => this.viewer.hasUnsavedEditsUnder(path),
+      closeTabsUnder: (path) => this.viewer.closeTabsUnder(path),
     })
     this.tree = tree
     tree.show(this.workspace)

@@ -211,6 +211,9 @@ function open(options: Options = {}): Harness {
         saves.push({ path, text, force: writeOptions.force })
         return Promise.resolve(options.write?.(path, text, writeOptions.force) ?? { outcome: 'written' })
       },
+      create: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
+      rename: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
+      trash: () => Promise.resolve('not implemented'),
       watch: () => {},
       unwatch: () => {},
       reveal: (id, path) => {
@@ -1606,5 +1609,68 @@ describe('FileViewerView diff reads that land too late', () => {
     await tick()
     expect(h.view.el.querySelector('.viewer-loading')).not.toBeNull()
     expect(h.diffEditors[0]?.shown).toBeNull()
+  })
+})
+
+describe('FileViewerView file-tree operations (task 12a)', () => {
+  it('hasUnsavedEditsUnder is false with nothing open, true for a dirty file itself, and true for a dirty descendant under a folder path', async () => {
+    const h = open({ reads: { '/root/src/a.ts': { kind: 'text', text: 'one' } } })
+    h.view.show(workspace())
+    expect(h.view.hasUnsavedEditsUnder('/root/src/a.ts')).toBe(false)
+
+    h.view.openPinned('/root/src/a.ts')
+    await tick()
+    expect(h.view.hasUnsavedEditsUnder('/root/src/a.ts')).toBe(false)
+
+    edit(h, 'one\ntwo')
+    expect(h.view.hasUnsavedEditsUnder('/root/src/a.ts')).toBe(true)
+    expect(h.view.hasUnsavedEditsUnder('/root/src')).toBe(true)
+    expect(h.view.hasUnsavedEditsUnder('/root/other')).toBe(false)
+  })
+
+  it('closeTabsUnder closes a file tab at or under the path and forgets its buffer, leaving a sibling tab alone', async () => {
+    const h = open({
+      reads: {
+        '/root/src/a.ts': { kind: 'text', text: 'one' },
+        '/root/sibling.ts': { kind: 'text', text: 'two' },
+      },
+    })
+    h.view.show(workspace())
+    h.view.openPinned('/root/src/a.ts')
+    await tick()
+    h.view.openPinned('/root/sibling.ts')
+    await tick()
+    expect(titles(h.view)).toEqual(['a.ts', 'sibling.ts'])
+
+    h.view.closeTabsUnder('/root/src')
+    await tick()
+
+    expect(titles(h.view)).toEqual(['sibling.ts'])
+    expect(h.disposedBuffers).toContain('/root/src/a.ts')
+  })
+
+  it('closeTabsUnder also closes a diff tab whose repo-relative path resolves under the trashed/renamed path', async () => {
+    const h = open({ status: () => Promise.resolve(cleanStatus), diff: () => Promise.resolve({ kind: 'empty' as const }) })
+    h.view.show(workspace())
+    h.view.openDiff('src/a.ts', false)
+    await tick()
+    expect(titles(h.view)).toEqual(['a.ts (unstaged)'])
+
+    h.view.closeTabsUnder('/root/src')
+    await tick()
+
+    expect(titles(h.view)).toEqual([])
+  })
+
+  it('closeTabsUnder is a no-op when nothing open lies under the path', async () => {
+    const h = open({ reads: { '/root/sibling.ts': { kind: 'text', text: 'two' } } })
+    h.view.show(workspace())
+    h.view.openPinned('/root/sibling.ts')
+    await tick()
+
+    h.view.closeTabsUnder('/root/src')
+    await tick()
+
+    expect(titles(h.view)).toEqual(['sibling.ts'])
   })
 })

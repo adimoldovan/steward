@@ -42,7 +42,7 @@ function names(entries: { name: string }[]): string[] {
   return entries.map((entry) => entry.name).sort()
 }
 
-function entry(entries: { name: string; path: string; isDirectory: boolean }[], name: string) {
+function entry(entries: { name: string; path: string; isDirectory: boolean; isSymlink?: boolean }[], name: string) {
   return entries.find((candidate) => candidate.name === name)
 }
 
@@ -87,6 +87,15 @@ describe('listDirectory', () => {
     expect(entry(await listDirectory(root, root), 'link')?.isDirectory).toBe(true)
     const through = await listDirectory(root, join(root, 'link'))
     expect(through).toEqual([{ name: 'inner.txt', path: join(root, 'link', 'inner.txt'), isDirectory: false }])
+  })
+
+  it('marks a symlinked directory isSymlink — needed to word the trash confirmation, `isDirectory` alone can\'t tell it apart from a real one', async () => {
+    await mkdir(join(root, 'real'))
+    await symlink(join(root, 'real'), join(root, 'link'))
+
+    const entries = await listDirectory(root, root)
+    expect(entry(entries, 'real')?.isSymlink).toBeUndefined()
+    expect(entry(entries, 'link')?.isSymlink).toBe(true)
   })
 
   it('treats a symlink to a file as a leaf', async () => {

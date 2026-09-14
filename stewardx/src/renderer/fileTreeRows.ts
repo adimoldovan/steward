@@ -17,6 +17,8 @@ export interface FlatEntry {
   readonly isDirectory: boolean
   readonly hasChildren: boolean
   readonly expanded: boolean
+  /** A symlinked directory is `isDirectory`, but trashing it removes only the link (survey §6d). */
+  readonly isSymlink: boolean
 }
 
 export interface FileRowOptions {

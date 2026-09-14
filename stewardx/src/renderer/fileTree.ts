@@ -1,10 +1,13 @@
 import { h, type View } from './dom.ts'
 import { compareEntries } from '../shared/fileTree.ts'
 import { copyText } from '../shared/filePath.ts'
+import { nameValidationError } from '../shared/fileOperations.ts'
 import type { Workspace } from '../shared/workspace.ts'
 import type { ListResult, WatchSignal } from '../shared/fileSystem.ts'
 import { fileRow, type FileRowOptions, type FlatEntry } from './fileTreeRows.ts'
-import { openContextMenu, type MenuItem } from './fileTreeMenu.ts'
+import { openContextMenu, type MenuEntry } from './fileTreeMenu.ts'
+import { openNamePrompt } from './namePrompt.ts'
+import { alertElement, type AlertSpec } from './viewerAlerts.ts'
 
 export interface FileTreeCallbacks {
   /** Single click on a file: select it and open (or reuse) its preview tab. Never called for a directory. */
@@ -13,6 +16,26 @@ export interface FileTreeCallbacks {
   readonly onOpenPinned: (path: string) => void
   /** Defaults to the system clipboard; overridable so tests don't need a real one. */
   readonly copyToClipboard?: (text: string) => void
+  /**
+   * Whether any open tab at or under `path` has unsaved edits — the rename gate (survey §6b,
+   * `hasUnsavedEdits(under:)`). Defaults to "never dirty", so a caller that doesn't wire this up
+   * gets the pre-task-12a behaviour rather than a rename that can never proceed.
+   */
+  readonly hasUnsavedEditsUnder?: (path: string) => boolean
+  /**
+   * Closes every open tab at or under `path` — both file and diff tabs — after a rename or a trash
+   * (survey §6b/§6d, `closeTabs(under:)`). A renamed file is deliberately not reopened at its new
+   * path.
+   */
+  readonly closeTabsUnder?: (path: string) => void
+}
+
+type CreateKind = 'file' | 'folder'
+
+/** POSIX dirname for an absolute workspace path — the file row's create target is its parent. */
+function parentOf(path: string): string {
+  const index = path.lastIndexOf('/')
+  return index <= 0 ? '/' : path.slice(0, index)
 }
 
 interface Row {
@@ -61,14 +84,22 @@ export class FileTreeView implements View {
   private readonly expandedByWorkspace = new Map<string, Set<string>>()
   private rows = new Map<string, Row>()
   private closeMenu: (() => void) | null = null
+  private closePrompt: (() => void) | null = null
+  private alert: AlertSpec | null = null
+  private alertEl: HTMLElement | null = null
   private readonly copyToClipboard: (text: string) => void
+  private readonly hasUnsavedEditsUnder: (path: string) => boolean
+  private readonly closeTabsUnder: (path: string) => void
   private readonly disposers: Array<() => void> = []
   private disposed = false
 
   constructor(private readonly callbacks: FileTreeCallbacks) {
     this.copyToClipboard = callbacks.copyToClipboard ?? defaultCopyToClipboard
+    this.hasUnsavedEditsUnder = callbacks.hasUnsavedEditsUnder ?? (() => false)
+    this.closeTabsUnder = callbacks.closeTabsUnder ?? (() => {})
     this.listEl = h('div', { class: 'file-tree-list' })
     this.el = h('div', { class: 'file-tree' }, this.listEl)
+    this.el.addEventListener('contextmenu', this.onBackgroundContextMenu)
     this.disposers.push(window.stewardx.files.onChanged(this.onFilesChanged))
   }
 
@@ -94,6 +125,8 @@ export class FileTreeView implements View {
   dispose(): void {
     this.disposed = true
     this.closeContextMenu()
+    this.closePrompt?.()
+    this.closePrompt = null
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
     for (const row of this.rows.values()) row.view.dispose()
@@ -185,6 +218,7 @@ export class FileTreeView implements View {
           isDirectory: entry.isDirectory,
           hasChildren,
           expanded: isExpanded,
+          isSymlink: entry.isSymlink === true,
         })
         if (isExpanded) walk(entry.path, depth + 1)
       }
@@ -263,19 +297,52 @@ export class FileTreeView implements View {
     return fileRow(entry, options)
   }
 
+  /**
+   * `FileBrowserView.swift:858-884`'s order: create actions lead ("the most common thing to reach
+   * for on a right-click"), then rename/reveal, then the copy group, then trash. The create target
+   * is the row itself for a directory, its parent for a file — creation always targets a real
+   * directory (`FileBrowserView.swift:276-277`).
+   */
   private showContextMenu(event: MouseEvent, entry: FlatEntry, root: string): void {
     this.closeContextMenu()
     const workspaceID = this.workspaceID
-    const items: MenuItem[] = [
-      { label: 'Copy Path', run: () => this.copyToClipboard(copyText(entry.path, root, true)) },
-      { label: 'Copy Relative Path', run: () => this.copyToClipboard(copyText(entry.path, root, false)) },
-      { label: 'Copy Name', run: () => this.copyToClipboard(entry.name) },
+    const createDirectory = entry.isDirectory ? entry.path : parentOf(entry.path)
+    const items: MenuEntry[] = [
+      { label: 'New File…', run: (menuEvent) => this.beginCreate('file', createDirectory, menuEvent) },
+      { label: 'New Folder…', run: (menuEvent) => this.beginCreate('folder', createDirectory, menuEvent) },
+      'separator',
+      { label: 'Rename…', run: (menuEvent) => this.beginRename(entry, menuEvent) },
       {
         label: 'Reveal in Finder',
         run: () => {
           if (workspaceID !== null) window.stewardx.files.reveal(workspaceID, entry.path)
         },
       },
+      'separator',
+      { label: 'Copy Path', run: () => this.copyToClipboard(copyText(entry.path, root, true)) },
+      { label: 'Copy Relative Path', run: () => this.copyToClipboard(copyText(entry.path, root, false)) },
+      { label: 'Copy Name', run: () => this.copyToClipboard(entry.name) },
+      'separator',
+      { label: 'Move to Trash', run: () => this.beginTrash(entry) },
+    ]
+    this.closeMenu = openContextMenu(event, items)
+  }
+
+  /**
+   * `createAtRootButtons` (`FileBrowserView.swift:282-289, 445`): a right-click on the tree's empty
+   * area — below the rows, or over the Empty Folder/Folder Unavailable message — targets the
+   * workspace root, the one way to create a top-level entry. A right-click that landed on a row is
+   * left alone; that row's own listener already opened its menu.
+   */
+  private readonly onBackgroundContextMenu = (event: Event): void => {
+    if (!(event instanceof MouseEvent)) return
+    if (event.target instanceof Element && event.target.closest('.file-row') !== null) return
+    const root = this.root
+    if (root === null) return
+    this.closeContextMenu()
+    const items: MenuEntry[] = [
+      { label: 'New File…', run: (menuEvent) => this.beginCreate('file', root, menuEvent) },
+      { label: 'New Folder…', run: (menuEvent) => this.beginCreate('folder', root, menuEvent) },
     ]
     this.closeMenu = openContextMenu(event, items)
   }
@@ -283,5 +350,145 @@ export class FileTreeView implements View {
   private closeContextMenu(): void {
     this.closeMenu?.()
     this.closeMenu = null
+  }
+
+  /** Ruling P5-R65: create and rename share `openNamePrompt`, seeded empty for create. */
+  private beginCreate(kind: CreateKind, directory: string, event: MouseEvent): void {
+    this.closePrompt?.()
+    this.closePrompt = openNamePrompt(event, {
+      initial: '',
+      placeholder: kind === 'folder' ? 'New Folder Name' : 'New File Name',
+      validate: nameValidationError,
+      onCommit: (value) => {
+        this.closePrompt = null
+        void this.commitCreate(kind, directory, value)
+      },
+    })
+  }
+
+  /**
+   * On success, expand the target directory so the new entry is visible even if it was collapsed,
+   * and — for a file only — open it in the preview tab (`FileBrowserView.swift:291-304`). The row
+   * itself comes from the next watcher-driven rebuild, never hand-patched here.
+   */
+  private async commitCreate(kind: CreateKind, directory: string, name: string): Promise<void> {
+    const workspaceID = this.workspaceID
+    if (workspaceID === null) return
+    const generation = this.generation
+    const result = await window.stewardx.files.create(workspaceID, directory, kind, name)
+    if (this.disposed || this.generation !== generation) return
+    if (result.kind === 'created') {
+      this.expanded().add(directory)
+      if (kind === 'file') this.callbacks.onOpen(result.path)
+      this.render()
+    } else {
+      this.showFailureAlert(result.message)
+    }
+  }
+
+  /** Seeded with the current basename, so the user edits rather than retypes. */
+  private beginRename(entry: FlatEntry, event: MouseEvent): void {
+    this.closePrompt?.()
+    this.closePrompt = openNamePrompt(event, {
+      initial: entry.name,
+      placeholder: 'Name',
+      validate: nameValidationError,
+      onCommit: (value) => {
+        this.closePrompt = null
+        void this.commitRename(entry, value)
+      },
+    })
+  }
+
+  /**
+   * Refused, with a prompt to save first, when an open tab at or under `entry.path` is dirty — a
+   * rename would move the file out from under an in-memory buffer whose path is fixed
+   * (`WorkspaceView.swift:751-753`). On success, every open tab at or under the *old* path is
+   * closed; the renamed file is deliberately not reopened at its new path.
+   */
+  private async commitRename(entry: FlatEntry, newName: string): Promise<void> {
+    const workspaceID = this.workspaceID
+    if (workspaceID === null) return
+    if (this.hasUnsavedEditsUnder(entry.path)) {
+      this.showFailureAlert(`Save your changes to “${entry.name}” before renaming it.`)
+      return
+    }
+    const generation = this.generation
+    const result = await window.stewardx.files.rename(workspaceID, entry.path, newName)
+    if (this.disposed || this.generation !== generation) return
+    if (result.kind === 'renamed') {
+      this.closeTabsUnder(entry.path)
+      this.render()
+    } else if (result.kind === 'failed') {
+      this.showFailureAlert(result.message)
+    }
+  }
+
+  /**
+   * Confirmed first, even though the Trash is recoverable, "so a mis-click can't drop a file (or a
+   * whole folder's subtree) unseen" (`FileBrowserView.swift:478-479`). The subtree wording is shown
+   * only for a real directory — a symlink to one is trashed as the link, not its target
+   * (`deleteMessage`, `FileBrowserView.swift:375-385`).
+   */
+  private beginTrash(entry: FlatEntry): void {
+    const isRealDirectory = entry.isDirectory && !entry.isSymlink
+    const scope = isRealDirectory ? ' and everything inside it' : ''
+    this.showAlert({
+      title: `Move “${entry.name}” to the Trash?`,
+      message: `“${entry.name}”${scope} will be moved to the Trash. You can restore it from there.`,
+      buttons: [
+        {
+          label: 'Move to Trash',
+          kind: 'destructive',
+          run: () => {
+            this.dismissAlert()
+            void this.commitTrash(entry)
+          },
+        },
+        { label: 'Cancel', kind: 'cancel', run: () => this.dismissAlert() },
+      ],
+    })
+  }
+
+  /** No dirty-buffer refusal here: an explicit, confirmed delete is expected to take unsaved edits with it. */
+  private async commitTrash(entry: FlatEntry): Promise<void> {
+    const workspaceID = this.workspaceID
+    if (workspaceID === null) return
+    const generation = this.generation
+    const message = await window.stewardx.files.trash(workspaceID, entry.path)
+    if (this.disposed || this.generation !== generation) return
+    if (message === null) {
+      this.closeTabsUnder(entry.path)
+      this.render()
+    } else {
+      this.showFailureAlert(message)
+    }
+  }
+
+  /** Ruling P5-R69: the confirm/failure alerts belong to the tree's own host element, not the viewer's. */
+  private showAlert(spec: AlertSpec): void {
+    this.alert = spec
+    this.renderAlert()
+  }
+
+  private showFailureAlert(message: string): void {
+    this.showAlert({
+      title: 'Operation Failed',
+      message,
+      buttons: [{ label: 'OK', kind: 'cancel', run: () => this.dismissAlert() }],
+    })
+  }
+
+  private dismissAlert(): void {
+    this.alert = null
+    this.renderAlert()
+  }
+
+  private renderAlert(): void {
+    this.alertEl?.remove()
+    this.alertEl = null
+    if (this.alert === null) return
+    this.alertEl = alertElement(this.alert)
+    this.el.append(this.alertEl)
   }
 }

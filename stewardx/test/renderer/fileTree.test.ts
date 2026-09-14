@@ -2,8 +2,33 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FileTreeView } from '../../src/renderer/fileTree.ts'
 import { COPY_RESET_MS } from '../../src/renderer/fileTreeRows.ts'
 import type { DirectoryEntry, ListResult, WatchSignal } from '../../src/shared/fileSystem.ts'
+import type { CreateOutcome, RenameOutcome } from '../../src/shared/fileOperations.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
+
+/** Finds a `.file-tree-menu__item` by its exact label and clicks it — the menu is a flat list, so
+ * a label is a stabler handle than a positional index once items reorder. */
+function clickMenuItem(label: string): void {
+  const items = [...document.body.querySelectorAll('.file-tree-menu__item')]
+  const item = items.find((candidate) => candidate.textContent === label)
+  if (item === undefined) throw new Error(`no menu item labelled "${label}" (has: ${items.map((i) => i.textContent).join(', ')})`)
+  item.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+}
+
+/** Types `value` into the open `openNamePrompt` field and commits it with Return. */
+function commitPrompt(value: string): void {
+  const input = document.body.querySelector('.name-prompt__field') as HTMLInputElement
+  input.value = value
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+}
+
+function dismissAlert(view: FileTreeView, label: string): void {
+  const buttons = [...view.el.querySelectorAll('.viewer-alert__button')]
+  const button = buttons.find((candidate) => candidate.textContent === label)
+  if (button === undefined) throw new Error(`no alert button labelled "${label}"`)
+  button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+}
 
 /** Waits for every pending microtask (including chained ones) to drain before the next assertion. */
 function tick(): Promise<void> {
@@ -30,6 +55,9 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
 const watchCalls: string[] = []
 const unwatchCalls: string[] = []
 const revealCalls: Array<[string, string]> = []
+const createCalls: Array<[string, string, 'file' | 'folder', string]> = []
+const renameCalls: Array<[string, string, string]> = []
+const trashCalls: Array<[string, string]> = []
 let changedHandlers: Set<(workspaceID: string, signal: WatchSignal) => void>
 
 function fireChanged(workspaceID: string, signal: WatchSignal): void {
@@ -46,7 +74,18 @@ function listResultFor(tree: Tree, dirPath: string): ListResult {
   return { kind: 'ok', entries: value }
 }
 
-function stubApi(tree: Tree, list?: (workspaceID: string, dirPath: string) => Promise<ListResult>): StewardXApi {
+/** Overridable results for the three disk operations — defaults are the ordinary success shape. */
+interface FileOps {
+  readonly create?: (workspaceID: string, directory: string, kind: 'file' | 'folder', name: string) => Promise<CreateOutcome>
+  readonly rename?: (workspaceID: string, filePath: string, newName: string) => Promise<RenameOutcome>
+  readonly trash?: (workspaceID: string, filePath: string) => Promise<string | null>
+}
+
+function stubApi(
+  tree: Tree,
+  list?: (workspaceID: string, dirPath: string) => Promise<ListResult>,
+  fileOps: FileOps = {},
+): StewardXApi {
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     workspaces: {
@@ -91,6 +130,18 @@ function stubApi(tree: Tree, list?: (workspaceID: string, dirPath: string) => Pr
       pathKind: () => Promise.resolve('missing'),
       bytes: () => Promise.resolve(null),
       write: () => Promise.resolve({ outcome: 'denied' }),
+      create: (workspaceID, directory, kind, name) => {
+        createCalls.push([workspaceID, directory, kind, name])
+        return fileOps.create?.(workspaceID, directory, kind, name) ?? Promise.resolve({ kind: 'created', path: `${directory}/${name}` })
+      },
+      rename: (workspaceID, filePath, newName) => {
+        renameCalls.push([workspaceID, filePath, newName])
+        return fileOps.rename?.(workspaceID, filePath, newName) ?? Promise.resolve({ kind: 'renamed', path: filePath })
+      },
+      trash: (workspaceID, filePath) => {
+        trashCalls.push([workspaceID, filePath])
+        return fileOps.trash?.(workspaceID, filePath) ?? Promise.resolve(null)
+      },
       watch: (workspaceID) => watchCalls.push(workspaceID),
       unwatch: (workspaceID) => unwatchCalls.push(workspaceID),
       reveal: (workspaceID, filePath) => revealCalls.push([workspaceID, filePath]),
@@ -140,6 +191,9 @@ beforeEach(() => {
   watchCalls.length = 0
   unwatchCalls.length = 0
   revealCalls.length = 0
+  createCalls.length = 0
+  renameCalls.length = 0
+  trashCalls.length = 0
   changedHandlers = new Set()
 })
 
@@ -397,7 +451,7 @@ describe('FileTreeView copy button', () => {
 })
 
 describe('FileTreeView context menu', () => {
-  it('reveals the four expected actions, Copy Path absolute and Copy Relative Path relative', async () => {
+  it("follows Steward's order — create, then rename/reveal, then copy, then trash — with separators between each group", async () => {
     vi.stubGlobal('stewardx', stubApi(basicTree))
     const copyToClipboard = vi.fn()
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, copyToClipboard })
@@ -405,19 +459,29 @@ describe('FileTreeView context menu', () => {
     await tick()
 
     rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    const menuItems = [...document.body.querySelectorAll('.file-tree-menu__item')]
-    expect(menuItems.map((item) => item.textContent)).toEqual([
+    const menu = document.body.querySelector('.file-tree-menu')!
+    const entries = [...menu.children].map((child) =>
+      child.classList.contains('file-tree-menu__separator') ? 'separator' : child.textContent,
+    )
+    expect(entries).toEqual([
+      'New File…',
+      'New Folder…',
+      'separator',
+      'Rename…',
+      'Reveal in Finder',
+      'separator',
       'Copy Path',
       'Copy Relative Path',
       'Copy Name',
-      'Reveal in Finder',
+      'separator',
+      'Move to Trash',
     ])
 
-    menuItems[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    clickMenuItem('Copy Path')
     expect(copyToClipboard).toHaveBeenLastCalledWith('/root/a.txt')
 
     rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    document.body.querySelectorAll('.file-tree-menu__item')[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    clickMenuItem('Copy Relative Path')
     expect(copyToClipboard).toHaveBeenLastCalledWith('a.txt')
 
     view.dispose()
@@ -431,7 +495,7 @@ describe('FileTreeView context menu', () => {
     await tick()
 
     rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    document.body.querySelectorAll('.file-tree-menu__item')[2]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    clickMenuItem('Copy Name')
     expect(copyToClipboard).toHaveBeenLastCalledWith('a.txt')
     expect(document.body.querySelector('.file-tree-menu')).toBeNull()
 
@@ -445,7 +509,7 @@ describe('FileTreeView context menu', () => {
     await tick()
 
     rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    document.body.querySelectorAll('.file-tree-menu__item')[3]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    clickMenuItem('Reveal in Finder')
     expect(revealCalls).toEqual([['w1', '/root/a.txt']])
 
     view.dispose()
@@ -620,6 +684,294 @@ describe('FileTreeView tree-change signal', () => {
 
     expect(rowFor(view, '/root/NEW.txt')).not.toBeNull()
     expect(rowFor(view, '/root/OLD.txt')).toBeNull()
+
+    view.dispose()
+  })
+})
+
+describe('FileTreeView create at the root', () => {
+  it('offers New File…/New Folder… targeting the root when the right-click lands on the background, not a row', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    view.el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }))
+    const items = [...document.body.querySelectorAll('.file-tree-menu__item')].map((item) => item.textContent)
+    expect(items).toEqual(['New File…', 'New Folder…'])
+
+    clickMenuItem('New File…')
+    commitPrompt('top-level.txt')
+    await tick()
+    expect(createCalls.at(-1)).toEqual(['a', '/root', 'file', 'top-level.txt'])
+
+    view.dispose()
+  })
+
+  it('does not open the root menu for a right-click that landed on a row', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    const items = [...document.body.querySelectorAll('.file-tree-menu__item')].map((item) => item.textContent)
+    // The row's own eight-item menu, not the two-item root menu.
+    expect(items).toContain('Move to Trash')
+    expect(items).not.toEqual(['New File…', 'New Folder…'])
+
+    view.dispose()
+  })
+})
+
+describe('FileTreeView create', () => {
+  it("targets a directory row's own path, and a file row's parent", async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    rowFor(view, '/root/src')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('New File…')
+    commitPrompt('untitled.ts')
+    await tick()
+    expect(createCalls.at(-1)).toEqual(['a', '/root/src', 'file', 'untitled.ts'])
+
+    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('New Folder…')
+    commitPrompt('newdir')
+    await tick()
+    expect(createCalls.at(-1)).toEqual(['a', '/root', 'folder', 'newdir'])
+
+    view.dispose()
+  })
+
+  it('on success, expands the target directory and opens a new file (but not a new folder) in the preview tab', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const onOpen = vi.fn()
+    const view = new FileTreeView({ onOpen, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    rowFor(view, '/root/empty')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('New File…')
+    commitPrompt('new.txt')
+    await tick()
+    expect(onOpen).toHaveBeenCalledWith('/root/empty/new.txt')
+
+    rowFor(view, '/root/empty')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('New Folder…')
+    commitPrompt('nested')
+    await tick()
+    // Still only the one call, from the file above — a folder is revealed in place, never opened.
+    expect(onOpen).toHaveBeenCalledTimes(1)
+
+    view.dispose()
+  })
+
+  it('surfaces a create failure in the tree\'s own "Operation Failed" alert', async () => {
+    vi.stubGlobal(
+      'stewardx',
+      stubApi(basicTree, undefined, {
+        create: () => Promise.resolve({ kind: 'failed', message: '“new.txt” already exists in this folder.' }),
+      }),
+    )
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('New File…')
+    commitPrompt('new.txt')
+    await tick()
+
+    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Operation Failed')
+    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe('“new.txt” already exists in this folder.')
+
+    view.dispose()
+  })
+
+  it('blocks Return on an invalid name, inline, instead of committing and failing after the fact', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('New File…')
+    commitPrompt('a/b')
+    await tick()
+
+    expect(createCalls).toEqual([])
+    expect(document.body.querySelector('.name-prompt__error')?.textContent).toBe('A name can’t contain “/”.')
+
+    view.dispose()
+  })
+})
+
+describe('FileTreeView rename', () => {
+  it('seeds the prompt with the current basename', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('Rename…')
+    expect((document.body.querySelector('.name-prompt__field') as HTMLInputElement).value).toBe('a.txt')
+
+    view.dispose()
+  })
+
+  it('refuses a rename with the exact message when an open tab under the path is dirty, and never calls the bridge', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({
+      onOpen: () => {},
+      onOpenPinned: () => {},
+      hasUnsavedEditsUnder: (path) => path === '/root/a.txt',
+    })
+    view.show(workspace())
+    await tick()
+
+    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('Rename…')
+    commitPrompt('b.txt')
+    await tick()
+
+    expect(renameCalls).toEqual([])
+    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Operation Failed')
+    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
+      'Save your changes to “a.txt” before renaming it.',
+    )
+
+    view.dispose()
+  })
+
+  it('on success, closes tabs at and under the old path; an unrelated sibling tab is left to the caller untouched', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const closed: string[] = []
+    const view = new FileTreeView({
+      onOpen: () => {},
+      onOpenPinned: () => {},
+      closeTabsUnder: (path) => closed.push(path),
+    })
+    view.show(workspace())
+    await tick()
+
+    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('Rename…')
+    commitPrompt('b.txt')
+    await tick()
+
+    expect(renameCalls).toEqual([['a', '/root/a.txt', 'b.txt']])
+    expect(closed).toEqual(['/root/a.txt'])
+
+    view.dispose()
+  })
+
+  it('an "unchanged" outcome closes no tabs and shows no alert', async () => {
+    vi.stubGlobal(
+      'stewardx',
+      stubApi(basicTree, undefined, { rename: () => Promise.resolve({ kind: 'unchanged' }) }),
+    )
+    const closed: string[] = []
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, closeTabsUnder: (path) => closed.push(path) })
+    view.show(workspace())
+    await tick()
+
+    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('Rename…')
+    commitPrompt('a.txt')
+    await tick()
+
+    expect(closed).toEqual([])
+    expect(view.el.querySelector('.viewer-alert')).toBeNull()
+
+    view.dispose()
+  })
+})
+
+describe('FileTreeView trash', () => {
+  it('confirms with subtree wording for a real directory, and calls neither trash nor closeTabsUnder on Cancel', async () => {
+    const tree: Tree = {
+      '/root': [{ path: '/root/src', name: 'src', isDirectory: true }],
+      '/root/src': [],
+    }
+    vi.stubGlobal('stewardx', stubApi(tree))
+    const closed: string[] = []
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, closeTabsUnder: (path) => closed.push(path) })
+    view.show(workspace())
+    await tick()
+
+    rowFor(view, '/root/src')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('Move to Trash')
+    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Move “src” to the Trash?')
+    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
+      '“src” and everything inside it will be moved to the Trash. You can restore it from there.',
+    )
+
+    dismissAlert(view, 'Cancel')
+    expect(trashCalls).toEqual([])
+    expect(closed).toEqual([])
+
+    view.dispose()
+  })
+
+  it('drops the subtree wording for a symlink to a directory — trashing it removes only the link', async () => {
+    const tree: Tree = {
+      '/root': [{ path: '/root/link', name: 'link', isDirectory: true, isSymlink: true }],
+      '/root/link': [],
+    }
+    vi.stubGlobal('stewardx', stubApi(tree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    rowFor(view, '/root/link')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('Move to Trash')
+    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
+      '“link” will be moved to the Trash. You can restore it from there.',
+    )
+
+    view.dispose()
+  })
+
+  it('on confirm, calls trash and closes tabs at and under the path', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const closed: string[] = []
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, closeTabsUnder: (path) => closed.push(path) })
+    view.show(workspace({ id: 'w1' }))
+    await tick()
+
+    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('Move to Trash')
+    dismissAlert(view, 'Move to Trash')
+    await tick()
+
+    expect(trashCalls).toEqual([['w1', '/root/a.txt']])
+    expect(closed).toEqual(['/root/a.txt'])
+
+    view.dispose()
+  })
+
+  it('surfaces a trash failure in the "Operation Failed" alert', async () => {
+    vi.stubGlobal(
+      'stewardx',
+      stubApi(basicTree, undefined, { trash: () => Promise.resolve('Couldn’t move a.txt to the Trash: permission denied') }),
+    )
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('Move to Trash')
+    dismissAlert(view, 'Move to Trash')
+    await tick()
+
+    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Operation Failed')
+    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
+      'Couldn’t move a.txt to the Trash: permission denied',
+    )
 
     view.dispose()
   })

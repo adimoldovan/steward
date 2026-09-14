@@ -10,6 +10,12 @@ export interface DirectoryEntry {
   readonly path: string
   readonly name: string
   readonly isDirectory: boolean
+  /**
+   * Present (and `true`) only for a symlink; omitted for a plain entry. `isDirectory` alone can't
+   * tell a real folder from a browsable symlink to one, and the trash confirmation needs that
+   * distinction (survey §6d/§8) — trashing a symlink removes the link, not the target's contents.
+   */
+  readonly isSymlink?: boolean
 }
 
 /**

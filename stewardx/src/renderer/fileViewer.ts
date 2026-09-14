@@ -1,6 +1,6 @@
 import { h, type View } from './dom.ts'
 import { diffTabURL, isDiffTab, parseDiffTab } from '../shared/diffTab.ts'
-import { displayName } from '../shared/filePath.ts'
+import { displayName, isWithin, standardize } from '../shared/filePath.ts'
 import { MAX_EDITABLE_BYTES } from '../shared/fileTree.ts'
 import {
   activate,
@@ -411,6 +411,46 @@ export class FileViewerView implements View {
     this.tabs = openInNewTab(this.tabs, path)
     store.open(path)
     this.refreshStat()
+  }
+
+  /**
+   * The file tree's rename gate (`hasUnsavedEdits(under:)`, `WorkspaceView.swift:751-753`): whether
+   * any open tab at or under `path` is dirty. A file tab matches only itself; a diff tab is never
+   * dirty (`DocumentStore` never opens a document for one), so only file tabs can ever answer true —
+   * matching Steward, where a diff pane holds no buffer either.
+   */
+  hasUnsavedEditsUnder(path: string): boolean {
+    const store = this.store
+    if (store === null) return false
+    return store.dirtyPaths().some((dirty) => isWithin(dirty, path))
+  }
+
+  /**
+   * `closeTabs(under:)` (`WorkspaceView.swift:764-773`): closes every open tab — file and diff alike
+   * — at or under `path`, after a rename or a trash the tree already performed on disk. A diff tab's
+   * url carries a repo-relative path (`DiffTabRef.path`), so it is resolved against the current
+   * workspace root before the comparison; a tab that can't be resolved (no workspace) is left alone.
+   */
+  closeTabsUnder(path: string): void {
+    const store = this.store
+    const toClose = this.tabs.tabs.map((tab) => tab.url).filter((url) => {
+      const absolute = this.absolutePathFor(url)
+      return absolute !== null && isWithin(absolute, path)
+    })
+    if (toClose.length === 0) return
+    for (const url of toClose) {
+      this.tabs = closeTab(this.tabs, url)
+      store?.forget(url)
+    }
+    this.refreshStat()
+  }
+
+  /** A file tab's url is already absolute; a diff tab's is repo-relative and joined onto the workspace root. */
+  private absolutePathFor(url: string): string | null {
+    const ref = parseDiffTab(url)
+    if (ref === null) return url
+    const root = this.workspace?.path
+    return root === undefined ? null : `/${[...standardize(root), ...standardize(ref.path)].join('/')}`
   }
 
   dispose(): void {

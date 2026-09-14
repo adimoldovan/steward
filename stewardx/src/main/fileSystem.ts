@@ -146,7 +146,8 @@ export async function listDirectory(root: string, dirPath: string): Promise<Dire
     const name = dirent.name
     if (IGNORED_NAMES.has(name)) continue
     const path = join(dirPath, name)
-    entries.push({ path, name, isDirectory: await isExpandableDirectory(dirent, path, ancestors, inside.realRoot) })
+    const isDirectory = await isExpandableDirectory(dirent, path, ancestors, inside.realRoot)
+    entries.push(dirent.isSymbolicLink() ? { path, name, isDirectory, isSymlink: true } : { path, name, isDirectory })
   }
   return entries
 }

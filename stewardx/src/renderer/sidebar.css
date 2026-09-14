@@ -153,6 +153,12 @@
   border-radius: 2px;
 }
 
+.name-prompt__error {
+  margin-top: 4px;
+  color: var(--vscode-errorForeground);
+  font-size: 11px;
+}
+
 .settings-prompt {
   position: fixed;
   z-index: 1000;

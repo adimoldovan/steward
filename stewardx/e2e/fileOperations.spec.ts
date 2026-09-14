@@ -1,0 +1,70 @@
+import { test, expect } from '@playwright/test'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { launchApp, workspaceRow, type FixtureWorkspace } from './launchApp.ts'
+
+/**
+ * Task 12a, ruling P5-R68: e2e coverage for create and rename only. Trash is deliberately left to
+ * the unit tests (`test/main/fileOperations.test.ts`, `test/renderer/fileTree.test.ts`) — nothing
+ * here ever touches the real Trash.
+ */
+const WORKSPACE = { id: 'alpha1', name: 'frontend' }
+
+function fixtureWorkspace(workspaces: readonly FixtureWorkspace[]): FixtureWorkspace {
+  const found = workspaces.find((workspace) => workspace.id === WORKSPACE.id)
+  if (found === undefined) throw new Error(`The fixture no longer has a workspace ${WORKSPACE.id}`)
+  return found
+}
+
+test('New File… from the tree background creates the file and opens it in the preview tab', async () => {
+  const { window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+
+  try {
+    await workspaceRow(window, WORKSPACE.name).click()
+    const tree = window.locator('.file-tree')
+    await expect(tree).toBeVisible()
+
+    await tree.click({ button: 'right', position: { x: 10, y: 10 } })
+    await window.locator('.file-tree-menu__item', { hasText: 'New File…' }).click()
+    const field = window.locator('.name-prompt__field')
+    await expect(field).toBeVisible()
+    await field.fill('created.txt')
+    await field.press('Enter')
+
+    await expect(window.locator('.file-row[data-path$="/created.txt"]')).toBeVisible()
+    await expect(window.locator('.tab__title', { hasText: 'created.txt' })).toBeVisible()
+    expect(readFileSync(join(workspace.path, 'created.txt'), 'utf8')).toBe('')
+  } finally {
+    await close()
+  }
+})
+
+test('Rename… moves the file on disk, updates the row, and closes its open tab', async () => {
+  const { window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  writeFileSync(join(workspace.path, 'before.txt'), 'hello', 'utf8')
+
+  try {
+    await workspaceRow(window, WORKSPACE.name).click()
+    const row = window.locator('.file-row[data-path$="/before.txt"]')
+    await expect(row).toBeVisible()
+    await row.locator('.file-row__main').click()
+    await expect(window.locator('.tab__title', { hasText: 'before.txt' })).toBeVisible()
+
+    await row.click({ button: 'right' })
+    await window.locator('.file-tree-menu__item', { hasText: 'Rename…' }).click()
+    const field = window.locator('.name-prompt__field')
+    await expect(field).toHaveValue('before.txt')
+    await field.fill('after.txt')
+    await field.press('Enter')
+
+    await expect(window.locator('.file-row[data-path$="/after.txt"]')).toBeVisible()
+    await expect(window.locator('.file-row[data-path$="/before.txt"]')).toHaveCount(0)
+    // The old tab closed rather than following the file to its new path — the reader reopens it.
+    await expect(window.locator('.tab')).toHaveCount(0)
+    expect(readFileSync(join(workspace.path, 'after.txt'), 'utf8')).toBe('hello')
+  } finally {
+    await close()
+  }
+})

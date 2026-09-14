@@ -42,6 +42,9 @@ import {
   writeFileContents,
 } from './fileSystem.ts'
 import { enumerateWorkspaceFiles } from './fileEnumerator.ts'
+import { createEntry, renameEntry, trashEntry } from './fileOperations.ts'
+import type { CreateKind, TrashItem } from './fileOperations.ts'
+import type { CreateOutcome, RenameOutcome } from '../shared/fileOperations.ts'
 import { activityKey, activityLog } from './activityLog.ts'
 import type { ActivityEntry } from '../shared/activityLog.ts'
 import { buildDiff } from './gitDiff.ts'
@@ -141,8 +144,16 @@ function writeOptions(value: unknown): WriteOptions {
   }
 }
 
-/** Returns the session manager so the app can dispose it on quit. `spawn` is overridable only for tests. */
-export function registerHandlers(spawn: SpawnPty = defaultSpawn): SessionManager {
+/**
+ * Returns the session manager so the app can dispose it on quit. `spawn` and `trashItem` are
+ * overridable only for tests — `trashItem` defaults to Electron's real `shell.trashItem` so a test
+ * can prove that is the call `files:trash` makes, without moving anything to the real Trash
+ * (ruling P5-R68).
+ */
+export function registerHandlers(
+  spawn: SpawnPty = defaultSpawn,
+  trashItem: TrashItem = (path) => shell.trashItem(path),
+): SessionManager {
   const sessions = new SessionManager(spawn, (state) => broadcast('terminals:state', state))
   sessions.onData((key, data) => broadcast('terminals:data', key, data))
   sessions.onExit((key, exitCode) => broadcast('terminals:exit', key, exitCode))
@@ -309,6 +320,42 @@ export function registerHandlers(spawn: SpawnPty = defaultSpawn): SessionManager
       return writeFileContents(root, resolveIncomingPath(filePath), text, writeOptions(options))
     },
   )
+  // Create/rename/trash (task 12a). Never recorded in the Activity log (ruling P5-R67): these run
+  // through `node:fs`/`shell.trashItem`, not `runGit`, so there is nothing to attribute. Drag-and-drop
+  // `move` is deliberately absent (ruling P5-R64) — the tree has no drag gesture yet.
+  ipcMain.handle(
+    'files:create',
+    async (_event, workspaceID: unknown, directory: unknown, kind: unknown, name: unknown): Promise<CreateOutcome> => {
+      if (
+        typeof workspaceID !== 'string' ||
+        typeof directory !== 'string' ||
+        (kind !== 'file' && kind !== 'folder') ||
+        typeof name !== 'string'
+      ) {
+        return { kind: 'failed', message: 'Invalid request.' }
+      }
+      const root = await workspaceRoot(workspaceID)
+      if (root === null) return { kind: 'failed', message: 'Invalid request.' }
+      return createEntry(root, resolveIncomingPath(directory), kind as CreateKind, name)
+    },
+  )
+  ipcMain.handle(
+    'files:rename',
+    async (_event, workspaceID: unknown, filePath: unknown, newName: unknown): Promise<RenameOutcome> => {
+      if (typeof workspaceID !== 'string' || typeof filePath !== 'string' || typeof newName !== 'string') {
+        return { kind: 'failed', message: 'Invalid request.' }
+      }
+      const root = await workspaceRoot(workspaceID)
+      if (root === null) return { kind: 'failed', message: 'Invalid request.' }
+      return renameEntry(root, resolveIncomingPath(filePath), newName)
+    },
+  )
+  ipcMain.handle('files:trash', async (_event, workspaceID: unknown, filePath: unknown): Promise<string | null> => {
+    if (typeof workspaceID !== 'string' || typeof filePath !== 'string') return 'Invalid request.'
+    const root = await workspaceRoot(workspaceID)
+    if (root === null) return 'Invalid request.'
+    return trashEntry(root, resolveIncomingPath(filePath), trashItem)
+  })
   ipcMain.on('files:reveal', (_event, workspaceID: unknown, filePath: unknown) => {
     if (typeof workspaceID !== 'string' || typeof filePath !== 'string') return
     void (async () => {

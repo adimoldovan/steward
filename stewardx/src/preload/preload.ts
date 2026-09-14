@@ -3,6 +3,7 @@ import type { IpcRendererEvent } from 'electron'
 import type { ActivityEntry } from '../shared/activityLog.ts'
 import type { PaletteFileMatch } from '../shared/commandPalette.ts'
 import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
+import type { CreateOutcome, RenameOutcome } from '../shared/fileOperations.ts'
 import type { TabsSnapshot } from '../shared/fileTabs.ts'
 import type { FileContents, ListResult, PathKind, WatchSignal, WriteResult } from '../shared/fileSystem.ts'
 import type { GitDiffResult } from '../shared/gitDiff.ts'
@@ -132,6 +133,14 @@ const api = {
       text: string,
       options: { baseline: string | null; force: boolean },
     ): Promise<WriteResult> => ipcRenderer.invoke('files:write', workspaceID, filePath, text, options),
+    /** Create/rename/trash (task 12a) — never recorded in the Activity log (ruling P5-R67). */
+    create: (workspaceID: string, directory: string, kind: 'file' | 'folder', name: string): Promise<CreateOutcome> =>
+      ipcRenderer.invoke('files:create', workspaceID, directory, kind, name),
+    rename: (workspaceID: string, filePath: string, newName: string): Promise<RenameOutcome> =>
+      ipcRenderer.invoke('files:rename', workspaceID, filePath, newName),
+    /** `null` on success; a message on failure. Always `shell.trashItem` — never a hard delete. */
+    trash: (workspaceID: string, filePath: string): Promise<string | null> =>
+      ipcRenderer.invoke('files:trash', workspaceID, filePath),
     watch: (workspaceID: string): void => ipcRenderer.send('files:watch', workspaceID),
     unwatch: (workspaceID: string): void => ipcRenderer.send('files:unwatch', workspaceID),
     reveal: (workspaceID: string, filePath: string): void =>
