@@ -786,7 +786,11 @@ One scope ruling against the "Replaces" list below:
 
 **Replaces:** `GitWorktreeService`, `WorktreeCoordinator`, `WorktreeBranchDetector`, `WorktreeBranchWatcher`, `AutoPullCoordinator`, `GitPullService`, `Steward/Models/WorktreeName.swift`, `WorktreeNameGenerator.swift`, `NewWorktreeSource.swift`, `Steward/Views/NewWorktreeSheet.swift`, `ArchivedWorktreesView.swift`. **Also carries `Steward/Views/RenameBranchSheet.swift`**, deferred from Phase 4 (ruling P4-R3): it renames a worktree's branch, so it needs the worktree row and `WorktreeBranchDetector` this phase owns.
 
-**Scope:** git worktrees and plain worktrees, the New Worktree sheet with all its sources (blank, card, Linear issue, prompt), the folder row for non-git workspaces, ⇧-click quick create, archive with its dirty check, auto-pull, Rename Branch. Read the README's plain-worktree section as the specification; it is precise and current.
+**Detailed plan:** `docs/superpowers/plans/2026-09-14-stewardx-phase-6-worktrees.md`.
+
+**Scope:** git worktrees and plain worktrees, the New Worktree sheet, the folder row for non-git workspaces, ⇧-click quick create, archive with its dirty check and the one-week purge, auto-pull, Rename Branch. Read the README's plain-worktree section as the specification; it is precise and current.
+
+That plan makes two scope rulings against this section. **The sheet ships three tabs — Blank, Existing, Prompt — not six** (ruling P6-R1): the Issue, Pull Request and Linear tabs are pickers over data Phase 7 fetches, and shipping them here would pull `gh`, the Fizzy CLI, the Linear API and a Keychain equivalent forward into a phase whose subject is git worktrees. **PR worktree checkout goes with them** (P6-R2) — it is `git worktree add --detach` plus `gh pr checkout`, and the `gh` half needs the `ghCommand` setting P5-R25 deferred. It also restores what P5-R20 deferred: the disk-touching permanent delete and the one-week purge (P6-R3), which Phase 5 had no `git worktree remove` to balance.
 
 **Acceptance:** create a git worktree and a plain worktree; the plain one's Claude pane resumes its own conversation and not its parent's.
 
