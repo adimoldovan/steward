@@ -116,8 +116,9 @@ function removeCommand(commands: readonly WorkspaceCommand[], index: number): Wo
  * field, Escape and an outside click cancel — with the Commands section swapping between a list
  * and an add/edit form in place, rather than opening a second overlay: it stays a descendant of
  * `el`, so the existing outside-click check (`!el.contains(target)`) already treats a click inside
- * it as inside the prompt, and its own Enter/Escape are bound to its own fields, never the two
- * top-level ones, so they can't fire the outer commit or close.
+ * it as inside the prompt, and its own Enter is bound to its own fields, never the two top-level
+ * ones, so it can't fire the outer commit. Escape is one document-level handler for the whole
+ * prompt: it cancels the open editor when there is one, and closes the prompt otherwise.
  */
 export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOptions): () => void {
   event.preventDefault()
