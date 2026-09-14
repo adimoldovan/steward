@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vit
 import {
   ensureStewardXConfig,
   mutateWorkspaces,
+  mutateWorkspacesDetailed,
   onConfigChanged,
   readCollapsedGroups,
   readGitRepoIDs,
@@ -328,6 +329,51 @@ describe('ensureStewardXConfig', () => {
     const ids = (parsed as { workspaces: Array<{ id: string }> }).workspaces.map((workspace) => workspace.id)
     expect(ids).toContain('from-steward')
     expect(ids).not.toContain('existing')
+  })
+})
+
+describe('mutateWorkspacesDetailed', () => {
+  const fixtureWorkspace = (overrides: Partial<Workspace> = {}): Workspace => ({
+    id: 'a',
+    name: 'Repo',
+    path: '/repo',
+    parentID: null,
+    group: null,
+    archivedAt: null,
+    plainWorktree: false,
+    claudeCommand: null,
+    remoteCommand: null,
+    workStatus: null,
+    commands: null,
+    ...overrides,
+  })
+
+  it('carries changedIDs through on a written outcome', async () => {
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(
+      join(stewardxDir, 'workspaces.json'),
+      JSON.stringify({ workspaces: [fixtureWorkspace()] }),
+    )
+
+    const outcome = await mutateWorkspacesDetailed((list) => ({
+      list: list.map((w) => ({ ...w, name: 'Renamed' })),
+      changedIDs: ['a'],
+    }))
+
+    expect(outcome).toEqual({ outcome: 'written', changedIDs: ['a'] })
+    const onDisk = JSON.parse(await readFile(join(stewardxDir, 'workspaces.json'), 'utf8')) as {
+      workspaces: Array<{ name: string }>
+    }
+    expect(onDisk.workspaces[0]?.name).toBe('Renamed')
+  })
+
+  it('reports refused, with no changedIDs, for a mutation that returns null', async () => {
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(join(stewardxDir, 'workspaces.json'), JSON.stringify({ workspaces: [fixtureWorkspace()] }))
+
+    const outcome = await mutateWorkspacesDetailed(() => null)
+
+    expect(outcome).toEqual({ outcome: 'refused' })
   })
 })
 

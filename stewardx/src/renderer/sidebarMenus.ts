@@ -1,6 +1,10 @@
 import { names } from '../shared/grouping.ts'
-import { resolvedGroup, rootWorkspaces, type Workspace } from '../shared/workspace.ts'
+import { WORK_STATUS_LABEL } from '../shared/status.ts'
+import { resolvedGroup, rootWorkspaces, type WorkStatus, type Workspace } from '../shared/workspace.ts'
 import type { MenuEntry } from './fileTreeMenu.ts'
+
+/** `WorkStatus.allCases` (`Workspace.swift:493-496`), in menu order. */
+const WORK_STATUSES: readonly WorkStatus[] = ['waitingForAuthorReply', 'waitingForCI', 'workOnItLater']
 
 /**
  * The two row menus and the Group submenu, as values. Steward builds a structurally different menu
@@ -13,6 +17,8 @@ import type { MenuEntry } from './fileTreeMenu.ts'
 export interface RowMenuActions {
   readonly rename: (event: MouseEvent) => void
   readonly openGroupMenu: (event: MouseEvent) => void
+  readonly openWorkStatusMenu: (event: MouseEvent) => void
+  readonly openSettings: (event: MouseEvent) => void
   readonly copyPath: () => void
   readonly reveal: () => void
   readonly remove: () => void
@@ -24,6 +30,8 @@ export function workspaceMenuEntries(actions: RowMenuActions, canMutate: boolean
     ? [
         { label: 'Rename…', run: actions.rename },
         { label: 'Group ▸', run: actions.openGroupMenu },
+        { label: 'Work Status ▸', run: actions.openWorkStatusMenu },
+        { label: 'Settings…', run: actions.openSettings },
         'separator',
       ]
     : []
@@ -44,6 +52,8 @@ export function worktreeMenuEntries(actions: RowMenuActions, canMutate: boolean)
     ? [
         'separator',
         { label: 'Rename…', run: actions.rename },
+        { label: 'Work Status ▸', run: actions.openWorkStatusMenu },
+        { label: 'Settings…', run: actions.openSettings },
         'separator',
         // Plain, not destructive: archiving is reversible and must not read as dangerous
         // (survey §1b item 11). StewardX has no dirty check, so it also never confirms.
@@ -77,5 +87,23 @@ export function groupMenuEntries(
     { label: 'None', checked: current === null, run: () => pick(null) },
     'separator',
     { label: 'New Group…', run: newGroup },
+  ]
+}
+
+/**
+ * The three statuses plus `None`, the current one checked — the same checked-list shape as
+ * `groupMenuEntries`. `pick(null)` clears the status, matching Steward's "Clear Status" (f-199).
+ */
+export function workStatusMenuEntries(workspace: Workspace, pick: (status: WorkStatus | null) => void): MenuEntry[] {
+  return [
+    ...WORK_STATUSES.map(
+      (status): MenuEntry => ({
+        label: WORK_STATUS_LABEL[status],
+        checked: workspace.workStatus === status,
+        run: () => pick(status),
+      }),
+    ),
+    'separator',
+    { label: 'None', checked: workspace.workStatus === null, run: () => pick(null) },
   ]
 }

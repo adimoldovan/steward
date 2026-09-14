@@ -185,6 +185,8 @@ describe('the workspace row menu', () => {
     expect(menuEntries()).toEqual([
       'Rename…',
       'Group ▸',
+      'Work Status ▸',
+      'Settings…',
       '—',
       'Copy Path',
       'Reveal in Finder',
@@ -216,7 +218,16 @@ describe('the worktree row menu', () => {
 
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
 
-    expect(menuEntries()).toEqual(['Copy Path', 'Reveal in Finder', '—', 'Rename…', '—', 'Archive'])
+    expect(menuEntries()).toEqual([
+      'Copy Path',
+      'Reveal in Finder',
+      '—',
+      'Rename…',
+      'Work Status ▸',
+      'Settings…',
+      '—',
+      'Archive',
+    ])
     expect(menuEntries()).not.toContain('Remove from StewardX…')
     expect(menuEntries()).not.toContain('Group ▸')
     sidebar.dispose()
@@ -396,6 +407,164 @@ describe('Rename…', () => {
     typeIntoPrompt('   ')
 
     expect(spies.mutations).toEqual([])
+    sidebar.dispose()
+  })
+})
+
+describe('the Work Status submenu', () => {
+  it('lists the three statuses plus None, marking the current one', async () => {
+    const sidebar = await sidebarFor([workspace({ workStatus: 'waitingForCI' })])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Work Status ▸')
+
+    expect(menuEntries()).toEqual(['Waiting for Author Reply', 'Waiting for CI', 'Work on It Later', '—', 'None'])
+    const checked = [...document.querySelectorAll('.file-tree-menu__item')]
+      .filter((item) => item.getAttribute('aria-checked') === 'true')
+      .map((item) => item.textContent)
+    expect(checked).toEqual(['Waiting for CI'])
+    sidebar.dispose()
+  })
+
+  // MUTATION 6: dropping `checked: workspace.workStatus === status` (always false, or always
+  // undefined) leaves every item unchecked — this reddens, since None is the one that should be.
+  it('marks None when there is no status', async () => {
+    const sidebar = await sidebarFor([workspace()])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Work Status ▸')
+
+    const checked = [...document.querySelectorAll('.file-tree-menu__item')]
+      .filter((item) => item.getAttribute('aria-checked') === 'true')
+      .map((item) => item.textContent)
+    expect(checked).toEqual(['None'])
+    sidebar.dispose()
+  })
+
+  it('sends setWorkStatus for the picked status', async () => {
+    const sidebar = await sidebarFor([workspace()])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Work Status ▸')
+    pick('Waiting for CI')
+
+    expect(spies.mutations).toEqual([{ op: 'setWorkStatus', id: 'a', status: 'waitingForCI' }])
+    sidebar.dispose()
+  })
+
+  it('sends null for None, clearing the status', async () => {
+    const sidebar = await sidebarFor([workspace({ workStatus: 'workOnItLater' })])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Work Status ▸')
+    pick('None')
+
+    expect(spies.mutations).toEqual([{ op: 'setWorkStatus', id: 'a', status: null }])
+    sidebar.dispose()
+  })
+
+  it('is offered on a worktree row too', async () => {
+    const sidebar = await sidebarFor([
+      workspace({ id: 'a', name: 'steward' }),
+      workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
+    ])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Work Status ▸')
+    pick('Waiting for Author Reply')
+
+    expect(spies.mutations).toEqual([{ op: 'setWorkStatus', id: 'a1', status: 'waitingForAuthorReply' }])
+    sidebar.dispose()
+  })
+})
+
+describe('Settings…', () => {
+  function fields(): { claude: HTMLInputElement; remote: HTMLInputElement } {
+    const claude = document.querySelector('.settings-prompt__field--claude') as HTMLInputElement | null
+    const remote = document.querySelector('.settings-prompt__field--remote') as HTMLInputElement | null
+    expect(claude, 'expected the settings prompt to be open').not.toBeNull()
+    expect(remote, 'expected the settings prompt to be open').not.toBeNull()
+    return { claude: claude!, remote: remote! }
+  }
+
+  it('seeds both fields from the current values, blank when null', async () => {
+    const sidebar = await sidebarFor([workspace({ claudeCommand: 'claude --model opus', remoteCommand: null })])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Settings…')
+
+    const { claude, remote } = fields()
+    expect(claude.value).toBe('claude --model opus')
+    expect(remote.value).toBe('')
+    sidebar.dispose()
+  })
+
+  // MUTATION 5: committing the raw field text (dropping the trim/blank-to-null resolve) leaves a
+  // trailing space and an empty string — rather than null — in the mutation this asserts against.
+  it('trims both fields and collapses blank to null before mutating', async () => {
+    const sidebar = await sidebarFor([workspace()])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Settings…')
+    const { claude, remote } = fields()
+    claude.value = '  claude --model opus  '
+    remote.value = '   '
+    claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+
+    expect(spies.mutations).toEqual([
+      {
+        op: 'setWorkspaceSettings',
+        id: 'a',
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: null },
+      },
+    ])
+    sidebar.dispose()
+  })
+
+  it('sends both resolved fields from a Return in either field', async () => {
+    const sidebar = await sidebarFor([workspace()])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Settings…')
+    const { claude, remote } = fields()
+    claude.value = 'claude --model opus'
+    remote.value = 'orb -m dev-vm'
+    remote.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+
+    expect(spies.mutations).toEqual([
+      {
+        op: 'setWorkspaceSettings',
+        id: 'a',
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm' },
+      },
+    ])
+    sidebar.dispose()
+  })
+
+  it('writes nothing on Escape, and closes', async () => {
+    const sidebar = await sidebarFor([workspace()])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Settings…')
+    const { claude } = fields()
+    claude.value = 'half-typed'
+    claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(spies.mutations).toEqual([])
+    expect(document.querySelector('.settings-prompt')).toBeNull()
+    sidebar.dispose()
+  })
+
+  it('is offered on a worktree row too', async () => {
+    const sidebar = await sidebarFor([
+      workspace({ id: 'a', name: 'steward' }),
+      workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
+    ])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Settings…')
+
+    expect(document.querySelector('.settings-prompt')).not.toBeNull()
     sidebar.dispose()
   })
 })

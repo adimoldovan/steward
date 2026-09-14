@@ -2,7 +2,14 @@ import { h, type View } from './dom.ts'
 import { openContextMenu } from './fileTreeMenu.ts'
 import type { GitRepoIDStore } from './gitRepoIDs.ts'
 import { openNamePrompt } from './namePrompt.ts'
-import { groupMenuEntries, workspaceMenuEntries, worktreeMenuEntries, type RowMenuActions } from './sidebarMenus.ts'
+import { openSettingsPrompt } from './settingsPrompt.ts'
+import {
+  groupMenuEntries,
+  workspaceMenuEntries,
+  workStatusMenuEntries,
+  worktreeMenuEntries,
+  type RowMenuActions,
+} from './sidebarMenus.ts'
 import { groupHeaderRow, workspaceRow, worktreeRow } from './sidebarRows.ts'
 import { insertionIndex, resolveDrop } from '../shared/sidebarDrop.ts'
 import { buildSidebarItems, selectableRowIDs, type SidebarItem } from '../shared/sidebarItems.ts'
@@ -10,8 +17,15 @@ import { names, togglingCollapse } from '../shared/grouping.ts'
 import { neighbor, type Direction } from '../shared/navigation.ts'
 import type { TerminalState } from '../shared/session.ts'
 import { nameStyle } from '../shared/status.ts'
-import { isArchived, normalizedGroup, rootWorkspaces, type Workspace } from '../shared/workspace.ts'
+import { isArchived, normalizedGroup, rootWorkspaces, type WorkStatus, type Workspace } from '../shared/workspace.ts'
 import type { Mutation } from '../shared/workspaceMutate.ts'
+
+/** Trim, blank→null — the settings prompt's own resolve, ahead of `setWorkspaceSettings`'s
+ * identical one (survey-settings §6 item 6; not a divergence, P5-R28's ledger note on task 7). */
+function resolvedField(value: string): string | null {
+  const trimmed = value.trim()
+  return trimmed === '' ? null : trimmed
+}
 
 const EMPTY_SET: ReadonlySet<string> = new Set()
 
@@ -398,6 +412,8 @@ export class SidebarView implements View {
     return {
       rename: (event) => this.promptRename(workspace, event),
       openGroupMenu: (event) => this.openGroupMenu(workspace, event),
+      openWorkStatusMenu: (event) => this.openWorkStatusMenu(workspace, event),
+      openSettings: (event) => this.openSettings(workspace, event),
       copyPath: () =>
         navigator.clipboard?.writeText(workspace.path).catch((error: unknown) => {
           console.warn('Could not copy the path', error)
@@ -420,6 +436,33 @@ export class SidebarView implements View {
         (promptEvent) => this.promptNewGroup(workspace, promptEvent),
       ),
     )
+  }
+
+  private openWorkStatusMenu(workspace: Workspace, event: MouseEvent): void {
+    this.closeCurrentOverlay()
+    this.closeOverlay = openContextMenu(
+      event,
+      workStatusMenuEntries(workspace, (status: WorkStatus | null) =>
+        this.mutate({ op: 'setWorkStatus', id: workspace.id, status }),
+      ),
+    )
+  }
+
+  private openSettings(workspace: Workspace, event: MouseEvent): void {
+    this.closeCurrentOverlay()
+    this.closeOverlay = openSettingsPrompt(event, {
+      initial: { claudeCommand: workspace.claudeCommand ?? '', remoteCommand: workspace.remoteCommand ?? '' },
+      onCommit: (values) => {
+        this.mutate({
+          op: 'setWorkspaceSettings',
+          id: workspace.id,
+          settings: {
+            claudeCommand: resolvedField(values.claudeCommand),
+            remoteCommand: resolvedField(values.remoteCommand),
+          },
+        })
+      },
+    })
   }
 
   private promptNewGroup(workspace: Workspace, event: MouseEvent): void {

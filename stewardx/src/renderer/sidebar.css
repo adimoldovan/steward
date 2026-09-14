@@ -99,6 +99,24 @@
   color: var(--vscode-descriptionForeground);
 }
 
+/* Tints port `workStatusTint` (`WorkspaceListView.swift`): orange for the author wait, blue for the
+   CI wait, gray for the parked-for-later status. */
+.sidebar-work-status-badge {
+  flex: none;
+}
+
+.sidebar-work-status-badge--waitingForAuthorReply {
+  color: var(--vscode-charts-orange, darkorange);
+}
+
+.sidebar-work-status-badge--waitingForCI {
+  color: var(--vscode-charts-blue, dodgerblue);
+}
+
+.sidebar-work-status-badge--workOnItLater {
+  color: var(--vscode-descriptionForeground);
+}
+
 .sidebar-banner {
   display: flex;
   flex-wrap: wrap;
@@ -129,6 +147,35 @@
 .name-prompt__field {
   width: 100%;
   padding: 4px 6px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: 2px;
+}
+
+.settings-prompt {
+  position: fixed;
+  z-index: 1000;
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background: var(--vscode-sideBar-background);
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.settings-prompt__label {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.settings-prompt__field {
+  width: 100%;
+  padding: 4px 6px;
+  margin-bottom: 4px;
   color: var(--vscode-input-foreground);
   background: var(--vscode-input-background);
   border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));

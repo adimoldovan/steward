@@ -493,6 +493,55 @@ describe('attention', () => {
   })
 })
 
+describe('evictWorkspace', () => {
+  it('kills both panes and drops the id from running', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+
+    manager.evictWorkspace('a')
+
+    expect(recorded.ptys.every((pty) => pty.killed)).toBe(true)
+    expect(manager.state().running).toEqual([])
+  })
+
+  it('drops the session record entirely, so the next open respawns with a fresh command line', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    expect(recorded.calls).toHaveLength(2)
+
+    manager.evictWorkspace('a')
+    manager.open(workspace({ remoteCommand: 'orb -m dev-vm' }), [])
+
+    // Two more spawns, not zero: had the old `Session` (and its cached pre-remote `Workspace`)
+    // survived, `open()`'s `this.sessions.has(...)` guard would have made this a no-op.
+    expect(recorded.calls).toHaveLength(4)
+    const reopenedClaude = recorded.ptys[2]
+    reopenedClaude?.emit('% ')
+    expect(reopenedClaude?.writes).toEqual(['orb -m dev-vm claude\n'])
+  })
+
+  it('is a no-op for a workspace with no open session', () => {
+    const manager = new SessionManager(spawns().spawn, () => {})
+    expect(() => manager.evictWorkspace('nope')).not.toThrow()
+    expect(manager.state().running).toEqual([])
+  })
+
+  it('publishes the state change, once', () => {
+    const recorded = spawns()
+    const published: TerminalState[] = []
+    const manager = new SessionManager(recorded.spawn, (state) => published.push(state))
+    manager.open(workspace(), [])
+    expect(published).toHaveLength(1)
+
+    manager.evictWorkspace('a')
+
+    expect(published).toHaveLength(2)
+    expect(published[1]).toEqual({ running: [], attention: [] })
+  })
+})
+
 describe('attach, write, resize and teardown', () => {
   it('returns the buffered output and the liveness flag', () => {
     const recorded = spawns()

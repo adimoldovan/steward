@@ -109,6 +109,22 @@ describe('workspaceRow', () => {
     expect(onSelect).toHaveBeenCalledOnce()
   })
 
+  it('shows no work-status badge when there is no status', () => {
+    const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    expect(row.el.querySelector('.sidebar-work-status-badge')).toBeNull()
+  })
+
+  it('shows the work-status badge, tinted per status, with the display name as its tooltip', () => {
+    const item: SidebarItem = { kind: 'workspace', workspace: workspace({ workStatus: 'waitingForCI' }), id: 'a' }
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const badge = row.el.querySelector('.sidebar-work-status-badge')
+    expect(badge).not.toBeNull()
+    expect(badge?.classList.contains('sidebar-work-status-badge--waitingForCI')).toBe(true)
+    expect(badge?.classList.contains('codicon-gear')).toBe(true)
+    expect(badge?.getAttribute('title')).toBe('Waiting for CI')
+  })
+
   it('is focusable via keyboard', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
     const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
@@ -150,6 +166,18 @@ describe('worktreeRow', () => {
     expect(row.el.querySelector('.codicon-files')).not.toBeNull()
     expect(row.el.querySelector('.codicon-git-branch')).toBeNull()
     expect(row.el.querySelector('.name-attention')).not.toBeNull()
+  })
+
+  it('shows the work-status badge on a worktree row too', () => {
+    const item: SidebarItem = {
+      kind: 'worktree',
+      workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a', workStatus: 'workOnItLater' }),
+      id: 'a1',
+    }
+    const row = worktreeRow(item, { selected: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const badge = row.el.querySelector('.sidebar-work-status-badge')
+    expect(badge).not.toBeNull()
+    expect(badge?.classList.contains('sidebar-work-status-badge--workOnItLater')).toBe(true)
   })
 
   it('is focusable via keyboard', () => {

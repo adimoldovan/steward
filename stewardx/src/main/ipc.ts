@@ -5,12 +5,12 @@ import { notARepositoryStatus } from '../shared/gitStatus.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import { parseSessionKey } from '../shared/session.ts'
 import type { SessionKey } from '../shared/session.ts'
-import { applyMutation, validateMutation } from '../shared/workspaceMutate.ts'
+import { applyMutationDetailed, validateMutation } from '../shared/workspaceMutate.ts'
 import { confirmRemoveWorkspace } from './confirmRemoveWorkspace.ts'
 import type { MutateOutcome } from '../shared/workspaceMutate.ts'
 import { expandTilde } from '../shared/workspace.ts'
 import {
-  mutateWorkspaces,
+  mutateWorkspacesDetailed,
   onConfigChanged,
   readCollapsedGroups,
   readColumnRatios,
@@ -48,6 +48,7 @@ import { discard, stage, unstage } from './gitWrite.ts'
 import type { GitDiffResult } from '../shared/gitDiff.ts'
 import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts'
 import { defaultSpawn } from './pty.ts'
+import type { SpawnPty } from './pty.ts'
 import { SessionManager } from './sessions.ts'
 
 function broadcast(channel: string, ...args: unknown[]): void {
@@ -136,16 +137,27 @@ function writeOptions(value: unknown): WriteOptions {
   }
 }
 
-/** Returns the session manager so the app can dispose it on quit. */
-export function registerHandlers(): SessionManager {
+/** Returns the session manager so the app can dispose it on quit. `spawn` is overridable only for tests. */
+export function registerHandlers(spawn: SpawnPty = defaultSpawn): SessionManager {
+  const sessions = new SessionManager(spawn, (state) => broadcast('terminals:state', state))
+  sessions.onData((key, data) => broadcast('terminals:data', key, data))
+  sessions.onExit((key, exitCode) => broadcast('terminals:exit', key, exitCode))
+
   ipcMain.handle('workspaces:read', () => readWorkspacesForRenderer())
   ipcMain.handle('workspaces:gitRepos', () => readGitRepoIDs())
-  ipcMain.handle('workspaces:mutate', (_event, payload: unknown): Promise<MutateOutcome> => {
+  ipcMain.handle('workspaces:mutate', async (_event, payload: unknown): Promise<MutateOutcome> => {
     const mutation = validateMutation(payload)
-    if (mutation === null) return Promise.resolve({ outcome: 'failed', error: 'Invalid workspace mutation payload.' })
+    if (mutation === null) return { outcome: 'failed', error: 'Invalid workspace mutation payload.' }
     // The read-mutate-write itself belongs to `configStore`, which serialises it: two mutations
     // landing together would otherwise both read the same list and the loser's write would vanish.
-    return mutateWorkspaces((list) => applyMutation(list, mutation, toReferenceDate(Date.now())))
+    const result = await mutateWorkspacesDetailed((list) =>
+      applyMutationDetailed(list, mutation, toReferenceDate(Date.now())),
+    )
+    // Only `setWorkspaceSettings` ever sets `changedIDs` — self plus any cascaded worktree children
+    // whose resolved remote command changed (task 7b brief §2, f-243): a session already running
+    // under the old `claudeCommandLine`/`shellCommandLine` is torn down so the next open rebuilds it.
+    for (const id of result.changedIDs ?? []) sessions.evictWorkspace(id)
+    return result.outcome === 'failed' ? { outcome: 'failed', error: result.error } : { outcome: result.outcome }
   })
   // The confirmation lives here, not in the renderer, which has no modal until Task 5c. The id is
   // all the renderer sends: the name and the worktree count the sentence quotes are read here, so
@@ -189,10 +201,6 @@ export function registerHandlers(): SessionManager {
   ipcMain.on('uiState:setOpenFiles', (_event, workspaceID: unknown, snapshot: unknown) => {
     if (typeof workspaceID === 'string') writeOpenFiles(workspaceID, snapshot)
   })
-
-  const sessions = new SessionManager(defaultSpawn, (state) => broadcast('terminals:state', state))
-  sessions.onData((key, data) => broadcast('terminals:data', key, data))
-  sessions.onExit((key, exitCode) => broadcast('terminals:exit', key, exitCode))
 
   ipcMain.handle('terminals:open', async (_event, workspaceID: unknown) => {
     if (typeof workspaceID !== 'string') return

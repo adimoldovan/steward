@@ -208,6 +208,22 @@ export class SessionManager {
     return session.panes[parsed.pane].pty !== null
   }
 
+  /**
+   * Kills both panes and drops the `Session` record entirely, so the next `open()` rebuilds it from
+   * a fresh `Workspace` — how a `setWorkspaceSettings` mutation makes a changed `remoteCommand` or
+   * `claudeCommand` take effect on a session that is already running (survey-settings §6 item 3,
+   * f-243): `open()` is a no-op while a record for the id still exists, and `claudeCommandLine`/
+   * `shellCommandLine` are only ever resolved from the cached `Workspace`. A no-op for an id with no
+   * open session. Does not reopen — the caller decides whether the workspace is worth resuming now.
+   */
+  evictWorkspace(workspaceID: string): void {
+    const session = this.sessions.get(workspaceID)
+    if (session === undefined) return
+    for (const pane of PANES) this.killPane(session.panes[pane])
+    this.sessions.delete(workspaceID)
+    this.publishIfChanged()
+  }
+
   setForeground(workspaceID: string | null): void {
     this.foreground = workspaceID
     if (workspaceID !== null) this.attention.delete(workspaceID)

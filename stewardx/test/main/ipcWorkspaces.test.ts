@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toReferenceDate } from '../../src/shared/configFile.ts'
 import type { MutateOutcome } from '../../src/shared/workspaceMutate.ts'
+import type { PtyLike, SpawnPty } from '../../src/main/pty.ts'
 
 /**
  * `workspaces:mutate` and the `config:changed` broadcast, split out of `ipc.test.ts` (as
@@ -35,6 +36,29 @@ vi.mock('electron', () => ({
   dialog,
 }))
 
+/** A no-op fake, same shape as `sessions.test.ts`'s: eviction tests only need `kill()` observed. */
+class FakePty implements PtyLike {
+  killed = false
+  constructor(readonly pid: number) {}
+  onData(): void {}
+  onExit(): void {}
+  write(): void {}
+  writeBinary(): void {}
+  resize(): void {}
+  kill(): void {
+    this.killed = true
+  }
+}
+
+let recordedPtys: FakePty[]
+function fakeSpawn(): SpawnPty {
+  return () => {
+    const pty = new FakePty(1000 + recordedPtys.length)
+    recordedPtys.push(pty)
+    return pty
+  }
+}
+
 let home: string
 let stewardDir: string
 let stewardxDir: string
@@ -55,8 +79,11 @@ beforeEach(async () => {
   windows.length = 0
   dialog.showMessageBox.mockReset()
   dialog.showMessageBox.mockResolvedValue({ response: 1 })
+  recordedPtys = []
   const { registerHandlers } = await import('../../src/main/ipc.ts')
-  registerHandlers()
+  // A fake spawn throughout this file, not just the eviction describe block: `defaultSpawn` would
+  // otherwise spawn a real pty the moment any test opened a terminal.
+  registerHandlers(fakeSpawn())
 })
 
 afterEach(async () => {
@@ -86,6 +113,10 @@ function mutate(payload: unknown): Promise<MutateOutcome> {
 
 function confirmRemove(id: unknown): Promise<boolean> {
   return handlers.get('workspaces:confirmRemove')!({}, id) as Promise<boolean>
+}
+
+function openWorkspace(id: string): Promise<void> {
+  return handlers.get('terminals:open')!({}, id) as Promise<void>
 }
 
 function fakeWindow(): FakeWindow {
@@ -164,6 +195,77 @@ describe('workspaces:mutate', () => {
     expect(outcome).toEqual({ outcome: 'written' })
     const onDisk = JSON.parse(await readWorkspacesFile()) as { workspaces: Array<{ archivedAt: number }> }
     expect(onDisk.workspaces[0]?.archivedAt).toBe(toReferenceDate(fixedMillis))
+  })
+})
+
+// Task 7b brief §2, f-243: a `setWorkspaceSettings` write must not leave a session running under
+// the command line its old `remoteCommand`/`claudeCommand` resolved to.
+describe('session eviction after setWorkspaceSettings', () => {
+  // MUTATION 1: evicting only `mutation.id` (dropping the loop over `changedIDs`) leaves the
+  // child's ptys alive here, so its second open stays a no-op and this stays at 4.
+  it('evicts every changed id, not only the mutation\'s own id', async () => {
+    const parentPath = join(home, 'a')
+    const childPath = join(home, 'a', 'a1')
+    await mkdir(childPath, { recursive: true })
+    await writeWorkspacesFile([
+      { id: 'a', name: 'Alpha', path: parentPath, remoteCommand: 'orb -m old' },
+      { id: 'a1', name: 'Child', path: childPath, parentID: 'a', remoteCommand: null },
+    ])
+    await openWorkspace('a')
+    await openWorkspace('a1')
+    expect(recordedPtys).toHaveLength(4)
+
+    const outcome = await mutate({
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: null, remoteCommand: 'orb -m new' },
+    })
+    expect(outcome).toEqual({ outcome: 'written' })
+    expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
+
+    // Both evicted sessions rebuild fresh, so both spawn again — a stale one would stay a no-op.
+    await openWorkspace('a')
+    await openWorkspace('a1')
+    expect(recordedPtys).toHaveLength(8)
+  })
+
+  // MUTATION 2: making the eviction call a no-op entirely (writing the config but never calling
+  // `sessions.evictWorkspace`) leaves the old ptys alive and unkilled, so the reopen below is a
+  // no-op too and this stays at 2.
+  //
+  // `changedIDs` (`setWorkspaceSettings`) tracks the *resolved remote command*, not `claudeCommand`
+  // — so the settings patch here has to move `remoteCommand` for this session to be evicted at all.
+  it('evicts the changed session itself, so a reopen rebuilds it rather than resuming the old one', async () => {
+    const path = join(home, 'a')
+    await mkdir(path, { recursive: true })
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path, remoteCommand: null }])
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(2)
+
+    const outcome = await mutate({
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm' },
+    })
+    expect(outcome).toEqual({ outcome: 'written' })
+    expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
+
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(4)
+  })
+
+  it('evicts nothing for a mutation that never sets changedIDs', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: join(home, 'a') }])
+    await mkdir(join(home, 'a'), { recursive: true })
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(2)
+
+    await mutate({ op: 'rename', id: 'a', name: 'Renamed' })
+
+    expect(recordedPtys.every((pty) => !pty.killed)).toBe(true)
+    // Still open: a second open is a no-op, so no new ptys are spawned.
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(2)
   })
 })
 

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { parseConfig, serializeConfig, type ConfigDocument } from '../shared/configFile.ts'
 import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
 import type { Tab, TabsSnapshot } from '../shared/fileTabs.ts'
-import type { MutateOutcome } from '../shared/workspaceMutate.ts'
+import type { MutateOutcome, MutationResult } from '../shared/workspaceMutate.ts'
 import type { Workspace } from '../shared/workspace.ts'
 import { expandTilde, isArchived } from '../shared/workspace.ts'
 import { configDir, stewardConfigDir } from './paths.ts'
@@ -152,6 +152,25 @@ export function mutateWorkspaces(
     if (mutated === null) return { outcome: 'refused' }
     const written = await writeWorkspacesUnqueued(mutated)
     return written.ok ? { outcome: 'written' } : { outcome: 'failed', error: written.error }
+  })
+}
+
+/**
+ * Like `mutateWorkspaces`, but for `applyMutationDetailed`: it carries `changedIDs` through so
+ * `ipc.ts`'s `workspaces:mutate` handler can evict the sessions of a `setWorkspaceSettings`
+ * mutation's changed ids (`sessions.ts`'s `evictWorkspace`) without a second read-mutate-write path
+ * (P5-R18) — the queued sequence stays exactly `mutateWorkspaces`'s.
+ */
+export function mutateWorkspacesDetailed(
+  apply: (list: readonly Workspace[]) => MutationResult | null,
+): Promise<MutateOutcome & { changedIDs?: string[] }> {
+  return configQueue.run(async () => {
+    const current = await readWorkspaces()
+    if (!current.ok) return { outcome: 'failed', error: current.error }
+    const mutated = apply(current.workspaces)
+    if (mutated === null) return { outcome: 'refused' }
+    const written = await writeWorkspacesUnqueued(mutated.list)
+    return written.ok ? { outcome: 'written', changedIDs: mutated.changedIDs } : { outcome: 'failed', error: written.error }
   })
 }
 

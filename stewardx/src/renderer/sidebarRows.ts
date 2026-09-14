@@ -1,7 +1,21 @@
 import { h, onlyMouse, type View } from './dom.ts'
 import type { SidebarItem } from '../shared/sidebarItems.ts'
-import type { NameStyle } from '../shared/status.ts'
+import { WORK_STATUS_ICON, WORK_STATUS_LABEL, type NameStyle } from '../shared/status.ts'
+import type { WorkStatus } from '../shared/workspace.ts'
 import { worktreeLabels } from '../shared/worktreeLabels.ts'
+
+/**
+ * The row's work-status marker (survey §3, f-199): a small tinted glyph, not a name color — a third
+ * name color would collide with the running/attention channel `nameStyle` already owns. `null` for
+ * no status, so `h`'s child filter drops it outright rather than rendering an empty node.
+ */
+function workStatusBadge(status: WorkStatus | null): HTMLElement | null {
+  if (status === null) return null
+  return h('i', {
+    class: `codicon codicon-${WORK_STATUS_ICON[status]} sidebar-work-status-badge sidebar-work-status-badge--${status}`,
+    title: WORK_STATUS_LABEL[status],
+  })
+}
 
 function basicView(el: HTMLElement): View {
   return { el, dispose: () => el.remove() }
@@ -79,6 +93,7 @@ export function workspaceRow(
       'div',
       { class: 'sidebar-row__main' },
       h('span', { class: `sidebar-name name-${options.style}` }, item.workspace.name),
+      workStatusBadge(item.workspace.workStatus),
       options.isGitRepo ? h('i', { class: 'codicon codicon-source-control sidebar-git-badge' }) : null,
     ),
     h('div', { class: 'sidebar-path' }, item.workspace.displayPath ?? item.workspace.path),
@@ -114,6 +129,7 @@ export function worktreeRow(
       { class: 'sidebar-row__main' },
       h('i', { class: `codicon codicon-${icon} sidebar-row__icon` }),
       h('span', { class: `sidebar-name name-${options.style}` }, labels.primary),
+      workStatusBadge(item.workspace.workStatus),
     ),
   )
   return basicView(el)
