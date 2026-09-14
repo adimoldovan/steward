@@ -454,7 +454,20 @@ export class SidebarView implements View {
     const workspace = this.workspaces.find((candidate) => candidate.id === this.selection)
     if (workspace === undefined) return
     const center = { clientX: window.innerWidth / 2, clientY: window.innerHeight / 2 }
-    this.openSettings(workspace, new MouseEvent('contextmenu', center))
+    this.openSettingsForWorkspace(workspace, new MouseEvent('contextmenu', center))
+  }
+
+  /** The command bar's "+" (task 10b): the same settings prompt a row's own Settings… menu item
+   * and File ▸ Workspace Settings… open, positioned at `event` instead of a row's click or the
+   * window center. */
+  openSettingsForWorkspace(workspace: Workspace, event: MouseEvent): void {
+    this.openSettings(workspace, event)
+  }
+
+  /** The command bar's "+" is disabled while this is false (task 10b) — the same read `canMutate`
+   * already answers for every mutating sidebar affordance (P5-R10/P5-R19). */
+  get canMutateNow(): boolean {
+    return this.canMutate
   }
 
   private openSettings(workspace: Workspace, event: MouseEvent): void {

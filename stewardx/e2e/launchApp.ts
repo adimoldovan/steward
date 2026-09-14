@@ -43,7 +43,21 @@ const FIXTURE: readonly FixtureShape[] = [
     plainWorktree: false,
     commands: [{ name: 'Print Marker', command: 'echo PALETTE-MARKER', shortcut: null }],
   },
-  { id: 'beta1', name: 'billing-api', dir: 'billing-api', parentID: null, group: 'Beta', archivedAt: null, plainWorktree: false },
+  {
+    id: 'beta1',
+    name: 'billing-api',
+    dir: 'billing-api',
+    parentID: null,
+    group: 'Beta',
+    archivedAt: null,
+    plainWorktree: false,
+    // task 10b's own fixture commands: one on a plain shortcut, and one on ⇧⌘K, which used to also
+    // open the command palette (the task 9b defect the shortcut dispatcher's ⌘K fix closes).
+    commands: [
+      { name: 'Print Shortcut Marker', command: 'echo SHORTCUT-MARKER', shortcut: 'cmd+shift+9' },
+      { name: 'Print ShiftCmdK Marker', command: 'echo SHIFTCMDK-MARKER', shortcut: 'cmd+shift+k' },
+    ],
+  },
   { id: 'lonely', name: 'scratch', dir: 'scratch', parentID: null, group: null, archivedAt: null, plainWorktree: false },
   { id: 'alpha2', name: 'docs-site', dir: 'docs-site', parentID: null, group: 'Alpha', archivedAt: null, plainWorktree: false },
   { id: 'alpha2-w1', name: 'fix-nav', dir: 'wt-fix-nav', parentID: 'alpha2', group: null, archivedAt: null, plainWorktree: false },

@@ -1,19 +1,38 @@
+import { commandList } from '../shared/workspace.ts'
+import { sessionKey, type PaneKind } from '../shared/session.ts'
+import type { Workspace } from '../shared/workspace.ts'
+import { CommandBarView } from './commandBar.ts'
 import { h, type View } from './dom.ts'
 import { SplitterView } from './splitter.ts'
 import { TerminalPaneView } from './terminalPane.ts'
-import { sessionKey, type PaneKind } from '../shared/session.ts'
-import type { Workspace } from '../shared/workspace.ts'
+import { runWorkspaceCommand } from './workspaceCommand.ts'
 
 const DEFAULT_RATIO = 0.5
+
+export interface WorkspacePanesOptions {
+  /** Opens the workspace settings prompt (task 10a) for the command bar's "+" — the same overlay
+   * a row's own Settings… menu item opens (`SidebarView.openSettingsForWorkspace`). */
+  readonly onOpenSettings: (workspace: Workspace, event: MouseEvent) => void
+  /** Whether the config currently parses — `SidebarView.canMutateNow`, read fresh on every show()
+   * rather than cached, so the bar's "+" agrees with the sidebar's own mutating affordances. */
+  readonly canMutate: () => boolean
+}
 
 /**
  * The detail side of the window: claude over shell for the selected workspace. Both xterm views
  * are thrown away on every switch and the ptys behind them are not — twelve warm workspaces is
  * twenty-four ptys, which are cheap, and twenty-four xterm instances, which are not.
+ *
+ * The command bar (#29/#90, task 10b) sits above the shell terminal, inside the splitter's shell
+ * side, rather than as a third pane (P5-R58): `SplitterView` takes exactly two children, and the
+ * bar is a fixed-height header the shell side owns, not a pane the splitter resizes. The saved
+ * ratio still divides claude against the shell side as a whole — bar included — same as it did
+ * against the bare shell terminal before this task.
  */
 export class WorkspacePanesView implements View {
   readonly el = h('div', { class: 'workspace-panes' })
   private panes: Record<PaneKind, TerminalPaneView> | null = null
+  private commandBar: CommandBarView | null = null
   private splitter: SplitterView | null = null
   private emptyEl: HTMLElement | null = null
   private workspaceID: string | null = null
@@ -21,7 +40,7 @@ export class WorkspacePanesView implements View {
   private ratio = DEFAULT_RATIO
   private readonly disposers: Array<() => void> = []
 
-  constructor() {
+  constructor(private readonly options: WorkspacePanesOptions) {
     window.addEventListener('blur', this.onWindowBlur)
     window.addEventListener('focus', this.onWindowFocus)
     this.disposers.push(
@@ -47,7 +66,13 @@ export class WorkspacePanesView implements View {
     const claude = new TerminalPaneView(sessionKey(workspace.id, 'claude'))
     const shell = new TerminalPaneView(sessionKey(workspace.id, 'shell'))
     this.panes = { claude, shell }
-    this.splitter = new SplitterView(claude.el, shell.el, this.ratio, (ratio) => this.saveRatio(ratio))
+    const commandBar = new CommandBarView(commandList(workspace), {
+      onRun: (command) => runWorkspaceCommand(workspace, command),
+      onOpenSettings: this.options.canMutate() ? (event) => this.options.onOpenSettings(workspace, event) : null,
+    })
+    this.commandBar = commandBar
+    const shellSideEl = h('div', { class: 'workspace-panes__shell-side' }, commandBar.el, shell.el)
+    this.splitter = new SplitterView(claude.el, shellSideEl, this.ratio, (ratio) => this.saveRatio(ratio))
     this.el.append(this.splitter.el)
     // Mounted before the session round trip, so the panes draw and take focus straight away.
     claude.mount()
@@ -103,6 +128,8 @@ export class WorkspacePanesView implements View {
       this.panes.shell.dispose()
       this.panes = null
     }
+    this.commandBar?.dispose()
+    this.commandBar = null
     this.splitter?.dispose()
     this.splitter = null
     this.emptyEl?.remove()

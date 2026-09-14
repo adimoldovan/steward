@@ -1,6 +1,7 @@
 import { h } from './dom.ts'
 import { ArchivedWorktreesView } from './archivedList.ts'
 import { openCommandPalette } from './commandPalette.ts'
+import { bindCommandShortcuts, isBareCommandKeydown } from './commandShortcuts.ts'
 import { DiffEditorView } from './diffEditor.ts'
 import { createMonacoBuffer, EditorView } from './editor.ts'
 import { GitRepoIDStore } from './gitRepoIDs.ts'
@@ -16,7 +17,13 @@ import './changedFiles.css'
 import './viewer.css'
 import './commandPalette.css'
 
-const panes = new WorkspacePanesView()
+const panes = new WorkspacePanesView({
+  // `sidebar` is declared below — safe to close over here since these only run on a later click,
+  // well after module init has finished assigning it (panes has to exist first: `columns` takes
+  // it as `terminals`, and `sidebar`'s own `onSelect` drives `columns`).
+  onOpenSettings: (workspace, event) => sidebar.openSettingsForWorkspace(workspace, event),
+  canMutate: () => sidebar.canMutateNow,
+})
 // One shared answer for the sidebar's git badge and the changed-files pane's mount decision
 // (ruling P4-R7) — never disposed, on par with `panes`/`columns`/`sidebar` below: all live for the
 // app's lifetime, with no top-level teardown.
@@ -75,12 +82,15 @@ document.getElementById('root')!.append(h('div', { class: 'app-layout' }, sideba
 
 // ⌘K toggles the command palette — closed when open, otherwise opened for the selected workspace
 // (#87). Capture phase, like `archivedList.ts`'s own Escape listener, so it reaches this before a
-// focused terminal's own keydown handling does.
+// focused terminal's own keydown handling does. Bare ⌘K only (`isBareCommandKeydown`): a workspace
+// command can never be bound to bare ⌘K itself (`BARE_COMMAND_RESERVED_KEYS` reserves it), but
+// ⇧⌘K is a legal command shortcut, and this used to open the palette on top of running it (task 9b
+// defect, closed here).
 let closePalette: (() => void) | null = null
 document.addEventListener(
   'keydown',
   (event) => {
-    if (!event.metaKey || event.key.toLowerCase() !== 'k') return
+    if (!isBareCommandKeydown(event, 'k')) return
     event.preventDefault()
     if (closePalette !== null) {
       closePalette()
@@ -96,3 +106,7 @@ document.addEventListener(
   },
   true,
 )
+
+// One document-capture listener for every workspace command's keyboard shortcut (task 8/10b),
+// bound the same way as ⌘K above.
+bindCommandShortcuts(() => selectedWorkspace)

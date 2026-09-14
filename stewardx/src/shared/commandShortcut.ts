@@ -58,7 +58,8 @@ function modifiersEqual(a: Modifiers, b: Modifiers): boolean {
   return a.control === b.control && a.option === b.option && a.shift === b.shift && a.command === b.command
 }
 
-function isBareCommand(modifiers: Modifiers): boolean {
+/** Exported for `commandShortcuts.ts`'s ⌘K/bare-shortcut collision check (R33's same rule). */
+export function isBareCommand(modifiers: Modifiers): boolean {
   return modifiers.command && !modifiers.control && !modifiers.option && !modifiers.shift
 }
 

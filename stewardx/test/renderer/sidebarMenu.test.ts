@@ -640,6 +640,38 @@ describe('Settings…', () => {
   })
 })
 
+// task 10b: the command bar's "+" goes through these two — the same settings prompt and the same
+// parse-state read the row's own Settings… item and the sidebar banner already use, so the bar
+// invents no second notion of "unparseable".
+describe('openSettingsForWorkspace and canMutateNow', () => {
+  it('opens the same settings prompt as the row menu, positioned at the given event', async () => {
+    const ws = workspace()
+    const sidebar = await sidebarFor([ws])
+
+    sidebar.openSettingsForWorkspace(ws, new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 40, clientY: 50 }))
+
+    expect(document.querySelector('.settings-prompt')).not.toBeNull()
+    sidebar.dispose()
+  })
+
+  it('is true after a read that parses, false after one that does not', async () => {
+    const sidebar = await sidebarFor([workspace()])
+    expect(sidebar.canMutateNow).toBe(true)
+
+    vi.stubGlobal('stewardx', {
+      ...window.stewardx,
+      workspaces: {
+        ...window.stewardx.workspaces,
+        read: () => Promise.resolve({ ok: false as const, error: 'Could not read workspaces.json: boom' }),
+      },
+    })
+    await sidebar.load()
+
+    expect(sidebar.canMutateNow).toBe(false)
+    sidebar.dispose()
+  })
+})
+
 describe('Remove from StewardX…', () => {
   it('sends nothing when the confirmation is cancelled', async () => {
     const sidebar = await sidebarFor([workspace()])

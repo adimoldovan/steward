@@ -1,10 +1,9 @@
-import { commandRoot, rootedCommand } from '../shared/commandLine.ts'
 import { display as shortcutDisplay, parsedShortcut } from '../shared/commandShortcut.ts'
 import { results as paletteResults, type PaletteFileMatch, type PaletteResults } from '../shared/commandPalette.ts'
 import { iconFor } from '../shared/fileTree.ts'
-import { sessionKey } from '../shared/session.ts'
 import { commandList, type Workspace, type WorkspaceCommand } from '../shared/workspace.ts'
 import { h } from './dom.ts'
+import { runWorkspaceCommand } from './workspaceCommand.ts'
 
 /** Matches `resultsHeight`'s cap in `CommandPaletteView.swift` (`maxResultsHeight`). */
 const MAX_RESULTS_HEIGHT_PX = 360
@@ -26,12 +25,6 @@ function rows(results: PaletteResults): Row[] {
     ...results.commands.map((command): Row => ({ kind: 'command', command })),
     ...results.files.map((file): Row => ({ kind: 'file', file })),
   ]
-}
-
-function runInShell(workspace: Workspace, command: WorkspaceCommand): void {
-  const root = commandRoot(workspace.remoteCommand, workspace.path)
-  const line = rootedCommand(command.command, root)
-  window.stewardx.terminals.write(sessionKey(workspace.id, 'shell'), `${line}\n`)
 }
 
 /**
@@ -64,7 +57,7 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
   const currentResults = (): PaletteResults => paletteResults(query, commandList(workspace), files)
 
   const activate = (row: Row): void => {
-    if (row.kind === 'command') runInShell(workspace, row.command)
+    if (row.kind === 'command') runWorkspaceCommand(workspace, row.command)
     else options.onOpenFile(row.file.path)
     close()
   }
