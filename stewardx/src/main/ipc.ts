@@ -105,21 +105,17 @@ function isGitFileStatus(value: unknown): value is GitFileStatus {
  * The workspace root every file operation is confined to, resolved here rather than accepted from
  * the renderer: a root the renderer could name is a boundary it could move.
  */
-async function workspaceRoot(workspaceID: unknown): Promise<string | null> {
-  if (typeof workspaceID !== 'string') return null
-  const result = await readWorkspaces()
-  if (!result.ok) return null
-  const workspace = result.workspaces.find((candidate) => candidate.id === workspaceID)
-  return workspace === undefined ? null : expandTilde(workspace.path, homedir())
-}
-
-/** Like `workspaceRoot`, plus the workspace's name — for the one message that quotes it. */
+/** The one lookup; `workspaceRoot` below is the common case that doesn't need the name too. */
 async function workspaceRootAndName(workspaceID: unknown): Promise<{ root: string; name: string } | null> {
   if (typeof workspaceID !== 'string') return null
   const result = await readWorkspaces()
   if (!result.ok) return null
   const workspace = result.workspaces.find((candidate) => candidate.id === workspaceID)
   return workspace === undefined ? null : { root: expandTilde(workspace.path, homedir()), name: workspace.name }
+}
+
+async function workspaceRoot(workspaceID: unknown): Promise<string | null> {
+  return (await workspaceRootAndName(workspaceID))?.root ?? null
 }
 
 /**
@@ -383,25 +379,27 @@ export function registerHandlers(
       if (root !== null && (await isContained(root, path))) shell.showItemInFolder(path)
     })()
   })
-  // The three toolbar-pill actions Steward has and StewardX doesn't (no toolbar): fire-and-forget,
-  // a failure reported from main via `dialog.showMessageBox` (ruling P5-R71), never through
-  // `runGit`/the activity log (ruling P5-R67/P5-R72) — these pass no attribution directory.
-  ipcMain.on('external:openInVSCode', (_event, workspaceID: unknown) => {
-    void (async () => {
-      const root = await workspaceRoot(workspaceID)
-      if (root === null) return
-      const message = await launchers.openInVSCode(root)
-      if (message !== null) await showExternalAppFailure(dialog, BrowserWindow.getAllWindows()[0], message)
-    })()
-  })
-  ipcMain.on('external:openInITerm', (_event, workspaceID: unknown) => {
-    void (async () => {
-      const root = await workspaceRoot(workspaceID)
-      if (root === null) return
-      const message = await launchers.openInITerm(root)
-      if (message !== null) await showExternalAppFailure(dialog, BrowserWindow.getAllWindows()[0], message)
-    })()
-  })
+  // The three sidebar-row "jump out to another app" actions Steward puts in its toolbar and
+  // StewardX puts in the row menu instead (no toolbar): fire-and-forget, a failure reported from
+  // main via `dialog.showMessageBox` (ruling P5-R71). VS Code and iTerm2 spawn directly and are
+  // never logged (ruling P5-R67): they pass no `attributedTo`, which is what *keeps* a run out of
+  // the Activity pane (`runGit`'s default `attributedTo` is `cwd`, not "off"). Open on GitHub is
+  // the opposite: `repoURL` runs `git remote get-url origin` through `runGit` with no override, so
+  // it attributes to its own `cwd` and *is* logged, on purpose (ruling P5-R72).
+  const launchChannels = [
+    ['external:openInVSCode', launchers.openInVSCode],
+    ['external:openInITerm', launchers.openInITerm],
+  ] as const
+  for (const [channel, launch] of launchChannels) {
+    ipcMain.on(channel, (_event, workspaceID: unknown) => {
+      void (async () => {
+        const root = await workspaceRoot(workspaceID)
+        if (root === null) return
+        const message = await launch(root)
+        if (message !== null) await showExternalAppFailure(dialog, BrowserWindow.getAllWindows()[0], message)
+      })()
+    })
+  }
   ipcMain.on('external:openOnGitHub', (_event, workspaceID: unknown) => {
     void (async () => {
       const resolved = await workspaceRootAndName(workspaceID)

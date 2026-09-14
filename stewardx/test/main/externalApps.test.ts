@@ -72,11 +72,15 @@ function fakeChild(): FakeChild {
   return child
 }
 
-function fakeSpawn(): { spawn: Spawn; child: FakeChild; calls: Array<{ file: string; args: string[] }> } {
+function fakeSpawn(): {
+  spawn: Spawn
+  child: FakeChild
+  calls: Array<{ file: string; args: string[]; options: unknown }>
+} {
   const child = fakeChild()
-  const calls: Array<{ file: string; args: string[] }> = []
-  const spawn = ((file: string, args: readonly string[]) => {
-    calls.push({ file, args: [...args] })
+  const calls: Array<{ file: string; args: string[]; options: unknown }> = []
+  const spawn = ((file: string, args: readonly string[], options: unknown) => {
+    calls.push({ file, args: [...args], options })
     return child as unknown as ReturnType<Spawn>
   }) as Spawn
   return { spawn, child, calls }
@@ -92,6 +96,16 @@ describe('openInVSCode / openInITerm', () => {
     const result = openInVSCode('/code/steward', spawn, '/bin/zsh')
     child.emit('close', 0)
     await expect(result).resolves.toBeNull()
+  })
+
+  // F5: `stdio` isn't cosmetic — under `'inherit'` the child's `stderr` would be `null`, so every
+  // failure message would silently degrade to the exit-code fallback regardless of what the
+  // process actually printed.
+  it('spawns with stdin null, stdout discarded, and stderr captured', () => {
+    const { spawn, calls, child } = fakeSpawn()
+    void openInVSCode('/code/steward', spawn, '/bin/zsh')
+    child.emit('close', 0)
+    expect(calls[0]?.options).toEqual({ stdio: ['ignore', 'ignore', 'pipe'] })
   })
 
   it('reports the launcher failure message for a non-zero exit, using captured stderr', async () => {
@@ -122,6 +136,15 @@ describe('openInVSCode / openInITerm', () => {
     expect(child.kill).toHaveBeenCalledWith('SIGTERM')
   })
 
+  // F10: `close` hands a `null` code when the child died on a signal rather than exiting — must
+  // never fall back to `exitCode ?? 0`, which would read as "exit code 0" (a false success).
+  it('reports a distinct message, not "exit code 0", when the process dies on a signal', async () => {
+    const { spawn, child } = fakeSpawn()
+    const result = openInVSCode('/code/steward', spawn, '/bin/zsh')
+    child.emit('close', null)
+    await expect(result).resolves.toBe("Couldn't open VS Code: it exited without a status.")
+  })
+
   it('does not also resolve on a close that arrives after the timeout already settled it', async () => {
     vi.useFakeTimers()
     const { spawn, child } = fakeSpawn()
@@ -131,7 +154,7 @@ describe('openInVSCode / openInITerm', () => {
     await expect(result).resolves.toBe("Couldn't open VS Code: it didn't respond within 20 seconds.")
   })
 
-  it('defaults the shell from $SHELL, falling back to /bin/zsh', async () => {
+  it('uses $SHELL when it is set', async () => {
     const originalShell = process.env.SHELL
     process.env.SHELL = '/bin/fish'
     try {
@@ -145,12 +168,38 @@ describe('openInVSCode / openInITerm', () => {
       else process.env.SHELL = originalShell
     }
   })
+
+  // F3: the previous version of this test only ever set $SHELL, so the `?? '/bin/zsh'` half of
+  // the default was never exercised. MUTATION: changing the fallback to `/bin/bash` left the
+  // whole suite green until this case was added.
+  it('falls back to /bin/zsh when $SHELL is unset', async () => {
+    const originalShell = process.env.SHELL
+    delete process.env.SHELL
+    try {
+      const { spawn, calls, child } = fakeSpawn()
+      const result = openInVSCode('/code/steward', spawn)
+      child.emit('close', 0)
+      await result
+      expect(calls[0]?.file).toBe('/bin/zsh')
+    } finally {
+      if (originalShell === undefined) delete process.env.SHELL
+      else process.env.SHELL = originalShell
+    }
+  })
 })
 
 describe('isOpenableWebURL', () => {
-  it('accepts http and https, case-insensitively', () => {
+  it('accepts http and https', () => {
     expect(isOpenableWebURL('http://example.com')).toBe(true)
     expect(isOpenableWebURL('https://example.com')).toBe(true)
+  })
+
+  // F8: does NOT pin the explicit `.toLowerCase()` call in `isOpenableWebURL` — WHATWG `URL`
+  // already lowercases `protocol` (`new URL('HTTPS://x').protocol === 'https:'`), so this passes
+  // whether or not that call is there. It's kept as a regression guard and for parity with the
+  // Swift (`url.scheme?.lowercased()`, needed there because Foundation preserves case), not as
+  // evidence that the explicit lowercasing in this file does anything.
+  it('is not tripped up by an uppercase scheme (the platform lowercases it, not this file)', () => {
     expect(isOpenableWebURL('HTTPS://example.com')).toBe(true)
   })
 
@@ -164,6 +213,10 @@ describe('isOpenableWebURL', () => {
 })
 
 describe('openWebURL', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   it('opens an allowed URL', () => {
     const openExternal = vi.fn(() => Promise.resolve())
     openWebURL('https://github.com/a/b', openExternal)
@@ -176,5 +229,15 @@ describe('openWebURL', () => {
     const openExternal = vi.fn(() => Promise.resolve())
     openWebURL('file:///etc/passwd', openExternal)
     expect(openExternal).not.toHaveBeenCalled()
+  })
+
+  // F11: `openExternal` returns a promise that can reject (no registered handler for the URL) —
+  // must not be left as an unhandled rejection, the same as `copyToClipboard`'s handling.
+  it('logs a warning rather than leaving an openExternal rejection unhandled', async () => {
+    const openExternal = vi.fn(() => Promise.reject(new Error('denied')))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    openWebURL('https://github.com/a/b', openExternal)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(warn).toHaveBeenCalled()
   })
 })

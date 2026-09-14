@@ -361,6 +361,27 @@ describe('a failed read', () => {
     expect(menuEntries()).toEqual(['Open in VS Code', 'Open in iTerm2', '—', 'Copy Path', 'Reveal in Finder'])
     sidebar.dispose()
   })
+
+  // F4: every fixture above has an empty git-repo set, so `Open on GitHub`'s absence there is
+  // explained by "not a git repo" as much as by "not read-only" — nothing tells the two reasons
+  // apart. MUTATION: gating `externalAppEntries` on `isGitRepo && canMutate` (instead of
+  // `isGitRepo` alone) leaves every fixture above green; only a failed read on a *git* row catches it.
+  it('still offers Open on GitHub — a read-only item — on a git-repo row after a failed read', async () => {
+    const sidebar = await sidebarFor([workspace()], ['a'])
+    await failNextRead(sidebar)
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+
+    expect(menuEntries()).toEqual([
+      'Open on GitHub',
+      'Open in VS Code',
+      'Open in iTerm2',
+      '—',
+      'Copy Path',
+      'Reveal in Finder',
+    ])
+    sidebar.dispose()
+  })
 })
 
 describe('the Group submenu', () => {

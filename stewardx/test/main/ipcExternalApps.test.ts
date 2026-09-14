@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { activityKey, activityLog } from '../../src/main/activityLog.ts'
 
 type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 interface FakeWindow {
@@ -10,11 +11,12 @@ interface FakeWindow {
   webContents: { send: ReturnType<typeof vi.fn> }
 }
 
-const { handlers, windows, dialog, shell } = vi.hoisted(() => ({
+const { handlers, windows, dialog, shell, openWebURLSpy } = vi.hoisted(() => ({
   handlers: new Map<string, IpcHandler>(),
   windows: [] as FakeWindow[],
   dialog: { showMessageBox: vi.fn().mockResolvedValue({ response: 0 }) },
   shell: { showItemInFolder: vi.fn(), trashItem: vi.fn(), openExternal: vi.fn(() => Promise.resolve()) },
+  openWebURLSpy: vi.fn(),
 }))
 
 // Never a real `code`/`open`/`git`-launching process: `electron` is fully mocked (so no window or
@@ -28,6 +30,20 @@ vi.mock('electron', () => ({
   shell,
   dialog,
 }))
+
+// F6: proves the GitHub handler goes *through* `openWebURL` (and so its scheme allowlist) rather
+// than calling `shell.openExternal` directly — real behavior is otherwise identical for the
+// always-https URLs `parseRemote` produces, so only a spy on the real function distinguishes them.
+vi.mock('../../src/main/externalApps.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/main/externalApps.ts')>()
+  return {
+    ...actual,
+    openWebURL: (url: string, openExternal: (target: string) => Promise<void>) => {
+      openWebURLSpy(url, openExternal)
+      return actual.openWebURL(url, openExternal)
+    },
+  }
+})
 
 const { registerHandlers } = await import('../../src/main/ipc.ts')
 
@@ -50,8 +66,10 @@ beforeEach(async () => {
   windows.length = 0
   dialog.showMessageBox.mockClear()
   shell.openExternal.mockClear()
+  openWebURLSpy.mockClear()
   launchers.openInVSCode.mockReset()
   launchers.openInITerm.mockReset()
+  activityLog.removeAll()
   registerHandlers(undefined, undefined, launchers)
 })
 
@@ -92,6 +110,19 @@ describe('external:openInVSCode / external:openInITerm', () => {
     expect(dialog.showMessageBox).not.toHaveBeenCalled()
   })
 
+  // F1 (the launch half of ruling P5-R67/P5-R72): neither launcher may reach the activity log.
+  // MUTATION: adding `await runGit(['--version'], root)` to the handler — a real defect the brief
+  // names by name — leaves every other assertion in this file green; only this one catches it.
+  it('never files an activity-log entry for a VS Code launch', async () => {
+    await writeWorkspaces([{ id: 'w1', name: 'project', path: '/code/project' }])
+    launchers.openInVSCode.mockResolvedValue(null)
+
+    handlers.get('external:openInVSCode')!({}, 'w1')
+    await waitUntil(() => launchers.openInVSCode.mock.calls.length > 0)
+
+    expect(activityLog.entries(activityKey('/code/project'))).toEqual([])
+  })
+
   // MUTATION: swallowing the launcher's returned message (never checking it against null) leaves
   // a launch failure silent instead of surfaced through the dialog.
   it('shows the launcher failure through the dialog, not back to the renderer', async () => {
@@ -128,6 +159,27 @@ describe('external:openOnGitHub', () => {
 
     expect(shell.openExternal).toHaveBeenCalledWith('https://github.com/a8c/steward')
     expect(dialog.showMessageBox).not.toHaveBeenCalled()
+
+    // F6: the IPC handler must go through `openWebURL`'s allowlist, not call
+    // `shell.openExternal` directly — real behavior is identical for this always-https URL, so
+    // only the spy on the real function tells the two apart.
+    expect(openWebURLSpy).toHaveBeenCalledWith('https://github.com/a8c/steward', expect.any(Function))
+  })
+
+  // F1 (the logged half of ruling P5-R72): unlike the two launches, Open on GitHub runs through
+  // `runGit` with no `attributedTo` override, so it attributes to its own `cwd` and is logged.
+  // MUTATION: rewriting `repoURL` to shell out directly (bypassing `runGit`) leaves every other
+  // assertion in this file green; only this one catches it.
+  it('files the git remote get-url origin run in the activity log', async () => {
+    await writeWorkspaces([{ id: 'w1', name: 'project', path: home }])
+    execFileSync('/usr/bin/git', ['init', '--quiet'], { cwd: home })
+    execFileSync('/usr/bin/git', ['remote', 'add', 'origin', 'git@github.com:a8c/steward.git'], { cwd: home })
+
+    handlers.get('external:openOnGitHub')!({}, 'w1')
+    await waitUntil(() => shell.openExternal.mock.calls.length > 0)
+
+    const entries = activityLog.entries(activityKey(home))
+    expect(entries.some((entry) => entry.command === 'git remote get-url origin')).toBe(true)
   })
 
   // The exact wording is Steward's own (`WorkspaceListView.swift:1216-1217`) — written out as a

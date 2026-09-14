@@ -47,7 +47,7 @@ function launch(command: LaunchCommand, action: string, spawnFn: Spawn): Promise
       if (settled) return
       settled = true
       child.kill('SIGTERM')
-      resolve(`Couldn't ${action}: it didn't respond within 20 seconds.`)
+      resolve(`Couldn't ${action}: it didn't respond within ${LAUNCH_TIMEOUT_MS / 1000} seconds.`)
     }, LAUNCH_TIMEOUT_MS)
 
     child.stderr?.on('data', (chunk: Buffer) => stderrChunks.push(chunk))
@@ -67,7 +67,13 @@ function launch(command: LaunchCommand, action: string, spawnFn: Spawn): Promise
         resolve(null)
         return
       }
-      resolve(failureMessage(action, Buffer.concat(stderrChunks).toString('utf8'), code ?? 0))
+      // `code` is `null` when the child died on a signal rather than exiting — never a plain
+      // exit-code fallback here, or a signal kill reads as "exit code 0" (a false success).
+      if (code === null) {
+        resolve(`Couldn't ${action}: it exited without a status.`)
+        return
+      }
+      resolve(failureMessage(action, Buffer.concat(stderrChunks).toString('utf8'), code))
     })
   })
 }
@@ -89,7 +95,9 @@ const OPENABLE_SCHEMES = new Set(['http:', 'https:'])
 
 /**
  * Defense-in-depth against a `file://` or custom scheme arriving from decoded CLI output — the
- * only caller today builds its own `https://` URL, but the check stays anyway.
+ * only caller today builds its own `https://` URL, but the check stays anyway. `.toLowerCase()`
+ * is redundant with WHATWG `URL`, which already lowercases `protocol` — kept for parity with the
+ * Swift (`url.scheme?.lowercased()`), not because it changes behavior here.
  */
 export function isOpenableWebURL(url: string): boolean {
   try {
@@ -99,8 +107,14 @@ export function isOpenableWebURL(url: string): boolean {
   }
 }
 
-/** A rejected scheme is silently ignored — there is no sensible UI for "this link looks unsafe". */
+/**
+ * A rejected scheme is silently ignored — there is no sensible UI for "this link looks unsafe".
+ * `openExternal` can reject (no handler registered for the URL); caught and warned, the same as
+ * `copyToClipboard`'s rejection handling, rather than left as an unhandled rejection.
+ */
 export function openWebURL(url: string, openExternal: (url: string) => Promise<void>): void {
   if (!isOpenableWebURL(url)) return
-  void openExternal(url)
+  openExternal(url).catch((error: unknown) => {
+    console.warn(`Could not open ${url}`, error)
+  })
 }

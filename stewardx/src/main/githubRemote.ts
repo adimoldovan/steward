@@ -39,6 +39,10 @@ export function parseRemote(remote: string): string | null {
   }
 
   let path = rawPath
+  // The leading-slash strip is faithful parity with the Swift, not a load-bearing line here: the
+  // empty-component filter below already drops a leading slash's empty first component, so no
+  // input distinguishes stripped from unstripped. The trailing-slash strip below *is* load-bearing
+  // — it is what lets the `.git` suffix check see a `.git` that a trailing slash would otherwise hide.
   if (path.startsWith('/')) path = path.slice(1)
   if (path.endsWith('/')) path = path.slice(0, -1)
   if (path.endsWith('.git')) path = path.slice(0, -4)

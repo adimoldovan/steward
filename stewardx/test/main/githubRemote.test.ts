@@ -32,8 +32,19 @@ describe('parseRemote', () => {
     expect(parseRemote('git@github.example.com:a8c/steward.git')).toBe('https://github.example.com/a8c/steward')
   })
 
-  it('strips a leading and a trailing slash from the path', () => {
+  // F2/F9: a leading slash or a trailing slash alone is masked by the empty-component filter
+  // below (`https://github.com//a8c/steward/` parses the same with or without either strip), so
+  // neither pins anything on its own — both are kept for parity with the Swift. The trailing-slash
+  // strip *is* load-bearing when a `.git` suffix sits behind it: only the strip lets the following
+  // `.endsWith('.git')` check see the suffix at all.
+  it('strips a leading and a trailing slash where neither changes the result (parity, not a pinned rule)', () => {
     expect(parseRemote('https://github.com//a8c/steward/')).toBe('https://github.com/a8c/steward')
+  })
+
+  // MUTATION: dropping the trailing-slash strip leaves `.git` invisible behind the slash, so the
+  // suffix survives into the URL instead of being cut.
+  it('strips a trailing slash that sits after .git, so the .git suffix is still seen and cut', () => {
+    expect(parseRemote('git@github.com:a8c/steward.git/')).toBe('https://github.com/a8c/steward')
   })
 
   // MUTATION: `components.prefix(2)` becoming "join every component" would fold a nested repo
