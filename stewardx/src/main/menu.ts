@@ -69,6 +69,10 @@ export function menuTemplate(
         // sharing ⌘W would show the key twice and let the menu, not the tab set, pick the winner.
         { label: 'Close Tab', accelerator: 'Cmd+W', click: sends('menu:closeTab') },
         { role: 'close', accelerator: 'Shift+Cmd+W' },
+        { type: 'separator' },
+        // No accelerator, like the settings prompt it opens (survey §5): reachable from the
+        // sidebar's right-click, so not worth a key equivalent captured app-wide.
+        { label: 'Workspace Settings…', click: sends('menu:openSettings') },
       ],
     },
     {

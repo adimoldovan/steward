@@ -191,6 +191,7 @@ function stubApi(stubs: Stubs): StewardXApi {
     files: {
       list: (_id, dirPath) =>
         Promise.resolve(tree[dirPath] === undefined ? { kind: 'unavailable' } : { kind: 'ok', entries: tree[dirPath] }),
+      enumerate: () => Promise.resolve([]),
       read: (_id, path) => Promise.resolve({ kind: 'text', text: `body of ${path}`, byteCount: 4 }),
       pathKind: () => Promise.resolve('file'),
       bytes: () => Promise.resolve(null),

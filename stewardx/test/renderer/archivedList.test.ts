@@ -89,6 +89,7 @@ function stubApi(workspaces: Workspace[]): StewardXApi {
     },
     files: {
       list: () => Promise.resolve({ kind: 'ok', entries: [] }),
+      enumerate: () => Promise.resolve([]),
       read: () => Promise.resolve({ kind: 'denied' }),
       pathKind: () => Promise.resolve('missing'),
       bytes: () => Promise.resolve(null),

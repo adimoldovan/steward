@@ -162,6 +162,18 @@ describe('menuTemplate', () => {
     expect(send).toHaveBeenCalledWith('menu:showArchived', undefined, false)
   })
 
+  // Reachable from the sidebar's right-click too (P5-R48), so no accelerator here either.
+  it('offers File ▸ Workspace Settings…, unbound to any key, that sends its channel', () => {
+    const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
+    const item = submenuOf(menuTemplate(send), 'File').find((entry) => entry.label === 'Workspace Settings…')
+
+    expect(item).toBeDefined()
+    expect(item?.accelerator).toBeUndefined()
+
+    invoke(item!)
+    expect(send).toHaveBeenCalledWith('menu:openSettings', undefined, false)
+  })
+
   it('shows the left column and wraps nothing when nothing has been persisted yet', () => {
     const view = submenuOf(menuTemplate(vi.fn()), 'View')
     expect(view.find((item) => item.label === 'Show File Tree')?.checked).toBe(true)

@@ -79,6 +79,7 @@ function stubApi(stubs: Stubs): StewardXApi {
     },
     files: {
       list: () => Promise.resolve({ kind: 'unavailable' }),
+      enumerate: () => Promise.resolve([]),
       read: () => Promise.resolve({ kind: 'denied' }),
       pathKind: () => Promise.resolve('missing'),
       bytes: () => Promise.resolve(null),

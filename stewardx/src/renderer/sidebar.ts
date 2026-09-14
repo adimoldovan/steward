@@ -448,6 +448,15 @@ export class SidebarView implements View {
     )
   }
 
+  /** File ▸ Workspace Settings…: the selected row's own settings prompt, centered rather than
+   * anchored to a click — the menu item carries no position to anchor it to. */
+  openSettingsForSelected(): void {
+    const workspace = this.workspaces.find((candidate) => candidate.id === this.selection)
+    if (workspace === undefined) return
+    const center = { clientX: window.innerWidth / 2, clientY: window.innerHeight / 2 }
+    this.openSettings(workspace, new MouseEvent('contextmenu', center))
+  }
+
   private openSettings(workspace: Workspace, event: MouseEvent): void {
     this.closeCurrentOverlay()
     this.closeOverlay = openSettingsPrompt(event, {

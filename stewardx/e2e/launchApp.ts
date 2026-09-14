@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { PaneKind } from '../src/shared/session.ts'
+import type { WorkspaceCommand } from '../src/shared/workspace.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -23,6 +24,8 @@ interface FixtureShape {
   group: string | null
   archivedAt: number | null
   plainWorktree: boolean
+  /** Absent for every fixture but the one the command palette spec drives. */
+  commands?: WorkspaceCommand[]
 }
 
 /**
@@ -30,7 +33,16 @@ interface FixtureShape {
  * workspace — with real directories underneath, because Phase 2 spawns a login shell in each.
  */
 const FIXTURE: readonly FixtureShape[] = [
-  { id: 'alpha1', name: 'frontend', dir: 'frontend', parentID: null, group: 'Alpha', archivedAt: null, plainWorktree: false },
+  {
+    id: 'alpha1',
+    name: 'frontend',
+    dir: 'frontend',
+    parentID: null,
+    group: 'Alpha',
+    archivedAt: null,
+    plainWorktree: false,
+    commands: [{ name: 'Print Marker', command: 'echo PALETTE-MARKER', shortcut: null }],
+  },
   { id: 'beta1', name: 'billing-api', dir: 'billing-api', parentID: null, group: 'Beta', archivedAt: null, plainWorktree: false },
   { id: 'lonely', name: 'scratch', dir: 'scratch', parentID: null, group: null, archivedAt: null, plainWorktree: false },
   { id: 'alpha2', name: 'docs-site', dir: 'docs-site', parentID: null, group: 'Alpha', archivedAt: null, plainWorktree: false },
@@ -245,6 +257,7 @@ export async function launchApp(): Promise<LaunchedApp> {
       archivedAt: shape.archivedAt,
       plainWorktree: shape.plainWorktree,
       claudeCommand: CLAUDE_STAND_IN,
+      ...(shape.commands === undefined ? {} : { commands: shape.commands }),
     })),
   }
   writeFileSync(join(stewardConfigDir, 'workspaces.json'), JSON.stringify(file, null, 2), 'utf8')

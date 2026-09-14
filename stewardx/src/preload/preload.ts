@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
+import type { PaletteFileMatch } from '../shared/commandPalette.ts'
 import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
 import type { TabsSnapshot } from '../shared/fileTabs.ts'
 import type { FileContents, ListResult, PathKind, WatchSignal, WriteResult } from '../shared/fileSystem.ts'
@@ -134,6 +135,8 @@ const api = {
     unwatch: (workspaceID: string): void => ipcRenderer.send('files:unwatch', workspaceID),
     reveal: (workspaceID: string, filePath: string): void =>
       ipcRenderer.send('files:reveal', workspaceID, filePath),
+    /** The command palette's file search (Task 9b) — a fresh tiered scan on every call, per call. */
+    enumerate: (workspaceID: string): Promise<PaletteFileMatch[]> => ipcRenderer.invoke('files:enumerate', workspaceID),
     /**
      * One emission per batch, never coalesced: `paths` says which files to re-read (`null` means
      * the watcher cannot say, so re-read everything) and `treeChanged` whether to re-list.

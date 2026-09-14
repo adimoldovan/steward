@@ -1,17 +1,20 @@
 import { h } from './dom.ts'
 import { ArchivedWorktreesView } from './archivedList.ts'
+import { openCommandPalette } from './commandPalette.ts'
 import { DiffEditorView } from './diffEditor.ts'
 import { createMonacoBuffer, EditorView } from './editor.ts'
 import { GitRepoIDStore } from './gitRepoIDs.ts'
 import { SidebarView } from './sidebar.ts'
 import { WorkspaceColumnsView } from './workspaceColumns.ts'
 import { WorkspacePanesView } from './workspacePanes.ts'
+import type { Workspace } from '../shared/workspace.ts'
 import './theme.css'
 import './sidebar.css'
 import './panes.css'
 import './fileTree.css'
 import './changedFiles.css'
 import './viewer.css'
+import './commandPalette.css'
 
 const panes = new WorkspacePanesView()
 // One shared answer for the sidebar's git badge and the changed-files pane's mount decision
@@ -43,7 +46,13 @@ const columns = new WorkspaceColumnsView({
   gitRepos: gitRepoIDs,
 })
 
-const sidebar = new SidebarView((workspace) => columns.show(workspace), gitRepoIDs)
+let selectedWorkspace: Workspace | null = null
+const sidebar = new SidebarView((workspace) => {
+  selectedWorkspace = workspace
+  columns.show(workspace)
+}, gitRepoIDs)
+
+window.stewardx.menu.on('menu:openSettings', () => sidebar.openSettingsForSelected())
 
 let archivedWorktrees: ArchivedWorktreesView | null = null
 window.stewardx.menu.on('menu:showArchived', () => {
@@ -63,3 +72,27 @@ window.stewardx.menu.on('menu:toggleWordWrap', (wrap) => {
 })
 
 document.getElementById('root')!.append(h('div', { class: 'app-layout' }, sidebar.el, columns.el))
+
+// ⌘K toggles the command palette — closed when open, otherwise opened for the selected workspace
+// (#87). Capture phase, like `archivedList.ts`'s own Escape listener, so it reaches this before a
+// focused terminal's own keydown handling does.
+let closePalette: (() => void) | null = null
+document.addEventListener(
+  'keydown',
+  (event) => {
+    if (!event.metaKey || event.key.toLowerCase() !== 'k') return
+    event.preventDefault()
+    if (closePalette !== null) {
+      closePalette()
+      return
+    }
+    if (selectedWorkspace === null) return
+    closePalette = openCommandPalette(selectedWorkspace, {
+      onOpenFile: (path) => columns.viewer.openPinned(path),
+      onClose: () => {
+        closePalette = null
+      },
+    })
+  },
+  true,
+)

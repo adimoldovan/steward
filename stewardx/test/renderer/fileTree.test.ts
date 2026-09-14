@@ -86,6 +86,7 @@ function stubApi(tree: Tree, list?: (workspaceID: string, dirPath: string) => Pr
     },
     files: {
       list: list ?? ((_workspaceID, dirPath) => Promise.resolve(listResultFor(tree, dirPath))),
+      enumerate: () => Promise.resolve([]),
       read: () => Promise.resolve({ kind: 'denied' }),
       pathKind: () => Promise.resolve('missing'),
       bytes: () => Promise.resolve(null),

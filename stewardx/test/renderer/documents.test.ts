@@ -166,6 +166,7 @@ function stubApi(overrides: Partial<StewardXApi['files']> = {}): StewardXApi {
     },
     files: {
       list: () => Promise.resolve({ kind: 'unavailable' }),
+      enumerate: () => Promise.resolve([]),
       read: disk.read,
       pathKind: () => Promise.resolve('missing'),
       bytes: () => Promise.resolve(null),

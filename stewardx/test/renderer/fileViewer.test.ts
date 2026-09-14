@@ -197,6 +197,7 @@ function open(options: Options = {}): Harness {
     },
     files: {
       list: () => Promise.resolve({ kind: 'unavailable' }),
+      enumerate: () => Promise.resolve([]),
       read: (_id, path) => {
         readCalls.push(path)
         return options.readFn?.(path) ?? Promise.resolve(options.reads?.[path] ?? { kind: 'denied' })
