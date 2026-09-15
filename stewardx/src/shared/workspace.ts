@@ -53,6 +53,42 @@ export function isArchived(workspace: Workspace): boolean {
   return workspace.archivedAt !== null
 }
 
+/**
+ * Retention window before an archived worktree is permanently deleted: one week. Port of
+ * `WorkspaceStore.archiveRetention` (`WorkspaceStore.swift:243`).
+ *
+ * **Seconds, not milliseconds** — the unit `archivedAt` is stored in. A Swift `Date?` encoded by
+ * `.deferredToDate` is a bare count of *reference-date seconds* (`configFile.ts`'s
+ * `toReferenceDate`), so everything on this clock is seconds and a millisecond value read as one
+ * puts every archive roughly 31 years past its deadline.
+ */
+export const ARCHIVE_RETENTION = 7 * 24 * 60 * 60
+
+/**
+ * Ids of archived worktrees whose retention window has elapsed by `now` — the set the auto-purge
+ * force-deletes. Port of `WorkspaceStore.expiredArchivedIDs` (`WorkspaceStore.swift:245-261`): an
+ * archived worktree expires once `now` is **at least** `retention` past its `archivedAt`.
+ *
+ * `now` is in the same reference-date seconds as `archivedAt`, and is a parameter rather than a
+ * defaulted `Date.now()` reading for two reasons: the cutoff is then testable with no clock, and —
+ * because the conversion lives in `configFile.ts`, which `workspace.ts` cannot import without a
+ * cycle — the one production caller is forced to spell `toReferenceDate` out where a reviewer sees
+ * it next to the units it has to match.
+ */
+export function expiredArchivedIDs(
+  list: readonly Workspace[],
+  now: number,
+  retention: number = ARCHIVE_RETENTION,
+): string[] {
+  const expired: string[] = []
+  for (const workspace of list) {
+    const { archivedAt } = workspace
+    if (archivedAt === null) continue
+    if (now - archivedAt >= retention) expired.push(workspace.id)
+  }
+  return expired
+}
+
 /** `commands ?? []` (`Workspace.swift:204-206`) — every reader goes through this instead of re-spelling the collapse. */
 export function commandList(workspace: Workspace): readonly WorkspaceCommand[] {
   return workspace.commands ?? []

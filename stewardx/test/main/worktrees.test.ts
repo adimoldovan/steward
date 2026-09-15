@@ -1,14 +1,19 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionManager } from '../../src/main/sessions.ts'
 import type { BridgeProbe } from '../../src/main/gitWorktree.ts'
 import type { ExistingWorktreesResult } from '../../src/shared/gitWorktree.ts'
+import type { Workspace } from '../../src/shared/workspace.ts'
 
 type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 
-const { handlers } = vi.hoisted(() => ({ handlers: new Map<string, IpcHandler>() }))
+const { handlers, dialogAnswer } = vi.hoisted(() => ({
+  handlers: new Map<string, IpcHandler>(),
+  // Which button `confirmPermanentDelete`'s message box reports: 0 is Delete, 1 is Cancel.
+  dialogAnswer: { response: 1 },
+}))
 
 // Same stand-in `ipc.test.ts` uses: `registerWorktreeHandlers` only registers closures at call
 // time, so a minimal `ipcMain`/`BrowserWindow`/`dialog` is enough to capture and invoke them — no
@@ -21,12 +26,13 @@ vi.mock('electron', () => ({
     on: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),
   },
   BrowserWindow: { getAllWindows: () => [] },
-  dialog: { showMessageBox: () => Promise.resolve({ response: 1 }) },
+  dialog: { showMessageBox: () => Promise.resolve({ response: dialogAnswer.response }) },
 }))
 
 const gitFns = vi.hoisted(() => ({
   addWorktree: vi.fn(),
   removeWorktree: vi.fn(),
+  hasUncommittedChanges: vi.fn(async () => false),
   currentBranch: vi.fn(),
   renameBranch: vi.fn(),
   existingBranchNames: vi.fn(async () => new Set<string>()),
@@ -42,6 +48,7 @@ vi.mock('../../src/main/gitWorktree.ts', async (importOriginal) => {
     ...actual,
     addWorktree: gitFns.addWorktree,
     removeWorktree: gitFns.removeWorktree,
+    hasUncommittedChanges: gitFns.hasUncommittedChanges,
     currentBranch: gitFns.currentBranch,
     renameBranch: gitFns.renameBranch,
     existingBranchNames: gitFns.existingBranchNames,
@@ -55,6 +62,7 @@ const {
   queuedWorktreeGit,
   worktreeStore,
   registerWorktreeHandlers,
+  runArchivePurge,
   validateNewWorktreeSource,
 } = await import('../../src/main/worktrees.ts')
 
@@ -64,8 +72,10 @@ let originalConfigDir: string | undefined
 
 beforeEach(async () => {
   handlers.clear()
+  dialogAnswer.response = 1
   gitFns.addWorktree.mockReset().mockResolvedValue({ ok: true })
   gitFns.removeWorktree.mockReset()
+  gitFns.hasUncommittedChanges.mockReset().mockResolvedValue(false)
   gitFns.currentBranch.mockReset()
   gitFns.renameBranch.mockReset()
   gitFns.existingBranchNames.mockReset().mockResolvedValue(new Set())
@@ -232,6 +242,7 @@ describe('pushPayload', () => {
       archivingIDs: new Set(['a1', 'a2']),
       removingIDs: new Set(),
       errors: ['boom'],
+      confirmingDirtyArchive: null,
     })
 
     expect(payload).toEqual({
@@ -240,7 +251,24 @@ describe('pushPayload', () => {
       archivingIDs: ['a1', 'a2'],
       removingIDs: [],
       errors: ['boom'],
+      confirmingDirtyArchive: null,
     })
+  })
+
+  // Task 10 §2b: the confirmation is renderer-side, so the worktree it names has to cross the wire
+  // — as a whole `Workspace`, because the renderer's own list can lag this push.
+  it('carries the dirty-archive confirmation as a whole workspace, not just an id', () => {
+    const worktree = { id: 'w1', name: 'fix-thing' } as unknown as Workspace
+    const payload = pushPayload({
+      creatingParentIDs: new Set(),
+      renamingIDs: new Set(),
+      archivingIDs: new Set(),
+      removingIDs: new Set(),
+      errors: [],
+      confirmingDirtyArchive: worktree,
+    })
+
+    expect(payload.confirmingDirtyArchive).toBe(worktree)
   })
 })
 
@@ -337,6 +365,7 @@ describe('the worktrees:state push', () => {
       archivingIDs: [],
       removingIDs: [],
       errors: [],
+      confirmingDirtyArchive: null,
     })
     expect(statePushes.at(-1)?.[1]).toEqual({
       creatingParentIDs: [],
@@ -344,6 +373,7 @@ describe('the worktrees:state push', () => {
       archivingIDs: [],
       removingIDs: [],
       errors: [],
+      confirmingDirtyArchive: null,
     })
   })
 })
@@ -492,5 +522,198 @@ describe('worktrees:existing', () => {
 
     expect(result.type).toBe('worktrees')
     expect(result.worktrees.map((worktree) => worktree.path)).toEqual([notYetAdded])
+  })
+})
+
+// Task 10 §2c. All three follow the same convention as the five channels above: the refusal
+// message, or `null` on success, so a click that finds nothing to act on is never silent.
+describe('the archive, delete and dismiss channels', () => {
+  // Built per test, not once: `home` is a fresh temp directory each `beforeEach`.
+  function fixture(): Array<Record<string, unknown>> {
+    return [
+      { id: 'parent', name: 'repo', path: join(home, 'repo') },
+      { id: 'child', name: 'fix-thing', path: join(home, 'repo-worktrees', 'fix-thing'), parentID: 'parent' },
+    ]
+  }
+
+  async function archived(at: number): Promise<void> {
+    const [parent, child] = fixture()
+    await writeWorkspaces([parent!, { ...child!, archivedAt: at }])
+  }
+
+  it('archives a clean worktree outright, stamping archivedAt', async () => {
+    await writeWorkspaces(fixture())
+    gitFns.hasUncommittedChanges.mockResolvedValue(false)
+    const evicted: string[] = []
+    const sessions = { evictWorkspace: (id: string) => evicted.push(id), write: () => {} } as unknown as SessionManager
+
+    registerWorktreeHandlers(sessions, async () => {}, () => {})
+    const refusal = await handlers.get('worktrees:archive')!({}, 'child', false)
+
+    expect(refusal).toBeNull()
+    const written = JSON.parse(await readFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
+      workspaces: Array<{ id: string; archivedAt?: number }>
+    }
+    expect(typeof written.workspaces.find((w) => w.id === 'child')?.archivedAt).toBe('number')
+    expect(evicted).toEqual(['child'])
+  })
+
+  // §2f: the confirmation's Archive button asks for the same archive, past the check that stopped
+  // it. One call has to both commit and advance the queue, or the queued second confirmation never
+  // appears — and the renderer cannot make the second call, because the state push that unmounts
+  // its own overlay would race it.
+  it('commits and advances the dirty-archive queue in one call when commit is true', async () => {
+    await writeWorkspaces(fixture())
+    gitFns.hasUncommittedChanges.mockResolvedValue(true)
+    const broadcast = vi.fn()
+
+    const flows = registerWorktreeHandlers(fakeSessions(), async () => {}, broadcast)
+    await handlers.get('worktrees:archive')!({}, 'child', false)
+    expect(flows.confirmingDirtyArchive?.id).toBe('child')
+
+    const refusal = await handlers.get('worktrees:archive')!({}, 'child', true)
+
+    expect(refusal).toBeNull()
+    expect(flows.confirmingDirtyArchive).toBeNull()
+    const written = JSON.parse(await readFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
+      workspaces: Array<{ id: string; archivedAt?: number }>
+    }
+    expect(typeof written.workspaces.find((w) => w.id === 'child')?.archivedAt).toBe('number')
+  })
+
+  // Non-force, unlike the purge: an interactive delete must leave a worktree with uncommitted work
+  // for git to refuse, rather than discarding it behind a prompt that never mentioned it.
+  it('confirms, then removes the worktree from disk without forcing', async () => {
+    await archived(800_000_000)
+    gitFns.removeWorktree.mockResolvedValue({ ok: true })
+    dialogAnswer.response = 0
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+
+    expect(await handlers.get('worktrees:delete')!({}, 'child')).toBeNull()
+
+    expect(gitFns.removeWorktree).toHaveBeenCalledWith(
+      join(home, 'repo-worktrees', 'fix-thing'),
+      join(home, 'repo'),
+      false,
+    )
+    const written = JSON.parse(await readFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
+      workspaces: Array<{ id: string }>
+    }
+    expect(written.workspaces.map((entry) => entry.id)).toEqual(['parent'])
+  })
+
+  it('removes nothing when the confirmation is cancelled', async () => {
+    await archived(800_000_000)
+    gitFns.removeWorktree.mockResolvedValue({ ok: true })
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+
+    expect(await handlers.get('worktrees:delete')!({}, 'child')).toBeNull()
+
+    expect(gitFns.removeWorktree).not.toHaveBeenCalled()
+  })
+
+  it('advances the dirty-archive queue on the dismiss channel', async () => {
+    await writeWorkspaces(fixture())
+    gitFns.hasUncommittedChanges.mockResolvedValue(true)
+
+    const flows = registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    await handlers.get('worktrees:archive')!({}, 'child', false)
+    expect(flows.confirmingDirtyArchive?.id).toBe('child')
+
+    handlers.get('worktrees:advanceDirtyArchive')!({})
+
+    expect(flows.confirmingDirtyArchive).toBeNull()
+  })
+
+  it('refuses an unknown id rather than acting on nothing, on both channels', async () => {
+    await writeWorkspaces(fixture())
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+
+    expect(await handlers.get('worktrees:archive')!({}, 'nope', false)).toBe(
+      "Can't archive the worktree: unknown workspace.",
+    )
+    expect(await handlers.get('worktrees:delete')!({}, 'nope')).toBe("Can't delete the worktree: unknown workspace.")
+    expect(await handlers.get('worktrees:archive')!({}, 7, false)).toBe("Can't archive the worktree: invalid request.")
+    expect(await handlers.get('worktrees:delete')!({}, 7)).toBe("Can't delete the worktree: invalid request.")
+  })
+
+  it('refuses both channels when the config will not parse', async () => {
+    await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), '{ not json')
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+
+    expect(await handlers.get('worktrees:archive')!({}, 'child', false)).toContain("Couldn't read the workspace list.")
+    expect(await handlers.get('worktrees:delete')!({}, 'child')).toContain("Couldn't read the workspace list.")
+  })
+})
+
+// Task 10 §2d. `now` is injected here, so the cutoff is exercised with no clock — but the default
+// is the production one, and hazard 4.1 is entirely about its units.
+describe('runArchivePurge', () => {
+  const week = 7 * 24 * 60 * 60
+  const stamp = 800_000_000
+
+  function fakeFlows(): { calls: string[][]; purgeExpiredArchives: (ids: readonly string[]) => Promise<void> } {
+    const calls: string[][] = []
+    return { calls, purgeExpiredArchives: async (ids) => void calls.push([...ids]) }
+  }
+
+  it('purges exactly the archives past retention, and leaves the rest alone', async () => {
+    await writeWorkspaces([
+      { id: 'parent', name: 'repo', path: join(home, 'repo') },
+      { id: 'live', name: 'live', path: join(home, 'wt-live'), parentID: 'parent' },
+      { id: 'fresh', name: 'fresh', path: join(home, 'wt-fresh'), parentID: 'parent', archivedAt: stamp },
+      { id: 'stale', name: 'stale', path: join(home, 'wt-stale'), parentID: 'parent', archivedAt: stamp - week },
+    ])
+    const flows = fakeFlows()
+
+    await runArchivePurge(flows, stamp)
+
+    expect(flows.calls).toEqual([['stale']])
+  })
+
+  // Hazard 4.6: this runs on every foreground return, and the ordinary case is that nothing is
+  // expired. `WorktreeFlows.purgeExpiredArchives` re-reads the config for itself, so calling it
+  // with an empty list would cost a second read for nothing.
+  it('does not call the flows at all when nothing is expired', async () => {
+    await writeWorkspaces([
+      { id: 'parent', name: 'repo', path: join(home, 'repo') },
+      { id: 'fresh', name: 'fresh', path: join(home, 'wt-fresh'), parentID: 'parent', archivedAt: stamp },
+    ])
+    const flows = fakeFlows()
+
+    await runArchivePurge(flows, stamp)
+
+    expect(flows.calls).toEqual([])
+  })
+
+  it('purges nothing when the config will not parse', async () => {
+    await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), '{ not json')
+    const flows = fakeFlows()
+
+    await runArchivePurge(flows, stamp)
+
+    expect(flows.calls).toEqual([])
+  })
+
+  // Hazard 4.1: the default `now` must be on the same reference-date clock `archivedAt` is stamped
+  // in. Read as Unix milliseconds it is ~31 years ahead, and every archive — including one made a
+  // second ago — is force-deleted on the next launch.
+  it('leaves a worktree archived this instant alone under its own default clock', async () => {
+    const { toReferenceDate } = await import('../../src/shared/configFile.ts')
+    await writeWorkspaces([
+      { id: 'parent', name: 'repo', path: join(home, 'repo') },
+      {
+        id: 'just-now',
+        name: 'just-now',
+        path: join(home, 'wt-now'),
+        parentID: 'parent',
+        archivedAt: toReferenceDate(Date.now()),
+      },
+    ])
+    const flows = fakeFlows()
+
+    await runArchivePurge(flows)
+
+    expect(flows.calls).toEqual([])
   })
 })

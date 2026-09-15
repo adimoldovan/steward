@@ -173,6 +173,12 @@ export interface WorktreeFlowsState {
   readonly archivingIDs: readonly string[]
   readonly removingIDs: readonly string[]
   readonly errors: readonly string[]
+  /**
+   * The dirty worktree whose archive confirmation is up, or null. The confirmation is renderer-side,
+   * so the state driving it crosses the wire; the whole `Workspace` rather than its id, because the
+   * alert names the worktree and the renderer's own list can lag this push.
+   */
+  readonly confirmingDirtyArchive: Workspace | null
 }
 
 // MARK: - Pure path helpers

@@ -23,7 +23,14 @@ const worktreeStateHandlers = new Set<(state: WorktreeFlowsState) => void>()
 const gitRepoStores: GitRepoIDStore[] = []
 
 function emptyWorktreeFlowsState(): WorktreeFlowsState {
-  return { creatingParentIDs: [], renamingIDs: [], archivingIDs: [], removingIDs: [], errors: [] }
+  return {
+    creatingParentIDs: [],
+    renamingIDs: [],
+    archivingIDs: [],
+    removingIDs: [],
+    errors: [],
+    confirmingDirtyArchive: null,
+  }
 }
 
 /** Pushes a `worktrees:state` payload to every `SidebarView` currently subscribed. */
@@ -90,6 +97,10 @@ function stubApi(overrides: {
     rename?: (id: string, newName: string) => Promise<string | null>
     usedNames?: (parentID: string) => Promise<string[] | null>
     existing?: (parentID: string) => Promise<ExistingWorktreesResult>
+    archive?: (id: string) => Promise<string | null>
+    commitArchive?: (id: string) => Promise<string | null>
+    delete?: (id: string) => Promise<string | null>
+    advanceDirtyArchive?: () => void
     dismissError?: () => void
   }
 }): StewardXApi {
@@ -116,6 +127,10 @@ function stubApi(overrides: {
       rename: overrides.worktrees?.rename ?? (() => Promise.resolve(null)),
       usedNames: overrides.worktrees?.usedNames ?? (() => Promise.resolve([])),
       existing: overrides.worktrees?.existing ?? (() => Promise.resolve({ type: 'unavailable', message: '' })),
+      archive: overrides.worktrees?.archive ?? (() => Promise.resolve(null)),
+      commitArchive: overrides.worktrees?.commitArchive ?? (() => Promise.resolve(null)),
+      delete: overrides.worktrees?.delete ?? (() => Promise.resolve(null)),
+      advanceDirtyArchive: overrides.worktrees?.advanceDirtyArchive ?? (() => {}),
       dismissError: overrides.worktrees?.dismissError ?? (() => {}),
       onStateChanged: (cb: (state: WorktreeFlowsState) => void) => {
         worktreeStateHandlers.add(cb)
@@ -1669,4 +1684,194 @@ describe('the worktree error alert', () => {
   // The rename refusal is covered in sidebarMenu.test.ts ("worktree row Rename…" ›
   // "seeds the field from the branch cache, calls worktrees.rename with the trimmed name, and
   // shows a refusal"), which drives it through the row menu that produces it.
+})
+
+// Task 10 §2e / hazard 4.3. `archivingIDs` and `removingIDs` are keyed by the worktree's own id,
+// unlike `creatingParentIDs`, and both have to be in `rowKey` — the reconcile reuses a row whose
+// key is unchanged, so a flag that only `buildRow` reads would never appear.
+describe('the worktree row spinner', () => {
+  const fixture = [
+    workspace({ id: 'a', name: 'steward' }),
+    workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
+    workspace({ id: 'a2', name: 'other', path: '~/code/steward/other', parentID: 'a' }),
+  ]
+
+  async function open(): Promise<SidebarView> {
+    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
+    const sidebar = newSidebar()
+    await sidebar.ready
+    return sidebar
+  }
+
+  function spinningRows(sidebar: SidebarView): string[] {
+    return [...sidebar.el.querySelectorAll('.sidebar-row-spinner')].map(
+      (el) => el.closest('.sidebar-row')?.textContent ?? '',
+    )
+  }
+
+  it('spins the archiving row only, and stops when the id leaves the set', async () => {
+    const sidebar = await open()
+    expect(spinningRows(sidebar)).toEqual([])
+
+    pushWorktreeState({ archivingIDs: ['a1'] })
+    expect(spinningRows(sidebar)).toEqual(['fix'])
+
+    pushWorktreeState({ archivingIDs: [] })
+    expect(spinningRows(sidebar)).toEqual([])
+    sidebar.dispose()
+  })
+
+  it('spins the removing row only, and stops when the id leaves the set', async () => {
+    const sidebar = await open()
+
+    pushWorktreeState({ removingIDs: ['a2'] })
+    expect(spinningRows(sidebar)).toEqual(['other'])
+
+    pushWorktreeState({ removingIDs: [] })
+    expect(spinningRows(sidebar)).toEqual([])
+    sidebar.dispose()
+  })
+})
+
+// Task 10 §2f: archiving a dirty worktree keeps it on disk but starts the retention clock that
+// force-discards its uncommitted work a week later, so it asks first
+// (`WorkspaceListView.swift:946-975`).
+describe('the dirty-archive confirmation', () => {
+  const dirty = workspace({ id: 'a1', name: 'fix-thing', path: '~/code/steward/fix', parentID: 'a' })
+  const fixture = [workspace({ id: 'a', name: 'steward' }), dirty]
+
+  // Disposed here rather than at the end of each test: this overlay registers a document-wide
+  // Escape handler, so a test that fails before its own `dispose()` would leave one bound and turn
+  // every later case in this block red for a reason that is not its own.
+  const opened: SidebarView[] = []
+  afterEach(() => {
+    for (const sidebar of opened.splice(0)) sidebar.dispose()
+  })
+
+  async function open(overrides: Parameters<typeof stubApi>[0]['worktrees'] = {}): Promise<SidebarView> {
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), worktrees: overrides }),
+    )
+    const sidebar = newSidebar()
+    opened.push(sidebar)
+    await sidebar.ready
+    return sidebar
+  }
+
+  /** `newSidebar` never attaches to `document.body`, so every query is rooted at the view. */
+  function alertButton(sidebar: SidebarView, label: string): HTMLElement {
+    const button = [...sidebar.el.querySelectorAll('.viewer-alert__button')].find((el) => el.textContent === label)
+    expect(button, `expected a "${label}" button`).toBeDefined()
+    return button as HTMLElement
+  }
+
+  function alertMessage(sidebar: SidebarView): string {
+    return sidebar.el.querySelector('.viewer-alert__message')?.textContent ?? ''
+  }
+
+  it('names the worktree and carries both paragraphs, the terminal-history caveat included', async () => {
+    const sidebar = await open()
+
+    pushWorktreeState({ confirmingDirtyArchive: dirty })
+
+    expect(sidebar.el.querySelector('.viewer-alert__title')?.textContent).toBe(
+      'Archive worktree with uncommitted changes?',
+    )
+    const message = alertMessage(sidebar)
+    expect(message).toContain(
+      '"fix-thing" has uncommitted changes. It stays on disk while archived, but archived worktrees are ' +
+        'permanently deleted after 1 week — discarding those changes. Commit first if you want to keep them.',
+    )
+    expect(message).toContain(
+      'Archiving also discards its terminal history. The pane layout, open files, and the Claude ' +
+        'conversation come back on unarchive.',
+    )
+    sidebar.dispose()
+  })
+
+  it('advances the queue on Cancel, without archiving anything', async () => {
+    const advanceDirtyArchive = vi.fn()
+    const commitArchive = vi.fn(() => Promise.resolve(null))
+    const sidebar = await open({ advanceDirtyArchive, commitArchive })
+
+    pushWorktreeState({ confirmingDirtyArchive: dirty })
+    alertButton(sidebar, 'Cancel').dispatchEvent(new Event('click', { bubbles: true }))
+
+    expect(advanceDirtyArchive).toHaveBeenCalledTimes(1)
+    expect(commitArchive).not.toHaveBeenCalled()
+    sidebar.dispose()
+  })
+
+  // One click, one call: main commits *and* advances (`worktrees:archive`'s `commit` argument),
+  // because a renderer-side advance would race the push that unmounts this overlay.
+  it('commits through the channel that also advances the queue, on Archive', async () => {
+    const advanceDirtyArchive = vi.fn()
+    const commitArchive = vi.fn(() => Promise.resolve(null))
+    const archive = vi.fn(() => Promise.resolve(null))
+    const sidebar = await open({ advanceDirtyArchive, commitArchive, archive })
+
+    pushWorktreeState({ confirmingDirtyArchive: dirty })
+    alertButton(sidebar, 'Archive').dispatchEvent(new Event('click', { bubbles: true }))
+
+    expect(commitArchive.mock.calls).toEqual([['a1']])
+    expect(archive).not.toHaveBeenCalled()
+    expect(advanceDirtyArchive).not.toHaveBeenCalled()
+    sidebar.dispose()
+  })
+
+  it('advances the queue on Escape', async () => {
+    const advanceDirtyArchive = vi.fn()
+    const sidebar = await open({ advanceDirtyArchive })
+
+    pushWorktreeState({ confirmingDirtyArchive: dirty })
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(advanceDirtyArchive).toHaveBeenCalledTimes(1)
+    sidebar.dispose()
+  })
+
+  it('advances the queue on a backdrop click, but not on a click inside the alert', async () => {
+    const advanceDirtyArchive = vi.fn()
+    const sidebar = await open({ advanceDirtyArchive })
+
+    pushWorktreeState({ confirmingDirtyArchive: dirty })
+    sidebar.el.querySelector('.viewer-alert')!.dispatchEvent(new Event('click', { bubbles: true }))
+    expect(advanceDirtyArchive).not.toHaveBeenCalled()
+
+    sidebar.el.querySelector('.sidebar-alert-backdrop')!.dispatchEvent(new Event('click', { bubbles: true }))
+
+    expect(advanceDirtyArchive).toHaveBeenCalledTimes(1)
+    sidebar.dispose()
+  })
+
+  // The queue's own promotion is `WorktreeFlows`'s; what is tested here is that the overlay follows
+  // it — a second worktree pushed into the same slot must re-render, not sit on the first's name.
+  it('shows the next queued worktree once the first is dismissed', async () => {
+    const second = workspace({ id: 'a2', name: 'other-thing', path: '~/code/steward/other', parentID: 'a' })
+    const sidebar = await open()
+
+    pushWorktreeState({ confirmingDirtyArchive: dirty })
+    expect(alertMessage(sidebar)).toContain('"fix-thing"')
+
+    pushWorktreeState({ confirmingDirtyArchive: second })
+
+    expect(sidebar.el.querySelectorAll('.viewer-alert')).toHaveLength(1)
+    expect(alertMessage(sidebar)).toContain('"other-thing"')
+
+    pushWorktreeState({ confirmingDirtyArchive: null })
+    expect(sidebar.el.querySelectorAll('.viewer-alert')).toHaveLength(0)
+    sidebar.dispose()
+  })
+
+  it('takes the overlay down with the sidebar', async () => {
+    const sidebar = await open()
+    pushWorktreeState({ confirmingDirtyArchive: dirty })
+    expect(isOverlayOpen()).toBe(true)
+
+    sidebar.dispose()
+
+    expect(sidebar.el.querySelector('.sidebar-alert-backdrop')).toBeNull()
+    expect(isOverlayOpen()).toBe(false)
+  })
 })

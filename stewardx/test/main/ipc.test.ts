@@ -83,7 +83,9 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-async function writeWorkspaces(workspaces: Array<{ id: string; name: string; path: string }>): Promise<void> {
+async function writeWorkspaces(
+  workspaces: Array<{ id: string; name: string; path: string; parentID?: string; archivedAt?: number; plainWorktree?: boolean }>,
+): Promise<void> {
   await writeFile(join(stewardxDir, 'workspaces.json'), JSON.stringify({ workspaces }))
 }
 
@@ -848,5 +850,73 @@ describe('the merged RefreshOnActivation (branch cache + Activity pane)', () => 
     await new Promise((resolve) => setImmediate(resolve))
     onFocus!()
     expect(sentEvents.filter((event) => event.channel === 'activity:refresh')).toHaveLength(1)
+  })
+})
+
+// P6-R39: the archive auto-purge has two triggers — once at registration, for the launch case, and
+// again on every return to the foreground, riding the merged `RefreshOnActivation` above rather
+// than a third `browser-window-focus` subscription of its own.
+//
+// Driven through a **plain** archived worktree, whose permanent delete needs no git at all: it
+// shares its parent's folder, so the flow drops the entry rather than running `git worktree remove`.
+// What the purge did is therefore visible in `workspaces.json` itself.
+describe('the archive auto-purge', () => {
+  const week = 7 * 24 * 60 * 60
+  const referenceNow = (): number => Date.now() / 1000 - 978_307_200
+
+  async function storedIDs(): Promise<string[]> {
+    const raw = JSON.parse(await readFile(join(stewardxDir, 'workspaces.json'), 'utf8')) as {
+      workspaces: Array<{ id: string }>
+    }
+    return raw.workspaces.map((entry) => entry.id)
+  }
+
+  /** The purge is a read, a flow and a config write, all real I/O. `setTimeout` is faked in this
+   *  file, so the wait is a bounded `setImmediate` poll on the file itself. */
+  async function settleUntil(expected: readonly string[]): Promise<string[]> {
+    let ids = await storedIDs()
+    for (let i = 0; i < 300 && ids.join() !== expected.join(); i += 1) {
+      await new Promise((resolve) => setImmediate(resolve))
+      ids = await storedIDs()
+    }
+    return ids
+  }
+
+  it('deletes an archive past retention at registration, and leaves a fresh one alone', async () => {
+    await writeWorkspaces([
+      { id: 'parent', name: 'project', path: join(home, 'project') },
+      { id: 'stale', name: 'stale', path: join(home, 'project'), parentID: 'parent', plainWorktree: true, archivedAt: referenceNow() - week - 1 },
+      { id: 'fresh', name: 'fresh', path: join(home, 'project'), parentID: 'parent', plainWorktree: true, archivedAt: referenceNow() },
+    ])
+
+    registerHandlers()
+
+    expect(await settleUntil(['parent', 'fresh'])).toEqual(['parent', 'fresh'])
+  })
+
+  // Hazard 4.1: `archivedAt` is reference-date seconds. Read as Unix milliseconds every archive is
+  // ~31 years past its deadline, and this row — stamped a moment ago — is force-deleted at launch.
+  it('leaves an archive made this instant alone, which a Unix-millisecond clock would not', async () => {
+    await writeWorkspaces([
+      { id: 'parent', name: 'project', path: join(home, 'project') },
+      { id: 'just-now', name: 'just-now', path: join(home, 'project'), parentID: 'parent', plainWorktree: true, archivedAt: referenceNow() },
+    ])
+
+    registerHandlers()
+    await settleUntil([])
+
+    expect(await storedIDs()).toEqual(['parent', 'just-now'])
+  })
+
+  it('purges again on a foreground return, for an archive that expired while the app stayed open', async () => {
+    // The registration in `beforeEach` saw no config at all, so nothing was purged then.
+    await writeWorkspaces([
+      { id: 'parent', name: 'project', path: join(home, 'project') },
+      { id: 'stale', name: 'stale', path: join(home, 'project'), parentID: 'parent', plainWorktree: true, archivedAt: referenceNow() - week - 1 },
+    ])
+
+    appHandlers.get('browser-window-focus')!()
+
+    expect(await settleUntil(['parent'])).toEqual(['parent'])
   })
 })

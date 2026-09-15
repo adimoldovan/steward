@@ -86,6 +86,16 @@ const api = {
     usedNames: (parentID: string): Promise<string[] | null> => ipcRenderer.invoke('worktrees:usedNames', parentID),
     /** The Existing tab's list, already filtered to what isn't already a row. */
     existing: (parentID: string): Promise<ExistingWorktreesResult> => ipcRenderer.invoke('worktrees:existing', parentID),
+    /** A worktree row's Archive: the flows' own archive, not the bare config mutation — so the
+     *  dirty check runs and the session is evicted. Same refusal convention as `create`. */
+    archive: (id: string): Promise<string | null> => ipcRenderer.invoke('worktrees:archive', id, false),
+    /** The dirty-archive confirmation's Archive button: archive past the check that stopped it, and
+     *  advance the queue, in one call. Same channel as `archive`, which is the same operation. */
+    commitArchive: (id: string): Promise<string | null> => ipcRenderer.invoke('worktrees:archive', id, true),
+    /** The archived modal's `Delete…`: confirmed, then a non-force `git worktree remove`. */
+    delete: (id: string): Promise<string | null> => ipcRenderer.invoke('worktrees:delete', id),
+    /** Cancel, Escape and a backdrop click on the dirty-archive confirmation. Idempotent by design. */
+    advanceDirtyArchive: (): void => ipcRenderer.send('worktrees:advanceDirtyArchive'),
     /** The alert's OK button for the oldest queued error. */
     dismissError: (): void => ipcRenderer.send('worktrees:dismissError'),
     /** The in-flight sets and the error list, pushed as one payload whenever any of them change. */

@@ -49,6 +49,22 @@ function resolvedField(value: string): string | null {
 
 const EMPTY_SET: ReadonlySet<string> = new Set()
 
+/**
+ * The dirty-archive confirmation's body, a verbatim port of `WorkspaceListView.swift:969-974` apart
+ * from the name. The second paragraph is not decoration: archiving is the one action that silently
+ * throws away a pane's terminal history, and the first paragraph has just promised that everything
+ * else survives.
+ */
+export function dirtyArchiveMessage(name: string): string {
+  return (
+    `"${name}" has uncommitted changes. It stays on disk while archived, but archived worktrees are ` +
+    'permanently deleted after 1 week — discarding those changes. Commit first if you want to keep them.' +
+    '\n\n' +
+    'Archiving also discards its terminal history. The pane layout, open files, and the Claude ' +
+    'conversation come back on unarchive.'
+  )
+}
+
 
 export class SidebarView implements View {
   readonly el: HTMLElement
@@ -80,6 +96,15 @@ export class SidebarView implements View {
   private closeOverlay: (() => void) | null = null
   /** Mirrors `WorktreeFlowsState.creatingParentIDs`, pushed by `worktrees.onStateChanged`. */
   private creatingWorktreeParentIDs: ReadonlySet<string> = EMPTY_SET
+  /** Mirrors `WorktreeFlowsState.archivingIDs`/`removingIDs` — keyed by the worktree's own id,
+   *  unlike `creatingWorktreeParentIDs`, which is keyed by the parent that has no child id yet. */
+  private archivingWorktreeIDs: ReadonlySet<string> = EMPTY_SET
+  private removingWorktreeIDs: ReadonlySet<string> = EMPTY_SET
+  /** Mirrors `WorktreeFlowsState.confirmingDirtyArchive`; the overlay below is derived from it. */
+  private confirmingDirtyArchive: Workspace | null = null
+  private renderedDirtyArchiveID: string | null = null
+  private dirtyArchiveAlertEl: HTMLElement | null = null
+  private disposeDirtyArchiveOverlay: (() => void) | null = null
   /** Mirrors `WorktreeFlowsState.errors` — only `[0]` is ever shown (P6-R27). */
   private worktreeFlowErrors: readonly string[] = []
   /** The newest refusal from `create`/`quickCreate`/`rename` — not part of the flow queue above
@@ -125,9 +150,13 @@ export class SidebarView implements View {
       }),
       window.stewardx.worktrees.onStateChanged((state) => {
         this.creatingWorktreeParentIDs = new Set(state.creatingParentIDs)
+        this.archivingWorktreeIDs = new Set(state.archivingIDs)
+        this.removingWorktreeIDs = new Set(state.removingIDs)
+        this.confirmingDirtyArchive = state.confirmingDirtyArchive
         this.worktreeFlowErrors = state.errors
         this.rebuild()
         this.renderWorktreeAlert()
+        this.renderDirtyArchiveAlert()
       }),
     )
     this.ready = this.load()
@@ -260,6 +289,9 @@ export class SidebarView implements View {
       // never re-renders the row.
       item.kind === 'workspace' && this.canMutate && this.canAddWorktree(item.workspace),
       this.creatingWorktreeParentIDs.has(item.id),
+      // A worktree row's own spinner (task 10 §4.3). Same rule as the two above: a flag `buildRow`
+      // reads and the key does not sees a reused row and never appears.
+      this.isWorktreeBusy(item.id),
     ]
     return JSON.stringify(parts)
   }
@@ -269,6 +301,12 @@ export class SidebarView implements View {
    *  prefixed command drops the Claude session pinning two panes would otherwise depend on. */
   private canAddWorktree(workspace: Workspace): boolean {
     return workspace.remoteCommand === null || this.gitRepoIDs.has(workspace.id)
+  }
+
+  /** Whether a worktree row has a flow in flight — the dirty check before an archive, or a
+   *  permanent delete. One flag for both: the row shows the same spinner either way. */
+  private isWorktreeBusy(id: string): boolean {
+    return this.archivingWorktreeIDs.has(id) || this.removingWorktreeIDs.has(id)
   }
 
   private buildRow(item: SidebarItem): View {
@@ -299,7 +337,14 @@ export class SidebarView implements View {
               : null,
           isCreatingWorktree: this.creatingWorktreeParentIDs.has(item.id),
         })
-      : worktreeRow(item, { selected, style, onSelect, onContextMenu, branch: this.branches[item.id] ?? null })
+      : worktreeRow(item, {
+          selected,
+          style,
+          onSelect,
+          onContextMenu,
+          branch: this.branches[item.id] ?? null,
+          busy: this.isWorktreeBusy(item.id),
+        })
   }
 
   /** The sidebar row's "+" (§2a). `quickCreate` does the whole repo-vs-plain decision and the name
@@ -393,6 +438,61 @@ export class SidebarView implements View {
       unbindEscape()
     }
     this.el.append(this.worktreeAlertEl)
+  }
+
+  /**
+   * The dirty-archive confirmation (`WorkspaceListView.swift:946-975`): archiving keeps the worktree
+   * on disk, but starts the retention clock that force-discards its uncommitted work a week later,
+   * so a dirty one asks first.
+   *
+   * Derived from the pushed `confirmingDirtyArchive`, never toggled locally, and keyed by id so a
+   * push that leaves the same worktree up does not remount the overlay under the pointer. Escape
+   * and a backdrop click advance the queue exactly as Cancel does — `advanceDirtyArchiveQueue` is
+   * idempotent, so the duplicate call a button press plus a dismissal makes is harmless.
+   */
+  private renderDirtyArchiveAlert(): void {
+    const worktree = this.disposed ? null : this.confirmingDirtyArchive
+    const id = worktree?.id ?? null
+    if (id === this.renderedDirtyArchiveID) return
+    this.renderedDirtyArchiveID = id
+    this.disposeDirtyArchiveOverlay?.()
+    this.disposeDirtyArchiveOverlay = null
+    this.dirtyArchiveAlertEl?.remove()
+    this.dirtyArchiveAlertEl = null
+    if (worktree === null) return
+
+    const advance = (): void => window.stewardx.worktrees.advanceDirtyArchive()
+    const spec: AlertSpec = {
+      title: 'Archive worktree with uncommitted changes?',
+      message: dirtyArchiveMessage(worktree.name),
+      buttons: [
+        {
+          label: 'Archive',
+          kind: 'destructive',
+          // One call, not a commit followed by an advance: the second would race the push that
+          // unmounts this overlay, so main does both (`worktrees:archive`'s `commit` argument).
+          run: () =>
+            void window.stewardx.worktrees
+              .commitArchive(worktree.id)
+              .then((refusal) => this.showWorktreeRefusal(refusal)),
+        },
+        { label: 'Cancel', kind: 'cancel', run: advance },
+      ],
+    }
+    const el = alertElement(spec, 'sidebar-alert-backdrop')
+    // Unlike the worktree-error alert, which is modal: Steward's `.alert(isPresented:)` writes
+    // `false` through its binding on any dismissal, and that binding advances the queue.
+    el.addEventListener('click', (event: Event) => {
+      if (event.target === el) advance()
+    })
+    const unregister = registerOverlay()
+    const unbindEscape = onDocumentEscape(advance)
+    this.disposeDirtyArchiveOverlay = () => {
+      unregister()
+      unbindEscape()
+    }
+    this.dirtyArchiveAlertEl = el
+    this.el.append(el)
   }
 
   /**
@@ -603,7 +703,12 @@ export class SidebarView implements View {
       copyPath: () => copyToClipboard(workspace.path),
       reveal: () => window.stewardx.files.reveal(workspace.id, workspace.path),
       remove: () => void this.confirmRemove(workspace),
-      archive: () => this.mutate({ op: 'archive', id: workspace.id }),
+      // Through the flows, never the bare `{ op: 'archive' }` mutation: that wrote the stamp and
+      // nothing else, so a dirty worktree lost its uncommitted work to the purge with no warning
+      // and its session was left running with no row to reach it through. `commitArchive` is what
+      // uses the mutation now.
+      archive: () =>
+        void window.stewardx.worktrees.archive(workspace.id).then((refusal) => this.showWorktreeRefusal(refusal)),
       openOnGitHub: () => window.stewardx.external.openOnGitHub(workspace.id),
       openInVSCode: () => window.stewardx.external.openInVSCode(workspace.id),
       openInITerm: () => window.stewardx.external.openInITerm(workspace.id),
@@ -727,6 +832,10 @@ export class SidebarView implements View {
     this.disposeWorktreeAlertOverlay = null
     this.worktreeAlertEl?.remove()
     this.worktreeAlertEl = null
+    this.disposeDirtyArchiveOverlay?.()
+    this.disposeDirtyArchiveOverlay = null
+    this.dirtyArchiveAlertEl?.remove()
+    this.dirtyArchiveAlertEl = null
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
     this.branchStore.dispose()

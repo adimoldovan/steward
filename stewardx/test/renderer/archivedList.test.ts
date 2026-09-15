@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { ArchivedWorktreesView } from '../../src/renderer/archivedList.ts'
+import { ArchivedWorktreesView, retentionCaption } from '../../src/renderer/archivedList.ts'
 import { isOverlayOpen } from '../../src/renderer/overlay.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
 import type { Mutation } from '../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
+import type { WorktreeFlowsState } from '../../src/shared/worktreeFlows.ts'
+import { toReferenceDate } from '../../src/shared/configFile.ts'
 
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
@@ -33,7 +35,10 @@ interface Harness {
   read: () => Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>
   mutations: Mutation[]
   confirmRemove: Mock<(id: string) => Promise<boolean>>
+  /** `worktrees:delete`'s stub — the archived modal's `Delete…` calls it and nothing else. */
+  deleteWorktree: Mock<(id: string) => Promise<string | null>>
   changed: Set<() => void>
+  worktreeState: Set<(state: WorktreeFlowsState) => void>
 }
 
 let harness: Harness
@@ -44,7 +49,9 @@ function stubApi(workspaces: Workspace[]): StewardXApi {
     read: () => Promise.resolve({ ok: true as const, workspaces: harness.workspaces }),
     mutations: [],
     confirmRemove: vi.fn(() => Promise.resolve(false)),
+    deleteWorktree: vi.fn(() => Promise.resolve(null)),
     changed: new Set(),
+    worktreeState: new Set(),
   }
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
@@ -75,8 +82,15 @@ function stubApi(workspaces: Workspace[]): StewardXApi {
       rename: () => Promise.resolve(null),
       usedNames: () => Promise.resolve([]),
       existing: () => Promise.resolve({ type: 'unavailable', message: '' }),
+      archive: () => Promise.resolve(null),
+      commitArchive: () => Promise.resolve(null),
+      delete: (id: string) => harness.deleteWorktree(id),
+      advanceDirtyArchive: () => {},
       dismissError: () => {},
-      onStateChanged: () => () => {},
+      onStateChanged: (cb: (state: WorktreeFlowsState) => void) => {
+        harness.worktreeState.add(cb)
+        return () => harness.worktreeState.delete(cb)
+      },
     },
     uiState: {
       collapsedGroups: () => Promise.resolve([]),
@@ -174,6 +188,20 @@ function fireConfigChanged(): void {
   for (const listener of [...harness.changed]) listener()
 }
 
+/** Pushes a `worktrees:state` payload to every subscribed view, as the main process would. */
+function pushWorktreeState(state: Partial<WorktreeFlowsState>): void {
+  const full: WorktreeFlowsState = {
+    creatingParentIDs: [],
+    renamingIDs: [],
+    archivingIDs: [],
+    removingIDs: [],
+    errors: [],
+    confirmingDirtyArchive: null,
+    ...state,
+  }
+  for (const listener of [...harness.worktreeState]) listener(full)
+}
+
 afterEach(() => {
   document.body.replaceChildren()
   vi.unstubAllGlobals()
@@ -226,20 +254,70 @@ describe('ArchivedWorktreesView', () => {
     view.dispose()
   })
 
-  it('confirms before removing, and sends nothing when the confirmation is cancelled', async () => {
+  // P6-R37: `Delete…` replaces `Remove from StewardX…` rather than joining it — it goes through
+  // `worktrees:delete`, whose flow confirms in main and then takes the worktree off disk. The
+  // config-only `{ op: 'remove' }` this row used to send is gone.
+  it('deletes through the worktree flows, and no longer offers a config-only remove', async () => {
     const view = await openList(fixture)
 
-    buttonIn(view, 0, 'Remove from StewardX…').dispatchEvent(new Event('click', { bubbles: true }))
+    expect([...view.el.querySelectorAll('button')].map((b) => b.textContent)).not.toContain(
+      'Remove from StewardX…',
+    )
+    buttonIn(view, 0, 'Delete…').dispatchEvent(new Event('click', { bubbles: true }))
     await tick()
 
-    expect(harness.confirmRemove).toHaveBeenCalledWith('new')
+    expect(harness.deleteWorktree.mock.calls).toEqual([['new']])
     expect(harness.mutations).toEqual([])
+    expect(harness.confirmRemove).not.toHaveBeenCalled()
+    view.dispose()
+  })
 
-    harness.confirmRemove.mockResolvedValue(true)
-    buttonIn(view, 0, 'Remove from StewardX…').dispatchEvent(new Event('click', { bubbles: true }))
+  it('shows a refusal from the delete channel without wiping the rows it is still true about', async () => {
+    const view = await openList(fixture)
+    harness.deleteWorktree.mockResolvedValue("Can't delete the worktree: unknown workspace.")
+
+    buttonIn(view, 0, 'Delete…').dispatchEvent(new Event('click', { bubbles: true }))
     await tick()
 
-    expect(harness.mutations).toEqual([{ op: 'remove', ids: ['new'] }])
+    const failure = view.el.querySelector('.archived-failure')
+    expect(failure, 'expected the refusal to be shown').not.toBeNull()
+    expect(failure!.textContent).toContain("Can't delete the worktree: unknown workspace.")
+    expect(rowNames(view)).toEqual(['archived-last', 'archived-first'])
+    view.dispose()
+  })
+
+  // `ArchivedWorktreesView.swift:133-140`: while the delete runs, one spinner stands in for both
+  // buttons — `Delete…` would re-confirm and Unarchive would race the removal.
+  it('replaces both buttons with a spinner while the row is in removingIDs, and restores them after', async () => {
+    const view = await openList(fixture)
+
+    pushWorktreeState({ removingIDs: ['new'] })
+
+    expect(view.el.querySelectorAll('.archived-row')[0]!.querySelector('.archived-row__spinner')).not.toBeNull()
+    expect([...view.el.querySelectorAll('.archived-row')[0]!.querySelectorAll('button')]).toHaveLength(0)
+    // The other row is untouched: the spinner is keyed by id, not by "a delete is running".
+    expect(view.el.querySelectorAll('.archived-row')[1]!.querySelector('.archived-row__spinner')).toBeNull()
+
+    pushWorktreeState({ removingIDs: [] })
+
+    expect(view.el.querySelectorAll('.archived-row')[0]!.querySelector('.archived-row__spinner')).toBeNull()
+    expect(buttonIn(view, 0, 'Delete…')).toBeDefined()
+    view.dispose()
+  })
+
+  // Task 10 §2g / hazard 4.1: `archivedAt` is reference-date **seconds**. The caption is two
+  // differences on that one clock — age, and time left before the purge takes it.
+  it('captions each row with its archived age and its deletion deadline', async () => {
+    const now = toReferenceDate(Date.now())
+    const twoDays = 2 * 24 * 60 * 60
+    const view = await openList([
+      workspace({ id: 'a', name: 'steward' }),
+      workspace({ id: 'old', name: 'archived', parentID: 'a', archivedAt: now - twoDays }),
+    ])
+
+    expect(view.el.querySelector('.archived-row__retention')?.textContent).toBe(
+      'Archived 2 days ago · deletes in 5 days',
+    )
     view.dispose()
   })
 
@@ -367,5 +445,28 @@ describe('ArchivedWorktreesView overlapping loads', () => {
 
     expect(rowNames(view)).toEqual(['newer'])
     view.dispose()
+  })
+})
+
+// P6-R40: `Intl.RelativeTimeFormat`, not a date library — the shipped-dependency budget is five and
+// full. Every value is in reference-date seconds, and both halves are differences on that one
+// clock, so the caption never converts to a `Date` at all.
+describe('retentionCaption', () => {
+  const day = 24 * 60 * 60
+  // An arbitrary fixed instant on the reference-date clock — no `Date.now()`, so the wording below
+  // is the same on every run.
+  const now = 800_000_000
+
+  it('reads the archived age and the deletion deadline, in the largest unit that fits', () => {
+    expect(retentionCaption(now - 2 * day, now)).toBe('Archived 2 days ago · deletes in 5 days')
+    expect(retentionCaption(now - 6 * day, now)).toBe('Archived 6 days ago · deletes in 1 day')
+    expect(retentionCaption(now - 2 * 60 * 60, now)).toBe('Archived 2 hours ago · deletes in 7 days')
+    expect(retentionCaption(now, now)).toBe('Archived 0 seconds ago · deletes in 1 week')
+  })
+
+  // A caption read a fraction of a second after the stamp must not lose a whole day off both
+  // halves, which is what truncating toward zero does.
+  it('rounds rather than truncating toward zero', () => {
+    expect(retentionCaption(now - 2 * day + 0.4, now)).toBe('Archived 2 days ago · deletes in 5 days')
   })
 })

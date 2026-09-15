@@ -132,6 +132,9 @@ export interface WorktreeRowOptions {
   /** The worktree's checked-out branch, from the branch cache — `null` before the first refresh
    *  lands, or when the cache holds no answer for this id (a plain worktree, one git couldn't read). */
   branch: string | null
+  /** A flow is in flight for this worktree — its archive's dirty check, or a permanent delete.
+   *  A trailing spinner, matching the "+"'s: Steward swaps in a `ProgressView` the same way. */
+  busy: boolean
   onSelect: () => void
   onContextMenu: (event: MouseEvent) => void
 }
@@ -158,6 +161,7 @@ export function worktreeRow(
       h('i', { class: `codicon codicon-${icon} sidebar-row__icon` }),
       h('span', { class: `sidebar-name name-${options.style}` }, labels.primary),
       workStatusBadge(item.workspace.workStatus),
+      options.busy ? h('span', { class: 'sidebar-row-spinner', 'aria-hidden': 'true' }) : null,
     ),
     // The worktree's directory, shown only when it no longer matches the branch: a `git branch -m`
     // moves the label off the folder, and this caption is what keeps the folder findable from here.

@@ -21,10 +21,16 @@ import {
   usedWorktreeNamesForRepo,
 } from '../shared/newWorktreeSheet.ts'
 import { generate } from '../shared/worktreeName.ts'
-import { REIMPORT_HINT } from '../shared/configFile.ts'
+import { REIMPORT_HINT, toReferenceDate } from '../shared/configFile.ts'
 import { bridgeRoot } from '../shared/remoteShell.ts'
 import { sessionKey } from '../shared/session.ts'
-import { allWorktreesOf, expandTilde, worktreesOf, type Workspace } from '../shared/workspace.ts'
+import {
+  allWorktreesOf,
+  expandTilde,
+  expiredArchivedIDs,
+  worktreesOf,
+  type Workspace,
+} from '../shared/workspace.ts'
 import type { ExistingWorktreesResult } from '../shared/gitWorktree.ts'
 import { mutateWorkspaces, readWorkspaces, evictWorktreeState } from './configStore.ts'
 import { showMessageBoxIn } from './dialog.ts'
@@ -49,8 +55,9 @@ import type { SessionManager } from './sessions.ts'
 /**
  * `WorktreeFlows`'s main-process half (Task 9): every effect the shared, pure flows module takes as
  * an injected seam, bound to a real config store, real git, real Claude sidecars and real dialogs —
- * plus the five IPC channels and the one push that put it on the bus. Ships no UI: the "+" button,
- * the rename sheet and the row spinner are Task 9b's, and consume exactly these channels.
+ * plus the IPC channels and the one push that put it on the bus. Ships no UI: the "+" button, the
+ * rename sheet, the row spinner (Task 9b) and the archive/delete surfaces (Task 10) all consume
+ * exactly these channels. Task 10 added the archive, the permanent delete and the auto-purge.
  */
 
 async function hasDotGit(path: string): Promise<boolean> {
@@ -220,6 +227,7 @@ export function pushPayload(flows: {
   readonly archivingIDs: ReadonlySet<string>
   readonly removingIDs: ReadonlySet<string>
   readonly errors: readonly string[]
+  readonly confirmingDirtyArchive: Workspace | null
 }): WorktreeFlowsState {
   return {
     creatingParentIDs: [...flows.creatingParentIDs],
@@ -227,13 +235,37 @@ export function pushPayload(flows: {
     archivingIDs: [...flows.archivingIDs],
     removingIDs: [...flows.removingIDs],
     errors: [...flows.errors],
+    confirmingDirtyArchive: flows.confirmingDirtyArchive,
   }
 }
 
 /**
- * Build the deps object, construct `WorktreeFlows`, and register its IPC surface: five channels
+ * One pass of the archive auto-purge: every archived worktree past its retention window is
+ * permanently deleted, forced and silent (`WorktreeFlows.purgeExpiredArchives`). Called once at
+ * registration and again on every foreground return (P6-R39).
+ *
+ * `now` is in **reference-date seconds**, the unit `archivedAt` is stamped in — a `Date.now()`
+ * reading here would put every archive some 31 years past its deadline and force-delete the lot.
+ *
+ * Nothing expired means nothing to do: the flows' own purge would re-read the config for an empty
+ * list, and this runs on every foreground return where that is the ordinary case.
+ */
+export async function runArchivePurge(
+  flows: { purgeExpiredArchives(expiredIDs: readonly string[]): Promise<void> },
+  now: number = toReferenceDate(Date.now()),
+): Promise<void> {
+  const result = await readWorkspaces()
+  if (!result.ok) return
+  const expired = expiredArchivedIDs(result.workspaces, now)
+  if (expired.length === 0) return
+  await flows.purgeExpiredArchives(expired)
+}
+
+/**
+ * Build the deps object, construct `WorktreeFlows`, and register its IPC surface: eight channels
  * (`worktrees:create`, `worktrees:quickCreate`, `worktrees:rename`, `worktrees:usedNames`,
- * `worktrees:existing`) plus the push (`worktrees:state`) and its `worktrees:dismissError`.
+ * `worktrees:existing`, `worktrees:archive`, `worktrees:delete`, `worktrees:advanceDirtyArchive`)
+ * plus the push (`worktrees:state`) and its `worktrees:dismissError`.
  *
  * `sessions`, `refreshBranches` and `broadcast` are the three things this module cannot reach on
  * its own — the session manager `ipc.ts` already owns, the branch-cache nudge it already defines,
@@ -346,6 +378,39 @@ export function registerWorktreeHandlers(
     return unaddedWorktrees(found, result.workspaces, home, resolvePath)
   })
 
+  // `commit` is the dirty-archive confirmation's Archive button rather than a fourth channel: what
+  // it asks for is the *same* archive, past the check that stopped it, so one channel keeps the two
+  // halves from drifting. It commits and advances the queue in one call — the renderer cannot do
+  // that in two, because the second would race the push that unmounts its own overlay.
+  ipcMain.handle('worktrees:archive', async (_event, id: unknown, commit: unknown): Promise<string | null> => {
+    if (typeof id !== 'string') return "Can't archive the worktree: invalid request."
+    const result = await readWorkspaces()
+    if (!result.ok) return CONFIG_UNREADABLE
+    const worktree = result.workspaces.find((candidate) => candidate.id === id)
+    if (worktree === undefined) return "Can't archive the worktree: unknown workspace."
+    if (commit === true) {
+      await flows.commitArchive(worktree)
+      flows.advanceDirtyArchiveQueue()
+      return null
+    }
+    await flows.archiveWorktree(worktree)
+    return null
+  })
+
+  ipcMain.handle('worktrees:delete', async (_event, id: unknown): Promise<string | null> => {
+    if (typeof id !== 'string') return "Can't delete the worktree: invalid request."
+    const result = await readWorkspaces()
+    if (!result.ok) return CONFIG_UNREADABLE
+    const worktree = result.workspaces.find((candidate) => candidate.id === id)
+    if (worktree === undefined) return "Can't delete the worktree: unknown workspace."
+    // Never forced: the interactive delete confirms first, and only the purge skips that.
+    await flows.permanentlyDeleteWorktree(worktree, false)
+    return null
+  })
+
+  // A send, not an invoke: dismissing a confirmation has nothing to refuse and nothing to report.
+  ipcMain.on('worktrees:advanceDirtyArchive', () => flows.advanceDirtyArchiveQueue())
+
   ipcMain.on('worktrees:dismissError', () => flows.dismissError())
 
   return flows
@@ -353,7 +418,9 @@ export function registerWorktreeHandlers(
 
 /**
  * The interactive permanent delete's confirmation — a plain destructive confirmation, following
- * `confirmRemoveWorkspace.ts`'s shape. Its wording is Task 10's; this is enough to unblock the flow.
+ * `confirmRemoveWorkspace.ts`'s shape. Deliberately silent about terminal history, unlike the
+ * dirty-archive confirmation: by the time a worktree can be deleted it is archived, and archiving
+ * evicted its session already.
  */
 async function confirmPermanentDelete(id: string): Promise<boolean> {
   const result = await readWorkspaces()

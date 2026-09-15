@@ -47,7 +47,7 @@ describe('sidebar.css worktree creation classes', () => {
   })
 
   it('animates the in-flight spinner with the shared viewer-spin keyframes, not a second one', () => {
-    const idx = css.indexOf('.sidebar-add-worktree-spinner {')
+    const idx = css.indexOf('.sidebar-add-worktree-spinner,')
     expect(idx).toBeGreaterThan(-1)
     const block = css.slice(idx, css.indexOf('}', idx) + 1)
     expect(block).toContain('animation: viewer-spin')

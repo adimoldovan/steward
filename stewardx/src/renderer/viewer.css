@@ -194,6 +194,9 @@
 
 .viewer-alert__message {
   color: var(--vscode-descriptionForeground);
+  /* The dirty-archive confirmation (`sidebar.ts`) is the one two-paragraph message; every other
+     spec is a single line with no newline in it, so this changes nothing for them. */
+  white-space: pre-line;
 }
 
 .viewer-alert__buttons {

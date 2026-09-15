@@ -4,7 +4,9 @@ import {
   allWorktreesOf,
   autoPullsOnActivate,
   commandList,
+  ARCHIVE_RETENTION,
   expandTilde,
+  expiredArchivedIDs,
   forPlainWorktree,
   forWorktree,
   hasFolderSharingChild,
@@ -380,5 +382,55 @@ describe('forPlainWorktree', () => {
   it('copies commands verbatim, null vs [] preserved', () => {
     expect(forPlainWorktree('id-1', 'second', '~/projects', 'parent-id', '', null).commands).toBeNull()
     expect(forPlainWorktree('id-1', 'second', '~/projects', 'parent-id', '', []).commands).toEqual([])
+  })
+})
+
+// Port of `WorkspaceStore.expiredArchivedIDs` (`WorkspaceStore.swift:245-261`). Everything here is
+// on the reference-date clock: `archivedAt` is the number of **seconds** since 2001-01-01, and so
+// is `now`. `retention` defaults to one week.
+describe('expiredArchivedIDs', () => {
+  const day = 24 * 60 * 60
+  const stamp = 800_000_000
+
+  it('is one week', () => {
+    expect(ARCHIVE_RETENTION).toBe(7 * day)
+  })
+
+  it('expires exactly at the boundary, and not one second before it', () => {
+    const list = [workspace({ id: 'w', parentID: 'p', archivedAt: stamp })]
+
+    expect(expiredArchivedIDs(list, stamp + ARCHIVE_RETENTION)).toEqual(['w'])
+    expect(expiredArchivedIDs(list, stamp + ARCHIVE_RETENTION - 1)).toEqual([])
+  })
+
+  it('never includes a workspace that is not archived', () => {
+    const list = [
+      workspace({ id: 'live', parentID: 'p' }),
+      workspace({ id: 'root' }),
+      workspace({ id: 'gone', parentID: 'p', archivedAt: stamp }),
+    ]
+
+    expect(expiredArchivedIDs(list, stamp + ARCHIVE_RETENTION)).toEqual(['gone'])
+  })
+
+  it('takes an injectable retention, so the cutoff is testable with no clock', () => {
+    const list = [workspace({ id: 'w', parentID: 'p', archivedAt: stamp })]
+
+    expect(expiredArchivedIDs(list, stamp + 10, 10)).toEqual(['w'])
+    expect(expiredArchivedIDs(list, stamp + 10, 11)).toEqual([])
+  })
+
+  // Hazard 4.1, the most destructive mistake available in this task. `archivedAt` is stamped by
+  // `toReferenceDate(Date.now())` — seconds since 2001, not Unix milliseconds. A caller that hands
+  // this a `Date.now()` reading puts every archive roughly 31 years past its deadline, and the
+  // purge force-deletes the lot on the next launch. Both assertions are the same list: only the
+  // units of `now` differ.
+  it('reads a just-archived worktree as live on the reference-date clock, and as long expired on the Unix-millisecond one', () => {
+    const nowMs = Date.now()
+    const referenceNow = nowMs / 1000 - 978_307_200
+    const list = [workspace({ id: 'w', parentID: 'p', archivedAt: referenceNow })]
+
+    expect(expiredArchivedIDs(list, referenceNow)).toEqual([])
+    expect(expiredArchivedIDs(list, nowMs)).toEqual(['w'])
   })
 })

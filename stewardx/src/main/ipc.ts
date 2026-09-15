@@ -65,7 +65,7 @@ import { RefreshOnActivation } from './refreshOnActivation.ts'
 import { SessionManager } from './sessions.ts'
 import { WorktreeBranchWatcher } from './worktreeBranchWatcher.ts'
 import type { BranchMap } from '../shared/worktreeBranches.ts'
-import { registerWorktreeHandlers } from './worktrees.ts'
+import { registerWorktreeHandlers, runArchivePurge } from './worktrees.ts'
 
 /** `dialog:chooseTextFile`'s cap — comfortably past any prompt a person would type or paste, well
  *  short of what would stall the renderer shipping it across IPC into a `<textarea>`. */
@@ -232,20 +232,26 @@ export function registerHandlers(
   branchWatcher.onChange((map: BranchMap) => broadcast('branches:changed', map))
   ipcMain.handle('workspaces:branches', () => branchWatcher.branches)
   void refreshBranches()
+  // The worktree flows' main-process half — the deps object, and the channels plus the push that
+  // put it on the bus. Ships no UI; see `worktrees.ts`. Registered *above* the foreground refresher
+  // below because that one purges through the handle this returns.
+  const worktreeFlows = registerWorktreeHandlers(sessions, refreshBranches, broadcast)
+  // The launch half of the archive auto-purge; the foreground half rides the refresher below.
+  void runArchivePurge(worktreeFlows)
+
   // The app's return to the foreground, at the Activity pane's own 60s throttle (previously a
   // second, identical `RefreshOnActivation` in `main.ts`, merged here): `browser-window-focus`/
   // `-blur` fire per window; `RefreshOnActivation` turns that into one whole-app inactive→active
-  // edge, and this is the one instance both the branch cache and the Activity pane nudge off of.
+  // edge, and this is the one instance the branch cache, the Activity pane and the archive purge
+  // all nudge off of. A third subscription to `browser-window-focus` would undo that merge, and the
+  // 60s throttle is irrelevant against a 7-day retention (P6-R39).
   const foregroundRefresh = new RefreshOnActivation(60_000, () => {
     void refreshBranches()
     broadcast('activity:refresh')
+    void runArchivePurge(worktreeFlows)
   })
   app.on('browser-window-focus', () => foregroundRefresh.windowFocused())
   app.on('browser-window-blur', () => foregroundRefresh.windowBlurred())
-
-  // The worktree flows' main-process half — the deps object, and the five channels plus the push
-  // that put it on the bus. Ships no UI; see `worktrees.ts`.
-  registerWorktreeHandlers(sessions, refreshBranches, broadcast)
 
   ipcMain.handle('workspaces:mutate', async (_event, payload: unknown): Promise<MutateOutcome> => {
     const mutation = validateMutation(payload)

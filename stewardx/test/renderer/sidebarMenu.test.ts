@@ -46,6 +46,7 @@ interface Spies {
   openInITerm: Mock<(workspaceID: string) => void>
   rename: Mock<(id: string, newName: string) => Promise<string | null>>
   renameAnswer: string | null
+  archive: Mock<(id: string) => Promise<string | null>>
 }
 
 let spies: Spies
@@ -67,6 +68,7 @@ function stubApi(
     openInITerm: vi.fn(),
     rename: vi.fn((_id: string, _newName: string) => Promise.resolve(spies.renameAnswer)),
     renameAnswer: null,
+    archive: vi.fn((_id: string) => Promise.resolve(null)),
   }
   // happy-dom ships no clipboard, and `navigator` itself is not writable — the menu reads
   // `navigator.clipboard` at click time, so the property is what has to be replaced.
@@ -100,6 +102,10 @@ function stubApi(
       rename: (id: string, newName: string) => spies.rename(id, newName),
       usedNames: () => Promise.resolve([]),
       existing: () => Promise.resolve({ type: 'unavailable', message: '' }),
+      archive: (id: string) => spies.archive(id),
+      commitArchive: () => Promise.resolve(null),
+      delete: () => Promise.resolve(null),
+      advanceDirtyArchive: () => {},
       dismissError: () => {},
       onStateChanged: () => () => {},
     },
@@ -339,14 +345,18 @@ describe('the worktree row menu', () => {
     sidebar.dispose()
   })
 
-  it('archives the worktree, which the workspace row cannot do', async () => {
+  // Task 10 §2e: through `worktrees.archive`, never the bare `{ op: 'archive' }` config write. That
+  // write skipped the dirty check and its confirmation, and left the session running.
+  it('archives the worktree through the flows, which the workspace row cannot do', async () => {
     const sidebar = await sidebarFor(fixture)
 
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
     expect(menuEntries()).toContain('Archive')
     pick('Archive')
+    await tick()
 
-    expect(spies.mutations).toEqual([{ op: 'archive', id: 'a1' }])
+    expect(spies.archive.mock.calls).toEqual([['a1']])
+    expect(spies.mutations).toEqual([])
 
     rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
     expect(menuEntries()).not.toContain('Archive')
@@ -1066,8 +1076,11 @@ describe('a failed write', () => {
     const sidebar = await sidebarFor(fixture)
     spies.outcome = { outcome: 'failed', error: 'Could not write workspaces.json: boom' }
 
+    // Any mutating menu item would do; Work Status is the shortest one that writes without first
+    // opening a prompt. (It used to be Archive, which task 10 moved off the mutation path.)
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
-    pick('Archive')
+    pick('Work Status ▸')
+    pick('Waiting for CI')
     await tick()
 
     expect(sidebar.el.querySelector('.sidebar-banner')?.textContent).toContain(
