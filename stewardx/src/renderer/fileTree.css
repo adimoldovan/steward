@@ -11,9 +11,9 @@
   flex-direction: column;
 }
 
-/* The root drop zone — lit only by a drop in the gap below the rows, since a row's own drop target
-   stops propagation before this is reached. */
-.file-tree__list--drop-target {
+/* The root drop zone — lit on dragover anywhere in the tree that a row's own drop target didn't
+   already claim (a row stops propagation before this is reached). */
+.file-tree--drop-target {
   outline: 2px solid var(--vscode-focusBorder);
   outline-offset: -2px;
 }

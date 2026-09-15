@@ -1013,23 +1013,30 @@ describe('FileTreeView drag and drop', () => {
     await tick()
 
     const store: Record<string, string> = {}
-    rowFor(view, '/root/a.txt')!.dispatchEvent(dragEvent('dragstart', fakeTransfer([], store)))
+    const transfer = fakeTransfer([], store)
+    rowFor(view, '/root/a.txt')!.dispatchEvent(dragEvent('dragstart', transfer))
     expect(store[FILE_DRAG_TYPE]).toBe('/root/a.txt')
+    expect(transfer.effectAllowed).toBe('move')
 
     view.dispose()
   })
 
-  it('dragover carrying FILE_DRAG_TYPE over a folder row calls preventDefault and lights that row', async () => {
+  it('dragover carrying FILE_DRAG_TYPE over a folder row calls preventDefault and lights that row, and only that row', async () => {
     vi.stubGlobal('stewardx', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
 
-    const event = dragEvent('dragover', fakeTransfer([FILE_DRAG_TYPE]))
+    const transfer = fakeTransfer([FILE_DRAG_TYPE])
+    const event = dragEvent('dragover', transfer)
     rowFor(view, '/root/src')!.dispatchEvent(event)
 
     expect(event.defaultPrevented).toBe(true)
+    expect(transfer.dropEffect).toBe('move')
     expect(rowFor(view, '/root/src')!.classList.contains('file-row--drop-target')).toBe(true)
+    // The row's own stopPropagation is what keeps this from also lighting the tree's root drop
+    // zone — the f-184 sympathy lighting ruling P6-R57 says not to build.
+    expect(view.el.classList.contains('file-tree--drop-target')).toBe(false)
 
     view.dispose()
   })
@@ -1071,7 +1078,7 @@ describe('FileTreeView drag and drop', () => {
     await tick()
 
     const store = { [FILE_DRAG_TYPE]: '/root/src/index.ts' }
-    view.el.querySelector('.file-tree-list')!.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], store)))
+    view.el.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], store)))
     await tick()
 
     expect(moveCalls).toEqual([['a', '/root/src/index.ts', '/root']])

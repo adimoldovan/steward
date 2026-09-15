@@ -1,6 +1,6 @@
 import { h, onlyMouse, type View } from './dom.ts'
 import { iconFor } from '../shared/fileTree.ts'
-import { copyText } from '../shared/filePath.ts'
+import { copyText, parentOf } from '../shared/filePath.ts'
 
 /** `FileBrowserView.swift:953` — the copy button's checkmark reset delay. */
 export const COPY_RESET_MS = 1200
@@ -20,9 +20,7 @@ export const FILE_DRAG_TYPE = 'application/x-stewardx-file-path'
 /** A file row's drop target is its parent directory — "matching how VS Code's explorer drops onto
  * a file" (P6-R57); a folder row targets itself. */
 function dropTarget(entry: Pick<FlatEntry, 'path' | 'isDirectory'>): string {
-  if (entry.isDirectory) return entry.path
-  const index = entry.path.lastIndexOf('/')
-  return index <= 0 ? '/' : entry.path.slice(0, index)
+  return entry.isDirectory ? entry.path : parentOf(entry.path)
 }
 
 /** One row's worth of what `render` needs — the model itself is a flat list, not a tree of containers. */

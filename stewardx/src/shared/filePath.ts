@@ -61,6 +61,13 @@ export function displayName(path: string): string {
   return components[components.length - 1] ?? '/'
 }
 
+/** POSIX dirname for an absolute workspace path — used wherever a row needs its parent directory
+ * without a filesystem stat: a create target, a drop target. */
+export function parentOf(path: string): string {
+  const index = path.lastIndexOf('/')
+  return index <= 0 ? '/' : path.slice(0, index)
+}
+
 /** Copy-path text: absolute returns `path` verbatim; relative falls back to it when not under `root`. */
 export function copyText(path: string, root: string, absolute: boolean): string {
   if (absolute) return path

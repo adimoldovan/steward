@@ -1,7 +1,7 @@
 import { copyToClipboard } from './clipboard.ts'
 import { h, type View } from './dom.ts'
 import { compareEntries } from '../shared/fileTree.ts'
-import { copyText, displayName, isWithin } from '../shared/filePath.ts'
+import { copyText, displayName, isWithin, parentOf } from '../shared/filePath.ts'
 import { nameValidationError } from '../shared/fileOperations.ts'
 import type { Workspace } from '../shared/workspace.ts'
 import type { ListResult, WatchSignal } from '../shared/fileSystem.ts'
@@ -33,12 +33,6 @@ export interface FileTreeCallbacks {
 }
 
 type CreateKind = 'file' | 'folder'
-
-/** POSIX dirname for an absolute workspace path — the file row's create target is its parent. */
-function parentOf(path: string): string {
-  const index = path.lastIndexOf('/')
-  return index <= 0 ? '/' : path.slice(0, index)
-}
 
 interface Message {
   readonly title: string
@@ -95,16 +89,17 @@ export class FileTreeView implements View {
     this.el = h('div', { class: 'file-tree' }, this.listEl)
     this.el.addEventListener('contextmenu', this.onBackgroundContextMenu)
     // The root drop zone (P6-R57): a row's own dragover/drop stop propagation before reaching here
-    // (`FileBrowserView.swift:424-426`), so this only fires for a drop in the gap below the rows —
-    // the one way to move an entry back up to the workspace root when no row is under the cursor
-    // (`FileBrowserView.swift:427`).
-    this.listEl.addEventListener('dragover', this.onListDragover)
-    this.listEl.addEventListener('dragleave', this.onListDragleave)
-    this.listEl.addEventListener('drop', this.onListDrop)
+    // (`FileBrowserView.swift:424-426`), so this fires for a drop anywhere in the tree that a row
+    // didn't already claim — the one way to move an entry back up to the workspace root when no row
+    // is under the cursor (`FileBrowserView.swift:427`). On `this.el`, not `this.listEl`: the list is
+    // exactly as tall as its rows, so the empty area below the last row belongs to `this.el`.
+    this.el.addEventListener('dragover', this.onListDragover)
+    this.el.addEventListener('dragleave', this.onListDragleave)
+    this.el.addEventListener('drop', this.onListDrop)
     this.disposers.push(() => {
-      this.listEl.removeEventListener('dragover', this.onListDragover)
-      this.listEl.removeEventListener('dragleave', this.onListDragleave)
-      this.listEl.removeEventListener('drop', this.onListDrop)
+      this.el.removeEventListener('dragover', this.onListDragover)
+      this.el.removeEventListener('dragleave', this.onListDragleave)
+      this.el.removeEventListener('drop', this.onListDrop)
     })
     this.disposers.push(window.stewardx.files.onChanged(this.onFilesChanged))
     document.addEventListener('keydown', this.onKeyDown)
@@ -116,16 +111,16 @@ export class FileTreeView implements View {
     if (!transfer?.types.includes(FILE_DRAG_TYPE)) return
     event.preventDefault()
     transfer.dropEffect = 'move'
-    this.listEl.classList.add('file-tree__list--drop-target')
+    this.el.classList.add('file-tree--drop-target')
   }
 
   private readonly onListDragleave = (): void => {
-    this.listEl.classList.remove('file-tree__list--drop-target')
+    this.el.classList.remove('file-tree--drop-target')
   }
 
   private readonly onListDrop = (event: Event): void => {
     const transfer = (event as DragEvent).dataTransfer
-    this.listEl.classList.remove('file-tree__list--drop-target')
+    this.el.classList.remove('file-tree--drop-target')
     const source = transfer?.getData(FILE_DRAG_TYPE) ?? ''
     const root = this.root
     if (source === '' || root === null) return

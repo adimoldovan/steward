@@ -91,3 +91,31 @@ test('dragging a file onto a folder row moves it on disk', async () => {
     await close()
   }
 })
+
+test('dragging a file from inside a folder onto the tree background moves it to the workspace root', async () => {
+  const { window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  mkdirSync(join(workspace.path, 'sub'))
+  writeFileSync(join(workspace.path, 'sub', 'nested.txt'), 'payload', 'utf8')
+
+  try {
+    await workspaceRow(window, WORKSPACE.name).click()
+    const folderRow = window.locator('.file-row[data-path$="/frontend/sub"]')
+    await expect(folderRow).toBeVisible()
+    await folderRow.locator('.file-row__twisty').click()
+
+    const sourceRow = window.locator('.file-row[data-path$="/sub/nested.txt"]')
+    await expect(sourceRow).toBeVisible()
+
+    // The empty area below the rows, not a row itself — real hit-testing, not a direct dispatch.
+    const tree = window.locator('.file-tree')
+    const box = (await tree.boundingBox())!
+    await sourceRow.dragTo(tree, { targetPosition: { x: box.width / 2, y: box.height - 10 } })
+
+    await expect(window.locator('.file-row[data-path$="/frontend/nested.txt"]')).toBeVisible()
+    await expect(window.locator('.file-row[data-path$="/sub/nested.txt"]')).toHaveCount(0)
+    expect(readFileSync(join(workspace.path, 'nested.txt'), 'utf8')).toBe('payload')
+  } finally {
+    await close()
+  }
+})
