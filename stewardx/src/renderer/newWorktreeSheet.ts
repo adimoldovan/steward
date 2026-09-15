@@ -343,7 +343,11 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     { class: 'new-worktree-sheet__tabs', role: 'tablist' },
     ...tabs.map((key) => tabButtons[key]),
   )
-  const contentEl = h('div', { class: 'new-worktree-sheet__content' }, blankTabEl, existingTabEl, promptTabEl)
+  const contentEl = h(
+    'div',
+    { class: 'new-worktree-sheet__content' },
+    ...tabs.map((key) => tabContents[key]),
+  )
 
   // ---- Create / Add ----
 
@@ -405,10 +409,16 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     h('div', { class: 'new-worktree-sheet__footer' }, cancelButton, confirmButton),
   )
   const el = h('div', { class: 'new-worktree-sheet' }, panelEl)
-  const close = mountOverlay(el, { boundary: panelEl })
+  // A backdrop click still closes for Blank and Existing, but not while the Prompt tab holds
+  // typed or file-loaded text a stray click shouldn't throw away — Escape and Cancel still do.
+  const close = mountOverlay(el, {
+    boundary: panelEl,
+    shouldCloseOnOutsideClick: () => !promptHasContents(promptContents),
+  })
 
   setTab(tab)
   refreshBlank()
+  refreshPrompt()
   refreshFolder()
   void options.loadUsedNames().then((names) => {
     usedNames = names

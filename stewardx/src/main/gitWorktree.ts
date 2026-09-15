@@ -2,6 +2,7 @@ import { spawn as nodeSpawn } from 'node:child_process'
 import { mkdir, readdir, realpath, rmdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { GitWriteOutcome } from '../shared/gitNetwork.ts'
+import type { ExistingWorktreeEntry, ExistingWorktreesResult } from '../shared/newWorktreeSheet.ts'
 import { script } from '../shared/remoteShell.ts'
 import { singleQuoted } from '../shared/shellQuoting.ts'
 import type { Spawn } from './externalApps.ts'
@@ -166,18 +167,7 @@ export async function currentBranch(worktreePath: string): Promise<string | null
   return read.type === 'found' ? read.branch : null
 }
 
-/** A linked git worktree read from `git worktree list --porcelain`. */
-export interface ExistingWorktree {
-  /** The worktree's directory, absolute, as git reports it (already symlink-resolved). */
-  readonly path: string
-  /** The short name of the checked-out branch, or `null` on a detached HEAD. */
-  readonly branch: string | null
-}
-
-/** The outcome of listing a repo's existing worktrees — the worktrees, or why there are none to show. */
-export type ExistingWorktreesResult =
-  | { readonly type: 'worktrees'; readonly worktrees: readonly ExistingWorktree[] }
-  | { readonly type: 'unavailable'; readonly message: string }
+export type { ExistingWorktreeEntry, ExistingWorktreesResult }
 
 function valueAfter(line: string, prefix: string): string | null {
   return line.startsWith(prefix) ? line.slice(prefix.length) : null
@@ -204,13 +194,13 @@ function valueAfter(line: string, prefix: string): string | null {
  *    the command may have run *in* a linked worktree added to the sidebar as a top-level workspace,
  *    where git still lists the main repo first and the caller's own directory somewhere after it.
  */
-export function parseWorktreeList(output: string, resolvedRepoPath: string): readonly ExistingWorktree[] {
+export function parseWorktreeList(output: string, resolvedRepoPath: string): readonly ExistingWorktreeEntry[] {
   const records = output
     .split('\n\n')
     .map((record) => record.split('\n').filter((line) => line.length > 0))
     .filter((record) => record.some((line) => line.startsWith('worktree ')))
 
-  return records.slice(1).flatMap((record): ExistingWorktree[] => {
+  return records.slice(1).flatMap((record): ExistingWorktreeEntry[] => {
     let path: string | null = null
     let branch: string | null = null
     for (const line of record) {

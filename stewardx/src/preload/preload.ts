@@ -1,6 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
-import { homedir } from 'node:os'
 import type { ActivityEntry } from '../shared/activityLog.ts'
 import type { PaletteFileMatch } from '../shared/commandPalette.ts'
 import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
@@ -24,8 +23,10 @@ const api = {
   },
   /** The user's home directory, for expanding `~` and resolving a Folder row's containment
    *  (`worktreeFlows.ts`'s `subpath`) — a constant read once here, not an IPC round trip per
-   *  keystroke. `node:os` works fine at preload time; nothing else in the renderer reads it. */
-  home: homedir(),
+   *  keystroke. A sandboxed preload (`main.ts`'s `sandbox: true`) has no Node core-module
+   *  `require` — a `node:os` import throws at load and kills the whole bridge — but Electron
+   *  gives it a polyfilled `process`, the same one `versions` above already reads. */
+  home: process.env.HOME ?? '',
   dialog: {
     /** The New Worktree sheet's Folder row "Choose…" button — a directory picker rooted at
      *  `initialPath`, offering to create a folder that doesn't exist yet. `null` on Cancel. */

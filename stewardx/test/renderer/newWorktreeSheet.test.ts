@@ -63,6 +63,12 @@ function cancelButton(): HTMLButtonElement {
   return document.querySelector('.new-worktree-sheet__cancel') as HTMLButtonElement
 }
 
+/** The full-screen backdrop `mountOverlay` treats as "outside" the panel. */
+function clickBackdrop(): void {
+  const backdrop = document.querySelector('.new-worktree-sheet') as HTMLElement
+  backdrop.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+}
+
 function blankNameInput(): HTMLInputElement {
   return document.querySelector('.new-worktree-sheet__tab-content .new-worktree-sheet__field') as HTMLInputElement
 }
@@ -105,6 +111,16 @@ describe('openNewWorktreeSheet — shape', () => {
     expect(document.activeElement?.tagName).toBe('TEXTAREA')
   })
 
+  // MUTATION: dropping `refreshPrompt()` from the mount sequence (calling only `refreshBlank()`)
+  // leaves the visible tab's own label empty until the first keystroke — this asserts before any
+  // input event fires, so a label populated only by the change handler cannot pass it by accident.
+  it("the Prompt tab's name label reads before any input, not only after a keystroke", () => {
+    vi.stubGlobal('stewardx', stubApi())
+    openNewWorktreeSheet(opts())
+    const hints = Array.from(panel().querySelectorAll<HTMLElement>('.new-worktree-sheet__hint'))
+    expect(hints.some((el) => el.textContent === 'Enter a name.')).toBe(true)
+  })
+
   // MUTATION: gating the Folder row (or the Existing-tab drop) on the wrong flag, or at the call
   // site instead of one combined condition, leaves one of these red without touching the other.
   it('shows the Folder row and drops the Existing tab for a plain worktree', () => {
@@ -114,11 +130,46 @@ describe('openNewWorktreeSheet — shape', () => {
     expect(tabButtons().map((el) => el.textContent)).toEqual(['Blank', 'Prompt'])
   })
 
+  // MUTATION: hand-listing the panes into `contentEl` instead of building it from `tabs` (the bug
+  // this reddens on) leaves the dropped Existing pane in the DOM, un-hidden — a plain worktree then
+  // shows two panes at once, one of them advice about a tab it has no way to select.
+  it('a plain worktree shows exactly one visible pane, and no Existing-tab content at all', () => {
+    vi.stubGlobal('stewardx', stubApi())
+    openNewWorktreeSheet(opts({ isPlainWorktree: true }))
+    const panes = Array.from(panel().querySelectorAll<HTMLElement>('.new-worktree-sheet__tab-content'))
+    const visible = panes.filter((pane) => !pane.hidden)
+    expect(visible).toHaveLength(1)
+    expect(panel().textContent).not.toContain('Adds an existing worktree to the sidebar.')
+  })
+
   it('hides the Folder row and offers Existing for a repo', () => {
     vi.stubGlobal('stewardx', stubApi())
     openNewWorktreeSheet(opts({ isPlainWorktree: false }))
     expect(panel().querySelector('.new-worktree-sheet__folder-row')).toBeNull()
     expect(tabButtons().map((el) => el.textContent)).toEqual(['Blank', 'Existing', 'Prompt'])
+  })
+
+  it('a backdrop click closes the sheet while the Prompt tab is empty', () => {
+    vi.stubGlobal('stewardx', stubApi())
+    openNewWorktreeSheet(opts())
+    clickBackdrop()
+    expect(document.querySelector('.new-worktree-sheet')).toBeNull()
+  })
+
+  // MUTATION: passing no `shouldCloseOnOutsideClick` (or one that always returns true) reddens
+  // this — the sheet must stay open, not silently discard what was typed.
+  it('a backdrop click does not discard a typed prompt — Cancel still does', () => {
+    vi.stubGlobal('stewardx', stubApi())
+    openNewWorktreeSheet(opts())
+    const textarea = document.querySelector('.new-worktree-sheet__textarea') as HTMLTextAreaElement
+    type(textarea, 'Fix the login flow')
+
+    clickBackdrop()
+    expect(document.querySelector('.new-worktree-sheet')).not.toBeNull()
+    expect(textarea.value).toBe('Fix the login flow')
+
+    cancelButton().click()
+    expect(document.querySelector('.new-worktree-sheet')).toBeNull()
   })
 
   it('Cancel closes without creating anything', () => {

@@ -104,20 +104,18 @@ export function promptHasContents(contents: string): boolean {
   return contents.trim() !== ''
 }
 
-/** A worktree git already knows about, as `git worktree list --porcelain` reports it. */
+/**
+ * A worktree git already knows about, as `git worktree list --porcelain` reports it. The pure shape
+ * lives here, not in `src/main/gitWorktree.ts`, which produces it — the same split `gitStatus.ts`
+ * keeps between its `shared/` and `main/` halves, so `main/gitWorktree.ts` imports this rather than
+ * declaring a second, drifting copy.
+ */
 export interface ExistingWorktreeEntry {
   readonly path: string
   readonly branch: string | null
 }
 
-/**
- * The outcome of listing a repo's existing worktrees. Structurally mirrors
- * `src/main/gitWorktree.ts`'s `ExistingWorktreesResult`/`ExistingWorktree` — duplicated rather than
- * imported because `shared/` cannot depend on `main/` (every other shared/main pair, e.g.
- * `gitStatus.ts`, keeps the pure shape in `shared/` for the same reason). A caller wiring the
- * Existing tab hands back the real `gitWorktree.ts` value; TypeScript accepts it here with no
- * conversion since the shapes are identical field-for-field.
- */
+/** The outcome of listing a repo's existing worktrees — the worktrees, or why there are none to show. */
 export type ExistingWorktreesResult =
   | { readonly type: 'worktrees'; readonly worktrees: readonly ExistingWorktreeEntry[] }
   | { readonly type: 'unavailable'; readonly message: string }

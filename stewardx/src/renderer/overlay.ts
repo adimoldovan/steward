@@ -41,9 +41,12 @@ export function onDocumentEscape(close: () => void, shouldClose: () => boolean =
   return () => document.removeEventListener('keydown', onKeydown, true)
 }
 
-function onOutsideMousedown(boundary: HTMLElement, close: () => void): () => void {
+/** Closes on an outside mousedown. `shouldClose` mirrors `onDocumentEscape`'s — a data-entry modal
+ * (`newWorktreeSheet.ts`'s Prompt tab) can decline while it holds something a stray click shouldn't
+ * throw away, without losing the outside-click close for every other case. */
+function onOutsideMousedown(boundary: HTMLElement, close: () => void, shouldClose: () => boolean = () => true): () => void {
   const onMousedown = (event: Event): void => {
-    if (event.target instanceof Node && !boundary.contains(event.target)) close()
+    if (event.target instanceof Node && !boundary.contains(event.target) && shouldClose()) close()
   }
   document.addEventListener('mousedown', onMousedown, true)
   return () => document.removeEventListener('mousedown', onMousedown, true)
@@ -55,6 +58,11 @@ export interface MountOverlayOptions {
   readonly boundary?: HTMLElement
   /** See `onDocumentEscape`. */
   readonly shouldCloseOnEscape?: () => boolean
+  /** Gates an outside-mousedown close the same way `shouldCloseOnEscape` gates Escape — defaults to
+   * always closing. A modal holding unsaved, hard-to-retype input (typed or file-loaded text, not a
+   * quick pick) can return `false` while that's non-empty, so a stray click outside the panel can't
+   * discard it; Escape and an explicit Cancel are unaffected. */
+  readonly shouldCloseOnOutsideClick?: () => boolean
   /** Called once, after `el` is removed, however the overlay closed. */
   readonly onClose?: () => void
 }
@@ -74,7 +82,7 @@ export function mountOverlay(el: HTMLElement, options: MountOverlayOptions = {})
     unbindEscape()
     options.onClose?.()
   }
-  const unbindOutside = onOutsideMousedown(options.boundary ?? el, close)
+  const unbindOutside = onOutsideMousedown(options.boundary ?? el, close, options.shouldCloseOnOutsideClick)
   const unbindEscape = onDocumentEscape(close, options.shouldCloseOnEscape)
   document.body.append(el)
   return close

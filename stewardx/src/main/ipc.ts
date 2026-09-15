@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename } from 'node:path'
 import { toReferenceDate } from '../shared/configFile.ts'
@@ -65,6 +65,10 @@ import { RefreshOnActivation } from './refreshOnActivation.ts'
 import { SessionManager } from './sessions.ts'
 import { WorktreeBranchWatcher } from './worktreeBranchWatcher.ts'
 import type { BranchMap } from '../shared/worktreeBranches.ts'
+
+/** `dialog:chooseTextFile`'s cap — comfortably past any prompt a person would type or paste, well
+ *  short of what would stall the renderer shipping it across IPC into a `<textarea>`. */
+export const MAX_CHOSEN_TEXT_FILE_BYTES = 1024 * 1024
 
 /** Injectable so `npm test` never spawns a real `code`/`open` process. */
 export interface ExternalLaunchers {
@@ -203,6 +207,11 @@ export function registerHandlers(
       if (result.canceled || result.filePaths.length !== 1) return null
       const path = result.filePaths[0]!
       try {
+        // A prompt file is text a person wrote or generated, comfortably under this — a picked
+        // video, disk image, or multi-gigabyte log gets the same 'unreadable' the Prompt tab
+        // already shows for a decode failure, rather than reading gigabytes into memory to ship
+        // across IPC into a <textarea>. `stat` first so an oversized pick never reaches `readFile`.
+        if ((await stat(path)).size > MAX_CHOSEN_TEXT_FILE_BYTES) return 'unreadable'
         return { fileName: basename(path), contents: await readFile(path, 'utf8') }
       } catch {
         return 'unreadable'
