@@ -40,23 +40,6 @@ import {
 import type { Mutation } from '../shared/workspaceMutate.ts'
 import { REIMPORT_HINT } from '../shared/configFile.ts'
 
-/**
- * `usedNames` resolving `null` means "could not tell" (`UsedNames`'s own doc, `shared/newWorktreeSheet.ts`)
- * — and the sheet's own `loadUsedNames` is typed `() => Promise<ReadonlySet<string>>`, with no way to
- * say "unknown" through that signature. Resolving `new Set(null)` for that case would silently
- * collapse "unknown" into "nothing is taken" — exactly the distinction 9a's `usedNames` IPC exists to
- * preserve one layer up (`null`, never `[]`, for "couldn't read it"). This never settles instead: the
- * sheet's own `usedNames` local stays at its initial `null` — format-only validation — for the rest of
- * that sheet's life, rather than being overwritten with a false answer.
- */
-export function usedNamesPromise(source: Promise<string[] | null>): Promise<ReadonlySet<string>> {
-  return new Promise((resolve) => {
-    void source.then((result) => {
-      if (result !== null) resolve(new Set(result))
-    })
-  })
-}
-
 /** Trim, blank→null — the settings prompt's own resolve, ahead of `setWorkspaceSettings`'s
  * identical one (survey-settings §6 item 6; not a divergence, P5-R28's ledger note on task 7). */
 function resolvedField(value: string): string | null {
@@ -344,7 +327,10 @@ export class SidebarView implements View {
       parentPath: expandTilde(workspace.path, window.stewardx.home),
       isPlainWorktree: !this.gitRepoIDs.has(workspace.id),
       suggestedName: nextSuggestedWorktreeName(new Set(childNames), ''),
-      loadUsedNames: () => usedNamesPromise(window.stewardx.worktrees.usedNames(workspace.id)),
+      // P6-R32: `null` ("could not tell") passes straight through — `UsedNames` already carries
+      // that state, so there is no need to hide it behind a promise that never settles.
+      loadUsedNames: () =>
+        window.stewardx.worktrees.usedNames(workspace.id).then((names) => (names === null ? null : new Set(names))),
       loadExistingWorktrees: () => window.stewardx.worktrees.existing(workspace.id),
       onCreate: (source, folder) => {
         void window.stewardx.worktrees
@@ -355,7 +341,10 @@ export class SidebarView implements View {
   }
 
   private showWorktreeRefusal(refusal: string | null): void {
-    if (refusal === null) return
+    // A `create`/`quickCreate`/`rename` promise can land after `dispose()` — `rebuild()` and
+    // `load()` both bail the same way; this must too, or it re-appends an alert to a detached
+    // root and registers an overlay nothing will ever unregister.
+    if (this.disposed || refusal === null) return
     this.worktreeRefusal = refusal
     this.renderWorktreeAlert()
   }
@@ -589,15 +578,13 @@ export class SidebarView implements View {
       return
     }
     this.closeCurrentOverlay()
-    // The branch cache minus this worktree (§2c) — cheap, no git call, best effort; git still
-    // catches what the cache does not track.
-    const usedNames = new Set(
-      Object.entries(this.branches)
-        .filter(([candidateID]) => candidateID !== workspace.id)
-        .map(([, candidateBranch]) => candidateBranch),
-    )
+    // The branch cache (§2c) — cheap, no git call, best effort; git still catches what the cache
+    // does not track. No self-exclusion: `classifyWorktreeName` returns 'unchanged' for the
+    // current branch before it ever reaches the taken-name check, so including this worktree's
+    // own entry here can never make its own name read as taken.
+    const usedNames = new Set(Object.values(this.branches))
     this.closeOverlay = openRenameBranchSheet({
-      currentBranch: this.branches[workspace.id] ?? workspace.name,
+      currentBranch: branch,
       usedNames,
       onRename: (name) => {
         void window.stewardx.worktrees

@@ -446,6 +446,36 @@ describe('worktree row Rename…', () => {
     expect(typeAndCheck('renamed-thing')).toBe(false)
     sidebar.dispose()
   })
+
+  // Ruling P6-R33: no `<form>` — Return and the button both route through one `commit()`
+  // (`newWorktreeSheet.ts`'s own idiom), which re-checks `canRename()` either way. An invalid or
+  // unchanged name must not fire on Enter, the same as the disabled button refuses a click.
+  it('Return commits a valid name and does nothing for an invalid or unchanged one', async () => {
+    const sidebar = await sidebarFor(gitBacked, [], { a1: 'fix-thing' })
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Rename…')
+    const field = document.querySelector('.rename-branch-sheet__field') as HTMLInputElement
+
+    field.value = 'fix-thing'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    expect(spies.rename).not.toHaveBeenCalled()
+    expect(document.querySelector('.rename-branch-sheet__panel')).not.toBeNull()
+
+    field.value = 'has spaces'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    expect(spies.rename).not.toHaveBeenCalled()
+
+    field.value = 'renamed-thing'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+
+    expect(spies.rename).toHaveBeenCalledWith('a1', 'renamed-thing')
+    expect(document.querySelector('.rename-branch-sheet__panel')).toBeNull()
+    sidebar.dispose()
+  })
 })
 
 // P5-R19: the same condition that raises the banner hides every mutating item — absent, not

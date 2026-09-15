@@ -63,4 +63,12 @@ describe('sidebar.css worktree creation classes', () => {
     expect(block).toContain('position: fixed')
     expect(block).toContain('inset: 0')
   })
+
+  // MIN-9: 1300 is above every other overlay in the app (menus/prompts 1000, the archived modal
+  // 1100, both sheets 1200) — a window-wide modal must not paint under one that's already open.
+  it('stacks the worktree-error alert above every other overlay', () => {
+    const idx = css.indexOf('.sidebar-alert-backdrop {')
+    const block = css.slice(idx, css.indexOf('}', idx) + 1)
+    expect(block).toContain('z-index: 1300')
+  })
 })

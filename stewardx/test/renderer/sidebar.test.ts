@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GitRepoIDStore } from '../../src/renderer/gitRepoIDs.ts'
-import { SidebarView, usedNamesPromise } from '../../src/renderer/sidebar.ts'
+import { isOverlayOpen } from '../../src/renderer/overlay.ts'
+import { SidebarView } from '../../src/renderer/sidebar.ts'
 import type { MenuChannel } from '../../src/shared/menu.ts'
 import type { TerminalState } from '../../src/shared/session.ts'
 import type { BranchMap } from '../../src/shared/worktreeBranches.ts'
 import type { ExistingWorktreesResult } from '../../src/shared/gitWorktree.ts'
 import type { NewWorktreeSource, WorktreeFlowsState } from '../../src/shared/worktreeFlows.ts'
+import { NAMES } from '../../src/shared/worktreeName.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
 import type { Mutation, MutateOutcome } from '../../src/shared/workspaceMutate.ts'
@@ -1225,11 +1227,16 @@ describe('the sidebar "+" (worktree creation)', () => {
 
   // P6-R29: the sheet opens with a prefilled name computed synchronously from the rows already in
   // `this.workspaces` — never awaiting `worktrees.usedNames` first.
-  it('opens the sheet with a synchronous prefill that excludes the parent’s existing worktree children', async () => {
-    const fixture = [
-      workspace({ id: 'a', name: 'steward' }),
-      workspace({ id: 'a1', name: 'aurora', path: '~/code/steward/aurora', parentID: 'a' }),
-    ]
+  //
+  // MIN-2: every pool name but one is a child, so `nextSuggestedWorktreeName`'s exclusion set has
+  // exactly one name left to draw — deterministic (`available.length === 1`, so `random()` cannot
+  // change the outcome) without injecting a `random`. A weaker assertion (merely "not the one known
+  // child") would still pass 41 times in 42 with the exclusion dropped entirely.
+  it('opens the sheet with a synchronous prefill that excludes every one of the parent’s existing worktree children', async () => {
+    const children = NAMES.slice(1).map((name, index) =>
+      workspace({ id: `child-${index}`, name, path: `~/code/steward/${name}`, parentID: 'a' }),
+    )
+    const fixture = [workspace({ id: 'a', name: 'steward' }), ...children]
     vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
     const sidebar = newSidebar()
     await sidebar.ready
@@ -1240,32 +1247,124 @@ describe('the sidebar "+" (worktree creation)', () => {
       '.new-worktree-sheet__tab-content .new-worktree-sheet__field',
     ) as HTMLInputElement
 
-    expect(nameInput.value).not.toBe('')
-    expect(nameInput.value).not.toBe('aurora')
+    expect(nameInput.value).toBe(NAMES[0])
+    sidebar.dispose()
+  })
+
+  // MAJ-4 / hazard 4.6: `parentPath` must be the *expanded* path — `NewWorktreeSheetOptions`'s own
+  // doc says the Folder row's containment check is rooted at it. Typing the real, expanded parent
+  // (`home` + the stored `~/…` path) plus a subpath must validate; it can only do that if the
+  // sheet was handed the expanded form, not the raw `~/…` string.
+  it('expands parentPath before handing it to the sheet, so a folder under the real parent validates', async () => {
+    const fixture = [workspace({ id: 'a', name: 'steward', path: '~/code/steward' })]
+    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
+    const sidebar = newSidebar()
+    await sidebar.ready
+
+    sidebar.el.querySelector('.sidebar-add-worktree')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    const folderInput = document.querySelector('.new-worktree-sheet__folder-row .new-worktree-sheet__field') as HTMLInputElement
+    // stubApi's home is '/Users/test' — the correct expansion of '~/code/steward'.
+    folderInput.value = '/Users/test/code/steward/sub'
+    folderInput.dispatchEvent(new Event('input', { bubbles: true }))
+
+    // The error line's text is static ("That folder is outside …"); only its visibility toggles.
+    expect((document.querySelector('.new-worktree-sheet__error') as HTMLElement).hidden).toBe(true)
+    sidebar.dispose()
+  })
+
+  // MIN-1: the Folder row (and with it, whether Create can even see a folder to root a plain
+  // worktree at) is gated on isPlainWorktree, which the sidebar computes from gitRepoIDs.
+  it('shows the Folder row for a non-git parent and hides it for a git repo', async () => {
+    const fixture = [workspace({ id: 'a', name: 'steward' })]
+    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
+    const plain = newSidebar()
+    await plain.ready
+    plain.el.querySelector('.sidebar-add-worktree')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(document.querySelector('.new-worktree-sheet__folder-row')).not.toBeNull()
+    plain.dispose()
+
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () => Promise.resolve({ ok: true, workspaces: fixture }),
+        gitRepos: () => Promise.resolve(['a']),
+      }),
+    )
+    const repo = newSidebar()
+    await repo.ready
+    await repo.gitRepoIDsReady
+    repo.el.querySelector('.sidebar-add-worktree')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(document.querySelector('.new-worktree-sheet__folder-row')).toBeNull()
+    repo.dispose()
+  })
+
+  // MIN-3: the Existing tab's list has to come from `worktrees.existing(parentID)` — nothing else
+  // proves the sheet isn't just handed a constant.
+  it('feeds the Existing tab worktrees.existing(parentID) for the row that opened it', async () => {
+    const fixture = [workspace({ id: 'a', name: 'steward' })]
+    const existing = vi.fn((parentID: string) =>
+      Promise.resolve({
+        type: 'worktrees' as const,
+        worktrees: [{ path: `/found/${parentID}`, branch: 'found-branch' }],
+      }),
+    )
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () => Promise.resolve({ ok: true, workspaces: fixture }),
+        gitRepos: () => Promise.resolve(['a']),
+        worktrees: { existing },
+      }),
+    )
+    const sidebar = newSidebar()
+    await sidebar.ready
+    await sidebar.gitRepoIDsReady
+
+    sidebar.el.querySelector('.sidebar-add-worktree')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    const existingTab = [...document.querySelectorAll('.new-worktree-sheet__tab')].find(
+      (tab) => tab.textContent === 'Existing',
+    )!
+    existingTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await tick()
+
+    expect(existing).toHaveBeenCalledWith('a')
+    expect(document.querySelector('.new-worktree-sheet__existing-branch')?.textContent).toBe('found-branch')
+    sidebar.dispose()
+  })
+
+  // MIN-4: the "+"'s presence entry in rowKey is nearly redundant with canDrag()/gitRepoIDs — it is
+  // load-bearing only for a config edit that flips `remoteCommand` alone, with the git status and
+  // canMutate unchanged, which is the case this drives.
+  it('updates the "+" when a reload changes only remoteCommand, with git status and canMutate unchanged', async () => {
+    const before = [workspace({ id: 'a', name: 'steward', remoteCommand: null })]
+    const after = [workspace({ id: 'a', name: 'steward', remoteCommand: 'orb -m dev-vm' })]
+    let call = 0
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () => {
+          call += 1
+          return Promise.resolve({ ok: true, workspaces: call === 1 ? before : after })
+        },
+      }),
+    )
+    const sidebar = newSidebar()
+    await sidebar.ready
+    expect(sidebar.el.querySelector('.sidebar-add-worktree')).not.toBeNull()
+
+    await sidebar.load()
+
+    expect(sidebar.el.querySelector('.sidebar-add-worktree')).toBeNull()
     sidebar.dispose()
   })
 })
 
-// §4.1: `usedNames` resolving `null` means "could not tell" — and the sheet's own `loadUsedNames`
-// is typed to always resolve a `ReadonlySet<string>`, with no way to say "unknown" through that
-// signature. A naive `new Set(names)` adapter would collapse `null` into an empty, *asserted*
-// answer; `usedNamesPromise` instead never settles for that case, which this proves directly by
-// racing it against a macrotask — the only way to observe "still preserving unknown" from outside,
-// since `null` and an asserted-empty `Set` are indistinguishable to `classifyWorktreeName` itself
-// (both skip its taken-name check).
-describe('usedNamesPromise (hazard 4.1)', () => {
-  it('never settles when the IPC call resolves null', async () => {
-    const pending = usedNamesPromise(Promise.resolve(null))
-    const timedOut = Symbol('timed out')
-    const result = await Promise.race([pending, tick().then(() => timedOut)])
-    expect(result).toBe(timedOut)
-  })
-
-  it('resolves to the real set when the IPC call resolves an array', async () => {
-    const resolved = await usedNamesPromise(Promise.resolve(['main', 'dev']))
-    expect(resolved).toEqual(new Set(['main', 'dev']))
-  })
-})
+// §4.1 / P6-R32: the never-settling-promise adapter (`usedNamesPromise`) is gone — `null` ("could
+// not tell") now passes straight through `NewWorktreeSheetOptions.loadUsedNames`, typed
+// `() => Promise<UsedNames>`. That the *production* call site actually hands the sheet `null`
+// rather than an asserted-empty `Set` is proven in `sidebarUsedNamesWiring.test.ts`, which mocks
+// `openNewWorktreeSheet` to capture the real closure and call it directly — the label can't tell
+// the two apart (see the report's §7.3), so this is the only place the distinction is observable.
 
 describe('the worktree error alert', () => {
   it('renders a flow error; OK calls dismissError; a second queued error stays visible after the first is dismissed', async () => {
@@ -1285,6 +1384,122 @@ describe('the worktree error alert', () => {
     pushWorktreeState({ errors: ['second failure'] })
     expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe('second failure')
     sidebar.dispose()
+  })
+
+  // MAJ-1: dismissal must route to the source actually showing. Getting this wrong (routing every
+  // OK through dismissError) leaves `worktreeRefusal` set forever — `renderWorktreeAlert` early-
+  // returns on an unchanged message, so the alert would never close again.
+  it('OK on a local refusal closes the alert without calling dismissError', async () => {
+    const dismissError = vi.fn()
+    const fixture = [workspace({ id: 'a', name: 'steward' })]
+    const quickCreate = vi.fn(() => Promise.resolve('refused: taken'))
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () => Promise.resolve({ ok: true, workspaces: fixture }),
+        worktrees: { quickCreate, dismissError },
+      }),
+    )
+    const sidebar = newSidebar()
+    await sidebar.ready
+
+    sidebar.el
+      .querySelector('.sidebar-add-worktree')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    await tick()
+    expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe('refused: taken')
+
+    sidebar.el.querySelector('.viewer-alert__button--cancel')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+
+    expect(sidebar.el.querySelector('.viewer-alert')).toBeNull()
+    expect(dismissError).not.toHaveBeenCalled()
+    sidebar.dispose()
+  })
+
+  // Ruling P6-R31 (was MAJ-3): a local refusal shows ahead of an already-queued flow error — direct
+  // feedback for the click just made, not silenced behind background noise — and dismissing it (not
+  // calling dismissError, per MAJ-1) reveals the queued one underneath.
+  it('shows a local refusal ahead of a queued flow error, and dismissing it reveals the queued one', async () => {
+    const dismissError = vi.fn()
+    const fixture = [workspace({ id: 'a', name: 'steward' })]
+    const quickCreate = vi.fn(() => Promise.resolve('refused: taken'))
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () => Promise.resolve({ ok: true, workspaces: fixture }),
+        worktrees: { quickCreate, dismissError },
+      }),
+    )
+    const sidebar = newSidebar()
+    await sidebar.ready
+
+    pushWorktreeState({ errors: ['queued flow error'] })
+    expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe('queued flow error')
+
+    sidebar.el
+      .querySelector('.sidebar-add-worktree')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    await tick()
+    expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe('refused: taken')
+
+    sidebar.el.querySelector('.viewer-alert__button--cancel')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+
+    expect(dismissError).not.toHaveBeenCalled()
+    expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe('queued flow error')
+    sidebar.dispose()
+  })
+
+  // MIN-5: `registerOverlay`/`unregister` must balance — a leak here is module state shared across
+  // this whole test file, not just this sidebar instance.
+  it('balances the alert’s overlay registration: open while shown, closed once dismissed', async () => {
+    vi.stubGlobal('stewardx', stubApi({}))
+    const sidebar = newSidebar()
+    await sidebar.ready
+    expect(isOverlayOpen()).toBe(false)
+
+    pushWorktreeState({ errors: ['boom'] })
+    expect(isOverlayOpen()).toBe(true)
+
+    sidebar.el.querySelector('.viewer-alert__button--cancel')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    pushWorktreeState({ errors: [] })
+    expect(isOverlayOpen()).toBe(false)
+    sidebar.dispose()
+  })
+
+  // MIN-6: `rebuild()` and `load()` both bail on `this.disposed`; the refusal path must too, or a
+  // promise landing after teardown re-appends an alert to a detached root and leaks the overlay
+  // registration `isOverlayOpen()` shares across this whole test file.
+  it('ignores a create refusal that lands after dispose, leaking neither the alert nor the overlay registration', async () => {
+    const fixture = [workspace({ id: 'a', name: 'steward' })]
+    let resolveCreate: ((value: string | null) => void) | undefined
+    const create = vi.fn(
+      () =>
+        new Promise<string | null>((resolve) => {
+          resolveCreate = resolve
+        }),
+    )
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), worktrees: { create } }),
+    )
+    const sidebar = newSidebar()
+    await sidebar.ready
+
+    sidebar.el.querySelector('.sidebar-add-worktree')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    document.querySelector('.new-worktree-sheet__tab')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    const nameInput = document.querySelector(
+      '.new-worktree-sheet__tab-content .new-worktree-sheet__field',
+    ) as HTMLInputElement
+    nameInput.value = 'my-worktree'
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    document.querySelector('.new-worktree-sheet__confirm')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+
+    sidebar.dispose()
+    resolveCreate!('refused after dispose')
+    await tick()
+
+    expect(sidebar.el.querySelector('.viewer-alert')).toBeNull()
+    expect(isOverlayOpen()).toBe(false)
   })
 
   it('does not dismiss on an outside click; Escape dismisses through the same path OK uses', async () => {

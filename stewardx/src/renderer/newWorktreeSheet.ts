@@ -40,8 +40,9 @@ export interface NewWorktreeSheetOptions {
   readonly isPlainWorktree: boolean
   /** The full set of names already taken under the parent (worktree children, local branches,
    *  sibling-container folders for a repo; worktree children, archived included, for a plain
-   *  worktree) — one git call, so async; until it resolves the sheet validates format only. */
-  readonly loadUsedNames: () => Promise<ReadonlySet<string>>
+   *  worktree) — one git call, so async; until it resolves — or if it resolves `null`, meaning
+   *  "could not tell" (`UsedNames`'s own doc) — the sheet validates format only. */
+  readonly loadUsedNames: () => Promise<UsedNames>
   /** The parent's linked worktrees that exist on disk but have no sidebar row — the Existing tab's
    *  list, already filtered by the caller (`unaddedWorktrees`) against every workspace's path. */
   readonly loadExistingWorktrees: () => Promise<ExistingWorktreesResult>

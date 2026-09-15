@@ -145,7 +145,9 @@
 .sidebar-alert-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  /* Above every other overlay in the app (menus/prompts 1000, the archived modal 1100, both sheets
+     1200) — a window-wide modal must not paint under one that's already open. */
+  z-index: 1300;
   display: flex;
   align-items: center;
   justify-content: center;

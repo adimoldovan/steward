@@ -30,6 +30,12 @@ export function openRenameBranchSheet(options: RenameBranchSheetOptions): () => 
     return canUseWorktreeName(name, options.usedNames, options.currentBranch)
   }
 
+  function commit(): void {
+    if (!canRename()) return
+    options.onRename(name.trim())
+    close()
+  }
+
   const labelEl = h('div', { class: 'rename-branch-sheet__hint' })
   const nameInput = h('input', {
     class: 'rename-branch-sheet__field',
@@ -40,6 +46,13 @@ export function openRenameBranchSheet(options: RenameBranchSheetOptions): () => 
       name = (event.target as HTMLInputElement).value
       refresh()
     },
+    // Ruling P6-R33: `newWorktreeSheet.ts`'s own idiom, not a `<form>` — a bare submit with no
+    // `action` navigates the renderer (losing every pane), and `preventDefault()` guarding that
+    // has no test coverage of its own in an HTML form. Return and the button both route through
+    // `commit()`, which re-checks `canRename()` either way, so submitting is still handled once.
+    onKeydown: (event: Event) => {
+      if (event instanceof KeyboardEvent && event.key === 'Enter' && canRename()) commit()
+    },
   })
 
   function refresh(): void {
@@ -47,33 +60,20 @@ export function openRenameBranchSheet(options: RenameBranchSheetOptions): () => 
     confirmButton.disabled = !canRename()
   }
 
-  function confirm(): void {
-    if (!canRename()) return
-    options.onRename(name.trim())
-    close()
-  }
-
   const cancelButton = h(
     'button',
     { class: 'rename-branch-sheet__cancel', type: 'button', onClick: () => close() },
     'Cancel',
   )
-  // `type="submit"`, no keydown handler on the field: Return fires the form's `submit` (the
-  // default-action button), which stays disabled for an empty/invalid/unchanged/taken name — the
-  // one place submitting is handled, matching Steward's own comment on the sheet it ports.
-  const confirmButton = h('button', { class: 'rename-branch-sheet__confirm', type: 'submit' }, 'Rename')
+  const confirmButton = h(
+    'button',
+    { class: 'rename-branch-sheet__confirm', type: 'button', onClick: commit },
+    'Rename',
+  )
 
   const panelEl = h(
-    'form',
-    {
-      class: 'rename-branch-sheet__panel',
-      role: 'dialog',
-      'aria-label': 'Rename Branch',
-      onSubmit: (event: Event) => {
-        event.preventDefault()
-        confirm()
-      },
-    },
+    'div',
+    { class: 'rename-branch-sheet__panel', role: 'dialog', 'aria-label': 'Rename Branch' },
     h(
       'div',
       { class: 'rename-branch-sheet__header' },
