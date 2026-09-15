@@ -26,4 +26,8 @@ and the production method its commit message described was never committed (`c4d
 per-task run then caught Phase 5's own acceptance test proving something narrower than its name
 (`f92d31e`), before it went into the record as proven.
 
+`cd stewardx && npm run ci` runs the whole check suite — install, typecheck, build, unit tests, e2e.
+`githooks/pre-push` runs it before every push. Git does not version the hook *path*, so each clone
+needs `git config core.hooksPath githooks` once. Skip a run with `git push --no-verify` or `SKIP_CI=1`.
+
 Avoid running the UI tests (the `StewardUITests` scheme) — XCUITest launches the app GUI and can disturb me or other agents sharing this machine.

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Runs the StewardX check suite (install, typecheck, build, unit tests, e2e) before every push.
+# The e2e run launches the real app window, so a push is not a background operation.
+# Skip with `git push --no-verify`, or `SKIP_CI=1 git push`.
+set -e
+
+if [ -n "$SKIP_CI" ]; then
+  echo "pre-push: SKIP_CI set, skipping npm run ci"
+  exit 0
+fi
+
+cd "$(git rev-parse --show-toplevel)/stewardx"
+echo "pre-push: npm run ci"
+exec npm run ci
