@@ -488,8 +488,8 @@ describe('git:stage / git:unstage / git:discard', () => {
     // Both the root-discovery `rev-parse` (already attributed to `nested` by default, since it
     // runs with cwd `nested`) and the `add` write itself (attributed via `attributedTo`) land
     // here — none of it under the repository root.
-    expect(activityLog.entries(activityKey(repo))).toEqual([])
-    const commands = activityLog.entries(activityKey(nested)).map((e) => e.command)
+    expect(activityLog.entries(await activityKey(repo))).toEqual([])
+    const commands = activityLog.entries(await activityKey(nested)).map((e) => e.command)
     expect(commands).toContain('git add -- tracked.txt')
   })
 
@@ -827,8 +827,9 @@ describe('activity:entries', () => {
         command: 'git status',
         outcome: { type: 'exited', code: 0 },
         output: '',
+        repeats: 1,
       },
-      activityKey(real),
+      await activityKey(real),
     )
 
     const entries = (await handlers.get('activity:entries')!({}, 'w1')) as unknown[]

@@ -25,6 +25,7 @@ function entry(overrides: Partial<ActivityEntry> = {}): ActivityEntry {
     command: 'git status',
     outcome: { type: 'exited', code: 0 },
     output: '',
+    repeats: 1,
     ...overrides,
   }
 }
@@ -52,8 +53,10 @@ describe('cap values (ported from the Swift originals, verbatim)', () => {
 describe('ActivityLog ring caps', () => {
   it('keeps at most MAX_ENTRIES_PER_DIRECTORY entries per directory, dropping the oldest', () => {
     const log = new ActivityLog()
+    // Distinct commands: coalescing (P6-R55) would otherwise collapse identical clean commands
+    // into one row before the cap ever comes into play.
     for (let i = 0; i < MAX_ENTRIES_PER_DIRECTORY + 5; i += 1) {
-      log.record(entry({ id: `e${i}`, startedAt: i }), 'dir')
+      log.record(entry({ id: `e${i}`, startedAt: i, command: `git status ${i}` }), 'dir')
     }
     const entries = log.entries('dir')
     expect(entries).toHaveLength(MAX_ENTRIES_PER_DIRECTORY)
@@ -68,9 +71,10 @@ describe('ActivityLog ring caps', () => {
   // start-time order.
   it('inserts by start time, not arrival order', () => {
     const log = new ActivityLog()
+    // Distinct commands, so coalescing (P6-R55) doesn't merge the two into one row.
     // The later-starting command finishes (arrives) first — a slower earlier command lands second.
-    log.record(entry({ id: 'later', startedAt: 2000 }), 'dir')
-    log.record(entry({ id: 'earlier', startedAt: 1000 }), 'dir')
+    log.record(entry({ id: 'later', startedAt: 2000, command: 'git later' }), 'dir')
+    log.record(entry({ id: 'earlier', startedAt: 1000, command: 'git earlier' }), 'dir')
 
     expect(log.entries('dir').map((e) => e.id)).toEqual(['later', 'earlier'])
   })
@@ -95,8 +99,9 @@ describe('ActivityLog ring caps', () => {
     for (let i = 0; i < MAX_DIRECTORIES; i += 1) {
       log.record(entry({ id: `e${i}` }), `dir${i}`)
     }
-    // dir0 is recorded again, making dir1 the new least-recently-recorded.
-    log.record(entry({ id: 'e0-again' }), 'dir0')
+    // dir0 is recorded again, making dir1 the new least-recently-recorded. A distinct command
+    // keeps this a second row rather than coalescing (P6-R55) into the first.
+    log.record(entry({ id: 'e0-again', command: 'git status again' }), 'dir0')
     log.record(entry({ id: 'overflow' }), 'dirNew')
 
     expect(log.entries('dir1')).toEqual([])
@@ -112,6 +117,71 @@ describe('ActivityLog ring caps', () => {
   })
 })
 
+// P6-R55: a watcher-driven `git status` re-runs every 150-200ms, and without coalescing the ring
+// fills with identical clean rows and evicts everything the reader opened the pane to see.
+describe('ActivityLog coalescing of repeated clean commands', () => {
+  it('coalesces three identical clean runs into one row, carrying the latest run\'s fields', () => {
+    const log = new ActivityLog()
+    log.record(entry({ id: 'first', startedAt: 1, durationMs: 10, output: 'first' }), 'dir')
+    log.record(entry({ id: 'second', startedAt: 2, durationMs: 20, output: 'second' }), 'dir')
+    log.record(entry({ id: 'third', startedAt: 3, durationMs: 30, output: 'third' }), 'dir')
+
+    const entries = log.entries('dir')
+    expect(entries).toHaveLength(1)
+    const [merged] = entries
+    // The first run's id survives the merge — it's the pane's per-row disclosure key.
+    expect(merged!.id).toBe('first')
+    expect(merged!.repeats).toBe(3)
+    expect(merged!.startedAt).toBe(3)
+    expect(merged!.durationMs).toBe(30)
+    expect(merged!.output).toBe('third')
+  })
+
+  // MUTATION (drop the `!isFailure(entry.outcome)` guard on the incoming entry): a failing run
+  // recorded between two clean ones would then merge into the clean row instead of standing on
+  // its own, and this is the assertion that catches it.
+  it('a failing run of the same command produces its own entry and does not change the clean row\'s repeats', () => {
+    const log = new ActivityLog()
+    log.record(entry({ id: 'clean1', startedAt: 1 }), 'dir')
+    log.record(entry({ id: 'fail1', startedAt: 2, outcome: { type: 'exited', code: 1 } }), 'dir')
+    log.record(entry({ id: 'clean2', startedAt: 3 }), 'dir')
+
+    const entries = log.entries('dir')
+    expect(entries).toHaveLength(2)
+    const cleanRow = entries.find((candidate) => !isFailure(candidate.outcome))
+    expect(cleanRow!.id).toBe('clean1')
+    expect(cleanRow!.repeats).toBe(2)
+    const failRow = entries.find((candidate) => isFailure(candidate.outcome))
+    expect(failRow!.id).toBe('fail1')
+    expect(failRow!.repeats).toBe(1)
+  })
+
+  it('two identical failures stay two entries', () => {
+    const log = new ActivityLog()
+    log.record(entry({ id: 'fail1', startedAt: 1, outcome: { type: 'exited', code: 1 } }), 'dir')
+    log.record(entry({ id: 'fail2', startedAt: 2, outcome: { type: 'exited', code: 1 } }), 'dir')
+
+    expect(log.entries('dir')).toHaveLength(2)
+  })
+
+  it('two different commands never coalesce with each other', () => {
+    const log = new ActivityLog()
+    log.record(entry({ id: 'a', startedAt: 1, command: 'git status' }), 'dir')
+    log.record(entry({ id: 'b', startedAt: 2, command: 'git fetch' }), 'dir')
+
+    expect(log.entries('dir')).toHaveLength(2)
+  })
+
+  it('the same command recorded in two different directories stays two rings, one entry each', () => {
+    const log = new ActivityLog()
+    log.record(entry({ id: 'a' }), 'dirA')
+    log.record(entry({ id: 'b' }), 'dirB')
+
+    expect(log.entries('dirA')).toHaveLength(1)
+    expect(log.entries('dirB')).toHaveLength(1)
+  })
+})
+
 describe('activityKey', () => {
   let root: string
 
@@ -123,18 +193,45 @@ describe('activityKey', () => {
     await rm(root, { recursive: true, force: true })
   })
 
-  it('collapses a symlink and its target to the same key', () => {
+  it('collapses a symlink and its target to the same key', async () => {
     const real = join(root, 'real')
     const link = join(root, 'link')
     mkdirSync(real)
     symlinkSync(real, link)
 
-    expect(activityKey(link)).toBe(activityKey(real))
-    expect(activityKey(real)).toBe(realpathSync(real))
+    expect(await activityKey(link)).toBe(await activityKey(real))
+    expect(await activityKey(real)).toBe(realpathSync(real))
   })
 
-  it('falls back to the raw path when the directory cannot be resolved', () => {
-    expect(activityKey('/does/not/exist/at/all')).toBe('/does/not/exist/at/all')
+  it('falls back to the raw path when the directory cannot be resolved', async () => {
+    expect(await activityKey('/does/not/exist/at/all')).toBe('/does/not/exist/at/all')
+  })
+
+  it('caches a successful resolution, so a symlink re-pointed afterward still answers the first target', async () => {
+    const link = join(root, 'link')
+    const first = join(root, 'first')
+    const second = join(root, 'second')
+    mkdirSync(first)
+    mkdirSync(second)
+    symlinkSync(first, link)
+
+    const resolved = await activityKey(link)
+    expect(resolved).toBe(realpathSync(first))
+
+    rmSync(link)
+    symlinkSync(second, link)
+
+    expect(await activityKey(link)).toBe(resolved)
+  })
+
+  it('does not cache a failed resolution, so a directory created later resolves on the next call', async () => {
+    const missing = join(root, 'not-yet')
+
+    expect(await activityKey(missing)).toBe(missing)
+
+    mkdirSync(missing)
+
+    expect(await activityKey(missing)).toBe(realpathSync(missing))
   })
 })
 
@@ -185,36 +282,42 @@ describe('recordGitRun', () => {
     activityLog.removeAll()
   })
 
-  it('maps a clean exit to exited(0), isFailure false', () => {
-    recordGitRun({
-      args: ['status'],
-      directory: dir,
-      startedAt: Date.now() - 5,
-      status: 0,
-      timedOut: false,
-      stdout: Buffer.from('clean'),
-      stderr: Buffer.alloc(0),
-      launchErrorMessage: '',
-    })
-    const [recorded] = activityLog.entries(activityKey(dir))
+  it('maps a clean exit to exited(0), isFailure false', async () => {
+    recordGitRun(
+      {
+        args: ['status'],
+        directory: dir,
+        startedAt: Date.now() - 5,
+        status: 0,
+        timedOut: false,
+        stdout: Buffer.from('clean'),
+        stderr: Buffer.alloc(0),
+        launchErrorMessage: '',
+      },
+      await activityKey(dir),
+    )
+    const [recorded] = activityLog.entries(await activityKey(dir))
     expect(recorded!.command).toBe('git status')
     expect(recorded!.outcome).toEqual({ type: 'exited', code: 0 })
     expect(isFailure(recorded!.outcome)).toBe(false)
     expect(recorded!.output).toBe('clean')
   })
 
-  it('maps a non-zero exit to a failure, and concatenates stdout+stderr with a separating newline', () => {
-    recordGitRun({
-      args: ['status'],
-      directory: dir,
-      startedAt: Date.now(),
-      status: 128,
-      timedOut: false,
-      stdout: Buffer.from('out'),
-      stderr: Buffer.from('err'),
-      launchErrorMessage: '',
-    })
-    const [recorded] = activityLog.entries(activityKey(dir))
+  it('maps a non-zero exit to a failure, and concatenates stdout+stderr with a separating newline', async () => {
+    recordGitRun(
+      {
+        args: ['status'],
+        directory: dir,
+        startedAt: Date.now(),
+        status: 128,
+        timedOut: false,
+        stdout: Buffer.from('out'),
+        stderr: Buffer.from('err'),
+        launchErrorMessage: '',
+      },
+      await activityKey(dir),
+    )
+    const [recorded] = activityLog.entries(await activityKey(dir))
     expect(recorded!.outcome).toEqual({ type: 'exited', code: 128 })
     expect(isFailure(recorded!.outcome)).toBe(true)
     expect(recorded!.output).toBe('out\nerr')
@@ -223,83 +326,98 @@ describe('recordGitRun', () => {
   // MUTATION: always joining with '\n' regardless of whether stdout already ends in one (dropping
   // the `data[data.length - 1] !== 0x0a` guard) leaves this red — it would double the newline
   // instead of concatenating directly.
-  it('does not add a second newline when stdout already ends with one', () => {
-    recordGitRun({
-      args: ['status'],
-      directory: dir,
-      startedAt: Date.now(),
-      status: 128,
-      timedOut: false,
-      stdout: Buffer.from('out\n'),
-      stderr: Buffer.from('err'),
-      launchErrorMessage: '',
-    })
-    const [recorded] = activityLog.entries(activityKey(dir))
+  it('does not add a second newline when stdout already ends with one', async () => {
+    recordGitRun(
+      {
+        args: ['status'],
+        directory: dir,
+        startedAt: Date.now(),
+        status: 128,
+        timedOut: false,
+        stdout: Buffer.from('out\n'),
+        stderr: Buffer.from('err'),
+        launchErrorMessage: '',
+      },
+      await activityKey(dir),
+    )
+    const [recorded] = activityLog.entries(await activityKey(dir))
     expect(recorded!.output).toBe('out\nerr')
   })
 
-  it('maps a launch failure (status null, not timed out) to launchFailed, output the redacted error message', () => {
-    recordGitRun({
-      args: ['status'],
-      directory: dir,
-      startedAt: Date.now(),
-      status: null,
-      timedOut: false,
-      stdout: Buffer.alloc(0),
-      stderr: Buffer.alloc(0),
-      launchErrorMessage: 'spawn /usr/bin/git ENOENT',
-    })
-    const [recorded] = activityLog.entries(activityKey(dir))
+  it('maps a launch failure (status null, not timed out) to launchFailed, output the redacted error message', async () => {
+    recordGitRun(
+      {
+        args: ['status'],
+        directory: dir,
+        startedAt: Date.now(),
+        status: null,
+        timedOut: false,
+        stdout: Buffer.alloc(0),
+        stderr: Buffer.alloc(0),
+        launchErrorMessage: 'spawn /usr/bin/git ENOENT',
+      },
+      await activityKey(dir),
+    )
+    const [recorded] = activityLog.entries(await activityKey(dir))
     expect(recorded!.outcome).toEqual({ type: 'launchFailed' })
     expect(recorded!.output).toBe('spawn /usr/bin/git ENOENT')
   })
 
-  it('maps a timeout (timedOut true) to timedOut, with empty output regardless of any captured bytes', () => {
-    recordGitRun({
-      args: ['fetch'],
-      directory: dir,
-      startedAt: Date.now(),
-      status: null,
-      timedOut: true,
-      stdout: Buffer.from('partial'),
-      stderr: Buffer.alloc(0),
-      launchErrorMessage: '',
-    })
-    const [recorded] = activityLog.entries(activityKey(dir))
+  it('maps a timeout (timedOut true) to timedOut, with empty output regardless of any captured bytes', async () => {
+    recordGitRun(
+      {
+        args: ['fetch'],
+        directory: dir,
+        startedAt: Date.now(),
+        status: null,
+        timedOut: true,
+        stdout: Buffer.from('partial'),
+        stderr: Buffer.alloc(0),
+        launchErrorMessage: '',
+      },
+      await activityKey(dir),
+    )
+    const [recorded] = activityLog.entries(await activityKey(dir))
     expect(recorded!.outcome).toEqual({ type: 'timedOut' })
     expect(recorded!.output).toBe('')
   })
 
-  it('quotes a whitespace-carrying argument, so the command line cannot read as two paths', () => {
-    recordGitRun({
-      args: ['diff', '--', 'my file.txt'],
-      directory: dir,
-      startedAt: Date.now(),
-      status: 0,
-      timedOut: false,
-      stdout: Buffer.alloc(0),
-      stderr: Buffer.alloc(0),
-      launchErrorMessage: '',
-    })
-    const [recorded] = activityLog.entries(activityKey(dir))
+  it('quotes a whitespace-carrying argument, so the command line cannot read as two paths', async () => {
+    recordGitRun(
+      {
+        args: ['diff', '--', 'my file.txt'],
+        directory: dir,
+        startedAt: Date.now(),
+        status: 0,
+        timedOut: false,
+        stdout: Buffer.alloc(0),
+        stderr: Buffer.alloc(0),
+        launchErrorMessage: '',
+      },
+      await activityKey(dir),
+    )
+    const [recorded] = activityLog.entries(await activityKey(dir))
     expect(recorded!.command).toBe("git diff -- 'my file.txt'")
   })
 
   // MUTATION: dropping `arg.length === 0 ||` leaves this red — an empty argument would render as
   // nothing at all, collapsing `git commit -m ''` into `git commit -m`, which reads as one fewer
   // argument than what actually ran.
-  it('quotes an empty-string argument, so it does not vanish from the command line', () => {
-    recordGitRun({
-      args: ['commit', '-m', ''],
-      directory: dir,
-      startedAt: Date.now(),
-      status: 0,
-      timedOut: false,
-      stdout: Buffer.alloc(0),
-      stderr: Buffer.alloc(0),
-      launchErrorMessage: '',
-    })
-    const [recorded] = activityLog.entries(activityKey(dir))
+  it('quotes an empty-string argument, so it does not vanish from the command line', async () => {
+    recordGitRun(
+      {
+        args: ['commit', '-m', ''],
+        directory: dir,
+        startedAt: Date.now(),
+        status: 0,
+        timedOut: false,
+        stdout: Buffer.alloc(0),
+        stderr: Buffer.alloc(0),
+        launchErrorMessage: '',
+      },
+      await activityKey(dir),
+    )
+    const [recorded] = activityLog.entries(await activityKey(dir))
     expect(recorded!.command).toBe("git commit -m ''")
   })
 
@@ -307,7 +425,7 @@ describe('recordGitRun', () => {
   // `redact`) leaves this red — the raw secret would survive in the truncated fragment, because
   // the cut lands inside the credential and the `@` the regex needs to match is on the far side
   // of the cut.
-  it('redacts a credential straddling MAX_OUTPUT_BYTES before truncating, so no raw secret survives', () => {
+  it('redacts a credential straddling MAX_OUTPUT_BYTES before truncating, so no raw secret survives', async () => {
     const secret = 'supersecrettoken12345'
     // The `@` the redaction regex needs lands exactly one byte past MAX_OUTPUT_BYTES: a
     // truncate-first implementation cuts the raw text right before it, leaving no `@` for
@@ -316,17 +434,20 @@ describe('recordGitRun', () => {
     const filler = 'x'.repeat(MAX_OUTPUT_BYTES - prefixBeforeAt.length)
     const credential = `${prefixBeforeAt}@example.com/repo.git`
     const trailer = 'y'.repeat(500)
-    recordGitRun({
-      args: ['remote', 'get-url', 'origin'],
-      directory: dir,
-      startedAt: Date.now(),
-      status: 0,
-      timedOut: false,
-      stdout: Buffer.from(filler + credential + trailer),
-      stderr: Buffer.alloc(0),
-      launchErrorMessage: '',
-    })
-    const [recorded] = activityLog.entries(activityKey(dir))
+    recordGitRun(
+      {
+        args: ['remote', 'get-url', 'origin'],
+        directory: dir,
+        startedAt: Date.now(),
+        status: 0,
+        timedOut: false,
+        stdout: Buffer.from(filler + credential + trailer),
+        stderr: Buffer.alloc(0),
+        launchErrorMessage: '',
+      },
+      await activityKey(dir),
+    )
+    const [recorded] = activityLog.entries(await activityKey(dir))
     expect(recorded!.output).not.toContain(secret)
     expect(recorded!.output).toContain('***@example.com')
     expect(recorded!.output).toContain('… truncated')
@@ -336,41 +457,48 @@ describe('recordGitRun', () => {
   // scanned window (dropping the `hasUnscannedBytes` compensation) leaves this red — the shown
   // text would run past what redaction ever looked at, since heavy shrinkage inside the scanned
   // window leaves less redacted text than MAX_OUTPUT_BYTES to show honestly.
-  it('shortens the display cut by exactly what redaction removed from the scanned window', () => {
+  it('shortens the display cut by exactly what redaction removed from the scanned window', async () => {
     const credential = `https://user:${'x'.repeat(3000)}@host.com/`
     const filler = 'a'.repeat(7000 - credential.length)
-    recordGitRun({
-      args: ['remote', 'get-url', 'origin'],
-      directory: dir,
-      startedAt: Date.now(),
-      status: 0,
-      timedOut: false,
-      stdout: Buffer.from(credential + filler),
-      stderr: Buffer.alloc(0),
-      launchErrorMessage: '',
-    })
-    const [recorded] = activityLog.entries(activityKey(dir))
+    recordGitRun(
+      {
+        args: ['remote', 'get-url', 'origin'],
+        directory: dir,
+        startedAt: Date.now(),
+        status: 0,
+        timedOut: false,
+        stdout: Buffer.from(credential + filler),
+        stderr: Buffer.alloc(0),
+        launchErrorMessage: '',
+      },
+      await activityKey(dir),
+    )
+    const [recorded] = activityLog.entries(await activityKey(dir))
     expect(recorded!.output).toBe(`https://***@host.com/${'a'.repeat(1073)}\n… truncated (7000 bytes)`)
   })
 
-  it('files under the raw directory when it cannot be resolved, so recordGitRun really routes through activityKey', () => {
-    // No filesystem entry needed: activityKey falls back to the raw path here, so this only pins
-    // that `recordGitRun` calls `activityKey` at all, not that it collapses two real spellings —
-    // see the symlink test below for that.
-    recordGitRun({
-      args: ['status'],
-      directory: '/does/not/exist/one',
-      startedAt: Date.now(),
-      status: 0,
-      timedOut: false,
-      stdout: Buffer.alloc(0),
-      stderr: Buffer.alloc(0),
-      launchErrorMessage: '',
-    })
-    expect(activityLog.entries(activityKey('/does/not/exist/one'))).toHaveLength(1)
+  it('files entries under exactly the key it is given, with no resolution of its own', async () => {
+    // recordGitRun no longer resolves the directory itself (P6-R54) — `activityKey` runs
+    // concurrently with the spawn, in the caller. This pins that recordGitRun trusts the key it's
+    // handed rather than recomputing one from `directory`.
+    recordGitRun(
+      {
+        args: ['status'],
+        directory: '/does/not/exist/one',
+        startedAt: Date.now(),
+        status: 0,
+        timedOut: false,
+        stdout: Buffer.alloc(0),
+        stderr: Buffer.alloc(0),
+        launchErrorMessage: '',
+      },
+      'a-caller-supplied-key',
+    )
+    expect(activityLog.entries('a-caller-supplied-key')).toHaveLength(1)
+    expect(activityLog.entries('/does/not/exist/one')).toEqual([])
   })
 
-  it('collapses two genuinely different spellings of one directory — a symlink and its target — into one ring', () => {
+  it('collapses two genuinely different spellings of one directory — a symlink and its target — into one ring', async () => {
     const root = mkdtempSync(join(tmpdir(), 'stewardx-activity-symlink-'))
     try {
       const real = join(root, 'real')
@@ -379,29 +507,37 @@ describe('recordGitRun', () => {
       symlinkSync(real, link)
       expect(link).not.toBe(real)
 
-      recordGitRun({
-        args: ['status'],
-        directory: real,
-        startedAt: Date.now(),
-        status: 0,
-        timedOut: false,
-        stdout: Buffer.alloc(0),
-        stderr: Buffer.alloc(0),
-        launchErrorMessage: '',
-      })
-      recordGitRun({
-        args: ['status'],
-        directory: link,
-        startedAt: Date.now(),
-        status: 0,
-        timedOut: false,
-        stdout: Buffer.alloc(0),
-        stderr: Buffer.alloc(0),
-        launchErrorMessage: '',
-      })
+      // Distinct commands, so the two recordings stay two rows instead of coalescing (P6-R55) —
+      // this test is about the shared key, not the coalescing rule.
+      recordGitRun(
+        {
+          args: ['status'],
+          directory: real,
+          startedAt: Date.now(),
+          status: 0,
+          timedOut: false,
+          stdout: Buffer.alloc(0),
+          stderr: Buffer.alloc(0),
+          launchErrorMessage: '',
+        },
+        await activityKey(real),
+      )
+      recordGitRun(
+        {
+          args: ['fetch'],
+          directory: link,
+          startedAt: Date.now(),
+          status: 0,
+          timedOut: false,
+          stdout: Buffer.alloc(0),
+          stderr: Buffer.alloc(0),
+          launchErrorMessage: '',
+        },
+        await activityKey(link),
+      )
 
-      expect(activityLog.entries(activityKey(real))).toHaveLength(2)
-      expect(activityLog.entries(activityKey(link))).toHaveLength(2)
+      expect(activityLog.entries(await activityKey(real))).toHaveLength(2)
+      expect(activityLog.entries(await activityKey(link))).toHaveLength(2)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

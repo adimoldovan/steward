@@ -96,7 +96,8 @@
 }
 
 .activity-row__duration,
-.activity-row__time {
+.activity-row__time,
+.activity-row__repeats {
   flex: none;
   font-variant-numeric: tabular-nums;
   color: var(--vscode-descriptionForeground);

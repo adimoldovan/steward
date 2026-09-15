@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { realpathSync } from 'node:fs'
+import { realpath } from 'node:fs/promises'
 import { singleQuoted } from '../shared/shellQuoting.ts'
+import { isFailure } from '../shared/activityLog.ts'
 import type { ActivityEntry, ActivityOutcome } from '../shared/activityLog.ts'
 
 /**
@@ -24,10 +25,23 @@ export const MAX_DIRECTORIES = 32
  * (`ActivityLog.swift:153-172`) — e.g. a workspace root reached through a symlink against the
  * physical path `git rev-parse --show-toplevel` reports. Falls back to the raw path when the
  * directory can't be statted (gone since the launch being recorded, or a throwaway test path).
+ *
+ * Async, over `realpath` rather than `realpathSync` (P6-R54): this runs on every git command and
+ * every Activity pane read, against a workspace path that can sit on a dead mount and hang or stat
+ * slowly (`configStore.ts`'s "must not gate the sidebar") — a sync call would freeze the main
+ * thread for however long that takes. Only a successful resolution is cached; a raw-path fallback
+ * is retried on the next call, so a directory that becomes resolvable later isn't pinned to the
+ * wrong key for the life of the process.
  */
-export function activityKey(directory: string): string {
+const resolvedKeys = new Map<string, string>()
+
+export async function activityKey(directory: string): Promise<string> {
+  const cached = resolvedKeys.get(directory)
+  if (cached !== undefined) return cached
   try {
-    return realpathSync(directory)
+    const resolved = await realpath(directory)
+    resolvedKeys.set(directory, resolved)
+    return resolved
   } catch {
     return directory
   }
@@ -58,17 +72,34 @@ export class ActivityLog {
 
   record(entry: ActivityEntry, key: string): void {
     const ring = this.entriesByDirectory.get(key) ?? []
+
+    // Coalesce a repeated clean command (P6-R55) — a watcher-driven `git status` re-running every
+    // 150-200ms would otherwise flood the ring with identical rows and evict what the reader opened
+    // the pane to see. A failure never coalesces in either direction, so a transient red stays its
+    // own row instead of being swallowed by the green runs around it.
+    let toInsert = entry
+    if (!isFailure(entry.outcome)) {
+      const existingIndex = ring.findIndex((candidate) => candidate.command === entry.command && !isFailure(candidate.outcome))
+      if (existingIndex !== -1) {
+        const existing = ring[existingIndex]!
+        ring.splice(existingIndex, 1)
+        // The existing row's `id` survives the merge — it's the pane's per-row disclosure key, and
+        // handing out a fresh one every repeat would collapse an expanded row on the next tick.
+        toInsert = { ...entry, id: existing.id, repeats: existing.repeats + 1 }
+      }
+    }
+
     // Insert by start time, not arrival: a slow command can finish after one that started later,
     // so appending would let a stale entry outlive newer ones at the trim. Scanning from the back
     // finds the ordinary append case (nearly every insert) on its first step.
     let position = 0
     for (let i = ring.length - 1; i >= 0; i--) {
-      if (ring[i]!.startedAt <= entry.startedAt) {
+      if (ring[i]!.startedAt <= toInsert.startedAt) {
         position = i + 1
         break
       }
     }
-    ring.splice(position, 0, entry)
+    ring.splice(position, 0, toInsert)
     if (ring.length > MAX_ENTRIES_PER_DIRECTORY) ring.splice(0, ring.length - MAX_ENTRIES_PER_DIRECTORY)
     this.entriesByDirectory.set(key, ring)
 
@@ -161,12 +192,15 @@ export interface GitRunRecord {
  * The recording chokepoint for `runGit` (P5-R60) — the one place any git launch becomes an
  * `ActivityEntry`; no caller records for itself and there is no second runner.
  *
+ * `key` arrives already resolved (P6-R54) — the caller starts `activityKey` concurrently with the
+ * spawn rather than this function calling it synchronously on the way in.
+ *
  * No cancellation skip here (P5-R61): Steward skips a cancelled run so a superseded `git status`
  * doesn't file as a red failure. StewardX has no cancellation or superseding anywhere — `git.ts`
  * and `gitStatus.ts` carry no such mechanism — so the condition that skip guards against can't
  * arise. Add the skip here, gated on whatever supersedes a run, the day one is ported.
  */
-export function recordGitRun(record: GitRunRecord): void {
+export function recordGitRun(record: GitRunRecord, key: string): void {
   const outcome = toOutcome(record.status, record.timedOut)
   const entry: ActivityEntry = {
     id: randomUUID(),
@@ -175,6 +209,7 @@ export function recordGitRun(record: GitRunRecord): void {
     command: redact(commandText(record.args)),
     outcome,
     output: capturedOutput(outcome, record.stdout, record.stderr, record.launchErrorMessage),
+    repeats: 1,
   }
-  activityLog.record(entry, activityKey(record.directory))
+  activityLog.record(entry, key)
 }

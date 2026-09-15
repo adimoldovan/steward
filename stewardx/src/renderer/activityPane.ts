@@ -152,6 +152,7 @@ export class ActivityPaneView implements View {
       h('span', { class: 'activity-row__command' }, entry.command),
       h('span', { class: 'activity-row__spacer' }),
       status.length > 0 ? h('span', { class: 'activity-row__status' }, status) : null,
+      entry.repeats > 1 ? h('span', { class: 'activity-row__repeats' }, `×${entry.repeats}`) : null,
       h('span', { class: 'activity-row__duration' }, durationLabel(entry.durationMs)),
       h('span', { class: 'activity-row__time' }, timeLabel(entry.startedAt)),
     )

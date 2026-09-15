@@ -153,7 +153,7 @@ esac`,
     await initRepo(root)
     await writeFile(join(root, 'tracked.txt'), 'x')
     await scan(root, { ripgrep: null, git: GIT, ignoredNames: NATIVE_WALK_IGNORED_NAMES, limit: 50 })
-    expect(activityLog.entries(activityKey(root))).toEqual([])
+    expect(activityLog.entries(await activityKey(root))).toEqual([])
   })
 
   it('git tier does NOT apply the native fallback ignore set — a tracked node_modules survives', async () => {

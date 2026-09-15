@@ -62,6 +62,10 @@ export class AutoPullCoordinator {
    */
   async activate(id: string): Promise<void> {
     this.lastActivatedID = id
+    // A pre-check, not a replacement for the authoritative throttle read below: it needs no
+    // config, so it skips the workspace/repo-list read on the common hot-path case (flicking
+    // between two workspaces well inside the interval) without reopening the in-flight window.
+    if (this.throttled(id)) return
     const workspace = await this.deps.workspace(id)
     if (workspace === null) return
     if (!autoPullsOnActivate(workspace)) return
@@ -114,6 +118,12 @@ export class AutoPullCoordinator {
     if (kept.length === Object.keys(this.statusByID).length) return
     this.statusByID = Object.fromEntries(kept)
     this.notify()
+  }
+
+  /** The throttle, read without the config: a pre-check that skips the config read on the hot path. */
+  private throttled(id: string): boolean {
+    const lastPull = this.lastPullByID.get(id)
+    return lastPull !== undefined && this.now() - lastPull < this.minIntervalMs
   }
 
   private setStatus(id: string, status: AutoPullStatus | null): void {

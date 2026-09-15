@@ -121,7 +121,7 @@ describe('external:openInVSCode / external:openInITerm', () => {
     handlers.get('external:openInVSCode')!({}, 'w1')
     await waitUntil(() => launchers.openInVSCode.mock.calls.length > 0)
 
-    expect(activityLog.entries(activityKey('/code/project'))).toEqual([])
+    expect(activityLog.entries(await activityKey('/code/project'))).toEqual([])
   })
 
   // MUTATION: swallowing the launcher's returned message (never checking it against null) leaves
@@ -179,7 +179,7 @@ describe('external:openOnGitHub', () => {
     handlers.get('external:openOnGitHub')!({}, 'w1')
     await waitUntil(() => shell.openExternal.mock.calls.length > 0)
 
-    const entries = activityLog.entries(activityKey(home))
+    const entries = activityLog.entries(await activityKey(home))
     expect(entries.some((entry) => entry.command === 'git remote get-url origin')).toBe(true)
   })
 

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { recordGitRun } from './activityLog.ts'
+import { activityKey, recordGitRun } from './activityLog.ts'
 import { SerialQueue } from './serialQueue.ts'
 
 /** The standard macOS shim that dispatches to the active developer-dir git (`GitProcess.swift:7`). Never a PATH lookup. */
@@ -49,6 +49,10 @@ export function runGit(args: readonly string[], cwd: string, options: RunGitOpti
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const startedAt = Date.now()
   const directory = options.attributedTo ?? cwd
+  // Started beside the spawn, never awaited here: `activityKey` can hang on a dead mount, and
+  // waiting for it before spawning would gate every git command on that same stat. It resolves
+  // well before git does on the common case (a cache hit) and no later than git on a cold one.
+  const keyPromise = activityKey(directory)
   return new Promise((resolve) => {
     const child = spawn(GIT, [...args], {
       cwd,
@@ -75,8 +79,12 @@ export function runGit(args: readonly string[], cwd: string, options: RunGitOpti
       clearTimeout(timer)
       const stdout = Buffer.concat(stdoutChunks)
       const stderr = Buffer.concat(stderrChunks)
-      recordGitRun({ args, directory, startedAt, status: null, timedOut: false, stdout, stderr, launchErrorMessage: error.message })
-      resolve({ status: null, stdout, stderr, timedOut: false })
+      // `await runGit(...)` must still guarantee the entry is in the log when it returns, so the
+      // key is awaited here rather than left as a floating promise — `resolve` waits on it too.
+      void keyPromise.then((key) => {
+        recordGitRun({ args, directory, startedAt, status: null, timedOut: false, stdout, stderr, launchErrorMessage: error.message }, key)
+        resolve({ status: null, stdout, stderr, timedOut: false })
+      })
     })
 
     child.on('close', (code) => {
@@ -85,8 +93,10 @@ export function runGit(args: readonly string[], cwd: string, options: RunGitOpti
       clearTimeout(timer)
       const stdout = Buffer.concat(stdoutChunks)
       const stderr = Buffer.concat(stderrChunks)
-      recordGitRun({ args, directory, startedAt, status: code, timedOut, stdout, stderr, launchErrorMessage: '' })
-      resolve({ status: code, stdout, stderr, timedOut })
+      void keyPromise.then((key) => {
+        recordGitRun({ args, directory, startedAt, status: code, timedOut, stdout, stderr, launchErrorMessage: '' }, key)
+        resolve({ status: code, stdout, stderr, timedOut })
+      })
     })
   })
 }

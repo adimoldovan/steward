@@ -34,6 +34,7 @@ function entry(overrides: Partial<ActivityEntry> = {}): ActivityEntry {
     command: 'git status',
     outcome: { type: 'exited', code: 0 },
     output: '',
+    repeats: 1,
     ...overrides,
   }
 }
@@ -254,6 +255,23 @@ describe('ActivityPaneView', () => {
     expect(ok!.className).not.toContain('activity-row--failure')
     expect(bad!.querySelector('.activity-row__status')?.textContent).toBe('exit 128')
     expect(bad!.className).toContain('activity-row--failure')
+    view.dispose()
+  })
+
+  it('shows no ×N for a single run, and ×N for a repeated one', async () => {
+    stubs.entriesByWorkspace.set('a', [
+      entry({ id: 'single', repeats: 1 }),
+      entry({ id: 'repeated', repeats: 4 }),
+    ])
+    const view = new ActivityPaneView()
+    document.body.append(view.el)
+    view.show(workspace())
+    header(view).click()
+    await tick()
+
+    const [single, repeated] = rows(view)
+    expect(single!.querySelector('.activity-row__repeats')).toBeNull()
+    expect(repeated!.querySelector('.activity-row__repeats')?.textContent).toBe('×4')
     view.dispose()
   })
 

@@ -540,7 +540,7 @@ export function registerHandlers(
   // the pane's entries were filed against.
   ipcMain.handle('activity:entries', async (_event, workspaceID: unknown): Promise<readonly ActivityEntry[]> => {
     const root = await workspaceRoot(workspaceID)
-    return root === null ? [] : activityLog.entries(activityKey(root))
+    return root === null ? [] : activityLog.entries(await activityKey(root))
   })
 
   // Shared with any later channel (staging, diff) that needs the same workspace's repository root:
