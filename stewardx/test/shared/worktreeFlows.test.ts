@@ -271,6 +271,15 @@ describe('subpath', () => {
     // A sibling whose name merely starts with the parent's isn't inside it.
     expect(subpath('/Users/me/a8c-old/x', parent, HOME)).toBeNull()
   })
+
+  it('refuses a bare or rooted ~ with no home to resolve it against, rather than reading it as the parent', () => {
+    expect(subpath('~', parent, '')).toBeNull()
+    expect(subpath('~/foo', parent, '')).toBeNull()
+    // A real home still refuses — the empty-home case above is the only thing the guard changes.
+    expect(subpath('~', parent, '/Users/someone')).toBeNull()
+    // A non-~ case is unaffected by an empty home.
+    expect(subpath('projects/dash', parent, '')).toBe('projects/dash')
+  })
 })
 
 describe('worktreeContainer', () => {

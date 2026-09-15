@@ -1,4 +1,4 @@
-import { mkdir, open, rename as renameFile, stat } from 'node:fs/promises'
+import { lstat, mkdir, open, rename as renameFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { nameValidationError } from '../shared/fileOperations.ts'
 import type { CreateOutcome, MoveOutcome, RenameOutcome } from '../shared/fileOperations.ts'
@@ -14,8 +14,9 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** `lstat`, not `stat`: a dangling symlink at `path` is a name that is taken, even though its target is gone. */
 async function exists(path: string): Promise<boolean> {
-  return (await stat(path).catch(() => null)) !== null
+  return (await lstat(path).catch(() => null)) !== null
 }
 
 /**

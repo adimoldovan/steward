@@ -11,8 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "npm run build && playwright test",
-    "ci": "npm i && npm run typecheck && npm run build && npm test && npm run test:e2e",
+    "test:e2e": "npm run build && node scripts/sweep-electron-orphans.mjs && playwright test",
+    "ci": "npm i && npm run typecheck && npm run build && npm test && npm run verify:pty && npm run test:e2e",
     "postinstall": "electron-rebuild -f -w node-pty",
     "verify:pty": "electron scripts/verify-pty.mjs",
     "verify:monaco": "electron scripts/verify-monaco.mjs"

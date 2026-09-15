@@ -74,17 +74,14 @@ describe('createEntry', () => {
     expect(await readdir(outside)).toEqual([])
   })
 
-  // F2/F3: the existence pre-check follows symlinks (`stat`), so it does not see a dangling one —
-  // a symlink whose target doesn't exist. Only `open`'s own `wx`/O_EXCL flag stands between that and
-  // silently creating through the link. Also pins the catch-block message's typographic apostrophe,
-  // since the exact errno text isn't portable across platforms.
-  it("refuses to clobber a dangling symlink at the destination — wx's own guard, not the pre-check", async () => {
+  // A dangling symlink — its target is gone — is a name that is taken; the pre-check uses `lstat`,
+  // which sees the link itself rather than following it to a target that doesn't exist.
+  it('refuses a dangling symlink at the destination with the friendly pre-check message, not the raw EEXIST from open', async () => {
     const target = join(root, 'target.txt')
     await symlink(target, join(root, 'link.txt'))
 
     const result = await createEntry(root, root, 'file', 'link.txt')
-    expect(result.kind).toBe('failed')
-    if (result.kind === 'failed') expect(result.message).toMatch(/^Couldn’t create link\.txt: /)
+    expect(result).toEqual({ kind: 'failed', message: '“link.txt” already exists in this folder.' })
     // The write must never have followed the link and created the (nonexistent) target.
     expect(await readdir(root)).not.toContain('target.txt')
   })
@@ -117,6 +114,16 @@ describe('renameEntry', () => {
     await writeFile(join(root, 'other.txt'), 'y')
     const result = await renameEntry(root, join(root, 'other.txt'), 'notes.txt')
     expect(result).toEqual({ kind: 'failed', message: '“notes.txt” already exists in this folder.' })
+  })
+
+  it('refuses to rename onto a dangling symlink, rather than replacing it', async () => {
+    await writeFile(join(root, 'notes.txt'), 'x')
+    const target = join(root, 'target.txt')
+    await symlink(target, join(root, 'link.txt'))
+
+    const result = await renameEntry(root, join(root, 'notes.txt'), 'link.txt')
+    expect(result).toEqual({ kind: 'failed', message: '“link.txt” already exists in this folder.' })
+    expect(await readdir(root)).toEqual(expect.arrayContaining(['notes.txt', 'link.txt']))
   })
 
   it('lets a case-only rename through the collision check, onto the case-insensitive filesystem', async () => {
@@ -208,6 +215,17 @@ describe('moveEntry', () => {
     await writeFile(join(root, 'dest', 'a.txt'), 'y')
     const result = await moveEntry(root, join(root, 'a.txt'), join(root, 'dest'))
     expect(result).toEqual({ kind: 'failed', message: '“a.txt” already exists in “dest”.' })
+  })
+
+  it('refuses to move onto a dangling symlink, rather than replacing it', async () => {
+    await mkdir(join(root, 'dest'))
+    await writeFile(join(root, 'a.txt'), 'x')
+    const target = join(root, 'dest', 'target.txt')
+    await symlink(target, join(root, 'dest', 'a.txt'))
+
+    const result = await moveEntry(root, join(root, 'a.txt'), join(root, 'dest'))
+    expect(result).toEqual({ kind: 'failed', message: '“a.txt” already exists in “dest”.' })
+    expect(await readdir(root)).toContain('a.txt')
   })
 
   it('refuses a source outside the workspace root, with the exact message', async () => {

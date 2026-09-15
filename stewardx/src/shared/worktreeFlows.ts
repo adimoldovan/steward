@@ -219,6 +219,7 @@ export function subpath(folder: string, parentPath: string, home: string): strin
   const trimmed = folder.trim()
   if (trimmed === '') return ''
   const parent = normalizeAbsolute(parentPath)
+  if (trimmed.startsWith('~') && home === '') return null
   const expanded = expandTilde(trimmed, home)
   const candidate = expanded.startsWith('/') ? expanded : `${parent}/${expanded}`
   const path = normalizeAbsolute(candidate)

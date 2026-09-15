@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BranchRead } from '../../src/shared/worktreeBranches.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 import { WorktreeBranchWatcher, type WorktreeBranchWatcherDeps } from '../../src/main/worktreeBranchWatcher.ts'
+import { sleep, until } from '../helpers/wait.ts'
 
 const HOME = '/Users/me'
 
@@ -328,28 +329,19 @@ describe('WorktreeBranchWatcher .git change wiring', () => {
   })
 })
 
-let root: string
-
-beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'stewardx-branch-watcher-'))
-})
-
-afterEach(async () => {
-  await rm(root, { recursive: true, force: true }).catch(() => undefined)
-})
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-async function until(ready: () => boolean, ceiling = 5000): Promise<void> {
-  const deadline = Date.now() + ceiling
-  while (!ready() && Date.now() < deadline) await sleep(20)
-}
-
 // Same shape as `fileSystem.test.ts`'s "over a live fs.watch" block: an explicit, generous
 // block-level timeout rather than a bare sleep tuned until it passes.
 describe('WorktreeBranchWatcher over a live fs.watch', { timeout: 15000 }, () => {
+  let root: string
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'stewardx-branch-watcher-'))
+  })
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true }).catch(() => undefined)
+  })
+
   it('fires onGitChanged for a real write under refs/heads, and not for one under objects', async () => {
     await mkdir(join(root, '.git', 'refs', 'heads'), { recursive: true })
     await mkdir(join(root, '.git', 'objects'), { recursive: true })

@@ -46,7 +46,8 @@ beforeEach(async () => {
   git(['init', '--bare', '-q'], origin)
 
   repo = await mkdtemp(join(tmpdir(), 'stewardx-gitnetwork-repo-'))
-  git(['clone', '-q', origin, repo])
+  git(['init', '-q'], repo)
+  git(['remote', 'add', 'origin', origin])
   git(['config', 'user.email', 'test@example.com'])
   git(['config', 'user.name', 'Test'])
   await write('tracked.txt', 'baseline\n')
