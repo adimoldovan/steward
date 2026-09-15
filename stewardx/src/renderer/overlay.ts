@@ -30,15 +30,51 @@ export function isOverlayOpen(): boolean {
   return openOverlays > 0
 }
 
-/** Closes on Escape from anywhere in the document. `shouldClose` lets a nested sub-editor take the key for itself
- * instead (`settingsPrompt.ts`'s command editor): the document listener fires first regardless (capture runs
- * outside-in), but does nothing while `shouldClose` is false, leaving the field's own handler free to run. */
-export function onDocumentEscape(close: () => void, shouldClose: () => boolean = () => true): () => void {
-  const onKeydown = (event: Event): void => {
-    if (event instanceof KeyboardEvent && event.key === 'Escape' && shouldClose()) close()
+/**
+ * Every live Escape handler, in registration order — so the last one registered sits on top, and is
+ * the innermost thing on screen. One shared document listener walks it; each handler used to add a
+ * listener of its own, and **every one of them ran on a single keydown** (P6-R44).
+ *
+ * That is not a theoretical stack. `Delete…` exists only in the archived modal, and a failed
+ * `git worktree remove` reports into the sidebar's worktree alert, which is z-1300 against the
+ * modal's z-1100 — so the error lands over the modal and one Escape took the message and the list
+ * together. A per-pairing guard would need the modal to know the sidebar's alert is up, which is a
+ * question no component can answer today; last-registered-wins needs no guard at any call site.
+ */
+const escapeHandlers: Array<{ readonly close: () => void; readonly shouldClose: () => boolean }> = []
+
+/**
+ * The top-most handler that will take the key runs, and nothing under it does. A handler that
+ * *declines* (`shouldClose` false) passes Escape down rather than swallowing it — which is what
+ * `settingsPrompt.ts` depends on: `mountOverlay` registers its gated-off handler **after** the
+ * prompt's own, so the gated one is on top, and the prompt's handler under it is the one that has to
+ * run. Stopping dead at a declining top would leave Escape doing nothing there.
+ */
+function dispatchEscape(event: Event): void {
+  if (!(event instanceof KeyboardEvent) || event.key !== 'Escape') return
+  for (let index = escapeHandlers.length - 1; index >= 0; index -= 1) {
+    const handler = escapeHandlers[index]!
+    if (!handler.shouldClose()) continue
+    handler.close()
+    return
   }
-  document.addEventListener('keydown', onKeydown, true)
-  return () => document.removeEventListener('keydown', onKeydown, true)
+}
+
+/** Closes on Escape from anywhere in the document, unless something registered later is still up.
+ * `shouldClose` lets a handler decline the key and leave it to whatever is under it
+ * (`settingsPrompt.ts`'s command editor). Capture still runs outside-in and nothing is stopped, so a
+ * focused field's own handler is unaffected. Unregistering is idempotent and removes this handler
+ * from wherever in the stack it sits, so one torn down out of order strands nothing under it. */
+export function onDocumentEscape(close: () => void, shouldClose: () => boolean = () => true): () => void {
+  const handler = { close, shouldClose }
+  if (escapeHandlers.length === 0) document.addEventListener('keydown', dispatchEscape, true)
+  escapeHandlers.push(handler)
+  return () => {
+    const index = escapeHandlers.indexOf(handler)
+    if (index === -1) return
+    escapeHandlers.splice(index, 1)
+    if (escapeHandlers.length === 0) document.removeEventListener('keydown', dispatchEscape, true)
+  }
 }
 
 /** Closes on an outside mousedown. `shouldClose` mirrors `onDocumentEscape`'s — a data-entry modal

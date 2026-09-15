@@ -81,6 +81,7 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['dialog.chooseTextFile', 'dialog:chooseTextFile', () => api.dialog.chooseTextFile()],
   ['workspaces.read', 'workspaces:read', () => api.workspaces.read()],
   ['workspaces.gitRepos', 'workspaces:gitRepos', () => api.workspaces.gitRepos()],
+  ['workspaces.branches', 'workspaces:branches', () => api.workspaces.branches()],
   ['workspaces.mutate', 'workspaces:mutate', () => api.workspaces.mutate({ op: 'archive', id: 'w' })],
   ['workspaces.confirmRemove', 'workspaces:confirmRemove', () => api.workspaces.confirmRemove('w')],
   ['uiState.collapsedGroups', 'uiState:collapsedGroups', () => api.uiState.collapsedGroups()],
@@ -173,9 +174,22 @@ it.each(sendCases)('%s sends %s', (_name, channel, call) => {
   expect(sent[0]?.channel).toBe(channel)
 })
 
+/**
+ * Every `ipcRenderer.on` registration in `preload.ts`. Two were missing until fix round 2, and
+ * `worktrees.onStateChanged` was the expensive one: breaking both halves of `'worktrees:state'` left
+ * the whole suite green while the renderer received no worktree-flow push at all — no row spinner,
+ * no dirty-archive confirmation, no flow error, no archived-modal `removingIDs`. Main pins its half
+ * of the string and every renderer test stubs the other half, so nothing else can see the break.
+ *
+ * The `it.each` below asserts the **subscribe** channel and the **unsubscribe** channel and listener
+ * both. A disposer that removes a different function, or the right function from a different
+ * channel, is the same invisible break as a wrong subscribe.
+ */
 const onCases: ReadonlyArray<[string, string, () => () => void]> = [
   ['workspaces.onChanged', 'config:changed', () => api.workspaces.onChanged(() => {})],
   ['workspaces.onSelect', 'workspaces:select', () => api.workspaces.onSelect(() => {})],
+  ['workspaces.onBranchesChanged', 'branches:changed', () => api.workspaces.onBranchesChanged(() => {})],
+  ['worktrees.onStateChanged', 'worktrees:state', () => api.worktrees.onStateChanged(() => {})],
   ['terminals.onData', 'terminals:data', () => api.terminals.onData(() => {})],
   ['terminals.onExit', 'terminals:exit', () => api.terminals.onExit(() => {})],
   ['terminals.onState', 'terminals:state', () => api.terminals.onState(() => {})],
@@ -190,6 +204,46 @@ it.each(onCases)('%s subscribes on %s and unsubscribes the same listener from th
 
   unsubscribe()
   expect(removed).toEqual([{ channel, listener: onListeners[0] }])
+})
+
+/**
+ * P6-R43's guard for this file: a bridge member that is in no table is untested, and this is how the
+ * `worktrees.*` surface got shipped unpinned twice — once for `invoke`/`send`, once for `on`. Rather
+ * than trusting the next reader to notice, the tables are checked against the live bridge.
+ *
+ * `menu.on` is the one deliberate exclusion: its channel is an argument, not a literal, so it has a
+ * test of its own below rather than a table row.
+ */
+const HAND_TESTED_MEMBERS: readonly string[] = ['menu.on']
+
+/** Every function reachable on the exposed bridge, as dotted paths (`worktrees.commitArchive`). */
+function memberPaths(value: unknown, prefix = ''): string[] {
+  if (typeof value === 'function') return [prefix]
+  if (typeof value !== 'object' || value === null) return []
+  return Object.entries(value).flatMap(([key, child]) =>
+    memberPaths(child, prefix === '' ? key : `${prefix}.${key}`),
+  )
+}
+
+describe('table coverage', () => {
+  const tabled = [
+    ...invokeCases.map(([name]) => name),
+    ...worktreeInvokeCases.map(([name]) => name),
+    ...sendCases.map(([name]) => name),
+    ...onCases.map(([name]) => name),
+  ]
+
+  it('names every member of the bridge in a table', () => {
+    const untabled = memberPaths(api).filter(
+      (path) => !tabled.includes(path) && !HAND_TESTED_MEMBERS.includes(path),
+    )
+
+    expect(untabled).toEqual([])
+  })
+
+  it('names no member in more than one table', () => {
+    expect(tabled).toHaveLength(new Set(tabled).size)
+  })
 })
 
 it("menu.on forwards its caller's channel and coerces a missing checked payload to false", () => {

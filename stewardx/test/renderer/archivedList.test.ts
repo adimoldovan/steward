@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { ArchivedWorktreesView, retentionCaption } from '../../src/renderer/archivedList.ts'
-import { isOverlayOpen } from '../../src/renderer/overlay.ts'
+import { isOverlayOpen, onDocumentEscape } from '../../src/renderer/overlay.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
 import type { Mutation } from '../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
@@ -356,6 +356,32 @@ describe('ArchivedWorktreesView', () => {
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     expect(onClose).toHaveBeenCalledTimes(2)
+    expect(document.body.querySelector('.archived-modal')).toBeNull()
+  })
+
+  // P6-R44 at the entry point it was reported from. `Delete…` exists only here, and a failed
+  // `git worktree remove` reports into the sidebar's worktree alert — z-1300 against this modal's
+  // z-1100, so the error lands on top. Escape belongs to the alert while it is up; before the
+  // shared Escape stack, one keydown dismissed the message and closed the list underneath it.
+  it('leaves Escape to an alert opened over it, and takes it back when that alert closes', async () => {
+    vi.stubGlobal('stewardx', stubApi([]))
+    const onClose = vi.fn()
+    const view = new ArchivedWorktreesView(onClose)
+    document.body.append(view.el)
+    await view.ready
+
+    const dismissAlert = vi.fn()
+    const unbindAlert = onDocumentEscape(dismissAlert)
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(dismissAlert).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(document.body.querySelector('.archived-modal')).not.toBeNull()
+
+    unbindAlert()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+
+    expect(onClose).toHaveBeenCalledTimes(1)
     expect(document.body.querySelector('.archived-modal')).toBeNull()
   })
 

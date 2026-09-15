@@ -1879,6 +1879,23 @@ describe('the dirty-archive confirmation', () => {
     expect(alertMessage(sidebar)).toBe("Can't archive the worktree: unknown workspace.")
   })
 
+  // F1-E: P6-R42's guard has two arms, and the test below drives only the *flow error* one. This is
+  // the other: the local refusal slot, set by the confirmation's own Archive button. The path is
+  // real — `worktrees:archive` refuses an invalid id, an unreadable config or an unknown workspace
+  // *before* it commits or advances, so no push clears the confirmation while `.then` sets the
+  // refusal and re-renders. Two backdrops at one z-index is exactly what P6-R42 forbids.
+  it('keeps one backdrop when the commit it was answered on refuses while it is still up', async () => {
+    const commitArchive = vi.fn(() => Promise.resolve("Can't archive the worktree: unknown workspace."))
+    const sidebar = await open({ commitArchive })
+
+    pushWorktreeState({ confirmingDirtyArchive: dirty })
+    alertButton(sidebar, 'Archive').dispatchEvent(new Event('click', { bubbles: true }))
+    await tick()
+
+    expect(sidebar.el.querySelectorAll('.sidebar-alert-backdrop')).toHaveLength(1)
+    expect(alertMessage(sidebar)).toContain('"fix-thing"')
+  })
+
   // P6-R42: both surfaces are `.sidebar-alert-backdrop` at one z-index, and `onDocumentEscape` fires
   // *every* registered handler — stacked, one Escape would dismiss the error and cancel the archive
   // in the same keystroke. The confirmation is the one the user is answering, so it wins.

@@ -47,11 +47,11 @@ describe('sidebar.css archived modal actions', () => {
  * sibling selector or re-ordering the list — neither of which changes a rendered pixel — reddened
  * these with "expected -1 to be greater than -1".
  */
-function ruleBlock(selector: string): string {
-  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '')
-  const block = withoutComments
+function rulesFor(selector: string): string[] {
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
     .split('}')
-    .find(
+    .filter(
       (candidate) =>
         candidate.includes('{') &&
         candidate
@@ -59,8 +59,12 @@ function ruleBlock(selector: string): string {
           .split(',')
           .some((one) => one.trim() === selector),
     )
-  expect(block, `expected a CSS rule naming ${selector}`).toBeDefined()
-  return block!
+}
+
+function ruleBlock(selector: string): string {
+  const blocks = rulesFor(selector)
+  expect(blocks[0], `expected a CSS rule naming ${selector}`).toBeDefined()
+  return blocks[0]!
 }
 
 describe('sidebar.css worktree creation classes', () => {
@@ -77,6 +81,22 @@ describe('sidebar.css worktree creation classes', () => {
       expect(ruleBlock(selector)).toContain('animation: viewer-spin')
     },
   )
+
+  // MIN-3: the dedup moved `margin-left: auto` out of the shared ring rule, and deleting the rule it
+  // moved into left the suite green — the `it.each` above asserts the animation and nothing else, so
+  // both sidebar spinners would jump off the trailing edge unnoticed. The two that replace a control
+  // at the row's trailing edge keep it; the archived row's, whose own flex layout places it, must
+  // not, since separating the two was the point of splitting the rule.
+  it.each(['.sidebar-add-worktree-spinner', '.sidebar-row-spinner'])(
+    '%s sits at the row’s trailing edge, where the control it replaces was',
+    (selector) => {
+      expect(rulesFor(selector).join('\n')).toContain('margin-left: auto')
+    },
+  )
+
+  it('does not push the archived row’s spinner off its own flex layout', () => {
+    expect(rulesFor('.archived-row__spinner').join('\n')).not.toContain('margin-left')
+  })
 
   it('defines the keyframes nowhere in this file', () => {
     // The keyframes rule itself lives only in viewer.css — this file must reuse it, not define a
