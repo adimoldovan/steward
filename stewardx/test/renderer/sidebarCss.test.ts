@@ -37,3 +37,30 @@ describe('sidebar.css archived modal actions', () => {
     expect(css.slice(secondary, css.indexOf('}', secondary) + 1)).toContain('background: transparent')
   })
 })
+
+// Task 9b: the sidebar row's "+" and its in-flight spinner (`sidebarRows.ts`), and the worktree
+// error alert's window-wide backdrop (`sidebar.ts`) — new classes that would otherwise exist only
+// in the markup, with nothing in the stylesheet actually rendering them.
+describe('sidebar.css worktree creation classes', () => {
+  it('styles the "+" button', () => {
+    expect(css).toContain('.sidebar-add-worktree {')
+  })
+
+  it('animates the in-flight spinner with the shared viewer-spin keyframes, not a second one', () => {
+    const idx = css.indexOf('.sidebar-add-worktree-spinner {')
+    expect(idx).toBeGreaterThan(-1)
+    const block = css.slice(idx, css.indexOf('}', idx) + 1)
+    expect(block).toContain('animation: viewer-spin')
+    // The keyframes rule itself lives only in viewer.css — this file must reuse it, not define a
+    // second one of its own (the string below is that rule's own opening, not the property name).
+    expect(css).not.toContain('@' + 'keyframes')
+  })
+
+  it('positions the worktree-error alert backdrop fixed to the window, not absolute to a column', () => {
+    const idx = css.indexOf('.sidebar-alert-backdrop {')
+    expect(idx).toBeGreaterThan(-1)
+    const block = css.slice(idx, css.indexOf('}', idx) + 1)
+    expect(block).toContain('position: fixed')
+    expect(block).toContain('inset: 0')
+  })
+})

@@ -107,6 +107,51 @@
   color: var(--vscode-descriptionForeground);
 }
 
+/* The trailing "+" that adds a worktree (task 9b, survey-sheet-and-ui §9): pushed to the row's
+   trailing edge, shown after the git badge, matching `addWorktreeButton`'s placement. */
+.sidebar-add-worktree {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  padding: 0;
+  color: var(--vscode-descriptionForeground);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.sidebar-add-worktree:hover {
+  color: var(--vscode-foreground);
+}
+
+/* The spinner that replaces the "+" while a worktree is being created — the same rotating-ring
+   pattern as `.viewer-spinner` (`viewer.css`), reusing its keyframes rather than defining new ones. */
+.sidebar-add-worktree-spinner {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-left: auto;
+  border: 2px solid var(--vscode-panel-border);
+  border-top-color: var(--vscode-focusBorder);
+  border-radius: 50%;
+  animation: viewer-spin 0.8s linear infinite;
+}
+
+/* The worktree-error alert (task 9b §2d): unlike `.viewer-alert-backdrop` (`viewer.css`, scoped to
+   the viewer column), this one belongs to the whole window. One optional `backdropClass` param on
+   `alertElement` swaps this in instead of forking the alert markup. */
+.sidebar-alert-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.4);
+}
+
 /* Tints port `workStatusTint` (`WorkspaceListView.swift`): orange for the author wait, blue for the
    CI wait, gray for the parked-for-later status. */
 .sidebar-work-status-badge {

@@ -66,11 +66,14 @@ export function closeConfirmAlert(
   }
 }
 
-/** The backdrop is the modality: it covers the whole column, tab strip included (see `viewer.css`). */
-export function alertElement(spec: AlertSpec): HTMLElement {
+/** The backdrop is the modality: it covers the whole column, tab strip included (see `viewer.css`).
+ *  `backdropClass` lets a window-wide alert (the worktree error alert, `sidebar.css`) swap in a
+ *  `position: fixed` backdrop instead of this one's `position: absolute`, without forking the
+ *  markup below it. */
+export function alertElement(spec: AlertSpec, backdropClass = 'viewer-alert-backdrop'): HTMLElement {
   return h(
     'div',
-    { class: 'viewer-alert-backdrop' },
+    { class: backdropClass },
     h(
       'div',
       { class: 'viewer-alert', role: 'alertdialog' },

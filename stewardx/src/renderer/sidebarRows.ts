@@ -55,6 +55,34 @@ export function groupHeaderRow(
   return basicView(el)
 }
 
+/** Port of `WorkspaceListView.swift:588-607`/`addWorktreeButton` (`:1902-1922`), survey-sheet-and-ui
+ *  §9. `null` — not a disabled button — while the row can't host one (P5-R19): a disabled "+" would
+ *  show an affordance Steward never shows. */
+function addWorktreeControl(isGitRepo: boolean, onAddWorktree: ((shiftHeld: boolean) => void) | null, isCreating: boolean): HTMLElement | null {
+  if (onAddWorktree === null) return null
+  if (isCreating) return h('span', { class: 'sidebar-add-worktree-spinner', 'aria-hidden': 'true' })
+  const title = isGitRepo
+    ? 'Create a git worktree of this repository (hold ⇧ to skip the picker and make a blank one)'
+    : 'Create a parallel worktree that shares this folder — its own terminal, files, and browser (hold ⇧ to skip the picker and make a randomly named one)'
+  return h(
+    'button',
+    {
+      class: 'sidebar-add-worktree',
+      type: 'button',
+      'aria-label': 'Add worktree',
+      title,
+      // Steward uses `.borderless` so the click hits only the button, not the enclosing selectable
+      // row; here that's `stopPropagation` (§4.5) — without it the click both adds a worktree and
+      // selects the row, reordering panes underneath the user.
+      onClick: (event: Event) => {
+        event.stopPropagation()
+        onAddWorktree((event as MouseEvent).shiftKey)
+      },
+    },
+    h('i', { class: 'codicon codicon-add' }),
+  )
+}
+
 export interface WorkspaceRowOptions {
   selected: boolean
   /** Off entirely when reordering is refused (P5-R24); the handlers live on the list, not the row. */
@@ -63,6 +91,11 @@ export interface WorkspaceRowOptions {
   style: NameStyle
   onSelect: () => void
   onContextMenu: (event: MouseEvent) => void
+  /** `shiftHeld` read from the click event, not stored (§4.3). `null` hides the button outright. */
+  onAddWorktree: ((shiftHeld: boolean) => void) | null
+  /** While true, a spinner takes the button's place — Steward swaps in a `ProgressView`, not a
+   *  disabled button. */
+  isCreatingWorktree: boolean
 }
 
 export function workspaceRow(
@@ -86,6 +119,7 @@ export function workspaceRow(
       h('span', { class: `sidebar-name name-${options.style}` }, item.workspace.name),
       workStatusBadge(item.workspace.workStatus),
       options.isGitRepo ? h('i', { class: 'codicon codicon-source-control sidebar-git-badge' }) : null,
+      addWorktreeControl(options.isGitRepo, options.onAddWorktree, options.isCreatingWorktree),
     ),
     h('div', { class: 'sidebar-path' }, item.workspace.displayPath ?? item.workspace.path),
   )

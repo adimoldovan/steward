@@ -18,6 +18,7 @@ import './viewer.css'
 import './commandPalette.css'
 import './activityPane.css'
 import './newWorktreeSheet.css'
+import './renameBranchSheet.css'
 
 const panes = new WorkspacePanesView({
   // `sidebar` is declared below — safe to close over here since these only run on a later click,

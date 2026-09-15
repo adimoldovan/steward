@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { GitRepoIDStore } from '../../src/renderer/gitRepoIDs.ts'
 import { SidebarView } from '../../src/renderer/sidebar.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
+import type { BranchMap } from '../../src/shared/worktreeBranches.ts'
 import type { Mutation, MutateOutcome } from '../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 
@@ -43,6 +44,8 @@ interface Spies {
   openOnGitHub: Mock<(workspaceID: string) => void>
   openInVSCode: Mock<(workspaceID: string) => void>
   openInITerm: Mock<(workspaceID: string) => void>
+  rename: Mock<(id: string, newName: string) => Promise<string | null>>
+  renameAnswer: string | null
 }
 
 let spies: Spies
@@ -51,6 +54,7 @@ const stores: GitRepoIDStore[] = []
 function stubApi(
   read: () => Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>,
   gitRepoIDs: readonly string[] = [],
+  branches: BranchMap = {},
 ): StewardXApi {
   spies = {
     mutations: [],
@@ -61,6 +65,8 @@ function stubApi(
     openOnGitHub: vi.fn(),
     openInVSCode: vi.fn(),
     openInITerm: vi.fn(),
+    rename: vi.fn((_id: string, _newName: string) => Promise.resolve(spies.renameAnswer)),
+    renameAnswer: null,
   }
   // happy-dom ships no clipboard, and `navigator` itself is not writable — the menu reads
   // `navigator.clipboard` at click time, so the property is what has to be replaced.
@@ -78,7 +84,7 @@ function stubApi(
     workspaces: {
       read,
       gitRepos: () => Promise.resolve([...gitRepoIDs]),
-      branches: () => Promise.resolve({}),
+      branches: () => Promise.resolve(branches),
       onBranchesChanged: () => () => {},
       mutate: (mutation: Mutation) => {
         spies.mutations.push(mutation)
@@ -91,7 +97,7 @@ function stubApi(
     worktrees: {
       create: () => Promise.resolve(null),
       quickCreate: () => Promise.resolve(null),
-      rename: () => Promise.resolve(null),
+      rename: (id: string, newName: string) => spies.rename(id, newName),
       usedNames: () => Promise.resolve([]),
       existing: () => Promise.resolve({ type: 'unavailable', message: '' }),
       dismissError: () => {},
@@ -170,14 +176,22 @@ function stubApi(
   }
 }
 
-async function sidebarFor(workspaces: Workspace[], gitRepoIDs: readonly string[] = []): Promise<SidebarView> {
-  vi.stubGlobal('stewardx', stubApi(() => Promise.resolve({ ok: true as const, workspaces }), gitRepoIDs))
+async function sidebarFor(
+  workspaces: Workspace[],
+  gitRepoIDs: readonly string[] = [],
+  branches: BranchMap = {},
+): Promise<SidebarView> {
+  vi.stubGlobal('stewardx', stubApi(() => Promise.resolve({ ok: true as const, workspaces }), gitRepoIDs, branches))
   const store = new GitRepoIDStore()
   stores.push(store)
   const sidebar = new SidebarView(() => {}, store)
   document.body.append(sidebar.el)
   await sidebar.ready
   await sidebar.gitRepoIDsReady
+  // The branch cache's own first read (`workspaces.branches()`) races `ready`/`gitRepoIDsReady`, like
+  // `gitRepoIDsReady` did before it had a dedicated promise — flushed here rather than exposing a
+  // third one for tests that never touch a worktree row's branch.
+  await tick()
   return sidebar
 }
 
@@ -336,6 +350,100 @@ describe('the worktree row menu', () => {
 
     rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
     expect(menuEntries()).not.toContain('Archive')
+    sidebar.dispose()
+  })
+})
+
+// P6-R30: a worktree row's own "Rename…" routes by whether a branch is known — the branch-rename
+// sheet for a git-backed worktree with a known branch, otherwise the plain workspace-name prompt
+// unchanged. The workspace row's own "Rename…" (tested above) never routes to the branch sheet.
+describe('worktree row Rename…', () => {
+  const gitBacked = [
+    workspace({ id: 'a', name: 'steward' }),
+    workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
+  ]
+
+  it('opens the branch-rename sheet for a git-backed worktree with a known branch', async () => {
+    const sidebar = await sidebarFor(gitBacked, [], { a1: 'fix-thing' })
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Rename…')
+
+    expect(document.querySelector('.rename-branch-sheet__panel')).not.toBeNull()
+    expect(document.querySelector('.name-prompt')).toBeNull()
+    expect((document.querySelector('.rename-branch-sheet__field') as HTMLInputElement).value).toBe('fix-thing')
+    sidebar.dispose()
+  })
+
+  it('falls back to the workspace-name prompt when the branch is not yet known', async () => {
+    const sidebar = await sidebarFor(gitBacked, [], {})
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Rename…')
+
+    expect(document.querySelector('.rename-branch-sheet__panel')).toBeNull()
+    expect(document.querySelector('.name-prompt')).not.toBeNull()
+    sidebar.dispose()
+  })
+
+  it('falls back to the workspace-name prompt for a plain worktree, even with a branch cached under its id', async () => {
+    const plain = [
+      workspace({ id: 'a', name: 'steward' }),
+      workspace({ id: 'a1', name: 'scratch', path: '~/code/steward', parentID: 'a', plainWorktree: true }),
+    ]
+    // A branch entry under `a1` here would only exist by a hand-edited config naming a shared-folder
+    // plain worktree `plainWorktree: true` (§2c's own hazard) — the guard must hold even then.
+    const sidebar = await sidebarFor(plain, [], { a1: 'fix-thing' })
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Rename…')
+
+    expect(document.querySelector('.rename-branch-sheet__panel')).toBeNull()
+    expect(document.querySelector('.name-prompt')).not.toBeNull()
+    sidebar.dispose()
+  })
+
+  it('seeds the field from the branch cache, calls worktrees.rename with the trimmed name, and shows a refusal', async () => {
+    const sidebar = await sidebarFor(gitBacked, [], { a1: 'fix-thing' })
+    spies.renameAnswer = "Can't rename the branch: a sibling already uses that name."
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Rename…')
+    const field = document.querySelector('.rename-branch-sheet__field') as HTMLInputElement
+    field.value = '  renamed-thing  '
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    const confirm = document.querySelector('.rename-branch-sheet__confirm') as HTMLButtonElement
+    confirm.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await tick()
+
+    expect(spies.rename).toHaveBeenCalledWith('a1', 'renamed-thing')
+    expect(document.querySelector('.viewer-alert__message')?.textContent).toBe(spies.renameAnswer)
+    sidebar.dispose()
+  })
+
+  it('disables Rename for an empty, invalid, unchanged, or taken name', async () => {
+    const withSibling = [
+      workspace({ id: 'a', name: 'steward' }),
+      workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
+      workspace({ id: 'a2', name: 'other', path: '~/code/steward/other', parentID: 'a' }),
+    ]
+    const sidebar = await sidebarFor(withSibling, [], { a1: 'fix-thing', a2: 'other-branch' })
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Rename…')
+    const field = document.querySelector('.rename-branch-sheet__field') as HTMLInputElement
+    const confirm = document.querySelector('.rename-branch-sheet__confirm') as HTMLButtonElement
+    function typeAndCheck(value: string): boolean {
+      field.value = value
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      return confirm.disabled
+    }
+
+    expect(typeAndCheck('')).toBe(true)
+    expect(typeAndCheck('has spaces')).toBe(true)
+    expect(typeAndCheck('fix-thing')).toBe(true) // unchanged
+    expect(typeAndCheck('other-branch')).toBe(true) // taken by a sibling
+    expect(typeAndCheck('renamed-thing')).toBe(false)
     sidebar.dispose()
   })
 })

@@ -3,6 +3,9 @@ import { h, type View } from './dom.ts'
 import { openContextMenu } from './fileTreeMenu.ts'
 import type { GitRepoIDStore } from './gitRepoIDs.ts'
 import { openNamePrompt } from './namePrompt.ts'
+import { openNewWorktreeSheet } from './newWorktreeSheet.ts'
+import { onDocumentEscape, registerOverlay } from './overlay.ts'
+import { openRenameBranchSheet } from './renameBranchSheet.ts'
 import { openSettingsPrompt } from './settingsPrompt.ts'
 import {
   groupMenuEntries,
@@ -12,11 +15,13 @@ import {
   type RowMenuActions,
 } from './sidebarMenus.ts'
 import { groupHeaderRow, workspaceRow, worktreeRow } from './sidebarRows.ts'
+import { alertElement, type AlertSpec } from './viewerAlerts.ts'
 import { disposeRows, reconcileRows, type RowEntry } from './rowReconcile.ts'
 import { BranchStore } from './worktreeBranches.ts'
 import { insertionIndex, resolveDrop } from '../shared/sidebarDrop.ts'
 import { buildSidebarItems, selectableRowIDs, type SidebarItem } from '../shared/sidebarItems.ts'
 import { names, togglingCollapse } from '../shared/grouping.ts'
+import { nextSuggestedWorktreeName } from '../shared/newWorktreeSheet.ts'
 import { neighbor, type Direction } from '../shared/navigation.ts'
 import type { TerminalState } from '../shared/session.ts'
 import { nameStyle } from '../shared/status.ts'
@@ -24,14 +29,33 @@ import { EMPTY_BRANCH_MAP, type BranchMap } from '../shared/worktreeBranches.ts'
 import {
   autoPullsOnActivate,
   commandList,
+  expandTilde,
   isArchived,
   normalizedGroup,
   rootWorkspaces,
+  worktreesOf,
   type WorkStatus,
   type Workspace,
 } from '../shared/workspace.ts'
 import type { Mutation } from '../shared/workspaceMutate.ts'
 import { REIMPORT_HINT } from '../shared/configFile.ts'
+
+/**
+ * `usedNames` resolving `null` means "could not tell" (`UsedNames`'s own doc, `shared/newWorktreeSheet.ts`)
+ * — and the sheet's own `loadUsedNames` is typed `() => Promise<ReadonlySet<string>>`, with no way to
+ * say "unknown" through that signature. Resolving `new Set(null)` for that case would silently
+ * collapse "unknown" into "nothing is taken" — exactly the distinction 9a's `usedNames` IPC exists to
+ * preserve one layer up (`null`, never `[]`, for "couldn't read it"). This never settles instead: the
+ * sheet's own `usedNames` local stays at its initial `null` — format-only validation — for the rest of
+ * that sheet's life, rather than being overwritten with a false answer.
+ */
+export function usedNamesPromise(source: Promise<string[] | null>): Promise<ReadonlySet<string>> {
+  return new Promise((resolve) => {
+    void source.then((result) => {
+      if (result !== null) resolve(new Set(result))
+    })
+  })
+}
 
 /** Trim, blank→null — the settings prompt's own resolve, ahead of `setWorkspaceSettings`'s
  * identical one (survey-settings §6 item 6; not a divergence, P5-R28's ledger note on task 7). */
@@ -71,6 +95,16 @@ export class SidebarView implements View {
    * first can resolve last (Task 4 review). */
   private loadGeneration = 0
   private closeOverlay: (() => void) | null = null
+  /** Mirrors `WorktreeFlowsState.creatingParentIDs`, pushed by `worktrees.onStateChanged`. */
+  private creatingWorktreeParentIDs: ReadonlySet<string> = EMPTY_SET
+  /** Mirrors `WorktreeFlowsState.errors` — only `[0]` is ever shown (P6-R27). */
+  private worktreeFlowErrors: readonly string[] = []
+  /** The newest refusal from `create`/`quickCreate`/`rename` — not part of the flow queue above
+   *  (P6-R28); the renderer holds only the latest one itself. */
+  private worktreeRefusal: string | null = null
+  private renderedWorktreeAlertMessage: string | null = null
+  private worktreeAlertEl: HTMLElement | null = null
+  private disposeWorktreeAlertOverlay: (() => void) | null = null
   readonly ready: Promise<void>
   /** Resolves once the shared store's first read has landed and this sidebar has picked it up. */
   readonly gitRepoIDsReady: Promise<void>
@@ -105,6 +139,12 @@ export class SidebarView implements View {
       this.branchStore.subscribe((branches) => {
         this.branches = branches
         this.rebuild()
+      }),
+      window.stewardx.worktrees.onStateChanged((state) => {
+        this.creatingWorktreeParentIDs = new Set(state.creatingParentIDs)
+        this.worktreeFlowErrors = state.errors
+        this.rebuild()
+        this.renderWorktreeAlert()
       }),
     )
     this.ready = this.load()
@@ -233,8 +273,19 @@ export class SidebarView implements View {
       this.gitRepoIDs.has(item.id),
       this.canDrag(),
       this.branches[item.id] ?? null,
+      // The "+"'s presence and the spinner (§4.2): miss either and a state push the key can't see
+      // never re-renders the row.
+      item.kind === 'workspace' && this.canMutate && this.canAddWorktree(item.workspace),
+      this.creatingWorktreeParentIDs.has(item.id),
     ]
     return JSON.stringify(parts)
+  }
+
+  /** Whether `workspace` can host a new worktree — the gate behind the row's "+" (survey-sheet-and-ui
+   *  §9, `:1108-1110`). A remote workspace can host a *git* worktree but not a *plain* one: a
+   *  prefixed command drops the Claude session pinning two panes would otherwise depend on. */
+  private canAddWorktree(workspace: Workspace): boolean {
+    return workspace.remoteCommand === null || this.gitRepoIDs.has(workspace.id)
   }
 
   private buildRow(item: SidebarItem): View {
@@ -259,8 +310,100 @@ export class SidebarView implements View {
           onContextMenu,
           isGitRepo: this.gitRepoIDs.has(item.id),
           draggable: this.canDrag(),
+          onAddWorktree:
+            this.canMutate && this.canAddWorktree(item.workspace)
+              ? (shiftHeld) => this.onAddWorktreeClick(item.workspace, shiftHeld)
+              : null,
+          isCreatingWorktree: this.creatingWorktreeParentIDs.has(item.id),
         })
       : worktreeRow(item, { selected, style, onSelect, onContextMenu, branch: this.branches[item.id] ?? null })
+  }
+
+  /** The sidebar row's "+" (§2a). `quickCreate` does the whole repo-vs-plain decision and the name
+   *  generation in main — the renderer only decides sheet-or-not. `shiftHeld` is read at click time,
+   *  never stored (§4.3). */
+  private onAddWorktreeClick(workspace: Workspace, shiftHeld: boolean): void {
+    if (shiftHeld) {
+      void window.stewardx.worktrees.quickCreate(workspace.id).then((refusal) => this.showWorktreeRefusal(refusal))
+      return
+    }
+    this.openNewWorktreeSheetFor(workspace)
+  }
+
+  /**
+   * P6-R29: the prefill is computed synchronously from the children already in `this.workspaces` —
+   * Steward opens the sheet immediately rather than waiting on a git round trip, and the sheet's own
+   * async `loadUsedNames` corrects the validation label a moment later if the suggestion collides
+   * (a rare, accepted degrade — Steward's own prefill misses local branches the same way, `:1523-1532`).
+   */
+  private openNewWorktreeSheetFor(workspace: Workspace): void {
+    this.closeCurrentOverlay()
+    const childNames = worktreesOf(this.workspaces, workspace.id).map((child) => child.name)
+    this.closeOverlay = openNewWorktreeSheet({
+      parentName: workspace.name,
+      parentPath: expandTilde(workspace.path, window.stewardx.home),
+      isPlainWorktree: !this.gitRepoIDs.has(workspace.id),
+      suggestedName: nextSuggestedWorktreeName(new Set(childNames), ''),
+      loadUsedNames: () => usedNamesPromise(window.stewardx.worktrees.usedNames(workspace.id)),
+      loadExistingWorktrees: () => window.stewardx.worktrees.existing(workspace.id),
+      onCreate: (source, folder) => {
+        void window.stewardx.worktrees
+          .create(workspace.id, source, folder)
+          .then((refusal) => this.showWorktreeRefusal(refusal))
+      },
+    })
+  }
+
+  private showWorktreeRefusal(refusal: string | null): void {
+    if (refusal === null) return
+    this.worktreeRefusal = refusal
+    this.renderWorktreeAlert()
+  }
+
+  /**
+   * Derived from state, never toggled (§4.4): the shown message is the local refusal slot when one
+   * is set — the direct feedback for whatever the user just clicked — else the oldest queued flow
+   * error (P6-R27). A second source arriving while one is shown leaves it alone; dismissing reveals
+   * whichever is left.
+   */
+  private renderWorktreeAlert(): void {
+    const message = this.worktreeRefusal ?? this.worktreeFlowErrors[0] ?? null
+    if (message === this.renderedWorktreeAlertMessage) return
+    this.renderedWorktreeAlertMessage = message
+    this.disposeWorktreeAlertOverlay?.()
+    this.disposeWorktreeAlertOverlay = null
+    this.worktreeAlertEl?.remove()
+    this.worktreeAlertEl = null
+    if (message === null) return
+
+    // Routes to the source actually showing (§2d): a flow error drops the oldest queued one; a
+    // local refusal just clears the slot. Both OK and Escape call this — never a bare unmount.
+    const dismiss = (): void => {
+      if (this.worktreeRefusal !== null) {
+        this.worktreeRefusal = null
+        this.renderWorktreeAlert()
+      } else {
+        window.stewardx.worktrees.dismissError()
+      }
+    }
+    const spec: AlertSpec = {
+      title: 'Worktree Error',
+      message,
+      buttons: [
+        { label: 'Copy', run: () => copyToClipboard(message) },
+        { label: 'OK', kind: 'cancel', run: dismiss },
+      ],
+    }
+    this.worktreeAlertEl = alertElement(spec, 'sidebar-alert-backdrop')
+    const unregister = registerOverlay()
+    // No outside-click close — a SwiftUI alert is modal. Escape routes through the same `dismiss`
+    // an OK click uses.
+    const unbindEscape = onDocumentEscape(dismiss)
+    this.disposeWorktreeAlertOverlay = () => {
+      unregister()
+      unbindEscape()
+    }
+    this.el.append(this.worktreeAlertEl)
   }
 
   /**
@@ -418,10 +561,50 @@ export class SidebarView implements View {
     this.closeCurrentOverlay()
     const isRoot = rootWorkspaces(this.workspaces).some((root) => root.id === id)
     const isGitRepo = this.gitRepoIDs.has(id)
+    const actions = this.rowActions(workspace)
+    // P6-R30: a worktree row's own "Rename…" routes to the branch-rename sheet or the plain
+    // workspace-name prompt depending on what's known about it — a root row always gets the latter.
     const entries = isRoot
-      ? workspaceMenuEntries(this.rowActions(workspace), this.canMutate, isGitRepo)
-      : worktreeMenuEntries(this.rowActions(workspace), this.canMutate, isGitRepo)
+      ? workspaceMenuEntries(actions, this.canMutate, isGitRepo)
+      : worktreeMenuEntries(
+          { ...actions, rename: (renameEvent) => this.renameWorktreeRow(workspace, renameEvent) },
+          this.canMutate,
+          isGitRepo,
+        )
     this.closeOverlay = openContextMenu(event, entries)
+  }
+
+  /**
+   * P6-R30: routes by whether a branch is known. Steward gates the menu item itself on
+   * `store.canMutate && branch != nil` (`WorkspaceListView.swift:664`); StewardX adds an explicit
+   * `plainWorktree` guard on top of that, because a plain worktree shares its parent's folder and
+   * `flows.renameBranch` resolves the branch by running `currentBranch` **on that shared folder** —
+   * so a hand-edited `plainWorktree: true` row under a git parent would rename the parent's branch,
+   * not its own. Two guards at a destructive boundary.
+   */
+  private renameWorktreeRow(workspace: Workspace, event: MouseEvent): void {
+    const branch = this.branches[workspace.id] ?? null
+    if (workspace.plainWorktree || branch === null) {
+      this.promptRename(workspace, event)
+      return
+    }
+    this.closeCurrentOverlay()
+    // The branch cache minus this worktree (§2c) — cheap, no git call, best effort; git still
+    // catches what the cache does not track.
+    const usedNames = new Set(
+      Object.entries(this.branches)
+        .filter(([candidateID]) => candidateID !== workspace.id)
+        .map(([, candidateBranch]) => candidateBranch),
+    )
+    this.closeOverlay = openRenameBranchSheet({
+      currentBranch: this.branches[workspace.id] ?? workspace.name,
+      usedNames,
+      onRename: (name) => {
+        void window.stewardx.worktrees
+          .rename(workspace.id, name)
+          .then((refusal) => this.showWorktreeRefusal(refusal))
+      },
+    })
   }
 
   private rowActions(workspace: Workspace): RowMenuActions {
@@ -553,6 +736,10 @@ export class SidebarView implements View {
     this.disposed = true
     this.setDropLine(null)
     this.closeCurrentOverlay()
+    this.disposeWorktreeAlertOverlay?.()
+    this.disposeWorktreeAlertOverlay = null
+    this.worktreeAlertEl?.remove()
+    this.worktreeAlertEl = null
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
     this.branchStore.dispose()

@@ -77,7 +77,7 @@ describe('groupHeaderRow', () => {
 describe('workspaceRow', () => {
   it('shows the name and path, and the name-style class', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false })
     expect(row.el.textContent).toContain('steward')
     expect(row.el.textContent).toContain('~/code/steward')
     expect(row.el.querySelector('.name-idle')).not.toBeNull()
@@ -90,14 +90,14 @@ describe('workspaceRow', () => {
       workspace: workspace({ path: '/Users/adi/code/steward', displayPath: '~/code/steward' }),
       id: 'a',
     }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false })
     expect(row.el.textContent).toContain('~/code/steward')
     expect(row.el.textContent).not.toContain('/Users/adi/code/steward')
   })
 
   it('shows the git badge only when the workspace is a git repo', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: true, style: 'running', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: true, style: 'running', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false })
     expect(row.el.querySelector('.codicon-source-control')).not.toBeNull()
     expect(row.el.querySelector('.name-running')).not.toBeNull()
   })
@@ -105,20 +105,20 @@ describe('workspaceRow', () => {
   it('calls onSelect when clicked', () => {
     const onSelect = vi.fn()
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false })
     row.el.dispatchEvent(new Event('click', { bubbles: true }))
     expect(onSelect).toHaveBeenCalledOnce()
   })
 
   it('shows no work-status badge when there is no status', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false })
     expect(row.el.querySelector('.sidebar-work-status-badge')).toBeNull()
   })
 
   it('shows the work-status badge, tinted per status, with the display name as its tooltip', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace({ workStatus: 'waitingForCI' }), id: 'a' }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false })
     const badge = row.el.querySelector('.sidebar-work-status-badge')
     expect(badge).not.toBeNull()
     expect(badge?.classList.contains('sidebar-work-status-badge--waitingForCI')).toBe(true)
@@ -128,17 +128,113 @@ describe('workspaceRow', () => {
 
   it('is focusable via keyboard', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false })
     expect(row.el.getAttribute('tabindex')).toBe('0')
   })
 
   it('calls onSelect on Enter and Space', () => {
     const onSelect = vi.fn()
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false })
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
     expect(onSelect).toHaveBeenCalledTimes(2)
+  })
+
+  // P5-R19 applied to the sidebar "+" (§2a): a `null` handler renders no button at all — not a
+  // disabled one — so a workspace that can't host a worktree shows no affordance for it.
+  it('renders no "+" at all when onAddWorktree is null', () => {
+    const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
+    const row = workspaceRow(item, {
+      draggable: false,
+      selected: false,
+      isGitRepo: false,
+      style: 'idle',
+      onSelect: vi.fn(),
+      onContextMenu: vi.fn(),
+      onAddWorktree: null,
+      isCreatingWorktree: false,
+    })
+    expect(row.el.querySelector('.sidebar-add-worktree')).toBeNull()
+    expect(row.el.querySelector('.sidebar-add-worktree-spinner')).toBeNull()
+  })
+
+  it('renders the "+" when onAddWorktree is set, with copy that names the git-worktree path', () => {
+    const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
+    const row = workspaceRow(item, {
+      draggable: false,
+      selected: false,
+      isGitRepo: true,
+      style: 'idle',
+      onSelect: vi.fn(),
+      onContextMenu: vi.fn(),
+      onAddWorktree: vi.fn(),
+      isCreatingWorktree: false,
+    })
+    const button = row.el.querySelector('.sidebar-add-worktree')
+    expect(button).not.toBeNull()
+    expect(button?.getAttribute('aria-label')).toBe('Add worktree')
+    expect(button?.getAttribute('title')).toBe(
+      'Create a git worktree of this repository (hold ⇧ to skip the picker and make a blank one)',
+    )
+  })
+
+  it('uses the non-git worktree copy when isGitRepo is false', () => {
+    const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
+    const row = workspaceRow(item, {
+      draggable: false,
+      selected: false,
+      isGitRepo: false,
+      style: 'idle',
+      onSelect: vi.fn(),
+      onContextMenu: vi.fn(),
+      onAddWorktree: vi.fn(),
+      isCreatingWorktree: false,
+    })
+    expect(row.el.querySelector('.sidebar-add-worktree')?.getAttribute('title')).toBe(
+      'Create a parallel worktree that shares this folder — its own terminal, files, and browser (hold ⇧ to skip the picker and make a randomly named one)',
+    )
+  })
+
+  // §4.3/§4.5: shiftKey is read off the click event, and the click never reaches the row's own
+  // onSelect — without stopPropagation the click would both add a worktree and select the row.
+  it('reads shiftKey off the click and does not select the row', () => {
+    const onAddWorktree = vi.fn()
+    const onSelect = vi.fn()
+    const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
+    const row = workspaceRow(item, {
+      draggable: false,
+      selected: false,
+      isGitRepo: false,
+      style: 'idle',
+      onSelect,
+      onContextMenu: vi.fn(),
+      onAddWorktree,
+      isCreatingWorktree: false,
+    })
+    const button = row.el.querySelector('.sidebar-add-worktree')!
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    expect(onAddWorktree).toHaveBeenCalledWith(true)
+    expect(onSelect).not.toHaveBeenCalled()
+
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: false }))
+    expect(onAddWorktree).toHaveBeenLastCalledWith(false)
+  })
+
+  it('shows a spinner instead of the "+" while isCreatingWorktree is true', () => {
+    const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
+    const row = workspaceRow(item, {
+      draggable: false,
+      selected: false,
+      isGitRepo: false,
+      style: 'idle',
+      onSelect: vi.fn(),
+      onContextMenu: vi.fn(),
+      onAddWorktree: vi.fn(),
+      isCreatingWorktree: true,
+    })
+    expect(row.el.querySelector('.sidebar-add-worktree')).toBeNull()
+    expect(row.el.querySelector('.sidebar-add-worktree-spinner')).not.toBeNull()
   })
 })
 
