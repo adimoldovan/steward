@@ -12,7 +12,6 @@ import { registerHandlers } from './ipc.ts'
 import { menuTemplate } from './menu.ts'
 import { addWorkspace } from './addWorkspace.ts'
 import { reimportFromSteward } from './reimportFromSteward.ts'
-import { RefreshOnActivation } from './refreshOnActivation.ts'
 
 // This file is bundled to CJS, where __dirname is native. esbuild.mjs defines only
 // `import.meta.url`, so the ESM spellings of this are not available to substitute.
@@ -106,17 +105,10 @@ void app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 
-  // The Activity pane's one refresh (survey §3): `browser-window-focus`/`-blur` are the only
-  // app-wide signal Electron gives for a foreground return — `activate` above is the dock-click/
-  // no-windows case, not this. `minIntervalMs: 60_000` matches Steward's `RefreshOnActivation`
-  // default.
-  const activityRefresh = new RefreshOnActivation(60_000, () => {
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed()) window.webContents.send('activity:refresh')
-    }
-  })
-  app.on('browser-window-focus', () => activityRefresh.windowFocused())
-  app.on('browser-window-blur', () => activityRefresh.windowBlurred())
+  // The Activity pane's foreground-return refresh now fires from `ipc.ts`'s `RefreshOnActivation`
+  // (`foregroundRefresh`), merged with the worktree branch cache's identical instance — the two
+  // used to subscribe separately here and in `ipc.ts` to the same `browser-window-focus`/`-blur`
+  // pair, on the same 60s throttle.
 })
 
 app.on('window-all-closed', () => {

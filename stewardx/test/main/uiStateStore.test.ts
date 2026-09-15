@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  evictWorktreeState,
   readColumnRatios,
   readFileTreeVisible,
   readOpenFiles,
@@ -214,6 +215,26 @@ describe('open files', () => {
     writeOpenFiles('a', { openFiles: [{ url: 7, isPreview: false }], activeURL: null })
     writeOpenFiles('a', null)
     await expect(readFile(openFilesPath(), 'utf8')).rejects.toThrow()
+  })
+})
+
+describe('evictWorktreeState', () => {
+  it("drops a workspace's column ratios and open files immediately, leaving a sibling's alone", async () => {
+    const one = await realFile('one.txt')
+    writeColumnRatios('a', { tree: 0.25, viewer: 0.6 })
+    writeColumnRatios('b', { tree: 0.4, viewer: 0.5 })
+    writeOpenFiles('a', { openFiles: [{ url: one, isPreview: false }], activeURL: one })
+
+    evictWorktreeState('a')
+
+    expect(readColumnRatios('a')).toBeNull()
+    expect(readColumnRatios('b')).toEqual({ tree: 0.4, viewer: 0.5 })
+    await expect(readOpenFiles('a')).resolves.toBeNull()
+  })
+
+  it('is a safe no-op for a workspace that never stored anything', () => {
+    expect(() => evictWorktreeState('never-seen')).not.toThrow()
+    expect(readColumnRatios('never-seen')).toBeNull()
   })
 })
 

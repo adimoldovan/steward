@@ -85,6 +85,15 @@ function stubApi(overrides: {
       onChanged: overrides.onChanged ?? (() => () => {}),
       onSelect: overrides.onSelect ?? (() => () => {}),
     },
+    worktrees: {
+      create: () => Promise.resolve(),
+      quickCreate: () => Promise.resolve(),
+      rename: () => Promise.resolve(),
+      usedNames: () => Promise.resolve([]),
+      existing: () => Promise.resolve({ type: 'unavailable', message: '' }),
+      dismissError: () => {},
+      onStateChanged: () => () => {},
+    },
     uiState: {
       collapsedGroups: overrides.collapsedGroups ?? (() => Promise.resolve([])),
       setCollapsedGroups: vi.fn(() => Promise.resolve()),

@@ -42,6 +42,15 @@ function stubApi(): StewardXApi {
       onExit: () => () => {},
       onState: () => () => {},
     },
+    worktrees: {
+      create: () => Promise.resolve(),
+      quickCreate: () => Promise.resolve(),
+      rename: () => Promise.resolve(),
+      usedNames: () => Promise.resolve([]),
+      existing: () => Promise.resolve({ type: 'unavailable', message: '' }),
+      dismissError: () => {},
+      onStateChanged: () => () => {},
+    },
     uiState: {
       splitRatio: () => Promise.resolve(0.5),
       setSplitRatio: () => Promise.resolve(),

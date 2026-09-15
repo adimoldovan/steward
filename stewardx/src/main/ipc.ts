@@ -65,6 +65,7 @@ import { RefreshOnActivation } from './refreshOnActivation.ts'
 import { SessionManager } from './sessions.ts'
 import { WorktreeBranchWatcher } from './worktreeBranchWatcher.ts'
 import type { BranchMap } from '../shared/worktreeBranches.ts'
+import { registerWorktreeHandlers } from './worktrees.ts'
 
 /** `dialog:chooseTextFile`'s cap — comfortably past any prompt a person would type or paste, well
  *  short of what would stall the renderer shipping it across IPC into a `<textarea>`. */
@@ -231,12 +232,20 @@ export function registerHandlers(
   branchWatcher.onChange((map: BranchMap) => broadcast('branches:changed', map))
   ipcMain.handle('workspaces:branches', () => branchWatcher.branches)
   void refreshBranches()
-  // The app's return to the foreground — the same signal, and the same 60s throttle, as the Activity
-  // pane's own refresh (`main.ts`). `browser-window-focus`/`-blur` fire per window; `RefreshOnActivation`
-  // turns that into one whole-app inactive→active edge.
-  const branchRefreshOnActivation = new RefreshOnActivation(60_000, () => void refreshBranches())
-  app.on('browser-window-focus', () => branchRefreshOnActivation.windowFocused())
-  app.on('browser-window-blur', () => branchRefreshOnActivation.windowBlurred())
+  // The app's return to the foreground, at the Activity pane's own 60s throttle (previously a
+  // second, identical `RefreshOnActivation` in `main.ts`, merged here): `browser-window-focus`/
+  // `-blur` fire per window; `RefreshOnActivation` turns that into one whole-app inactive→active
+  // edge, and this is the one instance both the branch cache and the Activity pane nudge off of.
+  const foregroundRefresh = new RefreshOnActivation(60_000, () => {
+    void refreshBranches()
+    broadcast('activity:refresh')
+  })
+  app.on('browser-window-focus', () => foregroundRefresh.windowFocused())
+  app.on('browser-window-blur', () => foregroundRefresh.windowBlurred())
+
+  // The worktree flows' main-process half — the deps object, and the five channels plus the push
+  // that put it on the bus. Ships no UI; see `worktrees.ts`.
+  registerWorktreeHandlers(sessions, refreshBranches, broadcast)
 
   ipcMain.handle('workspaces:mutate', async (_event, payload: unknown): Promise<MutateOutcome> => {
     const mutation = validateMutation(payload)

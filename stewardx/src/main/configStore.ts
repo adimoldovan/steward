@@ -332,10 +332,24 @@ class DebouncedRecordFile<T> {
     }, WRITE_DEBOUNCE_MS)
   }
 
+  /** Drop `id`'s entry immediately — a permanent delete's reclaim, never debounced: the id must
+   *  not resurface from a pending write racing behind it. */
+  delete(id: string): void {
+    this.pending.delete(id)
+    const remaining = this.read()
+    if (!(id in remaining)) return
+    delete remaining[id]
+    this.writeMerged(remaining)
+  }
+
   private write(): void {
     if (this.pending.size === 0) return
     const merged = { ...this.read(), ...Object.fromEntries(this.pending) }
     this.pending.clear()
+    this.writeMerged(merged)
+  }
+
+  private writeMerged(merged: Record<string, unknown>): void {
     try {
       const dir = configDir()
       mkdirSync(dir, { recursive: true })
@@ -349,6 +363,13 @@ class DebouncedRecordFile<T> {
 
 const layoutFile = new DebouncedRecordFile<ColumnRatios>(LAYOUT_FILE)
 const openFilesFile = new DebouncedRecordFile<TabsSnapshot>(OPEN_FILES_FILE)
+
+/** The permanent delete's reclaim of a worktree's persisted pane layout and open tabs — never
+ *  called for an archive, which keeps its row and may come back. */
+export function evictWorktreeState(workspaceID: string): void {
+  layoutFile.delete(workspaceID)
+  openFilesFile.delete(workspaceID)
+}
 
 function ratio(value: unknown): number | null {
   return isRatio(value) ? value : null

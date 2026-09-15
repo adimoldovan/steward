@@ -7,6 +7,10 @@
  */
 import { generate, isValid, suggestedNameForFileName, suggestedNameForPromptText, NAMES } from './worktreeName.ts'
 import { expandTilde, type Workspace } from './workspace.ts'
+import { worktreeContainer } from './worktreeFlows.ts'
+import type { ExistingWorktreeEntry, ExistingWorktreesResult } from './gitWorktree.ts'
+
+export type { ExistingWorktreeEntry, ExistingWorktreesResult }
 
 /**
  * The names already taken, or `null` while that set is still loading. `null` is deliberately not
@@ -105,22 +109,6 @@ export function promptHasContents(contents: string): boolean {
 }
 
 /**
- * A worktree git already knows about, as `git worktree list --porcelain` reports it. The pure shape
- * lives here, not in `src/main/gitWorktree.ts`, which produces it — the same split `gitStatus.ts`
- * keeps between its `shared/` and `main/` halves, so `main/gitWorktree.ts` imports this rather than
- * declaring a second, drifting copy.
- */
-export interface ExistingWorktreeEntry {
-  readonly path: string
-  readonly branch: string | null
-}
-
-/** The outcome of listing a repo's existing worktrees — the worktrees, or why there are none to show. */
-export type ExistingWorktreesResult =
-  | { readonly type: 'worktrees'; readonly worktrees: readonly ExistingWorktreeEntry[] }
-  | { readonly type: 'unavailable'; readonly message: string }
-
-/**
  * The Existing tab's list: `result` minus every workspace's path — archived rows included, since
  * those come back through the archive modal, not here (so `workspaces` is never pre-filtered by
  * `isArchived` before being handed in). An `unavailable` listing passes straight through unfiltered:
@@ -143,4 +131,37 @@ export function unaddedWorktrees(
     type: 'worktrees',
     worktrees: result.worktrees.filter((worktree) => !added.has(resolvePath(worktree.path))),
   }
+}
+
+/**
+ * The names already taken in a **repository** parent — the union the Blank tab, and the ⇧-click
+ * quick create, validate a generated or typed name against: this parent's live worktree children,
+ * every local branch (`existingBranchNames`), and every directory entry left behind in the sibling
+ * `<repo>-worktrees/` container — a folder a removed worktree left behind still blocks the name,
+ * even with no branch or row left pointing at it.
+ *
+ * `existingBranchNames` and `readdir` are injected so the union is fixture-tested without a repo;
+ * real callers pass git's `for-each-ref` and `node:fs`'s `readdir` (the latter already resolved to
+ * `[]` on a missing container).
+ */
+export async function usedWorktreeNamesForRepo(
+  children: readonly Workspace[],
+  repoPath: string,
+  existingBranchNames: (repo: string) => Promise<ReadonlySet<string>>,
+  readContainer: (path: string) => Promise<readonly string[]>,
+): Promise<Set<string>> {
+  const used = new Set(children.map((child) => child.name))
+  for (const name of await existingBranchNames(repoPath)) used.add(name)
+  for (const entry of await readContainer(worktreeContainer(repoPath))) used.add(entry)
+  return used
+}
+
+/**
+ * The names already taken among a **non-git** parent's plain worktrees, archived ones included — a
+ * plain worktree makes nothing on disk, so a duplicate sidebar label is the only collision, and an
+ * archived name would collide the moment it came back. `children` is `allWorktreesOf`'s result, not
+ * `worktreesOf`'s.
+ */
+export function usedWorktreeNamesForPlainParent(children: readonly Workspace[]): Set<string> {
+  return new Set(children.map((child) => child.name))
 }

@@ -6,6 +6,8 @@ import {
   promptHasContents,
   promptNameAfterFileLoad,
   unaddedWorktrees,
+  usedWorktreeNamesForPlainParent,
+  usedWorktreeNamesForRepo,
   worktreeNameLabel,
   type ExistingWorktreesResult,
 } from '../../src/shared/newWorktreeSheet.ts'
@@ -201,5 +203,54 @@ describe('unaddedWorktrees', () => {
   it('keeps a worktree with no matching workspace', () => {
     const result = unaddedWorktrees(listing, [], '/home/me', identity)
     expect(result).toEqual(listing)
+  })
+})
+
+describe('usedWorktreeNamesForRepo', () => {
+  const children = [workspace({ id: 'c1', name: 'ember', parentID: 'p' })]
+
+  it('unions live children, local branches and the sibling container, deduplicated', async () => {
+    const used = await usedWorktreeNamesForRepo(
+      children,
+      '/repo',
+      async () => new Set(['ember', 'cobalt']),
+      async () => ['cobalt', 'left-behind'],
+    )
+    expect([...used].sort()).toEqual(['cobalt', 'ember', 'left-behind'])
+  })
+
+  // MUTATION: reading the container from the repo path itself, rather than `worktreeContainer`'s
+  // sibling `<repo>-worktrees/` directory, leaves this red.
+  it('reads the container beside the repo, not the repo directory itself', async () => {
+    let requestedPath = ''
+    await usedWorktreeNamesForRepo(
+      [],
+      '/code/steward',
+      async () => new Set(),
+      async (path) => {
+        requestedPath = path
+        return []
+      },
+    )
+    expect(requestedPath).toBe('/code/steward-worktrees')
+  })
+
+  it('is just the live children when git and the container both answer empty', async () => {
+    const used = await usedWorktreeNamesForRepo(children, '/repo', async () => new Set(), async () => [])
+    expect([...used]).toEqual(['ember'])
+  })
+})
+
+describe('usedWorktreeNamesForPlainParent', () => {
+  it('includes an archived child, unlike a live-only listing', () => {
+    const used = usedWorktreeNamesForPlainParent([
+      workspace({ id: 'c1', name: 'ember', parentID: 'p' }),
+      workspace({ id: 'c2', name: 'cobalt', parentID: 'p', archivedAt: 1700000000000 }),
+    ])
+    expect([...used].sort()).toEqual(['cobalt', 'ember'])
+  })
+
+  it('is empty for a parent with no children', () => {
+    expect([...usedWorktreeNamesForPlainParent([])]).toEqual([])
   })
 })

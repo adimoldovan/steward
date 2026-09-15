@@ -12,6 +12,8 @@ import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import type { MenuChannel } from '../shared/menu.ts'
 import type { SessionKey, TerminalState } from '../shared/session.ts'
 import type { BranchMap } from '../shared/worktreeBranches.ts'
+import type { ExistingWorktreesResult } from '../shared/gitWorktree.ts'
+import type { NewWorktreeSource, WorktreeFlowsState } from '../shared/worktreeFlows.ts'
 import type { Mutation, MutateOutcome } from '../shared/workspaceMutate.ts'
 
 /** The whole privileged surface the renderer can see. It grows one method at a time. */
@@ -65,6 +67,28 @@ const api = {
       const listener = (_event: IpcRendererEvent, map: BranchMap): void => cb(map)
       ipcRenderer.on('branches:changed', listener)
       return () => ipcRenderer.removeListener('branches:changed', listener)
+    },
+  },
+  /** The New Worktree sheet, the rename sheet, and the row spinner (Task 9b) — `worktreeFlows.ts`
+   *  run in the main process, reached only through this surface. */
+  worktrees: {
+    create: (parentID: string, source: NewWorktreeSource, folder: string): Promise<void> =>
+      ipcRenderer.invoke('worktrees:create', parentID, source, folder),
+    /** The ⇧-click "+": main generates the name and creates, so the renderer only decides sheet-or-not. */
+    quickCreate: (parentID: string): Promise<void> => ipcRenderer.invoke('worktrees:quickCreate', parentID),
+    rename: (id: string, newName: string): Promise<void> => ipcRenderer.invoke('worktrees:rename', id, newName),
+    /** The Blank tab's taken-name set for `parentID` — a repo's branches and worktrees, or a plain
+     *  parent's own children, archived included. */
+    usedNames: (parentID: string): Promise<string[]> => ipcRenderer.invoke('worktrees:usedNames', parentID),
+    /** The Existing tab's list, already filtered to what isn't already a row. */
+    existing: (parentID: string): Promise<ExistingWorktreesResult> => ipcRenderer.invoke('worktrees:existing', parentID),
+    /** The alert's OK button for the oldest queued error. */
+    dismissError: (): void => ipcRenderer.send('worktrees:dismissError'),
+    /** The in-flight sets and the error list, pushed as one payload whenever any of them change. */
+    onStateChanged: (cb: (state: WorktreeFlowsState) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, state: WorktreeFlowsState): void => cb(state)
+      ipcRenderer.on('worktrees:state', listener)
+      return () => ipcRenderer.removeListener('worktrees:state', listener)
     },
   },
   uiState: {

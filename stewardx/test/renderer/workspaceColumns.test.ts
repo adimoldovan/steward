@@ -142,6 +142,15 @@ function stubApi(stubs: Stubs): StewardXApi {
       onSelect: () => () => {},
       onChanged: () => () => {},
     },
+    worktrees: {
+      create: () => Promise.resolve(),
+      quickCreate: () => Promise.resolve(),
+      rename: () => Promise.resolve(),
+      usedNames: () => Promise.resolve([]),
+      existing: () => Promise.resolve({ type: 'unavailable', message: '' }),
+      dismissError: () => {},
+      onStateChanged: () => () => {},
+    },
     uiState: {
       collapsedGroups: () => Promise.resolve([]),
       setCollapsedGroups: () => Promise.resolve(),

@@ -162,6 +162,19 @@ export interface WorktreeFlowDeps {
   onBranchRenamed(): void
 }
 
+/**
+ * `WorktreeFlows`'s observable state, arrayified for the wire — the wiring's `onChange` push
+ * payload. The five sets (four id sets plus the error list) change together, so the renderer takes
+ * one push rather than five.
+ */
+export interface WorktreeFlowsState {
+  readonly creatingParentIDs: readonly string[]
+  readonly renamingIDs: readonly string[]
+  readonly archivingIDs: readonly string[]
+  readonly removingIDs: readonly string[]
+  readonly errors: readonly string[]
+}
+
 // MARK: - Pure path helpers
 
 /**
