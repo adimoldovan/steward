@@ -21,11 +21,16 @@ type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 // back one fake window recording every `webContents.send` — both needed to drive the
 // `browser-window-focus`/`-blur` wiring directly, the way the "merged RefreshOnActivation" describe
 // block below does; every other test in this file ignores both.
+//
+// `appHandlers` keeps **every** callback per event, not the newest one: a `Map` of single callbacks
+// let a second `app.on('browser-window-focus', …)` overwrite the first, so the whole suite stayed
+// green with the merge P6-R39 made undone (fix round 1, MIN-2). `fireApp` below refuses to fire an
+// event that has more than one.
 const { handlers, appHandlers, sentEvents, fakeWindow } = vi.hoisted(() => {
   const sentEvents: Array<{ channel: string; args: unknown[] }> = []
   return {
     handlers: new Map<string, IpcHandler>(),
-    appHandlers: new Map<string, () => void>(),
+    appHandlers: new Map<string, Array<() => void>>(),
     sentEvents,
     fakeWindow: {
       isDestroyed: () => false,
@@ -35,7 +40,11 @@ const { handlers, appHandlers, sentEvents, fakeWindow } = vi.hoisted(() => {
 })
 
 vi.mock('electron', () => ({
-  app: { on: (event: string, cb: () => void) => appHandlers.set(event, cb) },
+  app: {
+    on: (event: string, cb: () => void) => {
+      appHandlers.set(event, [...(appHandlers.get(event) ?? []), cb])
+    },
+  },
   ipcMain: {
     handle: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),
     on: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),
@@ -46,6 +55,13 @@ vi.mock('electron', () => ({
 }))
 
 const { registerHandlers } = await import('../../src/main/ipc.ts')
+
+/** The one callback registered for `event`. Two would mean a subscription the merge forbids. */
+function fireApp(event: string): void {
+  const registered = appHandlers.get(event) ?? []
+  expect(registered, `expected exactly one ${event} subscription`).toHaveLength(1)
+  registered[0]!()
+}
 
 let home: string
 let stewardDir: string
@@ -827,6 +843,14 @@ describe('activity:entries', () => {
 })
 
 describe('the merged RefreshOnActivation (branch cache + Activity pane)', () => {
+  // Hazard 4 of task 11, and P6-R39's merge before it: everything that wants the app's return to
+  // the foreground — the branch cache, the Activity pane, the archive purge, auto-pull — rides this
+  // one instance. A second subscription would give the newcomer its own unthrottled edge.
+  it('subscribes to each app activation event exactly once', () => {
+    expect(appHandlers.get('browser-window-focus')).toHaveLength(1)
+    expect(appHandlers.get('browser-window-blur')).toHaveLength(1)
+  })
+
   // Asserts the gating, not merely the event's presence: a broadcast moved out of the throttled
   // callback (firing once, unconditionally, at registration) would make `sentEvents` already
   // contain `'activity:refresh'` before either `app.on` callback ever runs, failing the first
@@ -834,21 +858,16 @@ describe('the merged RefreshOnActivation (branch cache + Activity pane)', () => 
   it('fires activity:refresh only on a real foreground return, and suppresses a second return inside the throttle window', async () => {
     expect(sentEvents.some((event) => event.channel === 'activity:refresh')).toBe(false)
 
-    const onFocus = appHandlers.get('browser-window-focus')
-    const onBlur = appHandlers.get('browser-window-blur')
-    expect(onFocus).toBeDefined()
-    expect(onBlur).toBeDefined()
-
-    onFocus!()
+    fireApp('browser-window-focus')
     expect(sentEvents.filter((event) => event.channel === 'activity:refresh')).toHaveLength(1)
 
     // A genuine second return — blur, then focus again — still lands well inside the 60s
     // throttle, so it must not fire again. `windowBlurred` defers marking the app inactive to a
     // real `setImmediate` (never faked here, unlike `setTimeout`/`clearTimeout`), so that tick is
     // awaited before the refocus.
-    onBlur!()
+    fireApp('browser-window-blur')
     await new Promise((resolve) => setImmediate(resolve))
-    onFocus!()
+    fireApp('browser-window-focus')
     expect(sentEvents.filter((event) => event.channel === 'activity:refresh')).toHaveLength(1)
   })
 })
@@ -903,12 +922,30 @@ describe('auto-pull triggers', () => {
     expect(pushes[pushes.length - 1]).toEqual({})
   })
 
-  it('ignores an activation whose payload is not a string', async () => {
-    await writeGitWorkspace()
+  /**
+   * The payload guard protects the **memory**, not the silence: `activate` records the id before it
+   * validates anything, so one non-string send would pin the foreground trigger to a garbage id for
+   * the rest of the session and the workspace the user actually selected would never pull again.
+   * A test that only asserts the bad send pulls nothing passes with no guard at all — `42` names no
+   * workspace either way (fix round 1, MIN-1).
+   */
+  it('ignores an activation whose payload is not a string, and keeps the id it remembered', async () => {
+    // No config yet, so this activation records `w1` without pulling or stamping the throttle.
+    handlers.get('workspaces:activated')!({}, 'w1')
+    await settleStatuses(1, 10)
+    expect(pushedStatuses()).toEqual([])
 
     handlers.get('workspaces:activated')!({}, 42)
+    await settleStatuses(1, 10)
+    expect(pushedStatuses()).toEqual([])
 
-    expect(await settleStatuses(1, 10)).toEqual([])
+    await writeGitWorkspace()
+    fireApp('browser-window-focus')
+
+    // Waits for the pull to finish as well as start, so nothing is left in flight to push into the
+    // next test's `sentEvents` — the fake window outlives each `registerHandlers`.
+    const pushes = await settleStatuses(2)
+    expect(pushes[0]).toEqual({ w1: { kind: 'inProgress' } })
   })
 
   // The foreground half rides the merged `RefreshOnActivation` (P6-R39) — no third
@@ -920,7 +957,7 @@ describe('auto-pull triggers', () => {
     expect(pushedStatuses()).toEqual([])
     await writeGitWorkspace()
 
-    appHandlers.get('browser-window-focus')!()
+    fireApp('browser-window-focus')
 
     const pushes = await settleStatuses(2)
     expect(pushes[0]).toEqual({ w1: { kind: 'inProgress' } })
@@ -1010,7 +1047,7 @@ describe('the archive auto-purge', () => {
       { id: 'stale', name: 'stale', path: join(home, 'project'), parentID: 'parent', plainWorktree: true, archivedAt: referenceNow() - week - 1 },
     ])
 
-    appHandlers.get('browser-window-focus')!()
+    fireApp('browser-window-focus')
 
     expect(await settleUntil(['parent'])).toEqual(['parent'])
   })
