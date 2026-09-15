@@ -102,7 +102,7 @@ interface Harness {
     ensured: { id: string; sessionID: string }[]
     seeded: { id: string; sessionID: string }[]
     removedSpaces: string[]
-    confirms: { id: string; force: boolean }[]
+    confirms: string[]
     branchRenamed: number
     createdDirectories: string[]
   }
@@ -120,6 +120,8 @@ interface HarnessOptions {
   holdCreateDirectory?: Promise<void>
   bridgeRefusal?: string | null
   confirm?: boolean
+  /** Held open so a test can fire a second call while the confirmation is still pending. */
+  holdConfirm?: Promise<void>
   mostRecentSession?: string | null
 }
 
@@ -203,9 +205,10 @@ function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
       events.push('evictPersistedState')
     },
     seedClaudeInput: (target, contents) => rec.seededInput.push({ id: target.id, contents }),
-    async confirmPermanentDelete(id, force) {
-      rec.confirms.push({ id, force })
+    async confirmPermanentDelete(id) {
+      rec.confirms.push(id)
       events.push('confirm')
+      await options.holdConfirm
       return options.confirm ?? true
     },
     ensureSpace: (id, sessionID) => {
@@ -365,6 +368,24 @@ describe('the removal gate', () => {
 
     expect(rec.removeWorktree.map((call) => call.path)).toEqual(['/Users/me/wt1', '/Users/me/wt2'])
   })
+
+  it('takes the gate before the confirmation, so a second click cannot open a second prompt', async () => {
+    const hold = deferred<void>()
+    const repo = workspace({ id: 'repo' })
+    const child = workspace({ id: 'wt', parentID: 'repo', archivedAt: 1 })
+    const { flows, rec } = harness([repo, child], {
+      holdConfirm: hold.promise,
+      existingDirectories: ['/Users/me/wt'],
+    })
+
+    const first = flows.permanentlyDeleteWorktree(child, false)
+    const second = flows.permanentlyDeleteWorktree(child, false)
+    hold.resolve()
+    await Promise.all([first, second])
+
+    expect(rec.confirms).toEqual(['wt'])
+    expect(rec.removeWorktree).toHaveLength(1)
+  })
 })
 
 describe('the error list', () => {
@@ -381,6 +402,20 @@ describe('the error list', () => {
     expect(flows.errors).toEqual(['branch exists', 'branch exists'])
     flows.dismissError()
     expect(flows.errors).toEqual(['branch exists'])
+  })
+
+  it('caps at a bound, dropping the oldest so a run of failures cannot grow it forever', async () => {
+    const repo = workspace({ id: 'repo' })
+    const { flows } = harness([repo], {
+      gitPaths: ['/Users/me/repo'],
+      git: { addResult: { ok: false, message: 'branch exists' } },
+    })
+
+    for (let i = 0; i < 25; i += 1) {
+      await flows.createBlankWorktree(`alpha${i}`, repo)
+    }
+
+    expect(flows.errors.length).toBeLessThanOrEqual(20)
   })
 })
 
@@ -1041,7 +1076,7 @@ describe('permanentlyDeleteWorktree', () => {
 
     await flows.permanentlyDeleteWorktree(child, false)
 
-    expect(rec.confirms).toEqual([{ id: 'wt', force: false }])
+    expect(rec.confirms).toEqual(['wt'])
     expect(rec.removeWorktree).toEqual([])
     expect(rec.evictedState).toEqual([])
     expect(store.list).toHaveLength(2)
@@ -1140,14 +1175,33 @@ describe('permanentlyDeleteWorktree', () => {
     expect(store.list).toHaveLength(2)
   })
 
-  it('keeps the entry when the config refuses the removal, sidecar included', async () => {
-    const plain = workspace({ id: 'p', parentID: 'repo', plainWorktree: true, archivedAt: 1 })
+  it('keeps the entry and reports when the config write fails, sidecar included', async () => {
+    const plain = workspace({ id: 'p', name: 'drafting', parentID: 'repo', plainWorktree: true, archivedAt: 1 })
     const { flows, store, rec } = harness([repo, plain])
     store.writeOutcome = 'failed'
 
     await flows.permanentlyDeleteWorktree(plain, false)
 
     expect(store.list).toHaveLength(2)
+    expect(rec.removedSpaces).toEqual([])
+    expect(rec.evictedState).toEqual([])
+    expect(flows.errors).toHaveLength(1)
+    expect(flows.errors[0]).toContain('drafting')
+  })
+
+  it('reports nothing when another window already dropped the entry — it already reclaimed', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo', archivedAt: 1 })
+    const { flows, store, rec } = harness([repo, child])
+    // Stand in for a second window's successful delete landing first: the row is gone by the time
+    // this flow's own `mutate` runs, so `remove` finds nothing to filter out and refuses.
+    store.beforeApply = () => {
+      store.beforeApply = null
+      store.list = store.list.filter((entry) => entry.id !== 'wt')
+    }
+
+    await flows.permanentlyDeleteWorktree(child, false)
+
+    expect(flows.errors).toEqual([])
     expect(rec.removedSpaces).toEqual([])
     expect(rec.evictedState).toEqual([])
   })
@@ -1165,10 +1219,7 @@ describe('purgeExpiredArchives', () => {
 
     await flows.purgeExpiredArchives(['wt1', 'wt2', 'never-existed'])
 
-    expect(rec.confirms).toEqual([
-      { id: 'wt1', force: true },
-      { id: 'wt2', force: true },
-    ])
+    expect(rec.confirms).toEqual([])
     expect(rec.removeWorktree.map((call) => call.force)).toEqual([true, true])
     // wt1's directory is gone, so its entry drops despite git's failure; wt2's is still there.
     expect(store.list.map((entry) => entry.id)).toEqual(['repo', 'wt2'])

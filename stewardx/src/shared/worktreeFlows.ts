@@ -90,7 +90,11 @@ export interface WorktreeStore {
   mutate(apply: (list: readonly Workspace[]) => Workspace[] | null): Promise<StoreOutcome>
 }
 
-/** The git commands the flows run, injected so no test shells out. Signatures match `gitWorktree.ts`. */
+/**
+ * The git commands the flows run, injected so no test shells out. Signatures match `gitWorktree.ts`.
+ * Every implementation must wrap its call in `gitQueue.run(...)`, or concurrent writes on one repo
+ * collide on `.git/index.lock`.
+ */
 export interface WorktreeGit {
   addWorktree(branch: string, worktreePath: string, repo: string, newBranch: boolean): Promise<GitWriteOutcome>
   removeWorktree(worktreePath: string, repo: string, force: boolean): Promise<GitWriteOutcome>
@@ -140,8 +144,8 @@ export interface WorktreeFlowDeps {
   evictPersistedState(id: string): void
   /** Pre-type the prompt, unsubmitted, into the worktree's Claude pane. */
   seedClaudeInput(workspace: Workspace, contents: string): void
-  /** The interactive permanent delete's confirmation. `force` (the purge) never prompts. */
-  confirmPermanentDelete(id: string, force: boolean): Promise<boolean>
+  /** The interactive permanent delete's confirmation. The purge never calls it. */
+  confirmPermanentDelete(id: string): Promise<boolean>
 
   /** One-time seed: never clobbers a live id the SessionStart hook recorded. */
   ensureSpace(id: string, sessionID: string): void
@@ -226,6 +230,9 @@ export function noRepositoryMessage(name: string, expandedPath: string): string 
 
 // MARK: - The flows
 
+/** Bound on `errorList`: a repeatedly failing purge target must not grow it forever. */
+const MAX_ERRORS = 20
+
 export class WorktreeFlows {
   /** Keyed by **parent** id, not by child: there is no child id yet, and what this stops is a double
    *  click (or two quick right-clicks) on one repo spawning duplicates. */
@@ -290,6 +297,7 @@ export class WorktreeFlows {
 
   private report(message: string): void {
     this.errorList.push(message)
+    if (this.errorList.length > MAX_ERRORS) this.errorList.shift()
     this.notify()
   }
 
@@ -812,17 +820,12 @@ export class WorktreeFlows {
   }
 
   /**
-   * Perform the archive: stamp the entry archived and **evict the terminal session** — the full
-   * teardown, not a stop-only idle. Terminal scrollback lives only in the views and nothing persists
-   * it, so archiving loses it and unarchive comes back to blank terminals. That is the intent: an
-   * archived worktree has no row to reach its panes through, so leaving its `claude`/shell processes
-   * alive for the retention week is exactly what archiving should avoid. What *is* kept: the pane
-   * layout, the open file tabs, and the Claude conversation itself — by cwd for a git worktree, by
-   * sidecar for a plain one.
+   * Stamp the entry archived and evict the terminal session — the full teardown, not a stop-only
+   * idle, since an archived worktree has no row left to reach its `claude`/shell processes through.
    *
-   * The eviction follows the write rather than accompanying it (Steward evicts either way): tearing
-   * down a running session for an archive that never happened — an unparseable config — would cost
-   * the scrollback of a worktree still sitting in the sidebar.
+   * The eviction follows the write rather than accompanying it: tearing down a session for an
+   * archive that never happened — an unparseable config — would cost the scrollback of a worktree
+   * still sitting in the sidebar.
    */
   async commitArchive(worktree: Workspace): Promise<void> {
     const at = toReferenceDate(Date.now())
@@ -858,16 +861,13 @@ export class WorktreeFlows {
 
   /**
    * Permanently delete an archived worktree: `git worktree remove` in the parent repo, then reclaim
-   * its persisted state and drop the entry. `force` is false for the modal's Delete — git refuses a
-   * dirty worktree and the message is surfaced, so nothing is lost by accident — and true for the
-   * purge, which disposes of a worktree archived past its retention even if dirty. `suppressError`
-   * is the purge's, so a deterministically failing target doesn't pop an alert on every foreground.
+   * its persisted state and drop the entry. `force` is the purge's — true even for a dirty worktree
+   * past retention, and never prompted — `suppressError` keeps a deterministically failing purge
+   * target from alerting on every foreground.
    *
-   * **The confirmation comes before any eviction.** Every route below evicts the files session,
-   * silently dropping an unsaved editor buffer — and an unsaved buffer leaves the file unchanged on
-   * disk, so a non-force `git worktree remove` would *succeed* rather than refusing. Confirming
-   * after evicting asks "are you sure?" after the damage. `force` (the purge) is deliberate disposal
-   * and never prompts.
+   * The confirmation comes before any eviction: an evicted, unsaved editor buffer leaves the file
+   * unchanged on disk, so a non-force `git worktree remove` would *succeed* rather than refusing —
+   * confirming after evicting would be asking "are you sure?" after the damage.
    */
   async permanentlyDeleteWorktree(worktree: Workspace, force: boolean, suppressError = false): Promise<void> {
     if (this.removing.has(worktree.id)) return
@@ -878,13 +878,13 @@ export class WorktreeFlows {
     this.removing.add(worktree.id)
     this.notify()
     try {
-      if (!(await this.deps.confirmPermanentDelete(worktree.id, force))) return
+      if (!force && !(await this.deps.confirmPermanentDelete(worktree.id))) return
 
       // A plain worktree shares its parent's folder, so there is no git worktree to remove — running
       // `git worktree remove` would target the *parent's* path and fail. Reclaim its state and drop
       // the entry; the shared folder is the parent's and is never touched.
       if (!isGitBackedWorktree(worktree)) {
-        await this.dropArchivedEntry(worktree.id)
+        await this.dropArchivedEntry(worktree)
         return
       }
       // No resolvable parent repo to run `git worktree remove` in — only reachable through a
@@ -893,20 +893,20 @@ export class WorktreeFlows {
       const list = await this.deps.store.read()
       const parent = list?.find((candidate) => candidate.id === worktree.parentID)
       if (parent === undefined) {
-        await this.dropArchivedEntry(worktree.id)
+        await this.dropArchivedEntry(worktree)
         return
       }
 
       const worktreePath = this.expanded(worktree)
       const result = await this.deps.git.removeWorktree(worktreePath, this.expanded(parent), force)
       if (result.ok) {
-        await this.dropArchivedEntry(worktree.id)
+        await this.dropArchivedEntry(worktree)
         return
       }
       // If the directory is already gone (removed outside the app), git errors but there is nothing
       // left to remove — drop the entry anyway, so a stale archive can't wedge the purge forever.
       if (!(await this.deps.directoryExists(worktreePath))) {
-        await this.dropArchivedEntry(worktree.id)
+        await this.dropArchivedEntry(worktree)
         return
       }
       if (!suppressError) this.report(result.message)
@@ -924,11 +924,20 @@ export class WorktreeFlows {
    * The store write leads (Steward reclaims first): a sidecar dropped for an entry that then failed
    * to leave the config would bring the worktree back on a fresh conversation.
    */
-  private async dropArchivedEntry(id: string): Promise<void> {
-    const outcome = await this.deps.store.mutate((list) => remove(list, new Set([id])))
-    if (outcome !== 'written') return
-    this.deps.evictPersistedState(id)
-    this.deps.removeSpace(id)
+  private async dropArchivedEntry(worktree: Workspace): Promise<void> {
+    const outcome = await this.deps.store.mutate((list) => remove(list, new Set([worktree.id])))
+    // 'refused': another window already dropped this entry and reclaimed as part of its own write —
+    // nothing left to do here.
+    if (outcome === 'refused') return
+    if (outcome === 'failed') {
+      this.report(
+        `${worktree.name} was deleted, but its row couldn't be dropped from the sidebar ` +
+          '(the workspace list changed) — it stays in the archive; try again.',
+      )
+      return
+    }
+    this.deps.evictPersistedState(worktree.id)
+    this.deps.removeSpace(worktree.id)
   }
 
   /**

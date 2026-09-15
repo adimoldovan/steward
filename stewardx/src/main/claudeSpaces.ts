@@ -18,7 +18,13 @@ function root(): string {
   return join(configDir(), 'claude-sessions')
 }
 
+/** Rejects anything that could escape `root()` via `join` — a hand-edited config's `id` is untrusted. */
+function isValidSpaceID(id: string): boolean {
+  return id !== '' && id !== '.' && id !== '..' && !id.includes('/') && !id.includes('\\') && !id.includes('\0')
+}
+
 function sidecarDir(id: string): string {
+  if (!isValidSpaceID(id)) throw new Error(`invalid space id: ${JSON.stringify(id)}`)
   return join(root(), id)
 }
 
@@ -36,7 +42,11 @@ function projectDir(cwd: string): string {
 
 /** Whether `id` is a registered space. Sidecar existence is the whole predicate (survey §3). */
 export function hasSpace(id: string): boolean {
-  return existsSync(sidecarFile(id))
+  try {
+    return existsSync(sidecarFile(id))
+  } catch {
+    return false
+  }
 }
 
 /** The session id this space should resume, or null when the sidecar is unreadable or not a UUID. */

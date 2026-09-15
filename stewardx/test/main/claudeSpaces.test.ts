@@ -125,6 +125,33 @@ describe('sidecars', () => {
     expect(hasSpace('never-seeded')).toBe(false)
   })
 
+  it('refuses a traversal id instead of collapsing the join and wiping the config dir', () => {
+    seedSpace('sibling', ID_A)
+    const configDir = join(temp, 'config')
+
+    expect(() => removeSpace('..')).not.toThrow()
+
+    expect(existsSync(configDir)).toBe(true)
+    expect(liveSessionID('sibling')).toBe(ID_A)
+  })
+
+  it('refuses an empty or path-segmented id the same way', () => {
+    seedSpace('sibling', ID_A)
+    const configDir = join(temp, 'config')
+
+    expect(() => removeSpace('')).not.toThrow()
+    expect(() => removeSpace('a/b')).not.toThrow()
+
+    expect(existsSync(configDir)).toBe(true)
+    expect(liveSessionID('sibling')).toBe(ID_A)
+  })
+
+  it('never writes a sidecar for an invalid id either', () => {
+    expect(() => seedSpace('..', ID_A)).not.toThrow()
+    expect(hasSpace('..')).toBe(false)
+    expect(() => ensureSpace('a/b', ID_A)).not.toThrow()
+    expect(hasSpace('a/b')).toBe(false)
+  })
 })
 
 describe('installHook', () => {
