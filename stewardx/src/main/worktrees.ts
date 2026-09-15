@@ -21,6 +21,7 @@ import {
   usedWorktreeNamesForRepo,
 } from '../shared/newWorktreeSheet.ts'
 import { generate } from '../shared/worktreeName.ts'
+import { REIMPORT_HINT } from '../shared/configFile.ts'
 import { bridgeRoot } from '../shared/remoteShell.ts'
 import { sessionKey } from '../shared/session.ts'
 import { allWorktreesOf, expandTilde, worktreesOf, type Workspace } from '../shared/workspace.ts'
@@ -96,13 +97,9 @@ async function readContainer(path: string): Promise<readonly string[]> {
   }
 }
 
-/**
- * The three boundary handlers' refusal for a config `readWorkspaces()` could not parse — the same
- * condition the sidebar's own banner names, in the same words, so a user who hits it once recognizes
- * it the second time.
- */
-const CONFIG_UNREADABLE =
-  "Couldn't read the workspace list. Fix ~/.config/stewardx/workspaces.json, or use File ▸ Re-import from Steward."
+/** The three boundary handlers' refusal for a config `readWorkspaces()` could not parse, built on
+ *  the shared hint so it cannot drift from the sidebar banner's wording for the same condition. */
+const CONFIG_UNREADABLE = `Couldn't read the workspace list. ${REIMPORT_HINT}`
 
 /**
  * The used-name set a repo's Blank tab and the ⇧-click quick create both validate against. Not

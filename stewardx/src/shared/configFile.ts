@@ -4,6 +4,14 @@ import type { WorkspaceCommand, WorkStatus } from './workspace.ts'
 import type { Workspace } from './workspace.ts'
 
 /**
+ * What to do about a `workspaces.json` that will not parse. Both surfaces that report it say this —
+ * the sidebar's banner and the main process's refusal to act on a config it could not read — so it
+ * is defined once: two copies of one sentence drift, and the user is meant to recognize the second
+ * showing from the first.
+ */
+export const REIMPORT_HINT = 'Fix ~/.config/stewardx/workspaces.json, or use File ▸ Re-import from Steward.'
+
+/**
  * `WorkStatus`'s Codable raw values (`Steward/Models/Workspace.swift:493-496`) — Steward's own
  * on-disk tokens, kept exactly as spelled there. The TS union (`workspace.ts`) favors camelCase
  * identifiers instead, so decode and encode translate between the two; nothing else in this file

@@ -31,6 +31,7 @@ import {
   type Workspace,
 } from '../shared/workspace.ts'
 import type { Mutation } from '../shared/workspaceMutate.ts'
+import { REIMPORT_HINT } from '../shared/configFile.ts'
 
 /** Trim, blank→null — the settings prompt's own resolve, ahead of `setWorkspaceSettings`'s
  * identical one (survey-settings §6 item 6; not a divergence, P5-R28's ledger note on task 7). */
@@ -41,7 +42,6 @@ function resolvedField(value: string): string | null {
 
 const EMPTY_SET: ReadonlySet<string> = new Set()
 
-const REIMPORT_HINT = 'Fix ~/.config/stewardx/workspaces.json, or use File ▸ Re-import from Steward.'
 
 export class SidebarView implements View {
   readonly el: HTMLElement

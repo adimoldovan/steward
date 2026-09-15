@@ -167,7 +167,6 @@ export async function currentBranch(worktreePath: string): Promise<string | null
   return read.type === 'found' ? read.branch : null
 }
 
-export type { ExistingWorktreeEntry, ExistingWorktreesResult }
 
 function valueAfter(line: string, prefix: string): string | null {
   return line.startsWith(prefix) ? line.slice(prefix.length) : null
