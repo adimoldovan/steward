@@ -21,8 +21,7 @@ function basicView(el: HTMLElement): View {
   return { el, dispose: () => el.remove() }
 }
 
-/** The worktree's own directory leaf, used as the label's fallback when the branch is unknown, and
- *  always as its `secondary` when the branch has been renamed out from under the folder. */
+/** The worktree's own directory leaf — the label's fallback when the branch is unknown. */
 function directoryName(path: string): string {
   const trimmed = path.replace(/\/+$/, '')
   const slash = trimmed.lastIndexOf('/')
@@ -126,6 +125,9 @@ export function worktreeRow(
       h('span', { class: `sidebar-name name-${options.style}` }, labels.primary),
       workStatusBadge(item.workspace.workStatus),
     ),
+    // The worktree's directory, shown only when it no longer matches the branch: a `git branch -m`
+    // moves the label off the folder, and this caption is what keeps the folder findable from here.
+    labels.secondary !== null ? h('div', { class: 'sidebar-row__secondary' }, labels.secondary) : null,
   )
   return basicView(el)
 }

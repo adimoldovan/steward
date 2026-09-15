@@ -94,6 +94,14 @@
   white-space: nowrap;
 }
 
+.sidebar-row__secondary {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .sidebar-git-badge {
   flex: none;
   color: var(--vscode-descriptionForeground);

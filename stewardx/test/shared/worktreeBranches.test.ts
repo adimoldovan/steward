@@ -153,6 +153,6 @@ describe('isBranchRelevantGitPath', () => {
   })
 
   it('rejects the rest of logs/, which does not share HEAD’s basename', () => {
-    expect(isBranchRelevantGitPath('logs/refs/remotes/origin/HEAD'.replace('HEAD', 'main'))).toBe(false)
+    expect(isBranchRelevantGitPath('logs/refs/remotes/origin/main')).toBe(false)
   })
 })

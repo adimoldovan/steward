@@ -158,8 +158,9 @@ describe('worktreeRow', () => {
   })
 
   // The branch cache feeds `worktreeLabels` (already tested on its own) through here — this only
-  // checks the wiring, not the label rules themselves.
-  it('labels by the directory name until the branch cache has an answer', () => {
+  // checks the wiring, not the label rules themselves. Each asserts the *rendered* row, not the
+  // options passed in.
+  it('labels by the directory name until the branch cache has an answer, with no caption line', () => {
     const item: SidebarItem = {
       kind: 'worktree',
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
@@ -167,9 +168,10 @@ describe('worktreeRow', () => {
     }
     const row = worktreeRow(item, { selected: false, style: 'idle', branch: null, onSelect: vi.fn(), onContextMenu: vi.fn() })
     expect(row.el.querySelector('.sidebar-name')?.textContent).toBe('fix-thing')
+    expect(row.el.querySelector('.sidebar-row__secondary')).toBeNull()
   })
 
-  it('labels by the branch once the cache has one, even though the folder was never renamed', () => {
+  it('shows the branch as the name and the directory as the caption line, once they differ', () => {
     const item: SidebarItem = {
       kind: 'worktree',
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
@@ -177,6 +179,18 @@ describe('worktreeRow', () => {
     }
     const row = worktreeRow(item, { selected: false, style: 'idle', branch: 'renamed-branch', onSelect: vi.fn(), onContextMenu: vi.fn() })
     expect(row.el.querySelector('.sidebar-name')?.textContent).toBe('renamed-branch')
+    expect(row.el.querySelector('.sidebar-row__secondary')?.textContent).toBe('fix-thing')
+  })
+
+  it('shows no caption line when the branch and the directory happen to be the same string', () => {
+    const item: SidebarItem = {
+      kind: 'worktree',
+      workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
+      id: 'a1',
+    }
+    const row = worktreeRow(item, { selected: false, style: 'idle', branch: 'fix-thing', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    expect(row.el.querySelector('.sidebar-name')?.textContent).toBe('fix-thing')
+    expect(row.el.querySelector('.sidebar-row__secondary')).toBeNull()
   })
 
   it('uses the files codicon for a plain worktree', () => {

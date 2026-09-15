@@ -108,6 +108,23 @@ describe('WorktreeBranchWatcher.refresh', () => {
     expect(seen).toEqual([])
   })
 
+  it('publishes a changed map when a refresh reads a different branch than last time — the rename case', async () => {
+    const w = newWatcher()
+    const repo = workspace({ id: 'repo', path: '~/repo' })
+    const live = workspace({ id: 'w1', path: '~/repo-worktrees/w1', parentID: 'repo' })
+    reads.set('/Users/me/repo-worktrees/w1', { type: 'found', branch: 'feature' })
+    await w.refresh([repo, live], HOME)
+    expect(w.branches).toEqual({ w1: 'feature' })
+
+    const seen: unknown[] = []
+    w.onChange((map) => seen.push(map))
+    reads.set('/Users/me/repo-worktrees/w1', { type: 'found', branch: 'renamed-feature' })
+    await w.refresh([repo, live], HOME)
+
+    expect(seen).toEqual([{ w1: 'renamed-feature' }])
+    expect(w.branches).toEqual({ w1: 'renamed-feature' })
+  })
+
   it('keeps the last-known branch across a refresh where the read failed', async () => {
     const w = newWatcher()
     const repo = workspace({ id: 'repo', path: '~/repo' })

@@ -8,10 +8,10 @@ import { isLiveGitWorktree, type Workspace } from './workspace.ts'
  */
 
 /**
- * Structurally the same three-valued read `src/main/gitWorktree.ts`'s `BranchRead` already is (Task
- * 4) — defined again here rather than imported, because that module reaches into
- * `node:child_process` and this one has to stay importable with no Electron and no `node:` module.
- * TypeScript's structural typing accepts a real `BranchRead` value here with no cast.
+ * Structurally the same three-valued read `src/main/gitWorktree.ts`'s `BranchRead` already is —
+ * defined again here rather than imported, because that module reaches into `node:child_process`
+ * and this one has to stay importable with no Electron and no `node:` module. TypeScript's
+ * structural typing accepts a real `BranchRead` value here with no cast.
  */
 export type BranchRead =
   | { readonly type: 'found'; readonly branch: string }
@@ -67,13 +67,16 @@ export function branchMapsEqual(a: BranchMap, b: BranchMap): boolean {
 /**
  * Whether a path reported under a repo's `.git` directory can affect a checked-out branch (survey
  * §4): its basename is `HEAD` (the repo's own, or a linked worktree's `worktrees/<name>/HEAD`) or
- * `packed-refs`, or it names a ref under `refs/heads/`. Everything else under `.git` — the index,
- * `FETCH_HEAD`, `objects/`, most of `logs/` — is ordinary git churn far more frequent than a branch
- * change, and would otherwise fire the watcher on every command.
+ * `packed-refs`, or it names anything under `refs/heads/`. Everything else under `.git` — the index,
+ * `FETCH_HEAD`, `objects/` — is ordinary git churn far more frequent than a branch change, and would
+ * otherwise fire the watcher on every command.
  *
- * `logs/HEAD` still passes, because its basename is `HEAD` — deliberate, not a gap in this filter:
- * the no-op-publish skip in `mergeBranchReads`'s caller makes a spurious pass free, which is why the
- * filter can stay this simple instead of parsing `logs/` paths apart.
+ * A single `git commit` touches four paths this filter lets through, not one: `logs/HEAD` (its
+ * basename is `HEAD`), and `logs/refs/heads/<branch>`, `refs/heads/<branch>.lock` and
+ * `logs/refs/heads/<branch>.lock` (all three contain `refs/heads/`). None of that is a gap — it is
+ * deliberate, not parsed apart further, because the 200 ms debounce and the no-op-publish skip in
+ * `mergeBranchReads`'s caller collapse all four into one suppressed refresh, which is what lets this
+ * filter stay a two-rule basename/substring check instead of a `logs/` parser.
  */
 export function isBranchRelevantGitPath(relativePath: string): boolean {
   const base = relativePath.split('/').pop() ?? relativePath
