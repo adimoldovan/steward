@@ -19,10 +19,7 @@ afterEach(() => {
   for (const dispose of unbind.splice(0)) dispose()
 })
 
-// P6-R44. Each registration used to add a capture listener of its own, so one keydown ran every one
-// of them. The pairing that surfaced it is Task 10's: `Delete…` lives only in the archived modal, a
-// failed `git worktree remove` reports into the sidebar's alert above it, and one Escape took the
-// message and the list together.
+// P6-R44. Why the stack exists, and what it does not claim, is in `overlay.ts`'s own comment.
 describe('onDocumentEscape', () => {
   it('runs only the last handler registered, not every one of them', () => {
     const under = vi.fn()
@@ -69,6 +66,30 @@ describe('onDocumentEscape', () => {
 
     expect(bottom).toHaveBeenCalledTimes(1)
     expect(middle).not.toHaveBeenCalled()
+  })
+
+  // The middle of three is the one index a swap-remove and a splice agree on, so the case above
+  // cannot tell them apart. Removing the **bottom** separates them: a swap-remove would drop the top
+  // into the vacated slot and leave the survivors in the wrong order, so the *middle* handler would
+  // answer the first Escape instead of the top one.
+  it('keeps the survivors in registration order when the bottom of the stack is removed', () => {
+    const bottom = vi.fn()
+    const middle = vi.fn()
+    const top = vi.fn()
+    const disposeBottom = register(bottom)
+    register(middle)
+    const disposeTop = register(top)
+
+    disposeBottom()
+    escape()
+    expect(top).toHaveBeenCalledTimes(1)
+    expect(middle).not.toHaveBeenCalled()
+
+    disposeTop()
+    escape()
+
+    expect(middle).toHaveBeenCalledTimes(1)
+    expect(bottom).not.toHaveBeenCalled()
   })
 
   it('is idempotent: a disposer called twice does not remove someone else', () => {

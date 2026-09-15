@@ -31,15 +31,22 @@ export function isOverlayOpen(): boolean {
 }
 
 /**
- * Every live Escape handler, in registration order — so the last one registered sits on top, and is
- * the innermost thing on screen. One shared document listener walks it; each handler used to add a
- * listener of its own, and **every one of them ran on a single keydown** (P6-R44).
+ * Every live Escape handler, in registration order. One shared document listener walks it, top down;
+ * each handler used to add a capture listener of its own, and **every one of them ran on a single
+ * keydown** (P6-R44).
  *
- * That is not a theoretical stack. `Delete…` exists only in the archived modal, and a failed
+ * That was not a theoretical stack. `Delete…` exists only in the archived modal, and a failed
  * `git worktree remove` reports into the sidebar's worktree alert, which is z-1300 against the
- * modal's z-1100 — so the error lands over the modal and one Escape took the message and the list
- * together. A per-pairing guard would need the modal to know the sidebar's alert is up, which is a
- * question no component can answer today; last-registered-wins needs no guard at any call site.
+ * modal's z-1100 — so the error lands over the modal, and one Escape dismissed the message and
+ * closed the list under it. A per-pairing guard would need the modal to know the sidebar's alert is
+ * up, a question no component can answer today; last-registered-wins needs no guard at any call
+ * site. Every test of this rule points here rather than restating it.
+ *
+ * **Registration order is not screen order, and nothing here makes it so.** The last handler
+ * registered is merely the last, and an overlay mounted under a higher-z scrim would still take the
+ * key. Each such pairing has to be closed where it is created: the one this app can produce today
+ * — View ▸ Show Archived Worktrees while that alert is up — is refused at its own call site in
+ * `main.ts` (P6-R45), rather than mounting a modal the user cannot see.
  */
 const escapeHandlers: Array<{ readonly close: () => void; readonly shouldClose: () => boolean }> = []
 

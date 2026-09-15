@@ -37,12 +37,14 @@ function workspace(commands: WorkspaceCommand[]): Workspace {
 
 interface Harness {
   writes: Array<{ key: string; data: string }>
+  /** `menu.on`'s registrations, so a test can fire a menu item the way the main process would. */
+  menu: Map<string, (checked: boolean) => void>
 }
 
 let harness: Harness
 
 function stubApi(ws: Workspace): StewardXApi {
-  harness = { writes: [] }
+  harness = { writes: [], menu: new Map() }
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
@@ -87,7 +89,12 @@ function stubApi(ws: Workspace): StewardXApi {
       openFiles: () => Promise.resolve(null),
       setOpenFiles: () => {},
     },
-    menu: { on: () => () => {} },
+    menu: {
+      on: (channel, callback) => {
+        harness.menu.set(channel, callback as (checked: boolean) => void)
+        return () => harness.menu.delete(channel)
+      },
+    },
     terminals: {
       open: () => Promise.resolve(),
       attach: () => Promise.resolve({ buffered: '', alive: false }),
@@ -190,6 +197,35 @@ describe('main.ts wiring', () => {
 
     expect(harness.writes).toEqual([{ key: sessionKey('ws-1', 'shell'), data: "( cd '/code/steward' && echo shiftcmdk )\n" }])
     expect(document.querySelector('.command-palette')).toBeNull()
+  }, 20_000)
+
+  // P6-R45: the archived modal is z-1100 and the sidebar's worktree alert is a full-screen scrim at
+  // z-1300, so opening the modal under one would put it where the user cannot see it *and* register
+  // its Escape handler last, swallowing the key the alert was waiting for. The menu item cannot be
+  // disabled from here, so the click is refused instead.
+  it('refuses View ▸ Show Archived Worktrees while another overlay is up, rather than mounting it under one', async () => {
+    await boot(workspace([]))
+    const showArchived = harness.menu.get('menu:showArchived')
+    expect(showArchived, 'expected main.ts to bind menu:showArchived').toBeDefined()
+
+    showArchived!(false)
+    await tick()
+    expect(document.querySelector('.archived-modal')).not.toBeNull()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await tick()
+    expect(document.querySelector('.archived-modal')).toBeNull()
+
+    // Now with an overlay already open: the palette stands in for the worktree alert, since both
+    // register with the same owner and that registration is all the gate reads.
+    press({ key: 'k', metaKey: true })
+    await tick()
+    expect(document.querySelector('.command-palette')).not.toBeNull()
+
+    showArchived!(false)
+    await tick()
+
+    expect(document.querySelector('.archived-modal')).toBeNull()
+    expect(document.querySelector('.command-palette')).not.toBeNull()
   }, 20_000)
 
   it('bare ⌘K still opens the palette', async () => {

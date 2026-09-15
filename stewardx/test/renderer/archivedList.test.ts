@@ -359,10 +359,7 @@ describe('ArchivedWorktreesView', () => {
     expect(document.body.querySelector('.archived-modal')).toBeNull()
   })
 
-  // P6-R44 at the entry point it was reported from. `Delete…` exists only here, and a failed
-  // `git worktree remove` reports into the sidebar's worktree alert — z-1300 against this modal's
-  // z-1100, so the error lands on top. Escape belongs to the alert while it is up; before the
-  // shared Escape stack, one keydown dismissed the message and closed the list underneath it.
+  // P6-R44 at the entry point it was reported from; the reasoning lives in `overlay.ts`.
   it('leaves Escape to an alert opened over it, and takes it back when that alert closes', async () => {
     vi.stubGlobal('stewardx', stubApi([]))
     const onClose = vi.fn()

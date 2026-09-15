@@ -5,6 +5,7 @@ import { bindCommandShortcuts, isBareCommandKeydown } from './commandShortcuts.t
 import { DiffEditorView } from './diffEditor.ts'
 import { createMonacoBuffer, EditorView } from './editor.ts'
 import { GitRepoIDStore } from './gitRepoIDs.ts'
+import { isOverlayOpen } from './overlay.ts'
 import { SidebarView } from './sidebar.ts'
 import { WorkspaceColumnsView } from './workspaceColumns.ts'
 import { WorkspacePanesView } from './workspacePanes.ts'
@@ -66,6 +67,13 @@ window.stewardx.menu.on('menu:openSettings', () => sidebar.openSettingsForSelect
 
 let archivedWorktrees: ArchivedWorktreesView | null = null
 window.stewardx.menu.on('menu:showArchived', () => {
+  // P6-R45: refuse rather than mount invisibly. This modal is z-1100, and the sidebar's worktree
+  // alert is a full-screen scrim at z-1300 — opened under one, the modal is unreachable *and*
+  // registers its Escape handler last, so it swallows the key the alert was waiting for. The menu
+  // item can't be disabled (that needs renderer→main plumbing this app hasn't got), so a click that
+  // does nothing, with the alert still in front of the user, is the lesser silent failure. SwiftUI
+  // declines to present a sheet over an `.alert` for the same reason.
+  if (isOverlayOpen()) return
   archivedWorktrees?.dispose()
   archivedWorktrees = new ArchivedWorktreesView(() => {
     archivedWorktrees = null
