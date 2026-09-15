@@ -8,34 +8,20 @@ import type { ExistingWorktreesResult } from '../../src/shared/gitWorktree.ts'
 
 type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 
-const { handlers, appHandlers, sentEvents, fakeWindow } = vi.hoisted(() => {
-  const sentEvents: Array<{ channel: string; args: unknown[] }> = []
-  return {
-    handlers: new Map<string, IpcHandler>(),
-    // `app.on` isn't a no-op here (unlike `ipc.test.ts`'s stand-in): the merged
-    // `RefreshOnActivation` test below has to fire the real focus callback `registerHandlers`
-    // registers, not a copy of it.
-    appHandlers: new Map<string, () => void>(),
-    sentEvents,
-    fakeWindow: {
-      isDestroyed: () => false,
-      webContents: { send: (channel: string, ...args: unknown[]) => sentEvents.push({ channel, args }) },
-    },
-  }
-})
+const { handlers } = vi.hoisted(() => ({ handlers: new Map<string, IpcHandler>() }))
 
-// Same stand-in `ipc.test.ts` uses: `registerWorktreeHandlers`/`registerHandlers` only register
-// closures at call time, so a minimal `ipcMain`/`BrowserWindow`/`dialog`/`shell` is enough to
-// capture and invoke them — no window, no real dialog.
+// Same stand-in `ipc.test.ts` uses: `registerWorktreeHandlers` only registers closures at call
+// time, so a minimal `ipcMain`/`BrowserWindow`/`dialog` is enough to capture and invoke them — no
+// window, no real dialog. The merged `RefreshOnActivation`'s own wiring lives in `ipc.ts` and is
+// tested there (`ipc.test.ts`), not here — `worktrees.ts` has no code path that could produce it.
 vi.mock('electron', () => ({
-  app: { on: (event: string, cb: () => void) => appHandlers.set(event, cb) },
+  app: { on: () => {} },
   ipcMain: {
     handle: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),
     on: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),
   },
-  BrowserWindow: { getAllWindows: () => [fakeWindow] },
+  BrowserWindow: { getAllWindows: () => [] },
   dialog: { showMessageBox: () => Promise.resolve({ response: 1 }) },
-  shell: { trashItem: () => Promise.resolve(null), showItemInFolder: () => {} },
 }))
 
 const gitFns = vi.hoisted(() => ({
@@ -63,9 +49,14 @@ vi.mock('../../src/main/gitWorktree.ts', async (importOriginal) => {
   }
 })
 
-const { composeRemoteBridgeRefusal, pushPayload, queuedWorktreeGit, worktreeStore, registerWorktreeHandlers } =
-  await import('../../src/main/worktrees.ts')
-const { registerHandlers } = await import('../../src/main/ipc.ts')
+const {
+  composeRemoteBridgeRefusal,
+  pushPayload,
+  queuedWorktreeGit,
+  worktreeStore,
+  registerWorktreeHandlers,
+  validateNewWorktreeSource,
+} = await import('../../src/main/worktrees.ts')
 
 let home: string
 let originalHome: string | undefined
@@ -73,9 +64,7 @@ let originalConfigDir: string | undefined
 
 beforeEach(async () => {
   handlers.clear()
-  appHandlers.clear()
-  sentEvents.length = 0
-  gitFns.addWorktree.mockReset()
+  gitFns.addWorktree.mockReset().mockResolvedValue({ ok: true })
   gitFns.removeWorktree.mockReset()
   gitFns.currentBranch.mockReset()
   gitFns.renameBranch.mockReset()
@@ -146,6 +135,52 @@ describe('composeRemoteBridgeRefusal', () => {
 
     expect(message).not.toContain('ln -sfn')
     expect(message).toContain('orb: machine not found')
+  })
+})
+
+// One row per `NewWorktreeSource` kind, each independent: bypassing any single kind's guard
+// (e.g. dropping `isWorktreePullRequest`'s check for `pullRequest` alone) reddens only that row,
+// not the others — this is the IPC trust boundary for `worktrees:create`/`worktrees:quickCreate`,
+// and the renderer's payload is round-tripped through structured clone, never trusted.
+const SOURCE_KIND_CASES: ReadonlyArray<{ readonly kind: string; readonly valid: unknown; readonly malformed: unknown }> = [
+  { kind: 'blank', valid: { kind: 'blank', name: 'ember' }, malformed: { kind: 'blank' } },
+  {
+    kind: 'prompt',
+    valid: { kind: 'prompt', name: 'ember', contents: 'do the thing' },
+    malformed: { kind: 'prompt', name: 'ember' }, // missing contents
+  },
+  {
+    kind: 'issue',
+    valid: { kind: 'issue', issue: { worktreeName: 'issue-gh-1' } },
+    malformed: { kind: 'issue', issue: {} }, // missing worktreeName
+  },
+  {
+    kind: 'pullRequest',
+    valid: { kind: 'pullRequest', pullRequest: { number: 1, worktreeName: 'pr-1' } },
+    malformed: { kind: 'pullRequest', pullRequest: { number: 1 } }, // missing worktreeName
+  },
+  {
+    kind: 'existing',
+    valid: { kind: 'existing', worktree: { path: '/repo-worktrees/one', branch: 'one' } },
+    malformed: { kind: 'existing', worktree: { branch: 'one' } }, // missing path
+  },
+]
+
+describe('validateNewWorktreeSource', () => {
+  for (const { kind, valid, malformed } of SOURCE_KIND_CASES) {
+    it(`'${kind}': accepts the well-formed payload and rejects the malformed one`, () => {
+      expect(validateNewWorktreeSource(valid)).toEqual(valid)
+      expect(validateNewWorktreeSource(malformed)).toBeNull()
+    })
+  }
+
+  it('rejects an unrecognized kind', () => {
+    expect(validateNewWorktreeSource({ kind: 'bogus' })).toBeNull()
+  })
+
+  it('rejects a non-object payload', () => {
+    expect(validateNewWorktreeSource('nope')).toBeNull()
+    expect(validateNewWorktreeSource(null)).toBeNull()
   })
 })
 
@@ -457,23 +492,5 @@ describe('worktrees:existing', () => {
 
     expect(result.type).toBe('worktrees')
     expect(result.worktrees.map((worktree) => worktree.path)).toEqual([notYetAdded])
-  })
-})
-
-describe('the merged RefreshOnActivation (registered by ipc.ts)', () => {
-  it('refreshes the branch cache and pushes activity:refresh on the same foreground return', async () => {
-    await writeWorkspaces([])
-
-    registerHandlers()
-    const onFocus = appHandlers.get('browser-window-focus')
-    expect(onFocus).toBeDefined()
-    onFocus!()
-
-    // `refreshBranches` is async; let its microtasks (and the broadcast that follows) settle.
-    await Promise.resolve()
-    await Promise.resolve()
-    await Promise.resolve()
-
-    expect(sentEvents.map((event) => event.channel)).toContain('activity:refresh')
   })
 })

@@ -17,16 +17,30 @@ type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 // registerHandlers() only registers closures at call time — it never touches a real Electron
 // runtime until one of them fires — so a minimal ipcMain/BrowserWindow/shell stand-in is enough
 // to capture and invoke those closures directly, the same way `menuTemplate` is tested without a
-// real `Menu`.
-const { handlers } = vi.hoisted(() => ({ handlers: new Map<string, IpcHandler>() }))
+// real `Menu`. `app.on` captures its callbacks (rather than no-opping) and `BrowserWindow` hands
+// back one fake window recording every `webContents.send` — both needed to drive the
+// `browser-window-focus`/`-blur` wiring directly, the way the "merged RefreshOnActivation" describe
+// block below does; every other test in this file ignores both.
+const { handlers, appHandlers, sentEvents, fakeWindow } = vi.hoisted(() => {
+  const sentEvents: Array<{ channel: string; args: unknown[] }> = []
+  return {
+    handlers: new Map<string, IpcHandler>(),
+    appHandlers: new Map<string, () => void>(),
+    sentEvents,
+    fakeWindow: {
+      isDestroyed: () => false,
+      webContents: { send: (channel: string, ...args: unknown[]) => sentEvents.push({ channel, args }) },
+    },
+  }
+})
 
 vi.mock('electron', () => ({
-  app: { on: () => {} },
+  app: { on: (event: string, cb: () => void) => appHandlers.set(event, cb) },
   ipcMain: {
     handle: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),
     on: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),
   },
-  BrowserWindow: { getAllWindows: () => [] },
+  BrowserWindow: { getAllWindows: () => [fakeWindow] },
   shell: { showItemInFolder: () => {} },
   dialog: { showMessageBox: () => Promise.resolve({ response: 1 }) },
 }))
@@ -54,6 +68,8 @@ beforeEach(async () => {
   process.env.STEWARDX_STEWARD_CONFIG_DIR = stewardDir
   process.env.STEWARDX_CONFIG_DIR = stewardxDir
   handlers.clear()
+  appHandlers.clear()
+  sentEvents.length = 0
   registerHandlers()
 })
 
@@ -805,5 +821,32 @@ describe('activity:entries', () => {
   it('returns an empty list for an unknown workspace id', async () => {
     const entries = (await handlers.get('activity:entries')!({}, 'does-not-exist')) as unknown[]
     expect(entries).toEqual([])
+  })
+})
+
+describe('the merged RefreshOnActivation (branch cache + Activity pane)', () => {
+  // Asserts the gating, not merely the event's presence: a broadcast moved out of the throttled
+  // callback (firing once, unconditionally, at registration) would make `sentEvents` already
+  // contain `'activity:refresh'` before either `app.on` callback ever runs, failing the first
+  // assertion below.
+  it('fires activity:refresh only on a real foreground return, and suppresses a second return inside the throttle window', async () => {
+    expect(sentEvents.some((event) => event.channel === 'activity:refresh')).toBe(false)
+
+    const onFocus = appHandlers.get('browser-window-focus')
+    const onBlur = appHandlers.get('browser-window-blur')
+    expect(onFocus).toBeDefined()
+    expect(onBlur).toBeDefined()
+
+    onFocus!()
+    expect(sentEvents.filter((event) => event.channel === 'activity:refresh')).toHaveLength(1)
+
+    // A genuine second return — blur, then focus again — still lands well inside the 60s
+    // throttle, so it must not fire again. `windowBlurred` defers marking the app inactive to a
+    // real `setImmediate` (never faked here, unlike `setTimeout`/`clearTimeout`), so that tick is
+    // awaited before the refocus.
+    onBlur!()
+    await new Promise((resolve) => setImmediate(resolve))
+    onFocus!()
+    expect(sentEvents.filter((event) => event.channel === 'activity:refresh')).toHaveLength(1)
   })
 })
