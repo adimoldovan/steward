@@ -15,6 +15,13 @@ const here = dirname(fileURLToPath(import.meta.url))
  */
 const CLAUDE_STAND_IN = '/bin/cat'
 
+/**
+ * Printed by the `claude` shim function (see `claudeShim`) before it hands off to `cat`, so a spec
+ * can prove the shim actually ran instead of silently falling through to the real `claude` this
+ * machine has installed.
+ */
+export const CLAUDE_SHIM_MARKER = 'STEWARDX-E2E-CLAUDE-SHIM'
+
 interface FixtureShape {
   id: string
   name: string
@@ -138,6 +145,7 @@ async function launchOnce(
   stewardConfigDir: string,
   configDir: string,
   timeout: number,
+  extraEnv: Readonly<Record<string, string>>,
 ): Promise<OpenedApp> {
   const app = await electron.launch({
     // Its own Chromium profile, so a run leaves nothing in the real
@@ -148,6 +156,7 @@ async function launchOnce(
       STEWARDX_STEWARD_CONFIG_DIR: stewardConfigDir,
       STEWARDX_CONFIG_DIR: configDir,
       STEWARDX_HIDE_WINDOW: '1',
+      ...extraEnv,
     },
   })
   try {
@@ -173,12 +182,17 @@ async function launchOnce(
  * was tried and did not clear the stall. The relaunch below is a retry, not a cure. It lives here rather than in Playwright's `retries`,
  * which would re-run failed assertions too and teach everyone that red means "run it again".
  */
-async function openApp(root: string, stewardConfigDir: string, configDir: string): Promise<OpenedApp> {
+async function openApp(
+  root: string,
+  stewardConfigDir: string,
+  configDir: string,
+  extraEnv: Readonly<Record<string, string>>,
+): Promise<OpenedApp> {
   try {
-    return await launchOnce(root, stewardConfigDir, configDir, 45_000)
+    return await launchOnce(root, stewardConfigDir, configDir, 45_000, extraEnv)
   } catch (error) {
     console.warn('The StewardX window never opened; relaunching once.', error)
-    return await launchOnce(root, stewardConfigDir, configDir, 30_000)
+    return await launchOnce(root, stewardConfigDir, configDir, 30_000, extraEnv)
   }
 }
 
@@ -239,19 +253,52 @@ function workspacePath(workspaces: readonly FixtureWorkspace[], id: string): str
   return found.path
 }
 
+export interface LaunchAppOptions {
+  /**
+   * Swap every fixture workspace's `claudeCommand` from `/bin/cat` to the literal `claude`, and
+   * make that name resolve to a stand-in instead of the real `claude` this machine has installed —
+   * needed by any spec that has to see `resolveClaudeCommand` actually augment the command line
+   * (`claudeCommand.ts:32-34` only touches a base whose first token is exactly `claude`).
+   *
+   * Ruling P6-R49: the stand-in is a zsh function, not a `PATH` entry. The panes spawn
+   * `$SHELL -l -i`, and macOS's `/etc/zprofile` runs `path_helper`, which rebuilds `PATH` with
+   * `/etc/paths` entries first and appends the inherited ones after — so a `claude` shim dropped
+   * in `/usr/local/bin` or a Homebrew prefix would lose to a real `claude` already on one of those
+   * paths. A zsh **function** takes precedence over every `PATH` lookup, with no ordering to lose.
+   */
+  claudeShim?: boolean
+}
+
 /**
  * Launches StewardX against a fixture built for this run: a temporary directory per workspace,
  * a `workspaces.json` pointing at them, and its own StewardX config directory — so a spec only
  * ever spawns a shell somewhere it created, and the real `~/.config/{steward,stewardx}` are
  * untouched.
  */
-export async function launchApp(): Promise<LaunchedApp> {
+export async function launchApp(options: LaunchAppOptions = {}): Promise<LaunchedApp> {
   // Resolved through /private, so a shell's `pwd -P` matches what the test expects.
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'stewardx-e2e-')))
   const configDir = join(root, 'stewardx-config')
   const stewardConfigDir = join(root, 'steward-config')
   mkdirSync(configDir)
   mkdirSync(stewardConfigDir)
+
+  let extraEnv: Record<string, string> = {}
+  if (options.claudeShim === true) {
+    // A dedicated ZDOTDIR, so this is the *only* zsh dotfile in play — the developer's own
+    // ~/.zshrc etc. never load. zsh sources $ZDOTDIR/.zshenv for every invocation, before the
+    // profile files that path_helper runs from, so the function is defined whatever else changes.
+    const zdotdir = join(root, 'zdotdir')
+    mkdirSync(zdotdir)
+    writeFileSync(
+      join(zdotdir, '.zshenv'),
+      `claude() { print -r -- '${CLAUDE_SHIM_MARKER}'; exec /bin/cat; }\n`,
+      'utf8',
+    )
+    // spawnPane falls back to /bin/zsh only when SHELL is unset (sessions.ts:278); force it so the
+    // function above — meaningless to any other shell — is what actually runs.
+    extraEnv = { ZDOTDIR: zdotdir, SHELL: '/bin/zsh' }
+  }
 
   const workspaces: FixtureWorkspace[] = FIXTURE.map((shape) => ({
     id: shape.id,
@@ -270,7 +317,7 @@ export async function launchApp(): Promise<LaunchedApp> {
       group: shape.group,
       archivedAt: shape.archivedAt,
       plainWorktree: shape.plainWorktree,
-      claudeCommand: CLAUDE_STAND_IN,
+      claudeCommand: options.claudeShim === true ? 'claude' : CLAUDE_STAND_IN,
       ...(shape.commands === undefined ? {} : { commands: shape.commands }),
     })),
   }
@@ -282,7 +329,7 @@ export async function launchApp(): Promise<LaunchedApp> {
 
   let opened: OpenedApp
   try {
-    opened = await openApp(root, stewardConfigDir, configDir)
+    opened = await openApp(root, stewardConfigDir, configDir, extraEnv)
   } catch (error) {
     // A launch that never returns has no `close` to call, and would otherwise leave its fixture
     // behind in the temporary directory.
