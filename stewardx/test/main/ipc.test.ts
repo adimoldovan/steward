@@ -853,6 +853,101 @@ describe('the merged RefreshOnActivation (branch cache + Activity pane)', () => 
   })
 })
 
+/**
+ * Auto-pull's two triggers, both driven through the real wiring (P6-R43: a rule reachable through
+ * several entry points is tested at every entry point). The policy itself is `autoPull.test.ts`'s;
+ * what these prove is that each trigger reaches it and that its status map is what goes on the bus.
+ *
+ * No network and no real repository: a folder with an empty `.git` passes `readGitRepoIDs`'s own
+ * predicate (a `stat` of `.git`), and `pullBranch`'s local `rev-parse @{u}` preflight then refuses
+ * it — the skip path, which never runs `git pull` at all.
+ */
+describe('auto-pull triggers', () => {
+  function pushedStatuses(): Array<Record<string, unknown>> {
+    return sentEvents
+      .filter((event) => event.channel === 'autoPull:state')
+      .map((event) => event.args[0] as Record<string, unknown>)
+  }
+
+  // The wait below is on a real `git rev-parse` spawn, which a `setImmediate` poll outruns — so
+  // this block runs on real timers and hands the file's fake ones back before its own teardown.
+  beforeEach(() => {
+    vi.useRealTimers()
+  })
+  afterEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  })
+
+  /** Bounded poll: `count` status pushes, or `tries` × 5ms — the short wait is for the cases that
+   *  assert nothing was pushed, which would otherwise pay the full timeout every run. */
+  async function settleStatuses(count: number, tries = 200): Promise<Array<Record<string, unknown>>> {
+    for (let i = 0; i < tries && pushedStatuses().length < count; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    return pushedStatuses()
+  }
+
+  async function writeGitWorkspace(): Promise<void> {
+    await mkdir(join(home, 'project', '.git'), { recursive: true })
+    await writeWorkspaces([{ id: 'w1', name: 'project', path: '~/project' }])
+  }
+
+  it('pulls the workspace the renderer says became active, and broadcasts the status map', async () => {
+    await writeGitWorkspace()
+
+    handlers.get('workspaces:activated')!({}, 'w1')
+
+    const pushes = await settleStatuses(2)
+    expect(pushes[0]).toEqual({ w1: { kind: 'inProgress' } })
+    // The skip (no upstream) clears rather than lighting a warning on every activation.
+    expect(pushes[pushes.length - 1]).toEqual({})
+  })
+
+  it('ignores an activation whose payload is not a string', async () => {
+    await writeGitWorkspace()
+
+    handlers.get('workspaces:activated')!({}, 42)
+
+    expect(await settleStatuses(1, 10)).toEqual([])
+  })
+
+  // The foreground half rides the merged `RefreshOnActivation` (P6-R39) — no third
+  // `browser-window-focus` subscription. The id is seeded by an activation that found no config, so
+  // the pull below is the *foreground* trigger's, not a leftover from the selection one.
+  it('replays the last activated workspace on a foreground return, through the merged refresher', async () => {
+    handlers.get('workspaces:activated')!({}, 'w1')
+    await settleStatuses(1, 10)
+    expect(pushedStatuses()).toEqual([])
+    await writeGitWorkspace()
+
+    appHandlers.get('browser-window-focus')!()
+
+    const pushes = await settleStatuses(2)
+    expect(pushes[0]).toEqual({ w1: { kind: 'inProgress' } })
+    expect(pushes[pushes.length - 1]).toEqual({})
+  })
+
+  // The throttle clock is pruned on any workspace-list change, not at the delete sites: a workspace
+  // removed and re-imported must not still be throttled by the stamp it left behind.
+  it('prunes the throttle clock when the workspace list changes', async () => {
+    await writeGitWorkspace()
+    handlers.get('workspaces:activated')!({}, 'w1')
+    await settleStatuses(2)
+    sentEvents.length = 0
+
+    // Within the 60s interval, so only a pruned clock lets this pull again.
+    handlers.get('workspaces:activated')!({}, 'w1')
+    await settleStatuses(1, 10)
+    expect(pushedStatuses()).toEqual([])
+
+    await handlers.get('workspaces:mutate')!({}, { op: 'remove', ids: ['w1'] })
+    await writeGitWorkspace()
+    handlers.get('workspaces:activated')!({}, 'w1')
+
+    expect((await settleStatuses(1))[0]).toEqual({ w1: { kind: 'inProgress' } })
+  })
+})
+
 // P6-R39: the archive auto-purge has two triggers — once at registration, for the launch case, and
 // again on every return to the foreground, riding the merged `RefreshOnActivation` above rather
 // than a third `browser-window-focus` subscription of its own.

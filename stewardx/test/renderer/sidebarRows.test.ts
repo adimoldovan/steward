@@ -77,7 +77,7 @@ describe('groupHeaderRow', () => {
 describe('workspaceRow', () => {
   it('shows the name and path, and the name-style class', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null })
     expect(row.el.textContent).toContain('steward')
     expect(row.el.textContent).toContain('~/code/steward')
     expect(row.el.querySelector('.name-idle')).not.toBeNull()
@@ -90,14 +90,14 @@ describe('workspaceRow', () => {
       workspace: workspace({ path: '/Users/adi/code/steward', displayPath: '~/code/steward' }),
       id: 'a',
     }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null })
     expect(row.el.textContent).toContain('~/code/steward')
     expect(row.el.textContent).not.toContain('/Users/adi/code/steward')
   })
 
   it('shows the git badge only when the workspace is a git repo', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: true, style: 'running', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: true, style: 'running', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null })
     expect(row.el.querySelector('.codicon-source-control')).not.toBeNull()
     expect(row.el.querySelector('.name-running')).not.toBeNull()
   })
@@ -105,20 +105,20 @@ describe('workspaceRow', () => {
   it('calls onSelect when clicked', () => {
     const onSelect = vi.fn()
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null })
     row.el.dispatchEvent(new Event('click', { bubbles: true }))
     expect(onSelect).toHaveBeenCalledOnce()
   })
 
   it('shows no work-status badge when there is no status', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null })
     expect(row.el.querySelector('.sidebar-work-status-badge')).toBeNull()
   })
 
   it('shows the work-status badge, tinted per status, with the display name as its tooltip', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace({ workStatus: 'waitingForCI' }), id: 'a' }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null })
     const badge = row.el.querySelector('.sidebar-work-status-badge')
     expect(badge).not.toBeNull()
     expect(badge?.classList.contains('sidebar-work-status-badge--waitingForCI')).toBe(true)
@@ -128,14 +128,14 @@ describe('workspaceRow', () => {
 
   it('is focusable via keyboard', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null })
     expect(row.el.getAttribute('tabindex')).toBe('0')
   })
 
   it('calls onSelect on Enter and Space', () => {
     const onSelect = vi.fn()
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null })
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
     expect(onSelect).toHaveBeenCalledTimes(2)
@@ -147,6 +147,7 @@ describe('workspaceRow', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
     const row = workspaceRow(item, {
       draggable: false,
+      autoPullStatus: null,
       selected: false,
       isGitRepo: false,
       style: 'idle',
@@ -163,6 +164,7 @@ describe('workspaceRow', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
     const row = workspaceRow(item, {
       draggable: false,
+      autoPullStatus: null,
       selected: false,
       isGitRepo: true,
       style: 'idle',
@@ -183,6 +185,7 @@ describe('workspaceRow', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
     const row = workspaceRow(item, {
       draggable: false,
+      autoPullStatus: null,
       selected: false,
       isGitRepo: false,
       style: 'idle',
@@ -204,6 +207,7 @@ describe('workspaceRow', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
     const row = workspaceRow(item, {
       draggable: false,
+      autoPullStatus: null,
       selected: false,
       isGitRepo: false,
       style: 'idle',
@@ -225,6 +229,7 @@ describe('workspaceRow', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
     const row = workspaceRow(item, {
       draggable: false,
+      autoPullStatus: null,
       selected: false,
       isGitRepo: false,
       style: 'idle',
@@ -238,6 +243,75 @@ describe('workspaceRow', () => {
   })
 })
 
+/**
+ * Auto-pull's passive marker (f-171). A failure is never an alert, so the glyph *and its tooltip*
+ * are the whole surface: the message is what tells the user why the branch isn't current.
+ */
+describe('the auto-pull badge', () => {
+  const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
+  const options = {
+    draggable: false as const,
+    selected: false,
+    isGitRepo: false,
+    style: 'idle' as const,
+    onSelect: vi.fn(),
+    onContextMenu: vi.fn(),
+    onAddWorktree: null,
+    isCreatingWorktree: false,
+  }
+
+  it('shows nothing when there is no status', () => {
+    const row = workspaceRow(item, { ...options, autoPullStatus: null })
+    expect(row.el.querySelector('.sidebar-auto-pull-badge')).toBeNull()
+  })
+
+  it('shows a spinning sync glyph while a pull runs', () => {
+    const row = workspaceRow(item, { ...options, autoPullStatus: { kind: 'inProgress' } })
+    const badge = row.el.querySelector('.sidebar-auto-pull-badge')
+    expect(badge?.classList.contains('codicon-sync')).toBe(true)
+    expect(badge?.classList.contains('codicon-modifier-spin')).toBe(true)
+    expect(badge?.classList.contains('sidebar-auto-pull-badge--failed')).toBe(false)
+  })
+
+  it("shows a warning carrying git's own message as the tooltip after a failure", () => {
+    const row = workspaceRow(item, {
+      ...options,
+      autoPullStatus: { kind: 'failed', message: 'Could not pull:\nfatal: refusing to merge' },
+    })
+    const badge = row.el.querySelector('.sidebar-auto-pull-badge')
+    expect(badge?.classList.contains('codicon-warning')).toBe(true)
+    expect(badge?.getAttribute('title')).toBe('Could not pull:\nfatal: refusing to merge')
+    expect(badge?.getAttribute('aria-label')).toBe('Auto-pull failed: Could not pull:\nfatal: refusing to merge')
+  })
+
+  // The two states have to be told apart at a glance, not merely both be "a glyph".
+  it('renders a different glyph for in progress and for failed', () => {
+    const running = workspaceRow(item, { ...options, autoPullStatus: { kind: 'inProgress' } })
+    const failed = workspaceRow(item, { ...options, autoPullStatus: { kind: 'failed', message: 'boom' } })
+    expect(running.el.querySelector('.sidebar-auto-pull-badge')!.className).not.toBe(
+      failed.el.querySelector('.sidebar-auto-pull-badge')!.className,
+    )
+  })
+
+  it('shows the badge on a worktree row too', () => {
+    const worktreeItem: SidebarItem = {
+      kind: 'worktree',
+      workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
+      id: 'a1',
+    }
+    const row = worktreeRow(worktreeItem, {
+      selected: false,
+      style: 'idle',
+      busy: false,
+      branch: null,
+      onSelect: vi.fn(),
+      onContextMenu: vi.fn(),
+      autoPullStatus: { kind: 'failed', message: 'boom' },
+    })
+    expect(row.el.querySelector('.sidebar-auto-pull-badge')?.getAttribute('title')).toBe('boom')
+  })
+})
+
 describe('worktreeRow', () => {
   // section 8: git-backed is the default, plain (`square.on.square`) is the exception.
   it('uses the git-branch codicon for a git-backed worktree', () => {
@@ -246,7 +320,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a', plainWorktree: false }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
     expect(row.el.textContent).toContain('fix-thing')
     expect(row.el.querySelector('.codicon-git-branch')).not.toBeNull()
     expect(row.el.querySelector('.codicon-files')).toBeNull()
@@ -262,7 +336,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
     expect(row.el.querySelector('.sidebar-name')?.textContent).toBe('fix-thing')
     expect(row.el.querySelector('.sidebar-row__secondary')).toBeNull()
   })
@@ -273,7 +347,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: 'renamed-branch', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: 'renamed-branch', onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
     expect(row.el.querySelector('.sidebar-name')?.textContent).toBe('renamed-branch')
     expect(row.el.querySelector('.sidebar-row__secondary')?.textContent).toBe('fix-thing')
   })
@@ -284,7 +358,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: 'fix-thing', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: 'fix-thing', onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
     expect(row.el.querySelector('.sidebar-name')?.textContent).toBe('fix-thing')
     expect(row.el.querySelector('.sidebar-row__secondary')).toBeNull()
   })
@@ -295,7 +369,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a', plainWorktree: true }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'attention', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = worktreeRow(item, { selected: false, style: 'attention', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
     expect(row.el.querySelector('.codicon-files')).not.toBeNull()
     expect(row.el.querySelector('.codicon-git-branch')).toBeNull()
     expect(row.el.querySelector('.name-attention')).not.toBeNull()
@@ -307,7 +381,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a', workStatus: 'workOnItLater' }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
     const badge = row.el.querySelector('.sidebar-work-status-badge')
     expect(badge).not.toBeNull()
     expect(badge?.classList.contains('sidebar-work-status-badge--workOnItLater')).toBe(true)
@@ -319,7 +393,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
     expect(row.el.getAttribute('tabindex')).toBe('0')
   })
 
@@ -330,7 +404,7 @@ describe('worktreeRow', () => {
       id: 'a1',
     }
     const onSelect = vi.fn()
-    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect, onContextMenu: vi.fn() })
+    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect, onContextMenu: vi.fn(), autoPullStatus: null })
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))
@@ -348,7 +422,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
 
     expect([...row.el.children].map((child) => child.className)).toEqual(['sidebar-row__main'])
     const main = row.el.querySelector('.sidebar-row__main')!

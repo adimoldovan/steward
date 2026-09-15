@@ -1,4 +1,5 @@
 import { h, onEnterOrSpace, onlyMouse, type View } from './dom.ts'
+import type { AutoPullStatus } from '../shared/autoPull.ts'
 import type { SidebarItem } from '../shared/sidebarItems.ts'
 import { WORK_STATUS_ICON, WORK_STATUS_LABEL, type NameStyle } from '../shared/status.ts'
 import type { WorkStatus } from '../shared/workspace.ts'
@@ -14,6 +15,28 @@ function workStatusBadge(status: WorkStatus | null): HTMLElement | null {
   return h('i', {
     class: `codicon codicon-${WORK_STATUS_ICON[status]} sidebar-work-status-badge sidebar-work-status-badge--${status}`,
     title: WORK_STATUS_LABEL[status],
+  })
+}
+
+/**
+ * Auto-pull's passive marker (f-171, `AutoPullStatusIndicator`), beside the name: a spinning sync
+ * glyph while a pull runs, a warning carrying git's own message in its tooltip after one fails, and
+ * nothing when idle. Never an alert — a persistently failing pull is surfaced here instead of
+ * leaving the user believing the branch is current.
+ */
+function autoPullBadge(status: AutoPullStatus | null): HTMLElement | null {
+  if (status === null) return null
+  if (status.kind === 'inProgress') {
+    return h('i', {
+      class: 'codicon codicon-sync codicon-modifier-spin sidebar-auto-pull-badge',
+      title: 'Auto-pulling this branch from origin…',
+      'aria-label': 'Auto-pull in progress',
+    })
+  }
+  return h('i', {
+    class: 'codicon codicon-warning sidebar-auto-pull-badge sidebar-auto-pull-badge--failed',
+    title: status.message,
+    'aria-label': `Auto-pull failed: ${status.message}`,
   })
 }
 
@@ -96,6 +119,8 @@ export interface WorkspaceRowOptions {
   /** While true, a spinner takes the button's place — Steward swaps in a `ProgressView`, not a
    *  disabled button. */
   isCreatingWorktree: boolean
+  /** This workspace's auto-pull state, or `null` for nothing to show. */
+  autoPullStatus: AutoPullStatus | null
 }
 
 export function workspaceRow(
@@ -117,6 +142,7 @@ export function workspaceRow(
       'div',
       { class: 'sidebar-row__main' },
       h('span', { class: `sidebar-name name-${options.style}` }, item.workspace.name),
+      autoPullBadge(options.autoPullStatus),
       workStatusBadge(item.workspace.workStatus),
       options.isGitRepo ? h('i', { class: 'codicon codicon-source-control sidebar-git-badge' }) : null,
       addWorktreeControl(options.isGitRepo, options.onAddWorktree, options.isCreatingWorktree),
@@ -135,6 +161,8 @@ export interface WorktreeRowOptions {
   /** A flow is in flight for this worktree — its archive's dirty check, or a permanent delete.
    *  A trailing spinner, matching the "+"'s: Steward swaps in a `ProgressView` the same way. */
   busy: boolean
+  /** This worktree's auto-pull state, or `null` for nothing to show. */
+  autoPullStatus: AutoPullStatus | null
   onSelect: () => void
   onContextMenu: (event: MouseEvent) => void
 }
@@ -160,6 +188,7 @@ export function worktreeRow(
       { class: 'sidebar-row__main' },
       h('i', { class: `codicon codicon-${icon} sidebar-row__icon` }),
       h('span', { class: `sidebar-name name-${options.style}` }, labels.primary),
+      autoPullBadge(options.autoPullStatus),
       workStatusBadge(item.workspace.workStatus),
       options.busy ? h('span', { class: 'sidebar-row-spinner', 'aria-hidden': 'true' }) : null,
     ),

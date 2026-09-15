@@ -167,6 +167,16 @@
 
 /* Tints port `workStatusTint` (`WorkspaceListView.swift`): orange for the author wait, blue for the
    CI wait, gray for the parked-for-later status. */
+/* Auto-pull's passive marker (f-171): beside the name, never pushed to the trailing edge like the
+   row spinners — Steward's indicator sits in the same `HStack` as the name. */
+.sidebar-auto-pull-badge {
+  flex: none;
+}
+
+.sidebar-auto-pull-badge--failed {
+  color: var(--vscode-charts-yellow, gold);
+}
+
 .sidebar-work-status-badge {
   flex: none;
 }

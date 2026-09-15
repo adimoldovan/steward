@@ -65,6 +65,8 @@ function stubApi(workspaces: Workspace[]): StewardXApi {
       gitRepos: () => Promise.resolve([]),
       branches: () => Promise.resolve({}),
       onBranchesChanged: () => () => {},
+      activated: () => {},
+      onAutoPullChanged: () => () => {},
       mutate: (mutation: Mutation) => {
         harness.mutations.push(mutation)
         return Promise.resolve({ outcome: 'written' as const })

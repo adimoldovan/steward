@@ -90,7 +90,11 @@ describe('pullBranch', () => {
 
     const outcome = await pullBranch('/repo')
 
-    expect(outcome).toEqual({ ok: false, message: 'Nothing to pull: the current branch has no upstream configured.' })
+    expect(outcome).toEqual({
+      ok: false,
+      skipped: true,
+      message: 'Nothing to pull: the current branch has no upstream configured.',
+    })
     // MUTATION: running `pull` regardless of the preflight result stays green under any real-git
     // outcome test on a repo where `pull --ff-only` happens to also fail — only counting calls (or
     // asserting the exact skip message) pins that `pull` never ran at all.

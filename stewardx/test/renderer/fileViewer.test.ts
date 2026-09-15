@@ -168,6 +168,8 @@ function open(options: Options = {}): Harness {
       gitRepos: () => Promise.resolve([]),
       branches: () => Promise.resolve({}),
       onBranchesChanged: () => () => {},
+      activated: () => {},
+      onAutoPullChanged: () => () => {},
       mutate: () => Promise.resolve({ outcome: 'refused' }),
       confirmRemove: () => Promise.resolve(false),
       onSelect: () => () => {},

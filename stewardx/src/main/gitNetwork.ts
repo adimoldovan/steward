@@ -50,7 +50,8 @@ export async function pullBranch(repo: string, workspaceRoot: string = repo): Pr
     attributedToOptions(repo, workspaceRoot),
   )
   if (preflight.status !== 0) {
-    return { ok: false, message: 'Nothing to pull: the current branch has no upstream configured.' }
+    // `skipped` is set here and nowhere else (P6-R47): the auto-pull reads it as "nothing to show".
+    return { ok: false, skipped: true, message: 'Nothing to pull: the current branch has no upstream configured.' }
   }
   return runNetwork([...LOW_SPEED_ARGS, 'pull', '--ff-only'], 'Could not pull', repo, workspaceRoot)
 }

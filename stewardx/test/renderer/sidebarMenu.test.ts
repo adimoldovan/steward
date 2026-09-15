@@ -88,6 +88,8 @@ function stubApi(
       gitRepos: () => Promise.resolve([...gitRepoIDs]),
       branches: () => Promise.resolve(branches),
       onBranchesChanged: () => () => {},
+      activated: () => {},
+      onAutoPullChanged: () => () => {},
       mutate: (mutation: Mutation) => {
         spies.mutations.push(mutation)
         return Promise.resolve(spies.outcome)

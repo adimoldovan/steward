@@ -54,6 +54,8 @@ function stubApi(): StewardXApi {
       gitRepos: () => Promise.resolve([]),
       branches: () => Promise.resolve({}),
       onBranchesChanged: () => () => {},
+      activated: () => {},
+      onAutoPullChanged: () => () => {},
       mutate: () => Promise.resolve({ outcome: 'written' as const }),
       confirmRemove: () => Promise.resolve(false),
       onSelect: () => () => {},

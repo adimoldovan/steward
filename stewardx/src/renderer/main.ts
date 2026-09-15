@@ -61,6 +61,9 @@ let selectedWorkspace: Workspace | null = null
 const sidebar = new SidebarView((workspace) => {
   selectedWorkspace = workspace
   columns.show(workspace)
+  // Selecting a workspace makes it active: auto-pull's selection trigger (f-103). Main keeps the id
+  // as the last activated one, so its foreground trigger has something to replay.
+  if (workspace !== null) window.stewardx.workspaces.activated(workspace.id)
 }, gitRepoIDs)
 
 window.stewardx.menu.on('menu:openSettings', () => sidebar.openSettingsForSelected())

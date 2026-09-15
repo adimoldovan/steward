@@ -137,6 +137,8 @@ function stubApi(stubs: Stubs): StewardXApi {
         }).then(() => stubs.gitRepoIDs),
       branches: () => Promise.resolve({}),
       onBranchesChanged: () => () => {},
+      activated: () => {},
+      onAutoPullChanged: () => () => {},
       mutate: () => Promise.resolve({ outcome: 'refused' }),
       confirmRemove: () => Promise.resolve(false),
       onSelect: () => () => {},

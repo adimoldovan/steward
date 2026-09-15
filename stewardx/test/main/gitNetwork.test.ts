@@ -135,7 +135,11 @@ describe('pullBranch', () => {
 
     const outcome = await pullBranch(repo)
 
-    expect(outcome).toEqual({ ok: false, message: 'Nothing to pull: the current branch has no upstream configured.' })
+    expect(outcome).toEqual({
+      ok: false,
+      skipped: true,
+      message: 'Nothing to pull: the current branch has no upstream configured.',
+    })
     // Nothing ran that could have moved HEAD.
     expect(revParse('HEAD')).toBe(before)
   })
@@ -152,6 +156,9 @@ describe('pullBranch', () => {
       expect(outcome.message.startsWith('Could not pull:\n')).toBe(true)
       // Distinguishes this from the no-upstream skip path, which never reaches git at all.
       expect(outcome.message).not.toContain('Nothing to pull')
+      // P6-R47: `skipped` comes only from the preflight. A pull that ran and was refused is a
+      // failure, and the auto-pull must light its glyph rather than read it as nothing to show.
+      expect(outcome.skipped).toBeUndefined()
     }
   })
 })

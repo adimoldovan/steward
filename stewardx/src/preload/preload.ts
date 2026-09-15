@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import type { ActivityEntry } from '../shared/activityLog.ts'
+import type { AutoPullStatusMap } from '../shared/autoPull.ts'
 import type { PaletteFileMatch } from '../shared/commandPalette.ts'
 import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
 import type { CreateOutcome, RenameOutcome } from '../shared/fileOperations.ts'
@@ -60,6 +61,16 @@ const api = {
       }
       ipcRenderer.on('workspaces:select', listener)
       return () => ipcRenderer.removeListener('workspaces:select', listener)
+    },
+    /** The selected workspace became active — auto-pull's selection trigger (f-103). A send: the
+     *  renderer wants no answer, and the pull's only result is the status push below. */
+    activated: (id: string): void => ipcRenderer.send('workspaces:activated', id),
+    /** The whole auto-pull status map, pushed whenever it changes — a missing id means nothing to
+     *  show. One payload for every workspace, the way `worktrees:state` pushes the flows' state. */
+    onAutoPullChanged: (cb: (statuses: AutoPullStatusMap) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, statuses: AutoPullStatusMap): void => cb(statuses)
+      ipcRenderer.on('autoPull:state', listener)
+      return () => ipcRenderer.removeListener('autoPull:state', listener)
     },
     /** A fresh branch map, pushed whenever the cache's refresh actually changes something — never
      *  for the answer already loaded, which `branches()` above reads directly. */

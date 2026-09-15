@@ -37,6 +37,8 @@ function workspace(commands: WorkspaceCommand[]): Workspace {
 
 interface Harness {
   writes: Array<{ key: string; data: string }>
+  /** Every id `workspaces.activated` was called with — auto-pull's selection trigger. */
+  activated: string[]
   /** `menu.on`'s registrations, so a test can fire a menu item the way the main process would. */
   menu: Map<string, (checked: boolean) => void>
 }
@@ -44,7 +46,7 @@ interface Harness {
 let harness: Harness
 
 function stubApi(ws: Workspace): StewardXApi {
-  harness = { writes: [], menu: new Map() }
+  harness = { writes: [], activated: [], menu: new Map() }
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
@@ -57,6 +59,8 @@ function stubApi(ws: Workspace): StewardXApi {
       gitRepos: () => Promise.resolve([]),
       branches: () => Promise.resolve({}),
       onBranchesChanged: () => () => {},
+      activated: (id) => harness.activated.push(id),
+      onAutoPullChanged: () => () => {},
       mutate: () => Promise.resolve({ outcome: 'written' as const }),
       confirmRemove: () => Promise.resolve(false),
       onSelect: () => () => {},
@@ -185,6 +189,14 @@ describe('main.ts wiring', () => {
     press({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true })
 
     expect(harness.writes).toEqual([{ key: sessionKey('ws-1', 'shell'), data: "( cd '/code/steward' && make build )\n" }])
+  }, 20_000)
+
+  // Auto-pull's selection trigger (f-103, §2c): nothing else in the renderer's selection path
+  // reaches main, so a click that does not report the id leaves the whole feature with one trigger.
+  it('reports the selected workspace to main as activated', async () => {
+    await boot(workspace([]))
+
+    expect(harness.activated).toEqual(['ws-1'])
   }, 20_000)
 
   // MUTATION: reverting the ⌘K listener to `!event.metaKey || event.key.toLowerCase() !== 'k'`

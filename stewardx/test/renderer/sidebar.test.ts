@@ -4,6 +4,7 @@ import { isOverlayOpen } from '../../src/renderer/overlay.ts'
 import { SidebarView } from '../../src/renderer/sidebar.ts'
 import type { MenuChannel } from '../../src/shared/menu.ts'
 import type { TerminalState } from '../../src/shared/session.ts'
+import type { AutoPullStatusMap } from '../../src/shared/autoPull.ts'
 import type { BranchMap } from '../../src/shared/worktreeBranches.ts'
 import type { ExistingWorktreesResult } from '../../src/shared/gitWorktree.ts'
 import type { NewWorktreeSource, WorktreeFlowsState } from '../../src/shared/worktreeFlows.ts'
@@ -19,6 +20,9 @@ function tick(): Promise<void> {
 const menuHandlers = new Map<MenuChannel, Set<(checked: boolean) => void>>()
 const stateHandlers = new Set<(state: TerminalState) => void>()
 const worktreeStateHandlers = new Set<(state: WorktreeFlowsState) => void>()
+const autoPullHandlers = new Set<(statuses: AutoPullStatusMap) => void>()
+/** Every id the sidebar reported as activated, in order — auto-pull's selection trigger. */
+const activatedIDs: string[] = []
 /** Every store `newSidebar` builds, disposed in `afterEach` regardless of whether the test disposed its sidebar. */
 const gitRepoStores: GitRepoIDStore[] = []
 
@@ -31,6 +35,11 @@ function emptyWorktreeFlowsState(): WorktreeFlowsState {
     errors: [],
     confirmingDirtyArchive: null,
   }
+}
+
+/** Pushes an `autoPull:state` payload to every `SidebarView` currently subscribed. */
+function pushAutoPullState(statuses: AutoPullStatusMap): void {
+  for (const handler of [...autoPullHandlers]) handler(statuses)
 }
 
 /** Pushes a `worktrees:state` payload to every `SidebarView` currently subscribed. */
@@ -116,6 +125,11 @@ function stubApi(overrides: {
       gitRepos: overrides.gitRepos ?? (() => Promise.resolve([])),
       branches: overrides.branches ?? (() => Promise.resolve({})),
       onBranchesChanged: () => () => {},
+      activated: (id: string) => activatedIDs.push(id),
+      onAutoPullChanged: (cb: (statuses: AutoPullStatusMap) => void) => {
+        autoPullHandlers.add(cb)
+        return () => autoPullHandlers.delete(cb)
+      },
       mutate: overrides.mutate ?? (() => Promise.resolve({ outcome: 'refused' })),
       confirmRemove: () => Promise.resolve(false),
       onChanged: overrides.onChanged ?? (() => () => {}),
@@ -224,6 +238,8 @@ beforeEach(() => {
   menuHandlers.clear()
   stateHandlers.clear()
   worktreeStateHandlers.clear()
+  autoPullHandlers.clear()
+  activatedIDs.length = 0
 })
 
 afterEach(() => {
@@ -1729,6 +1745,59 @@ describe('the worktree row spinner', () => {
 
     pushWorktreeState({ removingIDs: [] })
     expect(spinningRows(sidebar)).toEqual([])
+    sidebar.dispose()
+  })
+})
+
+/**
+ * Auto-pull's glyph (f-171, §2d). Same `rowKey` rule as the spinners above: the reconcile reuses a
+ * row whose key is unchanged, so a status only `buildRow` reads would never appear — and a *changed
+ * failure message* would keep showing the stale tooltip, which is the only thing that says why the
+ * branch isn't current.
+ */
+describe('the auto-pull glyph', () => {
+  const fixture = [
+    workspace({ id: 'a', name: 'steward' }),
+    workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
+  ]
+
+  async function open(): Promise<SidebarView> {
+    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
+    const sidebar = newSidebar()
+    await sidebar.ready
+    return sidebar
+  }
+
+  function badges(sidebar: SidebarView): Array<{ row: string; title: string }> {
+    return [...sidebar.el.querySelectorAll('.sidebar-auto-pull-badge')].map((el) => ({
+      row: el.closest('.sidebar-row')?.querySelector('.sidebar-name')?.textContent ?? '',
+      title: el.getAttribute('title') ?? '',
+    }))
+  }
+
+  it('appears on the named row only, changes with the message, and clears', async () => {
+    const sidebar = await open()
+    expect(badges(sidebar)).toEqual([])
+
+    pushAutoPullState({ a1: { kind: 'failed', message: 'first failure' } })
+    expect(badges(sidebar)).toEqual([{ row: 'fix', title: 'first failure' }])
+
+    pushAutoPullState({ a1: { kind: 'failed', message: 'second failure' } })
+    expect(badges(sidebar)).toEqual([{ row: 'fix', title: 'second failure' }])
+
+    pushAutoPullState({})
+    expect(badges(sidebar)).toEqual([])
+    sidebar.dispose()
+  })
+
+  it('shows the in-progress glyph on a workspace row while its pull runs', async () => {
+    const sidebar = await open()
+
+    pushAutoPullState({ a: { kind: 'inProgress' } })
+
+    const badge = sidebar.el.querySelector('.sidebar-auto-pull-badge')
+    expect(badge?.classList.contains('codicon-sync')).toBe(true)
+    expect(badge?.closest('.sidebar-row')?.querySelector('.sidebar-name')?.textContent).toBe('steward')
     sidebar.dispose()
   })
 })

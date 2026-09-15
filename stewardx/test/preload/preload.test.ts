@@ -164,6 +164,7 @@ const sendCases: ReadonlyArray<[string, string, () => void]> = [
   ['external.openInVSCode', 'external:openInVSCode', () => api.external.openInVSCode('w')],
   ['external.openInITerm', 'external:openInITerm', () => api.external.openInITerm('w')],
   ['external.openOnGitHub', 'external:openOnGitHub', () => api.external.openOnGitHub('w')],
+  ['workspaces.activated', 'workspaces:activated', () => api.workspaces.activated('w')],
   ['worktrees.advanceDirtyArchive', 'worktrees:advanceDirtyArchive', () => api.worktrees.advanceDirtyArchive()],
   ['worktrees.dismissError', 'worktrees:dismissError', () => api.worktrees.dismissError()],
 ]
@@ -189,6 +190,7 @@ const onCases: ReadonlyArray<[string, string, () => () => void]> = [
   ['workspaces.onChanged', 'config:changed', () => api.workspaces.onChanged(() => {})],
   ['workspaces.onSelect', 'workspaces:select', () => api.workspaces.onSelect(() => {})],
   ['workspaces.onBranchesChanged', 'branches:changed', () => api.workspaces.onBranchesChanged(() => {})],
+  ['workspaces.onAutoPullChanged', 'autoPull:state', () => api.workspaces.onAutoPullChanged(() => {})],
   ['worktrees.onStateChanged', 'worktrees:state', () => api.worktrees.onStateChanged(() => {})],
   ['terminals.onData', 'terminals:data', () => api.terminals.onData(() => {})],
   ['terminals.onExit', 'terminals:exit', () => api.terminals.onExit(() => {})],

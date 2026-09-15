@@ -63,6 +63,7 @@ import type { SpawnPty } from './pty.ts'
 import { showOpenDialogIn } from './dialog.ts'
 import { RefreshOnActivation } from './refreshOnActivation.ts'
 import { SessionManager } from './sessions.ts'
+import { AutoPullCoordinator } from './autoPull.ts'
 import { WorktreeBranchWatcher } from './worktreeBranchWatcher.ts'
 import type { BranchMap } from '../shared/worktreeBranches.ts'
 import { registerWorktreeHandlers, runArchivePurge } from './worktrees.ts'
@@ -239,6 +240,27 @@ export function registerHandlers(
   // The launch half of the archive auto-purge; the foreground half rides the refresher below.
   void runArchivePurge(worktreeFlows)
 
+  // Auto-pull on activate (f-103/f-171). The policy is `autoPull.ts`; what's bound here is the real
+  // pull, the workspace lookup and the one git-repository predicate. Its two triggers are the
+  // `workspaces:activated` send below and the foreground refresher that follows.
+  const autoPull = new AutoPullCoordinator({
+    home: homedir(),
+    workspace: async (id) => {
+      const result = await readWorkspaces()
+      return result.ok ? (result.workspaces.find((candidate) => candidate.id === id) ?? null) : null
+    },
+    gitRepoIDs: () => readGitRepoIDs(),
+    // Queued like the manual `git:pull`: an unqueued pull would contend with a worktree add or a
+    // stage on the same `.git/index.lock`.
+    pull: (repo) => gitQueue.run(() => pullBranch(repo)),
+    onDidPull: () => void refreshBranches(),
+  })
+  autoPull.onChange(() => broadcast('autoPull:state', autoPull.statuses))
+  // A send, not an invoke: the renderer's selection callback wants no answer.
+  ipcMain.on('workspaces:activated', (_event, id: unknown) => {
+    if (typeof id === 'string') void autoPull.activate(id)
+  })
+
   // The app's return to the foreground, at the Activity pane's own 60s throttle (previously a
   // second, identical `RefreshOnActivation` in `main.ts`, merged here): `browser-window-focus`/
   // `-blur` fire per window; `RefreshOnActivation` turns that into one whole-app inactive→active
@@ -249,6 +271,7 @@ export function registerHandlers(
     void refreshBranches()
     broadcast('activity:refresh')
     void runArchivePurge(worktreeFlows)
+    void autoPull.activateLast()
   })
   app.on('browser-window-focus', () => foregroundRefresh.windowFocused())
   app.on('browser-window-blur', () => foregroundRefresh.windowBlurred())
@@ -294,6 +317,13 @@ export function registerHandlers(
   // worktree added or removed changes what `scanTargets` scans, and its own row's branch has to be
   // there the first time it renders, not after the next unrelated tick.
   onConfigChanged(() => void refreshBranches())
+  // Auto-pull's two per-workspace maps, pruned on any list change rather than at the delete sites:
+  // the throttle clock has no other way to lose a deleted workspace's entry.
+  onConfigChanged(() => {
+    void readWorkspaces().then((result) => {
+      if (result.ok) autoPull.prune(new Set(result.workspaces.map((workspace) => workspace.id)))
+    })
+  })
   ipcMain.handle('uiState:collapsedGroups', () => readCollapsedGroups())
   ipcMain.handle('uiState:setCollapsedGroups', (_event, names: unknown) =>
     writeCollapsedGroups(Array.isArray(names) ? names.filter((name): name is string => typeof name === 'string') : []),

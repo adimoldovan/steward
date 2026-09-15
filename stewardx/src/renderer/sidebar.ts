@@ -26,6 +26,7 @@ import { neighbor, type Direction } from '../shared/navigation.ts'
 import type { TerminalState } from '../shared/session.ts'
 import { nameStyle } from '../shared/status.ts'
 import { EMPTY_BRANCH_MAP, type BranchMap } from '../shared/worktreeBranches.ts'
+import type { AutoPullStatusMap } from '../shared/autoPull.ts'
 import {
   autoPullsOnActivate,
   commandList,
@@ -94,6 +95,8 @@ export class SidebarView implements View {
    * first can resolve last (Task 4 review). */
   private loadGeneration = 0
   private closeOverlay: (() => void) | null = null
+  /** Auto-pull's per-workspace status (f-171), pushed whole by `workspaces.onAutoPullChanged`. */
+  private autoPullStatuses: AutoPullStatusMap = {}
   /** Mirrors `WorktreeFlowsState.creatingParentIDs`, pushed by `worktrees.onStateChanged`. */
   private creatingWorktreeParentIDs: ReadonlySet<string> = EMPTY_SET
   /** Mirrors `WorktreeFlowsState.archivingIDs`/`removingIDs` — keyed by the worktree's own id,
@@ -140,6 +143,10 @@ export class SidebarView implements View {
       window.stewardx.terminals.onState(this.onTerminalState),
       window.stewardx.workspaces.onChanged(() => void this.load()),
       window.stewardx.workspaces.onSelect((id) => void this.selectFromMain(id)),
+      window.stewardx.workspaces.onAutoPullChanged((statuses) => {
+        this.autoPullStatuses = statuses
+        this.rebuild()
+      }),
       gitRepos.subscribe((ids) => {
         this.gitRepoIDs = ids
         this.rebuild()
@@ -285,6 +292,9 @@ export class SidebarView implements View {
       this.gitRepoIDs.has(item.id),
       this.canDrag(),
       this.branches[item.id] ?? null,
+      // The auto-pull glyph, message included: a failure whose message changed is a different
+      // tooltip, and a key that stopped at the kind would keep showing the stale one.
+      this.autoPullStatuses[item.id] ?? null,
       // The "+"'s presence and the spinner (§4.2): miss either and a state push the key can't see
       // never re-renders the row.
       item.kind === 'workspace' && this.canMutate && this.canAddWorktree(item.workspace),
@@ -336,6 +346,7 @@ export class SidebarView implements View {
               ? (shiftHeld) => this.onAddWorktreeClick(item.workspace, shiftHeld)
               : null,
           isCreatingWorktree: this.creatingWorktreeParentIDs.has(item.id),
+          autoPullStatus: this.autoPullStatuses[item.id] ?? null,
         })
       : worktreeRow(item, {
           selected,
@@ -344,6 +355,7 @@ export class SidebarView implements View {
           onContextMenu,
           branch: this.branches[item.id] ?? null,
           busy: this.isWorktreeBusy(item.id),
+          autoPullStatus: this.autoPullStatuses[item.id] ?? null,
         })
   }
 
