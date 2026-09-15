@@ -50,8 +50,9 @@ export function runGit(args: readonly string[], cwd: string, options: RunGitOpti
   const startedAt = Date.now()
   const directory = options.attributedTo ?? cwd
   // Started beside the spawn, never awaited here: `activityKey` can hang on a dead mount, and
-  // waiting for it before spawning would gate every git command on that same stat. It resolves
-  // well before git does on the common case (a cache hit) and no later than git on a cold one.
+  // waiting for it before spawning would gate every git command on that same stat. The handlers
+  // below await it instead, so `await runGit(...)` still guarantees the entry is logged by the
+  // time it returns.
   const keyPromise = activityKey(directory)
   return new Promise((resolve) => {
     const child = spawn(GIT, [...args], {
@@ -79,12 +80,16 @@ export function runGit(args: readonly string[], cwd: string, options: RunGitOpti
       clearTimeout(timer)
       const stdout = Buffer.concat(stdoutChunks)
       const stderr = Buffer.concat(stderrChunks)
-      // `await runGit(...)` must still guarantee the entry is in the log when it returns, so the
-      // key is awaited here rather than left as a floating promise — `resolve` waits on it too.
-      void keyPromise.then((key) => {
-        recordGitRun({ args, directory, startedAt, status: null, timedOut: false, stdout, stderr, launchErrorMessage: error.message }, key)
-        resolve({ status: null, stdout, stderr, timedOut: false })
-      })
+      // `resolve` runs in a `finally` so a throw out of `recordGitRun` (or a rejection out of
+      // `keyPromise`) still settles the caller instead of hanging it forever.
+      const finish = (key: string): void => {
+        try {
+          recordGitRun({ args, directory, startedAt, status: null, timedOut: false, stdout, stderr, launchErrorMessage: error.message }, key)
+        } finally {
+          resolve({ status: null, stdout, stderr, timedOut: false })
+        }
+      }
+      void keyPromise.then(finish, () => finish(directory))
     })
 
     child.on('close', (code) => {
@@ -93,10 +98,14 @@ export function runGit(args: readonly string[], cwd: string, options: RunGitOpti
       clearTimeout(timer)
       const stdout = Buffer.concat(stdoutChunks)
       const stderr = Buffer.concat(stderrChunks)
-      void keyPromise.then((key) => {
-        recordGitRun({ args, directory, startedAt, status: code, timedOut, stdout, stderr, launchErrorMessage: '' }, key)
-        resolve({ status: code, stdout, stderr, timedOut })
-      })
+      const finish = (key: string): void => {
+        try {
+          recordGitRun({ args, directory, startedAt, status: code, timedOut, stdout, stderr, launchErrorMessage: '' }, key)
+        } finally {
+          resolve({ status: code, stdout, stderr, timedOut })
+        }
+      }
+      void keyPromise.then(finish, () => finish(directory))
     })
   })
 }

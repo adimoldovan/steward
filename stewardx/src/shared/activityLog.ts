@@ -18,7 +18,7 @@ export interface ActivityEntry {
   readonly outcome: ActivityOutcome
   /** Truncated and redacted; empty for a timeout, the launch error's message for a launch failure. */
   readonly output: string
-  /** How many consecutive clean runs of this exact command this row stands for; 1 for a single run. */
+  /** How many clean runs of this exact command this row stands for; 1 for a single run. */
   readonly repeats: number
 }
 

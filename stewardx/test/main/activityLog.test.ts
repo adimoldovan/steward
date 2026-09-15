@@ -137,9 +137,26 @@ describe('ActivityLog coalescing of repeated clean commands', () => {
     expect(merged!.output).toBe('third')
   })
 
-  // MUTATION (drop the `!isFailure(entry.outcome)` guard on the incoming entry): a failing run
-  // recorded between two clean ones would then merge into the clean row instead of standing on
-  // its own, and this is the assertion that catches it.
+  // Arrival order is not start order: a slow, earlier run can land after a faster, later one. The
+  // merge must keep the actually-newer run's fields rather than whichever just arrived, or a
+  // late-arriving but chronologically older run would drag the row's timestamp backwards.
+  it('a merge keeps the newer run\'s fields even when the older run arrives second', () => {
+    const log = new ActivityLog()
+    log.record(entry({ id: 'first', startedAt: 5, durationMs: 50, output: 'first' }), 'dir')
+    log.record(entry({ id: 'second', startedAt: 2, durationMs: 20, output: 'second' }), 'dir')
+
+    const entries = log.entries('dir')
+    expect(entries).toHaveLength(1)
+    const [merged] = entries
+    expect(merged!.id).toBe('first')
+    expect(merged!.repeats).toBe(2)
+    expect(merged!.startedAt).toBe(5)
+    expect(merged!.durationMs).toBe(50)
+    expect(merged!.output).toBe('first')
+  })
+
+  // A failing run recorded between two clean ones must stand on its own row rather than merging
+  // into the clean one — a transient red must never be swallowed by the green runs around it.
   it('a failing run of the same command produces its own entry and does not change the clean row\'s repeats', () => {
     const log = new ActivityLog()
     log.record(entry({ id: 'clean1', startedAt: 1 }), 'dir')
@@ -154,6 +171,10 @@ describe('ActivityLog coalescing of repeated clean commands', () => {
     const failRow = entries.find((candidate) => isFailure(candidate.outcome))
     expect(failRow!.id).toBe('fail1')
     expect(failRow!.repeats).toBe(1)
+    // Newest first: the merged clean row's startedAt (3, from clean2) sorts ahead of the
+    // failure's (2) — pinning that the merge re-inserts at the newer entry's chronological
+    // position rather than staying put at the row it replaced.
+    expect(entries.map((candidate) => candidate.id)).toEqual(['clean1', 'fail1'])
   })
 
   it('two identical failures stay two entries', () => {

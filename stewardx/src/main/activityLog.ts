@@ -79,13 +79,18 @@ export class ActivityLog {
     // own row instead of being swallowed by the green runs around it.
     let toInsert = entry
     if (!isFailure(entry.outcome)) {
-      const existingIndex = ring.findIndex((candidate) => candidate.command === entry.command && !isFailure(candidate.outcome))
-      if (existingIndex !== -1) {
-        const existing = ring[existingIndex]!
-        ring.splice(existingIndex, 1)
-        // The existing row's `id` survives the merge — it's the pane's per-row disclosure key, and
+      const previousIndex = ring.findIndex((candidate) => candidate.command === entry.command && !isFailure(candidate.outcome))
+      if (previousIndex !== -1) {
+        const previous = ring[previousIndex]!
+        ring.splice(previousIndex, 1)
+        // Arrival order is not start order (see the insert-by-start-time comment below), so the
+        // merge takes whichever of the two actually started later, not whichever just arrived —
+        // otherwise a slow, earlier run landing second could drag the row's timestamp backwards
+        // and discard the newer run's own duration and output.
+        const newer = entry.startedAt >= previous.startedAt ? entry : previous
+        // The previous row's `id` survives the merge — it's the pane's per-row disclosure key, and
         // handing out a fresh one every repeat would collapse an expanded row on the next tick.
-        toInsert = { ...entry, id: existing.id, repeats: existing.repeats + 1 }
+        toInsert = { ...newer, id: previous.id, repeats: previous.repeats + 1 }
       }
     }
 
