@@ -7,14 +7,17 @@
 // launches and on none that a person starts by hand, so requiring it in the command line is what tells
 // the two apart. The Electron helpers (gpu/utility/renderer) don't carry that loader argument
 // themselves, so they're matched by having a launched main process as their `ppid` instead. A live e2e
-// run's Electron still has a live Playwright process as its parent; an orphan's parent is gone or isn't
-// Playwright, which is what tells the two apart on a machine running more than one e2e run at once.
+// run's Electron still has, as its parent, a worker under this checkout's own
+// node_modules/playwright/; an orphan's parent is gone or is something else, which is what tells the
+// two apart on a machine running more than one e2e run at once.
 import { execFileSync } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const stewardxRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 export const ownElectronPrefix = join(stewardxRoot, 'node_modules', 'electron', 'dist', 'Electron.app') + '/'
+export const ownPlaywrightPrefix = join(stewardxRoot, 'node_modules', 'playwright') + '/'
 const PLAYWRIGHT_MARKER = 'playwright-core'
 
 export function parseProcessLine(line) {
@@ -32,14 +35,14 @@ function listProcesses() {
 }
 
 /** This project's own orphaned e2e Electron processes: matched main processes whose Playwright parent is gone, plus any process — a helper — parented by one of them. */
-export function selectOwnE2EOrphans(processes, prefix, ownPid) {
+export function selectOwnE2EOrphans(processes, electronPrefix, playwrightPrefix, ownPid) {
   const byPid = new Map(processes.map((process_) => [process_.pid, process_]))
   const launchedPids = new Set(
     processes
-      .filter((process_) => process_.pid !== ownPid && process_.command.startsWith(prefix) && process_.command.includes(PLAYWRIGHT_MARKER))
+      .filter((process_) => process_.pid !== ownPid && process_.command.startsWith(electronPrefix) && process_.command.includes(PLAYWRIGHT_MARKER))
       .filter((process_) => {
         const parent = byPid.get(process_.ppid)
-        return parent === undefined || !parent.command.includes('playwright')
+        return parent === undefined || !parent.command.includes(playwrightPrefix)
       })
       .map((process_) => process_.pid),
   )
@@ -47,7 +50,7 @@ export function selectOwnE2EOrphans(processes, prefix, ownPid) {
 }
 
 function main() {
-  const orphans = selectOwnE2EOrphans(listProcesses(), ownElectronPrefix, process.pid)
+  const orphans = selectOwnE2EOrphans(listProcesses(), ownElectronPrefix, ownPlaywrightPrefix, process.pid)
 
   if (orphans.length === 0) {
     console.log('sweep-electron-orphans: none found')
@@ -63,4 +66,13 @@ function main() {
   }
 }
 
-if (import.meta.main) main()
+function invokedDirectly() {
+  if (process.argv[1] === undefined) return false
+  try {
+    return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)
+  } catch {
+    return false
+  }
+}
+
+if (invokedDirectly()) main()
