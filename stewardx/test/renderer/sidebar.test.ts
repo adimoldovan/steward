@@ -70,6 +70,11 @@ function stubApi(overrides: {
 }): StewardXApi {
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
+    home: '/Users/test',
+    dialog: {
+      chooseFolder: () => Promise.resolve(null),
+      chooseTextFile: () => Promise.resolve(null),
+    },
     workspaces: {
       read: overrides.read ?? (() => Promise.resolve({ ok: true, workspaces: [] })),
       gitRepos: overrides.gitRepos ?? (() => Promise.resolve([])),

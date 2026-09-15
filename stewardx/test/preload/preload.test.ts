@@ -65,9 +65,20 @@ describe('preload bridge', () => {
     expect(exposedName).toBe('stewardx')
     expect(api).toBeDefined()
   })
+
+  // MUTATION: fetching `home` through an IPC round trip instead of a constant read at preload time
+  // would make this `undefined` (the mocked `ipcRenderer.invoke` never resolves synchronously) —
+  // it must not be an IPC handler for a value that never changes.
+  it('exposes home as a constant, not an IPC call', () => {
+    expect(typeof api.home).toBe('string')
+    expect(api.home.length).toBeGreaterThan(0)
+    expect(invoked.some((call) => call.channel.toLowerCase().includes('home'))).toBe(false)
+  })
 })
 
 const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
+  ['dialog.chooseFolder', 'dialog:chooseFolder', () => api.dialog.chooseFolder('/tmp')],
+  ['dialog.chooseTextFile', 'dialog:chooseTextFile', () => api.dialog.chooseTextFile()],
   ['workspaces.read', 'workspaces:read', () => api.workspaces.read()],
   ['workspaces.gitRepos', 'workspaces:gitRepos', () => api.workspaces.gitRepos()],
   ['workspaces.mutate', 'workspaces:mutate', () => api.workspaces.mutate({ op: 'archive', id: 'w' })],

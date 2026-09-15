@@ -1,0 +1,196 @@
+.new-worktree-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.new-worktree-sheet__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 560px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 64px);
+  padding: 16px;
+  color: var(--vscode-foreground);
+  background: var(--vscode-sideBar-background);
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.new-worktree-sheet__title {
+  font-weight: 600;
+}
+
+.new-worktree-sheet__subtitle {
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.new-worktree-sheet__label {
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.new-worktree-sheet__folder-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.new-worktree-sheet__field-row {
+  display: flex;
+  gap: 6px;
+}
+
+.new-worktree-sheet__field {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: 4px;
+}
+
+.new-worktree-sheet__choose,
+.new-worktree-sheet__suggest,
+.new-worktree-sheet__retry {
+  padding: 4px 10px;
+  color: var(--vscode-foreground);
+  background: var(--vscode-button-secondaryBackground);
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.new-worktree-sheet__tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.new-worktree-sheet__tab {
+  flex: 1;
+  padding: 4px 0;
+  color: var(--vscode-foreground);
+  text-align: center;
+  cursor: pointer;
+  background: var(--vscode-button-secondaryBackground);
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+}
+
+.new-worktree-sheet__tab--active {
+  background: var(--vscode-list-activeSelectionBackground);
+}
+
+.new-worktree-sheet__content {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 220px;
+}
+
+.new-worktree-sheet__tab-content {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.new-worktree-sheet__hint {
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.new-worktree-sheet__error {
+  font-size: 12px;
+  color: var(--vscode-errorForeground, #e06c75);
+}
+
+.new-worktree-sheet__textarea {
+  min-height: 120px;
+  padding: 6px;
+  font-family: var(--vscode-editor-font-family, monospace);
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+  border-radius: 4px;
+  resize: vertical;
+}
+
+.new-worktree-sheet__prompt-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.new-worktree-sheet__existing-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.new-worktree-sheet__existing-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.new-worktree-sheet__existing-row--selected {
+  background: var(--vscode-list-activeSelectionBackground);
+}
+
+.new-worktree-sheet__existing-branch {
+  font-weight: 500;
+}
+
+.new-worktree-sheet__existing-path {
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.new-worktree-sheet__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--vscode-panel-border);
+}
+
+.new-worktree-sheet__cancel,
+.new-worktree-sheet__confirm {
+  padding: 5px 14px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.new-worktree-sheet__cancel {
+  color: var(--vscode-foreground);
+  background: var(--vscode-button-secondaryBackground);
+  border: 1px solid var(--vscode-panel-border);
+}
+
+.new-worktree-sheet__confirm {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: none;
+}
+
+.new-worktree-sheet__confirm:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

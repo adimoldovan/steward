@@ -45,6 +45,11 @@ function stubApi(ws: Workspace): StewardXApi {
   harness = { writes: [] }
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
+    home: '/Users/test',
+    dialog: {
+      chooseFolder: () => Promise.resolve(null),
+      chooseTextFile: () => Promise.resolve(null),
+    },
     workspaces: {
       read: () => Promise.resolve({ ok: true as const, workspaces: [ws] }),
       gitRepos: () => Promise.resolve([]),

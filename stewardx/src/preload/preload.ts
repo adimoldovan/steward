@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
+import { homedir } from 'node:os'
 import type { ActivityEntry } from '../shared/activityLog.ts'
 import type { PaletteFileMatch } from '../shared/commandPalette.ts'
 import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
@@ -20,6 +21,20 @@ const api = {
     electron: process.versions.electron,
     node: process.versions.node,
     chrome: process.versions.chrome,
+  },
+  /** The user's home directory, for expanding `~` and resolving a Folder row's containment
+   *  (`worktreeFlows.ts`'s `subpath`) — a constant read once here, not an IPC round trip per
+   *  keystroke. `node:os` works fine at preload time; nothing else in the renderer reads it. */
+  home: homedir(),
+  dialog: {
+    /** The New Worktree sheet's Folder row "Choose…" button — a directory picker rooted at
+     *  `initialPath`, offering to create a folder that doesn't exist yet. `null` on Cancel. */
+    chooseFolder: (initialPath: string): Promise<string | null> =>
+      ipcRenderer.invoke('dialog:chooseFolder', initialPath),
+    /** The Prompt tab's "Choose File…" button. `null` on Cancel, `'unreadable'` when the picked
+     *  file couldn't be read as UTF-8 text. */
+    chooseTextFile: (): Promise<{ fileName: string; contents: string } | 'unreadable' | null> =>
+      ipcRenderer.invoke('dialog:chooseTextFile'),
   },
   workspaces: {
     read: (): Promise<ReadResult> => ipcRenderer.invoke('workspaces:read'),

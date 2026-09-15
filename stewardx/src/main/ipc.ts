@@ -1,5 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import { basename } from 'node:path'
 import { toReferenceDate } from '../shared/configFile.ts'
 import { notARepositoryStatus } from '../shared/gitStatus.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
@@ -58,6 +60,7 @@ import type { GitDiffResult } from '../shared/gitDiff.ts'
 import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts'
 import { defaultSpawn } from './pty.ts'
 import type { SpawnPty } from './pty.ts'
+import { showOpenDialogIn } from './dialog.ts'
 import { RefreshOnActivation } from './refreshOnActivation.ts'
 import { SessionManager } from './sessions.ts'
 import { WorktreeBranchWatcher } from './worktreeBranchWatcher.ts'
@@ -177,6 +180,35 @@ export function registerHandlers(
 
   ipcMain.handle('workspaces:read', () => readWorkspacesForRenderer())
   ipcMain.handle('workspaces:gitRepos', () => readGitRepoIDs())
+
+  // The New Worktree sheet's Folder row and Prompt tab: no folder/file picker was already exposed
+  // to the renderer — `addWorkspace.ts`'s is main-process-only, for `File ▸ Add Workspace…`.
+  ipcMain.handle('dialog:chooseFolder', async (_event, initialPath: unknown): Promise<string | null> => {
+    const result = await showOpenDialogIn(dialog, BrowserWindow.getAllWindows()[0], {
+      properties: ['openDirectory', 'createDirectory'],
+      buttonLabel: 'Choose',
+      message: 'Choose the folder to work in.',
+      defaultPath: typeof initialPath === 'string' && initialPath !== '' ? initialPath : undefined,
+    })
+    if (result.canceled || result.filePaths.length !== 1) return null
+    return result.filePaths[0]!
+  })
+  ipcMain.handle(
+    'dialog:chooseTextFile',
+    async (): Promise<{ fileName: string; contents: string } | 'unreadable' | null> => {
+      const result = await showOpenDialogIn(dialog, BrowserWindow.getAllWindows()[0], {
+        properties: ['openFile'],
+        buttonLabel: 'Choose',
+      })
+      if (result.canceled || result.filePaths.length !== 1) return null
+      const path = result.filePaths[0]!
+      try {
+        return { fileName: basename(path), contents: await readFile(path, 'utf8') }
+      } catch {
+        return 'unreadable'
+      }
+    },
+  )
 
   // The worktree branch cache (survey-detectors-autopull.md §1-4): refreshed only at
   // explicit points, never inline per render. `refreshBranches` re-reads the list itself rather than
