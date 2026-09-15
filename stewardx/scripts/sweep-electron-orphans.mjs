@@ -6,7 +6,9 @@
 // Playwright injects its own loader with `-r .../playwright-core/...`, present on every process it
 // launches and on none that a person starts by hand, so requiring it in the command line is what tells
 // the two apart. The Electron helpers (gpu/utility/renderer) don't carry that loader argument
-// themselves, so they're matched by having a launched main process as their `ppid` instead.
+// themselves, so they're matched by having a launched main process as their `ppid` instead. A live e2e
+// run's Electron still has a live Playwright process as its parent; an orphan's parent is gone or isn't
+// Playwright, which is what tells the two apart on a machine running more than one e2e run at once.
 import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -29,11 +31,16 @@ function listProcesses() {
     .filter((process_) => process_ !== null)
 }
 
-/** This project's own e2e-launched Electron processes: the matched main processes, plus any process — a helper — parented by one of them. */
+/** This project's own orphaned e2e Electron processes: matched main processes whose Playwright parent is gone, plus any process — a helper — parented by one of them. */
 export function selectOwnE2EOrphans(processes, prefix, ownPid) {
+  const byPid = new Map(processes.map((process_) => [process_.pid, process_]))
   const launchedPids = new Set(
     processes
       .filter((process_) => process_.pid !== ownPid && process_.command.startsWith(prefix) && process_.command.includes(PLAYWRIGHT_MARKER))
+      .filter((process_) => {
+        const parent = byPid.get(process_.ppid)
+        return parent === undefined || !parent.command.includes('playwright')
+      })
       .map((process_) => process_.pid),
   )
   return processes.filter((process_) => launchedPids.has(process_.pid) || launchedPids.has(process_.ppid))

@@ -47,4 +47,23 @@ describe('selectOwnE2EOrphans', () => {
     const processes = [{ pid: 400, ppid: 1, command: '/Applications/Linear.app/Contents/MacOS/Linear' }]
     expect(selectOwnE2EOrphans(processes, PREFIX, OWN_PID)).toEqual([])
   })
+
+  it('spares a matched main process (and its helpers) whose parent is a still-live Playwright process', () => {
+    const worker = { pid: 500, ppid: 450, command: '/usr/bin/node /path/to/playwright/lib/worker/workerProcessEntry.js' }
+    const main = { pid: 501, ppid: 500, command: `${PREFIX}Contents/MacOS/Electron -r .../playwright-core/lib/server/electron/loader.js` }
+    const helper = { pid: 502, ppid: 501, command: `${PREFIX}Contents/Frameworks/Electron Helper.app/Contents/MacOS/Electron Helper --type=gpu-process` }
+    expect(selectOwnE2EOrphans([worker, main, helper], PREFIX, OWN_PID)).toEqual([])
+  })
+
+  it('sweeps a matched main process (and its helpers) whose parent pid is no longer in the process table', () => {
+    const main = { pid: 600, ppid: 550, command: `${PREFIX}Contents/MacOS/Electron -r .../playwright-core/lib/server/electron/loader.js` }
+    const helper = { pid: 601, ppid: 600, command: `${PREFIX}Contents/Frameworks/Electron Helper.app/Contents/MacOS/Electron Helper --type=gpu-process` }
+    expect(selectOwnE2EOrphans([main, helper], PREFIX, OWN_PID)).toEqual([main, helper])
+  })
+
+  it('sweeps a matched main process whose parent is present but is not a Playwright process', () => {
+    const shell = { pid: 700, ppid: 1, command: '/bin/zsh -l -i' }
+    const main = { pid: 701, ppid: 700, command: `${PREFIX}Contents/MacOS/Electron -r .../playwright-core/lib/server/electron/loader.js` }
+    expect(selectOwnE2EOrphans([shell, main], PREFIX, OWN_PID)).toEqual([main])
+  })
 })
