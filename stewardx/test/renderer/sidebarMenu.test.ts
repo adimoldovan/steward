@@ -73,6 +73,8 @@ function stubApi(
     workspaces: {
       read,
       gitRepos: () => Promise.resolve([...gitRepoIDs]),
+      branches: () => Promise.resolve({}),
+      onBranchesChanged: () => () => {},
       mutate: (mutation: Mutation) => {
         spies.mutations.push(mutation)
         return Promise.resolve(spies.outcome)

@@ -21,7 +21,8 @@ function basicView(el: HTMLElement): View {
   return { el, dispose: () => el.remove() }
 }
 
-/** Phase 1 has no branch data, only the directory name from the worktree's own path. */
+/** The worktree's own directory leaf, used as the label's fallback when the branch is unknown, and
+ *  always as its `secondary` when the branch has been renamed out from under the folder. */
 function directoryName(path: string): string {
   const trimmed = path.replace(/\/+$/, '')
   const slash = trimmed.lastIndexOf('/')
@@ -95,6 +96,9 @@ export function workspaceRow(
 export interface WorktreeRowOptions {
   selected: boolean
   style: NameStyle
+  /** The worktree's checked-out branch, from the branch cache — `null` before the first refresh
+   *  lands, or when the cache holds no answer for this id (a plain worktree, one git couldn't read). */
+  branch: string | null
   onSelect: () => void
   onContextMenu: (event: MouseEvent) => void
 }
@@ -104,7 +108,7 @@ export function worktreeRow(
   options: WorktreeRowOptions,
 ): View {
   const icon = item.workspace.plainWorktree ? 'files' : 'git-branch'
-  const labels = worktreeLabels({ branch: null, directory: directoryName(item.workspace.path) })
+  const labels = worktreeLabels({ branch: options.branch, directory: directoryName(item.workspace.path) })
   const el = h(
     'div',
     {

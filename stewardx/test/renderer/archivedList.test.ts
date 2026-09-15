@@ -51,6 +51,8 @@ function stubApi(workspaces: Workspace[]): StewardXApi {
     workspaces: {
       read: () => harness.read(),
       gitRepos: () => Promise.resolve([]),
+      branches: () => Promise.resolve({}),
+      onBranchesChanged: () => () => {},
       mutate: (mutation: Mutation) => {
         harness.mutations.push(mutation)
         return Promise.resolve({ outcome: 'written' as const })

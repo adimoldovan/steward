@@ -13,12 +13,14 @@ import {
 } from './sidebarMenus.ts'
 import { groupHeaderRow, workspaceRow, worktreeRow } from './sidebarRows.ts'
 import { disposeRows, reconcileRows, type RowEntry } from './rowReconcile.ts'
+import { BranchStore } from './worktreeBranches.ts'
 import { insertionIndex, resolveDrop } from '../shared/sidebarDrop.ts'
 import { buildSidebarItems, selectableRowIDs, type SidebarItem } from '../shared/sidebarItems.ts'
 import { names, togglingCollapse } from '../shared/grouping.ts'
 import { neighbor, type Direction } from '../shared/navigation.ts'
 import type { TerminalState } from '../shared/session.ts'
 import { nameStyle } from '../shared/status.ts'
+import { EMPTY_BRANCH_MAP, type BranchMap } from '../shared/worktreeBranches.ts'
 import {
   autoPullsOnActivate,
   commandList,
@@ -47,6 +49,9 @@ export class SidebarView implements View {
   private bannerEl: HTMLElement | null = null
   private workspaces: Workspace[] = []
   private gitRepoIDs: ReadonlySet<string> = EMPTY_SET
+  /** Owned outright, unlike `gitRepoIDs`: nothing else in the renderer reads a worktree's branch yet. */
+  private readonly branchStore = new BranchStore()
+  private branches: BranchMap = EMPTY_BRANCH_MAP
   private collapsedGroups: ReadonlySet<string> = EMPTY_SET
   private runningWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
   private attentionWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
@@ -97,11 +102,20 @@ export class SidebarView implements View {
         this.gitRepoIDs = ids
         this.rebuild()
       }),
+      this.branchStore.subscribe((branches) => {
+        this.branches = branches
+        this.rebuild()
+      }),
     )
     this.ready = this.load()
     this.gitRepoIDsReady = gitRepos.ready.then(() => {
       if (this.disposed) return
       this.gitRepoIDs = gitRepos.ids
+      this.rebuild()
+    })
+    void this.branchStore.ready.then(() => {
+      if (this.disposed) return
+      this.branches = this.branchStore.branches
       this.rebuild()
     })
   }
@@ -218,6 +232,7 @@ export class SidebarView implements View {
       nameStyle(item.id, this.runningWorkspaceIDs, this.attentionWorkspaceIDs),
       this.gitRepoIDs.has(item.id),
       this.canDrag(),
+      this.branches[item.id] ?? null,
     ]
     return JSON.stringify(parts)
   }
@@ -245,7 +260,7 @@ export class SidebarView implements View {
           isGitRepo: this.gitRepoIDs.has(item.id),
           draggable: this.canDrag(),
         })
-      : worktreeRow(item, { selected, style, onSelect, onContextMenu })
+      : worktreeRow(item, { selected, style, onSelect, onContextMenu, branch: this.branches[item.id] ?? null })
   }
 
   /**
@@ -540,6 +555,7 @@ export class SidebarView implements View {
     this.closeCurrentOverlay()
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
+    this.branchStore.dispose()
     disposeRows(this.rows)
     this.rows.clear()
     this.el.remove()

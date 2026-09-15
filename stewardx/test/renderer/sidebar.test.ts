@@ -73,6 +73,8 @@ function stubApi(overrides: {
     workspaces: {
       read: overrides.read ?? (() => Promise.resolve({ ok: true, workspaces: [] })),
       gitRepos: overrides.gitRepos ?? (() => Promise.resolve([])),
+      branches: () => Promise.resolve({}),
+      onBranchesChanged: () => () => {},
       mutate: overrides.mutate ?? (() => Promise.resolve({ outcome: 'refused' })),
       confirmRemove: () => Promise.resolve(false),
       onChanged: overrides.onChanged ?? (() => () => {}),

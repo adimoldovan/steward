@@ -130,6 +130,8 @@ function stubApi(stubs: Stubs): StewardXApi {
         held(stubs.holdGitRepos, (release) => {
           stubs.releaseGitRepos = release
         }).then(() => stubs.gitRepoIDs),
+      branches: () => Promise.resolve({}),
+      onBranchesChanged: () => () => {},
       mutate: () => Promise.resolve({ outcome: 'refused' }),
       confirmRemove: () => Promise.resolve(false),
       onSelect: () => () => {},

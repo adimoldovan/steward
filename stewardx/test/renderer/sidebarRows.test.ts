@@ -150,11 +150,33 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a', plainWorktree: false }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = worktreeRow(item, { selected: false, style: 'idle', branch: null, onSelect: vi.fn(), onContextMenu: vi.fn() })
     expect(row.el.textContent).toContain('fix-thing')
     expect(row.el.querySelector('.codicon-git-branch')).not.toBeNull()
     expect(row.el.querySelector('.codicon-files')).toBeNull()
     expect(row.el.querySelector('.name-idle')).not.toBeNull()
+  })
+
+  // The branch cache feeds `worktreeLabels` (already tested on its own) through here — this only
+  // checks the wiring, not the label rules themselves.
+  it('labels by the directory name until the branch cache has an answer', () => {
+    const item: SidebarItem = {
+      kind: 'worktree',
+      workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
+      id: 'a1',
+    }
+    const row = worktreeRow(item, { selected: false, style: 'idle', branch: null, onSelect: vi.fn(), onContextMenu: vi.fn() })
+    expect(row.el.querySelector('.sidebar-name')?.textContent).toBe('fix-thing')
+  })
+
+  it('labels by the branch once the cache has one, even though the folder was never renamed', () => {
+    const item: SidebarItem = {
+      kind: 'worktree',
+      workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
+      id: 'a1',
+    }
+    const row = worktreeRow(item, { selected: false, style: 'idle', branch: 'renamed-branch', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    expect(row.el.querySelector('.sidebar-name')?.textContent).toBe('renamed-branch')
   })
 
   it('uses the files codicon for a plain worktree', () => {
@@ -163,7 +185,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a', plainWorktree: true }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'attention', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = worktreeRow(item, { selected: false, style: 'attention', branch: null, onSelect: vi.fn(), onContextMenu: vi.fn() })
     expect(row.el.querySelector('.codicon-files')).not.toBeNull()
     expect(row.el.querySelector('.codicon-git-branch')).toBeNull()
     expect(row.el.querySelector('.name-attention')).not.toBeNull()
@@ -175,7 +197,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a', workStatus: 'workOnItLater' }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = worktreeRow(item, { selected: false, style: 'idle', branch: null, onSelect: vi.fn(), onContextMenu: vi.fn() })
     const badge = row.el.querySelector('.sidebar-work-status-badge')
     expect(badge).not.toBeNull()
     expect(badge?.classList.contains('sidebar-work-status-badge--workOnItLater')).toBe(true)
@@ -187,7 +209,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = worktreeRow(item, { selected: false, style: 'idle', branch: null, onSelect: vi.fn(), onContextMenu: vi.fn() })
     expect(row.el.getAttribute('tabindex')).toBe('0')
   })
 
@@ -198,7 +220,7 @@ describe('worktreeRow', () => {
       id: 'a1',
     }
     const onSelect = vi.fn()
-    const row = worktreeRow(item, { selected: false, style: 'idle', onSelect, onContextMenu: vi.fn() })
+    const row = worktreeRow(item, { selected: false, style: 'idle', branch: null, onSelect, onContextMenu: vi.fn() })
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))
@@ -216,7 +238,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn() })
+    const row = worktreeRow(item, { selected: false, style: 'idle', branch: null, onSelect: vi.fn(), onContextMenu: vi.fn() })
 
     expect([...row.el.children].map((child) => child.className)).toEqual(['sidebar-row__main'])
     const main = row.el.querySelector('.sidebar-row__main')!

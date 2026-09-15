@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { homedir } from 'node:os'
 import { toReferenceDate } from '../shared/configFile.ts'
 import { notARepositoryStatus } from '../shared/gitStatus.ts'
@@ -58,7 +58,10 @@ import type { GitDiffResult } from '../shared/gitDiff.ts'
 import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts'
 import { defaultSpawn } from './pty.ts'
 import type { SpawnPty } from './pty.ts'
+import { RefreshOnActivation } from './refreshOnActivation.ts'
 import { SessionManager } from './sessions.ts'
+import { WorktreeBranchWatcher } from './worktreeBranchWatcher.ts'
+import type { BranchMap } from '../shared/worktreeBranches.ts'
 
 /** Injectable so `npm test` never spawns a real `code`/`open` process. */
 export interface ExternalLaunchers {
@@ -174,6 +177,26 @@ export function registerHandlers(
 
   ipcMain.handle('workspaces:read', () => readWorkspacesForRenderer())
   ipcMain.handle('workspaces:gitRepos', () => readGitRepoIDs())
+
+  // The worktree branch cache (survey-detectors-autopull.md §1-4): refreshed only at
+  // explicit points, never inline per render. `refreshBranches` re-reads the list itself rather than
+  // taking one as a parameter, so every trigger below can fire it with no state of its own to carry.
+  let branchWatcher: WorktreeBranchWatcher
+  async function refreshBranches(): Promise<void> {
+    const result = await readWorkspaces()
+    if (result.ok) await branchWatcher.refresh(result.workspaces, homedir())
+  }
+  branchWatcher = new WorktreeBranchWatcher(() => void refreshBranches())
+  branchWatcher.onChange((map: BranchMap) => broadcast('branches:changed', map))
+  ipcMain.handle('workspaces:branches', () => branchWatcher.branches)
+  void refreshBranches()
+  // The app's return to the foreground — the same signal, and the same 60s throttle, as the Activity
+  // pane's own refresh (`main.ts`). `browser-window-focus`/`-blur` fire per window; `RefreshOnActivation`
+  // turns that into one whole-app inactive→active edge.
+  const branchRefreshOnActivation = new RefreshOnActivation(60_000, () => void refreshBranches())
+  app.on('browser-window-focus', () => branchRefreshOnActivation.windowFocused())
+  app.on('browser-window-blur', () => branchRefreshOnActivation.windowBlurred())
+
   ipcMain.handle('workspaces:mutate', async (_event, payload: unknown): Promise<MutateOutcome> => {
     const mutation = validateMutation(payload)
     if (mutation === null) return { outcome: 'failed', error: 'Invalid workspace mutation payload.' }
@@ -211,6 +234,10 @@ export function registerHandlers(
   // P5-R6: one broadcaster, wired at the write itself. A handler that forgets to broadcast is a
   // silent staleness bug, so this cannot live at each mutate call site.
   onConfigChanged(() => broadcast('config:changed'))
+  // The list loading or changing is one of the branch cache's three refresh points (survey §1): a
+  // worktree added or removed changes what `scanTargets` scans, and its own row's branch has to be
+  // there the first time it renders, not after the next unrelated tick.
+  onConfigChanged(() => void refreshBranches())
   ipcMain.handle('uiState:collapsedGroups', () => readCollapsedGroups())
   ipcMain.handle('uiState:setCollapsedGroups', (_event, names: unknown) =>
     writeCollapsedGroups(Array.isArray(names) ? names.filter((name): name is string => typeof name === 'string') : []),

@@ -22,6 +22,7 @@ const { handlers, windows, dialog, shell, openWebURLSpy } = vi.hoisted(() => ({
 // Never a real `code`/`open`/`git`-launching process: `electron` is fully mocked (so no window or
 // dialog opens) and `registerHandlers`'s third argument replaces the two subprocess launchers.
 vi.mock('electron', () => ({
+  app: { on: () => {} },
   ipcMain: {
     handle: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),
     on: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),

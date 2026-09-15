@@ -161,6 +161,8 @@ function open(options: Options = {}): Harness {
     workspaces: {
       read: () => Promise.resolve({ ok: true, workspaces: [] }),
       gitRepos: () => Promise.resolve([]),
+      branches: () => Promise.resolve({}),
+      onBranchesChanged: () => () => {},
       mutate: () => Promise.resolve({ outcome: 'refused' }),
       confirmRemove: () => Promise.resolve(false),
       onSelect: () => () => {},

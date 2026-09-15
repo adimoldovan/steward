@@ -20,6 +20,7 @@ const { handlers, tracking } = vi.hoisted(() => ({
 }))
 
 vi.mock('electron', () => ({
+  app: { on: () => {} },
   ipcMain: {
     handle: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),
     on: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),

@@ -21,6 +21,7 @@ type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 const { handlers } = vi.hoisted(() => ({ handlers: new Map<string, IpcHandler>() }))
 
 vi.mock('electron', () => ({
+  app: { on: () => {} },
   ipcMain: {
     handle: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),
     on: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),

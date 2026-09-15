@@ -42,6 +42,8 @@ function stubApi(stubs: Stubs): StewardXApi {
         stubs.callCount += 1
         return Promise.resolve(stubs.ids)
       },
+      branches: () => Promise.resolve({}),
+      onBranchesChanged: () => () => {},
       mutate: () => Promise.resolve({ outcome: 'refused' }),
       confirmRemove: () => Promise.resolve(false),
       onSelect: () => () => {},
@@ -277,6 +279,8 @@ describe('GitRepoIDStore', () => {
           stubs.callCount += 1
           return Promise.reject(new Error('boom'))
         },
+        branches: () => Promise.resolve({}),
+        onBranchesChanged: () => () => {},
         mutate: () => Promise.resolve({ outcome: 'refused' }),
         confirmRemove: () => Promise.resolve(false),
         onSelect: () => () => {},
@@ -309,6 +313,8 @@ describe('GitRepoIDStore', () => {
           new Promise<string[]>((resolve) => {
             resolveIDs = resolve
           }),
+        branches: () => Promise.resolve({}),
+        onBranchesChanged: () => () => {},
         mutate: () => Promise.resolve({ outcome: 'refused' }),
         confirmRemove: () => Promise.resolve(false),
         onSelect: () => () => {},

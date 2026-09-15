@@ -11,6 +11,7 @@ import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts
 import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import type { MenuChannel } from '../shared/menu.ts'
 import type { SessionKey, TerminalState } from '../shared/session.ts'
+import type { BranchMap } from '../shared/worktreeBranches.ts'
 import type { Mutation, MutateOutcome } from '../shared/workspaceMutate.ts'
 
 /** The whole privileged surface the renderer can see. It grows one method at a time. */
@@ -23,6 +24,9 @@ const api = {
   workspaces: {
     read: (): Promise<ReadResult> => ipcRenderer.invoke('workspaces:read'),
     gitRepos: (): Promise<string[]> => ipcRenderer.invoke('workspaces:gitRepos'),
+    /** The worktree branch cache's current `id -> branch` map — every live git worktree, none
+     *  of it read inline per render. */
+    branches: (): Promise<BranchMap> => ipcRenderer.invoke('workspaces:branches'),
     mutate: (mutation: Mutation): Promise<MutateOutcome> => ipcRenderer.invoke('workspaces:mutate', mutation),
     /** The main-process confirmation for `Remove from StewardX…`; true only when Remove was picked. */
     confirmRemove: (id: string): Promise<boolean> => ipcRenderer.invoke('workspaces:confirmRemove', id),
@@ -38,6 +42,13 @@ const api = {
       }
       ipcRenderer.on('workspaces:select', listener)
       return () => ipcRenderer.removeListener('workspaces:select', listener)
+    },
+    /** A fresh branch map, pushed whenever the cache's refresh actually changes something — never
+     *  for the answer already loaded, which `branches()` above reads directly. */
+    onBranchesChanged: (cb: (map: BranchMap) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, map: BranchMap): void => cb(map)
+      ipcRenderer.on('branches:changed', listener)
+      return () => ipcRenderer.removeListener('branches:changed', listener)
     },
   },
   uiState: {
