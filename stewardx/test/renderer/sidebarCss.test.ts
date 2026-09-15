@@ -41,16 +41,44 @@ describe('sidebar.css archived modal actions', () => {
 // Task 9b: the sidebar row's "+" and its in-flight spinner (`sidebarRows.ts`), and the worktree
 // error alert's window-wide backdrop (`sidebar.ts`) — new classes that would otherwise exist only
 // in the markup, with nothing in the stylesheet actually rendering them.
+/**
+ * The declaration block of the rule that names `selector`, wherever in that rule's selector list it
+ * sits. An `indexOf` on the literal source text pinned the list's *order* instead, so adding a
+ * sibling selector or re-ordering the list — neither of which changes a rendered pixel — reddened
+ * these with "expected -1 to be greater than -1".
+ */
+function ruleBlock(selector: string): string {
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  const block = withoutComments
+    .split('}')
+    .find(
+      (candidate) =>
+        candidate.includes('{') &&
+        candidate
+          .slice(0, candidate.indexOf('{'))
+          .split(',')
+          .some((one) => one.trim() === selector),
+    )
+  expect(block, `expected a CSS rule naming ${selector}`).toBeDefined()
+  return block!
+}
+
 describe('sidebar.css worktree creation classes', () => {
   it('styles the "+" button', () => {
     expect(css).toContain('.sidebar-add-worktree {')
   })
 
-  it('animates the in-flight spinner with the shared viewer-spin keyframes, not a second one', () => {
-    const idx = css.indexOf('.sidebar-add-worktree-spinner,')
-    expect(idx).toBeGreaterThan(-1)
-    const block = css.slice(idx, css.indexOf('}', idx) + 1)
-    expect(block).toContain('animation: viewer-spin')
+  // Every in-flight ring in this file, named one by one: each must resolve to a rule that animates,
+  // so dropping one from the shared selector list (or letting it fall out of the file) is caught
+  // rather than passing because a sibling still matches.
+  it.each(['.sidebar-add-worktree-spinner', '.sidebar-row-spinner', '.archived-row__spinner'])(
+    '%s animates with the shared viewer-spin keyframes, not a second one',
+    (selector) => {
+      expect(ruleBlock(selector)).toContain('animation: viewer-spin')
+    },
+  )
+
+  it('defines the keyframes nowhere in this file', () => {
     // The keyframes rule itself lives only in viewer.css — this file must reuse it, not define a
     // second one of its own (the string below is that rule's own opening, not the property name).
     expect(css).not.toContain('@' + 'keyframes')

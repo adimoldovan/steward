@@ -362,6 +362,23 @@ describe('the worktree row menu', () => {
     expect(menuEntries()).not.toContain('Archive')
     sidebar.dispose()
   })
+
+  // Brief §2c's refusal convention: a click that finds nothing to act on is never silent. A stale
+  // row or an unreadable config archives nothing, and without this the menu item would look like it
+  // had worked.
+  it('shows the channel’s refusal rather than archiving nothing in silence', async () => {
+    const sidebar = await sidebarFor(fixture)
+    spies.archive.mockResolvedValue("Can't archive the worktree: unknown workspace.")
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Archive')
+    await tick()
+
+    expect(document.querySelector('.viewer-alert__message')?.textContent).toBe(
+      "Can't archive the worktree: unknown workspace.",
+    )
+    sidebar.dispose()
+  })
 })
 
 // P6-R30: a worktree row's own "Rename…" routes by whether a branch is known — the branch-rename

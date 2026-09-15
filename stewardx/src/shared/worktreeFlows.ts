@@ -164,8 +164,8 @@ export interface WorktreeFlowDeps {
 
 /**
  * `WorktreeFlows`'s observable state, arrayified for the wire — the wiring's `onChange` push
- * payload. The five sets (four id sets plus the error list) change together, so the renderer takes
- * one push rather than five.
+ * payload. All six fields (four id sets, the error list, and the dirty-archive confirmation) change
+ * together, so the renderer takes one push rather than six.
  */
 export interface WorktreeFlowsState {
   readonly creatingParentIDs: readonly string[]

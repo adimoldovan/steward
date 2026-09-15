@@ -1864,6 +1864,48 @@ describe('the dirty-archive confirmation', () => {
     sidebar.dispose()
   })
 
+  // MAJ-2's other half. The refusal is kept, not dropped, and surfaces the moment the confirmation
+  // clears — P6-R42 below is what holds it back until then.
+  it('shows a refusal from the commit, once the confirmation it was answered on clears', async () => {
+    const commitArchive = vi.fn(() => Promise.resolve("Can't archive the worktree: unknown workspace."))
+    const sidebar = await open({ commitArchive })
+
+    pushWorktreeState({ confirmingDirtyArchive: dirty })
+    alertButton(sidebar, 'Archive').dispatchEvent(new Event('click', { bubbles: true }))
+    await tick()
+
+    pushWorktreeState({ confirmingDirtyArchive: null })
+
+    expect(alertMessage(sidebar)).toBe("Can't archive the worktree: unknown workspace.")
+  })
+
+  // P6-R42: both surfaces are `.sidebar-alert-backdrop` at one z-index, and `onDocumentEscape` fires
+  // *every* registered handler — stacked, one Escape would dismiss the error and cancel the archive
+  // in the same keystroke. The confirmation is the one the user is answering, so it wins.
+  it('hides the queued worktree error while a confirmation is up, and brings it back after', async () => {
+    const advanceDirtyArchive = vi.fn()
+    const dismissError = vi.fn()
+    const sidebar = await open({ advanceDirtyArchive, dismissError })
+
+    pushWorktreeState({ errors: ['boom'] })
+    expect(alertMessage(sidebar)).toBe('boom')
+
+    pushWorktreeState({ errors: ['boom'], confirmingDirtyArchive: dirty })
+
+    expect(sidebar.el.querySelectorAll('.sidebar-alert-backdrop')).toHaveLength(1)
+    expect(alertMessage(sidebar)).toContain('"fix-thing"')
+
+    // One Escape reaches every registered handler. With both mounted it would cancel the archive
+    // *and* drop the queued error; with only the confirmation mounted it cancels the archive alone.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(advanceDirtyArchive).toHaveBeenCalledTimes(1)
+    expect(dismissError).not.toHaveBeenCalled()
+
+    pushWorktreeState({ errors: ['boom'], confirmingDirtyArchive: null })
+
+    expect(alertMessage(sidebar)).toBe('boom')
+  })
+
   it('takes the overlay down with the sidebar', async () => {
     const sidebar = await open()
     pushWorktreeState({ confirmingDirtyArchive: dirty })

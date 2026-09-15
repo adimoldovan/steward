@@ -126,19 +126,28 @@
   color: var(--vscode-foreground);
 }
 
-/* The spinner that replaces the "+" while a worktree is being created, and the one a worktree row
-   shows while it is archiving or being deleted — the same rotating-ring pattern as `.viewer-spinner`
-   (`viewer.css`), reusing its keyframes rather than defining new ones. */
+/* Every in-flight ring in the sidebar and its archived modal: the one that replaces a workspace
+   row's "+" while a worktree is being created, the one a worktree row shows while it is archiving or
+   being deleted, and the one that stands in for both buttons of an archived row mid-delete. Same
+   rotating-ring pattern as `.viewer-spinner` (`viewer.css`), reusing its keyframes rather than
+   defining new ones. */
 .sidebar-add-worktree-spinner,
-.sidebar-row-spinner {
+.sidebar-row-spinner,
+.archived-row__spinner {
   flex: none;
   width: 12px;
   height: 12px;
-  margin-left: auto;
   border: 2px solid var(--vscode-panel-border);
   border-top-color: var(--vscode-focusBorder);
   border-radius: 50%;
   animation: viewer-spin 0.8s linear infinite;
+}
+
+/* Positioning, not the ring: both sidebar rows push it to the trailing edge, where the control it
+   replaces sits. An archived row's own flex layout already puts it there. */
+.sidebar-add-worktree-spinner,
+.sidebar-row-spinner {
+  margin-left: auto;
 }
 
 /* The worktree-error alert (task 9b §2d): unlike `.viewer-alert-backdrop` (`viewer.css`, scoped to
@@ -396,17 +405,6 @@
 .archived-row__retention {
   font-size: 11px;
   color: var(--vscode-descriptionForeground);
-}
-
-/* Replaces both row buttons while the permanent delete runs — the same ring as the sidebar's. */
-.archived-row__spinner {
-  flex: none;
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--vscode-panel-border);
-  border-top-color: var(--vscode-focusBorder);
-  border-radius: 50%;
-  animation: viewer-spin 0.8s linear infinite;
 }
 
 .archived-failure {

@@ -1,6 +1,6 @@
 import { h, type View } from './dom.ts'
 import { onDocumentEscape, registerOverlay } from './overlay.ts'
-import { ARCHIVE_RETENTION, isArchived, type Workspace } from '../shared/workspace.ts'
+import { ARCHIVE_RETENTION, isArchived, isPurgeableArchive, type Workspace } from '../shared/workspace.ts'
 import type { Mutation } from '../shared/workspaceMutate.ts'
 import { toReferenceDate } from '../shared/configFile.ts'
 
@@ -49,8 +49,18 @@ function relative(seconds: number): string {
   return RELATIVE.format(rounded === 0 ? -0 : rounded, 'second')
 }
 
-export function retentionCaption(archivedAt: number, now: number, retention: number = ARCHIVE_RETENTION): string {
-  return `Archived ${relative(archivedAt - now)} · deletes ${relative(archivedAt + retention - now)}`
+/**
+ * `purgeable` is `isPurgeableArchive`'s answer for the same row (P6-R41). A row the purge will never
+ * take gets the age and no deadline: a caption must not promise a deletion that will not happen.
+ */
+export function retentionCaption(
+  archivedAt: number,
+  now: number,
+  purgeable: boolean,
+  retention: number = ARCHIVE_RETENTION,
+): string {
+  const archived = `Archived ${relative(archivedAt - now)}`
+  return purgeable ? `${archived} · deletes ${relative(archivedAt + retention - now)}` : archived
 }
 
 function failureRow(message: string): HTMLElement {
@@ -161,7 +171,7 @@ export class ArchivedWorktreesView implements View {
           : h(
               'span',
               { class: 'archived-row__retention' },
-              retentionCaption(worktree.archivedAt, toReferenceDate(Date.now())),
+              retentionCaption(worktree.archivedAt, toReferenceDate(Date.now()), isPurgeableArchive(worktree)),
             ),
       ),
       // Both buttons give way to one spinner while the delete runs (`ArchivedWorktreesView.swift:133-140`),
@@ -198,9 +208,9 @@ export class ArchivedWorktreesView implements View {
   /** The confirmation lives in main (`confirmPermanentDelete`), inside the flow's in-flight gate,
    *  so a second click cannot open a second prompt for one worktree.
    *
-   *  A refusal is prepended rather than rendered in the list's place: the rows are still true, and
-   *  the sidebar's own worktree alert — where the flow's *failures* go — is behind this backdrop.
-   *  The next successful read clears it. */
+   *  A refusal is prepended rather than rendered in the list's place: the rows are still true, so
+   *  replacing them with one error line would make a claim about the archive that isn't. The next
+   *  successful read clears it. */
   private async delete(worktree: Workspace): Promise<void> {
     const refusal = await window.stewardx.worktrees.delete(worktree.id)
     if (refusal === null || this.disposed) return

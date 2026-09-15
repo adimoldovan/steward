@@ -65,9 +65,26 @@ export function isArchived(workspace: Workspace): boolean {
 export const ARCHIVE_RETENTION = 7 * 24 * 60 * 60
 
 /**
+ * Whether the archive auto-purge may ever take this row: an archived **worktree**, never an archived
+ * root. P6-R41 — Steward's own `archivedWorktrees` (`WorkspaceStore.swift:205`) filters on
+ * `isArchived` alone, and this deliberately diverges from it. Archive is offered only on a
+ * worktree's row menu (`sidebarMenus.ts`: "a worktree's only way out is Archive"), so a root can be
+ * archived only by hand-editing the config — and the purge's licence to force comes from P6-R3,
+ * which grants it because the archived modal states the deadline per row. Nobody was ever shown that
+ * deadline for a root, so the purge has no licence over one.
+ *
+ * Read by the purge and by the archived modal's caption both, so a row that promises a deletion date
+ * and a row the purge will actually take are decided by one rule.
+ */
+export function isPurgeableArchive(workspace: Workspace): boolean {
+  return isArchived(workspace) && workspace.parentID !== null
+}
+
+/**
  * Ids of archived worktrees whose retention window has elapsed by `now` — the set the auto-purge
- * force-deletes. Port of `WorkspaceStore.expiredArchivedIDs` (`WorkspaceStore.swift:245-261`): an
- * archived worktree expires once `now` is **at least** `retention` past its `archivedAt`.
+ * force-deletes. Port of `WorkspaceStore.expiredArchivedIDs` (`WorkspaceStore.swift:245-261`), with
+ * P6-R41's narrowing: an archived worktree expires once `now` is **at least** `retention` past its
+ * `archivedAt`.
  *
  * `now` is in the same reference-date seconds as `archivedAt`, and is a parameter rather than a
  * defaulted `Date.now()` reading for two reasons: the cutoff is then testable with no clock, and —
@@ -83,7 +100,7 @@ export function expiredArchivedIDs(
   const expired: string[] = []
   for (const workspace of list) {
     const { archivedAt } = workspace
-    if (archivedAt === null) continue
+    if (archivedAt === null || !isPurgeableArchive(workspace)) continue
     if (now - archivedAt >= retention) expired.push(workspace.id)
   }
   return expired

@@ -321,6 +321,16 @@ describe('ArchivedWorktreesView', () => {
     view.dispose()
   })
 
+  // P6-R41 again, through the row rather than the formatter: the caption reads the same predicate
+  // the purge does, so an archived root — which the purge now skips — is not shown a deadline.
+  it('shows an archived root its age and no deadline', async () => {
+    const now = toReferenceDate(Date.now())
+    const view = await openList([workspace({ id: 'root', name: 'orphaned', archivedAt: now - 2 * 24 * 60 * 60 })])
+
+    expect(view.el.querySelector('.archived-row__retention')?.textContent).toBe('Archived 2 days ago')
+    view.dispose()
+  })
+
   it('shows a worktree whose parent is gone, with no parent name', async () => {
     const view = await openList([workspace({ id: 'orphan', name: 'orphan', parentID: 'gone', archivedAt: 5 })])
 
@@ -458,15 +468,22 @@ describe('retentionCaption', () => {
   const now = 800_000_000
 
   it('reads the archived age and the deletion deadline, in the largest unit that fits', () => {
-    expect(retentionCaption(now - 2 * day, now)).toBe('Archived 2 days ago · deletes in 5 days')
-    expect(retentionCaption(now - 6 * day, now)).toBe('Archived 6 days ago · deletes in 1 day')
-    expect(retentionCaption(now - 2 * 60 * 60, now)).toBe('Archived 2 hours ago · deletes in 7 days')
-    expect(retentionCaption(now, now)).toBe('Archived 0 seconds ago · deletes in 1 week')
+    expect(retentionCaption(now - 2 * day, now, true)).toBe('Archived 2 days ago · deletes in 5 days')
+    expect(retentionCaption(now - 6 * day, now, true)).toBe('Archived 6 days ago · deletes in 1 day')
+    expect(retentionCaption(now - 2 * 60 * 60, now, true)).toBe('Archived 2 hours ago · deletes in 7 days')
+    expect(retentionCaption(now, now, true)).toBe('Archived 0 seconds ago · deletes in 1 week')
   })
 
   // A caption read a fraction of a second after the stamp must not lose a whole day off both
   // halves, which is what truncating toward zero does.
   it('rounds rather than truncating toward zero', () => {
-    expect(retentionCaption(now - 2 * day + 0.4, now)).toBe('Archived 2 days ago · deletes in 5 days')
+    expect(retentionCaption(now - 2 * day + 0.4, now, true)).toBe('Archived 2 days ago · deletes in 5 days')
+  })
+
+  // P6-R41: a caption must not promise a deletion that will not happen. A row the purge will never
+  // take — an archived root, reachable only by hand-editing the config — shows its age and no
+  // deadline.
+  it('drops the deadline for a row the purge will not take', () => {
+    expect(retentionCaption(now - 2 * day, now, false)).toBe('Archived 2 days ago')
   })
 })

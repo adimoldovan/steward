@@ -121,6 +121,34 @@ it.each(invokeCases)('%s invokes %s', (_name, channel, call) => {
   expect(invoked[0]?.channel).toBe(channel)
 })
 
+/**
+ * The `worktrees.*` surface, pinned with its **arguments** rather than its channel alone. `archive`
+ * and `commitArchive` invoke one channel and differ only in a `false`/`true` literal, which decides
+ * whether the handler archives or commits-and-advances (`worktrees.ts`) — so a channel-only
+ * assertion, which is what `invokeCases` above makes, pins neither of them. Flipping
+ * `commitArchive`'s `true` to `false` leaves the confirmation's Archive button re-entering
+ * `archiveWorktree`, which returns at once because the same worktree is already confirming: the
+ * affirmative button on a destructive prompt would do nothing, for ever.
+ */
+const worktreeInvokeCases: ReadonlyArray<[string, string, unknown[], () => unknown]> = [
+  ['worktrees.create', 'worktrees:create', ['p', { kind: 'blank', name: 'n' }, ''], () =>
+    api.worktrees.create('p', { kind: 'blank', name: 'n' }, '')],
+  ['worktrees.quickCreate', 'worktrees:quickCreate', ['p'], () => api.worktrees.quickCreate('p')],
+  ['worktrees.rename', 'worktrees:rename', ['w', 'new-name'], () => api.worktrees.rename('w', 'new-name')],
+  ['worktrees.usedNames', 'worktrees:usedNames', ['p'], () => api.worktrees.usedNames('p')],
+  ['worktrees.existing', 'worktrees:existing', ['p'], () => api.worktrees.existing('p')],
+  ['worktrees.archive', 'worktrees:archive', ['w', false], () => api.worktrees.archive('w')],
+  ['worktrees.commitArchive', 'worktrees:archive', ['w', true], () => api.worktrees.commitArchive('w')],
+  ['worktrees.delete', 'worktrees:delete', ['w'], () => api.worktrees.delete('w')],
+]
+
+it.each(worktreeInvokeCases)('%s invokes %s with its own arguments', (_name, channel, args, call) => {
+  call()
+  expect(invoked).toHaveLength(1)
+  expect(invoked[0]?.channel).toBe(channel)
+  expect(invoked[0]?.args).toEqual(args)
+})
+
 const sendCases: ReadonlyArray<[string, string, () => void]> = [
   ['uiState.setColumnRatios', 'uiState:setColumnRatios', () => api.uiState.setColumnRatios('w', { tree: 0.3, viewer: 0.7 })],
   ['uiState.setOpenFiles', 'uiState:setOpenFiles', () => api.uiState.setOpenFiles('w', { openFiles: [], activeURL: null })],
@@ -135,6 +163,8 @@ const sendCases: ReadonlyArray<[string, string, () => void]> = [
   ['external.openInVSCode', 'external:openInVSCode', () => api.external.openInVSCode('w')],
   ['external.openInITerm', 'external:openInITerm', () => api.external.openInITerm('w')],
   ['external.openOnGitHub', 'external:openOnGitHub', () => api.external.openOnGitHub('w')],
+  ['worktrees.advanceDirtyArchive', 'worktrees:advanceDirtyArchive', () => api.worktrees.advanceDirtyArchive()],
+  ['worktrees.dismissError', 'worktrees:dismissError', () => api.worktrees.dismissError()],
 ]
 
 it.each(sendCases)('%s sends %s', (_name, channel, call) => {

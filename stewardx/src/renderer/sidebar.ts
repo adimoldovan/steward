@@ -55,7 +55,7 @@ const EMPTY_SET: ReadonlySet<string> = new Set()
  * throws away a pane's terminal history, and the first paragraph has just promised that everything
  * else survives.
  */
-export function dirtyArchiveMessage(name: string): string {
+function dirtyArchiveMessage(name: string): string {
   return (
     `"${name}" has uncommitted changes. It stays on disk while archived, but archived worktrees are ` +
     'permanently deleted after 1 week — discarding those changes. Commit first if you want to keep them.' +
@@ -399,9 +399,17 @@ export class SidebarView implements View {
    * is set — the direct feedback for whatever the user just clicked — else the oldest queued flow
    * error (P6-R27). A second source arriving while one is shown leaves it alone; dismissing reveals
    * whichever is left.
+   *
+   * P6-R42 extends that one-surface rule past the three error sources to the dirty-archive
+   * confirmation: both are `.sidebar-alert-backdrop` at the same z-index, and `onDocumentEscape`
+   * fires *every* registered handler, so an error stacked under a confirmation would let one Escape
+   * dismiss the error and cancel the archive in the same keystroke. The confirmation is the one the
+   * user is answering, so it wins; the message is kept, not dropped, and this re-renders from its
+   * sources on the push that clears the confirmation.
    */
   private renderWorktreeAlert(): void {
-    const message = this.worktreeRefusal ?? this.worktreeFlowErrors[0] ?? null
+    const message =
+      this.confirmingDirtyArchive !== null ? null : this.worktreeRefusal ?? this.worktreeFlowErrors[0] ?? null
     if (message === this.renderedWorktreeAlertMessage) return
     this.renderedWorktreeAlertMessage = message
     this.disposeWorktreeAlertOverlay?.()

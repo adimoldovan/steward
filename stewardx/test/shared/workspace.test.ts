@@ -8,6 +8,7 @@ import {
   expandTilde,
   expiredArchivedIDs,
   forPlainWorktree,
+  isPurgeableArchive,
   forWorktree,
   hasFolderSharingChild,
   isArchived,
@@ -432,5 +433,27 @@ describe('expiredArchivedIDs', () => {
 
     expect(expiredArchivedIDs(list, referenceNow)).toEqual([])
     expect(expiredArchivedIDs(list, nowMs)).toEqual(['w'])
+  })
+})
+
+// P6-R41. Steward's own `archivedWorktrees` (`WorkspaceStore.swift:205`) filters on `isArchived`
+// alone; this deliberately diverges. Archive is offered only on a worktree's row menu, so a root can
+// be archived only by hand-editing the config — and the purge forces on the strength of a deadline
+// the archived modal states per row, which nobody was ever shown for a root.
+describe('isPurgeableArchive', () => {
+  it('is true only for an archived worktree', () => {
+    expect(isPurgeableArchive(workspace({ id: 'w', parentID: 'p', archivedAt: 1 }))).toBe(true)
+    expect(isPurgeableArchive(workspace({ id: 'w', parentID: 'p' }))).toBe(false)
+    expect(isPurgeableArchive(workspace({ id: 'root', archivedAt: 1 }))).toBe(false)
+    expect(isPurgeableArchive(workspace({ id: 'root' }))).toBe(false)
+  })
+
+  it('keeps an archived root out of the purge, however long ago it was archived', () => {
+    const list = [
+      workspace({ id: 'root', archivedAt: 0 }),
+      workspace({ id: 'child', parentID: 'root', archivedAt: 0 }),
+    ]
+
+    expect(expiredArchivedIDs(list, ARCHIVE_RETENTION)).toEqual(['child'])
   })
 })
