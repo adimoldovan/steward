@@ -2,6 +2,7 @@ import { h } from './dom.ts'
 import { mountOverlay } from './overlay.ts'
 import { subpath } from '../shared/worktreeFlows.ts'
 import type { NewWorktreeSource } from '../shared/worktreeFlows.ts'
+import type { ExistingWorktreesResult } from '../shared/gitWorktree.ts'
 import {
   canUseWorktreeName,
   nextPromptName,
@@ -9,7 +10,6 @@ import {
   promptHasContents,
   promptNameAfterFileLoad,
   worktreeNameLabel,
-  type ExistingWorktreesResult,
   type UsedNames,
 } from '../shared/newWorktreeSheet.ts'
 

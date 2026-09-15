@@ -59,9 +59,9 @@ function stubApi(stubs: Stubs): StewardXApi {
       },
     },
     worktrees: {
-      create: () => Promise.resolve(),
-      quickCreate: () => Promise.resolve(),
-      rename: () => Promise.resolve(),
+      create: () => Promise.resolve(null),
+      quickCreate: () => Promise.resolve(null),
+      rename: () => Promise.resolve(null),
       usedNames: () => Promise.resolve([]),
       existing: () => Promise.resolve({ type: 'unavailable', message: '' }),
       dismissError: () => {},

@@ -8,9 +8,7 @@
 import { generate, isValid, suggestedNameForFileName, suggestedNameForPromptText, NAMES } from './worktreeName.ts'
 import { expandTilde, type Workspace } from './workspace.ts'
 import { worktreeContainer } from './worktreeFlows.ts'
-import type { ExistingWorktreeEntry, ExistingWorktreesResult } from './gitWorktree.ts'
-
-export type { ExistingWorktreeEntry, ExistingWorktreesResult }
+import type { ExistingWorktreesResult } from './gitWorktree.ts'
 
 /**
  * The names already taken, or `null` while that set is still loading. `null` is deliberately not

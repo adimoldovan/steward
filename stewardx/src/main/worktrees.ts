@@ -15,7 +15,11 @@ import {
   type WorktreePullRequest,
   type WorktreeStore,
 } from '../shared/worktreeFlows.ts'
-import { usedWorktreeNamesForPlainParent, usedWorktreeNamesForRepo } from '../shared/newWorktreeSheet.ts'
+import {
+  unaddedWorktrees,
+  usedWorktreeNamesForPlainParent,
+  usedWorktreeNamesForRepo,
+} from '../shared/newWorktreeSheet.ts'
 import { generate } from '../shared/worktreeName.ts'
 import { bridgeRoot } from '../shared/remoteShell.ts'
 import { sessionKey } from '../shared/session.ts'
@@ -38,7 +42,6 @@ import {
   renameBranch,
   type BridgeProbe,
 } from './gitWorktree.ts'
-import { unaddedWorktrees } from '../shared/newWorktreeSheet.ts'
 import { ensureSpace, mostRecentSessionID, removeSpace, seedSpace } from './claudeSpaces.ts'
 import type { SessionManager } from './sessions.ts'
 
@@ -92,6 +95,14 @@ async function readContainer(path: string): Promise<readonly string[]> {
     return []
   }
 }
+
+/**
+ * The three boundary handlers' refusal for a config `readWorkspaces()` could not parse — the same
+ * condition the sidebar's own banner names, in the same words, so a user who hits it once recognizes
+ * it the second time.
+ */
+const CONFIG_UNREADABLE =
+  "Couldn't read the workspace list. Fix ~/.config/stewardx/workspaces.json, or use File ▸ Re-import from Steward."
 
 /**
  * The used-name set a repo's Blank tab and the ⇧-click quick create both validate against. Not
@@ -263,29 +274,33 @@ export function registerWorktreeHandlers(
   const flows = new WorktreeFlows(deps)
   flows.onChange(() => broadcast('worktrees:state', pushPayload(flows)))
 
+  // Every boundary handler below returns the refusal message, or `null` on success — the same
+  // convention `createDirectory` uses above — so a click that finds nothing to act on is never
+  // silent: the renderer has a message to show instead of a button that appears to do nothing.
   ipcMain.handle(
     'worktrees:create',
-    async (_event, parentID: unknown, sourceRaw: unknown, folder: unknown): Promise<void> => {
-      if (typeof parentID !== 'string' || typeof folder !== 'string') return
+    async (_event, parentID: unknown, sourceRaw: unknown, folder: unknown): Promise<string | null> => {
+      if (typeof parentID !== 'string' || typeof folder !== 'string') return "Can't create a worktree: invalid request."
       const source = validateNewWorktreeSource(sourceRaw)
-      if (source === null) return
+      if (source === null) return "Can't create a worktree: invalid request."
       const result = await readWorkspaces()
-      if (!result.ok) return
+      if (!result.ok) return CONFIG_UNREADABLE
       const parent = result.workspaces.find((candidate) => candidate.id === parentID)
-      if (parent === undefined) return
+      if (parent === undefined) return "Can't create a worktree: unknown workspace."
       await flows.createWorktree(source, folder, parent)
+      return null
     },
   )
 
   // The whole ⇧-click quick-create path lives here, behind one channel, not split across the IPC
   // boundary: the generator needs the used-name set, which needs a git call, so the renderer keeps
   // only the sheet-or-not decision and pays no round trip for names it does nothing else with.
-  ipcMain.handle('worktrees:quickCreate', async (_event, parentID: unknown): Promise<void> => {
-    if (typeof parentID !== 'string') return
+  ipcMain.handle('worktrees:quickCreate', async (_event, parentID: unknown): Promise<string | null> => {
+    if (typeof parentID !== 'string') return "Can't create a worktree: invalid request."
     const result = await readWorkspaces()
-    if (!result.ok) return
+    if (!result.ok) return CONFIG_UNREADABLE
     const parent = result.workspaces.find((candidate) => candidate.id === parentID)
-    if (parent === undefined) return
+    if (parent === undefined) return "Can't create a worktree: unknown workspace."
     const parentPath = expandTilde(parent.path, home)
     if (await hasDotGit(parentPath)) {
       const used = await usedNamesForRepo(result.workspaces, parent, parentPath)
@@ -293,23 +308,28 @@ export function registerWorktreeHandlers(
     } else {
       await flows.quickCreatePlainWorktree(parent)
     }
+    return null
   })
 
-  ipcMain.handle('worktrees:rename', async (_event, id: unknown, newName: unknown): Promise<void> => {
-    if (typeof id !== 'string' || typeof newName !== 'string') return
+  ipcMain.handle('worktrees:rename', async (_event, id: unknown, newName: unknown): Promise<string | null> => {
+    if (typeof id !== 'string' || typeof newName !== 'string') return "Can't rename the branch: invalid request."
     const result = await readWorkspaces()
-    if (!result.ok) return
+    if (!result.ok) return CONFIG_UNREADABLE
     const worktree = result.workspaces.find((candidate) => candidate.id === id)
-    if (worktree === undefined) return
+    if (worktree === undefined) return "Can't rename the branch: unknown workspace."
     await flows.renameBranch(worktree, newName)
+    return null
   })
 
-  ipcMain.handle('worktrees:usedNames', async (_event, parentID: unknown): Promise<string[]> => {
-    if (typeof parentID !== 'string') return []
+  // `null` here is not "nothing is taken" — `UsedNames`'s own doc draws that line — so a config
+  // that couldn't be read or an unknown parent must not collapse to `[]`, which the Blank tab would
+  // read as every name being free.
+  ipcMain.handle('worktrees:usedNames', async (_event, parentID: unknown): Promise<string[] | null> => {
+    if (typeof parentID !== 'string') return null
     const result = await readWorkspaces()
-    if (!result.ok) return []
+    if (!result.ok) return null
     const parent = result.workspaces.find((candidate) => candidate.id === parentID)
-    if (parent === undefined) return []
+    if (parent === undefined) return null
     const parentPath = expandTilde(parent.path, home)
     if (await hasDotGit(parentPath)) {
       return [...(await usedNamesForRepo(result.workspaces, parent, parentPath))]

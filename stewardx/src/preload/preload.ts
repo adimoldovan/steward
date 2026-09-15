@@ -72,14 +72,18 @@ const api = {
   /** The New Worktree sheet, the rename sheet, and the row spinner (Task 9b) — `worktreeFlows.ts`
    *  run in the main process, reached only through this surface. */
   worktrees: {
-    create: (parentID: string, source: NewWorktreeSource, folder: string): Promise<void> =>
+    /** `null` on success, the refusal to show otherwise — an invalid payload, an unreadable
+     *  config, or an id that names no workspace. Never silent. */
+    create: (parentID: string, source: NewWorktreeSource, folder: string): Promise<string | null> =>
       ipcRenderer.invoke('worktrees:create', parentID, source, folder),
-    /** The ⇧-click "+": main generates the name and creates, so the renderer only decides sheet-or-not. */
-    quickCreate: (parentID: string): Promise<void> => ipcRenderer.invoke('worktrees:quickCreate', parentID),
-    rename: (id: string, newName: string): Promise<void> => ipcRenderer.invoke('worktrees:rename', id, newName),
+    /** The ⇧-click "+": main generates the name and creates, so the renderer only decides
+     *  sheet-or-not. `null` on success, the refusal otherwise — same convention as `create`. */
+    quickCreate: (parentID: string): Promise<string | null> => ipcRenderer.invoke('worktrees:quickCreate', parentID),
+    rename: (id: string, newName: string): Promise<string | null> => ipcRenderer.invoke('worktrees:rename', id, newName),
     /** The Blank tab's taken-name set for `parentID` — a repo's branches and worktrees, or a plain
-     *  parent's own children, archived included. */
-    usedNames: (parentID: string): Promise<string[]> => ipcRenderer.invoke('worktrees:usedNames', parentID),
+     *  parent's own children, archived included. `null` — not `[]` — when it couldn't be read: an
+     *  empty set would assert every name is free. */
+    usedNames: (parentID: string): Promise<string[] | null> => ipcRenderer.invoke('worktrees:usedNames', parentID),
     /** The Existing tab's list, already filtered to what isn't already a row. */
     existing: (parentID: string): Promise<ExistingWorktreesResult> => ipcRenderer.invoke('worktrees:existing', parentID),
     /** The alert's OK button for the oldest queued error. */

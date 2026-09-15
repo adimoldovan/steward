@@ -9,8 +9,8 @@ import {
   usedWorktreeNamesForPlainParent,
   usedWorktreeNamesForRepo,
   worktreeNameLabel,
-  type ExistingWorktreesResult,
 } from '../../src/shared/newWorktreeSheet.ts'
+import type { ExistingWorktreesResult } from '../../src/shared/gitWorktree.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {

@@ -236,6 +236,22 @@ describe('evictWorktreeState', () => {
     expect(() => evictWorktreeState('never-seen')).not.toThrow()
     expect(readColumnRatios('never-seen')).toBeNull()
   })
+
+  it("does not lose a sibling id still only pending in the debounce window", async () => {
+    // 'a' is the leading edge of the burst and flushes to disk immediately; 'b' lands while
+    // 'a''s 250ms timer is still running, so it sits in `pending` only, not yet written.
+    writeColumnRatios('a', { tree: 0.25, viewer: 0.6 })
+    writeColumnRatios('b', { tree: 0.4, viewer: 0.5 })
+
+    evictWorktreeState('a')
+
+    // Readable straight from `pending`, before the debounce has ever touched disk for it.
+    expect(readColumnRatios('b')).toEqual({ tree: 0.4, viewer: 0.5 })
+
+    // And it survives the debounce's own flush, landing on disk without 'a'.
+    vi.runOnlyPendingTimers()
+    expect(JSON.parse(await readFile(layoutPath(), 'utf8'))).toEqual({ b: { tree: 0.4, viewer: 0.5 } })
+  })
 })
 
 describe('the left column setting', () => {

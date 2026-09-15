@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openNewWorktreeSheet } from '../../src/renderer/newWorktreeSheet.ts'
 import type { NewWorktreeSource } from '../../src/shared/worktreeFlows.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
-import type { ExistingWorktreesResult } from '../../src/shared/newWorktreeSheet.ts'
+import type { ExistingWorktreesResult } from '../../src/shared/gitWorktree.ts'
 
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
