@@ -1175,6 +1175,48 @@ describe('the sidebar "+" (worktree creation)', () => {
     sidebar.dispose()
   })
 
+  // Fix round 2, §1: the `refusal === null` early-out in `showWorktreeRefusal` has no sheet, no
+  // overlay and no backdrop to hide behind on the ⇧-click path — `creatingWorktreeParentIDs` is
+  // per-parent, so a second row's "+" stays live while the first row's create is in flight, and
+  // `worktreeRefusal` is one slot shared by every row. Driven through the real "+" click handlers
+  // on two different rows (not a direct call to the private method), which is the only way this
+  // race is actually reachable.
+  it('keeps an earlier row’s refusal on screen when a later row’s quickCreate succeeds afterward', async () => {
+    const fixture = [
+      workspace({ id: 'a', name: 'alpha' }),
+      workspace({ id: 'b', name: 'beta', path: '~/beta' }),
+    ]
+    const resolvers = new Map<string, (value: string | null) => void>()
+    const quickCreate = vi.fn(
+      (parentID: string) =>
+        new Promise<string | null>((resolve) => {
+          resolvers.set(parentID, resolve)
+        }),
+    )
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), worktrees: { quickCreate } }),
+    )
+    const sidebar = newSidebar()
+    await sidebar.ready
+
+    const buttons = sidebar.el.querySelectorAll('.sidebar-add-worktree')
+    buttons[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    buttons[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+
+    expect(quickCreate).toHaveBeenCalledWith('a')
+    expect(quickCreate).toHaveBeenCalledWith('b')
+
+    resolvers.get('a')!('refused: taken')
+    await tick()
+    expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe('refused: taken')
+
+    resolvers.get('b')!(null)
+    await tick()
+    expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe('refused: taken')
+    sidebar.dispose()
+  })
+
   // §4.5: stopPropagation on the button's own click keeps it from also selecting the row —
   // without it the click would both add a worktree and reorder panes underneath the user.
   it('does not change the selection', async () => {
@@ -1329,6 +1371,47 @@ describe('the sidebar "+" (worktree creation)', () => {
 
     expect(existing).toHaveBeenCalledWith('a')
     expect(document.querySelector('.new-worktree-sheet__existing-branch')?.textContent).toBe('found-branch')
+    sidebar.dispose()
+  })
+
+  // Fix round 2, §2: `loadExistingWorktrees` must stay lazy — no call at sheet-open time, one call
+  // per Existing-tab visit, not a cached promise from the first visit. Hoisting the IPC call out of
+  // the closure (`const p = worktrees.existing(id); loadExistingWorktrees: () => p`) would still
+  // feed the sheet a real result and pass `newWorktreeSheet.test.ts`'s own coverage, so only a call
+  // count taken at each of these three points pins it.
+  it('does not call worktrees.existing until the Existing tab is visited, and re-reads on every later visit', async () => {
+    const fixture = [workspace({ id: 'a', name: 'steward' })]
+    const existing = vi.fn(() => Promise.resolve({ type: 'unavailable' as const, message: 'x' }))
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () => Promise.resolve({ ok: true, workspaces: fixture }),
+        gitRepos: () => Promise.resolve(['a']),
+        worktrees: { existing },
+      }),
+    )
+    const sidebar = newSidebar()
+    await sidebar.ready
+    await sidebar.gitRepoIDsReady
+
+    sidebar.el.querySelector('.sidebar-add-worktree')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(existing).not.toHaveBeenCalled()
+
+    const tabs = () => [...document.querySelectorAll('.new-worktree-sheet__tab')]
+    const existingTab = tabs().find((tab) => tab.textContent === 'Existing')!
+    const blankTab = tabs().find((tab) => tab.textContent === 'Blank')!
+
+    existingTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await tick()
+    expect(existing).toHaveBeenCalledTimes(1)
+
+    // A worktree made in a terminal while the sheet sits open has to appear on the next visit
+    // (`newWorktreeSheet.ts:294-295`) — a cached promise from the first visit would never learn of it.
+    blankTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    existingTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await tick()
+    expect(existing).toHaveBeenCalledTimes(2)
+
     sidebar.dispose()
   })
 
