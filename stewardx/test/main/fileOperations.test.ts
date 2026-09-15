@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { createEntry, renameEntry, trashEntry } from '../../src/main/fileOperations.ts'
+import { createEntry, moveEntry, renameEntry, trashEntry } from '../../src/main/fileOperations.ts'
 import type { TrashItem } from '../../src/main/fileOperations.ts'
 
 /**
@@ -166,6 +166,63 @@ describe('renameEntry', () => {
     } finally {
       await chmod(dir, 0o700)
     }
+  })
+})
+
+describe('moveEntry', () => {
+  it('moves a file into a sibling folder, gone from its old path', async () => {
+    await mkdir(join(root, 'dest'))
+    await writeFile(join(root, 'a.txt'), 'x')
+    const result = await moveEntry(root, join(root, 'a.txt'), join(root, 'dest'))
+    expect(result).toEqual({ kind: 'moved', path: join(root, 'dest', 'a.txt') })
+    expect(await readdir(root)).toEqual(['dest'])
+    expect(await readdir(join(root, 'dest'))).toEqual(['a.txt'])
+  })
+
+  it('moves a folder with its contents intact', async () => {
+    await mkdir(join(root, 'src'))
+    await writeFile(join(root, 'src', 'inner.txt'), 'y')
+    await mkdir(join(root, 'dest'))
+    const result = await moveEntry(root, join(root, 'src'), join(root, 'dest'))
+    expect(result).toEqual({ kind: 'moved', path: join(root, 'dest', 'src') })
+    expect(await readdir(join(root, 'dest', 'src'))).toEqual(['inner.txt'])
+  })
+
+  it('dropping an entry onto the folder it already lives in is an unchanged no-op that touches nothing', async () => {
+    await writeFile(join(root, 'a.txt'), 'x')
+    const result = await moveEntry(root, join(root, 'a.txt'), root)
+    expect(result).toEqual({ kind: 'unchanged' })
+    expect(await readdir(root)).toEqual(['a.txt'])
+  })
+
+  it('refuses a folder dropped into its own subtree, with the exact message', async () => {
+    await mkdir(join(root, 'parent'))
+    await mkdir(join(root, 'parent', 'child'))
+    const result = await moveEntry(root, join(root, 'parent'), join(root, 'parent', 'child'))
+    expect(result).toEqual({ kind: 'failed', message: 'Can’t move “parent” into itself.' })
+  })
+
+  it('refuses a name collision in the destination, with the exact message', async () => {
+    await mkdir(join(root, 'dest'))
+    await writeFile(join(root, 'a.txt'), 'x')
+    await writeFile(join(root, 'dest', 'a.txt'), 'y')
+    const result = await moveEntry(root, join(root, 'a.txt'), join(root, 'dest'))
+    expect(result).toEqual({ kind: 'failed', message: '“a.txt” already exists in “dest”.' })
+  })
+
+  it('refuses a source outside the workspace root, with the exact message', async () => {
+    await mkdir(join(root, 'dest'))
+    await writeFile(join(outside, 'a.txt'), 'x')
+    const result = await moveEntry(root, join(outside, 'a.txt'), join(root, 'dest'))
+    expect(result).toEqual({ kind: 'failed', message: 'Couldn’t move a.txt: outside the workspace.' })
+    expect(await readdir(outside)).toEqual(['a.txt'])
+  })
+
+  it('refuses a directory outside the workspace root, with the exact message', async () => {
+    await writeFile(join(root, 'a.txt'), 'x')
+    const result = await moveEntry(root, join(root, 'a.txt'), outside)
+    expect(result).toEqual({ kind: 'failed', message: 'Couldn’t move a.txt: outside the workspace.' })
+    expect(await readdir(root)).toEqual(['a.txt'])
   })
 })
 

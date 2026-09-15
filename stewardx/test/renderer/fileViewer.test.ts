@@ -245,6 +245,7 @@ function open(options: Options = {}): Harness {
       },
       create: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
       rename: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
+      move: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
       trash: () => Promise.resolve('not implemented'),
       watch: () => {},
       unwatch: () => {},

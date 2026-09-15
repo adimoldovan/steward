@@ -221,6 +221,7 @@ function stubApi(stubs: Stubs): StewardXApi {
       write: () => Promise.resolve({ outcome: 'denied' }),
       create: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
       rename: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
+      move: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
       trash: () => Promise.resolve('not implemented'),
       watch: (id) => stubs.watchCalls.push(id),
       unwatch: (id) => stubs.unwatchCalls.push(id),

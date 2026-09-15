@@ -1,7 +1,8 @@
 import { mkdir, open, rename as renameFile, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { nameValidationError } from '../shared/fileOperations.ts'
-import type { CreateOutcome, RenameOutcome } from '../shared/fileOperations.ts'
+import type { CreateOutcome, MoveOutcome, RenameOutcome } from '../shared/fileOperations.ts'
+import { isWithin } from '../shared/filePath.ts'
 import { isContained } from './fileSystem.ts'
 
 export type CreateKind = 'file' | 'folder'
@@ -75,6 +76,36 @@ export async function renameEntry(root: string, path: string, newName: string): 
     return { kind: 'renamed', path: destination }
   } catch (error) {
     return { kind: 'failed', message: `Couldn’t rename ${currentName}: ${messageOf(error)}` }
+  }
+}
+
+/**
+ * `FileOperations.swift:143-164`. A move only ever changes the parent, so there is no name to
+ * validate — the guards here are about *where* it lands. Checked in Swift's order: a drop back onto
+ * the entry's own current folder is `unchanged` before anything else is checked (so it never reads
+ * as a self-drop error); then containment (P5-R66), then the self-or-descendant guard
+ * (`isWithin(directory, source)` — is the destination inside the thing being moved), then a name
+ * collision at the destination.
+ */
+export async function moveEntry(root: string, source: string, directory: string): Promise<MoveOutcome> {
+  const name = basename(source)
+  if (dirname(source) === directory || source === directory) return { kind: 'unchanged' }
+  if (!(await isContained(root, source)) || !(await isContained(root, directory))) {
+    return { kind: 'failed', message: `Couldn’t move ${name}: outside the workspace.` }
+  }
+  if (isWithin(directory, source)) {
+    return { kind: 'failed', message: `Can’t move “${name}” into itself.` }
+  }
+
+  const destination = join(directory, name)
+  if (await exists(destination)) {
+    return { kind: 'failed', message: `“${name}” already exists in “${basename(directory)}”.` }
+  }
+  try {
+    await renameFile(source, destination)
+    return { kind: 'moved', path: destination }
+  } catch (error) {
+    return { kind: 'failed', message: `Couldn’t move ${name}: ${messageOf(error)}` }
   }
 }
 

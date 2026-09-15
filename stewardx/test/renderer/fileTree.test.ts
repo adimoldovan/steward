@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FileTreeView } from '../../src/renderer/fileTree.ts'
-import { COPY_RESET_MS } from '../../src/renderer/fileTreeRows.ts'
+import { COPY_RESET_MS, FILE_DRAG_TYPE } from '../../src/renderer/fileTreeRows.ts'
 import type { DirectoryEntry, ListResult, WatchSignal } from '../../src/shared/fileSystem.ts'
-import type { CreateOutcome, RenameOutcome } from '../../src/shared/fileOperations.ts'
+import type { CreateOutcome, MoveOutcome, RenameOutcome } from '../../src/shared/fileOperations.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
 
@@ -58,6 +58,7 @@ const unwatchCalls: string[] = []
 const revealCalls: Array<[string, string]> = []
 const createCalls: Array<[string, string, 'file' | 'folder', string]> = []
 const renameCalls: Array<[string, string, string]> = []
+const moveCalls: Array<[string, string, string]> = []
 const trashCalls: Array<[string, string]> = []
 let changedHandlers: Set<(workspaceID: string, signal: WatchSignal) => void>
 
@@ -79,6 +80,7 @@ function listResultFor(tree: Tree, dirPath: string): ListResult {
 interface FileOps {
   readonly create?: (workspaceID: string, directory: string, kind: 'file' | 'folder', name: string) => Promise<CreateOutcome>
   readonly rename?: (workspaceID: string, filePath: string, newName: string) => Promise<RenameOutcome>
+  readonly move?: (workspaceID: string, source: string, directory: string) => Promise<MoveOutcome>
   readonly trash?: (workspaceID: string, filePath: string) => Promise<string | null>
 }
 
@@ -161,6 +163,10 @@ function stubApi(
         renameCalls.push([workspaceID, filePath, newName])
         return fileOps.rename?.(workspaceID, filePath, newName) ?? Promise.resolve({ kind: 'renamed', path: filePath })
       },
+      move: (workspaceID, source, directory) => {
+        moveCalls.push([workspaceID, source, directory])
+        return fileOps.move?.(workspaceID, source, directory) ?? Promise.resolve({ kind: 'moved', path: `${directory}/${source.slice(source.lastIndexOf('/') + 1)}` })
+      },
       trash: (workspaceID, filePath) => {
         trashCalls.push([workspaceID, filePath])
         return fileOps.trash?.(workspaceID, filePath) ?? Promise.resolve(null)
@@ -221,6 +227,7 @@ beforeEach(() => {
   revealCalls.length = 0
   createCalls.length = 0
   renameCalls.length = 0
+  moveCalls.length = 0
   trashCalls.length = 0
   changedHandlers = new Set()
 })
@@ -232,6 +239,28 @@ afterEach(() => {
 
 function rowFor(view: FileTreeView, path: string): HTMLElement | null {
   return view.el.querySelector(`[data-path="${path}"]`)
+}
+
+/** A minimal `DataTransfer` stand-in, backed by a plain object so a test can both set data (as a
+ * real drag's `dragstart` would) and read it back on a later `dragover`/`drop`. */
+function fakeTransfer(types: readonly string[], store: Record<string, string> = {}): DataTransfer {
+  return {
+    types,
+    dropEffect: 'none',
+    effectAllowed: 'uninitialized',
+    setData: (type: string, value: string) => {
+      store[type] = value
+    },
+    getData: (type: string) => store[type] ?? '',
+  } as unknown as DataTransfer
+}
+
+// happy-dom has no DragEvent/DataTransfer, so a drag is a plain, bubbling Event with a stub
+// `dataTransfer` attached by hand.
+function dragEvent(type: string, transfer: DataTransfer): Event {
+  const event = new Event(type, { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'dataTransfer', { value: transfer, configurable: true })
+  return event
 }
 
 describe('FileTreeView row rendering', () => {
@@ -971,6 +1000,167 @@ describe('FileTreeView rename', () => {
 
     expect(closed).toEqual([])
     expect(view.el.querySelector('.viewer-alert')).toBeNull()
+
+    view.dispose()
+  })
+})
+
+describe('FileTreeView drag and drop', () => {
+  it("dragstart sets FILE_DRAG_TYPE to the row's path", async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    const store: Record<string, string> = {}
+    rowFor(view, '/root/a.txt')!.dispatchEvent(dragEvent('dragstart', fakeTransfer([], store)))
+    expect(store[FILE_DRAG_TYPE]).toBe('/root/a.txt')
+
+    view.dispose()
+  })
+
+  it('dragover carrying FILE_DRAG_TYPE over a folder row calls preventDefault and lights that row', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    const event = dragEvent('dragover', fakeTransfer([FILE_DRAG_TYPE]))
+    rowFor(view, '/root/src')!.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(rowFor(view, '/root/src')!.classList.contains('file-row--drop-target')).toBe(true)
+
+    view.dispose()
+  })
+
+  it('dragover carrying only Files (a Finder drag) does not call preventDefault and lights nothing', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    const event = dragEvent('dragover', fakeTransfer(['Files']))
+    rowFor(view, '/root/src')!.dispatchEvent(event)
+
+    expect(event.defaultPrevented).toBe(false)
+    expect(rowFor(view, '/root/src')!.classList.contains('file-row--drop-target')).toBe(false)
+
+    view.dispose()
+  })
+
+  it("drop on a file row calls files.move with that file's parent directory", async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    const store = { [FILE_DRAG_TYPE]: '/root/src/index.ts' }
+    rowFor(view, '/root/a.txt')!.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], store)))
+    await tick()
+
+    expect(moveCalls).toEqual([['a', '/root/src/index.ts', '/root']])
+
+    view.dispose()
+  })
+
+  it('drop on the list background calls files.move with the workspace root', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    const store = { [FILE_DRAG_TYPE]: '/root/src/index.ts' }
+    view.el.querySelector('.file-tree-list')!.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], store)))
+    await tick()
+
+    expect(moveCalls).toEqual([['a', '/root/src/index.ts', '/root']])
+
+    view.dispose()
+  })
+
+  it('a drop whose source is outside the root calls files.move not at all and shows no alert', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    const store = { [FILE_DRAG_TYPE]: '/elsewhere/x.txt' }
+    rowFor(view, '/root/a.txt')!.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], store)))
+    await tick()
+
+    expect(moveCalls).toEqual([])
+    expect(view.el.querySelector('.viewer-alert')).toBeNull()
+
+    view.dispose()
+  })
+
+  it('a drop whose source has unsaved edits shows the alert and calls files.move not at all', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({
+      onOpen: () => {},
+      onOpenPinned: () => {},
+      hasUnsavedEditsUnder: (path) => path === '/root/src/index.ts',
+    })
+    view.show(workspace())
+    await tick()
+
+    const store = { [FILE_DRAG_TYPE]: '/root/src/index.ts' }
+    rowFor(view, '/root/a.txt')!.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], store)))
+    await tick()
+
+    expect(moveCalls).toEqual([])
+    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Operation Failed')
+    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
+      'Save your changes to “index.ts” before moving it.',
+    )
+
+    view.dispose()
+  })
+
+  it('a "moved" result expands the destination and calls closeTabsUnder(source)', async () => {
+    vi.stubGlobal(
+      'stewardx',
+      stubApi(basicTree, undefined, { move: () => Promise.resolve({ kind: 'moved', path: '/root/src/a.txt' }) }),
+    )
+    const closed: string[] = []
+    const view = new FileTreeView({
+      onOpen: () => {},
+      onOpenPinned: () => {},
+      closeTabsUnder: (path) => closed.push(path),
+    })
+    view.show(workspace())
+    await tick()
+    expect(rowFor(view, '/root/src/index.ts')).toBeNull()
+
+    const store = { [FILE_DRAG_TYPE]: '/root/a.txt' }
+    rowFor(view, '/root/src')!.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], store)))
+    await tick()
+
+    expect(moveCalls).toEqual([['a', '/root/a.txt', '/root/src']])
+    expect(closed).toEqual(['/root/a.txt'])
+    expect(rowFor(view, '/root/src/index.ts')).not.toBeNull()
+
+    view.dispose()
+  })
+
+  it('a "failed" result shows the "Operation Failed" alert', async () => {
+    vi.stubGlobal(
+      'stewardx',
+      stubApi(basicTree, undefined, {
+        move: () => Promise.resolve({ kind: 'failed', message: '“a.txt” already exists in “src”.' }),
+      }),
+    )
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    const store = { [FILE_DRAG_TYPE]: '/root/a.txt' }
+    rowFor(view, '/root/src')!.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], store)))
+    await tick()
+
+    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Operation Failed')
+    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe('“a.txt” already exists in “src”.')
 
     view.dispose()
   })

@@ -103,6 +103,7 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['files.write', 'files:write', () => api.files.write('w', '/a', 'text', { baseline: null, force: false })],
   ['files.create', 'files:create', () => api.files.create('w', '/', 'file', 'a.txt')],
   ['files.rename', 'files:rename', () => api.files.rename('w', '/a', 'b')],
+  ['files.move', 'files:move', () => api.files.move('w', '/a', '/b')],
   ['files.trash', 'files:trash', () => api.files.trash('w', '/a')],
   ['files.enumerate', 'files:enumerate', () => api.files.enumerate('w')],
   ['git.status', 'git:status', () => api.git.status('w')],

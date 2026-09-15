@@ -9,6 +9,22 @@ export const COPY_RESET_MS = 1200
 const INDENT_PX = 16
 const ROW_BASE_PADDING_PX = 4
 
+/**
+ * A custom MIME type (P6-R56), not a bare `text/plain`, so `dragover` can tell a StewardX file row
+ * apart from an ordinary Finder file drag (which carries `Files`, never this type) without reading
+ * the unreadable-during-dragover payload value — the type list alone is enough, and is all the DnD
+ * spec allows at that point.
+ */
+export const FILE_DRAG_TYPE = 'application/x-stewardx-file-path'
+
+/** A file row's drop target is its parent directory — "matching how VS Code's explorer drops onto
+ * a file" (P6-R57); a folder row targets itself. */
+function dropTarget(entry: Pick<FlatEntry, 'path' | 'isDirectory'>): string {
+  if (entry.isDirectory) return entry.path
+  const index = entry.path.lastIndexOf('/')
+  return index <= 0 ? '/' : entry.path.slice(0, index)
+}
+
 /** One row's worth of what `render` needs — the model itself is a flat list, not a tree of containers. */
 export interface FlatEntry {
   readonly path: string
@@ -30,6 +46,9 @@ export interface FileRowOptions {
   readonly onOpenPinned: (path: string) => void
   readonly copyToClipboard: (text: string) => void
   readonly onContextMenu: (event: MouseEvent, entry: FlatEntry) => void
+  /** A drop accepted on this row — `source` is the dragged path, `directory` this row's own drop
+   * target (`dropTarget` above). Fired only for a drag carrying `FILE_DRAG_TYPE`. */
+  readonly onDrop: (source: string, directory: string) => void
 }
 
 /** One 22px row: a twisty (only when the directory actually has something in it), an icon, a name, and a hover-revealed copy button. */
@@ -92,6 +111,7 @@ export function fileRow(entry: FlatEntry, options: FileRowOptions): View {
     copyIconEl,
   )
 
+  const directory = dropTarget(entry)
   const el = h(
     'div',
     {
@@ -100,6 +120,33 @@ export function fileRow(entry: FlatEntry, options: FileRowOptions): View {
       'data-path': entry.path,
       'data-depth': String(entry.depth),
       onContextmenu: onlyMouse((event) => options.onContextMenu(event, entry)),
+      draggable: true,
+      onDragstart: (event: Event) => {
+        const transfer = (event as DragEvent).dataTransfer
+        if (!transfer) return
+        transfer.effectAllowed = 'move'
+        transfer.setData(FILE_DRAG_TYPE, entry.path)
+      },
+      // Reads only the type list — the payload value is unreadable during dragover by the DnD spec,
+      // and the type list alone is enough to reject a foreign (e.g. Finder) drag.
+      onDragover: (event: Event) => {
+        const transfer = (event as DragEvent).dataTransfer
+        if (!transfer?.types.includes(FILE_DRAG_TYPE)) return
+        event.preventDefault()
+        event.stopPropagation()
+        transfer.dropEffect = 'move'
+        el.classList.add('file-row--drop-target')
+      },
+      onDragleave: () => el.classList.remove('file-row--drop-target'),
+      onDrop: (event: Event) => {
+        const transfer = (event as DragEvent).dataTransfer
+        el.classList.remove('file-row--drop-target')
+        const source = transfer?.getData(FILE_DRAG_TYPE) ?? ''
+        if (source === '') return
+        event.preventDefault()
+        event.stopPropagation()
+        options.onDrop(source, directory)
+      },
     },
     twistyEl,
     mainEl,

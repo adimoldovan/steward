@@ -43,9 +43,9 @@ import {
   writeFileContents,
 } from './fileSystem.ts'
 import { enumerateWorkspaceFiles } from './fileEnumerator.ts'
-import { createEntry, renameEntry, trashEntry } from './fileOperations.ts'
+import { createEntry, moveEntry, renameEntry, trashEntry } from './fileOperations.ts'
 import type { CreateKind, TrashItem } from './fileOperations.ts'
-import type { CreateOutcome, RenameOutcome } from '../shared/fileOperations.ts'
+import type { CreateOutcome, MoveOutcome, RenameOutcome } from '../shared/fileOperations.ts'
 import { activityKey, activityLog } from './activityLog.ts'
 import type { ActivityEntry } from '../shared/activityLog.ts'
 import { showExternalAppFailure } from './externalAppFailureDialog.ts'
@@ -447,9 +447,8 @@ export function registerHandlers(
       return writeFileContents(root, resolveIncomingPath(filePath), text, writeOptions(options))
     },
   )
-  // Create/rename/trash (task 12a). Never recorded in the Activity log (ruling P5-R67): these run
-  // through `node:fs`/`shell.trashItem`, not `runGit`, so there is nothing to attribute. Drag-and-drop
-  // `move` is deliberately absent (ruling P5-R64) — the tree has no drag gesture yet.
+  // Create/rename/trash/move. Never recorded in the Activity log (ruling P5-R67): these run through
+  // `node:fs`/`shell.trashItem`, not `runGit`, so there is nothing to attribute.
   ipcMain.handle(
     'files:create',
     async (_event, workspaceID: unknown, directory: unknown, kind: unknown, name: unknown): Promise<CreateOutcome> => {
@@ -475,6 +474,17 @@ export function registerHandlers(
       const root = await workspaceRoot(workspaceID)
       if (root === null) return { kind: 'failed', message: 'Invalid request.' }
       return renameEntry(root, resolveIncomingPath(filePath), newName)
+    },
+  )
+  ipcMain.handle(
+    'files:move',
+    async (_event, workspaceID: unknown, source: unknown, directory: unknown): Promise<MoveOutcome> => {
+      if (typeof workspaceID !== 'string' || typeof source !== 'string' || typeof directory !== 'string') {
+        return { kind: 'failed', message: 'Invalid request.' }
+      }
+      const root = await workspaceRoot(workspaceID)
+      if (root === null) return { kind: 'failed', message: 'Invalid request.' }
+      return moveEntry(root, resolveIncomingPath(source), resolveIncomingPath(directory))
     },
   )
   ipcMain.handle('files:trash', async (_event, workspaceID: unknown, filePath: unknown): Promise<string | null> => {

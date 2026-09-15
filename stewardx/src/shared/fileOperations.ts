@@ -15,6 +15,16 @@ export type RenameOutcome =
   | { readonly kind: 'failed'; readonly message: string }
 
 /**
+ * A move always changes the parent directory, so — unlike `RenameOutcome` — there is no
+ * case-only exception to make room for; `unchanged` covers only a drop back onto the entry's own
+ * current folder.
+ */
+export type MoveOutcome =
+  | { readonly kind: 'moved'; readonly path: string }
+  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'failed'; readonly message: string }
+
+/**
  * Trims, then checks in order: empty, contains `/`, is `.` or `..`. Deliberately does **not**
  * reject `:`, a NUL byte, or a leading `.` — hidden files are allowed, and only a single path
  * component is refused (a rename can't relocate the file).

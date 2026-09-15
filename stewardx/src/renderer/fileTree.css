@@ -11,6 +11,13 @@
   flex-direction: column;
 }
 
+/* The root drop zone — lit only by a drop in the gap below the rows, since a row's own drop target
+   stops propagation before this is reached. */
+.file-tree__list--drop-target {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: -2px;
+}
+
 .file-tree-message {
   padding: 12px;
   color: var(--vscode-descriptionForeground);
@@ -34,6 +41,13 @@
 
 .file-row:hover {
   background: var(--vscode-list-hoverBackground);
+}
+
+/* FileBrowserView.swift's `.strokeBorder(Color.accentColor, lineWidth: 2)` — an outline rather
+   than a border so lighting a row doesn't shift its 22px height. */
+.file-row--drop-target {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: -2px;
 }
 
 .file-row__twisty {

@@ -1,11 +1,11 @@
 import { copyToClipboard } from './clipboard.ts'
 import { h, type View } from './dom.ts'
 import { compareEntries } from '../shared/fileTree.ts'
-import { copyText } from '../shared/filePath.ts'
+import { copyText, displayName, isWithin } from '../shared/filePath.ts'
 import { nameValidationError } from '../shared/fileOperations.ts'
 import type { Workspace } from '../shared/workspace.ts'
 import type { ListResult, WatchSignal } from '../shared/fileSystem.ts'
-import { fileRow, type FileRowOptions, type FlatEntry } from './fileTreeRows.ts'
+import { FILE_DRAG_TYPE, fileRow, type FileRowOptions, type FlatEntry } from './fileTreeRows.ts'
 import { openContextMenu, type MenuEntry } from './fileTreeMenu.ts'
 import { openNamePrompt } from './namePrompt.ts'
 import { disposeRows, reconcileRows, type RowEntry } from './rowReconcile.ts'
@@ -94,9 +94,43 @@ export class FileTreeView implements View {
     this.listEl = h('div', { class: 'file-tree-list' })
     this.el = h('div', { class: 'file-tree' }, this.listEl)
     this.el.addEventListener('contextmenu', this.onBackgroundContextMenu)
+    // The root drop zone (P6-R57): a row's own dragover/drop stop propagation before reaching here
+    // (`FileBrowserView.swift:424-426`), so this only fires for a drop in the gap below the rows —
+    // the one way to move an entry back up to the workspace root when no row is under the cursor
+    // (`FileBrowserView.swift:427`).
+    this.listEl.addEventListener('dragover', this.onListDragover)
+    this.listEl.addEventListener('dragleave', this.onListDragleave)
+    this.listEl.addEventListener('drop', this.onListDrop)
+    this.disposers.push(() => {
+      this.listEl.removeEventListener('dragover', this.onListDragover)
+      this.listEl.removeEventListener('dragleave', this.onListDragleave)
+      this.listEl.removeEventListener('drop', this.onListDrop)
+    })
     this.disposers.push(window.stewardx.files.onChanged(this.onFilesChanged))
     document.addEventListener('keydown', this.onKeyDown)
     this.disposers.push(() => document.removeEventListener('keydown', this.onKeyDown))
+  }
+
+  private readonly onListDragover = (event: Event): void => {
+    const transfer = (event as DragEvent).dataTransfer
+    if (!transfer?.types.includes(FILE_DRAG_TYPE)) return
+    event.preventDefault()
+    transfer.dropEffect = 'move'
+    this.listEl.classList.add('file-tree__list--drop-target')
+  }
+
+  private readonly onListDragleave = (): void => {
+    this.listEl.classList.remove('file-tree__list--drop-target')
+  }
+
+  private readonly onListDrop = (event: Event): void => {
+    const transfer = (event as DragEvent).dataTransfer
+    this.listEl.classList.remove('file-tree__list--drop-target')
+    const source = transfer?.getData(FILE_DRAG_TYPE) ?? ''
+    const root = this.root
+    if (source === '' || root === null) return
+    event.preventDefault()
+    void this.commitMove(source, root)
   }
 
   /** Escape cancels the open alert — matches `FileViewerView.onKeyDown`. */
@@ -287,6 +321,7 @@ export class FileTreeView implements View {
       onOpenPinned: this.callbacks.onOpenPinned,
       copyToClipboard: this.copyToClipboard,
       onContextMenu: (event, contextEntry) => this.showContextMenu(event, contextEntry, root),
+      onDrop: (source, directory) => void this.commitMove(source, directory),
     }
     return fileRow(entry, options)
   }
@@ -418,6 +453,35 @@ export class FileTreeView implements View {
     if (this.disposed) return
     if (result.kind === 'renamed') {
       this.closeTabsUnder(entry.path)
+      this.render()
+    } else if (result.kind === 'failed') {
+      this.showFailureAlert(result.message)
+    }
+  }
+
+  /**
+   * Move `source` into `directory` — a drop (P6-R56/P6-R57). Modeled on `commitRename`, including
+   * its "deliberately not guarded on `this.generation`" reasoning: a stray watcher rebuild landing
+   * mid-round-trip must not drop the outcome of the reader's own gesture on the floor.
+   */
+  private async commitMove(source: string, directory: string): Promise<void> {
+    const workspaceID = this.workspaceID
+    const root = this.root
+    if (workspaceID === null || root === null) return
+    // A second screen behind the drag's own MIME type: a drag from another StewardX window's tree
+    // carries the same type but a foreign path, so anything not under `root` is dropped silently —
+    // no alert (`FileBrowserView.swift`'s `isSelfOrDescendant(source, of: root)` guard).
+    if (!isWithin(source, root)) return
+    const name = displayName(source)
+    if (this.hasUnsavedEditsUnder(source)) {
+      this.showFailureAlert(`Save your changes to “${name}” before moving it.`)
+      return
+    }
+    const result = await window.stewardx.files.move(workspaceID, source, directory)
+    if (this.disposed) return
+    if (result.kind === 'moved') {
+      this.expanded().add(directory)
+      this.closeTabsUnder(source)
       this.render()
     } else if (result.kind === 'failed') {
       this.showFailureAlert(result.message)
