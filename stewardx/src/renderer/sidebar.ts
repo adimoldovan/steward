@@ -43,6 +43,7 @@ import {
   isArchived,
   normalizedGroup,
   resolvedIssueSource,
+  resolvedPullRequestsFilter,
   rootWorkspaces,
   showsIssues,
   worktreesOf,
@@ -871,6 +872,7 @@ export class SidebarView implements View {
         issuesEnabled: showsIssues(workspace),
         issueSource: resolvedIssueSource(workspace),
         fizzyBoardID: workspace.fizzyBoardID ?? '',
+        pullRequestsFilter: resolvedPullRequestsFilter(workspace),
       },
       // A plain worktree shares its parent's folder and depends on Claude session pinning, which a
       // remote prefix breaks — the sheet must not offer a way to set one by hand when
@@ -887,6 +889,7 @@ export class SidebarView implements View {
             issuesEnabled: values.issuesEnabled,
             issueSource: values.issueSource,
             fizzyBoardID: resolvedField(values.fizzyBoardID),
+            pullRequestsFilter: values.pullRequestsFilter,
           },
         })
         // Task 10a: the settings save path also carries the command list — no new mutation or IPC

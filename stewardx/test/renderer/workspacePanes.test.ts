@@ -25,6 +25,8 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
     issuesEnabled: null,
     issueSource: null,
     fizzyBoardID: null,
+    pullRequestsEnabled: null,
+    pullRequestsFilter: null,
     commands: [{ name: 'build', command: 'make build', shortcut: null }],
     ...overrides,
   }

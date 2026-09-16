@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openSettingsPrompt } from '../../src/renderer/settingsPrompt.ts'
+import type { PullRequestFilter } from '../../src/shared/githubPullRequest.ts'
 import type { IssueSource, WorkspaceCommand } from '../../src/shared/workspace.ts'
 
 /**
@@ -15,7 +16,7 @@ function settingsEvent(): MouseEvent {
 function open(
   commands: readonly WorkspaceCommand[] = [],
   autoPullOnActivate = true,
-  issues: { issuesEnabled: boolean; issueSource: IssueSource; fizzyBoardID: string } = {
+  issues: { issuesEnabled: boolean; issueSource: IssueSource; fizzyBoardID: string; pullRequestsFilter?: PullRequestFilter } = {
     issuesEnabled: true,
     issueSource: 'github',
     fizzyBoardID: '',
@@ -23,7 +24,7 @@ function open(
 ): ReturnType<typeof vi.fn> {
   const onCommit = vi.fn()
   openSettingsPrompt(settingsEvent(), {
-    initial: { claudeCommand: '', remoteCommand: '', autoPullOnActivate, commands, ...issues },
+    initial: { claudeCommand: '', remoteCommand: '', autoPullOnActivate, commands, pullRequestsFilter: 'mine', ...issues },
     showRemoteCommand: true,
     onCommit,
   })
@@ -477,10 +478,10 @@ describe('the issue settings rows', () => {
 
   it('prefixes the footer by source', () => {
     open()
-    expect(footer()).toBe("The issues pane lists this repo's GitHub issues.")
+    expect(footer()).toBe("The issues pane lists this repo's GitHub issues. Pull Requests filters the PR pane: Mine shows only PRs you're involved in, All shows every open PR, None hides the pane. Turning Issues off or Pull Requests to None stops that fetch; with both hidden the whole pane disappears, and with just one hidden the other fills the row.")
     source('fizzy').click()
     expect(footer()).toBe(
-      'The issues pane lists cards from the Fizzy board above; enter its board ID. Pull requests stay on GitHub.',
+      "The issues pane lists cards from the Fizzy board above; enter its board ID. Pull requests stay on GitHub. Pull Requests filters the PR pane: Mine shows only PRs you're involved in, All shows every open PR, None hides the pane. Turning Issues off or Pull Requests to None stops that fetch; with both hidden the whole pane disappears, and with just one hidden the other fills the row.",
     )
   })
 
@@ -493,5 +494,35 @@ describe('the issue settings rows', () => {
     expect(onCommit).toHaveBeenCalledWith(
       expect.objectContaining({ issuesEnabled: false, issueSource: 'fizzy', fizzyBoardID: ' board-7 ' }),
     )
+  })
+})
+
+describe('the pull requests picker', () => {
+  const option = (filter: PullRequestFilter): HTMLInputElement =>
+    document.querySelector(`.settings-prompt__pull-requests--${filter}`) as HTMLInputElement
+  const base = { issuesEnabled: true, issueSource: 'github' as const, fizzyBoardID: '' }
+
+  it('offers All, Mine and None under its label, in that order', () => {
+    open()
+    const group = document.querySelector('[role="radiogroup"][aria-label="Pull Requests"]')!
+    expect(group.querySelector('.settings-prompt__label')?.textContent).toBe('Pull Requests')
+    expect([...group.querySelectorAll('label')].map((el) => el.textContent)).toEqual(['All', 'Mine', 'None'])
+  })
+
+  it.each(['all', 'mine', 'noPullRequests'] as const)('starts on the initial filter %s', (filter) => {
+    open([], true, { ...base, pullRequestsFilter: filter })
+    expect((['all', 'mine', 'noPullRequests'] as const).filter((candidate) => option(candidate).checked)).toEqual([filter])
+  })
+
+  it('stays enabled while Issues is off', () => {
+    open([], true, { ...base, issuesEnabled: false })
+    expect(option('all').disabled).toBe(false)
+  })
+
+  it('commits the picked filter', () => {
+    const onCommit = open([], true, { ...base, pullRequestsFilter: 'mine' })
+    option('noPullRequests').click()
+    commitPrompt()
+    expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ pullRequestsFilter: 'noPullRequests' }))
   })
 })

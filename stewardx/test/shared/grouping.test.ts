@@ -24,6 +24,8 @@ function root(id: string, group: string | null = null): Workspace {
     issuesEnabled: null,
     issueSource: null,
     fizzyBoardID: null,
+    pullRequestsEnabled: null,
+    pullRequestsFilter: null,
     commands: null,
   }
 }

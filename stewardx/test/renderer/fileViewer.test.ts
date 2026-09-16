@@ -33,6 +33,8 @@ function workspace(id = 'w1'): Workspace {
     issuesEnabled: null,
     issueSource: null,
     fizzyBoardID: null,
+    pullRequestsEnabled: null,
+    pullRequestsFilter: null,
     commands: null,
   }
 }

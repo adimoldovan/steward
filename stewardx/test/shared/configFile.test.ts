@@ -25,6 +25,8 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     issuesEnabled: null,
     issueSource: null,
     fizzyBoardID: null,
+    pullRequestsEnabled: null,
+    pullRequestsFilter: null,
     commands: null,
     ...overrides,
   }
@@ -836,5 +838,64 @@ describe('the issue settings: issuesEnabled, issueSource, fizzyBoardID', () => {
     expect(written).not.toHaveProperty('issuesEnabled')
     expect(written).not.toHaveProperty('issueSource')
     expect(written).not.toHaveProperty('fizzyBoardID')
+  })
+})
+
+describe('the pull request settings: pullRequestsFilter and the legacy pullRequestsEnabled', () => {
+  const parseOne = (fields: string): Workspace => {
+    const result = parseConfig(`{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a"${fields} } ] }`, path)
+    if (!result.ok) throw new Error(result.error)
+    return result.document.workspaces[0]!
+  }
+
+  it('decodes the three on-disk tokens, "none" as noPullRequests', () => {
+    expect(parseOne(', "pullRequestsFilter": "all"').pullRequestsFilter).toBe('all')
+    expect(parseOne(', "pullRequestsFilter": "mine"').pullRequestsFilter).toBe('mine')
+    expect(parseOne(', "pullRequestsFilter": "none"').pullRequestsFilter).toBe('noPullRequests')
+  })
+
+  it('decodes both as null when absent, and the legacy toggle when present', () => {
+    expect([parseOne('').pullRequestsFilter, parseOne('').pullRequestsEnabled]).toEqual([null, null])
+    expect(parseOne(', "pullRequestsEnabled": false').pullRequestsEnabled).toBe(false)
+  })
+
+  it('fails the parse on an unknown token, the in-memory spelling, or a wrong type', () => {
+    for (const fields of [
+      ', "pullRequestsFilter": "everyone"',
+      ', "pullRequestsFilter": "noPullRequests"',
+      ', "pullRequestsFilter": 1',
+      ', "pullRequestsEnabled": "no"',
+    ]) {
+      expect(parseConfig(`{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a"${fields} } ] }`, path).ok).toBe(false)
+    }
+  })
+
+  it('serializes an untouched workspace byte-identical, the legacy toggle and "none" kept as they were', () => {
+    const canonicalText = `{
+  "workspaces": [
+    {
+      "id": "a",
+      "name": "A",
+      "path": "~/a",
+      "pullRequestsEnabled": false,
+      "pullRequestsFilter": "none"
+    },
+    {
+      "id": "b",
+      "name": "B",
+      "path": "~/b",
+      "pullRequestsEnabled": true
+    }
+  ]
+}`
+    const document = parseOrThrow(canonicalText)
+    expect(serializeConfig(document, document.workspaces)).toBe(canonicalText)
+  })
+
+  it('writes a changed filter in its on-disk spelling and leaves the legacy toggle alone', () => {
+    const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "pullRequestsEnabled": false } ] }')
+    const edited = document.workspaces.map((w) => ({ ...w, pullRequestsFilter: 'noPullRequests' as const }))
+    const output = JSON.parse(serializeConfig(document, edited)) as { workspaces: Array<Record<string, unknown>> }
+    expect(output.workspaces[0]).toEqual({ id: 'a', name: 'A', path: '~/a', pullRequestsEnabled: false, pullRequestsFilter: 'none' })
   })
 })

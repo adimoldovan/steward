@@ -7,6 +7,7 @@ import {
   shortcutDisplays,
   type ParseFailureReason,
 } from '../shared/commandShortcut.ts'
+import type { PullRequestFilter } from '../shared/githubPullRequest.ts'
 import type { IssueSource, WorkspaceCommand } from '../shared/workspace.ts'
 
 /** Matches `sidebar.css`'s `.settings-prompt` rule, for the same reason `namePrompt.ts` holds its own. */
@@ -31,14 +32,27 @@ export interface SettingsPromptValues {
   readonly issueSource: IssueSource
   /** The raw field text; trimming is the caller's, like the two command fields. */
   readonly fizzyBoardID: string
+  readonly pullRequestsFilter: PullRequestFilter
 }
 
-/** The source-dependent first sentence of the section footer (`WorkspaceSettingsView.swift:324-332`). */
+/** The section footer (`WorkspaceSettingsView.swift:324-332`): a source-dependent prefix, then the pull requests text. */
 export function issuesFooter(source: IssueSource): string {
-  return source === 'github'
-    ? "The issues pane lists this repo's GitHub issues."
-    : 'The issues pane lists cards from the Fizzy board above; enter its board ID. Pull requests stay on GitHub.'
+  const prefix =
+    source === 'github'
+      ? "The issues pane lists this repo's GitHub issues. "
+      : 'The issues pane lists cards from the Fizzy board above; enter its board ID. Pull requests stay on GitHub. '
+  return (
+    prefix +
+    "Pull Requests filters the PR pane: Mine shows only PRs you're involved in, All shows every open PR, None hides the pane. Turning Issues off or Pull Requests to None stops that fetch; with both hidden the whole pane disappears, and with just one hidden the other fills the row."
+  )
 }
+
+/** `PullRequestFilter.allCases`, in the picker's order. */
+const PULL_REQUESTS_OPTIONS: ReadonlyArray<readonly [PullRequestFilter, string]> = [
+  ['all', 'All'],
+  ['mine', 'Mine'],
+  ['noPullRequests', 'None'],
+]
 
 export interface SettingsPromptOptions {
   readonly initial: SettingsPromptValues
@@ -153,6 +167,7 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
       issuesEnabled: issuesInput.checked,
       issueSource,
       fizzyBoardID: boardInput.value,
+      pullRequestsFilter,
     }
     close()
     options.onCommit(values)
@@ -220,6 +235,25 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     issuesFooterEl.textContent = issuesFooter(issueSource)
   }
   renderIssues()
+
+  let pullRequestsFilter = options.initial.pullRequestsFilter
+  const pullRequestsOptions = PULL_REQUESTS_OPTIONS.map(([filter, title]) =>
+    h(
+      'label',
+      {},
+      h('input', {
+        class: `settings-prompt__pull-requests settings-prompt__pull-requests--${filter}`,
+        type: 'radio',
+        name: 'settings-prompt-pull-requests',
+        value: filter,
+        checked: filter === pullRequestsFilter,
+        onChange: () => {
+          pullRequestsFilter = filter
+        },
+      }),
+      h('span', {}, title),
+    ),
+  )
 
   const commandsSectionEl = h('div', { class: 'settings-prompt__commands' })
   const renderCommandsSection = (): void => {
@@ -404,6 +438,12 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
       h('label', {}, sourceInputs[1]!, h('span', {}, 'Fizzy')),
     ),
     boardRowEl,
+    h(
+      'div',
+      { class: 'settings-prompt__sources', role: 'radiogroup', 'aria-label': 'Pull Requests' },
+      h('span', { class: 'settings-prompt__label' }, 'Pull Requests'),
+      ...pullRequestsOptions,
+    ),
     issuesFooterEl,
     h(
       'label',

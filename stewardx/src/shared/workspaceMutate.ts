@@ -76,7 +76,10 @@ function isWorkspaceSettingsPatch(value: unknown): value is WorkspaceSettingsPat
     typeof candidate.autoPullOnActivate === 'boolean' &&
     typeof candidate.issuesEnabled === 'boolean' &&
     (candidate.issueSource === 'github' || candidate.issueSource === 'fizzy') &&
-    isNullableString(candidate.fizzyBoardID)
+    isNullableString(candidate.fizzyBoardID) &&
+    (candidate.pullRequestsFilter === 'all' ||
+      candidate.pullRequestsFilter === 'mine' ||
+      candidate.pullRequestsFilter === 'noPullRequests')
   )
 }
 

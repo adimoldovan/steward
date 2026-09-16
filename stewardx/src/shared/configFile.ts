@@ -1,5 +1,6 @@
 import { jsonPrepass } from './decodeConfig.ts'
 import { resolveCommand } from './workspaceMutations.ts'
+import type { PullRequestFilter } from './githubPullRequest.ts'
 import type { IssueSource, WorkspaceCommand, WorkStatus } from './workspace.ts'
 import type { Workspace } from './workspace.ts'
 
@@ -22,6 +23,11 @@ const WORK_STATUS_RAW: Record<WorkStatus, string> = {
   waitingForCI: 'waiting-for-ci',
   workOnItLater: 'work-on-it-later',
 }
+/** `PullRequestFilter`'s raw values: only `noPullRequests` is spelled differently on disk. */
+const PULL_REQUESTS_FILTER_RAW: Record<PullRequestFilter, string> = { all: 'all', mine: 'mine', noPullRequests: 'none' }
+const PULL_REQUESTS_FILTER_FROM_RAW = new Map<string, PullRequestFilter>(
+  Object.entries(PULL_REQUESTS_FILTER_RAW).map(([filter, raw]) => [raw, filter as PullRequestFilter]),
+)
 const WORK_STATUS_FROM_RAW = new Map<string, WorkStatus>(
   Object.entries(WORK_STATUS_RAW).map(([status, raw]) => [raw, status as WorkStatus]),
 )
@@ -75,6 +81,8 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     issuesEnabled: rawIssuesEnabled,
     issueSource: rawIssueSource,
     fizzyBoardID: rawFizzyBoardID,
+    pullRequestsEnabled: rawPullRequestsEnabled,
+    pullRequestsFilter: rawPullRequestsFilter,
   } = record
 
   if (typeof id !== 'string' || typeof name !== 'string' || typeof workspacePath !== 'string') {
@@ -170,6 +178,18 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
   }
   const fizzyBoardID = resolveCommand(typeof rawFizzyBoardID === 'string' ? rawFizzyBoardID : null)
 
+  if (rawPullRequestsEnabled !== undefined && rawPullRequestsEnabled !== null && typeof rawPullRequestsEnabled !== 'boolean') {
+    return fail(`"${id}" has a non-boolean "pullRequestsEnabled"`)
+  }
+  const pullRequestsEnabled = typeof rawPullRequestsEnabled === 'boolean' ? rawPullRequestsEnabled : null
+
+  let pullRequestsFilter: PullRequestFilter | null = null
+  if (rawPullRequestsFilter !== undefined && rawPullRequestsFilter !== null) {
+    const mapped = typeof rawPullRequestsFilter === 'string' ? PULL_REQUESTS_FILTER_FROM_RAW.get(rawPullRequestsFilter) : undefined
+    if (mapped === undefined) return fail(`"${id}" has an unknown "pullRequestsFilter"`)
+    pullRequestsFilter = mapped
+  }
+
   return {
     id,
     name,
@@ -186,6 +206,8 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     issuesEnabled,
     issueSource,
     fizzyBoardID,
+    pullRequestsEnabled,
+    pullRequestsFilter,
   }
 }
 
@@ -261,6 +283,8 @@ type OptionalField =
   | 'issuesEnabled'
   | 'issueSource'
   | 'fizzyBoardID'
+  | 'pullRequestsEnabled'
+  | 'pullRequestsFilter'
 
 /** Swift's synthesized `Encodable` uses `encodeIfPresent`: a nil/false optional is omitted. */
 const OPTIONAL_FIELD_DEFAULTS: Record<OptionalField, string | number | boolean | null> = {
@@ -276,6 +300,8 @@ const OPTIONAL_FIELD_DEFAULTS: Record<OptionalField, string | number | boolean |
   issuesEnabled: null,
   issueSource: null,
   fizzyBoardID: null,
+  pullRequestsEnabled: null,
+  pullRequestsFilter: null,
 }
 
 const OPTIONAL_FIELDS = Object.keys(OPTIONAL_FIELD_DEFAULTS) as OptionalField[]
@@ -308,10 +334,12 @@ function encodeCommand(c: WorkspaceCommand): Record<string, unknown> {
   return out
 }
 
-/** The wire spelling for an optional field's domain value — `workStatus` and `commands` are the only fields
- * whose wire shape differs from their TS representation (see `WORK_STATUS_RAW`, `encodeCommand`). */
+/** The wire spelling for an optional field's domain value — `workStatus`, `pullRequestsFilter` and `commands` are
+ * the only fields whose wire shape differs from their TS representation (see `WORK_STATUS_RAW`,
+ * `PULL_REQUESTS_FILTER_RAW`, `encodeCommand`). */
 function encodeOptionalField(key: OptionalField, value: unknown): unknown {
   if (key === 'workStatus') return value === null ? null : WORK_STATUS_RAW[value as WorkStatus]
+  if (key === 'pullRequestsFilter') return value === null ? null : PULL_REQUESTS_FILTER_RAW[value as PullRequestFilter]
   if (key === 'commands') return value === null ? null : (value as readonly WorkspaceCommand[]).map(encodeCommand)
   return value
 }

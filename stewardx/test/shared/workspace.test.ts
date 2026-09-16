@@ -4,6 +4,7 @@ import {
   allWorktreesOf,
   autoPullsOnActivate,
   resolvedIssueSource,
+  resolvedPullRequestsFilter,
   showsIssues,
   commandList,
   ARCHIVE_RETENTION,
@@ -38,6 +39,8 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     issuesEnabled: overrides.issuesEnabled ?? null,
     issueSource: overrides.issueSource ?? null,
     fizzyBoardID: overrides.fizzyBoardID ?? null,
+    pullRequestsEnabled: overrides.pullRequestsEnabled ?? null,
+    pullRequestsFilter: overrides.pullRequestsFilter ?? null,
     commands: overrides.commands ?? null,
   }
 }
@@ -475,5 +478,18 @@ describe('resolvedIssueSource', () => {
   it('reads github when absent, and the stored source otherwise', () => {
     expect(resolvedIssueSource(workspace({ id: 'a', issueSource: null }))).toBe('github')
     expect(resolvedIssueSource(workspace({ id: 'a', issueSource: 'fizzy' }))).toBe('fizzy')
+  })
+})
+
+describe('resolvedPullRequestsFilter', () => {
+  it('reads the stored filter first, whatever the legacy toggle says', () => {
+    expect(resolvedPullRequestsFilter(workspace({ id: 'a', pullRequestsFilter: 'all', pullRequestsEnabled: false }))).toBe('all')
+    expect(resolvedPullRequestsFilter(workspace({ id: 'a', pullRequestsFilter: 'noPullRequests', pullRequestsEnabled: true }))).toBe('noPullRequests')
+  })
+
+  it('falls back to Mine, or to None when the legacy toggle was turned off', () => {
+    expect(resolvedPullRequestsFilter(workspace({ id: 'a' }))).toBe('mine')
+    expect(resolvedPullRequestsFilter(workspace({ id: 'a', pullRequestsEnabled: true }))).toBe('mine')
+    expect(resolvedPullRequestsFilter(workspace({ id: 'a', pullRequestsEnabled: false }))).toBe('noPullRequests')
   })
 })

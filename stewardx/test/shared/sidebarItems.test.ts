@@ -18,6 +18,8 @@ function root(id: string, group: string | null = null): Workspace {
     issuesEnabled: null,
     issueSource: null,
     fizzyBoardID: null,
+    pullRequestsEnabled: null,
+    pullRequestsFilter: null,
     commands: null,
   }
 }
@@ -38,6 +40,8 @@ function worktree(id: string, parentID: string, archivedAt: number | null = null
     issuesEnabled: null,
     issueSource: null,
     fizzyBoardID: null,
+    pullRequestsEnabled: null,
+    pullRequestsFilter: null,
     commands: null,
   }
 }

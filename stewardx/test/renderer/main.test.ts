@@ -34,6 +34,8 @@ function workspace(commands: WorkspaceCommand[]): Workspace {
     issuesEnabled: null,
     issueSource: null,
     fizzyBoardID: null,
+    pullRequestsEnabled: null,
+    pullRequestsFilter: null,
     commands,
   }
 }

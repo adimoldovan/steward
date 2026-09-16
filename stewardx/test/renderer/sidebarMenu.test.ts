@@ -34,6 +34,8 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
     issuesEnabled: null,
     issueSource: null,
     fizzyBoardID: null,
+    pullRequestsEnabled: null,
+    pullRequestsFilter: null,
     commands: null,
     ...overrides,
   }
@@ -823,7 +825,7 @@ describe('Settings…', () => {
       {
         op: 'setWorkspaceSettings',
         id: 'a',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
       },
       { op: 'setCommands', id: 'a', commands: [] },
     ])
@@ -844,7 +846,7 @@ describe('Settings…', () => {
       {
         op: 'setWorkspaceSettings',
         id: 'a',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
       },
       { op: 'setCommands', id: 'a', commands: [] },
     ])
@@ -868,6 +870,19 @@ describe('Settings…', () => {
     claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 
     expect(spies.mutations).toContainEqual({ op: 'setCommands', id: 'a', commands })
+    sidebar.dispose()
+  })
+
+  it('seeds the pull requests filter from the legacy toggle and sends the picked one', async () => {
+    const sidebar = await sidebarFor([workspace({ pullRequestsEnabled: false })])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Settings…')
+    expect((document.querySelector('.settings-prompt__pull-requests--noPullRequests') as HTMLInputElement).checked).toBe(true)
+    ;(document.querySelector('.settings-prompt__pull-requests--all') as HTMLInputElement).click()
+    fields().claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+
+    expect(spies.mutations[0]).toMatchObject({ op: 'setWorkspaceSettings', id: 'a', settings: { pullRequestsFilter: 'all' } })
     sidebar.dispose()
   })
 
@@ -895,6 +910,7 @@ describe('Settings…', () => {
         issuesEnabled: true,
         issueSource: 'fizzy',
         fizzyBoardID: 'b2',
+        pullRequestsFilter: 'mine',
       },
     })
     sidebar.dispose()
@@ -968,7 +984,7 @@ describe('Settings…', () => {
       {
         op: 'setWorkspaceSettings',
         id: 'a1',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
       },
       { op: 'setCommands', id: 'a1', commands: [] },
     ])

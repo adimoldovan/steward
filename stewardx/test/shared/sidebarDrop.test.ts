@@ -19,6 +19,8 @@ function workspace(id: string, group: string | null, parentID: string | null = n
     issuesEnabled: null,
     issueSource: null,
     fizzyBoardID: null,
+    pullRequestsEnabled: null,
+    pullRequestsFilter: null,
     commands: null,
   }
 }

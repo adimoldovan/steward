@@ -8,6 +8,7 @@
  * unchanged — a caller writing `null` writes nothing at all, which is the only way to reproduce
  * Steward's "no-op means no save" for e.g. `remove` of unknown ids.
  */
+import type { PullRequestFilter } from './githubPullRequest.ts'
 import { displayOrder } from './grouping.ts'
 import {
   allWorktreesOf,
@@ -184,6 +185,8 @@ export interface WorkspaceSettingsPatch {
   issueSource: IssueSource
   /** Resolved (trimmed, blank→null) before it is written. */
   fizzyBoardID: string | null
+  /** Explicit after a save. The legacy `pullRequestsEnabled` is left as it was. */
+  pullRequestsFilter: PullRequestFilter
 }
 
 export interface SettingsOutcome {
@@ -242,6 +245,7 @@ export function setWorkspaceSettings(
           issuesEnabled: settings.issuesEnabled,
           issueSource: settings.issueSource,
           fizzyBoardID: resolveCommand(settings.fizzyBoardID),
+          pullRequestsFilter: settings.pullRequestsFilter,
         }
       : w,
   )

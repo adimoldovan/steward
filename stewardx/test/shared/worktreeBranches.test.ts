@@ -26,6 +26,8 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     issuesEnabled: overrides.issuesEnabled ?? null,
     issueSource: overrides.issueSource ?? null,
     fizzyBoardID: overrides.fizzyBoardID ?? null,
+    pullRequestsEnabled: overrides.pullRequestsEnabled ?? null,
+    pullRequestsFilter: overrides.pullRequestsFilter ?? null,
     commands: overrides.commands ?? null,
   }
 }

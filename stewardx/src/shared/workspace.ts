@@ -5,6 +5,8 @@
  */
 export type WorkStatus = 'waitingForAuthorReply' | 'waitingForCI' | 'workOnItLater'
 
+import type { PullRequestFilter } from './githubPullRequest.ts'
+
 /** `IssueSource` (`Workspace.swift:441-453`). The on-disk tokens are these same strings. */
 export type IssueSource = 'github' | 'fizzy'
 
@@ -52,6 +54,10 @@ export interface Workspace {
   issueSource: IssueSource | null
   // Absent reads as null; trimmed at decode time, a whitespace-only value collapsing to null.
   fizzyBoardID: string | null
+  // Legacy, superseded by `pullRequestsFilter`; consulted only when that is absent. Never written by a save.
+  pullRequestsEnabled: boolean | null
+  // Absent reads as null — read `resolvedPullRequestsFilter`. On disk `noPullRequests` is `"none"`.
+  pullRequestsFilter: PullRequestFilter | null
   // Not part of the on-disk shape or the Swift model: the main-process bridge stamps this with
   // the stored spelling of `path` (e.g. `~/code/steward`) before expanding `path` itself, so the
   // sidebar can show what Steward shows without doing path arithmetic in the renderer.
@@ -139,6 +145,15 @@ export function resolvedIssueSource(workspace: Workspace): IssueSource {
 }
 
 /**
+ * `Workspace.resolvedPullRequestsFilter` (`Workspace.swift:250-253`): the filter when set, else Mine —
+ * unless the legacy toggle was turned off, which a config from before the filter existed still says.
+ */
+export function resolvedPullRequestsFilter(workspace: Workspace): PullRequestFilter {
+  if (workspace.pullRequestsFilter !== null) return workspace.pullRequestsFilter
+  return workspace.pullRequestsEnabled === false ? 'noPullRequests' : 'mine'
+}
+
+/**
  * Whether this workspace is a worktree backed by a real `git worktree` on disk — a child of a
  * repo, as opposed to a plain worktree that only shares its parent's folder. False for a
  * top-level workspace and for a plain worktree. Port of `Workspace.isGitBackedWorktree`
@@ -201,6 +216,8 @@ export function forWorktree(
     issuesEnabled: null,
     issueSource: null,
     fizzyBoardID: null,
+    pullRequestsEnabled: null,
+    pullRequestsFilter: null,
   }
 }
 
@@ -243,6 +260,8 @@ export function forPlainWorktree(
     issuesEnabled: null,
     issueSource: null,
     fizzyBoardID: null,
+    pullRequestsEnabled: null,
+    pullRequestsFilter: null,
   }
 }
 

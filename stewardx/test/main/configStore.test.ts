@@ -347,6 +347,8 @@ describe('mutateWorkspacesDetailed', () => {
     issuesEnabled: null,
     issueSource: null,
     fizzyBoardID: null,
+    pullRequestsEnabled: null,
+    pullRequestsFilter: null,
     commands: null,
     ...overrides,
   })
@@ -399,6 +401,8 @@ describe('writeWorkspaces', () => {
     issuesEnabled: null,
     issueSource: null,
     fizzyBoardID: null,
+    pullRequestsEnabled: null,
+    pullRequestsFilter: null,
     commands: null,
     ...overrides,
   })

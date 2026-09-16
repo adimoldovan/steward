@@ -23,6 +23,8 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     issuesEnabled: overrides.issuesEnabled ?? null,
     issueSource: overrides.issueSource ?? null,
     fizzyBoardID: overrides.fizzyBoardID ?? null,
+    pullRequestsEnabled: overrides.pullRequestsEnabled ?? null,
+    pullRequestsFilter: overrides.pullRequestsFilter ?? null,
     commands: overrides.commands ?? null,
   }
 }
@@ -115,6 +117,7 @@ describe('validateMutation — setWorkspaceSettings', () => {
         issuesEnabled: false,
         issueSource: 'fizzy',
         fizzyBoardID: 'b1',
+        pullRequestsFilter: 'noPullRequests',
       },
     }
     expect(validateMutation(payload)).toEqual(payload)
@@ -131,7 +134,7 @@ describe('validateMutation — setWorkspaceSettings', () => {
       validateMutation({
         op: 'setWorkspaceSettings',
         id: 'a',
-        settings: { claudeCommand: null, remoteCommand: null, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
+        settings: { claudeCommand: null, remoteCommand: null, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
       }),
     ).toBeNull()
   })
@@ -141,15 +144,15 @@ describe('validateMutation — setWorkspaceSettings', () => {
       validateMutation({
         op: 'setWorkspaceSettings',
         id: 'a',
-        settings: { claudeCommand: null, remoteCommand: null, autoPullOnActivate: 'yes', issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
+        settings: { claudeCommand: null, remoteCommand: null, autoPullOnActivate: 'yes', issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
       }),
     ).toBeNull()
   })
 
   it('rejects a settings object with a malformed issue field', () => {
-    const valid = { claudeCommand: null, remoteCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null }
+    const valid = { claudeCommand: null, remoteCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' }
     expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: valid })).not.toBeNull()
-    for (const broken of [{ issuesEnabled: 'yes' }, { issueSource: 'linear' }, { fizzyBoardID: 7 }]) {
+    for (const broken of [{ issuesEnabled: 'yes' }, { issueSource: 'linear' }, { fizzyBoardID: 7 }, { pullRequestsFilter: 'none' }, { pullRequestsFilter: undefined }]) {
       expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: { ...valid, ...broken } })).toBeNull()
     }
   })
@@ -192,7 +195,7 @@ describe('applyMutation dispatch for the three new ops', () => {
     const mutation: Mutation = {
       op: 'setWorkspaceSettings',
       id: 'ghost',
-      settings: { claudeCommand: null, remoteCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
+      settings: { claudeCommand: null, remoteCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
     }
     expect(applyMutation(list, mutation, at)).toBeNull()
   })
@@ -209,7 +212,7 @@ describe('applyMutationDetailed — the widened dispatch that carries changedIDs
     const mutation: Mutation = {
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m dev', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
     }
     const result = applyMutationDetailed(list, mutation, at)
     expect(result?.changedIDs).toEqual(['a', 'a1'])
@@ -232,7 +235,7 @@ describe('applyMutationDetailed — the widened dispatch that carries changedIDs
     const mutation: Mutation = {
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m dev', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
     }
     expect(applyMutation(list, mutation, at)).toEqual(applyMutationDetailed(list, mutation, at)?.list)
   })
