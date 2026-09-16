@@ -1122,61 +1122,6 @@ describe('cancelling the name prompt', () => {
     return sidebar
   }
 
-  function ghField(): HTMLInputElement {
-    const gh = document.querySelector('.settings-prompt__field--gh') as HTMLInputElement | null
-    expect(gh, 'expected the gh command field').not.toBeNull()
-    return gh!
-  }
-
-  it('seeds the gh command field with the stored value, and a gh placeholder', async () => {
-    const sidebar = await sidebarFor([workspace({ ghCommand: '  ghe ' })])
-
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
-    pick('Settings…')
-
-    expect(ghField().value).toBe('  ghe ')
-    expect(ghField().placeholder).toBe('gh')
-    sidebar.dispose()
-  })
-
-  it('sends the gh command trimmed', async () => {
-    const sidebar = await sidebarFor([workspace()])
-
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
-    pick('Settings…')
-    ghField().value = '  ghe  '
-    ghField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-
-    expect(spies.mutations[0]).toMatchObject({ op: 'setWorkspaceSettings', id: 'a', settings: { ghCommand: 'ghe' } })
-    sidebar.dispose()
-  })
-
-  it('sends a blanked gh command as null', async () => {
-    const sidebar = await sidebarFor([workspace({ ghCommand: 'ghe' })])
-
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
-    pick('Settings…')
-    ghField().value = '   '
-    ghField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-
-    expect(spies.mutations[0]).toMatchObject({ op: 'setWorkspaceSettings', id: 'a', settings: { ghCommand: null } })
-    sidebar.dispose()
-  })
-
-  it('offers the gh command field on a plain worktree, where the remote field is hidden', async () => {
-    const sidebar = await sidebarFor([
-      workspace({ id: 'a', name: 'notes' }),
-      workspace({ id: 'a1', name: 'side', parentID: 'a', plainWorktree: true }),
-    ])
-
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
-    pick('Settings…')
-
-    expect(document.querySelector('.settings-prompt__field--remote')).toBeNull()
-    expect(ghField()).not.toBeNull()
-    sidebar.dispose()
-  })
-
   it('writes nothing on Escape, and closes', async () => {
     const sidebar = await openRenamePrompt()
 

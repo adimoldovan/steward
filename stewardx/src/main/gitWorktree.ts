@@ -11,9 +11,9 @@ import type { Spawn } from './externalApps.ts'
 import { gitFailureMessage, runGit } from './git.ts'
 
 /**
- * The git layer for worktrees (#55), ported from `Steward/Git/GitWorktreeService.swift`. Decides no policy: it runs the commands,
- * reports what happened, and parses `worktree list --porcelain`. The creation ladder, the gates and
- * the rollbacks belong to whatever wires this module up.
+ * The git layer for worktrees (#55), ported from `Steward/Git/GitWorktreeService.swift`. Decides no
+ * policy: it runs the commands, reports what happened, and parses `worktree list --porcelain`. The
+ * creation ladder, the gates and the rollbacks belong to whatever wires this module up.
  */
 
 /**

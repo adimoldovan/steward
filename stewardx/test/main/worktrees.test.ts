@@ -342,6 +342,39 @@ describe('queuedWorktreeGit', () => {
   })
 })
 
+describe('queuedWorktreeGit.addPullRequestWorktree', () => {
+  it('waits on the shared gitQueue behind a write already in flight', async () => {
+    const order: string[] = []
+    let releaseFirst: (() => void) | null = null
+    gitFns.removeWorktree.mockImplementation(async () => {
+      order.push('remove:start')
+      await new Promise<void>((resolve) => {
+        releaseFirst = resolve
+      })
+      order.push('remove:end')
+      return { ok: true }
+    })
+    gitFns.addPullRequestWorktree.mockImplementation(async () => {
+      order.push('checkout:start')
+      return { ok: true }
+    })
+
+    const git = queuedWorktreeGit()
+    const first = git.removeWorktree('/tmp/wt', '/tmp/repo', false)
+    const second = git.addPullRequestWorktree(7, '/tmp/repo-worktrees/pr-7', '/tmp/repo', 'gh', null)
+
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(order).toEqual(['remove:start'])
+
+    releaseFirst!()
+    await first
+    await second
+
+    expect(order).toEqual(['remove:start', 'remove:end', 'checkout:start'])
+  })
+})
+
 describe('the onBranchRenamed nudge', () => {
   it('refreshes the branch cache after a successful rename', async () => {
     await writeWorkspaces([

@@ -190,8 +190,9 @@ describe(
     })
 
     /** Stands in for `gh pr checkout`: never runs a shell, only ends with `code`. */
-    function fakeGh(code: number): Spawn {
-      return (() => {
+    function fakeGh(code: number, launched: string[] = []): Spawn {
+      return ((_file: string, args: readonly string[]) => {
+        launched.push(args[3] ?? '')
         const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => true })
         setTimeout(() => child.emit('close', code), 0)
         return child
@@ -208,6 +209,19 @@ describe(
       expect(outcome).toEqual({ ok: true })
       expect(git(['rev-parse', '--abbrev-ref', 'HEAD'], path).trim()).toBe('HEAD')
       expect(git(['rev-parse', '--abbrev-ref', 'HEAD']).trim()).toBe('main')
+    })
+
+    it('addPullRequestWorktree removes the empty container and runs no gh when the worktree add fails', async () => {
+      // Not a repository, so `git worktree add` fails after the container was made.
+      const path = worktreePath('pr-12')
+      cleanupDirs.push(dirname(path))
+      const launched: string[] = []
+
+      const outcome = await addPullRequestWorktree(12, path, repo, 'gh', null, { spawn: fakeGh(0, launched) })
+
+      expect(outcome.ok).toBe(false)
+      await expect(stat(dirname(path))).rejects.toThrow()
+      expect(launched).toEqual([])
     })
 
     it('addPullRequestWorktree removes the worktree and its empty container when the checkout fails', async () => {
