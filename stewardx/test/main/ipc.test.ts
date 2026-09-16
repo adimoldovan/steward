@@ -920,6 +920,16 @@ describe('the merged RefreshOnActivation (branch cache + Activity pane)', () => 
     fireApp('browser-window-focus')
     expect(sentEvents.filter((event) => event.channel === 'activity:refresh')).toHaveLength(1)
   })
+
+  it('fires remoteLists:refresh on the same throttled foreground return', async () => {
+    expect(sentEvents.some((event) => event.channel === 'remoteLists:refresh')).toBe(false)
+    fireApp('browser-window-focus')
+    expect(sentEvents.filter((event) => event.channel === 'remoteLists:refresh')).toHaveLength(1)
+    fireApp('browser-window-blur')
+    await new Promise((resolve) => setImmediate(resolve))
+    fireApp('browser-window-focus')
+    expect(sentEvents.filter((event) => event.channel === 'remoteLists:refresh')).toHaveLength(1)
+  })
 })
 
 /**

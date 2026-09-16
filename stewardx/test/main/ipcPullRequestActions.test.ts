@@ -3,13 +3,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { PullRequestActionsWiring } from '../../src/main/worktreePullRequestActions.ts'
+import type { RemoteListsWiring } from '../../src/main/remoteLists.ts'
 
 type IpcCallback = (event: unknown, ...args: unknown[]) => unknown
 
-const { ipcHandlers, ipcListeners, wirings } = vi.hoisted(() => ({
+const { ipcHandlers, ipcListeners, wirings, remoteWirings, readerCalls } = vi.hoisted(() => ({
   ipcHandlers: new Map<string, IpcCallback>(),
   ipcListeners: new Map<string, IpcCallback>(),
   wirings: [] as PullRequestActionsWiring[],
+  remoteWirings: [] as RemoteListsWiring[],
+  readerCalls: [] as unknown[][],
 }))
 
 vi.mock('electron', () => ({
@@ -30,6 +33,20 @@ vi.mock('../../src/main/worktreePullRequestActions.ts', () => ({
   wirePullRequestActions: (wiring: PullRequestActionsWiring) => wirings.push(wiring),
 }))
 
+vi.mock('../../src/main/remoteLists.ts', () => ({
+  wireRemoteLists: (wiring: RemoteListsWiring) => remoteWirings.push(wiring),
+}))
+// Never a real `gh` or `fizzy`: each reader only records what `ipc.ts` bound it with.
+vi.mock('../../src/main/githubIssues.ts', () => ({
+  readGitHubIssues: (...args: unknown[]) => readerCalls.push(['issues', ...args]),
+}))
+vi.mock('../../src/main/fizzyCards.ts', () => ({
+  readFizzyCards: (...args: unknown[]) => readerCalls.push(['cards', ...args]),
+}))
+vi.mock('../../src/main/fizzyBoardURL.ts', () => ({
+  readFizzyBoardURL: (...args: unknown[]) => readerCalls.push(['board', ...args]),
+}))
+
 const { registerHandlers } = await import('../../src/main/ipc.ts')
 
 let home: string
@@ -46,6 +63,8 @@ beforeEach(async () => {
   ipcHandlers.clear()
   ipcListeners.clear()
   wirings.length = 0
+  remoteWirings.length = 0
+  readerCalls.length = 0
   registerHandlers(undefined, undefined, { openInVSCode: vi.fn(), openInITerm: vi.fn() })
 })
 
@@ -79,4 +98,29 @@ it('drops the IPC event before an on callback reaches the wiring', () => {
   ipcListeners.get('test:on')!({ sender: 'fake event' }, 'w1')
 
   expect(received).toEqual([['w1']])
+})
+
+it('drops the IPC event before a remote-list handler or listener reaches its wiring', async () => {
+  expect(remoteWirings).toHaveLength(1)
+  const received: unknown[][] = []
+  remoteWirings[0]!.handle('test:remoteHandle', (...args) => received.push(args))
+  remoteWirings[0]!.on('test:remoteOn', (...args) => received.push(args))
+
+  await ipcHandlers.get('test:remoteHandle')!({ sender: 'fake event' }, 'w1')
+  ipcListeners.get('test:remoteOn')!({ sender: 'fake event' }, 'https://x')
+
+  expect(received).toEqual([['w1'], ['https://x']])
+})
+
+it('binds each remote-list reader with its tool and the workspace remote prefix', async () => {
+  const wiring = remoteWirings[0]!
+  await wiring.readGitHubIssues('/repo', 'orb -m vm')
+  await wiring.readFizzyCards('b1', '/repo', 'orb -m vm')
+  await wiring.readFizzyBoardURL('b1', '/repo', 'orb -m vm')
+
+  expect(readerCalls).toEqual([
+    ['issues', '/repo', 'gh', {}, 'orb -m vm'],
+    ['cards', 'b1', '/repo', 'fizzy', {}, 'orb -m vm'],
+    ['board', 'b1', '/repo', 'fizzy', {}, 'orb -m vm'],
+  ])
 })

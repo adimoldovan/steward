@@ -15,6 +15,7 @@ import type { SessionKey, TerminalState } from '../shared/session.ts'
 import type { BranchMap } from '../shared/worktreeBranches.ts'
 import type { CIPollMap, ViewerLoginMap } from '../shared/worktreeCIStatus.ts'
 import type { PullRequestMap } from '../shared/worktreePullRequest.ts'
+import type { RemoteIssue, RemoteListRead } from '../shared/remoteList.ts'
 import type { ExistingWorktreesResult } from '../shared/gitWorktree.ts'
 import type { NewWorktreeSource, WorktreeFlowsState } from '../shared/worktreeFlows.ts'
 import type { Mutation, MutateOutcome } from '../shared/workspaceMutate.ts'
@@ -301,6 +302,20 @@ const api = {
     openOnGitHub: (workspaceID: string): void => ipcRenderer.send('external:openOnGitHub', workspaceID),
     /** Main resolves the URL from its own maps; the renderer never sends one. */
     openPullRequest: (workspaceID: string): void => ipcRenderer.send('external:openPullRequest', workspaceID),
+    /** A row's or a browse link's URL. Main opens only `https:`. */
+    openURL: (url: string): void => ipcRenderer.send('external:openURL', url),
+  },
+  /** The Issues pane. Main resolves the source, board, path and remote prefix from the id alone. */
+  remoteLists: {
+    issues: (workspaceID: string): Promise<RemoteListRead<RemoteIssue>> => ipcRenderer.invoke('remoteLists:issues', workspaceID),
+    issuesBrowseURL: (workspaceID: string): Promise<string | null> =>
+      ipcRenderer.invoke('remoteLists:issuesBrowseURL', workspaceID),
+    /** The app's return to the foreground, on the shared 60s throttle. */
+    onRefresh: (cb: () => void): (() => void) => {
+      const listener = (): void => cb()
+      ipcRenderer.on('remoteLists:refresh', listener)
+      return () => ipcRenderer.removeListener('remoteLists:refresh', listener)
+    },
   },
   /** The Activity pane (task 11): a read-only, in-memory log of every git command StewardX ran. */
   activity: {

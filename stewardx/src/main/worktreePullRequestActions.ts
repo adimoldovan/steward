@@ -9,15 +9,20 @@ import {
   type ViewerLoginMap,
 } from '../shared/worktreeCIStatus.ts'
 
-/** The URL `Open Pull Request` may open for a worktree: the poll's PR first, then discovery's, and only over https. */
-export function pullRequestURLToOpen(id: string, polls: CIPollMap, pullRequests: PullRequestMap): string | null {
-  const url = shownPullRequest(id, polls, pullRequests)?.url
-  if (url === undefined) return null
+/** `url` when it parses as an `https:` URL, else `null` — the one gate for every web link main opens for the renderer. */
+export function httpsURL(url: unknown): string | null {
+  if (typeof url !== 'string') return null
   try {
     return new URL(url).protocol === 'https:' ? url : null
   } catch {
     return null
   }
+}
+
+/** The URL `Open Pull Request` may open for a worktree: the poll's PR first, then discovery's, and only over https. */
+export function pullRequestURLToOpen(id: string, polls: CIPollMap, pullRequests: PullRequestMap): string | null {
+  const url = shownPullRequest(id, polls, pullRequests)?.url
+  return url === undefined ? null : httpsURL(url)
 }
 
 /** Worktrees I approved whose stored work status is still set. An approval of my own PR clears nothing. */

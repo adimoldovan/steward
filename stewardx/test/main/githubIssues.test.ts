@@ -38,13 +38,22 @@ describe('readGitHubIssues', () => {
     const { spawn, calls, child } = fakeSpawn()
     const result = readGitHubIssues(CWD, 'gh', { spawn })
     await settle()
-    expect(calls[0]!.args[3]).toBe('gh issue list --json number,title,state,url,labels --state open --limit 200')
+    expect(calls[0]!.args[3]).toBe('gh issue list --json number,title,state,url,labels --state open --limit 100')
     expect((calls[0]!.options as { cwd: string }).cwd).toBe(CWD)
 
     const issue = { number: 1, title: 'T', state: 'OPEN', url: 'https://x/1', labels: [] }
     child.stdout.emit('data', Buffer.from(JSON.stringify([issue])))
     child.emit('close', 0)
     expect(await result).toEqual({ status: 'ok', value: [issue] })
+  })
+
+  it('runs a remote workspace\'s call through its prefix, rooted at the VM path', async () => {
+    const { spawn, calls } = fakeSpawn()
+    void readGitHubIssues('/Users/me/OrbStack/dev-vm/srv/app', 'gh', { spawn }, 'orb -m dev-vm')
+    await settle()
+    expect(calls[0]!.args[3]).toBe(
+      "orb -m dev-vm sh -c 'cd '\\''/srv/app'\\'' && exec gh issue list --json number,title,state,url,labels --state open --limit 100'",
+    )
   })
 
   it('reports the launch-failure message when gh never starts', async () => {

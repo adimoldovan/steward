@@ -47,6 +47,15 @@ describe('readFizzyCards', () => {
     expect(await result).toEqual({ status: 'ok', cards: [card] })
   })
 
+  it('runs a remote workspace\'s call through its prefix, rooted at the VM path', async () => {
+    const { spawn, calls } = fakeSpawn()
+    void readFizzyCards('b1', '/Users/me/OrbStack/dev-vm/srv/app', 'fizzy', { spawn }, 'orb -m dev-vm')
+    await settle()
+    expect(calls[0]!.args[3]).toBe(
+      "orb -m dev-vm sh -c 'cd '\\''/srv/app'\\'' && exec fizzy card list --board '\\''b1'\\'''",
+    )
+  })
+
   it('reports the launch-failure message when fizzy never starts', async () => {
     const { spawn, child } = fakeSpawn()
     const result = readFizzyCards('board1', CWD, 'fizzy', { spawn })

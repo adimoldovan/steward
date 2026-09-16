@@ -20,7 +20,7 @@ const GOOD_ISSUE = { number: 80, title: 'Fix the thing', state: 'OPEN', url: 'ht
 
 describe('issuesCommand', () => {
   it('is the exact command line with the verbatim --json field list', () => {
-    expect(issuesCommand()).toBe('gh issue list --json number,title,state,url,labels --state open --limit 200')
+    expect(issuesCommand()).toBe('gh issue list --json number,title,state,url,labels --state open --limit 100')
   })
 
   it('fetches only open issues', () => {

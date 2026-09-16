@@ -17,10 +17,10 @@ export interface GitHubIssue {
 }
 
 export const ISSUE_JSON_FIELDS = 'number,title,state,url,labels'
-/** A bare literal in the Swift too, unlike the PR reader's named `listLimit` (survey §2/§9.12). */
-export const ISSUE_LIST_LIMIT = 200
+/** P7-R18: 100 like the PR reader's `listLimit`, where the Swift fetched 200 with no indicator. The pane's count badge shows `100+` at this cap. */
+export const ISSUE_LIST_LIMIT = 100
 
-/** `<gh> issue list --json … --state open --limit 200` (survey §2, verbatim field list). */
+/** `<gh> issue list --json … --state open --limit 100` (survey §2, verbatim field list). */
 export function issuesCommand(gh = 'gh'): string {
   return `${gh} issue list --json ${ISSUE_JSON_FIELDS} --state open --limit ${ISSUE_LIST_LIMIT}`
 }

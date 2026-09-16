@@ -118,6 +118,8 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['git.pull', 'git:pull', () => api.git.pull('w')],
   ['git.push', 'git:push', () => api.git.push('w')],
   ['activity.entries', 'activity:entries', () => api.activity.entries('w')],
+  ['remoteLists.issues', 'remoteLists:issues', () => api.remoteLists.issues('w')],
+  ['remoteLists.issuesBrowseURL', 'remoteLists:issuesBrowseURL', () => api.remoteLists.issuesBrowseURL('w')],
 ]
 
 it.each(invokeCases)('%s invokes %s', (_name, channel, call) => {
@@ -170,6 +172,7 @@ const sendCases: ReadonlyArray<[string, string, () => void]> = [
   ['external.openInITerm', 'external:openInITerm', () => api.external.openInITerm('w')],
   ['external.openOnGitHub', 'external:openOnGitHub', () => api.external.openOnGitHub('w')],
   ['external.openPullRequest', 'external:openPullRequest', () => api.external.openPullRequest('w')],
+  ['external.openURL', 'external:openURL', () => api.external.openURL('https://example.com')],
   ['workspaces.activated', 'workspaces:activated', () => api.workspaces.activated('w')],
   ['worktrees.advanceDirtyArchive', 'worktrees:advanceDirtyArchive', () => api.worktrees.advanceDirtyArchive()],
   ['worktrees.dismissError', 'worktrees:dismissError', () => api.worktrees.dismissError()],
@@ -206,6 +209,7 @@ const onCases: ReadonlyArray<[string, string, () => () => void]> = [
   ['terminals.onState', 'terminals:state', () => api.terminals.onState(() => {})],
   ['files.onChanged', 'files:changed', () => api.files.onChanged(() => {})],
   ['activity.onRefresh', 'activity:refresh', () => api.activity.onRefresh(() => {})],
+  ['remoteLists.onRefresh', 'remoteLists:refresh', () => api.remoteLists.onRefresh(() => {})],
 ]
 
 it.each(onCases)('%s subscribes on %s and unsubscribes the same listener from the same channel', (_name, channel, call) => {

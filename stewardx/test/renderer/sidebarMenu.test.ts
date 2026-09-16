@@ -201,7 +201,9 @@ function stubApi(
       openInITerm: (workspaceID: string) => spies.openInITerm(workspaceID),
       openOnGitHub: (workspaceID: string) => spies.openOnGitHub(workspaceID),
       openPullRequest: (workspaceID: string) => spies.openPullRequest(workspaceID),
+      openURL: () => {},
     },
+    remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), onRefresh: () => () => {} },
     activity: {
       entries: () => Promise.resolve([]),
       onRefresh: () => () => {},

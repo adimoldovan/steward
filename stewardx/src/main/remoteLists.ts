@@ -1,0 +1,72 @@
+import type { FizzyReadResult } from '../shared/fizzyCard.ts'
+import type { GithubReadResult } from '../shared/githubCliResult.ts'
+import type { GitHubIssue } from '../shared/githubIssue.ts'
+import { issuesFromFizzyRead, issuesFromGitHubRead, type RemoteIssue, type RemoteListRead } from '../shared/remoteList.ts'
+import { expandTilde, resolvedIssueSource, type Workspace } from '../shared/workspace.ts'
+import { httpsURL } from './worktreePullRequestActions.ts'
+
+const WORKSPACE_UNREADABLE = "Couldn't read this workspace's settings."
+const NO_FIZZY_BOARD = 'Set a Fizzy board ID in the workspace settings to list its cards here.'
+
+export interface RemoteListsWiring {
+  /** The list as each read runs, or `null` when it could not be read. */
+  readWorkspaces(): Promise<readonly Workspace[] | null>
+  readonly home: string
+  readGitHubIssues(cwd: string, remoteCommand: string | null): Promise<GithubReadResult<readonly GitHubIssue[]>>
+  readFizzyCards(boardID: string, cwd: string, remoteCommand: string | null): Promise<FizzyReadResult>
+  readFizzyBoardURL(boardID: string, cwd: string, remoteCommand: string | null): Promise<string | null>
+  /** The repo's web URL from its origin remote — a Mac-side `git` read, never prefixed. */
+  repoURL(cwd: string): Promise<string | null>
+  openExternal(url: string): Promise<void>
+  handle(channel: string, handler: (...args: unknown[]) => unknown): void
+  on(channel: string, listener: (...args: unknown[]) => void): void
+}
+
+/**
+ * The Issues pane's main-process half. The renderer sends a workspace id and nothing else: the
+ * source, the board, the path and the remote prefix all come from the config read here, so a
+ * renderer can never name a directory or a command line to run.
+ */
+export function wireRemoteLists(wiring: RemoteListsWiring): void {
+  const find = async (id: unknown): Promise<Workspace | null> => {
+    if (typeof id !== 'string') return null
+    const workspaces = await wiring.readWorkspaces()
+    return workspaces?.find((candidate) => candidate.id === id) ?? null
+  }
+
+  wiring.handle('remoteLists:issues', async (id): Promise<RemoteListRead<RemoteIssue>> => {
+    try {
+      const workspace = await find(id)
+      if (workspace === null) return { status: 'unavailable', message: WORKSPACE_UNREADABLE }
+      const cwd = expandTilde(workspace.path, wiring.home)
+      if (resolvedIssueSource(workspace) === 'github') {
+        return issuesFromGitHubRead(await wiring.readGitHubIssues(cwd, workspace.remoteCommand))
+      }
+      if (workspace.fizzyBoardID === null) return { status: 'unavailable', message: NO_FIZZY_BOARD }
+      return issuesFromFizzyRead(await wiring.readFizzyCards(workspace.fizzyBoardID, cwd, workspace.remoteCommand))
+    } catch {
+      return { status: 'unavailable', message: WORKSPACE_UNREADABLE }
+    }
+  })
+
+  wiring.handle('remoteLists:issuesBrowseURL', async (id): Promise<string | null> => {
+    try {
+      const workspace = await find(id)
+      if (workspace === null) return null
+      const cwd = expandTilde(workspace.path, wiring.home)
+      if (resolvedIssueSource(workspace) === 'github') {
+        const repo = await wiring.repoURL(cwd)
+        return repo === null ? null : `${repo}/issues`
+      }
+      if (workspace.fizzyBoardID === null) return null
+      return await wiring.readFizzyBoardURL(workspace.fizzyBoardID, cwd, workspace.remoteCommand)
+    } catch {
+      return null
+    }
+  })
+
+  wiring.on('external:openURL', (url) => {
+    const target = httpsURL(url)
+    if (target !== null) wiring.openExternal(target).catch(() => undefined)
+  })
+}

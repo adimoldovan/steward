@@ -68,6 +68,10 @@ import { WorktreeBranchWatcher } from './worktreeBranchWatcher.ts'
 import { WorktreePullRequestDetector, wirePullRequestDetector } from './worktreePullRequestDetector.ts'
 import { WorktreeCIStatusDetector, wireCIStatusDetector } from './worktreeCIStatusDetector.ts'
 import { wirePullRequestActions } from './worktreePullRequestActions.ts'
+import { wireRemoteLists } from './remoteLists.ts'
+import { readGitHubIssues } from './githubIssues.ts'
+import { readFizzyCards } from './fizzyCards.ts'
+import { readFizzyBoardURL } from './fizzyBoardURL.ts'
 import type { BranchMap } from '../shared/worktreeBranches.ts'
 import { registerWorktreeHandlers, runArchivePurge } from './worktrees.ts'
 
@@ -287,6 +291,7 @@ export function registerHandlers(
     void refreshBranches()
     void pullRequests.refresh()
     broadcast('activity:refresh')
+    broadcast('remoteLists:refresh')
     void runArchivePurge(worktreeFlows)
     void autoPull.activateLast()
   })
@@ -312,6 +317,17 @@ export function registerHandlers(
       mutateWorkspacesDetailed((list) =>
         applyMutationDetailed(list, { op: 'setWorkStatus', id, status: null }, toReferenceDate(Date.now())),
       ),
+    openExternal: (url) => shell.openExternal(url),
+    handle: (channel, handler) => ipcMain.handle(channel, (_event, ...args: unknown[]) => handler(...args)),
+    on: (channel, listener) => ipcMain.on(channel, (_event, ...args: unknown[]) => listener(...args)),
+  })
+  wireRemoteLists({
+    readWorkspaces: readWorkspaceList,
+    home: homedir(),
+    readGitHubIssues: (cwd, remoteCommand) => readGitHubIssues(cwd, 'gh', {}, remoteCommand),
+    readFizzyCards: (boardID, cwd, remoteCommand) => readFizzyCards(boardID, cwd, 'fizzy', {}, remoteCommand),
+    readFizzyBoardURL: (boardID, cwd, remoteCommand) => readFizzyBoardURL(boardID, cwd, 'fizzy', {}, remoteCommand),
+    repoURL,
     openExternal: (url) => shell.openExternal(url),
     handle: (channel, handler) => ipcMain.handle(channel, (_event, ...args: unknown[]) => handler(...args)),
     on: (channel, listener) => ipcMain.on(channel, (_event, ...args: unknown[]) => listener(...args)),

@@ -152,8 +152,9 @@ function stubApi(): StewardXApi {
     external: {
       openInVSCode: () => {},
       openInITerm: () => {},
-      openOnGitHub: () => {}, openPullRequest: () => {},
+      openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {},
     },
+    remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), onRefresh: () => () => {} },
     activity: {
       entries: () => Promise.resolve([]),
       onRefresh: () => () => {},
