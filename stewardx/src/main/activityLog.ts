@@ -180,9 +180,9 @@ function commandText(args: readonly string[]): string {
   return ['git', ...words].join(' ')
 }
 
-export interface GitRunRecord {
-  readonly args: readonly string[]
-  /** `runGit`'s `cwd`, or its `attributedTo` override for a reader running below the workspace root. */
+/** What every runner reports about one launch, whatever it launched. */
+interface RunRecord {
+  /** The runner's `cwd`, or its `attributedTo` override for a reader running below the workspace root. */
   readonly directory: string
   readonly startedAt: number
   readonly status: number | null
@@ -191,6 +191,15 @@ export interface GitRunRecord {
   readonly stderr: Buffer
   /** The spawn error's message, for a launch that never started. Empty for every other outcome. */
   readonly launchErrorMessage: string
+}
+
+export interface GitRunRecord extends RunRecord {
+  readonly args: readonly string[]
+}
+
+export interface CliRunRecord extends RunRecord {
+  /** The whole line handed to the login shell's `-c`, remote prefix and all — already a command line, so there is no prefix to add. */
+  readonly commandLine: string
 }
 
 /**
@@ -206,12 +215,30 @@ export interface GitRunRecord {
  * arise. Add the skip here, gated on whatever supersedes a run, the day one is ported.
  */
 export function recordGitRun(record: GitRunRecord, key: string): void {
+  recordRun(commandText(record.args), record, key)
+}
+
+/**
+ * The same chokepoint for `runCli` (P7-R1/P7-R4). `runGit` and `runCli` are siblings, so the log
+ * gains a second entry point rather than a generalized runner: what differs is only how the
+ * displayed command reads, since `runCli` is handed a whole command line where `runGit` is handed
+ * argv and has to spell `git` in front of it.
+ *
+ * The line is recorded **in full** (P7-R5, verified rather than assumed): neither `gh` nor `fizzy`
+ * ever receives a credential in its argv or environment — both authenticate from their own stores —
+ * so there is nothing here for `redact` to catch that a repository URL wouldn't also carry.
+ */
+export function recordCliRun(record: CliRunRecord, key: string): void {
+  recordRun(record.commandLine, record, key)
+}
+
+function recordRun(command: string, record: RunRecord, key: string): void {
   const outcome = toOutcome(record.status, record.timedOut)
   const entry: ActivityEntry = {
     id: randomUUID(),
     startedAt: record.startedAt,
     durationMs: Date.now() - record.startedAt,
-    command: redact(commandText(record.args)),
+    command: redact(command),
     outcome,
     output: capturedOutput(outcome, record.stdout, record.stderr, record.launchErrorMessage),
     repeats: 1,

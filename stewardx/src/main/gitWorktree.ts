@@ -1,10 +1,10 @@
-import { spawn as nodeSpawn } from 'node:child_process'
 import { mkdir, readdir, realpath, rmdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { GitWriteOutcome } from '../shared/gitNetwork.ts'
 import type { ExistingWorktreeEntry, ExistingWorktreesResult } from '../shared/gitWorktree.ts'
 import { script } from '../shared/remoteShell.ts'
 import { singleQuoted } from '../shared/shellQuoting.ts'
+import { runCli } from './cli.ts'
 import type { Spawn } from './externalApps.ts'
 import { gitFailureMessage, runGit } from './git.ts'
 
@@ -311,64 +311,24 @@ export function bridgeProbeResult(run: BridgeProbeRun): BridgeProbe {
   return { type: 'unreachable', detail: firstNonEmptyLine(run.stderr) }
 }
 
-/** How long to wait for the probe before giving up — generous, since it only trips on a genuinely
- *  stuck machine, not a merely slow one. */
-const BRIDGE_PROBE_TIMEOUT_MS = 30_000
-
-function runLoginShell(command: string, spawnFn: Spawn, timeoutMs: number): Promise<BridgeProbeRun> {
-  return new Promise((resolve) => {
-    let settled = false
-    const shell = process.env.SHELL ?? '/bin/zsh'
-    const child = spawnFn(shell, ['-l', '-i', '-c', command], { stdio: ['ignore', 'pipe', 'pipe'] })
-    const stdoutChunks: Buffer[] = []
-    const stderrChunks: Buffer[] = []
-
-    const timer = setTimeout(() => {
-      if (settled) return
-      settled = true
-      child.kill('SIGTERM')
-      resolve({ status: null, stdout: '', stderr: '' })
-    }, timeoutMs)
-
-    child.stdout?.on('data', (chunk: Buffer) => stdoutChunks.push(chunk))
-    child.stderr?.on('data', (chunk: Buffer) => stderrChunks.push(chunk))
-
-    child.on('error', () => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve({ status: null, stdout: '', stderr: '' })
-    })
-
-    child.on('close', (code) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve({
-        status: code,
-        stdout: Buffer.concat(stdoutChunks).toString('utf8'),
-        stderr: Buffer.concat(stderrChunks).toString('utf8'),
-      })
-    })
-  })
-}
-
 /**
  * Run the bridge probe for the Mac-side path `macPath` against the machine `remote` points at.
- * Runs through a login-interactive shell (`-l -i -c`, `externalApps.ts`'s argv shape) so `orb`
- * resolves on the user's `PATH`, the same reason `ExternalApps` launches `code` that way — spawned
- * directly here rather than through a shared runner, since there isn't one yet in StewardX (the
- * shared login-shell runner, with its concurrency limiter, is Phase 7's).
+ * Goes through the shared CLI runner (`cli.ts`) like every other external-tool launch, so it pays
+ * the same login shell, the same 30s timeout — generous, since it only trips on a genuinely stuck
+ * machine, not a merely slow one — and the same concurrency slot.
+ *
+ * It builds its own remote line with `script(...)` rather than `rooted(...)`: the probe runs a shell
+ * *script*, and `rooted`'s `exec` before an `if` is a syntax error. Under P7-R2 that is an ordinary
+ * choice, not an exception — the runner has no automatic wrapping to opt out of.
  *
  * Costs one login-shell spawn before every worktree creation of a remote workspace, so a wedged
- * machine leaves the row's "+" spinning until the 30s timeout.
+ * machine leaves the row's "+" spinning until the timeout.
  *
  * `spawnFn` is injected so no test ever spawns a real shell.
  */
-export async function remoteBridgeProbe(macPath: string, remote: string, spawnFn: Spawn = nodeSpawn): Promise<BridgeProbe> {
+export async function remoteBridgeProbe(macPath: string, remote: string, spawnFn?: Spawn): Promise<BridgeProbe> {
   const line = script(bridgeProbeCommand(macPath), remote)
-  const run = await runLoginShell(line, spawnFn, BRIDGE_PROBE_TIMEOUT_MS)
-  return bridgeProbeResult(run)
+  return bridgeProbeResult(await runCli(line, macPath, { spawn: spawnFn }))
 }
 
 const REFUSAL_PREFIX = "Can't create a worktree of "

@@ -182,6 +182,9 @@ describe('remoteBridgeProbe', () => {
     const macPath = '/Users/adi/OrbStack/dev-vm/srv/app'
     const remote = 'orb -m dev-vm'
     const result = remoteBridgeProbe(macPath, remote, spawn)
+    // The runner takes its concurrency slot before it spawns, so the shell exists one microtask
+    // after the call rather than synchronously within it.
+    await Promise.resolve()
     child.stdout.emit('data', Buffer.from('steward-bridge-ok\n'))
     child.emit('close', 0)
     await expect(result).resolves.toEqual({ type: 'ready' })
@@ -189,19 +192,25 @@ describe('remoteBridgeProbe', () => {
       {
         file: process.env.SHELL ?? '/bin/zsh',
         args: ['-l', '-i', '-c', script(bridgeProbeCommand(macPath), remote)],
-        options: { stdio: ['ignore', 'pipe', 'pipe'] },
+        options: { cwd: macPath, stdio: ['ignore', 'pipe', 'pipe'] },
       },
     ])
   })
 
   // MUTATION: a shorter or longer timeout window, or omitting the SIGTERM kill, leaves this red —
   // either it fires before 30s or never fires (this hangs).
+  //
+  // The kill is what ends the run now that the probe goes through `runCli`: the timer signals the
+  // shell and the result comes from its `close`, the way `runGit` has always done it, rather than
+  // resolving out from under a process still running. A real shell answers a SIGTERM with `close`;
+  // the fake one is told to.
   it('reports unreachable and kills the shell after 30 seconds of silence', async () => {
     vi.useFakeTimers()
     const { spawn, child } = fakeSpawn()
     const result = remoteBridgeProbe('/Users/adi/OrbStack/dev-vm', 'orb -m dev-vm', spawn)
     await vi.advanceTimersByTimeAsync(30_000)
-    await expect(result).resolves.toEqual({ type: 'unreachable', detail: null })
     expect(child.kill).toHaveBeenCalledWith('SIGTERM')
+    child.emit('close', null)
+    await expect(result).resolves.toEqual({ type: 'unreachable', detail: null })
   })
 })
