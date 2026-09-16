@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openSettingsPrompt } from '../../src/renderer/settingsPrompt.ts'
-import type { WorkspaceCommand } from '../../src/shared/workspace.ts'
+import type { IssueSource, WorkspaceCommand } from '../../src/shared/workspace.ts'
 
 /**
  * Task 10a: the settings prompt's Commands section, driven through `openSettingsPrompt` directly —
@@ -12,10 +12,18 @@ function settingsEvent(): MouseEvent {
   return new MouseEvent('contextmenu', { clientX: 10, clientY: 10, bubbles: true, cancelable: true })
 }
 
-function open(commands: readonly WorkspaceCommand[] = [], autoPullOnActivate = true): ReturnType<typeof vi.fn> {
+function open(
+  commands: readonly WorkspaceCommand[] = [],
+  autoPullOnActivate = true,
+  issues: { issuesEnabled: boolean; issueSource: IssueSource; fizzyBoardID: string } = {
+    issuesEnabled: true,
+    issueSource: 'github',
+    fizzyBoardID: '',
+  },
+): ReturnType<typeof vi.fn> {
   const onCommit = vi.fn()
   openSettingsPrompt(settingsEvent(), {
-    initial: { claudeCommand: '', remoteCommand: '', autoPullOnActivate, commands },
+    initial: { claudeCommand: '', remoteCommand: '', autoPullOnActivate, commands, ...issues },
     showRemoteCommand: true,
     onCommit,
   })
@@ -427,5 +435,63 @@ describe('settings prompt Commands section', () => {
 
     buttonLabelled('Cancel').click()
     expect(document.activeElement).toBe(field('claude'))
+  })
+})
+
+describe('the issue settings rows', () => {
+  const issuesToggle = (): HTMLInputElement => document.querySelector('.settings-prompt__issues') as HTMLInputElement
+  const source = (name: IssueSource): HTMLInputElement =>
+    document.querySelector(`.settings-prompt__source--${name}`) as HTMLInputElement
+  const boardRow = (): HTMLElement => document.querySelector('.settings-prompt__board') as HTMLElement
+  const footer = (): string => document.querySelector('.settings-prompt__issues-footer')?.textContent ?? ''
+
+  it('shows the Issues toggle, the two sources and the Board ID field under their labels', () => {
+    open()
+    const labels = [...document.querySelectorAll('.settings-prompt__label')].map((el) => el.textContent)
+    expect(labels).toEqual(expect.arrayContaining(['Issues & Pull Requests', 'Source', 'Board ID']))
+    expect(issuesToggle().checked).toBe(true)
+    expect(source('github').checked).toBe(true)
+    expect(source('fizzy').checked).toBe(false)
+    expect(field('Fizzy board ID')).not.toBeNull()
+    expect(document.querySelector('.settings-prompt__issues')?.parentElement?.textContent).toBe('Issues')
+  })
+
+  it('shows the Board ID row only while Fizzy is the source', () => {
+    open()
+    expect(boardRow().hidden).toBe(true)
+    source('fizzy').click()
+    expect(boardRow().hidden).toBe(false)
+    source('github').click()
+    expect(boardRow().hidden).toBe(true)
+  })
+
+  it('disables the source and the board ID while Issues is off', () => {
+    open([], true, { issuesEnabled: false, issueSource: 'fizzy', fizzyBoardID: 'b1' })
+    expect(source('github').disabled).toBe(true)
+    expect(source('fizzy').disabled).toBe(true)
+    expect(field('Fizzy board ID').disabled).toBe(true)
+    issuesToggle().click()
+    expect(source('fizzy').disabled).toBe(false)
+    expect(field('Fizzy board ID').disabled).toBe(false)
+  })
+
+  it('prefixes the footer by source', () => {
+    open()
+    expect(footer()).toBe("The issues pane lists this repo's GitHub issues.")
+    source('fizzy').click()
+    expect(footer()).toBe(
+      'The issues pane lists cards from the Fizzy board above; enter its board ID. Pull requests stay on GitHub.',
+    )
+  })
+
+  it('commits the three values as edited', () => {
+    const onCommit = open()
+    source('fizzy').click()
+    issuesToggle().click()
+    field('Fizzy board ID').value = ' board-7 '
+    commitPrompt()
+    expect(onCommit).toHaveBeenCalledWith(
+      expect.objectContaining({ issuesEnabled: false, issueSource: 'fizzy', fizzyBoardID: ' board-7 ' }),
+    )
   })
 })

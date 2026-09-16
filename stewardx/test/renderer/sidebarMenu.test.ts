@@ -31,6 +31,9 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
     remoteCommand: null,
     workStatus: null,
     autoPullOnActivate: null,
+    issuesEnabled: null,
+    issueSource: null,
+    fizzyBoardID: null,
     commands: null,
     ...overrides,
   }
@@ -818,7 +821,7 @@ describe('Settings…', () => {
       {
         op: 'setWorkspaceSettings',
         id: 'a',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: null, autoPullOnActivate: true },
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
       },
       { op: 'setCommands', id: 'a', commands: [] },
     ])
@@ -839,7 +842,7 @@ describe('Settings…', () => {
       {
         op: 'setWorkspaceSettings',
         id: 'a',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true },
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
       },
       { op: 'setCommands', id: 'a', commands: [] },
     ])
@@ -863,6 +866,35 @@ describe('Settings…', () => {
     claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 
     expect(spies.mutations).toContainEqual({ op: 'setCommands', id: 'a', commands })
+    sidebar.dispose()
+  })
+
+  it('seeds the issue settings and sends them resolved, the board ID trimmed', async () => {
+    const sidebar = await sidebarFor([workspace({ issuesEnabled: false, issueSource: 'fizzy', fizzyBoardID: 'b1' })])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Settings…')
+    const issues = document.querySelector('.settings-prompt__issues') as HTMLInputElement
+    const board = document.querySelector('.settings-prompt__field--board') as HTMLInputElement
+    expect(issues.checked).toBe(false)
+    expect((document.querySelector('.settings-prompt__source--fizzy') as HTMLInputElement).checked).toBe(true)
+    expect(board.value).toBe('b1')
+    issues.click()
+    board.value = '  b2  '
+    fields().claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+
+    expect(spies.mutations[0]).toEqual({
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: {
+        claudeCommand: null,
+        remoteCommand: null,
+        autoPullOnActivate: true,
+        issuesEnabled: true,
+        issueSource: 'fizzy',
+        fizzyBoardID: 'b2',
+      },
+    })
     sidebar.dispose()
   })
 
@@ -934,7 +966,7 @@ describe('Settings…', () => {
       {
         op: 'setWorkspaceSettings',
         id: 'a1',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true },
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
       },
       { op: 'setCommands', id: 'a1', commands: [] },
     ])

@@ -358,6 +358,18 @@
   gap: 6px;
 }
 
+.settings-prompt__sources {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-prompt__sources > label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .settings-prompt__checkbox-footer {
   font-size: 11px;
   color: var(--vscode-descriptionForeground);

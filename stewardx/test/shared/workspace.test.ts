@@ -3,6 +3,8 @@ import {
   abbreviateTilde,
   allWorktreesOf,
   autoPullsOnActivate,
+  resolvedIssueSource,
+  showsIssues,
   commandList,
   ARCHIVE_RETENTION,
   expandTilde,
@@ -33,6 +35,9 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     remoteCommand: overrides.remoteCommand ?? null,
     workStatus: overrides.workStatus ?? null,
     autoPullOnActivate: overrides.autoPullOnActivate ?? null,
+    issuesEnabled: overrides.issuesEnabled ?? null,
+    issueSource: overrides.issueSource ?? null,
+    fizzyBoardID: overrides.fizzyBoardID ?? null,
     commands: overrides.commands ?? null,
   }
 }
@@ -455,5 +460,20 @@ describe('isPurgeableArchive', () => {
     ]
 
     expect(expiredArchivedIDs(list, ARCHIVE_RETENTION)).toEqual(['child'])
+  })
+})
+
+describe('showsIssues', () => {
+  it('reads on when absent, and the stored value otherwise', () => {
+    expect(showsIssues(workspace({ id: 'a', issuesEnabled: null }))).toBe(true)
+    expect(showsIssues(workspace({ id: 'a', issuesEnabled: true }))).toBe(true)
+    expect(showsIssues(workspace({ id: 'a', issuesEnabled: false }))).toBe(false)
+  })
+})
+
+describe('resolvedIssueSource', () => {
+  it('reads github when absent, and the stored source otherwise', () => {
+    expect(resolvedIssueSource(workspace({ id: 'a', issueSource: null }))).toBe('github')
+    expect(resolvedIssueSource(workspace({ id: 'a', issueSource: 'fizzy' }))).toBe('fizzy')
   })
 })

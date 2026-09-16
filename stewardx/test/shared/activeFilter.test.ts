@@ -15,6 +15,9 @@ function root(id: string): Workspace {
     remoteCommand: null,
     workStatus: null,
     autoPullOnActivate: null,
+    issuesEnabled: null,
+    issueSource: null,
+    fizzyBoardID: null,
     commands: null,
   }
 }
@@ -32,6 +35,9 @@ function worktree(id: string, parentID: string): Workspace {
     remoteCommand: null,
     workStatus: null,
     autoPullOnActivate: null,
+    issuesEnabled: null,
+    issueSource: null,
+    fizzyBoardID: null,
     commands: null,
   }
 }

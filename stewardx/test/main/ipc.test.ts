@@ -1124,7 +1124,7 @@ describe('the pull-request detector triggers', () => {
     await handlers.get('workspaces:mutate')!({}, {
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m new', autoPullOnActivate: true },
+      settings: { claudeCommand: null, remoteCommand: 'orb -m new', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
     })
 
     expect(pullRequestTriggers.settingsChanges.filter((ids) => ids.length > 0).map((ids) => [...ids].sort())).toEqual([['a', 'a1']])

@@ -42,7 +42,9 @@ import {
   expandTilde,
   isArchived,
   normalizedGroup,
+  resolvedIssueSource,
   rootWorkspaces,
+  showsIssues,
   worktreesOf,
   type WorkStatus,
   type Workspace,
@@ -866,6 +868,9 @@ export class SidebarView implements View {
         remoteCommand: workspace.remoteCommand ?? '',
         autoPullOnActivate: autoPullsOnActivate(workspace),
         commands: commandList(workspace),
+        issuesEnabled: showsIssues(workspace),
+        issueSource: resolvedIssueSource(workspace),
+        fizzyBoardID: workspace.fizzyBoardID ?? '',
       },
       // A plain worktree shares its parent's folder and depends on Claude session pinning, which a
       // remote prefix breaks — the sheet must not offer a way to set one by hand when
@@ -879,6 +884,9 @@ export class SidebarView implements View {
             claudeCommand: resolvedField(values.claudeCommand),
             remoteCommand: resolvedField(values.remoteCommand),
             autoPullOnActivate: values.autoPullOnActivate,
+            issuesEnabled: values.issuesEnabled,
+            issueSource: values.issueSource,
+            fizzyBoardID: resolvedField(values.fizzyBoardID),
           },
         })
         // Task 10a: the settings save path also carries the command list — no new mutation or IPC

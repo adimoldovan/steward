@@ -7,7 +7,7 @@ import {
   shortcutDisplays,
   type ParseFailureReason,
 } from '../shared/commandShortcut.ts'
-import type { WorkspaceCommand } from '../shared/workspace.ts'
+import type { IssueSource, WorkspaceCommand } from '../shared/workspace.ts'
 
 /** Matches `sidebar.css`'s `.settings-prompt` rule, for the same reason `namePrompt.ts` holds its own. */
 const PROMPT_WIDTH_PX = 280
@@ -27,6 +27,17 @@ export interface SettingsPromptValues {
   /** In display order. Trimmed and validated already — the editor is the only path that produces
    * an entry, and it refuses to commit an invalid one (task 10a). */
   readonly commands: readonly WorkspaceCommand[]
+  readonly issuesEnabled: boolean
+  readonly issueSource: IssueSource
+  /** The raw field text; trimming is the caller's, like the two command fields. */
+  readonly fizzyBoardID: string
+}
+
+/** The source-dependent first sentence of the section footer (`WorkspaceSettingsView.swift:324-332`). */
+export function issuesFooter(source: IssueSource): string {
+  return source === 'github'
+    ? "The issues pane lists this repo's GitHub issues."
+    : 'The issues pane lists cards from the Fizzy board above; enter its board ID. Pull requests stay on GitHub.'
 }
 
 export interface SettingsPromptOptions {
@@ -139,6 +150,9 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
       remoteCommand: remoteInput === null ? options.initial.remoteCommand : remoteInput.value,
       autoPullOnActivate: autoPullInput.checked,
       commands,
+      issuesEnabled: issuesInput.checked,
+      issueSource,
+      fizzyBoardID: boardInput.value,
     }
     close()
     options.onCommit(values)
@@ -168,6 +182,44 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     type: 'checkbox',
     checked: options.initial.autoPullOnActivate,
   })
+
+  let issueSource = options.initial.issueSource
+  const issuesInput = h('input', {
+    class: 'settings-prompt__issues',
+    type: 'checkbox',
+    checked: options.initial.issuesEnabled,
+    onChange: () => renderIssues(),
+  })
+  const sourceInputs = (['github', 'fizzy'] as const).map((source) =>
+    h('input', {
+      class: `settings-prompt__source settings-prompt__source--${source}`,
+      type: 'radio',
+      name: 'settings-prompt-issue-source',
+      value: source,
+      checked: source === issueSource,
+      onChange: () => {
+        issueSource = source
+        renderIssues()
+      },
+    }),
+  )
+  const boardInput = h('input', {
+    class: 'settings-prompt__field settings-prompt__field--board',
+    type: 'text',
+    value: options.initial.fizzyBoardID,
+    placeholder: 'Fizzy board ID',
+    onKeydown,
+  })
+  const boardRowEl = h('div', { class: 'settings-prompt__board' }, h('label', { class: 'settings-prompt__label' }, 'Board ID'), boardInput)
+  const issuesFooterEl = h('div', { class: 'settings-prompt__checkbox-footer settings-prompt__issues-footer' })
+  const renderIssues = (): void => {
+    const enabled = issuesInput.checked
+    for (const input of sourceInputs) input.disabled = !enabled
+    boardInput.disabled = !enabled
+    boardRowEl.hidden = issueSource !== 'fizzy'
+    issuesFooterEl.textContent = issuesFooter(issueSource)
+  }
+  renderIssues()
 
   const commandsSectionEl = h('div', { class: 'settings-prompt__commands' })
   const renderCommandsSection = (): void => {
@@ -342,6 +394,17 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     claudeInput,
     options.showRemoteCommand ? h('label', { class: 'settings-prompt__label' }, 'Remote Command') : null,
     remoteInput,
+    h('label', { class: 'settings-prompt__label' }, 'Issues & Pull Requests'),
+    h('label', { class: 'settings-prompt__checkbox' }, issuesInput, h('span', {}, 'Issues')),
+    h(
+      'div',
+      { class: 'settings-prompt__sources', role: 'radiogroup', 'aria-label': 'Source' },
+      h('span', { class: 'settings-prompt__label' }, 'Source'),
+      h('label', {}, sourceInputs[0]!, h('span', {}, 'GitHub')),
+      h('label', {}, sourceInputs[1]!, h('span', {}, 'Fizzy')),
+    ),
+    boardRowEl,
+    issuesFooterEl,
     h(
       'label',
       { class: 'settings-prompt__checkbox' },

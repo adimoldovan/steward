@@ -22,6 +22,9 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     remoteCommand: null,
     workStatus: null,
     autoPullOnActivate: null,
+    issuesEnabled: null,
+    issueSource: null,
+    fizzyBoardID: null,
     commands: null,
     ...overrides,
   }
@@ -83,7 +86,7 @@ describe('parseConfig', () => {
     const text = `{
       "idleEviction": { "enabled": true, "foregroundIdleMinutes": 30, "outputQuietMinutes": 2 },
       "workspaces": [
-        { "id": "a", "name": "A", "path": "~/a", "fizzyBoardID": "board-1" }
+        { "id": "a", "name": "A", "path": "~/a", "browserURL": "http://localhost:3000" }
       ]
     }`
     const result = parseConfig(text, path)
@@ -95,7 +98,7 @@ describe('parseConfig', () => {
       outputQuietMinutes: 2,
     })
     const rawWorkspaces = result.document.raw.workspaces as Array<Record<string, unknown>>
-    expect(rawWorkspaces[0]?.fizzyBoardID).toBe('board-1')
+    expect(rawWorkspaces[0]?.browserURL).toBe('http://localhost:3000')
     expect(result.document.workspaces[0]).toEqual(workspace({ id: 'a', name: 'A', path: '~/a' }))
   })
 
@@ -417,7 +420,7 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
     const document = parseOrThrow(`{
       "idleEviction": { "enabled": true, "foregroundIdleMinutes": 30, "outputQuietMinutes": 2 },
       "workspaces": [
-        { "id": "a", "name": "Old Name", "path": "~/a", "fizzyBoardID": "board-1" }
+        { "id": "a", "name": "Old Name", "path": "~/a", "browserURL": "http://localhost:3000" }
       ]
     }`)
 
@@ -430,7 +433,7 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
       outputQuietMinutes: 2,
     })
     const outputWorkspaces = written.workspaces as Array<Record<string, unknown>>
-    expect(outputWorkspaces[0]?.fizzyBoardID).toBe('board-1')
+    expect(outputWorkspaces[0]?.browserURL).toBe('http://localhost:3000')
     expect(outputWorkspaces[0]?.name).toBe('New Name')
   })
 
@@ -438,8 +441,8 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
   // workspaces that each carry their OWN unmodeled field, reordered.
   it('merges each workspace onto its own raw entry by id, not by position, when reordered', () => {
     const document = parseOrThrow(`{ "workspaces": [
-      { "id": "a", "name": "A", "path": "~/a", "fizzyBoardID": "BOARD-A" },
-      { "id": "b", "name": "B", "path": "~/b", "fizzyBoardID": "BOARD-B" }
+      { "id": "a", "name": "A", "path": "~/a", "browserURL": "BOARD-A" },
+      { "id": "b", "name": "B", "path": "~/b", "browserURL": "BOARD-B" }
     ] }`)
 
     const reordered = [...document.workspaces].reverse()
@@ -448,8 +451,8 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
     }
 
     expect(written.workspaces.map((w) => w.id)).toEqual(['b', 'a'])
-    expect(written.workspaces.find((w) => w.id === 'a')?.fizzyBoardID).toBe('BOARD-A')
-    expect(written.workspaces.find((w) => w.id === 'b')?.fizzyBoardID).toBe('BOARD-B')
+    expect(written.workspaces.find((w) => w.id === 'a')?.browserURL).toBe('BOARD-A')
+    expect(written.workspaces.find((w) => w.id === 'b')?.browserURL).toBe('BOARD-B')
   })
 
   it('drops a raw entry whose id is absent from the new list (delete)', () => {
@@ -513,13 +516,13 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
   // the `typeof id === 'string'` guard must be what keeps it from being matched.
   it('does not match a raw entry whose id is not a string', () => {
     const document: ConfigDocument = {
-      raw: { workspaces: [{ id: 7, name: 'Old', path: '~/old', fizzyBoardID: 'GHOST' }] },
+      raw: { workspaces: [{ id: 7, name: 'Old', path: '~/old', browserURL: 'GHOST' }] },
       workspaces: [],
     }
     const output = JSON.parse(serializeConfig(document, [workspace({ id: '7', name: 'New' })])) as {
       workspaces: Array<Record<string, unknown>>
     }
-    expect(output.workspaces[0]).not.toHaveProperty('fizzyBoardID')
+    expect(output.workspaces[0]).not.toHaveProperty('browserURL')
   })
 
   it('ignores a raw "workspaces" that is not an array and serializes purely from the typed list', () => {
@@ -541,7 +544,7 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
   // workspace — there is no way to tell "recreated" from "renamed in place" from the id alone.
   it('an added id that collides with a deleted one inherits the dead entry unmodeled fields', () => {
     const document = parseOrThrow(
-      '{ "workspaces": [ { "id": "x", "name": "Old", "path": "~/old", "fizzyBoardID": "GHOST" } ] }',
+      '{ "workspaces": [ { "id": "x", "name": "Old", "path": "~/old", "browserURL": "GHOST" } ] }',
     )
     const recreated = [workspace({ id: 'x', name: 'New', path: '~/new' })]
     const output = JSON.parse(serializeConfig(document, recreated)) as {
@@ -551,7 +554,7 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
       id: 'x',
       name: 'New',
       path: '~/new',
-      fizzyBoardID: 'GHOST',
+      browserURL: 'GHOST',
     })
   })
 })
@@ -757,5 +760,81 @@ describe('the reference-date codec (P5-R2)', () => {
   // away from zero pins the non-constant half too.
   it('converts a fixed point well away from the reference epoch', () => {
     expect(toReferenceDate(1_078_307_200_000)).toBe(100_000_000)
+  })
+})
+
+describe('the issue settings: issuesEnabled, issueSource, fizzyBoardID', () => {
+  const parseOne = (fields: string): Workspace => {
+    const result = parseConfig(`{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a"${fields} } ] }`, path)
+    if (!result.ok) throw new Error(result.error)
+    return result.document.workspaces[0]!
+  }
+  const serializeOne = (text: string, edit: (w: Workspace) => Workspace): Record<string, unknown> => {
+    const document = parseOrThrow(text)
+    const output = JSON.parse(serializeConfig(document, document.workspaces.map(edit))) as {
+      workspaces: Array<Record<string, unknown>>
+    }
+    return output.workspaces[0]!
+  }
+
+  it('decodes each field when present', () => {
+    const decoded = parseOne(', "issuesEnabled": false, "issueSource": "fizzy", "fizzyBoardID": "03g8w4j236"')
+    expect(decoded.issuesEnabled).toBe(false)
+    expect(decoded.issueSource).toBe('fizzy')
+    expect(decoded.fizzyBoardID).toBe('03g8w4j236')
+    expect(parseOne(', "issueSource": "github"').issueSource).toBe('github')
+  })
+
+  it('decodes all three as null when absent', () => {
+    const decoded = parseOne('')
+    expect([decoded.issuesEnabled, decoded.issueSource, decoded.fizzyBoardID]).toEqual([null, null, null])
+  })
+
+  it('trims the board ID and collapses a blank one to null', () => {
+    expect(parseOne(', "fizzyBoardID": "  b1  "').fizzyBoardID).toBe('b1')
+    expect(parseOne(', "fizzyBoardID": "   "').fizzyBoardID).toBeNull()
+  })
+
+  it('fails the parse on a wrong-typed field or an unknown source', () => {
+    for (const fields of [', "issuesEnabled": "yes"', ', "issueSource": "linear"', ', "issueSource": 1', ', "fizzyBoardID": 7']) {
+      expect(parseConfig(`{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a"${fields} } ] }`, path).ok).toBe(false)
+    }
+  })
+
+  it('serializes an untouched workspace byte-identical, the board ID untrimmed and the defaults explicit', () => {
+    const canonicalText = `{
+  "workspaces": [
+    {
+      "fizzyBoardID": " b1 ",
+      "id": "a",
+      "issueSource": "github",
+      "issuesEnabled": true,
+      "name": "A",
+      "path": "~/a"
+    }
+  ]
+}`
+    const document = parseOrThrow(canonicalText)
+    expect(serializeConfig(document, document.workspaces)).toBe(canonicalText)
+  })
+
+  it('writes a changed field', () => {
+    const written = serializeOne('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a" } ] }', (w) => ({
+      ...w,
+      issuesEnabled: false,
+      issueSource: 'fizzy',
+      fizzyBoardID: 'b2',
+    }))
+    expect(written).toMatchObject({ issuesEnabled: false, issueSource: 'fizzy', fizzyBoardID: 'b2' })
+  })
+
+  it('deletes a field reset to null rather than writing null', () => {
+    const written = serializeOne(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "issuesEnabled": false, "issueSource": "fizzy", "fizzyBoardID": "b1" } ] }',
+      (w) => ({ ...w, issuesEnabled: null, issueSource: null, fizzyBoardID: null }),
+    )
+    expect(written).not.toHaveProperty('issuesEnabled')
+    expect(written).not.toHaveProperty('issueSource')
+    expect(written).not.toHaveProperty('fizzyBoardID')
   })
 })

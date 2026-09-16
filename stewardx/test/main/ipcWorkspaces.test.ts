@@ -219,7 +219,7 @@ describe('session eviction after setWorkspaceSettings', () => {
     const outcome = await mutate({
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m new', autoPullOnActivate: true },
+      settings: { claudeCommand: null, remoteCommand: 'orb -m new', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
     })
     expect(outcome).toEqual({ outcome: 'written' })
     expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
@@ -243,7 +243,7 @@ describe('session eviction after setWorkspaceSettings', () => {
     const outcome = await mutate({
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true },
+      settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
     })
     expect(outcome).toEqual({ outcome: 'written' })
     expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
@@ -265,7 +265,7 @@ describe('session eviction after setWorkspaceSettings', () => {
     const outcome = await mutate({
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: 'claude --model opus', remoteCommand: null, autoPullOnActivate: true },
+      settings: { claudeCommand: 'claude --model opus', remoteCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
     })
     expect(outcome).toEqual({ outcome: 'written' })
     expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
@@ -304,7 +304,7 @@ describe('session eviction after setWorkspaceSettings', () => {
     const outcome = await mutate({
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true },
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
     })
 
     expect(outcome).toEqual({ outcome: 'written' })
@@ -326,7 +326,7 @@ describe('session eviction after setWorkspaceSettings', () => {
     await mutate({
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true },
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
     })
 
     expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
@@ -352,7 +352,7 @@ describe('session eviction after setWorkspaceSettings', () => {
     const outcome = await mutate({
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true },
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null },
     })
     await chmod(stewardxDir, 0o755)
 

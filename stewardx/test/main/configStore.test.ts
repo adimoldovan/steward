@@ -344,6 +344,9 @@ describe('mutateWorkspacesDetailed', () => {
     remoteCommand: null,
     workStatus: null,
     autoPullOnActivate: null,
+    issuesEnabled: null,
+    issueSource: null,
+    fizzyBoardID: null,
     commands: null,
     ...overrides,
   })
@@ -393,6 +396,9 @@ describe('writeWorkspaces', () => {
     remoteCommand: null,
     workStatus: null,
     autoPullOnActivate: null,
+    issuesEnabled: null,
+    issueSource: null,
+    fizzyBoardID: null,
     commands: null,
     ...overrides,
   })

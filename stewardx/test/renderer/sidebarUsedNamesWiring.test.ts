@@ -33,6 +33,9 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
     remoteCommand: null,
     workStatus: null,
     autoPullOnActivate: null,
+    issuesEnabled: null,
+    issueSource: null,
+    fizzyBoardID: null,
     commands: null,
     ...overrides,
   }

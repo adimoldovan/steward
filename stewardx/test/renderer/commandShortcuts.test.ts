@@ -19,6 +19,9 @@ function workspace(commands: WorkspaceCommand[]): Workspace {
     remoteCommand: null,
     workStatus: null,
     autoPullOnActivate: null,
+    issuesEnabled: null,
+    issueSource: null,
+    fizzyBoardID: null,
     commands,
   }
 }

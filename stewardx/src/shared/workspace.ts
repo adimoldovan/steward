@@ -5,6 +5,9 @@
  */
 export type WorkStatus = 'waitingForAuthorReply' | 'waitingForCI' | 'workOnItLater'
 
+/** `IssueSource` (`Workspace.swift:441-453`). The on-disk tokens are these same strings. */
+export type IssueSource = 'github' | 'fizzy'
+
 /** Ported from `Steward/Models/Workspace.swift:417-431`. No id: identity is positional (survey-settings §6 item 8). */
 export interface WorkspaceCommand {
   name: string
@@ -43,6 +46,12 @@ export interface Workspace {
   // round-trip through `configFile.ts` unchanged: Steward and StewardX read each other's
   // `workspaces.json`, so a write that turned an absent key into `true` would be invisible.
   autoPullOnActivate: boolean | null
+  // Absent reads as null, which means on — read `showsIssues`.
+  issuesEnabled: boolean | null
+  // Absent reads as null, which means GitHub — read `resolvedIssueSource`.
+  issueSource: IssueSource | null
+  // Absent reads as null; trimmed at decode time, a whitespace-only value collapsing to null.
+  fizzyBoardID: string | null
   // Not part of the on-disk shape or the Swift model: the main-process bridge stamps this with
   // the stored spelling of `path` (e.g. `~/code/steward`) before expanding `path` itself, so the
   // sidebar can show what Steward shows without doing path arithmetic in the renderer.
@@ -119,6 +128,16 @@ export function autoPullsOnActivate(workspace: Workspace): boolean {
   return workspace.autoPullOnActivate ?? true
 }
 
+/** `issuesEnabled ?? true` (`Workspace.showsIssues`, `Workspace.swift:222`). */
+export function showsIssues(workspace: Workspace): boolean {
+  return workspace.issuesEnabled ?? true
+}
+
+/** `issueSource ?? .github` (`Workspace.resolvedIssueSource`, `Workspace.swift:258`). */
+export function resolvedIssueSource(workspace: Workspace): IssueSource {
+  return workspace.issueSource ?? 'github'
+}
+
 /**
  * Whether this workspace is a worktree backed by a real `git worktree` on disk — a child of a
  * repo, as opposed to a plain worktree that only shares its parent's folder. False for a
@@ -179,6 +198,9 @@ export function forWorktree(
     workStatus: null,
     commands,
     autoPullOnActivate: null,
+    issuesEnabled: null,
+    issueSource: null,
+    fizzyBoardID: null,
   }
 }
 
@@ -218,6 +240,9 @@ export function forPlainWorktree(
     workStatus: null,
     commands,
     autoPullOnActivate: null,
+    issuesEnabled: null,
+    issueSource: null,
+    fizzyBoardID: null,
   }
 }
 

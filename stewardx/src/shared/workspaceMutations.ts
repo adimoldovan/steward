@@ -15,6 +15,7 @@ import {
   normalizedGroup,
   rootWorkspaces,
   worktreesOf,
+  type IssueSource,
   type Workspace,
   type WorkspaceCommand,
   type WorkStatus,
@@ -178,6 +179,11 @@ export interface WorkspaceSettingsPatch {
   /** Always an explicit boolean: the settings sheet never leaves the tri-state (survey §1's
    * absent-means-on) after a save (`WorkspaceSettingsView.swift:77,148,212`). */
   autoPullOnActivate: boolean
+  /** Explicit after a save, like `autoPullOnActivate`. */
+  issuesEnabled: boolean
+  issueSource: IssueSource
+  /** Resolved (trimmed, blank→null) before it is written. */
+  fizzyBoardID: string | null
 }
 
 export interface SettingsOutcome {
@@ -227,7 +233,17 @@ export function setWorkspaceSettings(
   const remoteCommand = resolveCommand(settings.remoteCommand)
 
   const next = list.map((w, i) =>
-    i === index ? { ...w, claudeCommand, remoteCommand, autoPullOnActivate: settings.autoPullOnActivate } : w,
+    i === index
+      ? {
+          ...w,
+          claudeCommand,
+          remoteCommand,
+          autoPullOnActivate: settings.autoPullOnActivate,
+          issuesEnabled: settings.issuesEnabled,
+          issueSource: settings.issueSource,
+          fizzyBoardID: resolveCommand(settings.fizzyBoardID),
+        }
+      : w,
   )
   if (remoteCommand === previousRemote) {
     // No remote-command cascade to run, but the target itself still needs evicting when only

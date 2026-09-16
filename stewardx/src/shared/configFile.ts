@@ -1,6 +1,6 @@
 import { jsonPrepass } from './decodeConfig.ts'
 import { resolveCommand } from './workspaceMutations.ts'
-import type { WorkspaceCommand, WorkStatus } from './workspace.ts'
+import type { IssueSource, WorkspaceCommand, WorkStatus } from './workspace.ts'
 import type { Workspace } from './workspace.ts'
 
 /**
@@ -72,6 +72,9 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     workStatus: rawWorkStatus,
     commands: rawCommands,
     autoPullOnActivate: rawAutoPullOnActivate,
+    issuesEnabled: rawIssuesEnabled,
+    issueSource: rawIssueSource,
+    fizzyBoardID: rawFizzyBoardID,
   } = record
 
   if (typeof id !== 'string' || typeof name !== 'string' || typeof workspacePath !== 'string') {
@@ -152,6 +155,21 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
   }
   const autoPullOnActivate = typeof rawAutoPullOnActivate === 'boolean' ? rawAutoPullOnActivate : null
 
+  if (rawIssuesEnabled !== undefined && rawIssuesEnabled !== null && typeof rawIssuesEnabled !== 'boolean') {
+    return fail(`"${id}" has a non-boolean "issuesEnabled"`)
+  }
+  const issuesEnabled = typeof rawIssuesEnabled === 'boolean' ? rawIssuesEnabled : null
+
+  if (rawIssueSource !== undefined && rawIssueSource !== null && rawIssueSource !== 'github' && rawIssueSource !== 'fizzy') {
+    return fail(`"${id}" has an unknown "issueSource"`)
+  }
+  const issueSource: IssueSource | null = rawIssueSource === 'github' || rawIssueSource === 'fizzy' ? rawIssueSource : null
+
+  if (rawFizzyBoardID !== undefined && rawFizzyBoardID !== null && typeof rawFizzyBoardID !== 'string') {
+    return fail(`"${id}" has a non-string "fizzyBoardID"`)
+  }
+  const fizzyBoardID = resolveCommand(typeof rawFizzyBoardID === 'string' ? rawFizzyBoardID : null)
+
   return {
     id,
     name,
@@ -165,6 +183,9 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     workStatus,
     commands,
     autoPullOnActivate,
+    issuesEnabled,
+    issueSource,
+    fizzyBoardID,
   }
 }
 
@@ -237,6 +258,9 @@ type OptionalField =
   | 'workStatus'
   | 'commands'
   | 'autoPullOnActivate'
+  | 'issuesEnabled'
+  | 'issueSource'
+  | 'fizzyBoardID'
 
 /** Swift's synthesized `Encodable` uses `encodeIfPresent`: a nil/false optional is omitted. */
 const OPTIONAL_FIELD_DEFAULTS: Record<OptionalField, string | number | boolean | null> = {
@@ -249,6 +273,9 @@ const OPTIONAL_FIELD_DEFAULTS: Record<OptionalField, string | number | boolean |
   workStatus: null,
   commands: null,
   autoPullOnActivate: null,
+  issuesEnabled: null,
+  issueSource: null,
+  fizzyBoardID: null,
 }
 
 const OPTIONAL_FIELDS = Object.keys(OPTIONAL_FIELD_DEFAULTS) as OptionalField[]

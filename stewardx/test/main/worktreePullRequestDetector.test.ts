@@ -26,7 +26,7 @@ const WINDOW = 60_000
 function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
   return {
     name: overrides.id, path: `~/${overrides.id}`, parentID: null, group: null, archivedAt: null, plainWorktree: false,
-    claudeCommand: null, remoteCommand: null, workStatus: null, autoPullOnActivate: null, commands: null, ...overrides,
+    claudeCommand: null, remoteCommand: null, workStatus: null, autoPullOnActivate: null, issuesEnabled: null, issueSource: null, fizzyBoardID: null, commands: null, ...overrides,
   }
 }
 

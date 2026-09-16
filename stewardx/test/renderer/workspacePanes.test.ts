@@ -22,6 +22,9 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
     remoteCommand: null,
     workStatus: null,
     autoPullOnActivate: null,
+    issuesEnabled: null,
+    issueSource: null,
+    fizzyBoardID: null,
     commands: [{ name: 'build', command: 'make build', shortcut: null }],
     ...overrides,
   }

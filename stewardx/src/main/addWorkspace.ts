@@ -50,6 +50,9 @@ export function forFolder(path: string, home: string): Workspace {
     workStatus: null,
     commands: null,
     autoPullOnActivate: null,
+    issuesEnabled: null,
+    issueSource: null,
+    fizzyBoardID: null,
   }
 }
 
