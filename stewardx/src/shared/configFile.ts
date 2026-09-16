@@ -76,6 +76,7 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     claudeCommand: rawClaudeCommand,
     remoteCommand: rawRemoteCommand,
     ghCommand: rawGhCommand,
+    browserURL: rawBrowserURL,
     workStatus: rawWorkStatus,
     commands: rawCommands,
     autoPullOnActivate: rawAutoPullOnActivate,
@@ -126,6 +127,11 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     return fail(`"${id}" has a non-string "ghCommand"`)
   }
   const ghCommand = typeof rawGhCommand === 'string' ? rawGhCommand : null
+
+  if (rawBrowserURL !== undefined && rawBrowserURL !== null && typeof rawBrowserURL !== 'string') {
+    return fail(`"${id}" has a non-string "browserURL"`)
+  }
+  const browserURL = typeof rawBrowserURL === 'string' ? rawBrowserURL : null
 
   if (rawWorkStatus !== undefined && rawWorkStatus !== null && typeof rawWorkStatus !== 'string') {
     return fail(`"${id}" has a non-string "workStatus"`)
@@ -207,6 +213,7 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     claudeCommand,
     remoteCommand,
     ghCommand,
+    browserURL,
     workStatus,
     commands,
     autoPullOnActivate,
@@ -285,6 +292,7 @@ type OptionalField =
   | 'claudeCommand'
   | 'remoteCommand'
   | 'ghCommand'
+  | 'browserURL'
   | 'workStatus'
   | 'commands'
   | 'autoPullOnActivate'
@@ -303,6 +311,7 @@ const OPTIONAL_FIELD_DEFAULTS: Record<OptionalField, string | number | boolean |
   claudeCommand: null,
   remoteCommand: null,
   ghCommand: null,
+  browserURL: null,
   workStatus: null,
   commands: null,
   autoPullOnActivate: null,

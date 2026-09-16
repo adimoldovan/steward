@@ -40,7 +40,10 @@ import {
   type AlertSpec,
 } from './viewerAlerts.ts'
 import type { PathKind } from '../shared/fileSystem.ts'
-import type { Workspace } from '../shared/workspace.ts'
+import { resolvedBrowserURL, type Workspace } from '../shared/workspace.ts'
+import type { PullRequestMap } from '../shared/worktreePullRequest.ts'
+import { BrowserController, syncPullRequestBrowser, type BrowserGuest, type GuestEvents } from './browserController.ts'
+import { BrowserPaneView, WebviewGuest } from './browserPane.ts'
 
 /** `DelayedProgressView.swift:11` — nothing at all for this long, then a spinner (survey-viewer §1.5). */
 export const SPINNER_DELAY_MS = 400
@@ -183,6 +186,25 @@ export interface FileViewerOptions {
    * workspace that belongs to.
    */
   readonly onTabsChanged?: (snapshot: TabsSnapshot) => void
+  /** The detected PR per worktree, which decides the Pull Request chip. Absent means no worktree has one. */
+  readonly pullRequests?: {
+    readonly value: PullRequestMap
+    subscribe(listener: (map: PullRequestMap) => void): () => void
+  }
+  /** The browser views' guest. Defaults to a `<webview>`; a test injects one it can watch. */
+  readonly createGuest?: (events: GuestEvents) => BrowserGuest
+}
+
+/**
+ * The two views pinned at the strip's trailing edge (P7-R15). A mode beside the tab set, not a tab in it:
+ * never closable, reorderable or persisted, and a workspace always starts on its files.
+ */
+export type SpecialTab = 'browser' | 'pullRequest'
+
+/** One workspace's two browser views, kept for the app's lifetime so page, history, UA and viewport survive a switch. */
+interface BrowserSession {
+  readonly browser: BrowserPaneView
+  readonly pullRequest: BrowserPaneView
 }
 
 /**
@@ -221,6 +243,15 @@ function messagePane(title: string, detail: string): HTMLElement {
 export class FileViewerView implements View {
   readonly el = h('div', { class: 'file-viewer' })
   private readonly bodyEl = h('div', { class: 'viewer-body' })
+  /** Every workspace's browser views, hidden rather than detached: a `<webview>` out of the document loses its guest. */
+  private readonly browserHostEl = h('div', { class: 'viewer-browsers' })
+  private readonly pullRequestChip = specialChip('pullRequest', 'git-pull-request', 'Pull Request', 'Pull request')
+  private readonly browserChip = specialChip('browser', 'globe', 'Browser', 'Web browser')
+  private readonly specialChipsEl = h('div', { class: 'tab-bar__special' })
+  private readonly browserSessions = new Map<string, BrowserSession>()
+  private special: SpecialTab | null = null
+  /** The current workspace's PR URL as last seen, so only a change reaches `syncPullRequestBrowser`. */
+  private pullRequestURL: string | null = null
   private readonly tabBar: TabBarView
   private readonly copyToClipboard: (text: string) => void
   private readonly closeWindow: () => void
@@ -291,7 +322,12 @@ export class FileViewerView implements View {
       onCopyPath: (url) => this.copyToClipboard(this.absolutePathFor(url) ?? url),
       copyToClipboard: (text) => this.copyToClipboard(text),
     })
-    this.el.append(this.tabBar.el, this.bodyEl)
+    this.browserChip.addEventListener('click', () => this.showSpecial('browser'))
+    this.pullRequestChip.addEventListener('click', () => this.showSpecial('pullRequest'))
+    this.el.append(h('div', { class: 'viewer-header' }, this.tabBar.el, this.specialChipsEl), this.bodyEl, this.browserHostEl)
+    if (options.pullRequests !== undefined) {
+      this.disposers.push(options.pullRequests.subscribe((map) => this.onPullRequests(map)))
+    }
 
     this.disposers.push(window.stewardx.menu.on('menu:save', () => void this.saveActive()))
     this.disposers.push(window.stewardx.menu.on('menu:closeTab', () => this.closeActiveTabOrWindow()))
@@ -307,6 +343,8 @@ export class FileViewerView implements View {
     )
     document.addEventListener('keydown', this.onKeyDown)
     this.disposers.push(() => document.removeEventListener('keydown', this.onKeyDown))
+    document.addEventListener('keydown', this.onFocusAddressBar)
+    this.disposers.push(() => document.removeEventListener('keydown', this.onFocusAddressBar))
 
     // The editor is built once, after the persisted setting arrives, and lives as long as this
     // view: rebuilding it per file would throw away the per-tab caret and scroll it holds.
@@ -330,7 +368,12 @@ export class FileViewerView implements View {
    */
   show(workspace: Workspace | null): void {
     const id = workspace?.id ?? null
-    if (id === (this.workspace?.id ?? null)) return
+    if (id === (this.workspace?.id ?? null)) {
+      // A settings edit re-selects the same id with a new object: a changed Default URL still seeds an unloaded browser.
+      this.workspace = workspace
+      if (workspace !== null) this.browserSession(workspace.id).browser.controller.updateDefaultURLIfUnloaded(resolvedBrowserURL(workspace))
+      return
+    }
     // Before the store is let go of: the editor stashes the outgoing tab's view state into its
     // document, and should not be left pointing at a model in a store this view is no longer
     // rendering.
@@ -347,7 +390,14 @@ export class FileViewerView implements View {
     this.statGeneration += 1
     this.previewGeneration += 1
     this.resetDiff()
+    this.special = null
+    this.pullRequestURL = null
     if (workspace !== null) {
+      const session = this.browserSession(workspace.id)
+      session.browser.controller.updateDefaultURLIfUnloaded(resolvedBrowserURL(workspace))
+      // Seed only: a switch back must never reload a page the reader navigated to.
+      this.pullRequestURL = this.options.pullRequests?.value[workspace.id]?.url ?? null
+      if (this.pullRequestURL !== null) session.pullRequest.controller.updateDefaultURLIfUnloaded(this.pullRequestURL)
       const store = this.stores.get(workspace.id) ?? new DocumentStore(workspace.id, this.options.createBuffer)
       this.stores.set(workspace.id, store)
       this.store = store
@@ -361,6 +411,7 @@ export class FileViewerView implements View {
     const store = this.store
     if (store === null || this.alert !== null) return
     const { state, displaced } = replacePreview(this.tabs, path, (url) => store.isDirty(url))
+    this.special = null
     this.tabs = state
     if (displaced !== null) store.forget(displaced)
     store.open(path)
@@ -376,6 +427,7 @@ export class FileViewerView implements View {
     const store = this.store
     if (store === null || this.alert !== null) return
     const { state, displaced } = replacePreview(this.tabs, diffTabURL(path, staged), (url) => store.isDirty(url))
+    this.special = null
     this.tabs = state
     if (displaced !== null) store.forget(displaced)
     this.refreshStat()
@@ -414,6 +466,7 @@ export class FileViewerView implements View {
   openPinned(path: string): void {
     const store = this.store
     if (store === null || this.alert !== null) return
+    this.special = null
     this.tabs = openInNewTab(this.tabs, path)
     store.open(path)
     this.refreshStat()
@@ -476,6 +529,11 @@ export class FileViewerView implements View {
     this.storeUnsubscribe?.()
     for (const store of this.stores.values()) store.dispose()
     this.stores.clear()
+    for (const session of this.browserSessions.values()) {
+      session.browser.dispose()
+      session.pullRequest.dispose()
+    }
+    this.browserSessions.clear()
     this.clearPane()
     this.revokePreview()
     this.tabBar.dispose()
@@ -484,7 +542,61 @@ export class FileViewerView implements View {
     this.el.remove()
   }
 
+  /** What the viewer shows now: one of the special views, or `null` for the files. */
+  get specialTab(): SpecialTab | null {
+    return this.special
+  }
+
+  /** The browser views of `workspaceID`, made on first ask. Their guests wait for a first show. */
+  browserSession(workspaceID: string): BrowserSession {
+    const existing = this.browserSessions.get(workspaceID)
+    if (existing !== undefined) return existing
+    const createGuest = this.options.createGuest ?? ((events: GuestEvents) => new WebviewGuest(events))
+    const session = {
+      browser: new BrowserPaneView(new BrowserController(createGuest)),
+      pullRequest: new BrowserPaneView(new BrowserController(createGuest)),
+    }
+    this.browserHostEl.append(session.browser.el, session.pullRequest.el)
+    this.browserSessions.set(workspaceID, session)
+    return session
+  }
+
+  showSpecial(tab: SpecialTab): void {
+    if (this.workspace === null || this.alert !== null) return
+    if (tab === 'pullRequest' && this.pullRequestURL === null) return
+    this.special = tab
+    this.render()
+  }
+
+  private onPullRequests(map: PullRequestMap): void {
+    const workspace = this.workspace
+    if (workspace === null) return
+    const next = map[workspace.id]?.url ?? null
+    const previous = this.pullRequestURL
+    this.pullRequestURL = next
+    const outcome = syncPullRequestBrowser(this.browserSession(workspace.id).pullRequest.controller, previous, next)
+    // Back to the files, not to the Browser: the PR chip is gone, and nothing could re-select it.
+    if (outcome === 'leave' && this.special === 'pullRequest') this.special = null
+    this.render()
+  }
+
+  private activeSpecialPane(): BrowserPaneView | null {
+    const id = this.workspace?.id
+    if (this.special === null || id === undefined) return null
+    const session = this.browserSession(id)
+    return this.special === 'browser' ? session.browser : session.pullRequest
+  }
+
+  private readonly onFocusAddressBar = (event: KeyboardEvent): void => {
+    if (event.key.toLowerCase() !== 'l' || !event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+    const pane = this.activeSpecialPane()
+    if (pane === null) return
+    event.preventDefault()
+    pane.focusAddressBar()
+  }
+
   private activateTab(url: string): void {
+    this.special = null
     this.tabs = activate(this.tabs, url)
     this.refreshStat()
   }
@@ -513,7 +625,8 @@ export class FileViewerView implements View {
     // An alert is modal — its backdrop covers the column — and a menu accelerator is the one way
     // past it, so the same rule is applied here rather than left to the pointer.
     if (this.alert !== null) return
-    const active = this.tabs.active
+    // A special view has nothing to close, so ⌘W falls through to the window as it does with no tabs.
+    const active = this.special === null ? this.tabs.active : null
     if (active === null || this.isTerminalFocused()) {
       this.closeWindow()
       return
@@ -537,7 +650,7 @@ export class FileViewerView implements View {
   private async saveActive(): Promise<void> {
     const path = this.tabs.active
     const store = this.store
-    if (path === null || store === null || this.alert !== null) return
+    if (path === null || store === null || this.alert !== null || this.special !== null) return
     this.handleSaveOutcome(path, await store.save(path))
   }
 
@@ -747,7 +860,8 @@ export class FileViewerView implements View {
   private render(): void {
     if (this.disposed) return
     const store = this.store
-    this.tabBar.render(this.tabs, (url) => store?.isDirty(url) === true)
+    this.tabBar.render(this.special === null ? this.tabs : { ...this.tabs, active: null }, (url) => store?.isDirty(url) === true)
+    this.renderSpecial()
     this.options.onTabsChanged?.(tabsSnapshot(this.tabs))
 
     const active = this.tabs.active
@@ -778,6 +892,24 @@ export class FileViewerView implements View {
     this.editor?.show(next.kind === 'editor' ? activeDocument ?? null : null)
     this.diffEditor?.show(next.kind === 'diff' ? this.diffDisplay(next) : null)
     this.renderAlert()
+  }
+
+  private renderSpecial(): void {
+    const workspaceID = this.workspace?.id ?? null
+    if (this.special === 'pullRequest' && this.pullRequestURL === null) this.special = null
+    this.pullRequestChip.classList.toggle('special-tab--active', this.special === 'pullRequest')
+    this.browserChip.classList.toggle('special-tab--active', this.special === 'browser')
+    const chips = workspaceID === null ? [] : this.pullRequestURL === null ? [this.browserChip] : [this.pullRequestChip, this.browserChip]
+    if (chips.length !== this.specialChipsEl.children.length || chips.some((chip, i) => this.specialChipsEl.children[i] !== chip)) {
+      this.specialChipsEl.replaceChildren(...chips)
+    }
+    const active = this.activeSpecialPane()
+    this.bodyEl.hidden = active !== null
+    this.browserHostEl.hidden = active === null
+    for (const session of this.browserSessions.values()) {
+      session.browser.setShown(session.browser === active)
+      session.pullRequest.setShown(session.pullRequest === active)
+    }
   }
 
   private buildPane(next: Route): Pane {
@@ -993,4 +1125,13 @@ function closeOutcome(outcome: SaveOutcome): 'written' | 'conflict' | 'failed' {
   if (outcome.outcome === 'conflict') return 'conflict'
   if (outcome.outcome === 'failed' || outcome.outcome === 'denied') return 'failed'
   return 'written'
+}
+
+function specialChip(kind: SpecialTab, icon: string, label: string, tooltip: string): HTMLElement {
+  return h(
+    'div',
+    { class: 'special-tab', role: 'tab', title: tooltip, 'data-special': kind },
+    h('i', { class: `codicon codicon-${icon}` }),
+    h('span', { class: 'special-tab__title' }, label),
+  )
 }

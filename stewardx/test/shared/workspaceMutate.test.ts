@@ -19,6 +19,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     claudeCommand: overrides.claudeCommand ?? null,
     remoteCommand: overrides.remoteCommand ?? null,
     ghCommand: overrides.ghCommand ?? null,
+    browserURL: overrides.browserURL ?? null,
     workStatus: overrides.workStatus ?? null,
     autoPullOnActivate: overrides.autoPullOnActivate ?? null,
     issuesEnabled: overrides.issuesEnabled ?? null,
@@ -115,6 +116,7 @@ describe('validateMutation — setWorkspaceSettings', () => {
         claudeCommand: 'claude',
         remoteCommand: null,
         ghCommand: null,
+        browserURL: null,
         autoPullOnActivate: true,
         issuesEnabled: false,
         issueSource: 'fizzy',
@@ -136,7 +138,7 @@ describe('validateMutation — setWorkspaceSettings', () => {
       validateMutation({
         op: 'setWorkspaceSettings',
         id: 'a',
-        settings: { claudeCommand: null, remoteCommand: null, ghCommand: null, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+        settings: { claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
       }),
     ).toBeNull()
   })
@@ -146,13 +148,13 @@ describe('validateMutation — setWorkspaceSettings', () => {
       validateMutation({
         op: 'setWorkspaceSettings',
         id: 'a',
-        settings: { claudeCommand: null, remoteCommand: null, ghCommand: null, autoPullOnActivate: 'yes', issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+        settings: { claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: 'yes', issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
       }),
     ).toBeNull()
   })
 
   it('rejects a settings object with a malformed issue field', () => {
-    const valid = { claudeCommand: null, remoteCommand: null, ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' }
+    const valid = { claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' }
     expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: valid })).not.toBeNull()
     for (const broken of [{ issuesEnabled: 'yes' }, { issueSource: 'linear' }, { fizzyBoardID: 7 }, { pullRequestsFilter: 'none' }, { pullRequestsFilter: undefined }]) {
       expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: { ...valid, ...broken } })).toBeNull()
@@ -160,10 +162,20 @@ describe('validateMutation — setWorkspaceSettings', () => {
   })
 
   it('rejects a settings object whose ghCommand is not a string or null', () => {
-    const valid = { claudeCommand: null, remoteCommand: null, ghCommand: 'ghe', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' }
+    const valid = { claudeCommand: null, remoteCommand: null, ghCommand: 'ghe', browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' }
     expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: valid })).not.toBeNull()
     for (const ghCommand of [7, undefined, ['gh']]) {
       expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: { ...valid, ghCommand } })).toBeNull()
+    }
+  })
+
+  it('rejects a settings object whose browserURL is not a string or null, or will not load', () => {
+    const valid = { claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: 'http://localhost:3000', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' }
+    expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: valid })).not.toBeNull()
+    expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: { ...valid, browserURL: null } })).not.toBeNull()
+    expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: { ...valid, browserURL: '  ' } })).not.toBeNull()
+    for (const browserURL of [7, undefined, ['x'], 'file:///etc/hosts', 'http://', 'javascript:alert(1)']) {
+      expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: { ...valid, browserURL } }), String(browserURL)).toBeNull()
     }
   })
 
@@ -205,7 +217,7 @@ describe('applyMutation dispatch for the three new ops', () => {
     const mutation: Mutation = {
       op: 'setWorkspaceSettings',
       id: 'ghost',
-      settings: { claudeCommand: null, remoteCommand: null, ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+      settings: { claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
     }
     expect(applyMutation(list, mutation, at)).toBeNull()
   })
@@ -222,7 +234,7 @@ describe('applyMutationDetailed — the widened dispatch that carries changedIDs
     const mutation: Mutation = {
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m dev', ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
     }
     const result = applyMutationDetailed(list, mutation, at)
     expect(result?.changedIDs).toEqual(['a', 'a1'])
@@ -245,7 +257,7 @@ describe('applyMutationDetailed — the widened dispatch that carries changedIDs
     const mutation: Mutation = {
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m dev', ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
     }
     expect(applyMutation(list, mutation, at)).toEqual(applyMutationDetailed(list, mutation, at)?.list)
   })

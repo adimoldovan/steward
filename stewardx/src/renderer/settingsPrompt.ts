@@ -9,6 +9,7 @@ import {
 } from '../shared/commandShortcut.ts'
 import type { PullRequestFilter } from '../shared/githubPullRequest.ts'
 import type { IssueSource, WorkspaceCommand } from '../shared/workspace.ts'
+import { DEFAULT_URL_WARNING, isValidDefaultURLSetting } from '../shared/browserAddress.ts'
 
 /** Matches `sidebar.css`'s `.settings-prompt` rule, for the same reason `namePrompt.ts` holds its own. */
 const PROMPT_WIDTH_PX = 280
@@ -24,6 +25,8 @@ export interface SettingsPromptValues {
   readonly remoteCommand: string
   /** The raw field text; trimming is the caller's, like the other command fields. */
   readonly ghCommand: string
+  /** The raw field text; trimming is the caller's. Never an invalid address — the prompt refuses to commit one. */
+  readonly browserURL: string
   /** Always an explicit boolean on commit — the tri-state (absent means on) only ever survives in
    * a config the sheet hasn't saved. */
   readonly autoPullOnActivate: boolean
@@ -161,10 +164,13 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
   let editTarget: number | 'add' | null = null
 
   const commit = (): void => {
+    // The inline warning is already showing; saving an address the Browser view cannot load is refused.
+    if (!isValidDefaultURLSetting(browserInput.value)) return
     const values: SettingsPromptValues = {
       claudeCommand: claudeInput.value,
       remoteCommand: remoteInput === null ? options.initial.remoteCommand : remoteInput.value,
       ghCommand: ghInput.value,
+      browserURL: browserInput.value,
       autoPullOnActivate: autoPullInput.checked,
       commands,
       issuesEnabled: issuesInput.checked,
@@ -204,6 +210,22 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     'aria-label': 'gh command',
     onKeydown,
   })
+  const browserWarningEl = h('div', { class: 'settings-prompt__browser-warning' })
+  const renderBrowserWarning = (): void => {
+    const valid = isValidDefaultURLSetting(browserInput.value)
+    browserWarningEl.textContent = valid ? '' : DEFAULT_URL_WARNING
+    browserWarningEl.hidden = valid
+  }
+  const browserInput = h('input', {
+    class: 'settings-prompt__field settings-prompt__field--browser',
+    type: 'text',
+    value: options.initial.browserURL,
+    placeholder: 'about:blank',
+    'aria-label': 'Default URL',
+    onKeydown,
+    onInput: () => renderBrowserWarning(),
+  })
+  renderBrowserWarning()
   const autoPullInput = h('input', {
     class: 'settings-prompt__checkbox-input',
     type: 'checkbox',
@@ -463,6 +485,14 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
       'div',
       { class: 'settings-prompt__checkbox-footer' },
       "Command run for this workspace's GitHub issues, pull requests, and PR checkout. Leave blank for the default gh; set an alias like ghe to reach an enterprise GitHub instance.",
+    ),
+    h('label', { class: 'settings-prompt__label' }, 'Default URL'),
+    browserInput,
+    browserWarningEl,
+    h(
+      'div',
+      { class: 'settings-prompt__checkbox-footer' },
+      'The address the Browser tab opens at when this workspace opens, e.g. http://localhost:3000 for a local dev server. Leave blank for about:blank.',
     ),
     h(
       'label',

@@ -48,6 +48,7 @@ export function forFolder(path: string, home: string): Workspace {
     claudeCommand: null,
     remoteCommand: null,
     ghCommand: null,
+    browserURL: null,
     workStatus: null,
     commands: null,
     autoPullOnActivate: null,

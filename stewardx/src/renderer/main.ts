@@ -6,6 +6,7 @@ import { DiffEditorView } from './diffEditor.ts'
 import { createMonacoBuffer, EditorView } from './editor.ts'
 import { GitRepoIDStore } from './gitRepoIDs.ts'
 import { isOverlayOpen } from './overlay.ts'
+import { pullRequestStore } from './pullRequestMaps.ts'
 import { SidebarView } from './sidebar.ts'
 import { WorkspaceColumnsView } from './workspaceColumns.ts'
 import { WorkspacePanesView } from './workspacePanes.ts'
@@ -54,6 +55,8 @@ const columns = new WorkspaceColumnsView({
       return diffEditor
     },
     createBuffer: createMonacoBuffer,
+    // Its own mirror of the map, beside the sidebar's: it decides the Pull Request chip and seeds its view.
+    pullRequests: pullRequestStore(),
   },
   gitRepos: gitRepoIDs,
   onWorktreeRefusal: (message) => sidebar.showWorktreeRefusal(message),

@@ -3,6 +3,7 @@ import {
   DIFF_RELOAD_DEBOUNCE_MS,
   FileViewerView,
   SPINNER_DELAY_MS,
+  type FileViewerOptions,
   type ViewerDiffEditor,
   type ViewerEditor,
 } from '../../src/renderer/fileViewer.ts'
@@ -16,6 +17,8 @@ import type { MenuChannel } from '../../src/shared/menu.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
 import type { TabsSnapshot } from '../../src/shared/fileTabs.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
+import type { PullRequestMap } from '../../src/shared/worktreePullRequest.ts'
+import { fakeGuests } from '../helpers/fakeGuest.ts'
 
 function workspace(id = 'w1'): Workspace {
   return {
@@ -29,6 +32,7 @@ function workspace(id = 'w1'): Workspace {
     claudeCommand: null,
     remoteCommand: null,
     ghCommand: null,
+    browserURL: null,
     workStatus: null,
     autoPullOnActivate: null,
     issuesEnabled: null,
@@ -118,6 +122,8 @@ interface Options {
   readonly bytesFn?: (path: string) => Promise<Uint8Array<ArrayBuffer> | null>
   readonly terminalFocused?: () => boolean
   readonly write?: (path: string, text: string, force: boolean) => WriteResult
+  readonly pullRequests?: FileViewerOptions['pullRequests']
+  readonly createGuest?: FileViewerOptions['createGuest']
 }
 
 interface Harness {
@@ -322,6 +328,8 @@ function open(options: Options = {}): Harness {
     },
     // Left undefined unless a test asks, so every other ⌘W test runs the real DOM predicate.
     isTerminalFocused: options.terminalFocused,
+    pullRequests: options.pullRequests,
+    createGuest: options.createGuest,
   })
   built.push(view)
   return {
@@ -1789,5 +1797,253 @@ describe('FileViewerView file-tree operations (task 12a)', () => {
     await tick()
 
     expect(titles(h.view)).toEqual(['sibling.ts'])
+  })
+})
+
+describe('FileViewerView Browser and Pull Request views', () => {
+  const PR1 = 'https://github.com/o/r/pull/1'
+  const PR2 = 'https://github.com/o/r/pull/2'
+
+  function pullRequestFeed(initial: Record<string, string> = {}) {
+    const listeners = new Set<(map: PullRequestMap) => void>()
+    const toMap = (urls: Record<string, string>): PullRequestMap =>
+      Object.fromEntries(
+        Object.entries(urls).map(([id, url]) => [id, { number: 1, title: 't', url, headRefName: 'b', state: 'OPEN' as const, author: null }]),
+      )
+    const feed = {
+      value: toMap(initial),
+      subscribe: (listener: (map: PullRequestMap) => void) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+      push: (urls: Record<string, string>) => {
+        feed.value = toMap(urls)
+        for (const listener of [...listeners]) listener(feed.value)
+      },
+    }
+    return feed
+  }
+
+  function withBrowser(options: Options = {}) {
+    const guests = fakeGuests()
+    const h = open({ ...options, createGuest: guests.create })
+    document.body.append(h.view.el)
+    return { h, guests: guests.guests }
+  }
+
+  function chip(view: FileViewerView, kind: 'browser' | 'pullRequest'): HTMLElement | null {
+    return view.el.querySelector(`.special-tab[data-special="${kind}"]`)
+  }
+
+  function shownPane(view: FileViewerView): HTMLElement | null {
+    return view.el.querySelector('.browser-pane:not([hidden])')
+  }
+
+  function bodyHidden(view: FileViewerView): boolean {
+    return view.el.querySelector('.viewer-body')!.hasAttribute('hidden')
+  }
+
+  it('starts on the files, with the Browser chip and no Pull Request chip', async () => {
+    const { h, guests } = withBrowser()
+    h.view.show(workspace())
+    await tick()
+    expect(h.view.specialTab).toBeNull()
+    expect(chip(h.view, 'browser')).not.toBeNull()
+    expect(chip(h.view, 'pullRequest')).toBeNull()
+    expect(shownPane(h.view)).toBeNull()
+    expect(guests).toHaveLength(0)
+  })
+
+  it('shows the Browser on its chip, making its guest and loading the default URL once', async () => {
+    const { h, guests } = withBrowser()
+    h.view.show({ ...workspace(), browserURL: ' localhost:3000 ' })
+    chip(h.view, 'browser')!.click()
+    expect(h.view.specialTab).toBe('browser')
+    expect(bodyHidden(h.view)).toBe(true)
+    expect(shownPane(h.view)).not.toBeNull()
+    expect(chip(h.view, 'browser')!.classList.contains('special-tab--active')).toBe(true)
+    expect(guests).toHaveLength(1)
+    expect(guests[0]!.calls).toEqual(['load http://localhost:3000/'])
+  })
+
+  it('leaves the special view on open, open pinned, open diff and activate, but not on closing a background tab', async () => {
+    const reads = { '/root/a.ts': { kind: 'text' as const, text: 'a' }, '/root/b.ts': { kind: 'text' as const, text: 'b' } }
+    const { h } = withBrowser({ reads })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    h.view.openPinned('/root/b.ts')
+    await tick()
+
+    for (const leave of [
+      () => h.view.open('/root/a.ts'),
+      () => h.view.openPinned('/root/b.ts'),
+      () => h.view.openDiff('a.ts', false),
+      () => click(h.view, '.tab[data-path="/root/a.ts"]'),
+    ]) {
+      h.view.showSpecial('browser')
+      expect(h.view.specialTab).toBe('browser')
+      leave()
+      expect(h.view.specialTab).toBeNull()
+      expect(bodyHidden(h.view)).toBe(false)
+    }
+
+    h.view.showSpecial('browser')
+    click(h.view, '.tab[data-path="/root/b.ts"] .tab__close')
+    await tick()
+    expect(titles(h.view)).not.toContain('b.ts')
+    expect(h.view.specialTab).toBe('browser')
+  })
+
+  it('marks no file tab active while a special view shows', async () => {
+    const { h } = withBrowser({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } } })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    h.view.showSpecial('browser')
+    expect(h.view.el.querySelector('.tab--active')).toBeNull()
+  })
+
+  it('does nothing to a special view on ⌘W, which falls through to the window', async () => {
+    const { h } = withBrowser({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } } })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    h.view.showSpecial('browser')
+    h.fire('menu:closeTab')
+    await tick()
+    expect(titles(h.view)).toEqual(['a.ts'])
+    expect(h.view.specialTab).toBe('browser')
+    expect(h.closeWindowCalls.count).toBe(1)
+  })
+
+  it('shows the Pull Request chip only while the workspace has a PR, and the two views are exclusive', async () => {
+    const feed = pullRequestFeed({ w1: PR1 })
+    const { h } = withBrowser({ pullRequests: feed })
+    h.view.show(workspace())
+    expect(chip(h.view, 'pullRequest')).not.toBeNull()
+    expect([...h.view.el.querySelectorAll('.special-tab')].map((el) => el.getAttribute('data-special'))).toEqual([
+      'pullRequest',
+      'browser',
+    ])
+    chip(h.view, 'pullRequest')!.click()
+    expect(h.view.specialTab).toBe('pullRequest')
+    chip(h.view, 'browser')!.click()
+    expect(h.view.specialTab).toBe('browser')
+    h.view.showSpecial('pullRequest')
+    expect(h.view.specialTab).toBe('pullRequest')
+
+    feed.push({})
+    expect(chip(h.view, 'pullRequest')).toBeNull()
+    expect(h.view.specialTab).toBeNull()
+  })
+
+  it('keeps the Browser when the PR goes away', async () => {
+    const feed = pullRequestFeed({ w1: PR1 })
+    const { h } = withBrowser({ pullRequests: feed })
+    h.view.show(workspace())
+    h.view.showSpecial('browser')
+    feed.push({})
+    expect(h.view.specialTab).toBe('browser')
+  })
+
+  it('refuses the Pull Request view with no PR', async () => {
+    const { h } = withBrowser({ pullRequests: pullRequestFeed() })
+    h.view.show(workspace())
+    h.view.showSpecial('pullRequest')
+    expect(h.view.specialTab).toBeNull()
+  })
+
+  it('seeds the PR view before its first load, navigates after it, and ignores an unchanged push', async () => {
+    const feed = pullRequestFeed({ w1: PR1 })
+    const { h, guests } = withBrowser({ pullRequests: feed })
+    h.view.show(workspace())
+    feed.push({ w1: PR2 })
+    expect(guests).toHaveLength(0)
+    expect(h.view.browserSession('w1').pullRequest.controller.urlString).toBe(PR2)
+
+    h.view.showSpecial('pullRequest')
+    expect(guests[0]!.calls).toEqual([`load ${PR2}`])
+    feed.push({ w1: PR2 })
+    expect(guests[0]!.calls).toHaveLength(1)
+    feed.push({ w1: PR1 })
+    expect(guests[0]!.calls).toEqual([`load ${PR2}`, `load ${PR1}`])
+  })
+
+  it('never reloads a page on a switch back, whatever the PR map says', async () => {
+    const feed = pullRequestFeed({ w1: PR1 })
+    const { h, guests } = withBrowser({ pullRequests: feed })
+    h.view.show(workspace())
+    h.view.showSpecial('pullRequest')
+    h.view.show(workspace('w2'))
+    feed.value = pullRequestFeed({ w1: PR2 }).value
+    h.view.show(workspace())
+    expect(guests[0]!.calls).toEqual([`load ${PR1}`])
+    expect(h.view.specialTab).toBeNull()
+  })
+
+  it('seeds the Browser from a Default URL edit only until it has loaded', async () => {
+    const { h, guests } = withBrowser()
+    h.view.show(workspace())
+    h.view.show({ ...workspace(), browserURL: 'http://localhost:5173' })
+    h.view.showSpecial('browser')
+    expect(guests[0]!.calls).toEqual(['load http://localhost:5173/'])
+    h.view.show({ ...workspace(), browserURL: 'http://localhost:9999' })
+    expect(h.view.browserSession('w1').browser.controller.urlString).toBe('http://localhost:5173')
+  })
+
+  it('keeps each workspace’s browser — guest, user agent and viewport — across a switch', async () => {
+    const { h, guests } = withBrowser()
+    h.view.show(workspace())
+    h.view.showSpecial('browser')
+    const controller = h.view.browserSession('w1').browser.controller
+    controller.setUserAgent({ name: 'Firefox — macOS', userAgent: 'ff' })
+    controller.setViewport({ width: 375, height: 667 })
+
+    h.view.show(workspace('w2'))
+    expect(shownPane(h.view)).toBeNull()
+    h.view.show(workspace())
+    expect(h.view.specialTab).toBeNull()
+    h.view.showSpecial('browser')
+    expect(h.view.browserSession('w1').browser.controller).toBe(controller)
+    expect(controller.userAgentName).toBe('Firefox — macOS')
+    expect(controller.viewport).toEqual({ width: 375, height: 667 })
+    expect(guests).toHaveLength(1)
+    expect(guests[0]!.calls.filter((call) => call.startsWith('load'))).toHaveLength(1)
+  })
+
+  it('clears a rejected address when its view is hidden', async () => {
+    const { h } = withBrowser({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } } })
+    h.view.show(workspace())
+    h.view.showSpecial('browser')
+    const controller = h.view.browserSession('w1').browser.controller
+    controller.load('file:///etc/hosts')
+    expect(shownPane(h.view)!.querySelector('.browser-pane__failure-title')?.textContent).toBe('Not a Valid Address')
+    h.view.open('/root/a.ts')
+    expect(controller.addressError).toBeNull()
+  })
+
+  it('⌘L focuses the address bar with its text selected, and a second press re-selects', async () => {
+    const { h } = withBrowser()
+    h.view.show({ ...workspace(), browserURL: 'http://localhost:3000' })
+    h.view.showSpecial('browser')
+    const input = shownPane(h.view)!.querySelector('.browser-pane__address') as HTMLInputElement
+    const press = (): KeyboardEvent => {
+      const event = new KeyboardEvent('keydown', { key: 'l', metaKey: true, bubbles: true, cancelable: true })
+      document.dispatchEvent(event)
+      return event
+    }
+
+    expect(press().defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(input)
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length])
+
+    input.setSelectionRange(3, 3)
+    press()
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length])
+
+    input.blur()
+    h.view.open('/root/a.ts')
+    expect(press().defaultPrevented).toBe(false)
+    expect(document.activeElement).not.toBe(input)
   })
 })

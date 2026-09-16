@@ -22,6 +22,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     claudeCommand: null,
     remoteCommand: null,
     ghCommand: null,
+    browserURL: null,
     workStatus: null,
     autoPullOnActivate: null,
     issuesEnabled: null,
@@ -90,7 +91,7 @@ describe('parseConfig', () => {
     const text = `{
       "idleEviction": { "enabled": true, "foregroundIdleMinutes": 30, "outputQuietMinutes": 2 },
       "workspaces": [
-        { "id": "a", "name": "A", "path": "~/a", "browserURL": "http://localhost:3000" }
+        { "id": "a", "name": "A", "path": "~/a", "futureField": "http://localhost:3000" }
       ]
     }`
     const result = parseConfig(text, path)
@@ -102,7 +103,7 @@ describe('parseConfig', () => {
       outputQuietMinutes: 2,
     })
     const rawWorkspaces = result.document.raw.workspaces as Array<Record<string, unknown>>
-    expect(rawWorkspaces[0]?.browserURL).toBe('http://localhost:3000')
+    expect(rawWorkspaces[0]?.futureField).toBe('http://localhost:3000')
     expect(result.document.workspaces[0]).toEqual(workspace({ id: 'a', name: 'A', path: '~/a' }))
   })
 
@@ -374,6 +375,36 @@ describe('parseConfig', () => {
     expect(result.error).toContain('non-string "ghCommand"')
   })
 
+  it('decodes browserURL as given, and a missing key as null', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "browserURL": " localhost:3000 " }, { "id": "b", "name": "B", "path": "~/b" } ] }',
+      path,
+    )
+    if (!result.ok) throw new Error(result.error)
+    expect(result.document.workspaces[0]?.browserURL).toBe(' localhost:3000 ')
+    expect(result.document.workspaces[1]?.browserURL).toBeNull()
+  })
+
+  it('fails the whole parse naming the workspace id when browserURL is present with the wrong type', () => {
+    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "browserURL": 3000 } ] }', path)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('"a"')
+    expect(result.error).toContain('non-string "browserURL"')
+  })
+
+  it('writes browserURL when set, and drops the key when cleared', () => {
+    const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "browserURL": "http://old" } ] }')
+    const set = JSON.parse(serializeConfig(document, [workspace({ id: 'a', name: 'A', path: '~/a', browserURL: 'http://localhost:3000' })])) as {
+      workspaces: Array<Record<string, unknown>>
+    }
+    expect(set.workspaces[0]?.browserURL).toBe('http://localhost:3000')
+    const cleared = JSON.parse(serializeConfig(document, [workspace({ id: 'a', name: 'A', path: '~/a' })])) as {
+      workspaces: Array<Record<string, unknown>>
+    }
+    expect(cleared.workspaces[0]).not.toHaveProperty('browserURL')
+  })
+
   // survey §7, Workspace.swift:291-294
   it('trims remoteCommand', () => {
     const result = parseConfig(
@@ -442,7 +473,7 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
     const document = parseOrThrow(`{
       "idleEviction": { "enabled": true, "foregroundIdleMinutes": 30, "outputQuietMinutes": 2 },
       "workspaces": [
-        { "id": "a", "name": "Old Name", "path": "~/a", "browserURL": "http://localhost:3000" }
+        { "id": "a", "name": "Old Name", "path": "~/a", "futureField": "http://localhost:3000" }
       ]
     }`)
 
@@ -455,7 +486,7 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
       outputQuietMinutes: 2,
     })
     const outputWorkspaces = written.workspaces as Array<Record<string, unknown>>
-    expect(outputWorkspaces[0]?.browserURL).toBe('http://localhost:3000')
+    expect(outputWorkspaces[0]?.futureField).toBe('http://localhost:3000')
     expect(outputWorkspaces[0]?.name).toBe('New Name')
   })
 
@@ -566,7 +597,7 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
   // workspace — there is no way to tell "recreated" from "renamed in place" from the id alone.
   it('an added id that collides with a deleted one inherits the dead entry unmodeled fields', () => {
     const document = parseOrThrow(
-      '{ "workspaces": [ { "id": "x", "name": "Old", "path": "~/old", "browserURL": "GHOST" } ] }',
+      '{ "workspaces": [ { "id": "x", "name": "Old", "path": "~/old", "futureField": "GHOST" } ] }',
     )
     const recreated = [workspace({ id: 'x', name: 'New', path: '~/new' })]
     const output = JSON.parse(serializeConfig(document, recreated)) as {
@@ -576,7 +607,7 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
       id: 'x',
       name: 'New',
       path: '~/new',
-      browserURL: 'GHOST',
+      futureField: 'GHOST',
     })
   })
 })
@@ -935,7 +966,7 @@ describe('the pull request settings: pullRequestsFilter and the legacy pullReque
   it('a settings save writes the filter in its on-disk spelling and deletes the legacy key', () => {
     const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "pullRequestsEnabled": false } ] }')
     const saved = setWorkspaceSettings(document.workspaces, 'a', {
-      claudeCommand: null, remoteCommand: null, ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github',
+      claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github',
       fizzyBoardID: null, pullRequestsFilter: 'noPullRequests',
     })!
     const output = JSON.parse(serializeConfig(document, saved.list)) as { workspaces: Array<Record<string, unknown>> }

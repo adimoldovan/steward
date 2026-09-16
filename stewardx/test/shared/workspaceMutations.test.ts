@@ -28,6 +28,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     claudeCommand: overrides.claudeCommand ?? null,
     remoteCommand: overrides.remoteCommand ?? null,
     ghCommand: overrides.ghCommand ?? null,
+    browserURL: overrides.browserURL ?? null,
     workStatus: overrides.workStatus ?? null,
     autoPullOnActivate: overrides.autoPullOnActivate ?? null,
     issuesEnabled: overrides.issuesEnabled ?? null,
@@ -473,20 +474,27 @@ describe('setCommands', () => {
 describe('setWorkspaceSettings', () => {
   it('returns null for an unknown id', () => {
     const list = [workspace({ id: 'a' })]
-    expect(setWorkspaceSettings(list, 'ghost', { claudeCommand: null, remoteCommand: null, ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })).toBeNull()
+    expect(setWorkspaceSettings(list, 'ghost', { claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })).toBeNull()
+  })
+
+  it('sets browserURL trimmed, and a blank one as null', () => {
+    const list = [workspace({ id: 'a', browserURL: 'http://old' })]
+    const patch = { claudeCommand: null, remoteCommand: null, ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github' as const, fizzyBoardID: null, pullRequestsFilter: 'mine' as const }
+    expect(setWorkspaceSettings(list, 'a', { ...patch, browserURL: '  localhost:3000  ' })?.list[0]?.browserURL).toBe('localhost:3000')
+    expect(setWorkspaceSettings(list, 'a', { ...patch, browserURL: '   ' })?.list[0]?.browserURL).toBeNull()
   })
 
   it('sets ghCommand trimmed, and a blank one as null', () => {
     const list = [workspace({ id: 'a', ghCommand: 'ghe' })]
-    const trimmed = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: null, ghCommand: '  ghe2  ', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
+    const trimmed = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: null, ghCommand: '  ghe2  ', browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
     expect(trimmed?.list[0]?.ghCommand).toBe('ghe2')
-    const cleared = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: null, ghCommand: '   ', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
+    const cleared = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: null, ghCommand: '   ', browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
     expect(cleared?.list[0]?.ghCommand).toBeNull()
   })
 
   it('sets claudeCommand and remoteCommand, trimmed, blank collapsing to null', () => {
     const list = [workspace({ id: 'a' })]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: '  claude --model opus  ', remoteCommand: '   ', ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: '  claude --model opus  ', remoteCommand: '   ', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
     expect(result?.list[0]?.claudeCommand).toBe('claude --model opus')
     expect(result?.list[0]?.remoteCommand).toBeNull()
   })
@@ -495,7 +503,7 @@ describe('setWorkspaceSettings', () => {
   // (tri-state) field into a concrete false, same as it can turn it into true.
   it('writes autoPullOnActivate as given, including turning an absent value into an explicit false', () => {
     const list = [workspace({ id: 'a', autoPullOnActivate: null })]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: null, ghCommand: null, autoPullOnActivate: false, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: false, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
     expect(result?.list[0]?.autoPullOnActivate).toBe(false)
   })
 
@@ -507,6 +515,7 @@ describe('setWorkspaceSettings', () => {
       claudeCommand: null,
       remoteCommand: 'orb -m dev',
       ghCommand: null,
+      browserURL: null,
       autoPullOnActivate: false, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine',
     })
     expect(result?.list[0]?.autoPullOnActivate).toBe(false)
@@ -523,6 +532,7 @@ describe('setWorkspaceSettings', () => {
       claudeCommand: null,
       remoteCommand: 'orb -m dev',
       ghCommand: null,
+      browserURL: null,
       autoPullOnActivate: false, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine',
     })
     expect(result?.list[0]?.autoPullOnActivate).toBe(false)
@@ -534,7 +544,7 @@ describe('setWorkspaceSettings', () => {
   // to evict the running session, or the pane keeps the stale command line with no sign of it.
   it('lists the target when claudeCommand changes, even though the resolved remote command does not', () => {
     const list = [workspace({ id: 'a', remoteCommand: 'orb -m dev' })]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: 'claude', remoteCommand: 'orb -m dev', ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: 'claude', remoteCommand: 'orb -m dev', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
     expect(result?.changedIDs).toEqual(['a'])
   })
 
@@ -542,7 +552,7 @@ describe('setWorkspaceSettings', () => {
   // not read as a change — comparing raw strings instead of trimmed ones would.
   it('a whitespace-only edit to the same resolved remote command is not a change', () => {
     const list = [workspace({ id: 'a', remoteCommand: 'orb -m dev' })]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: '  orb -m dev  ', ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: '  orb -m dev  ', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
     expect(result?.changedIDs).toEqual([])
   })
 
@@ -554,7 +564,7 @@ describe('setWorkspaceSettings', () => {
       workspace({ id: 'a', remoteCommand: 'orb -m dev' }),
       workspace({ id: 'a1', parentID: 'a', remoteCommand: 'orb -m other' }),
     ]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: 'claude', remoteCommand: 'orb -m dev', ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: 'claude', remoteCommand: 'orb -m dev', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
     expect(result?.changedIDs).toEqual(['a'])
     expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('orb -m other')
   })
@@ -565,7 +575,7 @@ describe('setWorkspaceSettings', () => {
       workspace({ id: 'a', remoteCommand: null }),
       workspace({ id: 'a1', parentID: 'a', remoteCommand: null }),
     ]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev', ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
     expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('orb -m dev')
     expect(result?.changedIDs).toEqual(['a', 'a1'])
   })
@@ -579,7 +589,7 @@ describe('setWorkspaceSettings', () => {
       workspace({ id: 'a1', parentID: 'a', plainWorktree: true, remoteCommand: null }),
       workspace({ id: 'a2', parentID: 'a', plainWorktree: false, remoteCommand: null }),
     ]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev', ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
     expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBeNull()
     expect(result?.list.find((w) => w.id === 'a2')?.remoteCommand).toBe('orb -m dev')
     expect(result?.changedIDs).toEqual(['a', 'a2'])
@@ -592,7 +602,7 @@ describe('setWorkspaceSettings', () => {
       workspace({ id: 'a', remoteCommand: 'orb -m dev' }),
       workspace({ id: 'a1', parentID: 'a', plainWorktree: true, remoteCommand: 'orb -m dev' }),
     ]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: null, ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
     expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBeNull()
     expect(result?.changedIDs).toEqual(['a', 'a1'])
   })
@@ -602,7 +612,7 @@ describe('setWorkspaceSettings', () => {
       workspace({ id: 'a', remoteCommand: null }),
       workspace({ id: 'a1', parentID: 'a', remoteCommand: '  orb -m dev  ' }),
     ]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev', ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
     // Unchanged (not overwritten to the trimmed spelling) and not reported as changed.
     expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('  orb -m dev  ')
     expect(result?.changedIDs).toEqual(['a'])
@@ -614,7 +624,7 @@ describe('setWorkspaceSettings', () => {
       workspace({ id: 'a', remoteCommand: null }),
       workspace({ id: 'a1', parentID: 'a', archivedAt: 100, remoteCommand: null }),
     ]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev', ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
     expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('orb -m dev')
     expect(result?.changedIDs).toEqual(['a', 'a1'])
   })
@@ -626,7 +636,7 @@ describe('setWorkspaceSettings', () => {
       workspace({ id: 'a1x', parentID: 'a1', remoteCommand: null }),
       workspace({ id: 'b', remoteCommand: null }),
     ]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev', ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
+    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
     expect(result?.list.find((w) => w.id === 'a1x')?.remoteCommand).toBeNull()
     expect(result?.list.find((w) => w.id === 'b')?.remoteCommand).toBeNull()
     expect(result?.changedIDs).toEqual(['a', 'a1'])
@@ -634,7 +644,7 @@ describe('setWorkspaceSettings', () => {
 })
 
 describe('setWorkspaceSettings — the issue settings', () => {
-  const patch = { claudeCommand: null, remoteCommand: null, ghCommand: null, autoPullOnActivate: true, pullRequestsFilter: 'mine' as const }
+  const patch = { claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, pullRequestsFilter: 'mine' as const }
 
   it('writes all three, the board ID trimmed', () => {
     const list = [workspace({ id: 'a' })]
@@ -656,7 +666,7 @@ describe('setWorkspaceSettings — the issue settings', () => {
 })
 
 describe('setWorkspaceSettings — the pull requests filter', () => {
-  const patch = { claudeCommand: null, remoteCommand: null, ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github' as const, fizzyBoardID: null }
+  const patch = { claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github' as const, fizzyBoardID: null }
 
   it('writes the filter explicitly and clears the legacy pullRequestsEnabled', () => {
     const list = [workspace({ id: 'a', pullRequestsEnabled: false }), workspace({ id: 'b' })]

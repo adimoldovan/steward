@@ -33,6 +33,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
     claudeCommand: null,
     remoteCommand: null,
     ghCommand: null,
+    browserURL: null,
     workStatus: null,
     autoPullOnActivate: null,
     issuesEnabled: null,

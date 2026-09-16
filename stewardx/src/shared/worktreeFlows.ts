@@ -537,6 +537,7 @@ export class WorktreeFlows {
           parent.commands,
           parent.remoteCommand,
           parent.ghCommand,
+          parent.browserURL,
         )
         decision.child = child
         return insertChild(fresh, child)
@@ -656,6 +657,7 @@ export class WorktreeFlows {
         parent.id,
         relative,
         parent.commands,
+        parent.browserURL,
       )
       // 3. Seed the child's own space with a fresh session **before the add**, so its pane launches
       //    isolated from the first spawn rather than racing `ensureSpace` in the session provider.
@@ -752,6 +754,7 @@ export class WorktreeFlows {
       parent.commands,
       parent.remoteCommand,
       parent.ghCommand,
+      parent.browserURL,
     )
     const outcome = await this.deps.store.mutate((fresh) => insertChild(fresh, child))
     if (outcome !== 'written') {

@@ -24,12 +24,69 @@ function open(
 ): ReturnType<typeof vi.fn> {
   const onCommit = vi.fn()
   openSettingsPrompt(settingsEvent(), {
-    initial: { claudeCommand: '', remoteCommand: '', ghCommand: '', autoPullOnActivate, commands, pullRequestsFilter: 'mine', ...issues },
+    initial: { claudeCommand: '', remoteCommand: '', ghCommand: '', browserURL: '', autoPullOnActivate, commands, pullRequestsFilter: 'mine', ...issues },
     showRemoteCommand: true,
     onCommit,
   })
   return onCommit
 }
+
+describe('settings prompt Default URL', () => {
+  function openWith(browserURL: string): ReturnType<typeof vi.fn> {
+    const onCommit = vi.fn()
+    openSettingsPrompt(settingsEvent(), {
+      initial: { claudeCommand: '', remoteCommand: '', ghCommand: '', browserURL, autoPullOnActivate: true, commands: [], pullRequestsFilter: 'mine', issuesEnabled: true, issueSource: 'github', fizzyBoardID: '' },
+      showRemoteCommand: true,
+      onCommit,
+    })
+    return onCommit
+  }
+
+  function warning(): HTMLElement {
+    return document.querySelector('.settings-prompt__browser-warning') as HTMLElement
+  }
+
+  function enter(input: HTMLInputElement): void {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  }
+
+  afterEach(() => {
+    document.body.replaceChildren()
+  })
+
+  it('labels the field Default URL with an about:blank placeholder, seeded with the stored value', () => {
+    openWith(' localhost:3000 ')
+    const input = field('about:blank')
+    expect(input.value).toBe(' localhost:3000 ')
+    expect(input.getAttribute('aria-label')).toBe('Default URL')
+    expect([...document.querySelectorAll('.settings-prompt__label')].map((el) => el.textContent)).toContain('Default URL')
+    expect(warning().hidden).toBe(true)
+  })
+
+  it('warns inline about an address that will not load, and refuses to save it', () => {
+    const onCommit = openWith('')
+    const input = field('about:blank')
+    setValue(input, 'file:///etc/hosts')
+    expect(warning().hidden).toBe(false)
+    expect(warning().textContent).toBe('Not a valid address. Try something like http://localhost:3000, or leave blank for about:blank.')
+    enter(input)
+    expect(onCommit).not.toHaveBeenCalled()
+    expect(document.querySelector('.settings-prompt')).not.toBeNull()
+
+    setValue(input, 'localhost:3000')
+    expect(warning().hidden).toBe(true)
+    enter(input)
+    expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ browserURL: 'localhost:3000' }))
+  })
+
+  it('saves a blank field, which means about:blank', () => {
+    const onCommit = openWith('http://localhost:3000')
+    const input = field('about:blank')
+    setValue(input, '   ')
+    enter(input)
+    expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ browserURL: '   ' }))
+  })
+})
 
 function field(placeholder: string): HTMLInputElement {
   const el = document.querySelector(`input[placeholder="${placeholder}"]`)

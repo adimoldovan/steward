@@ -27,6 +27,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     claudeCommand: overrides.claudeCommand ?? null,
     remoteCommand: overrides.remoteCommand ?? null,
     ghCommand: overrides.ghCommand ?? null,
+    browserURL: overrides.browserURL ?? null,
     workStatus: overrides.workStatus ?? null,
     autoPullOnActivate: overrides.autoPullOnActivate ?? null,
     issuesEnabled: overrides.issuesEnabled ?? null,
@@ -1439,6 +1440,24 @@ describe('openPullRequestInWorktree', () => {
     await flows.createWorktree({ kind: 'pullRequest', pullRequest: { number: 12, worktreeName: 'pr-12' } }, '', repo)
 
     expect(rec.addPullRequestWorktree.map((call) => call.number)).toEqual([12])
+  })
+})
+
+describe("the creation flows' browserURL snapshot", () => {
+  it('a blank worktree, an adopted existing worktree and a plain worktree carry the parent browserURL', async () => {
+    const repo = workspace({ id: 'repo', browserURL: 'http://localhost:3000' })
+    const notes = workspace({ id: 'notes', browserURL: 'http://localhost:5173' })
+    const { flows, store } = harness([repo, notes], { gitPaths: ['/Users/me/repo', '/elsewhere/wt'] })
+
+    await flows.createBlankWorktree('fix', repo)
+    await flows.openExistingWorktree({ path: '/elsewhere/wt', branch: 'wt' }, repo)
+    await flows.createWorktree(blank('drafting'), '', notes)
+
+    expect(store.list.filter((w) => w.parentID !== null).map((w) => [w.name, w.plainWorktree, w.browserURL])).toEqual([
+      ['fix', false, 'http://localhost:3000'],
+      ['wt', false, 'http://localhost:3000'],
+      ['drafting', true, 'http://localhost:5173'],
+    ])
   })
 })
 

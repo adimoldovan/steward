@@ -18,6 +18,7 @@ import {
   isGitBackedWorktree,
   isLiveGitWorktree,
   resolvedGhCommand,
+  resolvedBrowserURL,
   resolvedGroup,
   rootWorkspaces,
   worktreesOf,
@@ -36,6 +37,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     claudeCommand: overrides.claudeCommand ?? null,
     remoteCommand: overrides.remoteCommand ?? null,
     ghCommand: overrides.ghCommand ?? null,
+    browserURL: overrides.browserURL ?? null,
     workStatus: overrides.workStatus ?? null,
     autoPullOnActivate: overrides.autoPullOnActivate ?? null,
     issuesEnabled: overrides.issuesEnabled ?? null,
@@ -393,6 +395,26 @@ describe('resolvedGhCommand', () => {
 
   it('trims the spaces around a set value', () => {
     expect(resolvedGhCommand(workspace({ id: 'a', ghCommand: '  ghe  ' }))).toBe('ghe')
+  })
+})
+
+describe('resolvedBrowserURL', () => {
+  it('trims a set value, and falls back to about:blank when absent or blank', () => {
+    expect(resolvedBrowserURL(workspace({ id: 'a', browserURL: '  http://localhost:3000 ' }))).toBe('http://localhost:3000')
+    expect(resolvedBrowserURL(workspace({ id: 'a', browserURL: null }))).toBe('about:blank')
+    expect(resolvedBrowserURL(workspace({ id: 'a', browserURL: ' \n ' }))).toBe('about:blank')
+  })
+})
+
+describe('the browserURL snapshot', () => {
+  it("forWorktree copies the parent's browserURL verbatim", () => {
+    expect(forWorktree('id-1', 'fix-bug', '/x', '/Users/me', 'repo-id', null, null, null, ' localhost:3000 ').browserURL).toBe(' localhost:3000 ')
+    expect(forWorktree('id-1', 'fix-bug', '/x', '/Users/me', 'repo-id').browserURL).toBeNull()
+  })
+
+  it("forPlainWorktree copies the parent's browserURL verbatim", () => {
+    expect(forPlainWorktree('id-1', 'second', '~/p', 'parent-id', '', null, 'http://localhost:5173').browserURL).toBe('http://localhost:5173')
+    expect(forPlainWorktree('id-1', 'second', '~/p', 'parent-id').browserURL).toBeNull()
   })
 })
 

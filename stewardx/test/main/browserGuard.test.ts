@@ -1,0 +1,161 @@
+import { describe, expect, it } from 'vitest'
+import {
+  guardBrowserSession,
+  guardEmbedder,
+  guardGuest,
+  hardenWebviewAttach,
+  type BrowserSession,
+  type EmbedderContents,
+  type GuestContents,
+} from '../../src/main/browserGuard.ts'
+
+function event(): { preventDefault(): void; prevented: boolean } {
+  return {
+    prevented: false,
+    preventDefault() {
+      this.prevented = true
+    },
+  }
+}
+
+class FakeGuestContents implements GuestContents {
+  openHandler: ((details: { url: string }) => { action: 'deny' }) | null = null
+  readonly loads: string[] = []
+  readonly listeners = new Map<string, (event: { preventDefault(): void }, url: string) => void>()
+
+  setWindowOpenHandler(handler: (details: { url: string }) => { action: 'deny' }): void {
+    this.openHandler = handler
+  }
+
+  loadURL(url: string): Promise<void> {
+    this.loads.push(url)
+    return Promise.resolve()
+  }
+
+  on(name: 'will-navigate' | 'will-redirect', listener: (event: { preventDefault(): void }, url: string) => void): void {
+    this.listeners.set(name, listener)
+  }
+}
+
+describe('hardenWebviewAttach', () => {
+  it('strips any preload and forces every hardened preference and the partition', () => {
+    const prefs: Record<string, unknown> = {
+      preload: '/evil.js',
+      preloadURL: 'file:///evil.js',
+      nodeIntegration: true,
+      nodeIntegrationInSubFrames: true,
+      contextIsolation: false,
+      sandbox: false,
+      webSecurity: false,
+      allowRunningInsecureContent: true,
+      partition: 'persist:other',
+    }
+    const params: Record<string, unknown> = { src: 'http://localhost:3000/', partition: 'persist:other' }
+    const e = event()
+    hardenWebviewAttach(e, prefs, params)
+    expect(prefs).toEqual({
+      nodeIntegration: false,
+      nodeIntegrationInSubFrames: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      partition: 'persist:stewardx-browser',
+    })
+    expect(params.partition).toBe('persist:stewardx-browser')
+    expect(e.prevented).toBe(false)
+  })
+
+  it('admits http, https and about:blank sources', () => {
+    for (const src of ['http://a.test/', 'https://a.test/', 'about:blank']) {
+      const e = event()
+      hardenWebviewAttach(e, {}, { src })
+      expect(e.prevented, src).toBe(false)
+    }
+  })
+
+  it('refuses a file, javascript, data or missing source', () => {
+    for (const src of ['file:///etc/hosts', 'javascript:alert(1)', 'data:text/html,hi', '', undefined]) {
+      const e = event()
+      hardenWebviewAttach(e, {}, { src })
+      expect(e.prevented, String(src)).toBe(true)
+    }
+  })
+})
+
+describe('guardGuest', () => {
+  it('denies every popup and loads an http(s) one in place', async () => {
+    const guest = new FakeGuestContents()
+    guardGuest(guest)
+    expect(guest.openHandler!({ url: 'https://popup.test/' })).toEqual({ action: 'deny' })
+    expect(guest.openHandler!({ url: 'file:///etc/hosts' })).toEqual({ action: 'deny' })
+    expect(guest.openHandler!({ url: 'javascript:alert(1)' })).toEqual({ action: 'deny' })
+    await Promise.resolve()
+    expect(guest.loads).toEqual(['https://popup.test/'])
+  })
+
+  for (const name of ['will-navigate', 'will-redirect'] as const) {
+    it(`${name} blocks every scheme but http, https and about:blank`, () => {
+      const guest = new FakeGuestContents()
+      guardGuest(guest)
+      const listener = guest.listeners.get(name)!
+      for (const url of ['http://a.test/', 'https://a.test/', 'about:blank']) {
+        const e = event()
+        listener(e, url)
+        expect(e.prevented, url).toBe(false)
+      }
+      for (const url of ['file:///etc/hosts', 'javascript:alert(1)', 'data:text/html,hi', 'chrome://settings']) {
+        const e = event()
+        listener(e, url)
+        expect(e.prevented, url).toBe(true)
+      }
+    })
+  }
+})
+
+describe('guardBrowserSession', () => {
+  it('cancels every download and denies every permission', () => {
+    let download: ((event: { preventDefault(): void }) => void) | null = null
+    let request: Parameters<BrowserSession['setPermissionRequestHandler']>[0] | null = null
+    let check: (() => boolean) | null = null
+    const session: BrowserSession = {
+      on: (_name, listener) => {
+        download = listener
+      },
+      setPermissionRequestHandler: (handler) => {
+        request = handler
+      },
+      setPermissionCheckHandler: (handler) => {
+        check = handler
+      },
+    }
+    guardBrowserSession(session)
+
+    const e = event()
+    download!(e)
+    expect(e.prevented).toBe(true)
+    const answers: boolean[] = []
+    for (const permission of ['media', 'geolocation', 'notifications', 'clipboard-read']) {
+      request!({}, permission, (granted) => answers.push(granted))
+    }
+    expect(answers).toEqual([false, false, false, false])
+    expect(check!()).toBe(false)
+  })
+})
+
+describe('guardEmbedder', () => {
+  it('hardens every attach and guards every attached guest', () => {
+    const listeners = new Map<string, (...args: never[]) => void>()
+    const embedder = {
+      on: (name: string, listener: (...args: never[]) => void) => {
+        listeners.set(name, listener)
+      },
+    } as unknown as EmbedderContents
+    guardEmbedder(embedder)
+    expect(listeners.get('will-attach-webview')).toBe(hardenWebviewAttach)
+    const guest = new FakeGuestContents()
+    ;(listeners.get('did-attach-webview') as unknown as (event: unknown, contents: GuestContents) => void)({}, guest)
+    expect(guest.openHandler).not.toBeNull()
+    expect([...guest.listeners.keys()].sort()).toEqual(['will-navigate', 'will-redirect'])
+  })
+})

@@ -1,0 +1,114 @@
+import { test, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { launchApp, workspaceRow } from './launchApp.ts'
+
+const MARKER = 'STEWARDX-BROWSER-PAGE'
+/** Pure blue, so a pixel read over the guest can tell the page from anything the embedder draws. */
+const PAGE = `<!doctype html><html><body style="margin:0;background:rgb(0,0,255);height:100vh"><p style="color:rgb(0,0,255)">${MARKER}</p></body></html>`
+
+function listen(server: Server): Promise<number> {
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)))
+}
+
+function close(server: Server): Promise<void> {
+  return new Promise((resolve) => server.close(() => resolve()))
+}
+
+function visiblePane(window: Page): Locator {
+  return window.locator('.browser-pane:not([hidden])')
+}
+
+async function go(window: Page, address: string): Promise<void> {
+  const input = visiblePane(window).locator('.browser-pane__address')
+  await input.fill(address)
+  await input.press('Enter')
+}
+
+/** Runs `script` in the only `<webview>` guest there is — this spec opens exactly one. */
+async function inGuest(app: ElectronApplication, script: string): Promise<unknown> {
+  return await app.evaluate(async ({ webContents }, source) => {
+    const guests = webContents.getAllWebContents().filter((contents) => contents.getType() === 'webview')
+    if (guests.length !== 1) return `expected one guest, found ${guests.length}`
+    return await guests[0]!.executeJavaScript(source)
+  }, script)
+}
+
+/** The main window's pixel at a CSS point, as `[r, g, b]`. */
+async function pixelAt(app: ElectronApplication, x: number, y: number): Promise<number[]> {
+  return await app.evaluate(async ({ BrowserWindow }, point) => {
+    const win = BrowserWindow.getAllWindows()[0]!
+    const image = await win.webContents.capturePage({ x: Math.round(point.x), y: Math.round(point.y), width: 1, height: 1 })
+    const bitmap = image.toBitmap()
+    return [bitmap[2]!, bitmap[1]!, bitmap[0]!]
+  }, { x, y })
+}
+
+test('the Browser view loads a local page in a locked-down guest, under DOM overlays, and keeps it across a switch', async () => {
+  let requests = 0
+  const server = createServer((_request, response) => {
+    requests += 1
+    response.writeHead(200, { 'content-type': 'text/html' })
+    response.end(PAGE)
+  })
+  const port = await listen(server)
+  const closedServer = createServer()
+  const closedPort = await listen(closedServer)
+  await close(closedServer)
+
+  const { app, window, close: closeApp } = await launchApp()
+  try {
+    await workspaceRow(window, 'frontend').click()
+    await window.locator('.special-tab[data-special="browser"]').click()
+    await expect(visiblePane(window)).toHaveCount(1)
+
+    await go(window, `127.0.0.1:${port}`)
+    const address = visiblePane(window).locator('.browser-pane__address')
+    await expect(address).toHaveValue(`http://127.0.0.1:${port}/`)
+    await expect.poll(() => inGuest(app, 'document.body.innerText'), { timeout: 20_000 }).toContain(MARKER)
+
+    expect(await inGuest(app, 'typeof require')).toBe('undefined')
+    expect(await inGuest(app, 'typeof process')).toBe('undefined')
+
+    // A DOM overlay over the guest: the viewport menu drops down over the page.
+    const webview = visiblePane(window).locator('webview')
+    const guestBox = (await webview.boundingBox())!
+    await expect.poll(async () => (await pixelAt(app, guestBox.x + guestBox.width - 10, guestBox.y + guestBox.height - 10)).join(',')).toBe('0,0,255')
+    await visiblePane(window).locator('.browser-pane__menu[aria-label="Responsive viewport"]').click()
+    const menu = window.locator('.file-tree-menu')
+    await expect(menu).toBeVisible()
+    const menuBox = (await menu.boundingBox())!
+    const x = menuBox.x + menuBox.width / 2
+    const y = menuBox.y + menuBox.height - 6
+    expect(y).toBeGreaterThan(guestBox.y)
+    expect(await window.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.closest('.file-tree-menu') !== null, [x, y])).toBe(true)
+    await expect.poll(async () => (await pixelAt(app, x, y)).join(',')).not.toBe('0,0,255')
+    await window.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+
+    await go(window, `127.0.0.1:${closedPort}`)
+    await expect(visiblePane(window).locator('.browser-pane__failure-title')).toHaveText('Can’t Load Page', { timeout: 20_000 })
+
+    await go(window, 'file:///etc/hosts')
+    await expect(visiblePane(window).locator('.browser-pane__failure-title')).toHaveText('Not a Valid Address')
+    await expect(visiblePane(window).locator('.browser-pane__failure-message')).toHaveText('StewardX can’t open “file:///etc/hosts”.')
+    await visiblePane(window).locator('.browser-pane__dismiss').click()
+
+    await go(window, `127.0.0.1:${port}`)
+    await expect(visiblePane(window).locator('.browser-pane__failure')).toBeHidden({ timeout: 20_000 })
+    await expect.poll(() => inGuest(app, 'document.body.innerText'), { timeout: 20_000 }).toContain(MARKER)
+    const requestsBeforeSwitch = requests
+
+    await workspaceRow(window, 'billing-api').click()
+    await expect(visiblePane(window)).toHaveCount(0)
+    await workspaceRow(window, 'frontend').click()
+    await window.locator('.special-tab[data-special="browser"]').click()
+    await expect(address).toHaveValue(`http://127.0.0.1:${port}/`)
+    expect(await inGuest(app, 'document.body.innerText')).toContain(MARKER)
+    expect(await inGuest(app, 'location.href')).toBe(`http://127.0.0.1:${port}/`)
+    expect(requests).toBe(requestsBeforeSwitch)
+  } finally {
+    await closeApp()
+    await close(server)
+  }
+})

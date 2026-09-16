@@ -20,6 +20,7 @@ function root(id: string, group: string | null = null): Workspace {
     claudeCommand: null,
     remoteCommand: null,
     ghCommand: null,
+    browserURL: null,
     workStatus: null,
     autoPullOnActivate: null,
     issuesEnabled: null,

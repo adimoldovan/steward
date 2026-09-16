@@ -30,6 +30,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
     claudeCommand: null,
     remoteCommand: null,
     ghCommand: null,
+    browserURL: null,
     workStatus: null,
     autoPullOnActivate: null,
     issuesEnabled: null,
@@ -827,7 +828,7 @@ describe('Settings…', () => {
       {
         op: 'setWorkspaceSettings',
         id: 'a',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: null, ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
       },
       { op: 'setCommands', id: 'a', commands: [] },
     ])
@@ -848,7 +849,7 @@ describe('Settings…', () => {
       {
         op: 'setWorkspaceSettings',
         id: 'a',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
       },
       { op: 'setCommands', id: 'a', commands: [] },
     ])
@@ -909,6 +910,7 @@ describe('Settings…', () => {
         claudeCommand: null,
         remoteCommand: null,
         ghCommand: null,
+        browserURL: null,
         autoPullOnActivate: true,
         issuesEnabled: true,
         issueSource: 'fizzy',
@@ -924,6 +926,33 @@ describe('Settings…', () => {
     expect(gh, 'expected the gh command field').not.toBeNull()
     return gh!
   }
+
+  it('seeds the Default URL field and sends it trimmed', async () => {
+    const sidebar = await sidebarFor([workspace({ browserURL: ' http://localhost:3000 ' })])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Settings…')
+    const field = document.querySelector('.settings-prompt__field--browser') as HTMLInputElement
+    expect(field.value).toBe(' http://localhost:3000 ')
+    field.value = '  localhost:5173  '
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+
+    expect(spies.mutations[0]).toMatchObject({ op: 'setWorkspaceSettings', id: 'a', settings: { browserURL: 'localhost:5173' } })
+    sidebar.dispose()
+  })
+
+  it('sends a blanked Default URL as null', async () => {
+    const sidebar = await sidebarFor([workspace({ browserURL: 'http://localhost:3000' })])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Settings…')
+    const field = document.querySelector('.settings-prompt__field--browser') as HTMLInputElement
+    field.value = '   '
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+
+    expect(spies.mutations[0]).toMatchObject({ op: 'setWorkspaceSettings', id: 'a', settings: { browserURL: null } })
+    sidebar.dispose()
+  })
 
   it('seeds the gh command field with the stored value, and a gh placeholder', async () => {
     const sidebar = await sidebarFor([workspace({ ghCommand: '  ghe ' })])
@@ -1042,7 +1071,7 @@ describe('Settings…', () => {
       {
         op: 'setWorkspaceSettings',
         id: 'a1',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
       },
       { op: 'setCommands', id: 'a1', commands: [] },
     ])

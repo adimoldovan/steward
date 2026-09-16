@@ -41,6 +41,9 @@ export interface Workspace {
   // Absent reads as null. The CLI run in place of `gh` (e.g. `ghe`), stored as typed — read
   // `resolvedGhCommand`, which trims and falls back to `gh`.
   ghCommand: string | null
+  // Absent reads as null. The Browser view's opening address, stored as typed — read
+  // `resolvedBrowserURL`, which trims and falls back to `about:blank` (`Workspace.swift:115`).
+  browserURL: string | null
   // Absent reads as null; no resolver — set only by "Set Status", read directly (Workspace.swift:132).
   workStatus: WorkStatus | null
   // Absent reads as null, distinct from `[]` (a stored empty array survives as present-but-empty).
@@ -147,6 +150,12 @@ export function resolvedGhCommand(workspace: Workspace): string {
   return trimmed === '' ? 'gh' : trimmed
 }
 
+/** `Workspace.resolvedBrowserURL` (`Workspace.swift:234-239`): trimmed, blank or absent → `about:blank`. */
+export function resolvedBrowserURL(workspace: Workspace): string {
+  const trimmed = workspace.browserURL?.trim() ?? ''
+  return trimmed === '' ? 'about:blank' : trimmed
+}
+
 /** `issuesEnabled ?? true` (`Workspace.showsIssues`, `Workspace.swift:222`). */
 export function showsIssues(workspace: Workspace): boolean {
   return workspace.issuesEnabled ?? true
@@ -202,6 +211,9 @@ export function isLiveGitWorktree(workspace: Workspace): boolean {
  * `ghCommand` is snapshotted verbatim for the same reason: a worktree points at the same repo as its
  * parent, so an enterprise repo's worktree needs the same `gh` alias or its panes can't reach the
  * instance at all.
+ *
+ * `browserURL` is snapshotted verbatim too: a worktree of a project usually serves the same dev
+ * server address. The child then owns and edits it like any other setting.
  */
 export function forWorktree(
   id: string,
@@ -212,6 +224,7 @@ export function forWorktree(
   commands: WorkspaceCommand[] | null = null,
   remoteCommand: string | null = null,
   ghCommand: string | null = null,
+  browserURL: string | null = null,
 ): Workspace {
   return {
     id,
@@ -224,6 +237,7 @@ export function forWorktree(
     claudeCommand: null,
     remoteCommand,
     ghCommand,
+    browserURL,
     workStatus: null,
     commands,
     autoPullOnActivate: null,
@@ -248,8 +262,8 @@ export function forWorktree(
  * command drops the Claude session pinning they depend on. No `ghCommand` either: a non-git folder
  * has no repo for GitHub operations (`Workspace.swift:387`).
  *
- * Steward's `forPlainWorktree` also snapshots `browserURL`; StewardX has no `browserURL` field
- * yet (P5-R25, owned by a later phase). Whoever adds that field must add its snapshot here too.
+ * `browserURL` is snapshotted verbatim (`Workspace.swift:406`): it is the same project, so the new
+ * space starts at the same dev-server address.
  */
 export function forPlainWorktree(
   id: string,
@@ -258,6 +272,7 @@ export function forPlainWorktree(
   parentID: string,
   subpath: string = '',
   commands: WorkspaceCommand[] | null = null,
+  browserURL: string | null = null,
 ): Workspace {
   return {
     id,
@@ -270,6 +285,7 @@ export function forPlainWorktree(
     claudeCommand: null,
     remoteCommand: null,
     ghCommand: null,
+    browserURL,
     workStatus: null,
     commands,
     autoPullOnActivate: null,

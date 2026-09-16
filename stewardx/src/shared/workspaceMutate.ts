@@ -18,6 +18,7 @@ import {
   unarchive,
   type WorkspaceSettingsPatch,
 } from './workspaceMutations.ts'
+import { isValidDefaultURLSetting } from './browserAddress.ts'
 import { WORK_STATUSES } from './status.ts'
 import type { Workspace, WorkspaceCommand, WorkStatus } from './workspace.ts'
 
@@ -74,6 +75,8 @@ function isWorkspaceSettingsPatch(value: unknown): value is WorkspaceSettingsPat
     isNullableString(candidate.claudeCommand) &&
     isNullableString(candidate.remoteCommand) &&
     isNullableString(candidate.ghCommand) &&
+    isNullableString(candidate.browserURL) &&
+    (candidate.browserURL === null || isValidDefaultURLSetting(candidate.browserURL)) &&
     typeof candidate.autoPullOnActivate === 'boolean' &&
     typeof candidate.issuesEnabled === 'boolean' &&
     (candidate.issueSource === 'github' || candidate.issueSource === 'fizzy') &&

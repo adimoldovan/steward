@@ -446,6 +446,7 @@
   gap: 6px;
 }
 
+.settings-prompt__browser-warning,
 .settings-prompt__command-error {
   font-size: 11px;
   color: var(--vscode-list-warningForeground);

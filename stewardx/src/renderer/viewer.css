@@ -19,6 +19,43 @@
   background: var(--vscode-tab-inactiveBackground);
 }
 
+.viewer-header {
+  flex: none;
+  display: flex;
+  min-width: 0;
+}
+
+/* The strip scrolls; the pinned Browser and Pull Request chips sit outside it, so they stay visible
+   however many file tabs are open. */
+.viewer-header > .tab-bar {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tab-bar__special {
+  flex: none;
+  display: flex;
+  height: 30px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  background: var(--vscode-tab-inactiveBackground);
+}
+
+.special-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-left: 1px solid var(--vscode-panel-border);
+  color: var(--vscode-descriptionForeground);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.special-tab--active {
+  background: var(--vscode-tab-activeBackground);
+  color: var(--vscode-foreground);
+}
+
 .tab {
   flex: none;
   display: flex;
@@ -217,4 +254,152 @@
 
 .viewer-alert__button--destructive {
   color: var(--vscode-errorForeground);
+}
+
+/* No global [hidden] rule exists, and each of these sets a display of its own. */
+.viewer-body[hidden],
+.viewer-browsers[hidden],
+.browser-pane[hidden],
+.browser-pane__failure[hidden] {
+  display: none;
+}
+
+.viewer-browsers {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.browser-pane {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* BrowserPane.swift:517-598 — spacing 8, horizontal padding 10, a fixed 34pt. */
+.browser-pane__nav {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  background: var(--vscode-tab-inactiveBackground);
+}
+
+.browser-pane__button,
+.browser-pane__menu {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border: none;
+  background: transparent;
+  color: var(--vscode-foreground);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.browser-pane__button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.browser-pane__menu-value {
+  font-size: 12px;
+}
+
+.browser-pane__address {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-foreground);
+  font-size: 12px;
+}
+
+.browser-pane__stage {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.browser-pane__stage--device {
+  background: var(--vscode-tab-inactiveBackground);
+}
+
+.browser-pane__frame {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.browser-pane__stage--device .browser-pane__frame {
+  flex: none;
+  margin: auto;
+}
+
+.browser-pane__webview {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+}
+
+.browser-pane__badge {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--vscode-tab-inactiveBackground);
+  color: var(--vscode-foreground);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* BrowserPane.swift:661-667 — 18 × 18, radius 4, pushed 9pt into the corner. */
+.browser-pane__resize {
+  position: absolute;
+  right: -9px;
+  bottom: -9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  background: var(--vscode-tab-inactiveBackground);
+  color: var(--vscode-descriptionForeground);
+  font-size: 9px;
+  cursor: nwse-resize;
+}
+
+.browser-pane__failure {
+  position: absolute;
+  inset: 34px 0 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  background: var(--vscode-editor-background);
+  color: var(--vscode-descriptionForeground);
+  text-align: center;
 }

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu } from 'electron'
+import { app, BrowserWindow, dialog, Menu, session } from 'electron'
 import type { Dialog } from 'electron'
 import { join } from 'node:path'
 import {
@@ -12,6 +12,8 @@ import { registerHandlers } from './ipc.ts'
 import { menuTemplate } from './menu.ts'
 import { addWorkspace } from './addWorkspace.ts'
 import { reimportFromSteward } from './reimportFromSteward.ts'
+import { guardBrowserSession, guardEmbedder } from './browserGuard.ts'
+import { BROWSER_PARTITION } from '../shared/browserAddress.ts'
 
 // This file is bundled to CJS, where __dirname is native. esbuild.mjs defines only
 // `import.meta.url`, so the ESM spellings of this are not available to substitute.
@@ -51,10 +53,13 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // The Browser and Pull Request views. Every guest is locked down by `guardEmbedder`.
+      webviewTag: true,
     },
   })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => event.preventDefault())
+  guardEmbedder(window.webContents as unknown as Parameters<typeof guardEmbedder>[0])
 
   void window.loadFile(join(here, '..', 'renderer', 'index.html'))
 }
@@ -63,6 +68,7 @@ registerHandlers()
 
 void app.whenReady().then(async () => {
   await ensureStewardXConfig()
+  guardBrowserSession(session.fromPartition(BROWSER_PARTITION) as unknown as Parameters<typeof guardBrowserSession>[0])
   const [fileTreeVisible, wordWrap] = await Promise.all([readFileTreeVisible(), readWordWrap()])
   // The window the item was clicked in, or any window there is. `getFocusedWindow()` alone is
   // null while the window is minimised — its menu bar still fires ⌃⌘] and ⌘2 — so the shortcuts
