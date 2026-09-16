@@ -110,7 +110,16 @@ test('creating a plain worktree launches its Claude pane with a session id diffe
     await workspaceRow(window, 'scratch').locator('.sidebar-add-worktree').click()
     const sheet = window.locator('.new-worktree-sheet__panel[aria-label="New Worktree"]')
     await expect(sheet).toBeVisible()
+    // Only the selected tab's pane shows: an author `display` rule must not beat the `hidden` attribute.
+    const panes = sheet.locator('.new-worktree-sheet__content > .new-worktree-sheet__tab-content')
+    const promptPane = panes.filter({ has: window.locator('textarea') })
+    await expect(promptPane).toBeVisible()
     await sheet.locator('.new-worktree-sheet__tab').filter({ hasText: 'Blank' }).click()
+    await expect(promptPane).toBeHidden()
+    await sheet.locator('.new-worktree-sheet__tab').filter({ hasText: 'Linear' }).click()
+    await expect(panes.filter({ visible: true })).toHaveCount(1)
+    await sheet.locator('.new-worktree-sheet__tab').filter({ hasText: 'Blank' }).click()
+    await expect(panes.filter({ visible: true })).toHaveCount(1)
     await sheet.locator('.new-worktree-sheet__confirm').click()
     await expect(sheet).toBeHidden()
 

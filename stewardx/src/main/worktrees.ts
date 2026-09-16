@@ -20,7 +20,7 @@ import {
   usedWorktreeNamesForPlainParent,
   usedWorktreeNamesForRepo,
 } from '../shared/newWorktreeSheet.ts'
-import { generate } from '../shared/worktreeName.ts'
+import { generate, isValid as isValidWorktreeName } from '../shared/worktreeName.ts'
 import { REIMPORT_HINT, toReferenceDate } from '../shared/configFile.ts'
 import { bridgeRoot } from '../shared/remoteShell.ts'
 import { sessionKey } from '../shared/session.ts'
@@ -179,14 +179,19 @@ export function composeRemoteBridgeRefusal(
   }
 }
 
+/** A name the flows join into a path, so a renderer's `../x` must never get that far. */
+function isName(value: unknown): value is string {
+  return typeof value === 'string' && isValidWorktreeName(value)
+}
+
 function isWorktreeIssue(value: unknown): value is WorktreeIssue {
-  return typeof value === 'object' && value !== null && typeof (value as Record<string, unknown>).worktreeName === 'string'
+  return typeof value === 'object' && value !== null && isName((value as Record<string, unknown>).worktreeName)
 }
 
 function isWorktreePullRequest(value: unknown): value is WorktreePullRequest {
   if (typeof value !== 'object' || value === null) return false
   const candidate = value as Record<string, unknown>
-  return typeof candidate.number === 'number' && typeof candidate.worktreeName === 'string'
+  return Number.isSafeInteger(candidate.number) && (candidate.number as number) > 0 && isName(candidate.worktreeName)
 }
 
 function isExistingWorktreeChoice(value: unknown): value is ExistingWorktreeChoice {
@@ -201,9 +206,9 @@ export function validateNewWorktreeSource(value: unknown): NewWorktreeSource | n
   const candidate = value as Record<string, unknown>
   switch (candidate.kind) {
     case 'blank':
-      return typeof candidate.name === 'string' ? { kind: 'blank', name: candidate.name } : null
+      return isName(candidate.name) ? { kind: 'blank', name: candidate.name } : null
     case 'prompt':
-      return typeof candidate.name === 'string' && typeof candidate.contents === 'string'
+      return isName(candidate.name) && typeof candidate.contents === 'string'
         ? { kind: 'prompt', name: candidate.name, contents: candidate.contents }
         : null
     case 'issue':

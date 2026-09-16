@@ -65,6 +65,7 @@ const {
   runArchivePurge,
   validateNewWorktreeSource,
 } = await import('../../src/main/worktrees.ts')
+const { deriveLinearWorktreeName } = await import('../../src/shared/linearWorktreeName.ts')
 
 let home: string
 let originalHome: string | undefined
@@ -183,6 +184,37 @@ describe('validateNewWorktreeSource', () => {
       expect(validateNewWorktreeSource(malformed)).toBeNull()
     })
   }
+
+  it('refuses a name that is not a valid worktree name, for every kind that carries one', () => {
+    for (const name of ['../x', 'a/../b', '-x', '', '.hidden', 'a b']) {
+      expect(validateNewWorktreeSource({ kind: 'blank', name }), `blank ${name}`).toBeNull()
+      expect(validateNewWorktreeSource({ kind: 'prompt', name, contents: 'x' }), `prompt ${name}`).toBeNull()
+      expect(validateNewWorktreeSource({ kind: 'issue', issue: { worktreeName: name } }), `issue ${name}`).toBeNull()
+      expect(validateNewWorktreeSource({ kind: 'pullRequest', pullRequest: { number: 1, worktreeName: name } }), `pr ${name}`).toBeNull()
+    }
+  })
+
+  it('refuses a pull request number that is not a positive integer', () => {
+    for (const number of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '1']) {
+      expect(validateNewWorktreeSource({ kind: 'pullRequest', pullRequest: { number, worktreeName: 'pr-1' } }), String(number)).toBeNull()
+    }
+  })
+
+  it('accepts every name the app itself produces', () => {
+    const linearNames = [
+      deriveLinearWorktreeName('adi/eng-123-fix-login-bug', 'ENG-123'),
+      deriveLinearWorktreeName('eng-123-fix', 'ENG-123'),
+      deriveLinearWorktreeName('a/b/eng-5-thing', 'ENG-5'),
+      deriveLinearWorktreeName(null, 'ENG-123'),
+      deriveLinearWorktreeName('', 'ENG-123'),
+      deriveLinearWorktreeName('user/with space', 'ENG-9'),
+      deriveLinearWorktreeName('a//eng-7-thing/', 'ENG-7'),
+    ]
+    for (const worktreeName of ['issue-gh-34', 'card-fz-113', ...linearNames]) {
+      expect(validateNewWorktreeSource({ kind: 'issue', issue: { worktreeName } }), worktreeName).not.toBeNull()
+    }
+    expect(validateNewWorktreeSource({ kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } })).not.toBeNull()
+  })
 
   it('rejects an unrecognized kind', () => {
     expect(validateNewWorktreeSource({ kind: 'bogus' })).toBeNull()

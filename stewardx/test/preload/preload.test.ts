@@ -134,6 +134,19 @@ it.each(invokeCases)('%s invokes %s', (_name, channel, call) => {
   expect(invoked[0]?.channel).toBe(channel)
 })
 
+it('passes the sheet channels exactly their own arguments', () => {
+  const calls: Array<[string, unknown[], () => unknown]> = [
+    ['remoteLists:searchPullRequests', ['w1', "it's"], () => api.remoteLists.searchPullRequests('w1', "it's")],
+    ['linear:lookUp', [' eng-42 '], () => api.linear.lookUp(' eng-42 ')],
+    ['linear:saveKey', [' lin_api_x '], () => api.linear.saveKey(' lin_api_x ')],
+  ]
+  for (const [channel, args, call] of calls) {
+    invoked.length = 0
+    call()
+    expect(invoked).toEqual([{ channel, args }])
+  }
+})
+
 /**
  * The `worktrees.*` surface, pinned with its **arguments** rather than its channel alone. `archive`
  * and `commitArchive` invoke one channel and differ only in a `false`/`true` literal, which decides

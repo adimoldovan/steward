@@ -694,6 +694,38 @@ describe('the Pull Request tab', () => {
     expect(listRows()).toHaveLength(1)
   })
 
+  it('runs no second search for an edit that leaves the trimmed query unchanged', async () => {
+    vi.useFakeTimers()
+    const search = vi.fn((_query: string) => Promise.resolve<RemoteListRead<GitHubPullRequest>>({ status: 'ok', items: [pullRequest(90, 'Login fix')] }))
+    openPullRequests({ status: 'ok', items: [pullRequest(76, 'Fix it')] }, search)
+    await vi.advanceTimersByTimeAsync(0)
+    type(searchInput(), 'login')
+    await vi.advanceTimersByTimeAsync(PULL_REQUEST_SEARCH_DEBOUNCE_MS)
+    type(searchInput(), 'login ')
+    await vi.advanceTimersByTimeAsync(PULL_REQUEST_SEARCH_DEBOUNCE_MS)
+    expect(search).toHaveBeenCalledTimes(1)
+    expect(listRows().map((row) => row.textContent)).toEqual(['#90Login fix'])
+  })
+
+  it('drops a list that lands after the tab was left, and loads again on the next visit', async () => {
+    vi.stubGlobal('stewardx', stubApi())
+    const first = deferred<RemoteListRead<GitHubPullRequest>>()
+    let calls = 0
+    const loadPullRequests = vi.fn(() => {
+      calls += 1
+      return calls === 1 ? first.promise : Promise.resolve<RemoteListRead<GitHubPullRequest>>({ status: 'ok', items: [pullRequest(2, 'Second')] })
+    })
+    openNewWorktreeSheet(opts({ showsPullRequests: true, loadPullRequests }))
+    tabButton('Pull Request').click()
+    tabButton('Blank').click()
+    first.resolve({ status: 'ok', items: [pullRequest(1, 'First')] })
+    await tick()
+    tabButton('Pull Request').click()
+    await tick()
+    expect(loadPullRequests).toHaveBeenCalledTimes(2)
+    expect(listRows().map((row) => row.textContent)).toEqual(['#2Second'])
+  })
+
   it('points at the search box when none of mine are open', async () => {
     openPullRequests({ status: 'ok', items: [] })
     await tick()
@@ -819,7 +851,7 @@ describe('the Linear tab', () => {
     await openLinear({ linearKeyStatus: () => Promise.resolve('notConfigured') })
     expect(keyInput().placeholder).toBe('lin_api_…')
     expect(visiblePane().textContent).toContain(
-      "A personal API key from Linear ▸ Settings ▸ Security & access ▸ Personal API keys. It's stored in your macOS Keychain, never in the app's config.",
+      "A personal API key from Linear ▸ Settings ▸ Security & access ▸ Personal API keys. It's stored encrypted on this Mac, never in workspaces.json.",
     )
     const warnings = Array.from(visiblePane().querySelectorAll<HTMLElement>('.new-worktree-sheet__warning'))
     expect(warnings.filter((el) => !el.hidden)).toEqual([])
@@ -834,7 +866,7 @@ describe('the Linear tab', () => {
     expect(keyInput()).not.toBeNull()
     const shown = Array.from(visiblePane().querySelectorAll<HTMLElement>('.new-worktree-sheet__warning')).filter((el) => !el.hidden)
     expect(shown.map((el) => el.textContent).join('')).toContain(
-      "macOS denied access to the stored Linear key. It's still in your Keychain, but this build can't read it — re-enter it below to re-store it for this build.",
+      "macOS denied access to the stored Linear key. It's still saved, but this build can't decrypt it — re-enter it below to store it again for this build.",
     )
   })
 
@@ -855,7 +887,7 @@ describe('the Linear tab', () => {
     await tick()
     expect(saveLinearKey).toHaveBeenCalledWith('lin_api_x')
     expect(keyInput().value).toBe(' lin_api_x ')
-    const banner = "Couldn't save the key to your Keychain — macOS denied access, so it wasn't stored. Try again; if it keeps failing, delete the Steward Linear item in Keychain Access, then retry."
+    const banner = "Couldn't save the key — macOS denied access to encryption, or the key file couldn't be written, so it wasn't stored. Try again."
     const bannerEl = () => Array.from(visiblePane().querySelectorAll<HTMLElement>('.new-worktree-sheet__warning')).find((el) => el.textContent?.includes(banner))!
     expect(bannerEl().hidden).toBe(false)
     type(keyInput(), ' lin_api_y ')
@@ -962,6 +994,34 @@ describe('the Linear tab', () => {
     expect(identifierInput()).not.toBeNull()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     expect(panel()).toBeNull()
+  })
+
+  it('shows the save failure when the save itself rejects, and Save Key works again', async () => {
+    const saveLinearKey = vi.fn((_key: string) => Promise.reject(new Error('ipc gone')))
+    await openLinear({ saveLinearKey })
+    type(keyInput(), 'lin_api_x')
+    button('Save Key').click()
+    await tick()
+    const shown = Array.from(visiblePane().querySelectorAll<HTMLElement>('.new-worktree-sheet__warning')).filter((el) => !el.hidden)
+    expect(shown.map((el) => el.textContent).join('')).toContain("Couldn't save the key")
+    expect(button('Save Key').disabled).toBe(false)
+  })
+
+  it('shows no result and leaves Look Up enabled when the lookup rejects', async () => {
+    await openLinear({ linearKeyStatus: () => Promise.resolve('configured'), lookUpLinearIssue: () => Promise.reject(new Error('ipc gone')) })
+    type(identifierInput(), 'ENG-42')
+    button('Look Up').click()
+    await tick()
+    expect(visiblePane().textContent).not.toContain('Looking up…')
+    expect(visiblePane().textContent).toContain('Enter a Linear issue ID (e.g. ENG-123) to create a worktree named after it.')
+    expect(button('Look Up').disabled).toBe(false)
+    expect(confirmButton().disabled).toBe(true)
+  })
+
+  it('shows the key entry, as for no key, when the status read rejects', async () => {
+    await openLinear({ linearKeyStatus: () => Promise.reject(new Error('ipc gone')) })
+    expect(keyInput()).not.toBeNull()
+    expect(visiblePane().textContent).not.toContain('Loading…')
   })
 
   it('re-reads the key status on every visit and starts from it, not from a leftover key edit', async () => {

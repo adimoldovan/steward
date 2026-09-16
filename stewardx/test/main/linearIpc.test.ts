@@ -72,6 +72,14 @@ describe('linear:saveKey', () => {
     expect(await call('linear:keyStatus')).toBe('notConfigured')
   })
 
+  it('refuses a blank key without touching a stored one', async () => {
+    const { call } = wired()
+    expect(await call('linear:saveKey', KEY)).toBe(true)
+    expect(await call('linear:saveKey', '')).toBe(false)
+    expect(await call('linear:saveKey', '  \n ')).toBe(false)
+    expect(await call('linear:keyStatus')).toBe('configured')
+  })
+
   it('stores nothing for a non-string key', async () => {
     const { call } = wired()
     expect(await call('linear:saveKey', { key: KEY })).toBe(false)

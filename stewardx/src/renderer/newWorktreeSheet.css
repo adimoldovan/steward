@@ -103,6 +103,10 @@
   gap: 6px;
 }
 
+.new-worktree-sheet__tab-content[hidden] {
+  display: none;
+}
+
 .new-worktree-sheet__hint {
   font-size: 12px;
   color: var(--vscode-descriptionForeground);

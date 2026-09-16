@@ -22,7 +22,10 @@ export function wireLinear(wiring: LinearIpcWiring): void {
 
   wiring.handle('linear:keyStatus', (): Promise<LinearKeyStatus> => linearKeyStatus(options))
 
-  wiring.handle('linear:saveKey', async (key): Promise<boolean> => (typeof key === 'string' ? saveLinearKey(key, options) : false))
+  // The store deletes on a blank key; over IPC a blank entry must never clear a stored one.
+  wiring.handle('linear:saveKey', async (key): Promise<boolean> =>
+    typeof key === 'string' && key.trim() !== '' ? saveLinearKey(key, options) : false,
+  )
 
   wiring.handle('linear:lookUp', async (identifier): Promise<LinearLookupResult | null> => {
     if (typeof identifier !== 'string' || !isValid(identifier)) return null

@@ -21,6 +21,7 @@ import {
   promptNameAfterFileLoad,
   resolvePullRequest,
   worktreeNameLabel,
+  type LinearKeySaveOutcome,
   type NewWorktreeTab,
   type UsedNames,
 } from '../shared/newWorktreeSheet.ts'
@@ -582,13 +583,13 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     'div',
     { class: 'new-worktree-sheet__warning' },
     h('i', { class: 'codicon codicon-lock' }),
-    " macOS denied access to the stored Linear key. It's still in your Keychain, but this build can't read it — re-enter it below to re-store it for this build.",
+    " macOS denied access to the stored Linear key. It's still saved, but this build can't decrypt it — re-enter it below to store it again for this build.",
   )
   const linearSaveErrorEl = h(
     'div',
     { class: 'new-worktree-sheet__warning' },
     h('i', { class: 'codicon codicon-warning' }),
-    " Couldn't save the key to your Keychain — macOS denied access, so it wasn't stored. Try again; if it keeps failing, delete the Steward Linear item in Keychain Access, then retry.",
+    " Couldn't save the key — macOS denied access to encryption, or the key file couldn't be written, so it wasn't stored. Try again.",
   )
   const linearKeyCancelButton = h(
     'button',
@@ -610,7 +611,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     h(
       'div',
       { class: 'new-worktree-sheet__hint' },
-      "A personal API key from Linear ▸ Settings ▸ Security & access ▸ Personal API keys. It's stored in your macOS Keychain, never in the app's config.",
+      "A personal API key from Linear ▸ Settings ▸ Security & access ▸ Personal API keys. It's stored encrypted on this Mac, never in workspaces.json.",
     ),
     h('div', { class: 'new-worktree-sheet__field-row new-worktree-sheet__linear-actions' }, linearKeyCancelButton, linearSaveButton),
   )
@@ -674,7 +675,12 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     linearKeyInput.value = ''
     renderLinearTab()
     const generation = (linearStatusGeneration += 1)
-    const status = await options.linearKeyStatus()
+    let status: LinearKeyStatus
+    try {
+      status = await options.linearKeyStatus()
+    } catch {
+      status = 'notConfigured'
+    }
     if (generation !== linearStatusGeneration) return
     linearKeyStatusValue = status
     renderLinearTab()
@@ -706,8 +712,14 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     if (linearSaving) return
     linearSaving = true
     renderLinearKeyEntry()
-    const outcome = await linearKeySaveOutcome(linearKeyInput.value, options.saveLinearKey)
-    linearSaving = false
+    let outcome: LinearKeySaveOutcome
+    try {
+      outcome = await linearKeySaveOutcome(linearKeyInput.value, options.saveLinearKey)
+    } catch {
+      outcome = 'failed'
+    } finally {
+      linearSaving = false
+    }
     if (outcome === 'failed') {
       linearKeySaveError = true
     } else if (outcome === 'saved') {
@@ -715,7 +727,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
       editingLinearKey = false
       linearKeyInput.value = ''
       const generation = (linearStatusGeneration += 1)
-      const status = await options.linearKeyStatus()
+      const status = await options.linearKeyStatus().catch((): LinearKeyStatus => 'notConfigured')
       if (generation === linearStatusGeneration) linearKeyStatusValue = status
     }
     renderLinearTab()
@@ -759,8 +771,14 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     linearResult = null
     renderLinearLookup()
     refreshFooter()
-    const result = await options.lookUpLinearIssue(identifier)
-    linearFetching = false
+    let result: LinearLookupResult | null = null
+    try {
+      result = await options.lookUpLinearIssue(identifier)
+    } catch {
+      result = null
+    } finally {
+      linearFetching = false
+    }
     if (linearIdentifier.trim() === identifier) linearResult = result
     renderLinearLookup()
     refreshFooter()
