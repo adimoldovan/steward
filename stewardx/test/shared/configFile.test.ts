@@ -892,6 +892,15 @@ describe('the pull request settings: pullRequestsFilter and the legacy pullReque
     expect(serializeConfig(document, document.workspaces)).toBe(canonicalText)
   })
 
+  it('writes both for a workspace with no raw entry, such as an imported one', () => {
+    const document = parseOrThrow('{ "workspaces": [] }')
+    const imported = parseOrThrow(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "pullRequestsEnabled": false, "pullRequestsFilter": "all" } ] }',
+    ).workspaces
+    const output = JSON.parse(serializeConfig(document, imported)) as { workspaces: Array<Record<string, unknown>> }
+    expect(output.workspaces[0]).toEqual({ id: 'a', name: 'A', path: '~/a', pullRequestsEnabled: false, pullRequestsFilter: 'all' })
+  })
+
   it('writes a changed filter in its on-disk spelling and leaves the legacy toggle alone', () => {
     const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "pullRequestsEnabled": false } ] }')
     const edited = document.workspaces.map((w) => ({ ...w, pullRequestsFilter: 'noPullRequests' as const }))
