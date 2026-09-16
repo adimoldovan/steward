@@ -1,7 +1,6 @@
 import { copyToClipboard } from './clipboard.ts'
 import { h, type View } from './dom.ts'
-import { openContextMenu, type MenuEntry } from './fileTreeMenu.ts'
-import { RemoteListPaneView, type RemoteListCache, type RemoteListSource } from './remoteListPane.ts'
+import { RemoteListPaneView, remoteListRow, type RemoteListCache, type RemoteListSource } from './remoteListPane.ts'
 import { ISSUE_LIST_LIMIT, type IssueLabel } from '../shared/githubIssue.ts'
 import type { RemoteIssue } from '../shared/remoteList.ts'
 import { resolvedIssueSource, type Workspace } from '../shared/workspace.ts'
@@ -140,38 +139,19 @@ function issueRow(
   worktreeName: string,
   actions: IssueRowActions,
 ): HTMLElement {
-  const menu = (event: MouseEvent): void => {
-    const entries: MenuEntry[] = [
-      { label: 'Open in Browser', run: () => actions.openURL(issue.url) },
-      'separator',
-      { label: 'Copy URL', run: () => actions.copy(issue.url) },
-      { label: 'Copy ID', run: () => actions.copy(reference) },
-      'separator',
-      { label: 'Open in New Worktree', run: () => actions.openInWorktree(worktreeName) },
-    ]
-    openContextMenu(event, entries)
-  }
-  return h(
-    'div',
-    {
-      class: 'remote-list-row',
-      'data-testid': `${accessibilityPrefix}-${issue.number}`,
-      title: issueTooltip(issue),
-      onClick: () => actions.openURL(issue.url),
-      onContextmenu: (event: Event) => {
-        if (event instanceof MouseEvent) menu(event)
-      },
-    },
-    h('i', {
-      class: `codicon codicon-${issue.isOpen ? 'issues' : 'issue-closed'} remote-list-row__state remote-list-row__state--${issue.isOpen ? 'open' : 'closed'}`,
-    }),
-    h(
-      'div',
-      { class: 'remote-list-row__text' },
-      h('div', { class: 'remote-list-row__title' }, `#${issue.number} ${issue.title}`),
-      issue.labels.length === 0 ? null : h('div', { class: 'remote-list-row__labels' }, ...issue.labels.map(labelChip)),
-    ),
-  )
+  const state = issue.isOpen ? 'open' : 'closed'
+  return remoteListRow({
+    testID: `${accessibilityPrefix}-${issue.number}`,
+    tooltip: issueTooltip(issue),
+    url: issue.url,
+    reference,
+    stateClass: `codicon-${issue.isOpen ? 'issues' : 'issue-closed'} remote-list-row__state--${state}`,
+    title: `#${issue.number} ${issue.title}`,
+    secondLine: issue.labels.length === 0 ? null : h('div', { class: 'remote-list-row__labels' }, ...issue.labels.map(labelChip)),
+    openURL: actions.openURL,
+    copy: actions.copy,
+    openInWorktree: () => actions.openInWorktree(worktreeName),
+  })
 }
 
 /** The Issues pane: one shell, GitHub issues or Fizzy cards by the workspace's setting. */

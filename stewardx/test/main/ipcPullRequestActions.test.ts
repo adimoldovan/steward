@@ -40,6 +40,9 @@ vi.mock('../../src/main/remoteLists.ts', () => ({
 vi.mock('../../src/main/githubIssues.ts', () => ({
   readGitHubIssues: (...args: unknown[]) => readerCalls.push(['issues', ...args]),
 }))
+vi.mock('../../src/main/githubPullRequests.ts', () => ({
+  readGitHubPullRequests: (...args: unknown[]) => readerCalls.push(['pulls', ...args]),
+}))
 vi.mock('../../src/main/fizzyCards.ts', () => ({
   readFizzyCards: (...args: unknown[]) => readerCalls.push(['cards', ...args]),
 }))
@@ -115,11 +118,13 @@ it('drops the IPC event before a remote-list handler or listener reaches its wir
 it('binds each remote-list reader with its tool and the workspace remote prefix', async () => {
   const wiring = remoteWirings[0]!
   await wiring.readGitHubIssues('/repo', 'orb -m vm')
+  await wiring.readGitHubPullRequests('/repo', 'all', 'orb -m vm')
   await wiring.readFizzyCards('b1', '/repo', 'orb -m vm')
   await wiring.readFizzyBoardURL('b1', '/repo', 'orb -m vm')
 
   expect(readerCalls).toEqual([
     ['issues', '/repo', 'gh', {}, 'orb -m vm'],
+    ['pulls', '/repo', 'all', 'gh', {}, 'orb -m vm'],
     ['cards', 'b1', '/repo', 'fizzy', {}, 'orb -m vm'],
     ['board', 'b1', '/repo', 'fizzy', {}, 'orb -m vm'],
   ])

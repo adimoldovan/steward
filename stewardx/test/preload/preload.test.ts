@@ -120,6 +120,8 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['activity.entries', 'activity:entries', () => api.activity.entries('w')],
   ['remoteLists.issues', 'remoteLists:issues', () => api.remoteLists.issues('w')],
   ['remoteLists.issuesBrowseURL', 'remoteLists:issuesBrowseURL', () => api.remoteLists.issuesBrowseURL('w')],
+  ['remoteLists.pullRequests', 'remoteLists:pullRequests', () => api.remoteLists.pullRequests('w')],
+  ['remoteLists.pullRequestsBrowseURL', 'remoteLists:pullRequestsBrowseURL', () => api.remoteLists.pullRequestsBrowseURL('w')],
 ]
 
 it.each(invokeCases)('%s invokes %s', (_name, channel, call) => {

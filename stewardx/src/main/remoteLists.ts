@@ -1,8 +1,15 @@
 import type { FizzyReadResult } from '../shared/fizzyCard.ts'
 import type { GithubReadResult } from '../shared/githubCliResult.ts'
 import type { GitHubIssue } from '../shared/githubIssue.ts'
-import { issuesFromFizzyRead, issuesFromGitHubRead, type RemoteIssue, type RemoteListRead } from '../shared/remoteList.ts'
-import { expandTilde, resolvedIssueSource, type Workspace } from '../shared/workspace.ts'
+import type { GitHubPullRequest, PullRequestFilter } from '../shared/githubPullRequest.ts'
+import {
+  issuesFromFizzyRead,
+  issuesFromGitHubRead,
+  pullRequestsFromGitHubRead,
+  type RemoteIssue,
+  type RemoteListRead,
+} from '../shared/remoteList.ts'
+import { expandTilde, resolvedIssueSource, resolvedPullRequestsFilter, type Workspace } from '../shared/workspace.ts'
 import { httpsURL } from './worktreePullRequestActions.ts'
 
 const WORKSPACE_UNREADABLE = "Couldn't read this workspace's settings."
@@ -13,6 +20,11 @@ export interface RemoteListsWiring {
   readWorkspaces(): Promise<readonly Workspace[] | null>
   readonly home: string
   readGitHubIssues(cwd: string, remoteCommand: string | null): Promise<GithubReadResult<readonly GitHubIssue[]>>
+  readGitHubPullRequests(
+    cwd: string,
+    filter: PullRequestFilter,
+    remoteCommand: string | null,
+  ): Promise<GithubReadResult<readonly GitHubPullRequest[]>>
   readFizzyCards(boardID: string, cwd: string, remoteCommand: string | null): Promise<FizzyReadResult>
   readFizzyBoardURL(boardID: string, cwd: string, remoteCommand: string | null): Promise<string | null>
   /** The repo's web URL from its origin remote — a Mac-side `git` read, never prefixed. */
@@ -23,8 +35,8 @@ export interface RemoteListsWiring {
 }
 
 /**
- * The Issues pane's main-process half. The renderer sends a workspace id and nothing else: the
- * source, the board, the path and the remote prefix all come from the config read here, so a
+ * The Issues and Pull Requests panes' main-process half. The renderer sends a workspace id and nothing
+ * else: the source, the board, the pull requests filter, the path and the remote prefix all come from the config read here, so a
  * renderer can never name a directory or a command line to run.
  */
 export function wireRemoteLists(wiring: RemoteListsWiring): void {
@@ -60,6 +72,30 @@ export function wireRemoteLists(wiring: RemoteListsWiring): void {
       }
       if (workspace.fizzyBoardID === null) return null
       return await wiring.readFizzyBoardURL(workspace.fizzyBoardID, cwd, workspace.remoteCommand)
+    } catch {
+      return null
+    }
+  })
+
+  wiring.handle('remoteLists:pullRequests', async (id): Promise<RemoteListRead<GitHubPullRequest>> => {
+    try {
+      const workspace = await find(id)
+      if (workspace === null) return { status: 'unavailable', message: WORKSPACE_UNREADABLE }
+      const cwd = expandTilde(workspace.path, wiring.home)
+      return pullRequestsFromGitHubRead(
+        await wiring.readGitHubPullRequests(cwd, resolvedPullRequestsFilter(workspace), workspace.remoteCommand),
+      )
+    } catch {
+      return { status: 'unavailable', message: WORKSPACE_UNREADABLE }
+    }
+  })
+
+  wiring.handle('remoteLists:pullRequestsBrowseURL', async (id): Promise<string | null> => {
+    try {
+      const workspace = await find(id)
+      if (workspace === null) return null
+      const repo = await wiring.repoURL(expandTilde(workspace.path, wiring.home))
+      return repo === null ? null : `${repo}/pulls`
     } catch {
       return null
     }

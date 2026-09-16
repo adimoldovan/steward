@@ -4,6 +4,7 @@ import { httpsURL } from '../../src/main/worktreePullRequestActions.ts'
 import type { FizzyReadResult } from '../../src/shared/fizzyCard.ts'
 import type { GithubReadResult } from '../../src/shared/githubCliResult.ts'
 import type { GitHubIssue } from '../../src/shared/githubIssue.ts'
+import type { GitHubPullRequest } from '../../src/shared/githubPullRequest.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 
 function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
@@ -11,6 +12,10 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     name: overrides.id, path: `~/code/${overrides.id}`, parentID: null, group: null, archivedAt: null, plainWorktree: false,
     claudeCommand: null, remoteCommand: null, workStatus: null, autoPullOnActivate: null, issuesEnabled: null, issueSource: null, fizzyBoardID: null, pullRequestsEnabled: null, pullRequestsFilter: null, commands: null, ...overrides,
   }
+}
+
+const PULL: GitHubPullRequest = {
+  number: 76, title: 'Fix it', url: 'https://github.com/o/r/pull/76', author: { login: 'adi' }, isDraft: true, updatedAt: '2026-09-01T00:00:00Z', reviewRequested: true,
 }
 
 const ISSUE: GitHubIssue = { number: 34, title: 'Crash', state: 'OPEN', url: 'https://github.com/o/r/issues/34', labels: [{ name: 'bug', color: 'ff0000' }] }
@@ -24,6 +29,7 @@ function wired(list: readonly Workspace[] | null) {
     issues: { status: 'ok', value: [ISSUE] } as GithubReadResult<readonly GitHubIssue[]>,
     cards: { status: 'ok', cards: [{ number: 113, title: 'Card', closed: false, url: 'https://app.fizzy.do/c/113' }, { number: 9, title: 'Done', closed: true, url: 'https://app.fizzy.do/c/9' }] } as FizzyReadResult,
     repo: 'https://github.com/o/r' as string | null,
+    pulls: { status: 'ok', value: [PULL] } as GithubReadResult<readonly GitHubPullRequest[]>,
   }
   wireRemoteLists({
     readWorkspaces: async () => list,
@@ -31,6 +37,10 @@ function wired(list: readonly Workspace[] | null) {
     readGitHubIssues: async (cwd, remote) => {
       calls.push(`issues ${cwd} ${remote}`)
       return answers.issues
+    },
+    readGitHubPullRequests: async (cwd, filter, remote) => {
+      calls.push(`pulls ${cwd} ${filter} ${remote}`)
+      return answers.pulls
     },
     readFizzyCards: async (board, cwd, remote) => {
       calls.push(`cards ${board} ${cwd} ${remote}`)
@@ -136,6 +146,57 @@ describe('remoteLists:issuesBrowseURL', () => {
     expect(await handlers.get('remoteLists:issuesBrowseURL')!('w1')).toBeNull()
     expect(await handlers.get('remoteLists:issuesBrowseURL')!('ghost')).toBeNull()
     expect(calls).toEqual([])
+  })
+})
+
+describe('remoteLists:pullRequests', () => {
+  it('reads with the filter, path and remote prefix from the config, and passes the rows through', async () => {
+    const { calls, handlers } = wired([workspace({ id: 'w1', pullRequestsFilter: 'all', remoteCommand: 'orb -m dev-vm' })])
+    expect(await handlers.get('remoteLists:pullRequests')!('w1')).toEqual({ status: 'ok', items: [PULL] })
+    expect(calls).toEqual(['pulls /Users/me/code/w1 all orb -m dev-vm'])
+  })
+
+  it('resolves an absent filter to Mine', async () => {
+    const { calls, handlers } = wired([workspace({ id: 'w1' })])
+    await handlers.get('remoteLists:pullRequests')!('w1')
+    expect(calls).toEqual(['pulls /Users/me/code/w1 mine null'])
+  })
+
+  it('passes a failure through unchanged', async () => {
+    const { answers, handlers } = wired([workspace({ id: 'w1' })])
+    answers.pulls = { status: 'unavailable', message: 'no git remotes found' }
+    expect(await handlers.get('remoteLists:pullRequests')!('w1')).toEqual({ status: 'unavailable', message: 'no git remotes found' })
+  })
+
+  it('runs nothing for an unknown id, a non-string id, or an unreadable config', async () => {
+    for (const [list, id] of [[[workspace({ id: 'w1' })], 'ghost'], [[workspace({ id: 'w1' })], { path: '/etc' }], [null, 'w1']] as const) {
+      const { calls, handlers } = wired(list)
+      const read = (await handlers.get('remoteLists:pullRequests')!(id)) as { status: string }
+      expect(read.status).toBe('unavailable')
+      expect(calls).toEqual([])
+    }
+  })
+
+  it('ignores every argument after the id — a filter, path or command sent alongside it is never used', async () => {
+    const { calls, handlers } = wired([workspace({ id: 'w1', pullRequestsFilter: 'mine' })])
+    await handlers.get('remoteLists:pullRequests')!('w1', 'all', '/etc', 'rm -rf ~')
+    expect(calls).toEqual(['pulls /Users/me/code/w1 mine null'])
+  })
+})
+
+describe('remoteLists:pullRequestsBrowseURL', () => {
+  it("is the repo's /pulls page, read Mac-side from the workspace path", async () => {
+    const { calls, handlers } = wired([workspace({ id: 'w1', remoteCommand: 'orb -m dev-vm' })])
+    expect(await handlers.get('remoteLists:pullRequestsBrowseURL')!('w1')).toBe('https://github.com/o/r/pulls')
+    expect(calls).toEqual(['repo /Users/me/code/w1'])
+  })
+
+  it('is null, reading nothing, for a repo with no GitHub remote or an unknown id', async () => {
+    const { answers, calls, handlers } = wired([workspace({ id: 'w1' })])
+    expect(await handlers.get('remoteLists:pullRequestsBrowseURL')!('ghost')).toBeNull()
+    expect(calls).toEqual([])
+    answers.repo = null
+    expect(await handlers.get('remoteLists:pullRequestsBrowseURL')!('w1')).toBeNull()
   })
 })
 

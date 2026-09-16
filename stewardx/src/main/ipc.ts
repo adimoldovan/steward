@@ -70,6 +70,7 @@ import { WorktreeCIStatusDetector, wireCIStatusDetector } from './worktreeCIStat
 import { wirePullRequestActions } from './worktreePullRequestActions.ts'
 import { wireRemoteLists } from './remoteLists.ts'
 import { readGitHubIssues } from './githubIssues.ts'
+import { readGitHubPullRequests } from './githubPullRequests.ts'
 import { readFizzyCards } from './fizzyCards.ts'
 import { readFizzyBoardURL } from './fizzyBoardURL.ts'
 import type { BranchMap } from '../shared/worktreeBranches.ts'
@@ -325,6 +326,7 @@ export function registerHandlers(
     readWorkspaces: readWorkspaceList,
     home: homedir(),
     readGitHubIssues: (cwd, remoteCommand) => readGitHubIssues(cwd, 'gh', {}, remoteCommand),
+    readGitHubPullRequests: (cwd, filter, remoteCommand) => readGitHubPullRequests(cwd, filter, 'gh', {}, remoteCommand),
     readFizzyCards: (boardID, cwd, remoteCommand) => readFizzyCards(boardID, cwd, 'fizzy', {}, remoteCommand),
     readFizzyBoardURL: (boardID, cwd, remoteCommand) => readFizzyBoardURL(boardID, cwd, 'fizzy', {}, remoteCommand),
     repoURL,

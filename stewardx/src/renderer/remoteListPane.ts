@@ -1,4 +1,5 @@
 import { h, type View } from './dom.ts'
+import { openContextMenu } from './fileTreeMenu.ts'
 import type { RemoteListRead } from '../shared/remoteList.ts'
 
 /** How long a loaded list is served from the cache (`remoteListFreshnessSeconds`, survey-panes §5). */
@@ -249,6 +250,50 @@ export class RemoteListPaneView<T> implements View {
       this.contentEl.replaceChildren(h('div', { class: 'remote-list__rows' }, ...this.result.items.map(source.row)))
     }
   }
+}
+
+/** A row's parts. Everything else — the click, the menu, the layout — is the same for every list (survey-panes §4). */
+export interface RemoteListRowParts {
+  readonly testID: string
+  readonly tooltip: string
+  readonly url: string
+  /** What Copy ID copies: `#34`, `f-113`, `#76`. */
+  readonly reference: string
+  /** The state icon's classes: a codicon plus a colour modifier. */
+  readonly stateClass: string
+  /** `#<n> <title>` — one string, no colon. */
+  readonly title: string
+  /** Absent rather than empty when there is nothing to show, so the row collapses to its title. */
+  readonly secondLine: HTMLElement | null
+  openURL(url: string): void
+  copy(text: string): void
+  openInWorktree(): void
+}
+
+export function remoteListRow(parts: RemoteListRowParts): HTMLElement {
+  return h(
+    'div',
+    {
+      class: 'remote-list-row',
+      'data-testid': parts.testID,
+      title: parts.tooltip,
+      onClick: () => parts.openURL(parts.url),
+      onContextmenu: (event: Event) => {
+        if (!(event instanceof MouseEvent)) return
+        // Open in Browser repeats the click on purpose: nothing on the row says what a click does.
+        openContextMenu(event, [
+          { label: 'Open in Browser', run: () => parts.openURL(parts.url) },
+          'separator',
+          { label: 'Copy URL', run: () => parts.copy(parts.url) },
+          { label: 'Copy ID', run: () => parts.copy(parts.reference) },
+          'separator',
+          { label: 'Open in New Worktree', run: () => parts.openInWorktree() },
+        ])
+      },
+    },
+    h('i', { class: `codicon ${parts.stateClass} remote-list-row__state` }),
+    h('div', { class: 'remote-list-row__text' }, h('div', { class: 'remote-list-row__title' }, parts.title), parts.secondLine),
+  )
 }
 
 function message(state: RemoteListMessage): HTMLElement {

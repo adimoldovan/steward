@@ -16,6 +16,7 @@ import type { BranchMap } from '../shared/worktreeBranches.ts'
 import type { CIPollMap, ViewerLoginMap } from '../shared/worktreeCIStatus.ts'
 import type { PullRequestMap } from '../shared/worktreePullRequest.ts'
 import type { RemoteIssue, RemoteListRead } from '../shared/remoteList.ts'
+import type { GitHubPullRequest } from '../shared/githubPullRequest.ts'
 import type { ExistingWorktreesResult } from '../shared/gitWorktree.ts'
 import type { NewWorktreeSource, WorktreeFlowsState } from '../shared/worktreeFlows.ts'
 import type { Mutation, MutateOutcome } from '../shared/workspaceMutate.ts'
@@ -305,11 +306,15 @@ const api = {
     /** A row's or a browse link's URL. Main opens only `https:`. */
     openURL: (url: string): void => ipcRenderer.send('external:openURL', url),
   },
-  /** The Issues pane. Main resolves the source, board, path and remote prefix from the id alone. */
+  /** The Issues and Pull Requests panes. Main resolves the source, board, filter, path and remote prefix from the id alone. */
   remoteLists: {
     issues: (workspaceID: string): Promise<RemoteListRead<RemoteIssue>> => ipcRenderer.invoke('remoteLists:issues', workspaceID),
     issuesBrowseURL: (workspaceID: string): Promise<string | null> =>
       ipcRenderer.invoke('remoteLists:issuesBrowseURL', workspaceID),
+    pullRequests: (workspaceID: string): Promise<RemoteListRead<GitHubPullRequest>> =>
+      ipcRenderer.invoke('remoteLists:pullRequests', workspaceID),
+    pullRequestsBrowseURL: (workspaceID: string): Promise<string | null> =>
+      ipcRenderer.invoke('remoteLists:pullRequestsBrowseURL', workspaceID),
     /** The app's return to the foreground, on the shared 60s throttle. */
     onRefresh: (cb: () => void): (() => void) => {
       const listener = (): void => cb()

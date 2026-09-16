@@ -45,6 +45,16 @@ const NEW = { number: 2, title: 'new', url: 'https://x/2', author: null, isDraft
  * review-requested failure.
  */
 describe('readGitHubPullRequests', () => {
+  it("runs both of a remote workspace's queries through its prefix, rooted at the VM path", async () => {
+    const { spawn, calls } = fakeSpawn()
+    void readGitHubPullRequests('/Users/me/OrbStack/dev-vm/srv/app', 'all', 'gh', { spawn }, 'orb -m dev-vm')
+    await settle()
+    expect(calls.map((call) => call.args[3])).toEqual([
+      "orb -m dev-vm sh -c 'cd '\\''/srv/app'\\'' && exec gh pr list --state open --json number,title,url,author,isDraft,updatedAt --limit 100'",
+      "orb -m dev-vm sh -c 'cd '\\''/srv/app'\\'' && exec gh pr list --state open --search '\\''review-requested:@me'\\'' --json number,title,url,author,isDraft,updatedAt --limit 100'",
+    ])
+  })
+
   it('fires the primary (mine) and review-requested queries concurrently, in cwd, and merges them', async () => {
     const { spawn, calls, children } = fakeSpawn()
     const result = readGitHubPullRequests(CWD, 'mine', 'gh', { spawn })

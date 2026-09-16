@@ -85,6 +85,7 @@ interface Stubs {
   readonly diffCalls: Array<{ status: GitFileStatus; staged: boolean }>
   /** Every Issues pane read, by workspace id. */
   readonly issuesCalls: string[]
+  readonly pullRequestsCalls: string[]
 }
 
 const tree: Record<string, DirectoryEntry[]> = {
@@ -124,6 +125,7 @@ function makeStubs(): Stubs {
     },
     diffCalls: [],
     issuesCalls: [],
+    pullRequestsCalls: [],
   }
   return stubs
 }
@@ -274,6 +276,11 @@ function stubApi(stubs: Stubs): StewardXApi {
         return Promise.resolve({ status: 'ok' as const, items: [] })
       },
       issuesBrowseURL: () => Promise.resolve(null),
+      pullRequests: (id) => {
+        stubs.pullRequestsCalls.push(id)
+        return Promise.resolve({ status: 'ok' as const, items: [] })
+      },
+      pullRequestsBrowseURL: () => Promise.resolve(null),
       onRefresh: () => () => {},
     },
     activity: {
@@ -880,7 +887,7 @@ describe('the changed-files pane', () => {
     stubs.gitRepoIDs = ['a']
     vi.stubGlobal('stewardx', stubApi(stubs))
     const view = mount(stubs)
-    view.show({ ...workspace('a', '/a'), issuesEnabled: false })
+    view.show({ ...workspace('a', '/a'), issuesEnabled: false, pullRequestsFilter: 'noPullRequests' })
     await tick()
 
     const [outer, treeInner, inner] = splitters(view)
@@ -916,7 +923,7 @@ describe('the changed-files pane', () => {
     stubs.holdGitRepos = true
     vi.stubGlobal('stewardx', stubApi(stubs))
     const view = mount(stubs)
-    view.show({ ...workspace('a', '/a'), issuesEnabled: false })
+    view.show({ ...workspace('a', '/a'), issuesEnabled: false, pullRequestsFilter: 'noPullRequests' })
     await tick()
 
     // The gitRepos answer hasn't landed yet, so the column is still just the bare tree.
@@ -1025,6 +1032,9 @@ describe('the remote-list row under the viewer', () => {
     stubs.releaseGitRepos!()
     await tick()
     expect(rowShown(view)).toBe(true)
+    expect(view.el.querySelector('.remote-lists-row > .splitter--columns')).not.toBeNull()
+    expect(stubs.issuesCalls).toEqual(['a'])
+    expect(stubs.pullRequestsCalls).toEqual(['a'])
 
     stubs.holdGitRepos = false
     stubs.gitRepoIDs = []
@@ -1042,6 +1052,7 @@ describe('the remote-list row under the viewer', () => {
     expect(split.children[2]?.className).toContain('remote-lists-row')
     expect(split.className).not.toContain('splitter--columns')
     expect(stubs.issuesCalls).toEqual(['a'])
+    expect(stubs.pullRequestsCalls).toEqual(['a'])
     view.dispose()
   })
 
@@ -1049,6 +1060,7 @@ describe('the remote-list row under the viewer', () => {
     const { shown, stubs, view } = await shownFor(repo({ id: 'a1', parentID: 'a' }), ['a1'])
     expect(shown).toBe(false)
     expect(stubs.issuesCalls).toEqual([])
+    expect(stubs.pullRequestsCalls).toEqual([])
     expect(viewerColumn(view).children[0]?.className).toContain('file-viewer')
     view.dispose()
   })
@@ -1060,17 +1072,32 @@ describe('the remote-list row under the viewer', () => {
     view.dispose()
   })
 
-  it('hides with issues off', async () => {
+  it('shows the Pull Requests pane alone with issues off', async () => {
     const { shown, stubs, view } = await shownFor(repo({ issuesEnabled: false }), ['a'])
+    expect(shown).toBe(true)
+    expect(stubs.issuesCalls).toEqual([])
+    expect(stubs.pullRequestsCalls).toEqual(['a'])
+    view.dispose()
+  })
+
+  it('hides with issues off and pull requests None, reading nothing', async () => {
+    const { shown, stubs, view } = await shownFor(repo({ issuesEnabled: false, pullRequestsFilter: 'noPullRequests' }), ['a'])
     expect(shown).toBe(false)
     expect(stubs.issuesCalls).toEqual([])
+    expect(stubs.pullRequestsCalls).toEqual([])
+    view.dispose()
+  })
+
+  it('hides with issues off and the legacy pull requests toggle off', async () => {
+    const { shown, view } = await shownFor(repo({ issuesEnabled: false, pullRequestsEnabled: false }), ['a'])
+    expect(shown).toBe(false)
     view.dispose()
   })
 
   it('follows a settings edit under the same id, both ways', async () => {
     const target = repo()
     const { stubs, view } = await shownFor(target, ['a'])
-    view.show({ ...target, issuesEnabled: false })
+    view.show({ ...target, issuesEnabled: false, pullRequestsFilter: 'noPullRequests' })
     expect(rowShown(view)).toBe(false)
     expect(viewerColumn(view).children[0]?.className).toContain('file-viewer')
     view.show(target)

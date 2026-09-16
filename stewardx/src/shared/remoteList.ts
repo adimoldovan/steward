@@ -2,6 +2,7 @@ import type { FizzyCard, FizzyReadResult } from './fizzyCard.ts'
 import { openCards } from './fizzyCard.ts'
 import type { GithubReadResult } from './githubCliResult.ts'
 import type { GitHubIssue, IssueLabel } from './githubIssue.ts'
+import type { GitHubPullRequest } from './githubPullRequest.ts'
 import { isIssueOpen } from './githubIssue.ts'
 
 /**
@@ -38,4 +39,8 @@ export function issuesFromGitHubRead(read: GithubReadResult<readonly GitHubIssue
 export function issuesFromFizzyRead(read: FizzyReadResult): RemoteListRead<RemoteIssue> {
   if (read.status === 'ok') return { status: 'ok', items: openCards(read.cards).map(issueFromCard) }
   return { status: 'unavailable', message: read.message }
+}
+
+export function pullRequestsFromGitHubRead(read: GithubReadResult<readonly GitHubPullRequest[]>): RemoteListRead<GitHubPullRequest> {
+  return read.status === 'ok' ? { status: 'ok', items: read.value } : read
 }

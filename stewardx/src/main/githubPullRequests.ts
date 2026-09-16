@@ -6,6 +6,7 @@ import {
 } from '../shared/githubPullRequest.ts'
 import type { GitHubPullRequest, PullRequestFilter } from '../shared/githubPullRequest.ts'
 import type { GithubReadResult } from '../shared/githubCliResult.ts'
+import { workspaceCommandLine } from '../shared/worktreePullRequest.ts'
 import { CLI_TIMEOUT_MS, runCli } from './cli.ts'
 import type { RunCliOptions } from './cli.ts'
 
@@ -18,7 +19,9 @@ import type { RunCliOptions } from './cli.ts'
  *
  * P7-R33: only the primary query's failure reaches the caller. A failed review-requested query
  * swallows to `[]` and surfaces no message — the pane shows correct rows with zero review badges,
- * not an error. This is deliberate (ported verbatim from the Swift), not a P7-R11 violation: P7-R11
+ * not an error. A remote workspace's prefix runs both queries in its VM, rooted at `cwd`'s VM path.
+ *
+ * This is deliberate (ported verbatim from the Swift), not a P7-R11 violation: P7-R11
  * is about a worktree's PR *state* ("none" vs "couldn't find out"), and this is a badge on rows that
  * are themselves already correct.
  */
@@ -27,11 +30,12 @@ export async function readGitHubPullRequests(
   filter: PullRequestFilter,
   gh = 'gh',
   options: RunCliOptions = {},
+  remoteCommand: string | null = null,
 ): Promise<GithubReadResult<readonly GitHubPullRequest[]>> {
   const timeoutMs = options.timeoutMs ?? CLI_TIMEOUT_MS
   const [primaryResult, reviewResult] = await Promise.all([
-    runCli(primaryCommand(filter, gh), cwd, options),
-    runCli(reviewRequestedCommand(gh), cwd, options),
+    runCli(workspaceCommandLine(primaryCommand(filter, gh), remoteCommand, cwd), cwd, options),
+    runCli(workspaceCommandLine(reviewRequestedCommand(gh), remoteCommand, cwd), cwd, options),
   ])
 
   const primary = decodeGitHubPullRequestsResult(primaryResult, timeoutMs)

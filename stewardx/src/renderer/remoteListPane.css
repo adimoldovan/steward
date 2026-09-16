@@ -121,6 +121,17 @@
   color: var(--vscode-charts-purple, mediumpurple);
 }
 
+.remote-list-row__state--draft {
+  color: var(--vscode-descriptionForeground);
+}
+
+.remote-list-row__author {
+  flex: none;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+  white-space: nowrap;
+}
+
 .remote-list-row__text {
   display: flex;
   flex-direction: column;
@@ -153,4 +164,9 @@
 .remote-list-chip--neutral {
   background: color-mix(in srgb, var(--vscode-descriptionForeground) 22%, transparent);
   border-color: color-mix(in srgb, var(--vscode-descriptionForeground) 50%, transparent);
+}
+
+.remote-list-chip--review {
+  background: color-mix(in srgb, var(--vscode-charts-orange, orange) 22%, transparent);
+  border-color: color-mix(in srgb, var(--vscode-charts-orange, orange) 50%, transparent);
 }

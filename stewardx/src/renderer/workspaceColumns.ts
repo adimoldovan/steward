@@ -51,7 +51,7 @@ export interface WorkspaceColumnsOptions {
   readonly viewer: Omit<FileViewerOptions, 'onTabsChanged'>
   /** Shared with the sidebar's own git badge (ruling P4-R7) — one `workspaces:gitRepos()` read, not two. */
   readonly gitRepos: GitRepoIDStore
-  /** A refusal from the Issues pane's Open in New Worktree — the sidebar's own alert shows it. */
+  /** A refusal from a remote-list pane's Open in New Worktree — the sidebar's own alert shows it. */
   readonly onWorktreeRefusal?: (message: string) => void
 }
 
@@ -162,7 +162,7 @@ export class WorkspaceColumnsView implements View {
     // Unconditional: the terminals column reports the foreground workspace on every selection,
     // including a re-selection of the one already showing.
     this.terminals.show(workspace)
-    // Also unconditional: the issue settings are read live, and an edit re-selects the same id.
+    // Also unconditional: the issue and pull request settings are read live, and an edit re-selects the same id.
     this.updateRemoteLists(workspace)
     if (id === this.workspaceID) return
     // The watch belongs here rather than to the file tree, which was its first consumer but is not
