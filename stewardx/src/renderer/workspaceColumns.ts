@@ -4,6 +4,7 @@ import { h, type View } from './dom.ts'
 import { FileTreeView } from './fileTree.ts'
 import { FileViewerView, type FileViewerOptions } from './fileViewer.ts'
 import type { GitRepoIDStore } from './gitRepoIDs.ts'
+import { RemoteListsRowView } from './remoteListsRow.ts'
 import { DIVIDER_PX, SplitterView } from './splitter.ts'
 import type { TabsSnapshot } from '../shared/fileTabs.ts'
 import type { Workspace } from '../shared/workspace.ts'
@@ -28,6 +29,14 @@ export const MIN_CHANGES_TREE_PX = 120
 export const MIN_CHANGES_PX = 100
 export const DEFAULT_CHANGES_RATIO = 2 / 3
 
+/**
+ * The middle column's own split when the remote-list row shows: the viewer above, the row below. Not
+ * persisted — the row comes and goes with a setting, and a remembered ratio would outlive its reason.
+ */
+export const MIN_VIEWER_ROW_PX = 120
+export const MIN_REMOTE_LISTS_PX = 100
+export const DEFAULT_REMOTE_LISTS_RATIO = 0.6
+
 /** What the outer split's right-hand side has to hold: the inner split at both its minimums. */
 const MIN_RIGHT_PX = MIN_VIEWER_PX + DIVIDER_PX + MIN_TERMINALS_PX
 
@@ -42,6 +51,8 @@ export interface WorkspaceColumnsOptions {
   readonly viewer: Omit<FileViewerOptions, 'onTabsChanged'>
   /** Shared with the sidebar's own git badge (ruling P4-R7) — one `workspaces:gitRepos()` read, not two. */
   readonly gitRepos: GitRepoIDStore
+  /** A refusal from the Issues pane's Open in New Worktree — the sidebar's own alert shows it. */
+  readonly onWorktreeRefusal?: (message: string) => void
 }
 
 /**
@@ -54,6 +65,12 @@ export class WorkspaceColumnsView implements View {
   readonly viewer: FileViewerView
   /** Bottom of the middle column, on every workspace (survey §2) — the file viewer above it. */
   private readonly activity = new ActivityPaneView()
+  /** Under the viewer, for a main git workspace only — see `updateRemoteLists`. */
+  private readonly remoteLists: RemoteListsRowView
+  private remoteListsSplit: SplitterView | null = null
+  private remoteListsRatio = DEFAULT_REMOTE_LISTS_RATIO
+  /** The latest object for the shown workspace, which a settings edit replaces under the same id. */
+  private remoteListsWorkspace: Workspace | null = null
   private readonly viewerColumn: HTMLElement
   private readonly terminals: TerminalsColumn
   private readonly inner: SplitterView
@@ -104,6 +121,7 @@ export class WorkspaceColumnsView implements View {
     this.terminals = options.terminals
     this.gitRepoIDs = options.gitRepos.ids
     this.viewer = new FileViewerView({ ...options.viewer, onTabsChanged: this.onTabsChanged })
+    this.remoteLists = new RemoteListsRowView(options.onWorktreeRefusal)
     this.viewerColumn = h('div', { class: 'workspace-columns__viewer-column' }, this.viewer.el, this.activity.el)
     this.inner = new SplitterView(
       this.viewerColumn,
@@ -120,6 +138,7 @@ export class WorkspaceColumnsView implements View {
       // later change (e.g. a window-focus refresh finding a workspace freshly `git init`-ed).
       options.gitRepos.subscribe((ids) => {
         this.gitRepoIDs = ids
+        this.updateRemoteLists(this.remoteListsWorkspace)
         if (this.treeVisible && this.isRepo(this.workspaceID) !== this.mountedAsRepo) this.mountColumns()
       }),
     )
@@ -143,6 +162,8 @@ export class WorkspaceColumnsView implements View {
     // Unconditional: the terminals column reports the foreground workspace on every selection,
     // including a re-selection of the one already showing.
     this.terminals.show(workspace)
+    // Also unconditional: the issue settings are read live, and an edit re-selects the same id.
+    this.updateRemoteLists(workspace)
     if (id === this.workspaceID) return
     // The watch belongs here rather than to the file tree, which was its first consumer but is not
     // its only one: the document store reloads an externally edited file on the same signal, and
@@ -195,10 +216,35 @@ export class WorkspaceColumnsView implements View {
     this.outer?.dispose()
     this.outer = null
     this.inner.dispose()
+    this.remoteListsSplit?.dispose()
+    this.remoteListsSplit = null
+    this.remoteLists.dispose()
     this.viewer.dispose()
     this.activity.dispose()
     this.terminals.dispose()
     this.el.remove()
+  }
+
+  /** Shows or hides the remote-list row, splitting the viewer's height with it only while it shows. */
+  private updateRemoteLists(workspace: Workspace | null): void {
+    this.remoteListsWorkspace = workspace
+    const visible = this.remoteLists.show(workspace, this.isRepo(workspace?.id ?? null))
+    if (visible && this.remoteListsSplit === null) {
+      this.remoteListsSplit = new SplitterView(
+        this.viewer.el,
+        this.remoteLists.el,
+        this.remoteListsRatio,
+        (ratio) => {
+          this.remoteListsRatio = ratio
+        },
+        { axis: 'rows', minStart: MIN_VIEWER_ROW_PX, minEnd: MIN_REMOTE_LISTS_PX },
+      )
+      this.viewerColumn.insertBefore(this.remoteListsSplit.el, this.activity.el)
+    } else if (!visible && this.remoteListsSplit !== null) {
+      this.remoteListsSplit.dispose()
+      this.remoteListsSplit = null
+      this.viewerColumn.insertBefore(this.viewer.el, this.activity.el)
+    }
   }
 
   private stopWatch(): void {

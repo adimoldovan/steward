@@ -81,6 +81,8 @@ interface Stubs {
   gitStatus: WorkspaceGitStatus
   /** Every `git:diff` the viewer made on the pane's behalf. */
   readonly diffCalls: Array<{ status: GitFileStatus; staged: boolean }>
+  /** Every Issues pane read, by workspace id. */
+  readonly issuesCalls: string[]
 }
 
 const tree: Record<string, DirectoryEntry[]> = {
@@ -119,6 +121,7 @@ function makeStubs(): Stubs {
       statusUnreadable: false,
     },
     diffCalls: [],
+    issuesCalls: [],
   }
   return stubs
 }
@@ -263,7 +266,14 @@ function stubApi(stubs: Stubs): StewardXApi {
       openInITerm: () => {},
       openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {},
     },
-    remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), onRefresh: () => () => {} },
+    remoteLists: {
+      issues: (id) => {
+        stubs.issuesCalls.push(id)
+        return Promise.resolve({ status: 'ok' as const, items: [] })
+      },
+      issuesBrowseURL: () => Promise.resolve(null),
+      onRefresh: () => () => {},
+    },
     activity: {
       entries: () => Promise.resolve([]),
       onRefresh: () => () => {},
@@ -868,7 +878,7 @@ describe('the changed-files pane', () => {
     stubs.gitRepoIDs = ['a']
     vi.stubGlobal('stewardx', stubApi(stubs))
     const view = mount(stubs)
-    view.show(workspace('a', '/a'))
+    view.show({ ...workspace('a', '/a'), issuesEnabled: false })
     await tick()
 
     const [outer, treeInner, inner] = splitters(view)
@@ -904,7 +914,7 @@ describe('the changed-files pane', () => {
     stubs.holdGitRepos = true
     vi.stubGlobal('stewardx', stubApi(stubs))
     const view = mount(stubs)
-    view.show(workspace('a', '/a'))
+    view.show({ ...workspace('a', '/a'), issuesEnabled: false })
     await tick()
 
     // The gitRepos answer hasn't landed yet, so the column is still just the bare tree.
@@ -970,6 +980,78 @@ describe('the changed-files pane and the viewer', () => {
     expect(stubs.diffCalls).toEqual([
       { status: { kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }, staged: false },
     ])
+    view.dispose()
+  })
+})
+
+describe('the remote-list row under the viewer', () => {
+  function viewerColumn(view: WorkspaceColumnsView): HTMLElement {
+    return view.el.querySelector('.workspace-columns__viewer-column') as HTMLElement
+  }
+  /** The row is on screen only inside the viewer column's own split. */
+  function rowShown(view: WorkspaceColumnsView): boolean {
+    const split = viewerColumn(view).querySelector(':scope > .splitter')
+    return split !== null && split.contains(view.el.querySelector('.remote-lists-row'))
+  }
+
+  // The list cache is the app's one, shared across this file: a path no other test uses keeps each
+  // read here a real one.
+  let unique = 0
+  const repo = (overrides: Partial<Workspace> = {}): Workspace => ({ ...workspace('a', `/remote-lists-${(unique += 1)}`), ...overrides })
+
+  async function shownFor(target: Workspace, gitRepoIDs: string[]): Promise<{ shown: boolean; stubs: Stubs; view: WorkspaceColumnsView }> {
+    const stubs = makeStubs()
+    stubs.gitRepoIDs = gitRepoIDs
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = mount(stubs)
+    await tick()
+    view.show(target)
+    await tick()
+    return { shown: rowShown(view), stubs, view }
+  }
+
+  it('shows for a main git workspace with issues on, viewer above and row below', async () => {
+    const { shown, stubs, view } = await shownFor(repo(), ['a'])
+    expect(shown).toBe(true)
+    const split = viewerColumn(view).querySelector(':scope > .splitter')!
+    expect(split.children[0]?.className).toContain('file-viewer')
+    expect(split.children[2]?.className).toContain('remote-lists-row')
+    expect(split.className).not.toContain('splitter--columns')
+    expect(stubs.issuesCalls).toEqual(['a'])
+    view.dispose()
+  })
+
+  it('hides for a linked worktree of a git workspace, and reads nothing', async () => {
+    const { shown, stubs, view } = await shownFor(repo({ id: 'a1', parentID: 'a' }), ['a1'])
+    expect(shown).toBe(false)
+    expect(stubs.issuesCalls).toEqual([])
+    expect(viewerColumn(view).children[0]?.className).toContain('file-viewer')
+    view.dispose()
+  })
+
+  it('hides for a workspace that is not a git repository', async () => {
+    const { shown, stubs, view } = await shownFor(repo(), [])
+    expect(shown).toBe(false)
+    expect(stubs.issuesCalls).toEqual([])
+    view.dispose()
+  })
+
+  it('hides with issues off', async () => {
+    const { shown, stubs, view } = await shownFor(repo({ issuesEnabled: false }), ['a'])
+    expect(shown).toBe(false)
+    expect(stubs.issuesCalls).toEqual([])
+    view.dispose()
+  })
+
+  it('follows a settings edit under the same id, both ways', async () => {
+    const target = repo()
+    const { stubs, view } = await shownFor(target, ['a'])
+    view.show({ ...target, issuesEnabled: false })
+    expect(rowShown(view)).toBe(false)
+    expect(viewerColumn(view).children[0]?.className).toContain('file-viewer')
+    view.show(target)
+    expect(rowShown(view)).toBe(true)
+    expect(stubs.issuesCalls).toEqual(['a'])
     view.dispose()
   })
 })

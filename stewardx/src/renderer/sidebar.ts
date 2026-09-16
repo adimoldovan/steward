@@ -449,7 +449,7 @@ export class SidebarView implements View {
     })
   }
 
-  private showWorktreeRefusal(refusal: string | null): void {
+  showWorktreeRefusal(refusal: string | null): void {
     // A `create`/`quickCreate`/`rename` promise can land after `dispose()` — `rebuild()` and
     // `load()` both bail the same way; this must too, or it re-appends an alert to a detached
     // root and registers an overlay nothing will ever unregister.

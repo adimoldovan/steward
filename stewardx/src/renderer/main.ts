@@ -18,6 +18,7 @@ import './changedFiles.css'
 import './viewer.css'
 import './commandPalette.css'
 import './activityPane.css'
+import './remoteListPane.css'
 import './newWorktreeSheet.css'
 import './renameBranchSheet.css'
 
@@ -55,6 +56,7 @@ const columns = new WorkspaceColumnsView({
     createBuffer: createMonacoBuffer,
   },
   gitRepos: gitRepoIDs,
+  onWorktreeRefusal: (message) => sidebar.showWorktreeRefusal(message),
 })
 
 let selectedWorkspace: Workspace | null = null

@@ -1,0 +1,262 @@
+import { h, type View } from './dom.ts'
+import type { RemoteListRead } from '../shared/remoteList.ts'
+
+/** How long a loaded list is served from the cache (`remoteListFreshnessSeconds`, survey-panes §5). */
+export const REMOTE_LIST_FRESHNESS_MS = 300_000
+/** How long a resolved browse link is served from the cache — "which repo is this" changes far less than the list. */
+export const BROWSE_URL_FRESHNESS_MS = 3_600_000
+
+/** The three-part message every non-list state renders (`RemoteListMessage`). `icon` is a codicon name. */
+export interface RemoteListMessage {
+  readonly icon: string
+  readonly title: string
+  readonly message: string
+}
+
+/** Everything that varies per pane but the fetch, the browse link and the row (`Presentation`, survey-panes §1). */
+export interface RemoteListPresentation {
+  readonly icon: string
+  readonly title: string
+  /** The cache key and the reset key: a change is a different list, never a refetch of this one. */
+  readonly identity: string
+  readonly refreshNoun: string
+  readonly browseHelp: string
+  readonly unavailableTitle: string
+  readonly unavailableIcon: string
+  readonly emptyState: RemoteListMessage
+  /** Only for a source that cannot fetch at all (Fizzy with no board). */
+  readonly unconfiguredState: RemoteListMessage | null
+  readonly countLabel: (count: number) => string
+}
+
+export interface RemoteListSource<T> {
+  readonly presentation: RemoteListPresentation
+  /** `null` means not configured: nothing is ever fetched. */
+  readonly fetch: (() => Promise<RemoteListRead<T>>) | null
+  readonly browseURL: (() => Promise<string | null>) | null
+  readonly row: (item: T) => HTMLElement
+}
+
+/**
+ * `RemoteListCache` (survey-panes §5): per process, keyed by identity, with an absolute age. A failed
+ * read is never stored and evicts what was stored, so a transient failure is retried on the next visit
+ * rather than hidden behind an older success.
+ */
+export class RemoteListCache {
+  private readonly lists = new Map<string, { at: number; read: RemoteListRead<unknown> }>()
+  private readonly browseURLs = new Map<string, { at: number; url: string }>()
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  items<T>(identity: string): RemoteListRead<T> | null {
+    const entry = this.lists.get(identity)
+    if (entry === undefined || this.now() - entry.at >= REMOTE_LIST_FRESHNESS_MS) return null
+    return entry.read as RemoteListRead<T>
+  }
+
+  record(identity: string, read: RemoteListRead<unknown>): void {
+    if (read.status === 'unavailable') this.lists.delete(identity)
+    else this.lists.set(identity, { at: this.now(), read })
+  }
+
+  evict(identity: string): void {
+    this.lists.delete(identity)
+  }
+
+  browseURL(identity: string): string | null {
+    const entry = this.browseURLs.get(identity)
+    if (entry === undefined || this.now() - entry.at >= BROWSE_URL_FRESHNESS_MS) return null
+    return entry.url
+  }
+
+  recordBrowseURL(identity: string, url: string | null): void {
+    if (url !== null) this.browseURLs.set(identity, { at: this.now(), url })
+  }
+}
+
+/** The app's one cache — shared by every pane, so a workspace switched away from and back is served from it. */
+export const remoteListCache = new RemoteListCache()
+
+/**
+ * The shared list-pane shell (`RemoteListPane`, survey-panes §1, §9 trap 9): header, content states,
+ * cache, and every refresh trigger. The pane only supplies a source. Constructed once; `show` swaps the
+ * source, and a new identity resets everything rather than re-running a fetch into old state.
+ */
+export class RemoteListPaneView<T> implements View {
+  readonly el: HTMLElement
+  private readonly headerEl: HTMLElement
+  private readonly contentEl: HTMLElement
+  private source: RemoteListSource<T> | null = null
+  /** `null` until the first read for this identity lands — before that the content is blank, never "empty". */
+  private result: RemoteListRead<T> | null = null
+  private isLoading = false
+  private browseURL: string | null = null
+  /** Bumped by every fetch and every reset. A read that lands under an older value is dropped. */
+  private fetchGeneration = 0
+  private resetGeneration = 0
+  private readonly disposers: Array<() => void> = []
+
+  constructor(private readonly cache: RemoteListCache = remoteListCache) {
+    this.headerEl = h('div', { class: 'remote-list__header' })
+    this.contentEl = h('div', { class: 'remote-list__content' })
+    this.el = h('div', { class: 'remote-list' }, this.headerEl, this.contentEl)
+    this.disposers.push(window.stewardx.remoteLists.onRefresh(() => this.refresh()))
+  }
+
+  show(source: RemoteListSource<T> | null): void {
+    const identity = source?.presentation.identity ?? null
+    const sameIdentity = identity === (this.source?.presentation.identity ?? null)
+    this.source = source
+    if (!sameIdentity) {
+      this.result = null
+      this.isLoading = false
+      this.browseURL = null
+      this.fetchGeneration += 1
+      this.resetGeneration += 1
+      this.startFetch()
+      this.startBrowseURL()
+    }
+    this.render()
+  }
+
+  /** Evict, then fetch: a manual refresh always reaches the CLI. The browse link is left alone. */
+  refresh(): void {
+    const source = this.source
+    if (source === null || source.fetch === null) return
+    this.cache.evict(source.presentation.identity)
+    this.startFetch()
+  }
+
+  dispose(): void {
+    for (const dispose of this.disposers) dispose()
+    this.disposers.length = 0
+    this.fetchGeneration += 1
+    this.resetGeneration += 1
+    this.el.remove()
+  }
+
+  private startFetch(): void {
+    const source = this.source
+    if (source === null || source.fetch === null) return
+    const identity = source.presentation.identity
+    const cached = this.cache.items<T>(identity)
+    if (cached !== null) {
+      this.result = cached
+      this.isLoading = false
+      this.render()
+      return
+    }
+    this.fetchGeneration += 1
+    const generation = this.fetchGeneration
+    this.isLoading = true
+    this.render()
+    source
+      .fetch()
+      .catch((error: unknown): RemoteListRead<T> => ({
+        status: 'unavailable',
+        message: error instanceof Error ? error.message : String(error),
+      }))
+      .then((read) => {
+        if (generation !== this.fetchGeneration) return
+        this.cache.record(identity, read)
+        this.result = read
+        this.isLoading = false
+        this.render()
+      })
+  }
+
+  private startBrowseURL(): void {
+    const source = this.source
+    if (source === null || source.browseURL === null) return
+    const identity = source.presentation.identity
+    const cached = this.cache.browseURL(identity)
+    if (cached !== null) {
+      this.browseURL = cached
+      return
+    }
+    const generation = this.resetGeneration
+    source
+      .browseURL()
+      .catch(() => null)
+      .then((url) => {
+        if (generation !== this.resetGeneration) return
+        this.cache.recordBrowseURL(identity, url)
+        this.browseURL = url
+        this.render()
+      })
+  }
+
+  private render(): void {
+    const source = this.source
+    if (source === null) {
+      this.headerEl.replaceChildren()
+      this.contentEl.replaceChildren()
+      return
+    }
+    const { presentation } = source
+    const canFetch = source.fetch !== null
+    const items = this.result?.status === 'ok' ? this.result.items : null
+    const browseURL = this.browseURL
+    const header: Array<HTMLElement | null> = [
+      h('i', { class: `codicon codicon-${presentation.icon} remote-list__icon` }),
+      h('span', { class: 'remote-list__title' }, presentation.title),
+      canFetch && items !== null && items.length > 0
+        ? h('span', { class: 'remote-list__count' }, presentation.countLabel(items.length))
+        : null,
+      h('span', { class: 'remote-list__spacer' }),
+      browseURL === null
+        ? null
+        : h(
+            'button',
+            {
+              class: 'remote-list__button remote-list__browse',
+              type: 'button',
+              title: presentation.browseHelp,
+              'aria-label': presentation.browseHelp,
+              onClick: () => window.stewardx.external.openURL(browseURL),
+            },
+            h('i', { class: 'codicon codicon-link-external' }),
+          ),
+      canFetch && this.isLoading ? h('span', { class: 'viewer-spinner remote-list__spinner', 'aria-hidden': 'true' }) : null,
+      canFetch
+        ? h(
+            'button',
+            {
+              class: 'remote-list__button remote-list__refresh',
+              type: 'button',
+              title: `Refresh ${presentation.refreshNoun}`,
+              'aria-label': `Refresh ${presentation.refreshNoun}`,
+              disabled: this.isLoading,
+              onClick: () => this.refresh(),
+            },
+            h('i', { class: 'codicon codicon-refresh' }),
+          )
+        : null,
+    ]
+    this.headerEl.replaceChildren(...header.filter((child) => child !== null))
+
+    if (presentation.unconfiguredState !== null && !canFetch) {
+      this.contentEl.replaceChildren(message(presentation.unconfiguredState))
+    } else if (this.result === null) {
+      this.contentEl.replaceChildren()
+    } else if (this.result.status === 'unavailable') {
+      this.contentEl.replaceChildren(
+        message({ icon: presentation.unavailableIcon, title: presentation.unavailableTitle, message: this.result.message }),
+      )
+    } else if (this.result.items.length === 0) {
+      this.contentEl.replaceChildren(message(presentation.emptyState))
+    } else {
+      this.contentEl.replaceChildren(h('div', { class: 'remote-list__rows' }, ...this.result.items.map(source.row)))
+    }
+  }
+}
+
+function message(state: RemoteListMessage): HTMLElement {
+  return h(
+    'div',
+    { class: 'remote-list__message' },
+    h('i', { class: `codicon codicon-${state.icon} remote-list__message-icon` }),
+    h('div', { class: 'remote-list__message-title' }, state.title),
+    h('div', { class: 'remote-list__message-body' }, state.message),
+  )
+}
