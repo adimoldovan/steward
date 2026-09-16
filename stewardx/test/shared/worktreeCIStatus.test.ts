@@ -255,6 +255,20 @@ describe('parseCIPoll', () => {
     expect(parseCIPoll(JSON.stringify(view({ number: 'twelve' })))).toBeNull()
   })
 
+  it('is null when the rollup is missing, null or not an array, so a bad read is not "no checks"', () => {
+    const { statusCheckRollup: _rollup, ...noRollup } = view()
+    expect(parseCIPoll(JSON.stringify(noRollup))).toBeNull()
+    expect(parseCIPoll(JSON.stringify(view({ statusCheckRollup: null })))).toBeNull()
+    expect(parseCIPoll(JSON.stringify(view({ statusCheckRollup: { nodes: [] } })))).toBeNull()
+  })
+
+  it('is null when reviews is present but not an array, and reads a missing or null reviews as none', () => {
+    expect(parseCIPoll(JSON.stringify(view({ reviews: 'nope' })))).toBeNull()
+    const { reviews: _reviews, ...noReviews } = view()
+    expect(parseCIPoll(JSON.stringify(noReviews))?.reviews).toEqual([])
+    expect(parseCIPoll(JSON.stringify(view({ reviews: null })))?.reviews).toEqual([])
+  })
+
   it('slices past rc-file chatter around the object', () => {
     expect(parseCIPoll(`motd\n${JSON.stringify(view())}\n`)?.pullRequest.number).toBe(12)
   })

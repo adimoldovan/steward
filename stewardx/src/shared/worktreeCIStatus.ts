@@ -186,13 +186,17 @@ export function reduceCIStatus(checks: readonly CIStatusCheck[]): WorktreeCIStat
   return 'passed'
 }
 
-/** `null` when stdout is not a JSON object, raw or sliced, or its PR half does not decode. */
+/** `null` when stdout is not a JSON object, raw or sliced, its PR half does not decode, or a list field is not a list. */
 export function parseCIPoll(stdout: string): WorktreeCIPoll | null {
   const raw = parseJsonObjectLenient(stdout)
   if (raw === null) return null
   const pullRequest = decodeWorktreePullRequest(raw)
   if (pullRequest === null) return null
-  const checks = Array.isArray(raw.statusCheckRollup) ? decodeListLenient(raw.statusCheckRollup, decodeCIStatusCheck).values : []
+  // A rollup that is not an array is "could not find out", never "no checks": read as no checks, a
+  // bad read would take a red dot off the row. An absent `reviews` is only no approval.
+  if (!Array.isArray(raw.statusCheckRollup)) return null
+  if (raw.reviews !== undefined && raw.reviews !== null && !Array.isArray(raw.reviews)) return null
+  const checks = decodeListLenient(raw.statusCheckRollup, decodeCIStatusCheck).values
   const reviews = Array.isArray(raw.reviews) ? decodeListLenient(raw.reviews, decodePullRequestReview).values : []
   // A merged or closed PR's rollup is not reduced: its badge speaks instead of a dot.
   const ciStatus = pullRequest.state === 'OPEN' ? reduceCIStatus(checks) : null

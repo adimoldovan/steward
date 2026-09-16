@@ -16,7 +16,7 @@ import {
 import { wirePullRequestDetector, WorktreePullRequestDetector } from '../../src/main/worktreePullRequestDetector.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 import type { BranchRead } from '../../src/shared/worktreeBranches.ts'
-import { loginHostKey, type CIPollItem, type CIPollMap, type LoginHost, type WorktreeCIPoll, type WorktreeCIStatus } from '../../src/shared/worktreeCIStatus.ts'
+import { loginHostKey, parseCIPoll, type CIPollItem, type CIPollMap, type LoginHost, type WorktreeCIPoll, type WorktreeCIStatus } from '../../src/shared/worktreeCIStatus.ts'
 import type { PullRequestMap, PullRequestRead, WorktreePullRequest, WorktreePullRequestState } from '../../src/shared/worktreePullRequest.ts'
 import { until } from '../helpers/wait.ts'
 
@@ -362,36 +362,6 @@ describe('WorktreeCIStatusDetector — the per-worktree guard (P7-R10)', () => {
     expect(h.detector.polls).toEqual({ w1: poll('failed', 'fast'), w2: poll('failed', 'sweep') })
   })
 
-  it('orders reads by when they were called, not when their login resolved', async () => {
-    const remote = workspace({ id: 'w1', remoteCommand: 'orb -m vm' })
-    const h = harness({ autoLogin: false })
-    // The remote host's first login fails, so it is cold again for the read below.
-    const seeded = h.detector.refresh([repo, remote, w2], OPEN)
-    await h.settleLogins((host) => (host.remoteCommand === null ? 'me' : null))
-    h.answer('w1', poll('passed'))
-    h.answer('w2', poll('passed'))
-    await seeded
-
-    h.clock.now += WINDOW
-    const older = h.detector.setActive(true) // reads w1 and w2, but waits on the remote login first
-    await flush()
-    expect(h.pending()).toEqual([])
-    expect(h.loginReads).toHaveLength(1)
-    h.clock.now += WINDOW
-    const newer = h.detector.refresh([repo, w2], { w2: pr(2) }) // only the local host, cached: reads w2 at once
-    await flush()
-    expect(h.pending()).toEqual(['w2'])
-    h.answer('w2', poll('passed', 'newer'))
-    await newer
-
-    await h.settleLogins(() => 'vm-me')
-    h.answer('w1', poll('passed', 'older'))
-    h.answer('w2', poll('passed', 'older'))
-    await older
-    await flush()
-
-    expect(h.detector.polls.w2).toEqual(poll('passed', 'newer'))
-  })
 })
 
 describe('WorktreeCIStatusDetector.recheck', () => {
@@ -417,14 +387,14 @@ describe('WorktreeCIStatusDetector.recheck', () => {
     const h = harness({ autoLogin: false })
     const recheck = h.detector.recheck(w1, 1) // cold login: waits
     await flush()
-    const refresh = h.detector.refresh([repo, w1], { w1: pr(1) }) // reads w1, waiting on the same login
+    const refresh = h.detector.refresh([repo, w1], { w1: pr(1) }) // reads w1 at once, a newer token
     await flush()
+    expect(h.pending()).toEqual(['w1'])
     expect(h.loginReads).toHaveLength(1)
     h.loginReads[0]!.resolve('me')
     await flush()
-    // The recheck awaits the login directly, so its read goes out first.
     expect(h.reads.map((entry) => entry.item.id)).toEqual(['w1', 'w1'])
-    const [recheckRead, refreshRead] = h.reads.splice(0)
+    const [refreshRead, recheckRead] = h.reads.splice(0)
 
     refreshRead!.resolve(poll('passed', 'refresh'))
     await refresh
@@ -515,6 +485,25 @@ describe('WorktreeCIStatusDetector — results', () => {
     await flush()
     expect(h.detector.polls.w1).toEqual(poll('running'))
     expect(h.published).toHaveLength(before)
+  })
+
+  it('a read whose rollup is malformed keeps the last poll and its dot', async () => {
+    const view = { number: 1, title: 't', url: 'u', headRefName: 'b', state: 'OPEN', author: null, reviews: [] }
+    const failedRun = { __typename: 'CheckRun', name: 'b', workflowName: 'CI', status: 'COMPLETED', conclusion: 'FAILURE', startedAt: '2026-09-01T10:00:00Z' }
+    let stdout = JSON.stringify({ ...view, statusCheckRollup: [failedRun] })
+    const detector = new WorktreeCIStatusDetector(HOME, {
+      read: () => Promise.resolve(parseCIPoll(stdout)),
+      readLogin: () => Promise.resolve('me'),
+      now: () => 0,
+      scheduler: { set: () => undefined, clear: () => undefined },
+      freshnessMs: 0,
+    })
+    await detector.refresh([repo, w1], { w1: pr(1) })
+    expect(detector.polls.w1?.ciStatus).toBe('failed')
+
+    stdout = JSON.stringify({ ...view, statusCheckRollup: 'oops' })
+    await detector.refresh([repo, w1], { w1: pr(1) })
+    expect(detector.polls.w1?.ciStatus).toBe('failed')
   })
 
   it('a read that changes nothing publishes nothing', async () => {
@@ -640,16 +629,52 @@ describe('WorktreeCIStatusDetector — the viewer login', () => {
     expect(h.readsIssued).toEqual([])
   })
 
-  it('resolves the login before a read goes out', async () => {
+  it('a host whose login read never settles does not hold back a tick\'s read', async () => {
     const h = harness({ autoLogin: false })
-    const refresh = h.detector.refresh([repo, w1], { w1: pr(1) })
-    await flush()
-    expect(h.pending()).toEqual([])
-    h.loginReads[0]!.resolve('me')
+    await h.detector.setActive(true)
+    void h.detector.refresh([repo, w1], { w1: pr(1) }) // its login read is never answered
     await flush()
     expect(h.pending()).toEqual(['w1'])
-    h.answer('w1', null)
-    await refresh
+    h.answer('w1', poll('running'))
+    await flush()
+
+    await h.tick()
+    expect(h.pending()).toEqual(['w1'])
+  })
+
+  it('a failing host with nothing in the tick\'s read is not read on that tick', async () => {
+    const h = harness({ autoLogin: false })
+    const gone = workspace({ id: 'w2', remoteCommand: 'orb -m gone' })
+    await h.detector.setActive(true)
+    const seeded = h.detector.refresh([repo, w1, gone], { w1: pr(1), w2: pr(2, 'MERGED') })
+    await h.settleLogins((host) => (host.remoteCommand === null ? 'me' : null))
+    h.answer('w1', poll('running'))
+    await seeded
+
+    for (let tick = 1; tick <= 3; tick += 1) {
+      await h.tick()
+      expect(h.loginReads).toEqual([])
+      expect(h.pending()).toEqual(['w1'])
+      h.answer('w1', poll('running'))
+      await flush()
+    }
+  })
+
+  it('a tick still resolves the login of its own items\' host when it is not cached, alongside the read', async () => {
+    const h = harness({ autoLogin: false })
+    await h.detector.setActive(true)
+    const seeded = h.detector.refresh([repo, w1], { w1: pr(1) })
+    await h.settleLogins(() => null)
+    h.answer('w1', poll('running'))
+    await seeded
+
+    await h.tick()
+    expect(h.pending()).toEqual(['w1'])
+    expect(h.loginReads.map((entry) => entry.host.key)).toEqual([loginHostKey('gh', null)])
+    h.loginReads.splice(0)[0]!.resolve('me')
+    h.answer('w1', poll('running'))
+    await flush()
+    expect(h.detector.viewerLogins).toEqual({ [loginHostKey('gh', null)]: 'me' })
   })
 })
 

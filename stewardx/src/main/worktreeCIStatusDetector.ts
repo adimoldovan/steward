@@ -59,6 +59,16 @@ export interface CIStatusDetectorOptions {
   readonly sweepEveryTicks?: number
 }
 
+function hostOf(item: CIPollItem): LoginHost {
+  return { key: loginHostKey(item.gh, item.remoteCommand), gh: item.gh, remoteCommand: item.remoteCommand, path: item.path }
+}
+
+function uniqueHosts(hosts: readonly LoginHost[]): LoginHost[] {
+  const byKey = new Map<string, LoginHost>()
+  for (const host of hosts) if (!byKey.has(host.key)) byKey.set(host.key, host)
+  return [...byKey.values()]
+}
+
 function notify<T>(listeners: ReadonlySet<(value: T) => void>, value: T): void {
   for (const listener of [...listeners]) {
     try {
@@ -192,9 +202,10 @@ export class WorktreeCIStatusDetector {
         remoteCommand: worktree.remoteCommand,
         gh: this.ghFor(worktree),
       }
-      // The login resolves before the token is taken: a slow first `gh api user` would otherwise let
-      // a poll started meanwhile supersede this recheck.
-      await this.resolveLogin({ key: loginHostKey(item.gh, item.remoteCommand), gh: item.gh, remoteCommand: item.remoteCommand, path: item.path })
+      // A login that can be found lands before the result, so a manual re-read on a cold host does not
+      // publish a poll the row cannot yet tell is mine. The token is taken after that wait, so a poll started during
+      // it does not supersede this recheck.
+      await this.resolveLogin(hostOf(item))
       const token = ++this.generation
       this.lastReadByID.set(item.id, this.now())
       const poll = await this.safeRead(item)
@@ -223,13 +234,16 @@ export class WorktreeCIStatusDetector {
   }
 
   private async performRead(items: readonly CIPollItem[]): Promise<void> {
-    // Taken at call time, before the login await, so tokens order by call and not by completion.
+    // Taken at call time, before any await, so tokens order by call and not by completion.
     const token = ++this.generation
     // Stamped at dispatch, unlike discovery's stamp: the per-worktree guard already stops a slow read
     // clobbering, and this stamp only stops a duplicate immediate read.
     const at = this.now()
     for (const item of items) this.lastReadByID.set(item.id, at)
-    await this.resolveLogins(this.hosts)
+    // Not awaited: nothing a read produces needs the login, since approval is reduced at render time,
+    // and a host that cannot authenticate must not hold back every tick's read. Only the hosts read
+    // here: a failing host with nothing open would otherwise run `gh api user` on every tick.
+    void this.resolveLogins(uniqueHosts(items.map(hostOf)))
     const results = await Promise.all(items.map(async (item) => [item.id, await this.safeRead(item)] as const))
     const computed: Record<string, WorktreeCIPoll> = {}
     for (const [id, poll] of results) {
