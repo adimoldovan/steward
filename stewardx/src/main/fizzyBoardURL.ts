@@ -8,7 +8,7 @@ import type { RunCliOptions } from './cli.ts'
  * `fizzy board show <id>` and hands stdout to the parser, which collapses `success: false` and
  * malformed bytes to `null`.
  *
- * F6 (fix round 1): a launch failure lands on `null` anyway, since stdout is empty — but a timed-out
+ * A launch failure lands on `null` anyway, since stdout is empty — but a timed-out
  * run can have captured a complete, valid envelope on stdout before the kill, and the parser alone
  * can't tell that apart from a clean run. Survey §3: any non-completed run is `nil`, whatever bytes
  * it produced, so timeout/launch-failure is checked here, before the parse, not left to the parser.

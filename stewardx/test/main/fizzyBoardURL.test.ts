@@ -59,10 +59,10 @@ describe('readFizzyBoardURL', () => {
     vi.useRealTimers()
   })
 
-  // F6: a timed-out run can have captured a complete, valid envelope on stdout before the kill —
+  // A timed-out run can have captured a complete, valid envelope on stdout before the kill —
   // the fixture must carry one, or this proves nothing about the new timeout check (a launch
   // failure already returns null for the unrelated reason that stdout is empty).
-  it('F6: returns null on a timeout even though stdout captured a complete, valid envelope first', async () => {
+  it('returns null on a timeout even though stdout captured a complete, valid envelope first', async () => {
     vi.useFakeTimers()
     const { spawn, child } = fakeSpawn()
     const result = readFizzyBoardURL('board1', CWD, 'fizzy', { spawn })
