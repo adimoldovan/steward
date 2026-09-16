@@ -45,6 +45,8 @@ const SANDBOX_ENV = {
 // which the shell reads as a real redirection — confirmed by running this oracle without `cwd`
 // set: it wrote files into the repo root named after the corrupted trailing script text. Every
 // spawn below runs from a throwaway directory so that redirection lands there, not in the repo.
+// No corpus value carries a `/`, so a corrupted one cannot name a path outside that directory
+// either. Adding `/` to the alphabet would give up that second half of the containment.
 const sandboxCwd = mkdtempSync(join(tmpdir(), 'stewardx-shell-quoting-oracle-'))
 afterAll(() => rmSync(sandboxCwd, { recursive: true, force: true }))
 
