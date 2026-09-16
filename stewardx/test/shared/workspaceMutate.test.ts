@@ -159,6 +159,14 @@ describe('validateMutation — setWorkspaceSettings', () => {
     }
   })
 
+  it('rejects a settings object whose ghCommand is not a string or null', () => {
+    const valid = { claudeCommand: null, remoteCommand: null, ghCommand: 'ghe', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' }
+    expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: valid })).not.toBeNull()
+    for (const ghCommand of [7, undefined, ['gh']]) {
+      expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: { ...valid, ghCommand } })).toBeNull()
+    }
+  })
+
   it('rejects a non-object settings payload', () => {
     expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: null })).toBeNull()
   })
