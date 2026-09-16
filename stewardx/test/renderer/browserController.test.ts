@@ -276,7 +276,7 @@ describe('BrowserController user agent and viewport', () => {
 describe('syncPullRequestBrowser', () => {
   it('only seeds the address before the first load', () => {
     const { c, guests } = controller()
-    expect(syncPullRequestBrowser(c, null, 'https://github.com/o/r/pull/1')).toBeNull()
+    syncPullRequestBrowser(c, null, 'https://github.com/o/r/pull/1')
     expect(c.urlString).toBe('https://github.com/o/r/pull/1')
     expect(guests).toHaveLength(0)
   })
@@ -291,12 +291,15 @@ describe('syncPullRequestBrowser', () => {
   it('does nothing for an unchanged PR', () => {
     const { c, guests } = controller('https://github.com/o/r/pull/1')
     c.loadInitialIfNeeded()
-    expect(syncPullRequestBrowser(c, 'https://github.com/o/r/pull/1', 'https://github.com/o/r/pull/1')).toBeNull()
+    syncPullRequestBrowser(c, 'https://github.com/o/r/pull/1', 'https://github.com/o/r/pull/1')
     expect(guests[0]!.calls).toHaveLength(1)
   })
 
-  it('asks to leave when the PR goes away', () => {
-    const { c } = controller()
-    expect(syncPullRequestBrowser(c, 'https://github.com/o/r/pull/1', null)).toBe('leave')
+  it('leaves the page alone when the PR goes away', () => {
+    const { c, guests } = controller('https://github.com/o/r/pull/1')
+    c.loadInitialIfNeeded()
+    syncPullRequestBrowser(c, 'https://github.com/o/r/pull/1', null)
+    expect(c.urlString).toBe('https://github.com/o/r/pull/1')
+    expect(guests[0]!.calls).toHaveLength(1)
   })
 })

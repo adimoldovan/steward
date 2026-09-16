@@ -574,9 +574,7 @@ export class FileViewerView implements View {
     const next = map[workspace.id]?.url ?? null
     const previous = this.pullRequestURL
     this.pullRequestURL = next
-    const outcome = syncPullRequestBrowser(this.browserSession(workspace.id).pullRequest.controller, previous, next)
-    // Back to the files, not to the Browser: the PR chip is gone, and nothing could re-select it.
-    if (outcome === 'leave' && this.special === 'pullRequest') this.special = null
+    syncPullRequestBrowser(this.browserSession(workspace.id).pullRequest.controller, previous, next)
     this.render()
   }
 
@@ -896,6 +894,7 @@ export class FileViewerView implements View {
 
   private renderSpecial(): void {
     const workspaceID = this.workspace?.id ?? null
+    // The PR went away while its view showed: back to the files, not to the Browser.
     if (this.special === 'pullRequest' && this.pullRequestURL === null) this.special = null
     this.pullRequestChip.classList.toggle('special-tab--active', this.special === 'pullRequest')
     this.browserChip.classList.toggle('special-tab--active', this.special === 'browser')

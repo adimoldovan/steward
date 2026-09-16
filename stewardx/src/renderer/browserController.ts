@@ -306,17 +306,11 @@ export class BrowserController implements GuestEvents {
 
 /**
  * `syncPullRequestBrowser` (`FileViewerView.swift:264-274`), run on each push of the PR map. An unchanged
- * URL does nothing. A PR gone asks the caller to leave the PR view if it is showing. Before the view's first
- * load a new URL only seeds the address; after it, the new URL navigates.
+ * URL, or a PR gone, does nothing here — leaving the view is the viewer's. Before the view's first load a
+ * new URL only seeds the address; after it, the new URL navigates.
  */
-export function syncPullRequestBrowser(
-  controller: BrowserController,
-  previous: string | null,
-  next: string | null,
-): 'leave' | null {
-  if (next === previous) return null
-  if (next === null) return 'leave'
+export function syncPullRequestBrowser(controller: BrowserController, previous: string | null, next: string | null): void {
+  if (next === previous || next === null) return
   if (controller.hasLoadedInitial) controller.load(next)
   else controller.updateDefaultURLIfUnloaded(next)
-  return null
 }
