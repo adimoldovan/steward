@@ -24,7 +24,7 @@ function timeoutMessage(timeoutMs: number): string {
 }
 
 /** The first line that isn't all whitespace, trimmed — `null` when stderr is blank or whitespace-only. */
-function firstNonEmptyLine(text: string): string | null {
+export function firstNonEmptyLine(text: string): string | null {
   for (const line of text.split('\n')) {
     const trimmed = line.trim()
     if (trimmed !== '') return trimmed
