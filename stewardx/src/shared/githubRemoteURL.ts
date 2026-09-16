@@ -67,3 +67,13 @@ export function parse(remote: string): GitHubRemote | null {
 function hasWhitespaceOrControl(value: string): boolean {
   return /[\s\x00-\x1f\x7f]/.test(value)
 }
+
+/**
+ * P7-R32: the repo's web base URL — always `https`, whatever scheme the remote itself carried, the
+ * guarantee `parse`'s `URL` result used to carry in the Swift (this module's own doc comment, and
+ * survey §1). Small and pure so "open in browser" (a later task) needs nothing more than this plus
+ * `parse`.
+ */
+export function toWebURL(remote: GitHubRemote): string {
+  return `https://${remote.host}/${remote.owner}/${remote.repo}`
+}

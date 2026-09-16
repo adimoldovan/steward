@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parse } from '../../src/shared/githubRemoteURL.ts'
+import { parse, toWebURL } from '../../src/shared/githubRemoteURL.ts'
 
 describe('parse — accepted forms', () => {
   it.each([
@@ -58,5 +58,21 @@ describe('parse — rejected forms', () => {
     ['git@github.com:owner/re po.git', 'F3: a space in the repo'],
   ])('%s (%s)', (input) => {
     expect(parse(input)).toBeNull()
+  })
+})
+
+describe('toWebURL — P7-R32', () => {
+  it('builds https://host/owner/repo from parsed components', () => {
+    expect(toWebURL({ host: 'github.com', owner: 'adimoldovan', repo: 'steward' })).toBe('https://github.com/adimoldovan/steward')
+  })
+
+  it('is always https regardless of what the remote itself carried — parse already dropped the scheme', () => {
+    const fromSSH = parse('ssh://git@github.com:22/adimoldovan/steward.git')
+    expect(fromSSH).not.toBeNull()
+    expect(toWebURL(fromSSH!)).toBe('https://github.com/adimoldovan/steward')
+  })
+
+  it('keeps an enterprise host as-is', () => {
+    expect(toWebURL({ host: 'github.example.com', owner: 'team', repo: 'project' })).toBe('https://github.example.com/team/project')
   })
 })
