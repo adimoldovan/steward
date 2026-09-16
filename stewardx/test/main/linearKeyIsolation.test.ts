@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 /**
  * P7-R6, gate 1 — Linear's API key cannot reach a spawned process, a log or the disk, and cannot
@@ -17,11 +17,14 @@ import { describe, expect, it } from 'vitest'
  *    one file is the only place the key may be written. The walk stops at the store.
  * 4. The store and the lookup export exactly the values named below, with no default export, no
  *    `export { … }` and no `export *`. A new export — an object wrapping `readLinearKey`, say — fails
- *    here until it is added, in a diff a reviewer sees.
+ *    here until it is added, in a diff a reviewer sees. The line scan reads source; the loaded
+ *    module's keys are compared too, because a scan cannot see `export const a = 1, b = …`.
  * 5. Only `main/linearLookup.ts` imports `readLinearKey`. No module imports the store as a
  *    namespace, as a default or dynamically, and no module re-exports from it — so the rule holds
  *    whatever the function is renamed to on the way.
- * 6. Every source module named `linear*` is on the list below, and every listed module exists — so a
+ * 6. No Linear module has an `import()` or `require()` whose specifier is not a literal — a computed
+ *    path is one the closure in rule 1 cannot follow.
+ * 7. Every source module named `linear*` is on the list below, and every listed module exists — so a
  *    rename or a new Linear module cannot slip past the check or leave it guarding nothing.
  *
  * Proven by violation, each run red and then removed:
@@ -39,8 +42,13 @@ import { describe, expect, it } from 'vitest'
  *   `export { readLinearKey as storedKey } from './linearKeyStore.ts'` with a throwaway module
  *   importing `storedKey`; throwaway modules doing `import * as store`, a dynamic
  *   `import('./linearKeyStore.ts')`, and `export * from './linearKeyStore.ts'`.
- * - rule 6: a throwaway `main/linearShim.ts`, and a list entry naming a module that does not exist.
+ * - rule 4, loaded keys: the store's `LINEAR_KEY_FILE` line gaining a second declarator,
+ *   `peekKey = (o) => readLinearKey(o)`, with a throwaway module importing `peekKey`.
+ * - rule 6: `shared/linearKey.ts` adding ``import(`${dir}/cli.ts`)``.
+ * - rule 7: a throwaway `main/linearShim.ts`, and a list entry naming a module that does not exist.
  */
+
+vi.mock('electron', () => ({ safeStorage: {} }))
 
 const SOURCE_ROOT = join(import.meta.dirname, '..', '..', 'src')
 
@@ -211,6 +219,16 @@ describe('Linear key isolation (P7-R6)', () => {
       expect(other, module).toEqual([])
       expect(values, module).toEqual([...expected].sort())
     }
+    for (const [module, expected] of PINNED_EXPORTS) {
+      const loaded = await import(join(SOURCE_ROOT, module))
+      expect(Object.keys(loaded).sort(), `${module} at run time`).toEqual([...expected].sort())
+    }
+  })
+
+  it('keeps every Linear module from importing a computed path', async () => {
+    const sources = await shippedSources()
+    const computed = /\b(?:import|require)\s*\(\s*(?!(?:'[^'\n]*'|"[^"\n]*"|`[^`$\n]*`)\s*\))/
+    expect(LINEAR_MODULES.filter((module) => computed.test(sources.get(module)!))).toEqual([])
   })
 
   it('lets only the lookup import readLinearKey, and nothing re-export or wrap the store', async () => {
