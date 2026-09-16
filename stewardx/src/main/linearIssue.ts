@@ -9,7 +9,7 @@ import { buildLinearIssueRequest, LINEAR_REQUEST_TIMEOUT_MS } from '../shared/li
  * Node's global `fetch` and maps the four outcomes to the reader's exact strings.
  *
  * Does not import `src/main/cli.ts` — the key only ever goes out over `fetch`, never through a
- * spawned process (§12 trap 8), and Task 7's structural check enforces that this stays true.
+ * spawned process (§12 trap 8), and a structural check elsewhere enforces that this stays true.
  */
 
 export type LinearIssueReadResult =

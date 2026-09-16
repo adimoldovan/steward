@@ -29,6 +29,15 @@ describe('buildLinearIssueRequest', () => {
     expect(body.variables.id).toBe('ENG-123')
   })
 
+  it('the parsed body matches a literal object — the query copied out, not compared to the source constant', () => {
+    const request = buildLinearIssueRequest('ENG-123', 'lin_api_key')
+    const body = JSON.parse(request.body) as unknown
+    expect(body).toEqual({
+      query: 'query IssueByID($id: String!) { issue(id: $id) { identifier number title url branchName state { type } } }',
+      variables: { id: 'ENG-123' },
+    })
+  })
+
   it('has a 15 second default timeout constant', () => {
     expect(LINEAR_REQUEST_TIMEOUT_MS).toBe(15_000)
   })

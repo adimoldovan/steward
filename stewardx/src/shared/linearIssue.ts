@@ -48,8 +48,10 @@ function decodeState(raw: unknown): { readonly type: string | null } | null {
 }
 
 /**
- * One issue object. Required: `identifier`, `title` (strings), `number` (a JSON number, rounded —
- * Linear's schema types this `Float!`, so `7.0` must decode as `7`), `url` (a non-empty string).
+ * One issue object. Required: `identifier`, `title` (strings), `number` (a finite JSON number,
+ * rounded — Linear's schema types this `Float!`, so `7.0`/`7.4` must decode as `7`; a value that
+ * overflows to `Infinity`, e.g. `1e400`, is rejected, matching the Swift `Double` decode), `url`
+ * (a non-empty string).
  * `branchName`: absent/null → `null`; present with a wrong type → malformed. Any required field
  * missing or wrong-typed fails the whole object, not just that field.
  */
@@ -58,7 +60,7 @@ export function decodeLinearIssue(raw: unknown): LinearIssue | null {
 
   if (typeof raw.identifier !== 'string') return null
   if (typeof raw.title !== 'string') return null
-  if (typeof raw.number !== 'number') return null
+  if (typeof raw.number !== 'number' || !Number.isFinite(raw.number)) return null
   if (typeof raw.url !== 'string' || raw.url === '') return null
 
   let branchName: string | null = null
@@ -121,6 +123,10 @@ export function parseLinearIssueResponse(body: string): LinearIssueOutcome | nul
   }
   if (!isPlainObject(parsed)) return null
 
+  // P7-R39: non-empty `errors` wins even when `data`/`data.issue` is itself malformed, a deliberate
+  // divergence from the Swift (which decodes the whole response first, so a malformed `data` there
+  // sinks to malformed regardless of `errors`). Linear's own message is more useful than the generic
+  // "couldn't read the response" fallback, and a GraphQL error riding beside partial data is normal.
   const errors = decodeErrors(parsed.errors)
   if (errors === null) return null
   if (errors.length > 0) {

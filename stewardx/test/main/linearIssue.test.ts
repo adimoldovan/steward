@@ -54,6 +54,12 @@ describe('readLinearIssue', () => {
     expect(result).toEqual({ status: 'apiError', message: 'not authorized' })
   })
 
+  it('falls back to the generic API-error message when the error has none', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(fakeResponse(JSON.stringify({ errors: [{}] })))
+    const result = await readLinearIssue('ENG-1', 'lin_key', fetchFn)
+    expect(result).toEqual({ status: 'apiError', message: 'Linear returned an error.' })
+  })
+
   it('reports unavailable when fetch throws, including an abort', async () => {
     const fetchFn = vi.fn().mockRejectedValue(new DOMException('The operation was aborted.', 'AbortError'))
     const result = await readLinearIssue('ENG-1', 'lin_key', fetchFn)

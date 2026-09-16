@@ -40,6 +40,19 @@ describe('parseLinearIssueResponse', () => {
     })
   })
 
+  it('rounds a non-whole float, not just a x.0 one', () => {
+    const issue = { ...GOOD_ISSUE_JSON, number: 7.4 }
+    const outcome = parseLinearIssueResponse(body({ data: { issue } }))
+    expect(outcome).toEqual({ kind: 'issue', issue: { ...GOOD_ISSUE, number: 7 } })
+  })
+
+  it('rejects a number that overflows to Infinity', () => {
+    // JSON.stringify can't produce this literal (Infinity serializes to "null"), so the body is hand-written.
+    const raw =
+      '{"data":{"issue":{"identifier":"ENG-123","title":"T","number":1e400,"url":"https://x","branchName":null,"state":null}}}'
+    expect(parseLinearIssueResponse(raw)).toBeNull()
+  })
+
   it('rejects a string number', () => {
     const issue = { ...GOOD_ISSUE_JSON, number: '123' }
     expect(parseLinearIssueResponse(body({ data: { issue } }))).toBeNull()
@@ -60,11 +73,24 @@ describe('parseLinearIssueResponse', () => {
 
   it('falls back to the generic message when the first error has none', () => {
     const outcome = parseLinearIssueResponse(body({ errors: [{}] }))
+    expect(outcome).toEqual({ kind: 'apiError', message: 'Linear returned an error.' })
+  })
+
+  it('uses the first entry, even when a later entry has a message the first one lacks', () => {
+    const outcome = parseLinearIssueResponse(body({ errors: [{}, { message: 'second' }] }))
     expect(outcome).toEqual({ kind: 'apiError', message: LINEAR_GENERIC_API_ERROR_MESSAGE })
   })
 
   it('errors take precedence over data, even when data.issue is a valid issue', () => {
     const outcome = parseLinearIssueResponse(body({ errors: [{ message: 'boom' }], data: { issue: GOOD_ISSUE_JSON } }))
+    expect(outcome).toEqual({ kind: 'apiError', message: 'boom' })
+  })
+
+  // P7-R39: errors win over data even when data.issue is itself malformed (missing required
+  // fields here), not just when it's a valid issue — checking errors before touching data at all
+  // means a malformed data.issue never gets a chance to sink the response instead.
+  it('errors take precedence even when data.issue is malformed', () => {
+    const outcome = parseLinearIssueResponse(body({ errors: [{ message: 'boom' }], data: { issue: { identifier: 'ENG-1' } } }))
     expect(outcome).toEqual({ kind: 'apiError', message: 'boom' })
   })
 
@@ -80,6 +106,11 @@ describe('parseLinearIssueResponse', () => {
 
   it('non-JSON bytes return null', () => {
     expect(parseLinearIssueResponse('not json{')).toBeNull()
+  })
+
+  it('a line of noise before an otherwise-valid body returns null — no lenient object-slice fallback', () => {
+    const raw = `a stray line of text\n${body({ data: { issue: GOOD_ISSUE_JSON } })}`
+    expect(parseLinearIssueResponse(raw)).toBeNull()
   })
 
   it('a top-level JSON array returns null', () => {
@@ -110,8 +141,11 @@ describe('parseLinearIssueResponse', () => {
     expect(parseLinearIssueResponse(body({ errors: 42, data: { issue: GOOD_ISSUE_JSON } }))).toBeNull()
   })
 
-  it('an errors entry that is not an object returns null', () => {
-    expect(parseLinearIssueResponse(body({ errors: ['boom'] }))).toBeNull()
+  it('an errors entry that is not an object returns null, even beside a valid data.issue', () => {
+    // Without data, this would also satisfy "data absent → malformed" — pairing it with a valid
+    // issue means only the entry-shape rule can be what rejects it (skipping the entry would yield
+    // the issue instead).
+    expect(parseLinearIssueResponse(body({ errors: ['not an object'], data: { issue: GOOD_ISSUE_JSON } }))).toBeNull()
   })
 
   it('an errors entry whose message is present but not a string sinks the whole response', () => {
