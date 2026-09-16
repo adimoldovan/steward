@@ -585,4 +585,8 @@ describe('worktreeRow — the pull request', () => {
     expect(spinner?.getAttribute('aria-label')).toBe('Checking pull request state…')
     expect(row({ rechecking: false }).querySelector('.sidebar-row-spinner')).toBeNull()
   })
+
+  it('shows one spinner, not two, while a recheck and an archive overlap', () => {
+    expect(row({ rechecking: true, busy: true }).querySelectorAll('.sidebar-row-spinner')).toHaveLength(1)
+  })
 })

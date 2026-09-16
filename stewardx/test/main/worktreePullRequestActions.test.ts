@@ -123,7 +123,8 @@ describe('external:openPullRequest', () => {
   it('opens nothing for an id with no PR, or a payload that is not an id', () => {
     const t = wired({ pullRequests: { w1: pr(1) } })
     t.open('w2')
-    t.open({ url: 'https://evil.example' })
+    // An array stringifies to the id it holds, so only the type check refuses it.
+    t.open(['w1'])
     expect(t.opened).toEqual([])
   })
 })

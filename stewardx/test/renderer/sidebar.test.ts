@@ -2160,8 +2160,29 @@ describe('the worktree row pull request', () => {
     expect(recheckPullRequest).toHaveBeenCalledWith('a1')
     expect(worktreeRowEl(sidebar).querySelector('.sidebar-pr-recheck-spinner')).not.toBeNull()
 
+    // A second pick while the first runs starts nothing, so the first cannot end the second's spinner.
+    worktreeRowEl(sidebar).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }))
+    ;[...document.querySelectorAll('.file-tree-menu__item')]
+      .find((candidate) => candidate.textContent === 'Check PR State')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 30, clientY: 30 }))
+    expect(recheckPullRequest).toHaveBeenCalledOnce()
+
     finish()
     await tick()
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-pr-recheck-spinner')).toBeNull()
+    sidebar.dispose()
+    document.body.replaceChildren()
+  })
+
+  it('ends the recheck spinner when the bridge call rejects', async () => {
+    const sidebar = await open({ recheckPullRequest: () => Promise.reject(new Error('no handler')), branches: () => Promise.resolve({ a1: 'fix' }) })
+    document.body.append(sidebar.el)
+    worktreeRowEl(sidebar).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }))
+    ;[...document.querySelectorAll('.file-tree-menu__item')]
+      .find((candidate) => candidate.textContent === 'Check PR State')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 30, clientY: 30 }))
+    await tick()
+
     expect(worktreeRowEl(sidebar).querySelector('.sidebar-pr-recheck-spinner')).toBeNull()
     sidebar.dispose()
     document.body.replaceChildren()
