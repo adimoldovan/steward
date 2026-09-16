@@ -326,9 +326,9 @@ export function registerHandlers(
   wireRemoteLists({
     readWorkspaces: readWorkspaceList,
     home: homedir(),
-    readGitHubIssues: (cwd, remoteCommand) => readGitHubIssues(cwd, 'gh', {}, remoteCommand),
-    readGitHubPullRequests: (cwd, filter, remoteCommand) => readGitHubPullRequests(cwd, filter, 'gh', {}, remoteCommand),
-    searchGitHubPullRequests: (cwd, query, remoteCommand) => searchGitHubPullRequests(cwd, query, 'gh', {}, remoteCommand),
+    readGitHubIssues: (cwd, gh, remoteCommand) => readGitHubIssues(cwd, gh, {}, remoteCommand),
+    readGitHubPullRequests: (cwd, filter, gh, remoteCommand) => readGitHubPullRequests(cwd, filter, gh, {}, remoteCommand),
+    searchGitHubPullRequests: (cwd, query, gh, remoteCommand) => searchGitHubPullRequests(cwd, query, gh, {}, remoteCommand),
     readFizzyCards: (boardID, cwd, remoteCommand) => readFizzyCards(boardID, cwd, 'fizzy', {}, remoteCommand),
     readFizzyBoardURL: (boardID, cwd, remoteCommand) => readFizzyBoardURL(boardID, cwd, 'fizzy', {}, remoteCommand),
     repoURL,

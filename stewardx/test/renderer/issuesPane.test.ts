@@ -189,6 +189,10 @@ describe('the source factories', () => {
     )
     expect(issuesSourceFor(workspace({ issueSource: 'fizzy' }), actions()).fetch).toBeNull()
   })
+
+  it("puts the workspace's resolved gh command in the GitHub identity", () => {
+    expect(issuesSourceFor(workspace({ ghCommand: '  ghe ' }), actions()).presentation.identity).toBe('github:/tmp/steward-test:ghe:')
+  })
 })
 
 describe('the count label (P7-R18)', () => {

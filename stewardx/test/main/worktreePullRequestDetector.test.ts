@@ -191,7 +191,17 @@ describe('WorktreePullRequestDetector.refresh — scope', () => {
     const remote = workspace({ id: 'r', parentID: 'repo', path: '~/OrbStack/vm/srv/r', remoteCommand: 'orb -m vm' })
     void h.detector.refresh([remote], { r: 'b' })
     await flush()
-    expect(h.pending[0]!.query).toEqual({ id: 'r', branch: 'b', path: '/Users/me/OrbStack/vm/srv/r', remoteCommand: 'orb -m vm' })
+    expect(h.pending[0]!.query).toEqual({ id: 'r', branch: 'b', path: '/Users/me/OrbStack/vm/srv/r', remoteCommand: 'orb -m vm', gh: 'gh' })
+  })
+
+  it("runs the read with the worktree's resolved gh command, on refresh and on recheck", async () => {
+    const h = harness()
+    const enterprise = workspace({ id: 'e', parentID: 'repo', ghCommand: '  ghe  ' })
+    void h.detector.refresh([enterprise], { e: 'b' })
+    await flush()
+    void h.detector.recheck(enterprise, 'b')
+    await flush()
+    expect(h.pending.map((entry) => entry.query.gh)).toEqual(['ghe', 'ghe'])
   })
 })
 
@@ -434,7 +444,7 @@ describe('readWorktreePullRequest', () => {
 
   it('runs the list command in the worktree path and classifies what comes back', async () => {
     const { spawn, calls, children } = fakeSpawn()
-    const result = readWorktreePullRequest({ id: 'w1', branch: 'feature/x', path: CWD, remoteCommand: null }, 'ghe', { spawn })
+    const result = readWorktreePullRequest({ id: 'w1', branch: 'feature/x', path: CWD, remoteCommand: null, gh: 'ghe' }, { spawn })
     await until(() => children.length === 1)
 
     expect(calls[0]!.args[3]).toBe("ghe pr list --state all --head 'feature/x' --json number,title,url,headRefName,state,author --limit 100")
@@ -446,7 +456,7 @@ describe('readWorktreePullRequest', () => {
 
   it('prefixes the line for a remote worktree', async () => {
     const { spawn, calls, children } = fakeSpawn()
-    const result = readWorktreePullRequest({ id: 'w1', branch: 'b', path: CWD, remoteCommand: 'orb -m vm' }, 'gh', { spawn })
+    const result = readWorktreePullRequest({ id: 'w1', branch: 'b', path: CWD, remoteCommand: 'orb -m vm', gh: 'gh' }, { spawn })
     await until(() => children.length === 1)
     expect(calls[0]!.args[3]!.startsWith('orb -m vm gh pr list ')).toBe(true)
     children[0]!.emit('close', 1)

@@ -3,7 +3,7 @@ import { h, type View } from './dom.ts'
 import { RemoteListPaneView, remoteListRow, type RemoteListCache, type RemoteListSource } from './remoteListPane.ts'
 import { ISSUE_LIST_LIMIT, type IssueLabel } from '../shared/githubIssue.ts'
 import type { RemoteIssue } from '../shared/remoteList.ts'
-import { resolvedIssueSource, type Workspace } from '../shared/workspace.ts'
+import { resolvedGhCommand, resolvedIssueSource, type Workspace } from '../shared/workspace.ts'
 
 /** What a row does, injected so the factories stay testable without the bridge. */
 export interface IssueRowActions {
@@ -38,6 +38,7 @@ export function issueCountLabel(count: number): string {
 const CHECKMARK_EMPTY = 'pass'
 const UNAVAILABLE_ICON = 'report'
 
+/** `gh` feeds the identity only — main resolves its own — so a settings change resets the pane. */
 export function githubIssuesSource(args: SourceArgs & { readonly gh?: string }): IssuesSource {
   const gh = args.gh ?? 'gh'
   const api = window.stewardx.remoteLists
@@ -96,7 +97,7 @@ export function fizzyCardsSource(args: SourceArgs & { readonly boardID: string |
 export function issuesSourceFor(workspace: Workspace, actions: IssueRowActions): IssuesSource {
   const args = { workspaceID: workspace.id, root: workspace.path, remote: workspace.remoteCommand, actions }
   return resolvedIssueSource(workspace) === 'github'
-    ? githubIssuesSource(args)
+    ? githubIssuesSource({ ...args, gh: resolvedGhCommand(workspace) })
     : fizzyCardsSource({ ...args, boardID: workspace.fizzyBoardID })
 }
 

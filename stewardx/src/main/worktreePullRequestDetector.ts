@@ -1,5 +1,5 @@
 import type { BranchMap } from '../shared/worktreeBranches.ts'
-import { expandTilde, isLiveGitWorktree, type Workspace } from '../shared/workspace.ts'
+import { expandTilde, isLiveGitWorktree, resolvedGhCommand, type Workspace } from '../shared/workspace.ts'
 import {
   classifyWorktreePullRequests,
   liveWorktreeIDs,
@@ -24,12 +24,14 @@ export interface PullRequestQuery {
   /** Expanded — the `cwd` `gh` discovers the repo from. */
   readonly path: string
   readonly remoteCommand: string | null
+  /** The workspace's resolved tool word (`resolvedGhCommand`). */
+  readonly gh: string
 }
 
 export type ReadWorktreePullRequest = (query: PullRequestQuery) => Promise<PullRequestRead>
 
-export async function readWorktreePullRequest(query: PullRequestQuery, gh = 'gh', options: RunCliOptions = {}): Promise<PullRequestRead> {
-  const line = workspaceCommandLine(worktreePullRequestListCommand(query.branch, gh), query.remoteCommand, query.path)
+export async function readWorktreePullRequest(query: PullRequestQuery, options: RunCliOptions = {}): Promise<PullRequestRead> {
+  const line = workspaceCommandLine(worktreePullRequestListCommand(query.branch, query.gh), query.remoteCommand, query.path)
   return classifyWorktreePullRequests(await runCli(line, query.path, options))
 }
 
@@ -75,6 +77,7 @@ export class WorktreePullRequestDetector {
         branch: branches[workspace.id]!,
         path: expandTilde(workspace.path, this.home),
         remoteCommand: workspace.remoteCommand,
+        gh: resolvedGhCommand(workspace),
       })
     }
     const currentIDs = liveWorktreeIDs(workspaces)
@@ -106,6 +109,7 @@ export class WorktreePullRequestDetector {
       branch,
       path: expandTilde(worktree.path, this.home),
       remoteCommand: worktree.remoteCommand,
+      gh: resolvedGhCommand(worktree),
     })
     if (token !== this.generation || read.type === 'failed') return
     const next: Record<string, PullRequestMap[string]> = { ...this.current }

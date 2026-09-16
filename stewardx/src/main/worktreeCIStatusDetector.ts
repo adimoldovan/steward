@@ -1,9 +1,8 @@
 import { parseViewerLogin, viewerCommand } from '../shared/githubViewer.ts'
-import { expandTilde, type Workspace } from '../shared/workspace.ts'
+import { expandTilde, resolvedGhCommand, type Workspace } from '../shared/workspace.ts'
 import { workspaceCommandLine, type PullRequestMap } from '../shared/worktreePullRequest.ts'
 import {
   applyPoll,
-  bareGh,
   buildCIPollItems,
   ciPollMapsEqual,
   ciViewCommand,
@@ -14,7 +13,6 @@ import {
   loginHosts,
   type CIPollItem,
   type CIPollMap,
-  type GhCommandFor,
   type LoginHost,
   type WorktreeCIPoll,
 } from '../shared/worktreeCIStatus.ts'
@@ -53,7 +51,6 @@ export interface CIStatusDetectorOptions {
   readonly readLogin?: (host: LoginHost) => Promise<string | null>
   readonly now?: () => number
   readonly scheduler?: PollScheduler
-  readonly ghFor?: GhCommandFor
   readonly freshnessMs?: number
   readonly baseTickMs?: number
   readonly sweepEveryTicks?: number
@@ -114,7 +111,6 @@ export class WorktreeCIStatusDetector {
   private readonly readLogin: (host: LoginHost) => Promise<string | null>
   private readonly now: () => number
   private readonly scheduler: PollScheduler
-  private readonly ghFor: GhCommandFor
   private readonly freshnessMs: number
   private readonly baseTickMs: number
   private readonly sweepEveryTicks: number
@@ -127,7 +123,6 @@ export class WorktreeCIStatusDetector {
     this.readLogin = options.readLogin ?? ((host) => readHostLogin(host))
     this.now = options.now ?? Date.now
     this.scheduler = options.scheduler ?? timerScheduler
-    this.ghFor = options.ghFor ?? bareGh
     this.freshnessMs = options.freshnessMs ?? WORKTREE_SCAN_FRESHNESS_MS
     this.baseTickMs = options.baseTickMs ?? CI_POLL_BASE_TICK_MS
     this.sweepEveryTicks = options.sweepEveryTicks ?? CI_SETTLED_SWEEP_EVERY_TICKS
@@ -154,8 +149,8 @@ export class WorktreeCIStatusDetector {
 
   async refresh(workspaces: readonly Workspace[], pullRequests: PullRequestMap): Promise<void> {
     try {
-      this.items = buildCIPollItems(workspaces, pullRequests, this.home, this.ghFor)
-      this.hosts = loginHosts(workspaces, pullRequests, this.home, this.ghFor)
+      this.items = buildCIPollItems(workspaces, pullRequests, this.home)
+      this.hosts = loginHosts(workspaces, pullRequests, this.home)
       const ids = new Set(this.items.map((item) => item.id))
       this.appliedGeneration = new Map([...this.appliedGeneration].filter(([id]) => ids.has(id)))
       for (const id of [...this.lastReadByID.keys()]) {
@@ -200,7 +195,7 @@ export class WorktreeCIStatusDetector {
         number,
         path: expandTilde(worktree.path, this.home),
         remoteCommand: worktree.remoteCommand,
-        gh: this.ghFor(worktree),
+        gh: resolvedGhCommand(worktree),
       }
       // A login that can be found lands before the result, so a manual re-read on a cold host does not
       // publish a poll the row cannot yet tell is mine. The token is taken after that wait, so a poll started during

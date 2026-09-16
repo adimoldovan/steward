@@ -2,7 +2,7 @@ import { copyToClipboard } from './clipboard.ts'
 import { h, type View } from './dom.ts'
 import { RemoteListPaneView, remoteListRow, type RemoteListCache, type RemoteListSource } from './remoteListPane.ts'
 import { PR_LIST_LIMIT, type GitHubPullRequest, type PullRequestFilter } from '../shared/githubPullRequest.ts'
-import { resolvedPullRequestsFilter, type Workspace } from '../shared/workspace.ts'
+import { resolvedGhCommand, resolvedPullRequestsFilter, type Workspace } from '../shared/workspace.ts'
 import type { WorktreePullRequest } from '../shared/worktreeFlows.ts'
 
 export interface PullRequestRowActions {
@@ -17,6 +17,7 @@ interface PullRequestsSourceArgs {
   readonly root: string
   readonly remote: string | null
   readonly filter: PullRequestFilter
+  /** Part of the identity only, like `root`: a settings change resets the pane. */
   readonly gh?: string
   readonly actions: PullRequestRowActions
 }
@@ -125,6 +126,7 @@ export class PullRequestsPaneView implements View {
         root: workspace.path,
         remote: workspace.remoteCommand,
         filter: resolvedPullRequestsFilter(workspace),
+        gh: resolvedGhCommand(workspace),
         actions: {
           openURL: (url) => window.stewardx.external.openURL(url),
           copy: copyToClipboard,

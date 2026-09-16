@@ -470,8 +470,8 @@ describe('buildCIPollItems', () => {
   })
 
   it('builds one item per open-PR worktree, with its number, expanded path, remote command and gh', () => {
-    const list = [workspace({ id: 'a' }), workspace({ id: 'b', remoteCommand: 'orb -m vm' })]
-    expect(buildCIPollItems(list, { a: pr(1), b: pr(2) }, HOME, (w) => (w.id === 'b' ? 'ghe' : 'gh'))).toEqual([
+    const list = [workspace({ id: 'a' }), workspace({ id: 'b', remoteCommand: 'orb -m vm', ghCommand: ' ghe ' })]
+    expect(buildCIPollItems(list, { a: pr(1), b: pr(2) }, HOME)).toEqual([
       { id: 'a', number: 1, path: '/Users/me/a', remoteCommand: null, gh: 'gh' },
       { id: 'b', number: 2, path: '/Users/me/b', remoteCommand: 'orb -m vm', gh: 'ghe' },
     ])
@@ -497,8 +497,8 @@ describe('loginHosts', () => {
   })
 
   it('separates gh overrides and skips parentless workspaces', () => {
-    const list = [workspace({ id: 'repo', parentID: null }), workspace({ id: 'a' }), workspace({ id: 'b' })]
-    const hosts = loginHosts(list, { repo: pr(9), a: pr(1), b: pr(2) }, HOME, (w) => (w.id === 'b' ? 'ghe' : 'gh'))
+    const list = [workspace({ id: 'repo', parentID: null }), workspace({ id: 'a' }), workspace({ id: 'b', ghCommand: 'ghe' })]
+    const hosts = loginHosts(list, { repo: pr(9), a: pr(1), b: pr(2) }, HOME)
     expect(hosts.map((host) => [host.gh, host.path])).toEqual([
       ['gh', '/Users/me/a'],
       ['ghe', '/Users/me/b'],
@@ -510,6 +510,12 @@ describe('loginHosts', () => {
     const hosts = loginHosts(list, { a: pr(1), b: pr(2) }, HOME)
     expect(hosts.map((host) => host.remoteCommand)).toEqual([null, 'orb -m vm'])
     expect(new Set(hosts.map((host) => host.key)).size).toBe(2)
+  })
+
+  it('separates two workspaces with the same remote that differ only in ghCommand', () => {
+    const list = [workspace({ id: 'a', remoteCommand: 'orb -m vm' }), workspace({ id: 'b', remoteCommand: 'orb -m vm', ghCommand: 'ghe' })]
+    const hosts = loginHosts(list, { a: pr(1), b: pr(2) }, HOME)
+    expect(hosts.map((host) => host.key)).toEqual([loginHostKey('gh', 'orb -m vm'), loginHostKey('ghe', 'orb -m vm')])
   })
 })
 
@@ -613,6 +619,12 @@ describe('viewerLoginFor', () => {
     const logins = { [loginHostKey('gh', null)]: 'me', [loginHostKey('gh', 'orb -m dev-vm')]: 'vm-me' }
     expect(viewerLoginFor(workspace({ id: 'a' }), logins)).toBe('me')
     expect(viewerLoginFor(workspace({ id: 'b', remoteCommand: 'orb -m dev-vm' }), logins)).toBe('vm-me')
+  })
+
+  it("keys on the workspace's resolved gh command, so two remote workspaces differing only in it never share a login", () => {
+    const logins = { [loginHostKey('gh', 'orb -m dev-vm')]: 'vm-me', [loginHostKey('ghe', 'orb -m dev-vm')]: 'vm-enterprise' }
+    expect(viewerLoginFor(workspace({ id: 'a', remoteCommand: 'orb -m dev-vm' }), logins)).toBe('vm-me')
+    expect(viewerLoginFor(workspace({ id: 'b', remoteCommand: 'orb -m dev-vm', ghCommand: ' ghe ' }), logins)).toBe('vm-enterprise')
   })
 
   it('is null while the login for the host is unknown, even when another host has one', () => {

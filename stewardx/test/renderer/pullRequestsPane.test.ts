@@ -306,6 +306,18 @@ describe('PullRequestsPaneView', () => {
     pane.dispose()
   })
 
+  it('resets on a gh command edit under the same id instead of keeping the old list', async () => {
+    bridge.pulls = [pull()]
+    const { pane } = await shown(workspace())
+    expect(pane.el.querySelector('[data-testid="github-pr-76"]')).not.toBeNull()
+    bridge.pulls = []
+    pane.show(workspace({ ghCommand: 'ghe' }))
+    expect(pane.el.querySelector('[data-testid="github-pr-76"]')).toBeNull()
+    await tick()
+    expect(bridge.pullCalls).toEqual([['w1'], ['w1']])
+    pane.dispose()
+  })
+
   it('shows the header browse link to the pulls page', async () => {
     const { pane } = await shown(workspace())
     const browse = pane.el.querySelector<HTMLButtonElement>('.remote-list__browse')!

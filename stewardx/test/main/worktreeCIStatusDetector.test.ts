@@ -365,6 +365,18 @@ describe('WorktreeCIStatusDetector — the per-worktree guard (P7-R10)', () => {
 })
 
 describe('WorktreeCIStatusDetector.recheck', () => {
+  it("reads with the worktree's resolved gh command, on refresh and on recheck", async () => {
+    const h = harness()
+    const enterprise = workspace({ id: 'w1', ghCommand: ' ghe ' })
+    void h.detector.refresh([repo, enterprise], { w1: pr(1) })
+    await flush()
+    void h.detector.recheck(enterprise, 1)
+    await flush()
+    expect(h.reads.map((entry) => entry.item.gh)).toEqual(['ghe', 'ghe'])
+    expect(h.loginReads.map((entry) => entry.host.gh)).toContain('ghe')
+    expect(h.loginReads.map((entry) => entry.host.gh)).not.toContain('gh')
+  })
+
   it('is dropped when a newer read starts while it waits', async () => {
     const h = harness()
     await polling(h, { w1: poll('passed', 'first'), w2: poll('passed', 'first') })

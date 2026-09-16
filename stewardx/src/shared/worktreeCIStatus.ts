@@ -1,6 +1,6 @@
 import { decodeListLenient, parseJsonObjectLenient } from './githubCliResult.ts'
 import type { GhCliOutcome } from './githubCliResult.ts'
-import { expandTilde, isGitBackedWorktree, isLiveGitWorktree, type Workspace } from './workspace.ts'
+import { expandTilde, isGitBackedWorktree, isLiveGitWorktree, resolvedGhCommand, type Workspace } from './workspace.ts'
 import { decodeWorktreePullRequest, type PullRequestMap, type WorktreePullRequest } from './worktreePullRequest.ts'
 
 /**
@@ -248,19 +248,14 @@ export interface CIPollItem {
   readonly gh: string
 }
 
-/** Resolves a workspace's `gh` tool word. Every workspace runs bare `gh` until that setting exists. */
-export type GhCommandFor = (workspace: Workspace) => string
-
-export const bareGh: GhCommandFor = () => 'gh'
-
 /** Live git worktrees whose discovered PR is open, one each, in list order. */
-export function buildCIPollItems(workspaces: readonly Workspace[], pullRequests: PullRequestMap, home: string, ghFor: GhCommandFor = bareGh): CIPollItem[] {
+export function buildCIPollItems(workspaces: readonly Workspace[], pullRequests: PullRequestMap, home: string): CIPollItem[] {
   const items: CIPollItem[] = []
   for (const workspace of workspaces) {
     if (!isLiveGitWorktree(workspace)) continue
     const pr = Object.hasOwn(pullRequests, workspace.id) ? pullRequests[workspace.id]! : null
     if (pr === null || pr.state !== 'OPEN') continue
-    items.push({ id: workspace.id, number: pr.number, path: expandTilde(workspace.path, home), remoteCommand: workspace.remoteCommand, gh: ghFor(workspace) })
+    items.push({ id: workspace.id, number: pr.number, path: expandTilde(workspace.path, home), remoteCommand: workspace.remoteCommand, gh: resolvedGhCommand(workspace) })
   }
   return items
 }
@@ -284,12 +279,12 @@ export function loginHostKey(gh: string, remoteCommand: string | null): string {
  * path with the strongest evidence of still existing. Wider than the poll items: archived worktrees
  * and settled PRs count, because the row hides my own author on those too.
  */
-export function loginHosts(workspaces: readonly Workspace[], pullRequests: PullRequestMap, home: string, ghFor: GhCommandFor = bareGh): LoginHost[] {
+export function loginHosts(workspaces: readonly Workspace[], pullRequests: PullRequestMap, home: string): LoginHost[] {
   const withPR = workspaces.filter((workspace) => isGitBackedWorktree(workspace) && Object.hasOwn(pullRequests, workspace.id))
   const ordered = [...withPR.filter((workspace) => pullRequests[workspace.id]!.state === 'OPEN'), ...withPR]
   const hosts = new Map<string, LoginHost>()
   for (const workspace of ordered) {
-    const gh = ghFor(workspace)
+    const gh = resolvedGhCommand(workspace)
     const key = loginHostKey(gh, workspace.remoteCommand)
     if (!hosts.has(key)) hosts.set(key, { key, gh, remoteCommand: workspace.remoteCommand, path: expandTilde(workspace.path, home) })
   }
@@ -352,7 +347,7 @@ export type ViewerLoginMap = Readonly<Record<string, string>>
 
 /** `null` while the login for the workspace's host is unknown. Keyed exactly as the detector keys it. */
 export function viewerLoginFor(workspace: Workspace, logins: ViewerLoginMap): string | null {
-  const key = loginHostKey(bareGh(workspace), workspace.remoteCommand)
+  const key = loginHostKey(resolvedGhCommand(workspace), workspace.remoteCommand)
   return Object.hasOwn(logins, key) ? logins[key]! : null
 }
 

@@ -9,7 +9,13 @@ import {
   type RemoteIssue,
   type RemoteListRead,
 } from '../shared/remoteList.ts'
-import { expandTilde, resolvedIssueSource, resolvedPullRequestsFilter, type Workspace } from '../shared/workspace.ts'
+import {
+  expandTilde,
+  resolvedGhCommand,
+  resolvedIssueSource,
+  resolvedPullRequestsFilter,
+  type Workspace,
+} from '../shared/workspace.ts'
 import { httpsURL } from './worktreePullRequestActions.ts'
 
 const WORKSPACE_UNREADABLE = "Couldn't read this workspace's settings."
@@ -19,16 +25,19 @@ export interface RemoteListsWiring {
   /** The list as each read runs, or `null` when it could not be read. */
   readWorkspaces(): Promise<readonly Workspace[] | null>
   readonly home: string
-  readGitHubIssues(cwd: string, remoteCommand: string | null): Promise<GithubReadResult<readonly GitHubIssue[]>>
+  /** `gh` is the workspace's resolved tool word (`resolvedGhCommand`), never the bare default. */
+  readGitHubIssues(cwd: string, gh: string, remoteCommand: string | null): Promise<GithubReadResult<readonly GitHubIssue[]>>
   readGitHubPullRequests(
     cwd: string,
     filter: PullRequestFilter,
+    gh: string,
     remoteCommand: string | null,
   ): Promise<GithubReadResult<readonly GitHubPullRequest[]>>
   /** The New Worktree sheet's search; `query` is the user's text, untrimmed by main. */
   searchGitHubPullRequests(
     cwd: string,
     query: string,
+    gh: string,
     remoteCommand: string | null,
   ): Promise<GithubReadResult<readonly GitHubPullRequest[]>>
   readFizzyCards(boardID: string, cwd: string, remoteCommand: string | null): Promise<FizzyReadResult>
@@ -42,7 +51,7 @@ export interface RemoteListsWiring {
 
 /**
  * The Issues and Pull Requests panes' main-process half. The renderer sends a workspace id and nothing
- * else: the source, the board, the pull requests filter, the path and the remote prefix all come from the config read here, so a
+ * else: the source, the board, the pull requests filter, the path, the `gh` command and the remote prefix all come from the config read here, so a
  * renderer can never name a directory or a command line to run.
  */
 export function wireRemoteLists(wiring: RemoteListsWiring): void {
@@ -58,7 +67,7 @@ export function wireRemoteLists(wiring: RemoteListsWiring): void {
       if (workspace === null) return { status: 'unavailable', message: WORKSPACE_UNREADABLE }
       const cwd = expandTilde(workspace.path, wiring.home)
       if (resolvedIssueSource(workspace) === 'github') {
-        return issuesFromGitHubRead(await wiring.readGitHubIssues(cwd, workspace.remoteCommand))
+        return issuesFromGitHubRead(await wiring.readGitHubIssues(cwd, resolvedGhCommand(workspace), workspace.remoteCommand))
       }
       if (workspace.fizzyBoardID === null) return { status: 'unavailable', message: NO_FIZZY_BOARD }
       return issuesFromFizzyRead(await wiring.readFizzyCards(workspace.fizzyBoardID, cwd, workspace.remoteCommand))
@@ -89,7 +98,12 @@ export function wireRemoteLists(wiring: RemoteListsWiring): void {
       if (workspace === null) return { status: 'unavailable', message: WORKSPACE_UNREADABLE }
       const cwd = expandTilde(workspace.path, wiring.home)
       return pullRequestsFromGitHubRead(
-        await wiring.readGitHubPullRequests(cwd, resolvedPullRequestsFilter(workspace), workspace.remoteCommand),
+        await wiring.readGitHubPullRequests(
+          cwd,
+          resolvedPullRequestsFilter(workspace),
+          resolvedGhCommand(workspace),
+          workspace.remoteCommand,
+        ),
       )
     } catch {
       return { status: 'unavailable', message: WORKSPACE_UNREADABLE }
@@ -105,7 +119,7 @@ export function wireRemoteLists(wiring: RemoteListsWiring): void {
         if (workspace === null) return { status: 'unavailable', message: WORKSPACE_UNREADABLE }
         if (typeof query !== 'string' || query.trim() === '') return { status: 'ok', items: [] }
         const cwd = expandTilde(workspace.path, wiring.home)
-        return pullRequestsFromGitHubRead(await wiring.searchGitHubPullRequests(cwd, query, workspace.remoteCommand))
+        return pullRequestsFromGitHubRead(await wiring.searchGitHubPullRequests(cwd, query, resolvedGhCommand(workspace), workspace.remoteCommand))
       } catch {
         return { status: 'unavailable', message: WORKSPACE_UNREADABLE }
       }
