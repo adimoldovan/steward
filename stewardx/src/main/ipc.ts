@@ -10,7 +10,7 @@ import type { SessionKey } from '../shared/session.ts'
 import { applyMutationDetailed, validateMutation } from '../shared/workspaceMutate.ts'
 import { confirmRemoveWorkspace } from './confirmRemoveWorkspace.ts'
 import type { MutateOutcome } from '../shared/workspaceMutate.ts'
-import { expandTilde } from '../shared/workspace.ts'
+import { expandTilde, type Workspace } from '../shared/workspace.ts'
 import {
   mutateWorkspacesDetailed,
   onConfigChanged,
@@ -66,6 +66,7 @@ import { SessionManager } from './sessions.ts'
 import { AutoPullCoordinator } from './autoPull.ts'
 import { WorktreeBranchWatcher } from './worktreeBranchWatcher.ts'
 import { WorktreePullRequestDetector, wirePullRequestDetector } from './worktreePullRequestDetector.ts'
+import { WorktreeCIStatusDetector, wireCIStatusDetector } from './worktreeCIStatusDetector.ts'
 import type { BranchMap } from '../shared/worktreeBranches.ts'
 import { registerWorktreeHandlers, runArchivePurge } from './worktrees.ts'
 
@@ -234,13 +235,15 @@ export function registerHandlers(
   ipcMain.handle('workspaces:branches', () => branchWatcher.branches)
   void refreshBranches()
   // Which PR each worktree's branch has. Its triggers and non-triggers live in the wiring.
+  const readWorkspaceList = async (): Promise<Workspace[] | null> => {
+    const result = await readWorkspaces()
+    return result.ok ? result.workspaces : null
+  }
+  const pullRequestDetector = new WorktreePullRequestDetector(homedir())
   const pullRequests = wirePullRequestDetector({
-    detector: new WorktreePullRequestDetector(homedir()),
+    detector: pullRequestDetector,
     branchWatcher,
-    readWorkspaces: async () => {
-      const result = await readWorkspaces()
-      return result.ok ? result.workspaces : null
-    },
+    readWorkspaces: readWorkspaceList,
     onConfigChanged,
     broadcast,
     handle: (channel, handler) => ipcMain.handle(channel, handler),
@@ -288,6 +291,16 @@ export function registerHandlers(
   })
   app.on('browser-window-focus', () => foregroundRefresh.windowFocused())
   app.on('browser-window-blur', () => foregroundRefresh.windowBlurred())
+  // The CI poll for worktrees with an open PR. It starts inactive and goes active on the first
+  // foreground edge; its triggers and non-triggers live in the wiring.
+  wireCIStatusDetector({
+    detector: new WorktreeCIStatusDetector(homedir()),
+    pullRequestDetector,
+    readWorkspaces: readWorkspaceList,
+    onActiveChange: (listener) => foregroundRefresh.onActiveChange(listener),
+    broadcast,
+    handle: (channel, handler) => ipcMain.handle(channel, handler),
+  })
 
   ipcMain.handle('workspaces:mutate', async (_event, payload: unknown): Promise<MutateOutcome> => {
     const mutation = validateMutation(payload)

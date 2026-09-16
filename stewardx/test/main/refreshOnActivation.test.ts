@@ -122,3 +122,45 @@ describe('RefreshOnActivation', () => {
     expect(action).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('RefreshOnActivation.onActiveChange', () => {
+  it('reports true on every inactive→active edge, even one the refresh throttle suppresses, and false when the app backgrounds', () => {
+    const c = clock()
+    const refresher = new RefreshOnActivation(60_000, vi.fn(), immediate, c.now)
+    const edges: boolean[] = []
+    refresher.onActiveChange((active) => edges.push(active))
+
+    refresher.windowFocused()
+    refresher.windowBlurred()
+    c.advance(1_000)
+    refresher.windowFocused()
+
+    expect(edges).toEqual([true, false, true])
+  })
+
+  it('reports nothing for a switch between two of the app\'s own windows, or a blur while already inactive', () => {
+    const queue = deferredQueue()
+    const refresher = new RefreshOnActivation(60_000, vi.fn(), queue.schedule, () => 0)
+    const edges: boolean[] = []
+    refresher.onActiveChange((active) => edges.push(active))
+
+    refresher.windowBlurred()
+    queue.flush()
+    refresher.windowFocused()
+    refresher.windowBlurred()
+    refresher.windowFocused()
+    queue.flush()
+    refresher.windowFocused()
+
+    expect(edges).toEqual([true])
+  })
+
+  it('stops reporting to a listener once it unsubscribes', () => {
+    const refresher = new RefreshOnActivation(60_000, vi.fn(), immediate, () => 0)
+    const edges: boolean[] = []
+    const off = refresher.onActiveChange((active) => edges.push(active))
+    off()
+    refresher.windowFocused()
+    expect(edges).toEqual([])
+  })
+})

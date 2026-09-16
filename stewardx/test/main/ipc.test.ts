@@ -56,13 +56,14 @@ vi.mock('electron', () => ({
 
 // The PR detector's triggers that `ipc.ts` itself calls are recorded here and never passed through, so
 // no test in this file can reach a real `gh`. The rest of the wiring runs as shipped.
-const pullRequestTriggers = vi.hoisted(() => ({ refreshes: 0, settingsChanges: [] as string[][] }))
+const pullRequestTriggers = vi.hoisted(() => ({ refreshes: 0, settingsChanges: [] as string[][], detector: null as unknown }))
 
 vi.mock('../../src/main/worktreePullRequestDetector.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/main/worktreePullRequestDetector.ts')>()
   return {
     ...actual,
     wirePullRequestDetector: (wiring: Parameters<typeof actual.wirePullRequestDetector>[0]) => {
+      pullRequestTriggers.detector = wiring.detector
       actual.wirePullRequestDetector(wiring)
       return {
         refresh: async () => {
@@ -72,6 +73,28 @@ vi.mock('../../src/main/worktreePullRequestDetector.ts', async (importOriginal) 
           pullRequestTriggers.settingsChanges.push([...changedIDs])
         },
       }
+    },
+  }
+})
+
+// The CI poll's wiring runs as shipped, except that its detector never refreshes (so it never reads)
+// and records each active edge it is handed before passing it on.
+const ciWiring = vi.hoisted(() => ({ pullRequestDetector: null as unknown, actives: [] as boolean[] }))
+
+vi.mock('../../src/main/worktreeCIStatusDetector.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/main/worktreeCIStatusDetector.ts')>()
+  return {
+    ...actual,
+    wireCIStatusDetector: (wiring: Parameters<typeof actual.wireCIStatusDetector>[0]) => {
+      ciWiring.pullRequestDetector = wiring.pullRequestDetector
+      const { detector } = wiring
+      detector.refresh = async () => undefined
+      const setActive = detector.setActive.bind(detector)
+      detector.setActive = (active) => {
+        ciWiring.actives.push(active)
+        return setActive(active)
+      }
+      actual.wireCIStatusDetector(wiring)
     },
   }
 })
@@ -110,6 +133,7 @@ beforeEach(async () => {
   sentEvents.length = 0
   pullRequestTriggers.refreshes = 0
   pullRequestTriggers.settingsChanges.length = 0
+  ciWiring.actives.length = 0
   registerHandlers()
 })
 
@@ -1110,5 +1134,26 @@ describe('the pull-request detector triggers', () => {
 describe('workspaces:pullRequests', () => {
   it('is registered, and answers an empty map before any worktree has been read', async () => {
     expect(await handlers.get('workspaces:pullRequests')!({})).toEqual({})
+  })
+})
+
+describe('the CI poll wiring', () => {
+  it('re-scopes through the same discovery detector the pull-request wiring drives', () => {
+    expect(ciWiring.pullRequestDetector).not.toBeNull()
+    expect(ciWiring.pullRequestDetector).toBe(pullRequestTriggers.detector)
+  })
+
+  it('goes active on a foreground return and inactive when the app backgrounds, through the merged refresher', async () => {
+    expect(ciWiring.actives).toEqual([])
+    fireApp('browser-window-focus')
+    expect(ciWiring.actives).toEqual([true])
+    fireApp('browser-window-blur')
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(ciWiring.actives).toEqual([true, false])
+  })
+
+  it('answers the poll map and the login map, empty before anything was read', async () => {
+    expect(await handlers.get('workspaces:ciPolls')!({})).toEqual({})
+    expect(await handlers.get('workspaces:viewerLogins')!({})).toEqual({})
   })
 })

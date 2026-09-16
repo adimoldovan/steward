@@ -108,6 +108,7 @@ describe('reduceCIStatus — precedence', () => {
 describe('reduceCIStatus — GitHub Actions only', () => {
   it('ignores a legacy StatusContext', () => {
     expect(reduce([{ __typename: 'StatusContext', context: 'travis', state: 'FAILURE' }])).toBeNull()
+    expect(reduce([run({ __typename: 'StatusContext', conclusion: 'FAILURE' })])).toBeNull()
   })
 
   it('ignores a check run with no workflow name', () => {

@@ -19,6 +19,7 @@ export class RefreshOnActivation {
   private focusedCount = 0
   private inactive = true
   private lastRefresh: number | null = null
+  private readonly activeListeners = new Set<(active: boolean) => void>()
 
   constructor(
     private readonly minIntervalMs: number,
@@ -27,10 +28,20 @@ export class RefreshOnActivation {
     private readonly now: () => number = Date.now,
   ) {}
 
+  /**
+   * The app's active state on each edge, unthrottled: `true` on inactive→active, `false` when the
+   * deferred blur check marks the app inactive. For a consumer that must stop work in the background.
+   */
+  onActiveChange(listener: (active: boolean) => void): () => void {
+    this.activeListeners.add(listener)
+    return () => this.activeListeners.delete(listener)
+  }
+
   windowFocused(): void {
     this.focusedCount += 1
     if (!this.inactive) return
     this.inactive = false
+    this.notifyActive(true)
     this.maybeRefresh()
   }
 
@@ -38,8 +49,14 @@ export class RefreshOnActivation {
     this.focusedCount = Math.max(0, this.focusedCount - 1)
     // Deferred: a same-app focus event for the window taking over may still be in flight.
     this.schedule(() => {
-      if (this.focusedCount === 0) this.inactive = true
+      if (this.focusedCount !== 0 || this.inactive) return
+      this.inactive = true
+      this.notifyActive(false)
     })
+  }
+
+  private notifyActive(active: boolean): void {
+    for (const listener of [...this.activeListeners]) listener(active)
   }
 
   private maybeRefresh(): void {
