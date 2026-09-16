@@ -65,6 +65,7 @@ import { RefreshOnActivation } from './refreshOnActivation.ts'
 import { SessionManager } from './sessions.ts'
 import { AutoPullCoordinator } from './autoPull.ts'
 import { WorktreeBranchWatcher } from './worktreeBranchWatcher.ts'
+import { WorktreePullRequestDetector, wirePullRequestDetector } from './worktreePullRequestDetector.ts'
 import type { BranchMap } from '../shared/worktreeBranches.ts'
 import { registerWorktreeHandlers, runArchivePurge } from './worktrees.ts'
 
@@ -232,6 +233,18 @@ export function registerHandlers(
   branchWatcher.onChange((map: BranchMap) => broadcast('branches:changed', map))
   ipcMain.handle('workspaces:branches', () => branchWatcher.branches)
   void refreshBranches()
+  // Which PR each worktree's branch has. Its triggers and non-triggers live in the wiring.
+  const pullRequests = wirePullRequestDetector({
+    detector: new WorktreePullRequestDetector(homedir()),
+    branchWatcher,
+    readWorkspaces: async () => {
+      const result = await readWorkspaces()
+      return result.ok ? result.workspaces : null
+    },
+    onConfigChanged,
+    broadcast,
+    handle: (channel, handler) => ipcMain.handle(channel, handler),
+  })
   // The worktree flows' main-process half — the deps object, and the channels plus the push that
   // put it on the bus. Ships no UI; see `worktrees.ts`. Registered *above* the foreground refresher
   // below because that one purges through the handle this returns.
@@ -268,6 +281,7 @@ export function registerHandlers(
   // 60s throttle is irrelevant against a 7-day retention (P6-R39).
   const foregroundRefresh = new RefreshOnActivation(60_000, () => {
     void refreshBranches()
+    void pullRequests.refresh()
     broadcast('activity:refresh')
     void runArchivePurge(worktreeFlows)
     void autoPull.activateLast()
@@ -287,6 +301,7 @@ export function registerHandlers(
     // changed, plus any cascaded worktree children whose resolved remote command changed (task 7b
     // brief §2, f-243): a session already running under the old `claudeCommandLine`/
     // `shellCommandLine` is torn down so the next open rebuilds it.
+    void pullRequests.settingsChanged(result.changedIDs ?? [])
     for (const id of result.changedIDs ?? []) {
       sessions.evictWorkspace(id)
       // The one id (if any) the renderer is currently looking at: left dead, its two panes would

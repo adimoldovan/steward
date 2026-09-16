@@ -1054,3 +1054,9 @@ describe('the archive auto-purge', () => {
     expect(await settleUntil(['parent'])).toEqual(['parent'])
   })
 })
+
+describe('workspaces:pullRequests', () => {
+  it('is registered, and answers an empty map before any worktree has been read', async () => {
+    expect(await handlers.get('workspaces:pullRequests')!({})).toEqual({})
+  })
+})
