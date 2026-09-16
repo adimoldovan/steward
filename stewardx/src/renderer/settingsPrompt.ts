@@ -22,6 +22,8 @@ const PROMPT_HEIGHT_PX = 120
 export interface SettingsPromptValues {
   readonly claudeCommand: string
   readonly remoteCommand: string
+  /** The raw field text; trimming is the caller's, like the other command fields. */
+  readonly ghCommand: string
   /** Always an explicit boolean on commit — the tri-state (absent means on) only ever survives in
    * a config the sheet hasn't saved. */
   readonly autoPullOnActivate: boolean
@@ -162,6 +164,7 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     const values: SettingsPromptValues = {
       claudeCommand: claudeInput.value,
       remoteCommand: remoteInput === null ? options.initial.remoteCommand : remoteInput.value,
+      ghCommand: ghInput.value,
       autoPullOnActivate: autoPullInput.checked,
       commands,
       issuesEnabled: issuesInput.checked,
@@ -192,6 +195,15 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
         onKeydown,
       })
     : null
+  // Shown for every workspace, a plain worktree included, as `WorkspaceSettingsView.swift:127-133` does.
+  const ghInput = h('input', {
+    class: 'settings-prompt__field settings-prompt__field--gh',
+    type: 'text',
+    value: options.initial.ghCommand,
+    placeholder: 'gh',
+    'aria-label': 'gh command',
+    onKeydown,
+  })
   const autoPullInput = h('input', {
     class: 'settings-prompt__checkbox-input',
     type: 'checkbox',
@@ -445,6 +457,13 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
       ...pullRequestsOptions,
     ),
     issuesFooterEl,
+    h('label', { class: 'settings-prompt__label' }, 'GitHub CLI'),
+    ghInput,
+    h(
+      'div',
+      { class: 'settings-prompt__checkbox-footer' },
+      "Command run for this workspace's GitHub issues, pull requests, and PR checkout. Leave blank for the default gh; set an alias like ghe to reach an enterprise GitHub instance.",
+    ),
     h(
       'label',
       { class: 'settings-prompt__checkbox' },

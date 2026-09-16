@@ -442,7 +442,7 @@ describe('ciViewCommand', () => {
 function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
   return {
     name: overrides.id, path: `~/${overrides.id}`, parentID: 'repo', group: null, archivedAt: null, plainWorktree: false,
-    claudeCommand: null, remoteCommand: null, workStatus: null, autoPullOnActivate: null, issuesEnabled: null, issueSource: null, fizzyBoardID: null, pullRequestsEnabled: null, pullRequestsFilter: null, commands: null, ...overrides,
+    claudeCommand: null, remoteCommand: null, ghCommand: null, workStatus: null, autoPullOnActivate: null, issuesEnabled: null, issueSource: null, fizzyBoardID: null, pullRequestsEnabled: null, pullRequestsFilter: null, commands: null, ...overrides,
   }
 }
 

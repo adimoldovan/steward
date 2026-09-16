@@ -19,6 +19,7 @@ function root(id: string, group: string | null = null): Workspace {
     plainWorktree: false,
     claudeCommand: null,
     remoteCommand: null,
+    ghCommand: null,
     workStatus: null,
     autoPullOnActivate: null,
     issuesEnabled: null,

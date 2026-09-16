@@ -73,6 +73,7 @@ function isWorkspaceSettingsPatch(value: unknown): value is WorkspaceSettingsPat
   return (
     isNullableString(candidate.claudeCommand) &&
     isNullableString(candidate.remoteCommand) &&
+    isNullableString(candidate.ghCommand) &&
     typeof candidate.autoPullOnActivate === 'boolean' &&
     typeof candidate.issuesEnabled === 'boolean' &&
     (candidate.issueSource === 'github' || candidate.issueSource === 'fizzy') &&

@@ -28,6 +28,7 @@ function workspace(id = 'w1'): Workspace {
     plainWorktree: false,
     claudeCommand: null,
     remoteCommand: null,
+    ghCommand: null,
     workStatus: null,
     autoPullOnActivate: null,
     issuesEnabled: null,

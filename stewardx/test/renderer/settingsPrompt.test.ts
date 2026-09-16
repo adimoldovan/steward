@@ -24,7 +24,7 @@ function open(
 ): ReturnType<typeof vi.fn> {
   const onCommit = vi.fn()
   openSettingsPrompt(settingsEvent(), {
-    initial: { claudeCommand: '', remoteCommand: '', autoPullOnActivate, commands, pullRequestsFilter: 'mine', ...issues },
+    initial: { claudeCommand: '', remoteCommand: '', ghCommand: '', autoPullOnActivate, commands, pullRequestsFilter: 'mine', ...issues },
     showRemoteCommand: true,
     onCommit,
   })

@@ -38,6 +38,9 @@ export interface Workspace {
   // Absent reads as null; trimmed at decode time, with a whitespace-only value collapsing to
   // null, so a blank edit doesn't change behaviour (survey §7, Workspace.swift:291-294).
   remoteCommand: string | null
+  // Absent reads as null. The CLI run in place of `gh` (e.g. `ghe`), stored as typed — read
+  // `resolvedGhCommand`, which trims and falls back to `gh`.
+  ghCommand: string | null
   // Absent reads as null; no resolver — set only by "Set Status", read directly (Workspace.swift:132).
   workStatus: WorkStatus | null
   // Absent reads as null, distinct from `[]` (a stored empty array survives as present-but-empty).
@@ -134,6 +137,16 @@ export function autoPullsOnActivate(workspace: Workspace): boolean {
   return workspace.autoPullOnActivate ?? true
 }
 
+/**
+ * `Workspace.resolvedGhCommand` (`Workspace.swift:211-215`): trimmed, blank or absent → `gh`, so an
+ * emptied field can't produce a command line with no leading word. A trusted command word, never
+ * quoted where it is interpolated, so a shell alias resolves.
+ */
+export function resolvedGhCommand(workspace: Workspace): string {
+  const trimmed = workspace.ghCommand?.trim() ?? ''
+  return trimmed === '' ? 'gh' : trimmed
+}
+
 /** `issuesEnabled ?? true` (`Workspace.showsIssues`, `Workspace.swift:222`). */
 export function showsIssues(workspace: Workspace): boolean {
   return workspace.issuesEnabled ?? true
@@ -186,10 +199,9 @@ export function isLiveGitWorktree(workspace: Workspace): boolean {
  * present-but-empty `[]` stays `[]` — both decode back to no buttons, but they are different on
  * disk. `remoteCommand` is copied too, since a worktree runs where its repo runs.
  *
- * Steward's `forWorktree` also snapshots `ghCommand`; StewardX has no `ghCommand` field yet
- * (P5-R25, owned by a later phase), so there is nothing to carry here. Whoever adds that field
- * must add its snapshot here too, or a worktree of an enterprise repo will silently point `gh` at
- * the wrong instance.
+ * `ghCommand` is snapshotted verbatim for the same reason: a worktree points at the same repo as its
+ * parent, so an enterprise repo's worktree needs the same `gh` alias or its panes can't reach the
+ * instance at all.
  */
 export function forWorktree(
   id: string,
@@ -199,6 +211,7 @@ export function forWorktree(
   parentID: string,
   commands: WorkspaceCommand[] | null = null,
   remoteCommand: string | null = null,
+  ghCommand: string | null = null,
 ): Workspace {
   return {
     id,
@@ -210,6 +223,7 @@ export function forWorktree(
     plainWorktree: false,
     claudeCommand: null,
     remoteCommand,
+    ghCommand,
     workStatus: null,
     commands,
     autoPullOnActivate: null,
@@ -231,7 +245,8 @@ export function forWorktree(
  *
  * `commands` is copied, same verbatim rule as `forWorktree`. There is deliberately no
  * `remoteCommand`: a remote workspace cannot have plain worktrees at all, since a prefixed
- * command drops the Claude session pinning they depend on.
+ * command drops the Claude session pinning they depend on. No `ghCommand` either: a non-git folder
+ * has no repo for GitHub operations (`Workspace.swift:387`).
  *
  * Steward's `forPlainWorktree` also snapshots `browserURL`; StewardX has no `browserURL` field
  * yet (P5-R25, owned by a later phase). Whoever adds that field must add its snapshot here too.
@@ -254,6 +269,7 @@ export function forPlainWorktree(
     plainWorktree: true,
     claudeCommand: null,
     remoteCommand: null,
+    ghCommand: null,
     workStatus: null,
     commands,
     autoPullOnActivate: null,

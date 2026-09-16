@@ -75,6 +75,7 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     plainWorktree: rawPlainWorktree,
     claudeCommand: rawClaudeCommand,
     remoteCommand: rawRemoteCommand,
+    ghCommand: rawGhCommand,
     workStatus: rawWorkStatus,
     commands: rawCommands,
     autoPullOnActivate: rawAutoPullOnActivate,
@@ -120,6 +121,11 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     return fail(`"${id}" has a non-string "remoteCommand"`)
   }
   const remoteCommand = resolveCommand(typeof rawRemoteCommand === 'string' ? rawRemoteCommand : null)
+
+  if (rawGhCommand !== undefined && rawGhCommand !== null && typeof rawGhCommand !== 'string') {
+    return fail(`"${id}" has a non-string "ghCommand"`)
+  }
+  const ghCommand = typeof rawGhCommand === 'string' ? rawGhCommand : null
 
   if (rawWorkStatus !== undefined && rawWorkStatus !== null && typeof rawWorkStatus !== 'string') {
     return fail(`"${id}" has a non-string "workStatus"`)
@@ -200,6 +206,7 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     plainWorktree,
     claudeCommand,
     remoteCommand,
+    ghCommand,
     workStatus,
     commands,
     autoPullOnActivate,
@@ -277,6 +284,7 @@ type OptionalField =
   | 'plainWorktree'
   | 'claudeCommand'
   | 'remoteCommand'
+  | 'ghCommand'
   | 'workStatus'
   | 'commands'
   | 'autoPullOnActivate'
@@ -294,6 +302,7 @@ const OPTIONAL_FIELD_DEFAULTS: Record<OptionalField, string | number | boolean |
   plainWorktree: false,
   claudeCommand: null,
   remoteCommand: null,
+  ghCommand: null,
   workStatus: null,
   commands: null,
   autoPullOnActivate: null,

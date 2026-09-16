@@ -881,6 +881,7 @@ export class SidebarView implements View {
       initial: {
         claudeCommand: workspace.claudeCommand ?? '',
         remoteCommand: workspace.remoteCommand ?? '',
+        ghCommand: workspace.ghCommand ?? '',
         autoPullOnActivate: autoPullsOnActivate(workspace),
         commands: commandList(workspace),
         issuesEnabled: showsIssues(workspace),
@@ -899,6 +900,7 @@ export class SidebarView implements View {
           settings: {
             claudeCommand: resolvedField(values.claudeCommand),
             remoteCommand: resolvedField(values.remoteCommand),
+            ghCommand: resolvedField(values.ghCommand),
             autoPullOnActivate: values.autoPullOnActivate,
             issuesEnabled: values.issuesEnabled,
             issueSource: values.issueSource,

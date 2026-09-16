@@ -21,6 +21,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     plainWorktree: false,
     claudeCommand: null,
     remoteCommand: null,
+    ghCommand: null,
     workStatus: null,
     autoPullOnActivate: null,
     issuesEnabled: null,
@@ -355,6 +356,24 @@ describe('parseConfig', () => {
     expect(result.error).toContain('non-string "claudeCommand"')
   })
 
+  it('decodes ghCommand as given, and a missing key as null', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "ghCommand": " ghe " }, { "id": "b", "name": "B", "path": "~/b" } ] }',
+      path,
+    )
+    if (!result.ok) throw new Error(result.error)
+    expect(result.document.workspaces[0]?.ghCommand).toBe(' ghe ')
+    expect(result.document.workspaces[1]?.ghCommand).toBeNull()
+  })
+
+  it('fails the whole parse naming the workspace id when ghCommand is present with the wrong type', () => {
+    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "ghCommand": true } ] }', path)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('"a"')
+    expect(result.error).toContain('non-string "ghCommand"')
+  })
+
   // survey §7, Workspace.swift:291-294
   it('trims remoteCommand', () => {
     const result = parseConfig(
@@ -595,6 +614,17 @@ describe('serializeConfig — merge by difference, not by overwrite (P5-R8)', ()
       workspaces: Array<Record<string, unknown>>
     }
     expect(output.workspaces[0]?.remoteCommand).toBe('  orb -m dev  ')
+  })
+
+  it('round-trips ghCommand: written when set, the key dropped when cleared', () => {
+    const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a" } ] }')
+    const set = serializeConfig(document, [workspace({ id: 'a', ghCommand: 'ghe' })])
+    const reparsed = parseOrThrow(set)
+    expect(reparsed.workspaces[0]?.ghCommand).toBe('ghe')
+    const cleared = JSON.parse(serializeConfig(reparsed, [workspace({ id: 'a', ghCommand: null })])) as {
+      workspaces: Array<Record<string, unknown>>
+    }
+    expect(Object.hasOwn(cleared.workspaces[0]!, 'ghCommand')).toBe(false)
   })
 
   // P5-R1: the tri-state must not collapse in either direction on an unchanged save — an absent
@@ -905,7 +935,7 @@ describe('the pull request settings: pullRequestsFilter and the legacy pullReque
   it('a settings save writes the filter in its on-disk spelling and deletes the legacy key', () => {
     const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "pullRequestsEnabled": false } ] }')
     const saved = setWorkspaceSettings(document.workspaces, 'a', {
-      claudeCommand: null, remoteCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github',
+      claudeCommand: null, remoteCommand: null, ghCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github',
       fizzyBoardID: null, pullRequestsFilter: 'noPullRequests',
     })!
     const output = JSON.parse(serializeConfig(document, saved.list)) as { workspaces: Array<Record<string, unknown>> }

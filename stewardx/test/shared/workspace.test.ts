@@ -17,6 +17,7 @@ import {
   isArchived,
   isGitBackedWorktree,
   isLiveGitWorktree,
+  resolvedGhCommand,
   resolvedGroup,
   rootWorkspaces,
   worktreesOf,
@@ -34,6 +35,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     plainWorktree: overrides.plainWorktree ?? false,
     claudeCommand: overrides.claudeCommand ?? null,
     remoteCommand: overrides.remoteCommand ?? null,
+    ghCommand: overrides.ghCommand ?? null,
     workStatus: overrides.workStatus ?? null,
     autoPullOnActivate: overrides.autoPullOnActivate ?? null,
     issuesEnabled: overrides.issuesEnabled ?? null,
@@ -369,6 +371,29 @@ describe('forWorktree', () => {
   it('leaves remoteCommand null when the parent has none', () => {
     expect(forWorktree('id-1', 'fix-bug', '/x', home, 'repo-id').remoteCommand).toBeNull()
   })
+
+  it("snapshots the parent's ghCommand verbatim", () => {
+    expect(forWorktree('id-1', 'fix-bug', '/x', home, 'repo-id', null, null, ' ghe ').ghCommand).toBe(' ghe ')
+  })
+
+  it('leaves ghCommand null when the parent has none', () => {
+    expect(forWorktree('id-1', 'fix-bug', '/x', home, 'repo-id').ghCommand).toBeNull()
+  })
+})
+
+describe('resolvedGhCommand', () => {
+  it('is gh when unset', () => {
+    expect(resolvedGhCommand(workspace({ id: 'a', ghCommand: null }))).toBe('gh')
+  })
+
+  it('is gh when blank or whitespace only', () => {
+    expect(resolvedGhCommand(workspace({ id: 'a', ghCommand: '' }))).toBe('gh')
+    expect(resolvedGhCommand(workspace({ id: 'a', ghCommand: ' \t\n ' }))).toBe('gh')
+  })
+
+  it('trims the spaces around a set value', () => {
+    expect(resolvedGhCommand(workspace({ id: 'a', ghCommand: '  ghe  ' }))).toBe('ghe')
+  })
 })
 
 describe('forPlainWorktree', () => {
@@ -382,10 +407,11 @@ describe('forPlainWorktree', () => {
     )
   })
 
-  it('is a plain worktree with no remoteCommand', () => {
+  it('is a plain worktree with no remoteCommand and no ghCommand', () => {
     const w = forPlainWorktree('id-1', 'second', '~/projects', 'parent-id')
     expect(w.plainWorktree).toBe(true)
     expect(w.remoteCommand).toBeNull()
+    expect(w.ghCommand).toBeNull()
   })
 
   it('copies commands verbatim, null vs [] preserved', () => {

@@ -120,7 +120,7 @@ const NO_ACTIONS = { openURL: () => {}, copy: () => {}, openInWorktree: () => {}
 function sheetWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
     id: 'w1', name: 'steward', path: '~/code/steward', parentID: null, group: null, archivedAt: null, plainWorktree: false,
-    claudeCommand: null, remoteCommand: null, workStatus: null, autoPullOnActivate: null, issuesEnabled: null, issueSource: null,
+    claudeCommand: null, remoteCommand: null, ghCommand: null, workStatus: null, autoPullOnActivate: null, issuesEnabled: null, issueSource: null,
     fizzyBoardID: null, pullRequestsEnabled: null, pullRequestsFilter: null, commands: null, ...overrides,
   }
 }
