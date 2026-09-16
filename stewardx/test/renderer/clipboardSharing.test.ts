@@ -52,6 +52,13 @@ function baseApi(): StewardXApi {
       gitRepos: () => Promise.resolve([]),
       branches: () => Promise.resolve({}),
       onBranchesChanged: () => () => {},
+      pullRequests: () => Promise.resolve({}),
+      onPullRequestsChanged: () => () => {},
+      ciPolls: () => Promise.resolve({}),
+      onCIPollsChanged: () => () => {},
+      viewerLogins: () => Promise.resolve({}),
+      onViewerLoginsChanged: () => () => {},
+      recheckPullRequest: () => Promise.resolve(),
       activated: () => {},
       onAutoPullChanged: () => () => {},
       mutate: () => Promise.resolve({ outcome: 'refused' }),
@@ -134,7 +141,7 @@ function baseApi(): StewardXApi {
       pull: () => Promise.resolve({ ok: true as const }),
       push: () => Promise.resolve({ ok: true as const }),
     },
-    external: { openInVSCode: () => {}, openInITerm: () => {}, openOnGitHub: () => {} },
+    external: { openInVSCode: () => {}, openInITerm: () => {}, openOnGitHub: () => {}, openPullRequest: () => {} },
     activity: { entries: () => Promise.resolve([]), onRefresh: () => () => {} },
   }
 }

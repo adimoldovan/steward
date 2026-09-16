@@ -23,6 +23,15 @@ export interface RowMenuActions {
   readonly openOnGitHub: () => void
   readonly openInVSCode: () => void
   readonly openInITerm: () => void
+  readonly openPullRequest: () => void
+  readonly copyPullRequestLink: () => void
+  readonly checkPullRequestState: () => void
+}
+
+/** What a worktree row's PR items are built from: the PR the row shows, and whether its branch is known. */
+export interface WorktreePullRequestMenu {
+  readonly pullRequestNumber: number | null
+  readonly branchKnown: boolean
 }
 
 /**
@@ -63,8 +72,27 @@ export function workspaceMenuEntries(actions: RowMenuActions, canMutate: boolean
   ]
 }
 
-/** No Group (worktrees are not grouped) and no Remove — a worktree's only way out is Archive. */
-export function worktreeMenuEntries(actions: RowMenuActions, canMutate: boolean, isGitRepo: boolean): MenuEntry[] {
+/**
+ * No Group (worktrees are not grouped) and no Remove — a worktree's only way out is Archive. The PR
+ * items are read-only, so `canMutate` does not gate them: the two link items sit ahead of Open on
+ * GitHub, and Check PR State in a section of its own after the external apps (survey-worktree-pr-ci §6.5).
+ */
+export function worktreeMenuEntries(
+  actions: RowMenuActions,
+  canMutate: boolean,
+  isGitRepo: boolean,
+  pullRequest: WorktreePullRequestMenu,
+): MenuEntry[] {
+  const pullRequestLinks: MenuEntry[] =
+    pullRequest.pullRequestNumber === null
+      ? []
+      : [
+          { label: `Open Pull Request #${pullRequest.pullRequestNumber}`, run: actions.openPullRequest },
+          { label: 'Copy Pull Request Link', run: actions.copyPullRequestLink },
+        ]
+  const checkState: MenuEntry[] = pullRequest.branchKnown
+    ? [{ label: 'Check PR State', run: actions.checkPullRequestState }, 'separator']
+    : []
   const tail: MenuEntry[] = canMutate
     ? [
         'separator',
@@ -78,7 +106,9 @@ export function worktreeMenuEntries(actions: RowMenuActions, canMutate: boolean,
       ]
     : []
   return [
+    ...pullRequestLinks,
     ...externalAppEntries(actions, isGitRepo),
+    ...checkState,
     { label: 'Copy Path', run: actions.copyPath },
     { label: 'Reveal in Finder', run: actions.reveal },
     ...tail,

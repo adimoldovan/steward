@@ -5,6 +5,8 @@ import {
   liveWorktreeIDs,
   mergePullRequestReads,
   parseWorktreePullRequests,
+  pullRequestBadgeLabel,
+  pullRequestMarkdownLink,
   shouldRescan,
   workspaceCommandLine,
   worktreePullRequestListCommand,
@@ -220,5 +222,31 @@ describe('liveWorktreeIDs', () => {
       workspace({ id: 'archived', parentID: 'repo', archivedAt: 1 }),
     ])
     expect([...ids]).toEqual(['live'])
+  })
+})
+
+describe('pullRequestBadgeLabel', () => {
+  it('badgeLabel is nil for open, Merged and Closed for the settled states', () => {
+    expect(pullRequestBadgeLabel('OPEN')).toBeNull()
+    expect(pullRequestBadgeLabel('MERGED')).toBe('Merged')
+    expect(pullRequestBadgeLabel('CLOSED')).toBe('Closed')
+  })
+})
+
+describe('pullRequestMarkdownLink', () => {
+  it('markdownLink names the repo and the number', () => {
+    expect(pullRequestMarkdownLink({ number: 2, url: 'https://github.com/adimoldovan/steward/pull/2' })).toBe(
+      '[steward#2](https://github.com/adimoldovan/steward/pull/2)',
+    )
+  })
+
+  it('markdownLink names the upstream repo of a fork PR, from the URL, not the origin', () => {
+    expect(pullRequestMarkdownLink({ number: 481, url: 'https://github.com/upstream-org/project/pull/481' })).toBe(
+      '[project#481](https://github.com/upstream-org/project/pull/481)',
+    )
+  })
+
+  it('markdownLink falls back to the bare number when the URL has no pull tail', () => {
+    expect(pullRequestMarkdownLink({ number: 7, url: 'https://example.com/elsewhere' })).toBe('[#7](https://example.com/elsewhere)')
   })
 })

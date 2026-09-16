@@ -80,6 +80,13 @@ function stubApi(stubs: Stubs): StewardXApi {
       gitRepos: () => Promise.resolve([]),
       branches: () => Promise.resolve({}),
       onBranchesChanged: () => () => {},
+      pullRequests: () => Promise.resolve({}),
+      onPullRequestsChanged: () => () => {},
+      ciPolls: () => Promise.resolve({}),
+      onCIPollsChanged: () => () => {},
+      viewerLogins: () => Promise.resolve({}),
+      onViewerLoginsChanged: () => () => {},
+      recheckPullRequest: () => Promise.resolve(),
       activated: () => {},
       onAutoPullChanged: () => () => {},
       mutate: () => Promise.resolve({ outcome: 'refused' }),
@@ -180,7 +187,7 @@ function stubApi(stubs: Stubs): StewardXApi {
     external: {
       openInVSCode: () => {},
       openInITerm: () => {},
-      openOnGitHub: () => {},
+      openOnGitHub: () => {}, openPullRequest: () => {},
     },
     activity: {
       entries: () => Promise.resolve([]),

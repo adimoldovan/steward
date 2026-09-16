@@ -59,6 +59,13 @@ function stubApi(ws: Workspace): StewardXApi {
       gitRepos: () => Promise.resolve([]),
       branches: () => Promise.resolve({}),
       onBranchesChanged: () => () => {},
+      pullRequests: () => Promise.resolve({}),
+      onPullRequestsChanged: () => () => {},
+      ciPolls: () => Promise.resolve({}),
+      onCIPollsChanged: () => () => {},
+      viewerLogins: () => Promise.resolve({}),
+      onViewerLoginsChanged: () => () => {},
+      recheckPullRequest: () => Promise.resolve(),
       activated: (id) => harness.activated.push(id),
       onAutoPullChanged: () => () => {},
       mutate: () => Promise.resolve({ outcome: 'written' as const }),
@@ -150,7 +157,7 @@ function stubApi(ws: Workspace): StewardXApi {
     external: {
       openInVSCode: () => {},
       openInITerm: () => {},
-      openOnGitHub: () => {},
+      openOnGitHub: () => {}, openPullRequest: () => {},
     },
     activity: {
       entries: () => Promise.resolve([]),

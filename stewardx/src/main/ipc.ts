@@ -67,6 +67,7 @@ import { AutoPullCoordinator } from './autoPull.ts'
 import { WorktreeBranchWatcher } from './worktreeBranchWatcher.ts'
 import { WorktreePullRequestDetector, wirePullRequestDetector } from './worktreePullRequestDetector.ts'
 import { WorktreeCIStatusDetector, wireCIStatusDetector } from './worktreeCIStatusDetector.ts'
+import { wirePullRequestActions } from './worktreePullRequestActions.ts'
 import type { BranchMap } from '../shared/worktreeBranches.ts'
 import { registerWorktreeHandlers, runArchivePurge } from './worktrees.ts'
 
@@ -293,13 +294,27 @@ export function registerHandlers(
   app.on('browser-window-blur', () => foregroundRefresh.windowBlurred())
   // The CI poll for worktrees with an open PR. It starts inactive and goes active on the first
   // foreground edge; its triggers and non-triggers live in the wiring.
+  const ciDetector = new WorktreeCIStatusDetector(homedir())
   wireCIStatusDetector({
-    detector: new WorktreeCIStatusDetector(homedir()),
+    detector: ciDetector,
     pullRequestDetector,
     readWorkspaces: readWorkspaceList,
     onActiveChange: (listener) => foregroundRefresh.onActiveChange(listener),
     broadcast,
     handle: (channel, handler) => ipcMain.handle(channel, handler),
+  })
+  wirePullRequestActions({
+    pullRequestDetector,
+    ciDetector,
+    branchWatcher,
+    readWorkspaces: readWorkspaceList,
+    clearWorkStatus: (id) =>
+      mutateWorkspacesDetailed((list) =>
+        applyMutationDetailed(list, { op: 'setWorkStatus', id, status: null }, toReferenceDate(Date.now())),
+      ),
+    openExternal: (url) => shell.openExternal(url),
+    handle: (channel, handler) => ipcMain.handle(channel, (_event, ...args: unknown[]) => handler(...args)),
+    on: (channel, listener) => ipcMain.on(channel, (_event, ...args: unknown[]) => listener(...args)),
   })
 
   ipcMain.handle('workspaces:mutate', async (_event, payload: unknown): Promise<MutateOutcome> => {

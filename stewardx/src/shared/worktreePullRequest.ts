@@ -189,3 +189,24 @@ export function pullRequestMapsEqual(a: PullRequestMap, b: PullRequestMap): bool
   if (aKeys.length !== Object.keys(b).length) return false
   return aKeys.every((id) => Object.hasOwn(b, id) && samePullRequest(a[id]!, b[id]!))
 }
+
+/** The badge a settled PR shows in place of the CI dot. An open PR has none. */
+export function pullRequestBadgeLabel(state: WorktreePullRequestState): string | null {
+  switch (state) {
+    case 'OPEN':
+      return null
+    case 'MERGED':
+      return 'Merged'
+    case 'CLOSED':
+      return 'Closed'
+  }
+}
+
+/**
+ * `[repo#N](url)`. The repo comes from the URL's `…/owner/repo/pull/N` tail, not from `origin`, so
+ * copying needs no `git` call and a fork's PR names the upstream repo it lives in.
+ */
+export function pullRequestMarkdownLink(pr: Pick<WorktreePullRequest, 'number' | 'url'>): string {
+  const repo = /\/([^/]+)\/pull\/\d+\/?$/.exec(pr.url)?.[1] ?? ''
+  return `[${repo}#${pr.number}](${pr.url})`
+}

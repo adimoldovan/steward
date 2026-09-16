@@ -18,6 +18,7 @@ import { groupHeaderRow, workspaceRow, worktreeRow } from './sidebarRows.ts'
 import { alertElement, type AlertSpec } from './viewerAlerts.ts'
 import { disposeRows, reconcileRows, type RowEntry } from './rowReconcile.ts'
 import { BranchStore } from './worktreeBranches.ts'
+import { ciPollStore, pullRequestStore, viewerLoginStore } from './pullRequestMaps.ts'
 import { insertionIndex, resolveDrop } from '../shared/sidebarDrop.ts'
 import { buildSidebarItems, selectableRowIDs, type SidebarItem } from '../shared/sidebarItems.ts'
 import { names, togglingCollapse } from '../shared/grouping.ts'
@@ -27,6 +28,14 @@ import type { TerminalState } from '../shared/session.ts'
 import { nameStyle } from '../shared/status.ts'
 import { EMPTY_BRANCH_MAP, type BranchMap } from '../shared/worktreeBranches.ts'
 import type { AutoPullStatusMap } from '../shared/autoPull.ts'
+import {
+  pullRequestApproval,
+  shownPullRequest,
+  viewerLoginFor,
+  type PullRequestApproval,
+  type WorktreeCIStatus,
+} from '../shared/worktreeCIStatus.ts'
+import { pullRequestMarkdownLink, type WorktreePullRequest } from '../shared/worktreePullRequest.ts'
 import {
   autoPullsOnActivate,
   commandList,
@@ -76,6 +85,11 @@ export class SidebarView implements View {
   /** Owned outright, unlike `gitRepoIDs`: nothing else in the renderer reads a worktree's branch yet. */
   private readonly branchStore = new BranchStore()
   private branches: BranchMap = EMPTY_BRANCH_MAP
+  private readonly pullRequests = pullRequestStore()
+  private readonly ciPolls = ciPollStore()
+  private readonly viewerLogins = viewerLoginStore()
+  /** Worktrees whose Check PR State is in flight. */
+  private recheckingIDs: ReadonlySet<string> = EMPTY_SET
   private collapsedGroups: ReadonlySet<string> = EMPTY_SET
   private runningWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
   private attentionWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
@@ -155,6 +169,9 @@ export class SidebarView implements View {
         this.branches = branches
         this.rebuild()
       }),
+      this.pullRequests.subscribe(() => this.rebuild()),
+      this.ciPolls.subscribe(() => this.rebuild()),
+      this.viewerLogins.subscribe(() => this.rebuild()),
       window.stewardx.worktrees.onStateChanged((state) => {
         this.creatingWorktreeParentIDs = new Set(state.creatingParentIDs)
         this.archivingWorktreeIDs = new Set(state.archivingIDs)
@@ -281,6 +298,7 @@ export class SidebarView implements View {
     if (item.kind === 'group') {
       return JSON.stringify(['group', item.name, item.count, item.needsAttention, this.collapsedGroups.has(item.name)])
     }
+    const pr = item.kind === 'worktree' ? this.pullRequestState(item.workspace) : null
     const parts = [
       item.kind,
       item.workspace.name,
@@ -302,8 +320,39 @@ export class SidebarView implements View {
       // A worktree row's own spinner (task 10 §4.3). Same rule as the two above: a flag `buildRow`
       // reads and the key does not sees a reused row and never appears.
       this.isWorktreeBusy(item.id),
+      // The work-status glyph: an approval auto-clear, or a Work Status ▸ pick, changes only this.
+      item.workspace.workStatus,
+      pr?.pullRequest ?? null,
+      pr?.ciStatus ?? null,
+      // The author and the approval both wait on it.
+      pr?.viewerLogin ?? null,
+      pr?.approval ?? null,
+      pr?.rechecking ?? false,
     ]
     return JSON.stringify(parts)
+  }
+
+  /**
+   * The PR inputs a worktree row renders. The login map can land after the poll of the same tick, so
+   * until the login for this row's host is known the author is withheld and approval is `null`.
+   */
+  private pullRequestState(workspace: Workspace): {
+    pullRequest: WorktreePullRequest | null
+    ciStatus: WorktreeCIStatus | null
+    viewerLogin: string | null
+    approval: PullRequestApproval | null
+    rechecking: boolean
+  } {
+    const polls = this.ciPolls.value
+    const poll = Object.hasOwn(polls, workspace.id) ? polls[workspace.id]! : null
+    const viewerLogin = viewerLoginFor(workspace, this.viewerLogins.value)
+    return {
+      pullRequest: shownPullRequest(workspace.id, polls, this.pullRequests.value),
+      ciStatus: poll?.ciStatus ?? null,
+      viewerLogin,
+      approval: poll === null ? null : pullRequestApproval(poll, viewerLogin),
+      rechecking: this.recheckingIDs.has(workspace.id),
+    }
   }
 
   /** Whether `workspace` can host a new worktree — the gate behind the row's "+" (survey-sheet-and-ui
@@ -356,6 +405,7 @@ export class SidebarView implements View {
           branch: this.branches[item.id] ?? null,
           busy: this.isWorktreeBusy(item.id),
           autoPullStatus: this.autoPullStatuses[item.id] ?? null,
+          ...this.pullRequestState(item.workspace),
         })
   }
 
@@ -678,6 +728,10 @@ export class SidebarView implements View {
           { ...actions, rename: (renameEvent) => this.renameWorktreeRow(workspace, renameEvent) },
           this.canMutate,
           isGitRepo,
+          {
+            pullRequestNumber: this.shownPullRequestFor(id)?.number ?? null,
+            branchKnown: Object.hasOwn(this.branches, id),
+          },
         )
     this.closeOverlay = openContextMenu(event, entries)
   }
@@ -731,6 +785,30 @@ export class SidebarView implements View {
       openOnGitHub: () => window.stewardx.external.openOnGitHub(workspace.id),
       openInVSCode: () => window.stewardx.external.openInVSCode(workspace.id),
       openInITerm: () => window.stewardx.external.openInITerm(workspace.id),
+      openPullRequest: () => window.stewardx.external.openPullRequest(workspace.id),
+      copyPullRequestLink: () => {
+        const pullRequest = this.shownPullRequestFor(workspace.id)
+        if (pullRequest !== null) copyToClipboard(pullRequestMarkdownLink(pullRequest))
+      },
+      checkPullRequestState: () => void this.checkPullRequestState(workspace.id),
+    }
+  }
+
+  private shownPullRequestFor(id: string): WorktreePullRequest | null {
+    return shownPullRequest(id, this.ciPolls.value, this.pullRequests.value)
+  }
+
+  private async checkPullRequestState(id: string): Promise<void> {
+    if (this.recheckingIDs.has(id)) return
+    this.recheckingIDs = new Set([...this.recheckingIDs, id])
+    this.rebuild()
+    try {
+      await window.stewardx.workspaces.recheckPullRequest(id)
+    } catch {
+      // Main never rejects; a broken bridge must still end the spinner.
+    } finally {
+      this.recheckingIDs = new Set([...this.recheckingIDs].filter((candidate) => candidate !== id))
+      this.rebuild()
     }
   }
 
@@ -858,6 +936,9 @@ export class SidebarView implements View {
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
     this.branchStore.dispose()
+    this.pullRequests.dispose()
+    this.ciPolls.dispose()
+    this.viewerLogins.dispose()
     disposeRows(this.rows)
     this.rows.clear()
     this.el.remove()

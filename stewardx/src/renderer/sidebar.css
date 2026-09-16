@@ -34,6 +34,7 @@
 }
 
 .sidebar-row--selected .sidebar-name,
+.sidebar-row--selected .sidebar-pr-number,
 .sidebar-row--selected .sidebar-row__label {
   color: inherit;
 }
@@ -100,6 +101,92 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The PR line above the branch (survey-worktree-pr-ci §6.1): the number takes the row's name style so
+   the two lines read as one identity block; the title is the line's flexible part. */
+.sidebar-row__pr {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sidebar-pr-number {
+  flex: none;
+}
+
+.sidebar-pr-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vscode-descriptionForeground);
+  opacity: 0.75;
+}
+
+.sidebar-pr-badge {
+  flex: none;
+  font-size: 10px;
+  line-height: 1.2;
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.sidebar-pr-badge--merged {
+  color: var(--vscode-charts-purple, mediumpurple);
+}
+
+.sidebar-pr-badge--closed {
+  color: var(--vscode-charts-red, tomato);
+}
+
+.sidebar-ci-dot {
+  flex: none;
+  font-size: 8px;
+}
+
+.sidebar-ci-dot--passed {
+  color: var(--vscode-charts-green, mediumseagreen);
+}
+
+.sidebar-ci-dot--running {
+  color: var(--vscode-charts-yellow, gold);
+}
+
+.sidebar-ci-dot--failed {
+  color: var(--vscode-charts-red, tomato);
+}
+
+/* The author keeps its space and the folder name gives way first on a narrow sidebar. */
+.sidebar-row__secondary {
+  display: flex;
+  min-width: 0;
+}
+
+.sidebar-row__directory {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-caption-separator,
+.sidebar-pr-author {
+  flex: none;
+  white-space: pre;
+}
+
+.sidebar-approval-badge {
+  flex: none;
+}
+
+.sidebar-approval-badge--byViewer,
+.sidebar-approval-badge--ofViewersPullRequest {
+  color: var(--vscode-charts-green, mediumseagreen);
 }
 
 .sidebar-git-badge {

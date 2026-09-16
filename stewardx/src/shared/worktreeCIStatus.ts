@@ -346,3 +346,18 @@ export function ciPollMapsEqual(a: CIPollMap, b: CIPollMap): boolean {
   // Every poll is built by `parseCIPoll` in one field order, so its serialisation is canonical.
   return aKeys.every((id) => Object.hasOwn(b, id) && JSON.stringify(a[id]) === JSON.stringify(b[id]))
 }
+
+/** Host key (`loginHostKey`) -> login. */
+export type ViewerLoginMap = Readonly<Record<string, string>>
+
+/** `null` while the login for the workspace's host is unknown. Keyed exactly as the detector keys it. */
+export function viewerLoginFor(workspace: Workspace, logins: ViewerLoginMap): string | null {
+  const key = loginHostKey(bareGh(workspace), workspace.remoteCommand)
+  return Object.hasOwn(logins, key) ? logins[key]! : null
+}
+
+/** The PR a row shows: the poll's when there is one, because it is fresher than discovery's. */
+export function shownPullRequest(id: string, polls: CIPollMap, pullRequests: PullRequestMap): WorktreePullRequest | null {
+  if (Object.hasOwn(polls, id)) return polls[id]!.pullRequest
+  return Object.hasOwn(pullRequests, id) ? pullRequests[id]! : null
+}

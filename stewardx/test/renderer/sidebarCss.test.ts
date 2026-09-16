@@ -120,3 +120,23 @@ describe('sidebar.css worktree creation classes', () => {
     expect(block).toContain('z-index: 1300')
   })
 })
+
+// The PR line's state classes carry the only colour the badge, the dot and the approval glyph have:
+// the markup sets no inline colour, so a class missing here renders an untinted mark.
+describe('sidebar.css pull request marks', () => {
+  it.each([
+    ['.sidebar-pr-badge--merged', '--vscode-charts-purple'],
+    ['.sidebar-pr-badge--closed', '--vscode-charts-red'],
+    ['.sidebar-ci-dot--passed', '--vscode-charts-green'],
+    ['.sidebar-ci-dot--running', '--vscode-charts-yellow'],
+    ['.sidebar-ci-dot--failed', '--vscode-charts-red'],
+    ['.sidebar-approval-badge--byViewer', '--vscode-charts-green'],
+    ['.sidebar-approval-badge--ofViewersPullRequest', '--vscode-charts-green'],
+  ])('%s is coloured from %s', (selector, token) => {
+    expect(ruleBlock(selector)).toContain(`color: var(${token}`)
+  })
+
+  it('keeps the PR number readable on a selected row', () => {
+    expect(ruleBlock('.sidebar-row--selected .sidebar-pr-number')).toContain('color: inherit')
+  })
+})

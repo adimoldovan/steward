@@ -16,6 +16,8 @@ import {
   parseCIPoll,
   pullRequestApproval,
   reduceCIStatus,
+  shownPullRequest,
+  viewerLoginFor,
   startTimestamp,
   type CIPollItem,
   type CIPollMap,
@@ -603,5 +605,37 @@ describe('ciPollMapsEqual', () => {
     expect(ciPollMapsEqual({ a: pollWith('passed') }, { a: pollWith('passed', 'OPEN', 'renamed') })).toBe(false)
     expect(ciPollMapsEqual({ a: pollWith('passed') }, { b: pollWith('passed') })).toBe(false)
     expect(ciPollMapsEqual({}, { a: pollWith('passed') })).toBe(false)
+  })
+})
+
+describe('viewerLoginFor', () => {
+  it('reads the login under the key the detector publishes it under', () => {
+    const logins = { [loginHostKey('gh', null)]: 'me', [loginHostKey('gh', 'orb -m dev-vm')]: 'vm-me' }
+    expect(viewerLoginFor(workspace({ id: 'a' }), logins)).toBe('me')
+    expect(viewerLoginFor(workspace({ id: 'b', remoteCommand: 'orb -m dev-vm' }), logins)).toBe('vm-me')
+  })
+
+  it('is null while the login for the host is unknown, even when another host has one', () => {
+    expect(viewerLoginFor(workspace({ id: 'b', remoteCommand: 'orb -m dev-vm' }), { [loginHostKey('gh', null)]: 'me' })).toBeNull()
+    expect(viewerLoginFor(workspace({ id: 'a' }), {})).toBeNull()
+  })
+})
+
+describe('shownPullRequest', () => {
+  const discovered = pr(1)
+  const poll = (pullRequest: WorktreePullRequest): WorktreeCIPoll => ({ pullRequest, ciStatus: null, reviews: [] })
+
+  it('prefers the poll over discovery', () => {
+    const polledPR = { ...pr(1), title: 'renamed on GitHub' }
+    expect(shownPullRequest('a', { a: poll(polledPR) }, { a: discovered })).toEqual(polledPR)
+  })
+
+  it('shows a merged poll over a discovered open PR', () => {
+    expect(shownPullRequest('a', { a: poll(pr(1, 'MERGED')) }, { a: discovered })?.state).toBe('MERGED')
+  })
+
+  it('falls back to discovery without a poll, and is null with neither', () => {
+    expect(shownPullRequest('a', {}, { a: discovered })).toEqual(discovered)
+    expect(shownPullRequest('a', { b: poll(pr(2)) }, { b: pr(2) })).toBeNull()
   })
 })

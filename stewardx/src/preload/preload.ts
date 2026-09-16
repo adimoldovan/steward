@@ -13,6 +13,8 @@ import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import type { MenuChannel } from '../shared/menu.ts'
 import type { SessionKey, TerminalState } from '../shared/session.ts'
 import type { BranchMap } from '../shared/worktreeBranches.ts'
+import type { CIPollMap, ViewerLoginMap } from '../shared/worktreeCIStatus.ts'
+import type { PullRequestMap } from '../shared/worktreePullRequest.ts'
 import type { ExistingWorktreesResult } from '../shared/gitWorktree.ts'
 import type { NewWorktreeSource, WorktreeFlowsState } from '../shared/worktreeFlows.ts'
 import type { Mutation, MutateOutcome } from '../shared/workspaceMutate.ts'
@@ -79,6 +81,29 @@ const api = {
       ipcRenderer.on('branches:changed', listener)
       return () => ipcRenderer.removeListener('branches:changed', listener)
     },
+    /** Discovery's `id -> PR` map. An absent id has no PR line. */
+    pullRequests: (): Promise<PullRequestMap> => ipcRenderer.invoke('workspaces:pullRequests'),
+    onPullRequestsChanged: (cb: (map: PullRequestMap) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, map: PullRequestMap): void => cb(map)
+      ipcRenderer.on('pullRequests:changed', listener)
+      return () => ipcRenderer.removeListener('pullRequests:changed', listener)
+    },
+    /** The CI poll's `id -> poll` map. A poll's PR shadows discovery's. */
+    ciPolls: (): Promise<CIPollMap> => ipcRenderer.invoke('workspaces:ciPolls'),
+    onCIPollsChanged: (cb: (map: CIPollMap) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, map: CIPollMap): void => cb(map)
+      ipcRenderer.on('ciPolls:changed', listener)
+      return () => ipcRenderer.removeListener('ciPolls:changed', listener)
+    },
+    /** Host key -> the GitHub login `gh` answers as there. Can land after the poll it belongs to. */
+    viewerLogins: (): Promise<ViewerLoginMap> => ipcRenderer.invoke('workspaces:viewerLogins'),
+    onViewerLoginsChanged: (cb: (map: ViewerLoginMap) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, map: ViewerLoginMap): void => cb(map)
+      ipcRenderer.on('viewerLogins:changed', listener)
+      return () => ipcRenderer.removeListener('viewerLogins:changed', listener)
+    },
+    /** Check PR State: re-reads the worktree's PR, then its CI. Resolves when both are done; never rejects. */
+    recheckPullRequest: (id: string): Promise<void> => ipcRenderer.invoke('pullRequests:recheck', id),
   },
   /** The New Worktree sheet, the rename sheet, and the row spinner (Task 9b) — `worktreeFlows.ts`
    *  run in the main process, reached only through this surface. */
@@ -274,6 +299,8 @@ const api = {
     openInVSCode: (workspaceID: string): void => ipcRenderer.send('external:openInVSCode', workspaceID),
     openInITerm: (workspaceID: string): void => ipcRenderer.send('external:openInITerm', workspaceID),
     openOnGitHub: (workspaceID: string): void => ipcRenderer.send('external:openOnGitHub', workspaceID),
+    /** Main resolves the URL from its own maps; the renderer never sends one. */
+    openPullRequest: (workspaceID: string): void => ipcRenderer.send('external:openPullRequest', workspaceID),
   },
   /** The Activity pane (task 11): a read-only, in-memory log of every git command StewardX ran. */
   activity: {

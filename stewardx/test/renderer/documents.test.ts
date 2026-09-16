@@ -139,6 +139,13 @@ function stubApi(overrides: Partial<StewardXApi['files']> = {}): StewardXApi {
       gitRepos: () => Promise.resolve([]),
       branches: () => Promise.resolve({}),
       onBranchesChanged: () => () => {},
+      pullRequests: () => Promise.resolve({}),
+      onPullRequestsChanged: () => () => {},
+      ciPolls: () => Promise.resolve({}),
+      onCIPollsChanged: () => () => {},
+      viewerLogins: () => Promise.resolve({}),
+      onViewerLoginsChanged: () => () => {},
+      recheckPullRequest: () => Promise.resolve(),
       activated: () => {},
       onAutoPullChanged: () => () => {},
       mutate: () => Promise.resolve({ outcome: 'refused' }),
@@ -225,7 +232,7 @@ function stubApi(overrides: Partial<StewardXApi['files']> = {}): StewardXApi {
     external: {
       openInVSCode: () => {},
       openInITerm: () => {},
-      openOnGitHub: () => {},
+      openOnGitHub: () => {}, openPullRequest: () => {},
     },
     activity: {
       entries: () => Promise.resolve([]),

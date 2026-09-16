@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { groupHeaderRow, workspaceRow, worktreeRow } from '../../src/renderer/sidebarRows.ts'
+import { groupHeaderRow, workspaceRow, worktreeRow, type WorktreeRowOptions } from '../../src/renderer/sidebarRows.ts'
 import type { SidebarItem } from '../../src/shared/sidebarItems.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
+import type { WorktreePullRequest } from '../../src/shared/worktreePullRequest.ts'
+
+const NO_PR = { pullRequest: null, ciStatus: null, viewerLogin: null, approval: null, rechecking: false } as const
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
@@ -299,7 +302,7 @@ describe('the auto-pull badge', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
       id: 'a1',
     }
-    const row = worktreeRow(worktreeItem, {
+    const row = worktreeRow(worktreeItem, { ...NO_PR,
       selected: false,
       style: 'idle',
       busy: false,
@@ -320,7 +323,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a', plainWorktree: false }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
+    const row = worktreeRow(item, { ...NO_PR, selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
     expect(row.el.textContent).toContain('fix-thing')
     expect(row.el.querySelector('.codicon-git-branch')).not.toBeNull()
     expect(row.el.querySelector('.codicon-files')).toBeNull()
@@ -336,7 +339,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
+    const row = worktreeRow(item, { ...NO_PR, selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
     expect(row.el.querySelector('.sidebar-name')?.textContent).toBe('fix-thing')
     expect(row.el.querySelector('.sidebar-row__secondary')).toBeNull()
   })
@@ -347,7 +350,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: 'renamed-branch', onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
+    const row = worktreeRow(item, { ...NO_PR, selected: false, style: 'idle', busy: false, branch: 'renamed-branch', onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
     expect(row.el.querySelector('.sidebar-name')?.textContent).toBe('renamed-branch')
     expect(row.el.querySelector('.sidebar-row__secondary')?.textContent).toBe('fix-thing')
   })
@@ -358,7 +361,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: 'fix-thing', onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
+    const row = worktreeRow(item, { ...NO_PR, selected: false, style: 'idle', busy: false, branch: 'fix-thing', onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
     expect(row.el.querySelector('.sidebar-name')?.textContent).toBe('fix-thing')
     expect(row.el.querySelector('.sidebar-row__secondary')).toBeNull()
   })
@@ -369,7 +372,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a', plainWorktree: true }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'attention', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
+    const row = worktreeRow(item, { ...NO_PR, selected: false, style: 'attention', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
     expect(row.el.querySelector('.codicon-files')).not.toBeNull()
     expect(row.el.querySelector('.codicon-git-branch')).toBeNull()
     expect(row.el.querySelector('.name-attention')).not.toBeNull()
@@ -381,7 +384,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a', workStatus: 'workOnItLater' }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
+    const row = worktreeRow(item, { ...NO_PR, selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
     const badge = row.el.querySelector('.sidebar-work-status-badge')
     expect(badge).not.toBeNull()
     expect(badge?.classList.contains('sidebar-work-status-badge--workOnItLater')).toBe(true)
@@ -393,7 +396,7 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
+    const row = worktreeRow(item, { ...NO_PR, selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
     expect(row.el.getAttribute('tabindex')).toBe('0')
   })
 
@@ -404,7 +407,7 @@ describe('worktreeRow', () => {
       id: 'a1',
     }
     const onSelect = vi.fn()
-    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect, onContextMenu: vi.fn(), autoPullStatus: null })
+    const row = worktreeRow(item, { ...NO_PR, selected: false, style: 'idle', busy: false, branch: null, onSelect, onContextMenu: vi.fn(), autoPullStatus: null })
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))
@@ -422,10 +425,164 @@ describe('worktreeRow', () => {
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
       id: 'a1',
     }
-    const row = worktreeRow(item, { selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
+    const row = worktreeRow(item, { ...NO_PR, selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
 
     expect([...row.el.children].map((child) => child.className)).toEqual(['sidebar-row__main'])
     const main = row.el.querySelector('.sidebar-row__main')!
     expect([...main.children].map((child) => child.tagName)).toEqual(['I', 'SPAN'])
+  })
+})
+
+describe('worktreeRow — the pull request', () => {
+  const item: Extract<SidebarItem, { kind: 'worktree' }> = {
+    kind: 'worktree',
+    workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
+    id: 'a1',
+  }
+
+  function pullRequest(overrides: Partial<WorktreePullRequest> = {}): WorktreePullRequest {
+    return {
+      number: 42,
+      title: 'Add the dot',
+      url: 'https://github.com/o/steward/pull/42',
+      headRefName: 'fix-thing',
+      state: 'OPEN',
+      author: { login: 'alice' },
+      ...overrides,
+    }
+  }
+
+  function row(options: Partial<WorktreeRowOptions> = {}, rowItem: Extract<SidebarItem, { kind: 'worktree' }> = item) {
+    return worktreeRow(rowItem, {
+      ...NO_PR,
+      selected: false,
+      style: 'running',
+      busy: false,
+      branch: 'fix-thing',
+      onSelect: vi.fn(),
+      onContextMenu: vi.fn(),
+      autoPullStatus: null,
+      pullRequest: pullRequest(),
+      viewerLogin: 'me',
+      ...options,
+    }).el
+  }
+
+  it('has no PR line when there is no PR', () => {
+    const el = row({ pullRequest: null, ciStatus: 'failed' })
+    expect(el.querySelector('.sidebar-row__pr')).toBeNull()
+    expect([...el.children].map((child) => child.className)).toEqual(['sidebar-row__main'])
+  })
+
+  it('puts the PR line above the branch line, the number in the row name style, then the title', () => {
+    const el = row()
+    expect([...el.children].map((child) => child.className)).toEqual(['sidebar-row__pr', 'sidebar-row__main', 'sidebar-row__secondary'])
+    expect(el.querySelector('.sidebar-pr-number')?.textContent).toBe('#42')
+    expect(el.querySelector('.sidebar-pr-number')?.classList.contains('name-running')).toBe(true)
+    expect(el.querySelector('.sidebar-pr-title')?.textContent).toBe('Add the dot')
+  })
+
+  it('drops a blank title and trims a padded one', () => {
+    expect(row({ pullRequest: pullRequest({ title: '   ' }) }).querySelector('.sidebar-pr-title')).toBeNull()
+    expect(row({ pullRequest: pullRequest({ title: '  Padded  ' }) }).querySelector('.sidebar-pr-title')?.textContent).toBe('Padded')
+  })
+
+  it.each([
+    ['passed', 'CI passed'],
+    ['running', 'CI running'],
+    ['failed', 'CI failed'],
+  ] as const)('shows the %s dot on an open PR, labelled %s', (ciStatus, label) => {
+    const dot = row({ ciStatus }).querySelector('.sidebar-row__pr .sidebar-ci-dot')
+    expect(dot?.classList.contains(`sidebar-ci-dot--${ciStatus}`)).toBe(true)
+    expect(dot?.classList.contains('codicon')).toBe(true)
+    expect(dot?.getAttribute('title')).toBe(label)
+    expect(dot?.getAttribute('aria-label')).toBe(label)
+    expect(row({ ciStatus }).querySelector('.sidebar-pr-badge')).toBeNull()
+  })
+
+  it('shows nothing ahead of the number on an open PR with no CI status', () => {
+    const el = row({ ciStatus: null })
+    expect(el.querySelector('.sidebar-ci-dot')).toBeNull()
+    expect(el.querySelector('.sidebar-pr-badge')).toBeNull()
+  })
+
+  it.each([
+    ['MERGED', 'Merged', 'sidebar-pr-badge--merged'],
+    ['CLOSED', 'Closed', 'sidebar-pr-badge--closed'],
+  ] as const)('shows the %s badge, with no tooltip', (state, text, tint) => {
+    const badge = row({ pullRequest: pullRequest({ state }) }).querySelector('.sidebar-row__pr .sidebar-pr-badge')
+    expect(badge?.textContent).toBe(text)
+    expect(badge?.classList.contains(tint)).toBe(true)
+    expect(badge?.hasAttribute('title')).toBe(false)
+  })
+
+  it('shows the badge and not the dot when both are present', () => {
+    const el = row({ pullRequest: pullRequest({ state: 'MERGED' }), ciStatus: 'failed' })
+    expect(el.querySelector('.sidebar-pr-badge')?.textContent).toBe('Merged')
+    expect(el.querySelector('.sidebar-ci-dot')).toBeNull()
+  })
+
+  it('puts the author beside the directory caption, with its tooltip and label', () => {
+    const el = row({ branch: 'renamed-branch' })
+    expect(el.querySelector('.sidebar-row__secondary')?.textContent).toBe('fix-thing · alice')
+    const author = el.querySelector('.sidebar-pr-author')
+    expect(author?.getAttribute('title')).toBe('Pull request opened by alice')
+    expect(author?.getAttribute('aria-label')).toBe('Opened by alice')
+    expect(el.querySelector('.sidebar-caption-separator')?.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('shows the author alone when the directory collapses', () => {
+    const el = row({ branch: 'fix-thing' })
+    expect(el.querySelector('.sidebar-row__secondary')?.textContent).toBe('alice')
+    expect(el.querySelector('.sidebar-caption-separator')).toBeNull()
+  })
+
+  it('drops my own author, case-insensitively', () => {
+    const el = row({ branch: 'renamed-branch', pullRequest: pullRequest({ author: { login: 'ME' } }) })
+    expect(el.querySelector('.sidebar-pr-author')).toBeNull()
+    expect(el.querySelector('.sidebar-row__secondary')?.textContent).toBe('fix-thing')
+  })
+
+  it('withholds the author while the viewer login is unknown', () => {
+    const el = row({ branch: 'fix-thing', viewerLogin: null })
+    expect(el.querySelector('.sidebar-pr-author')).toBeNull()
+    expect(el.querySelector('.sidebar-row__secondary')).toBeNull()
+  })
+
+  it('shows a ghost author as no author', () => {
+    expect(row({ pullRequest: pullRequest({ author: null }) }).querySelector('.sidebar-pr-author')).toBeNull()
+  })
+
+  it('replaces the work-status glyph with the approval glyph when I approved the PR', () => {
+    const approved = { ...item, workspace: { ...item.workspace, workStatus: 'waitingForAuthorReply' as const } }
+    const el = row({ approval: 'byViewer' }, approved)
+    const glyph = el.querySelector('.sidebar-approval-badge')
+    expect(glyph?.classList.contains('codicon-verified-filled')).toBe(true)
+    expect(glyph?.classList.contains('sidebar-approval-badge--byViewer')).toBe(true)
+    expect(glyph?.getAttribute('title')).toBe('You approved this pull request')
+    expect(glyph?.getAttribute('aria-label')).toBe('You approved this pull request')
+    expect(el.querySelector('.sidebar-work-status-badge')).toBeNull()
+  })
+
+  it('keeps the work-status glyph beside the approval glyph when my own PR is approved', () => {
+    const waiting = { ...item, workspace: { ...item.workspace, workStatus: 'waitingForCI' as const } }
+    const el = row({ approval: 'ofViewersPullRequest' }, waiting)
+    const glyph = el.querySelector('.sidebar-approval-badge')
+    expect(glyph?.classList.contains('codicon-verified-filled')).toBe(true)
+    expect(glyph?.getAttribute('title')).toBe('Your pull request is approved')
+    expect(glyph?.getAttribute('aria-label')).toBe('Your pull request is approved')
+    expect(el.querySelector('.sidebar-work-status-badge--waitingForCI')).not.toBeNull()
+  })
+
+  it('shows no approval glyph without an approval', () => {
+    expect(row({ approval: null }).querySelector('.sidebar-approval-badge')).toBeNull()
+  })
+
+  it('shows the recheck spinner while Check PR State runs', () => {
+    const spinner = row({ rechecking: true }).querySelector('.sidebar-pr-recheck-spinner')
+    expect(spinner?.classList.contains('sidebar-row-spinner')).toBe(true)
+    expect(spinner?.getAttribute('title')).toBe('Checking pull request state…')
+    expect(spinner?.getAttribute('aria-label')).toBe('Checking pull request state…')
+    expect(row({ rechecking: false }).querySelector('.sidebar-row-spinner')).toBeNull()
   })
 })

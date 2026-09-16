@@ -6,6 +6,8 @@ import type { MenuChannel } from '../../src/shared/menu.ts'
 import type { TerminalState } from '../../src/shared/session.ts'
 import type { AutoPullStatusMap } from '../../src/shared/autoPull.ts'
 import type { BranchMap } from '../../src/shared/worktreeBranches.ts'
+import { loginHostKey, type CIPollMap, type ViewerLoginMap, type WorktreeCIPoll } from '../../src/shared/worktreeCIStatus.ts'
+import type { PullRequestMap, WorktreePullRequest } from '../../src/shared/worktreePullRequest.ts'
 import type { ExistingWorktreesResult } from '../../src/shared/gitWorktree.ts'
 import type { NewWorktreeSource, WorktreeFlowsState } from '../../src/shared/worktreeFlows.ts'
 import { NAMES } from '../../src/shared/worktreeName.ts'
@@ -35,6 +37,19 @@ function emptyWorktreeFlowsState(): WorktreeFlowsState {
     errors: [],
     confirmingDirtyArchive: null,
   }
+}
+
+const pullRequestHandlers = new Set<(map: PullRequestMap) => void>()
+const ciPollHandlers = new Set<(map: CIPollMap) => void>()
+const viewerLoginHandlers = new Set<(map: ViewerLoginMap) => void>()
+
+function subscribe<T>(handlers: Set<(map: T) => void>, cb: (map: T) => void): () => void {
+  handlers.add(cb)
+  return () => handlers.delete(cb)
+}
+
+function push<T>(handlers: Set<(map: T) => void>, map: T): void {
+  for (const handler of [...handlers]) handler(map)
 }
 
 /** Pushes an `autoPull:state` payload to every `SidebarView` currently subscribed. */
@@ -100,6 +115,7 @@ function stubApi(overrides: {
   onChanged?: (cb: () => void) => () => void
   onSelect?: (cb: (id: string) => void) => () => void
   mutate?: (mutation: Mutation) => Promise<MutateOutcome>
+  recheckPullRequest?: (id: string) => Promise<void>
   worktrees?: {
     create?: (parentID: string, source: NewWorktreeSource, folder: string) => Promise<string | null>
     quickCreate?: (parentID: string) => Promise<string | null>
@@ -125,6 +141,13 @@ function stubApi(overrides: {
       gitRepos: overrides.gitRepos ?? (() => Promise.resolve([])),
       branches: overrides.branches ?? (() => Promise.resolve({})),
       onBranchesChanged: () => () => {},
+      pullRequests: () => Promise.resolve({}),
+      onPullRequestsChanged: (cb: (map: PullRequestMap) => void) => subscribe(pullRequestHandlers, cb),
+      ciPolls: () => Promise.resolve({}),
+      onCIPollsChanged: (cb: (map: CIPollMap) => void) => subscribe(ciPollHandlers, cb),
+      viewerLogins: () => Promise.resolve({}),
+      onViewerLoginsChanged: (cb: (map: ViewerLoginMap) => void) => subscribe(viewerLoginHandlers, cb),
+      recheckPullRequest: overrides.recheckPullRequest ?? (() => Promise.resolve()),
       activated: (id: string) => activatedIDs.push(id),
       onAutoPullChanged: (cb: (statuses: AutoPullStatusMap) => void) => {
         autoPullHandlers.add(cb)
@@ -226,7 +249,7 @@ function stubApi(overrides: {
     external: {
       openInVSCode: () => {},
       openInITerm: () => {},
-      openOnGitHub: () => {},
+      openOnGitHub: () => {}, openPullRequest: () => {},
     },
     activity: {
       entries: () => Promise.resolve([]),
@@ -1998,5 +2021,149 @@ describe('the dirty-archive confirmation', () => {
 
     expect(sidebar.el.querySelector('.sidebar-alert-backdrop')).toBeNull()
     expect(isOverlayOpen()).toBe(false)
+  })
+})
+
+/**
+ * The PR line, the dot, the caption author, the approval glyph and the recheck spinner all come from
+ * pushed maps. The reconcile reuses a row whose key is unchanged, so each input the row reads has to
+ * be in `rowKey`: a push that changes only that input must re-render the row.
+ */
+describe('the worktree row pull request', () => {
+  const fixture = [
+    workspace({ id: 'a', name: 'steward' }),
+    workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a', workStatus: 'waitingForCI' }),
+  ]
+  const ME = { [loginHostKey('gh', null)]: 'me' }
+
+  function pullRequest(overrides: Partial<WorktreePullRequest> = {}): WorktreePullRequest {
+    return { number: 42, title: 'Add the dot', url: 'https://github.com/o/steward/pull/42', headRefName: 'fix', state: 'OPEN', author: { login: 'alice' }, ...overrides }
+  }
+
+  function poll(overrides: Partial<WorktreeCIPoll> = {}): WorktreeCIPoll {
+    return { pullRequest: pullRequest(), ciStatus: null, reviews: [], ...overrides }
+  }
+
+  const approvedByMe = [{ author: { login: 'me' }, state: 'APPROVED', submittedAt: '2026-09-01T10:00:00Z' }]
+
+  async function open(overrides: Parameters<typeof stubApi>[0] = {}): Promise<SidebarView> {
+    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), ...overrides }))
+    const sidebar = newSidebar()
+    await sidebar.ready
+    await tick()
+    return sidebar
+  }
+
+  function worktreeRowEl(sidebar: SidebarView): Element {
+    return sidebar.el.querySelector('.sidebar-row--worktree')!
+  }
+
+  afterEach(() => {
+    pullRequestHandlers.clear()
+    ciPollHandlers.clear()
+    viewerLoginHandlers.clear()
+  })
+
+  it('shows the discovered PR, then the poll PR over it — a merged poll shadowing a discovered open PR', async () => {
+    const sidebar = await open()
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-row__pr')).toBeNull()
+
+    push(pullRequestHandlers, { a1: pullRequest() })
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-pr-number')?.textContent).toBe('#42')
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-pr-badge')).toBeNull()
+
+    push(ciPollHandlers, { a1: poll({ pullRequest: pullRequest({ state: 'MERGED' }) }) })
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-pr-badge')?.textContent).toBe('Merged')
+    sidebar.dispose()
+  })
+
+  it('re-renders when only the PR changes', async () => {
+    const sidebar = await open()
+    push(pullRequestHandlers, { a1: pullRequest() })
+    push(pullRequestHandlers, { a1: pullRequest({ title: 'Renamed' }) })
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-pr-title')?.textContent).toBe('Renamed')
+    sidebar.dispose()
+  })
+
+  it('re-renders when only the CI status changes', async () => {
+    const sidebar = await open()
+    push(ciPollHandlers, { a1: poll({ ciStatus: 'running' }) })
+    push(ciPollHandlers, { a1: poll({ ciStatus: 'failed' }) })
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-ci-dot--failed')).not.toBeNull()
+    sidebar.dispose()
+  })
+
+  it('withholds the author until the login lands after the poll, then shows it', async () => {
+    const sidebar = await open()
+    push(ciPollHandlers, { a1: poll() })
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-pr-author')).toBeNull()
+
+    push(viewerLoginHandlers, ME)
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-pr-author')?.textContent).toBe('alice')
+    sidebar.dispose()
+  })
+
+  it('shows no approval until the login lands after the poll, then replaces the work status', async () => {
+    const sidebar = await open()
+    push(ciPollHandlers, { a1: poll({ reviews: approvedByMe }) })
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-approval-badge')).toBeNull()
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-work-status-badge')).not.toBeNull()
+
+    push(viewerLoginHandlers, ME)
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-approval-badge--byViewer')).not.toBeNull()
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-work-status-badge')).toBeNull()
+    sidebar.dispose()
+  })
+
+  it('re-renders when only the approval changes', async () => {
+    const sidebar = await open()
+    push(viewerLoginHandlers, ME)
+    push(ciPollHandlers, { a1: poll({ pullRequest: pullRequest({ author: { login: 'me' } }) }) })
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-approval-badge')).toBeNull()
+
+    // The login, the PR and the CI status are unchanged; only the reviews approve now.
+    push(ciPollHandlers, {
+      a1: poll({ pullRequest: pullRequest({ author: { login: 'me' } }), reviews: [{ author: { login: 'bob' }, state: 'APPROVED', submittedAt: '2026-09-01T10:00:00Z' }] }),
+    })
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-approval-badge--ofViewersPullRequest')).not.toBeNull()
+    sidebar.dispose()
+  })
+
+  it('re-renders when only the work status changes', async () => {
+    let list = fixture
+    const changed = new Set<() => void>()
+    const sidebar = await open({
+      read: () => Promise.resolve({ ok: true, workspaces: list }),
+      onChanged: (cb) => {
+        changed.add(cb)
+        return () => changed.delete(cb)
+      },
+    })
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-work-status-badge')).not.toBeNull()
+
+    list = fixture.map((entry) => (entry.id === 'a1' ? { ...entry, workStatus: null } : entry))
+    for (const cb of [...changed]) cb()
+    await tick()
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-work-status-badge')).toBeNull()
+    sidebar.dispose()
+  })
+
+  it('shows the recheck spinner while Check PR State runs, and clears it when it resolves', async () => {
+    let finish!: () => void
+    const recheckPullRequest = vi.fn((_id: string) => new Promise<void>((resolve) => (finish = resolve)))
+    const sidebar = await open({ recheckPullRequest, branches: () => Promise.resolve({ a1: 'fix' }) })
+    document.body.append(sidebar.el)
+    worktreeRowEl(sidebar).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }))
+    const item = [...document.querySelectorAll('.file-tree-menu__item')].find((candidate) => candidate.textContent === 'Check PR State')
+    item!.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 30, clientY: 30 }))
+
+    expect(recheckPullRequest).toHaveBeenCalledWith('a1')
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-pr-recheck-spinner')).not.toBeNull()
+
+    finish()
+    await tick()
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-pr-recheck-spinner')).toBeNull()
+    sidebar.dispose()
+    document.body.replaceChildren()
   })
 })

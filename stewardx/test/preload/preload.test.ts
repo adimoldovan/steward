@@ -82,6 +82,9 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['workspaces.read', 'workspaces:read', () => api.workspaces.read()],
   ['workspaces.gitRepos', 'workspaces:gitRepos', () => api.workspaces.gitRepos()],
   ['workspaces.branches', 'workspaces:branches', () => api.workspaces.branches()],
+  ['workspaces.pullRequests', 'workspaces:pullRequests', () => api.workspaces.pullRequests()],
+  ['workspaces.ciPolls', 'workspaces:ciPolls', () => api.workspaces.ciPolls()],
+  ['workspaces.viewerLogins', 'workspaces:viewerLogins', () => api.workspaces.viewerLogins()],
   ['workspaces.mutate', 'workspaces:mutate', () => api.workspaces.mutate({ op: 'archive', id: 'w' })],
   ['workspaces.confirmRemove', 'workspaces:confirmRemove', () => api.workspaces.confirmRemove('w')],
   ['uiState.collapsedGroups', 'uiState:collapsedGroups', () => api.uiState.collapsedGroups()],
@@ -142,6 +145,7 @@ const worktreeInvokeCases: ReadonlyArray<[string, string, unknown[], () => unkno
   ['worktrees.archive', 'worktrees:archive', ['w', false], () => api.worktrees.archive('w')],
   ['worktrees.commitArchive', 'worktrees:archive', ['w', true], () => api.worktrees.commitArchive('w')],
   ['worktrees.delete', 'worktrees:delete', ['w'], () => api.worktrees.delete('w')],
+  ['workspaces.recheckPullRequest', 'pullRequests:recheck', ['w'], () => api.workspaces.recheckPullRequest('w')],
 ]
 
 it.each(worktreeInvokeCases)('%s invokes %s with its own arguments', (_name, channel, args, call) => {
@@ -165,6 +169,7 @@ const sendCases: ReadonlyArray<[string, string, () => void]> = [
   ['external.openInVSCode', 'external:openInVSCode', () => api.external.openInVSCode('w')],
   ['external.openInITerm', 'external:openInITerm', () => api.external.openInITerm('w')],
   ['external.openOnGitHub', 'external:openOnGitHub', () => api.external.openOnGitHub('w')],
+  ['external.openPullRequest', 'external:openPullRequest', () => api.external.openPullRequest('w')],
   ['workspaces.activated', 'workspaces:activated', () => api.workspaces.activated('w')],
   ['worktrees.advanceDirtyArchive', 'worktrees:advanceDirtyArchive', () => api.worktrees.advanceDirtyArchive()],
   ['worktrees.dismissError', 'worktrees:dismissError', () => api.worktrees.dismissError()],
@@ -192,6 +197,9 @@ const onCases: ReadonlyArray<[string, string, () => () => void]> = [
   ['workspaces.onSelect', 'workspaces:select', () => api.workspaces.onSelect(() => {})],
   ['workspaces.onBranchesChanged', 'branches:changed', () => api.workspaces.onBranchesChanged(() => {})],
   ['workspaces.onAutoPullChanged', 'autoPull:state', () => api.workspaces.onAutoPullChanged(() => {})],
+  ['workspaces.onPullRequestsChanged', 'pullRequests:changed', () => api.workspaces.onPullRequestsChanged(() => {})],
+  ['workspaces.onCIPollsChanged', 'ciPolls:changed', () => api.workspaces.onCIPollsChanged(() => {})],
+  ['workspaces.onViewerLoginsChanged', 'viewerLogins:changed', () => api.workspaces.onViewerLoginsChanged(() => {})],
   ['worktrees.onStateChanged', 'worktrees:state', () => api.worktrees.onStateChanged(() => {})],
   ['terminals.onData', 'terminals:data', () => api.terminals.onData(() => {})],
   ['terminals.onExit', 'terminals:exit', () => api.terminals.onExit(() => {})],

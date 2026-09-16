@@ -3,7 +3,9 @@ import type { AutoPullStatus } from '../shared/autoPull.ts'
 import type { SidebarItem } from '../shared/sidebarItems.ts'
 import { WORK_STATUS_ICON, WORK_STATUS_LABEL, type NameStyle } from '../shared/status.ts'
 import type { WorkStatus } from '../shared/workspace.ts'
+import type { PullRequestApproval, WorktreeCIStatus } from '../shared/worktreeCIStatus.ts'
 import { worktreeLabels } from '../shared/worktreeLabels.ts'
+import { pullRequestBadgeLabel, type WorktreePullRequest } from '../shared/worktreePullRequest.ts'
 
 /**
  * The row's work-status marker (survey §3, f-199): a small tinted glyph, not a name color — a third
@@ -163,8 +165,53 @@ export interface WorktreeRowOptions {
   busy: boolean
   /** This worktree's auto-pull state, or `null` for nothing to show. */
   autoPullStatus: AutoPullStatus | null
+  /** The PR the row shows — the poll's when there is one, else discovery's. `null` for no PR line. */
+  pullRequest: WorktreePullRequest | null
+  /** Only ever from the poll. The badge wins over it. */
+  ciStatus: WorktreeCIStatus | null
+  /** `null` while the login for this worktree's host is unknown: the author is withheld until then. */
+  viewerLogin: string | null
+  approval: PullRequestApproval | null
+  /** Check PR State is running for this worktree. */
+  rechecking: boolean
   onSelect: () => void
   onContextMenu: (event: MouseEvent) => void
+}
+
+const CI_LABEL: Readonly<Record<WorktreeCIStatus, string>> = {
+  passed: 'CI passed',
+  running: 'CI running',
+  failed: 'CI failed',
+}
+
+const APPROVAL_LABEL: Readonly<Record<PullRequestApproval, string>> = {
+  byViewer: 'You approved this pull request',
+  ofViewersPullRequest: 'Your pull request is approved',
+}
+
+/** Badge XOR dot (survey-worktree-pr-ci §6.2): a settled PR's badge is the terminal fact about it. */
+function pullRequestIndicator(pullRequest: WorktreePullRequest, ciStatus: WorktreeCIStatus | null): HTMLElement | null {
+  const badge = pullRequestBadgeLabel(pullRequest.state)
+  if (badge !== null) {
+    return h('span', { class: `sidebar-pr-badge sidebar-pr-badge--${pullRequest.state.toLowerCase()}` }, badge)
+  }
+  if (ciStatus === null) return null
+  return h('i', {
+    class: `codicon codicon-circle-filled sidebar-ci-dot sidebar-ci-dot--${ciStatus}`,
+    role: 'img',
+    title: CI_LABEL[ciStatus],
+    'aria-label': CI_LABEL[ciStatus],
+  })
+}
+
+function approvalBadge(approval: PullRequestApproval | null): HTMLElement | null {
+  if (approval === null) return null
+  return h('i', {
+    class: `codicon codicon-verified-filled sidebar-approval-badge sidebar-approval-badge--${approval}`,
+    role: 'img',
+    title: APPROVAL_LABEL[approval],
+    'aria-label': APPROVAL_LABEL[approval],
+  })
 }
 
 export function worktreeRow(
@@ -172,7 +219,46 @@ export function worktreeRow(
   options: WorktreeRowOptions,
 ): View {
   const icon = item.workspace.plainWorktree ? 'files' : 'git-branch'
-  const labels = worktreeLabels({ branch: options.branch, directory: directoryName(item.workspace.path) })
+  const pr = options.pullRequest
+  const labels = worktreeLabels({
+    branch: options.branch,
+    directory: directoryName(item.workspace.path),
+    pullRequestNumber: pr?.number ?? null,
+    pullRequestTitle: pr?.title ?? null,
+    pullRequestAuthor: pr?.author?.login ?? null,
+    viewerLogin: options.viewerLogin,
+  })
+  const pullRequestLine =
+    pr === null
+      ? null
+      : h(
+          'div',
+          { class: 'sidebar-row__pr' },
+          pullRequestIndicator(pr, options.ciStatus),
+          h('span', { class: `sidebar-pr-number name-${options.style}` }, labels.pullRequest),
+          labels.pullRequestTitle !== null ? h('span', { class: 'sidebar-pr-title' }, labels.pullRequestTitle) : null,
+        )
+  const author = labels.pullRequestAuthor
+  const caption =
+    labels.secondary === null && author === null
+      ? null
+      : h(
+          'div',
+          { class: 'sidebar-row__secondary' },
+          // The worktree's directory, shown only when it no longer matches the branch: a `git branch -m`
+          // moves the label off the folder, and this caption is what keeps the folder findable from here.
+          labels.secondary !== null ? h('span', { class: 'sidebar-row__directory' }, labels.secondary) : null,
+          labels.secondary !== null && author !== null
+            ? h('span', { class: 'sidebar-caption-separator', 'aria-hidden': 'true' }, ' · ')
+            : null,
+          author !== null
+            ? h(
+                'span',
+                { class: 'sidebar-pr-author', title: `Pull request opened by ${author}`, 'aria-label': `Opened by ${author}` },
+                author,
+              )
+            : null,
+        )
   const el = h(
     'div',
     {
@@ -183,18 +269,27 @@ export function worktreeRow(
       onKeydown: onEnterOrSpace(options.onSelect),
       onContextmenu: onlyMouse(options.onContextMenu),
     },
+    pullRequestLine,
     h(
       'div',
       { class: 'sidebar-row__main' },
       h('i', { class: `codicon codicon-${icon} sidebar-row__icon` }),
       h('span', { class: `sidebar-name name-${options.style}` }, labels.primary),
       autoPullBadge(options.autoPullStatus),
-      workStatusBadge(item.workspace.workStatus),
+      approvalBadge(options.approval),
+      // My own approval discharges the reminder; an approval of my own PR does not.
+      options.approval === 'byViewer' ? null : workStatusBadge(item.workspace.workStatus),
+      options.rechecking && !options.busy
+        ? h('span', {
+            class: 'sidebar-row-spinner sidebar-pr-recheck-spinner',
+            role: 'status',
+            title: 'Checking pull request state…',
+            'aria-label': 'Checking pull request state…',
+          })
+        : null,
       options.busy ? h('span', { class: 'sidebar-row-spinner', 'aria-hidden': 'true' }) : null,
     ),
-    // The worktree's directory, shown only when it no longer matches the branch: a `git branch -m`
-    // moves the label off the folder, and this caption is what keeps the folder findable from here.
-    labels.secondary !== null ? h('div', { class: 'sidebar-row__secondary' }, labels.secondary) : null,
+    caption,
   )
   return basicView(el)
 }

@@ -3,6 +3,8 @@ import { GitRepoIDStore } from '../../src/renderer/gitRepoIDs.ts'
 import { SidebarView } from '../../src/renderer/sidebar.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
 import type { BranchMap } from '../../src/shared/worktreeBranches.ts'
+import type { CIPollMap, ViewerLoginMap } from '../../src/shared/worktreeCIStatus.ts'
+import type { PullRequestMap, WorktreePullRequest } from '../../src/shared/worktreePullRequest.ts'
 import type { Mutation, MutateOutcome } from '../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 
@@ -44,18 +46,27 @@ interface Spies {
   openOnGitHub: Mock<(workspaceID: string) => void>
   openInVSCode: Mock<(workspaceID: string) => void>
   openInITerm: Mock<(workspaceID: string) => void>
+  openPullRequest: Mock<(workspaceID: string) => void>
+  recheckPullRequest: Mock<(id: string) => Promise<void>>
   rename: Mock<(id: string, newName: string) => Promise<string | null>>
   renameAnswer: string | null
   archive: Mock<(id: string) => Promise<string | null>>
 }
 
 let spies: Spies
+
+interface PullRequestMaps {
+  pullRequests?: PullRequestMap
+  ciPolls?: CIPollMap
+  viewerLogins?: ViewerLoginMap
+}
 const stores: GitRepoIDStore[] = []
 
 function stubApi(
   read: () => Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>,
   gitRepoIDs: readonly string[] = [],
   branches: BranchMap = {},
+  maps: PullRequestMaps = {},
 ): StewardXApi {
   spies = {
     mutations: [],
@@ -66,6 +77,8 @@ function stubApi(
     openOnGitHub: vi.fn(),
     openInVSCode: vi.fn(),
     openInITerm: vi.fn(),
+    openPullRequest: vi.fn(),
+    recheckPullRequest: vi.fn(() => Promise.resolve()),
     rename: vi.fn((_id: string, _newName: string) => Promise.resolve(spies.renameAnswer)),
     renameAnswer: null,
     archive: vi.fn((_id: string) => Promise.resolve(null)),
@@ -88,6 +101,13 @@ function stubApi(
       gitRepos: () => Promise.resolve([...gitRepoIDs]),
       branches: () => Promise.resolve(branches),
       onBranchesChanged: () => () => {},
+      pullRequests: () => Promise.resolve(maps.pullRequests ?? {}),
+      onPullRequestsChanged: () => () => {},
+      ciPolls: () => Promise.resolve(maps.ciPolls ?? {}),
+      onCIPollsChanged: () => () => {},
+      viewerLogins: () => Promise.resolve(maps.viewerLogins ?? {}),
+      onViewerLoginsChanged: () => () => {},
+      recheckPullRequest: (id: string) => spies.recheckPullRequest(id),
       activated: () => {},
       onAutoPullChanged: () => () => {},
       mutate: (mutation: Mutation) => {
@@ -177,6 +197,7 @@ function stubApi(
       openInVSCode: (workspaceID: string) => spies.openInVSCode(workspaceID),
       openInITerm: (workspaceID: string) => spies.openInITerm(workspaceID),
       openOnGitHub: (workspaceID: string) => spies.openOnGitHub(workspaceID),
+      openPullRequest: (workspaceID: string) => spies.openPullRequest(workspaceID),
     },
     activity: {
       entries: () => Promise.resolve([]),
@@ -189,8 +210,9 @@ async function sidebarFor(
   workspaces: Workspace[],
   gitRepoIDs: readonly string[] = [],
   branches: BranchMap = {},
+  maps: PullRequestMaps = {},
 ): Promise<SidebarView> {
-  vi.stubGlobal('stewardx', stubApi(() => Promise.resolve({ ok: true as const, workspaces }), gitRepoIDs, branches))
+  vi.stubGlobal('stewardx', stubApi(() => Promise.resolve({ ok: true as const, workspaces }), gitRepoIDs, branches, maps))
   const store = new GitRepoIDStore()
   stores.push(store)
   const sidebar = new SidebarView(() => {}, store)
@@ -1169,6 +1191,115 @@ describe('overlay bookkeeping', () => {
     rightClick(sidebar.el.querySelectorAll('.sidebar-row--workspace')[1]!)
 
     expect(document.querySelector('.name-prompt')).toBeNull()
+    sidebar.dispose()
+  })
+})
+
+describe('the worktree row PR items', () => {
+  const fixture = [
+    workspace({ id: 'a', name: 'steward' }),
+    workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
+  ]
+
+  function pullRequest(overrides: Partial<WorktreePullRequest> = {}): WorktreePullRequest {
+    return { number: 42, title: 't', url: 'https://github.com/o/steward/pull/42', headRefName: 'fix', state: 'OPEN', author: null, ...overrides }
+  }
+
+  it('offers the PR links ahead of Open on GitHub, and Check PR State in its own section, when both apply', async () => {
+    const sidebar = await sidebarFor(fixture, ['a1'], { a1: 'fix' }, { pullRequests: { a1: pullRequest() } })
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+
+    expect(menuEntries()).toEqual([
+      'Open Pull Request #42',
+      'Copy Pull Request Link',
+      'Open on GitHub',
+      'Open in VS Code',
+      'Open in iTerm2',
+      '—',
+      'Check PR State',
+      '—',
+      'Copy Path',
+      'Reveal in Finder',
+      '—',
+      'Rename…',
+      'Work Status ▸',
+      'Settings…',
+      '—',
+      'Archive',
+    ])
+    sidebar.dispose()
+  })
+
+  it('offers no PR links without a PR, and no Check PR State without a known branch', async () => {
+    const sidebar = await sidebarFor(fixture)
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+
+    expect(menuEntries().some((entry) => entry.includes('Pull Request') || entry === 'Check PR State')).toBe(false)
+    sidebar.dispose()
+  })
+
+  it('offers Check PR State with a known branch and no PR', async () => {
+    const sidebar = await sidebarFor(fixture, [], { a1: 'fix' })
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+
+    expect(menuEntries().slice(0, 5)).toEqual(['Open in VS Code', 'Open in iTerm2', '—', 'Check PR State', '—'])
+    sidebar.dispose()
+  })
+
+  it('offers the PR links with a PR and no known branch', async () => {
+    const sidebar = await sidebarFor(fixture, [], {}, { pullRequests: { a1: pullRequest() } })
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+
+    expect(menuEntries().slice(0, 5)).toEqual(['Open Pull Request #42', 'Copy Pull Request Link', 'Open in VS Code', 'Open in iTerm2', '—'])
+    sidebar.dispose()
+  })
+
+  it('names the polled PR number over the discovered one', async () => {
+    const sidebar = await sidebarFor(fixture, [], {}, {
+      pullRequests: { a1: pullRequest() },
+      ciPolls: { a1: { pullRequest: pullRequest({ number: 43, url: 'https://github.com/o/steward/pull/43' }), ciStatus: null, reviews: [] } },
+    })
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+
+    expect(menuEntries()[0]).toBe('Open Pull Request #43')
+    sidebar.dispose()
+  })
+
+  it('sends only the worktree id to open the PR', async () => {
+    const sidebar = await sidebarFor(fixture, [], {}, { pullRequests: { a1: pullRequest() } })
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Open Pull Request #42')
+
+    expect(spies.openPullRequest).toHaveBeenCalledWith('a1')
+    sidebar.dispose()
+  })
+
+  it('copies the markdown link of the PR the row shows', async () => {
+    const sidebar = await sidebarFor(fixture, [], {}, {
+      pullRequests: { a1: pullRequest() },
+      ciPolls: { a1: { pullRequest: pullRequest({ number: 43, url: 'https://github.com/upstream/steward/pull/43' }), ciStatus: null, reviews: [] } },
+    })
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Copy Pull Request Link')
+
+    expect(spies.writeText).toHaveBeenCalledWith('[steward#43](https://github.com/upstream/steward/pull/43)')
+    sidebar.dispose()
+  })
+
+  it('rechecks the worktree by id from Check PR State', async () => {
+    const sidebar = await sidebarFor(fixture, [], { a1: 'fix' })
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Check PR State')
+
+    expect(spies.recheckPullRequest).toHaveBeenCalledWith('a1')
     sidebar.dispose()
   })
 })
