@@ -763,7 +763,7 @@ One scope ruling against the "Replaces" list below:
 
 ---
 
-## Phase 5: Workspace management — StewardX starts writing
+## Phase 5: Workspace management — StewardX starts writing — COMPLETE
 
 **Goal:** you no longer need Steward to manage workspaces. **This is where the config forks.**
 
@@ -782,7 +782,7 @@ One scope ruling against the "Replaces" list below:
 
 ---
 
-## Phase 6: Worktrees
+## Phase 6: Worktrees — COMPLETE
 
 **Replaces:** `GitWorktreeService`, `WorktreeCoordinator`, `WorktreeBranchDetector`, `WorktreeBranchWatcher`, `AutoPullCoordinator`, `GitPullService`, `Steward/Models/WorktreeName.swift`, `WorktreeNameGenerator.swift`, `NewWorktreeSource.swift`, `Steward/Views/NewWorktreeSheet.swift`, `ArchivedWorktreesView.swift`. **Also carries `Steward/Views/RenameBranchSheet.swift`**, deferred from Phase 4 (ruling P4-R3): it renames a worktree's branch, so it needs the worktree row and `WorktreeBranchDetector` this phase owns.
 
