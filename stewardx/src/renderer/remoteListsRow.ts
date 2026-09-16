@@ -5,7 +5,7 @@ import { SplitterView } from './splitter.ts'
 import { resolvedPullRequestsFilter, showsIssues, type Workspace } from '../shared/workspace.ts'
 
 /** The Issues/Pull Requests split. Not persisted, like the viewer/row ratio: the split comes and goes with a setting. */
-export const MIN_REMOTE_LIST_PANE_PX = 160
+export const MIN_REMOTE_LIST_PANE_PX = 120
 export const DEFAULT_ISSUES_RATIO = 0.5
 
 /**

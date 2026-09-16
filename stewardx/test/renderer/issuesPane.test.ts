@@ -215,6 +215,15 @@ describe('the row', () => {
     expect(row.querySelector('.remote-list-row__state')?.className).toContain('codicon-issue-closed')
   })
 
+  it('colours the state icon open or closed', () => {
+    const state = (isOpen: boolean): string =>
+      githubIssuesSource({ ...base, actions: actions() }).row(issue({ isOpen })).querySelector('.remote-list-row__state')!.className
+    expect(state(true)).toContain('remote-list-row__state--open')
+    expect(state(true)).not.toContain('remote-list-row__state--closed')
+    expect(state(false)).toContain('remote-list-row__state--closed')
+    expect(state(false)).not.toContain('remote-list-row__state--open')
+  })
+
   it('draws a chip per label, tinted from its colour or neutral when the colour is not six hex digits', () => {
     const row = githubIssuesSource({ ...base, actions: actions() }).row(
       issue({ labels: [{ name: 'bug', color: 'ff8000' }, { name: 'odd', color: 'fff' }] }),

@@ -185,7 +185,7 @@ export interface WorkspaceSettingsPatch {
   issueSource: IssueSource
   /** Resolved (trimmed, blank→null) before it is written. */
   fizzyBoardID: string | null
-  /** Explicit after a save. The legacy `pullRequestsEnabled` is left as it was. */
+  /** Explicit after a save, which also clears the legacy `pullRequestsEnabled` (`WorkspaceStore.swift:419`). */
   pullRequestsFilter: PullRequestFilter
 }
 
@@ -246,6 +246,7 @@ export function setWorkspaceSettings(
           issueSource: settings.issueSource,
           fizzyBoardID: resolveCommand(settings.fizzyBoardID),
           pullRequestsFilter: settings.pullRequestsFilter,
+          pullRequestsEnabled: null,
         }
       : w,
   )

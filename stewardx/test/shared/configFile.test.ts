@@ -7,6 +7,7 @@ import {
   type ConfigDocument,
 } from '../../src/shared/configFile.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
+import { setWorkspaceSettings } from '../../src/shared/workspaceMutations.ts'
 
 const path = '/Users/adi/.config/stewardx/workspaces.json'
 
@@ -901,10 +902,14 @@ describe('the pull request settings: pullRequestsFilter and the legacy pullReque
     expect(output.workspaces[0]).toEqual({ id: 'a', name: 'A', path: '~/a', pullRequestsEnabled: false, pullRequestsFilter: 'all' })
   })
 
-  it('writes a changed filter in its on-disk spelling and leaves the legacy toggle alone', () => {
+  it('a settings save writes the filter in its on-disk spelling and deletes the legacy key', () => {
     const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "pullRequestsEnabled": false } ] }')
-    const edited = document.workspaces.map((w) => ({ ...w, pullRequestsFilter: 'noPullRequests' as const }))
-    const output = JSON.parse(serializeConfig(document, edited)) as { workspaces: Array<Record<string, unknown>> }
-    expect(output.workspaces[0]).toEqual({ id: 'a', name: 'A', path: '~/a', pullRequestsEnabled: false, pullRequestsFilter: 'none' })
+    const saved = setWorkspaceSettings(document.workspaces, 'a', {
+      claudeCommand: null, remoteCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github',
+      fizzyBoardID: null, pullRequestsFilter: 'noPullRequests',
+    })!
+    const output = JSON.parse(serializeConfig(document, saved.list)) as { workspaces: Array<Record<string, unknown>> }
+    expect(output.workspaces[0]).toMatchObject({ id: 'a', pullRequestsFilter: 'none' })
+    expect(output.workspaces[0]).not.toHaveProperty('pullRequestsEnabled')
   })
 })

@@ -1,11 +1,11 @@
+import type { PullRequestFilter } from './githubPullRequest.ts'
+
 /**
  * `Steward/Models/Workspace.swift:493-496`'s manual-status enum. Its on-disk raw values are
  * kebab-case config tokens (`"waiting-for-author-reply"`, …) — `configFile.ts` maps between
  * those and these camelCase identifiers at decode/encode time; nothing here writes the wire form.
  */
 export type WorkStatus = 'waitingForAuthorReply' | 'waitingForCI' | 'workOnItLater'
-
-import type { PullRequestFilter } from './githubPullRequest.ts'
 
 /** `IssueSource` (`Workspace.swift:441-453`). The on-disk tokens are these same strings. */
 export type IssueSource = 'github' | 'fizzy'
@@ -54,7 +54,7 @@ export interface Workspace {
   issueSource: IssueSource | null
   // Absent reads as null; trimmed at decode time, a whitespace-only value collapsing to null.
   fizzyBoardID: string | null
-  // Legacy, superseded by `pullRequestsFilter`; consulted only when that is absent. Never written by a save.
+  // Legacy, superseded by `pullRequestsFilter`; consulted only when that is absent. A settings save clears it.
   pullRequestsEnabled: boolean | null
   // Absent reads as null — read `resolvedPullRequestsFilter`. On disk `noPullRequests` is `"none"`.
   pullRequestsFilter: PullRequestFilter | null

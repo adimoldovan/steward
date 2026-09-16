@@ -61,7 +61,7 @@ export function githubPullRequestsSource(args: PullRequestsSourceArgs): RemoteLi
         message:
           args.filter === 'all'
             ? 'This repository has no open pull requests.'
-            : 'You’re not involved in any open pull requests on this repository.',
+            : "You're not involved in any open pull requests on this repository.",
       },
       unconfiguredState: null,
       countLabel: pullRequestCountLabel,

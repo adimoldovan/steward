@@ -8,9 +8,11 @@ class FakeResizeObserver {
 }
 
 let calls: { issues: string[]; pullRequests: string[] }
+let refresh: Array<() => void>
 
 beforeEach(() => {
   calls = { issues: [], pullRequests: [] }
+  refresh = []
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   vi.stubGlobal('stewardx', {
     remoteLists: {
@@ -24,7 +26,10 @@ beforeEach(() => {
         return Promise.resolve({ status: 'ok', items: [] })
       },
       pullRequestsBrowseURL: () => Promise.resolve(null),
-      onRefresh: () => () => {},
+      onRefresh: (cb: () => void) => {
+        refresh.push(cb)
+        return () => {}
+      },
     },
   })
 })
@@ -121,6 +126,45 @@ describe('RemoteListsRowView', () => {
     row.show(target, true)
     expect(row.el.querySelector(':scope > .splitter--columns')).not.toBeNull()
     expect(titles(row)).toEqual(['Issues', 'Pull Requests'])
+    row.dispose()
+  })
+
+  it('rebuilds the splitter with the dragged ratio after a collapse, not the default', () => {
+    const original = Element.prototype.getBoundingClientRect
+    Element.prototype.getBoundingClientRect = () => ({ top: 0, left: 0, width: 1006, height: 400 }) as DOMRect
+    try {
+      const row = mounted()
+      const target = workspace()
+      row.show(target, true)
+      const divider = row.el.querySelector<HTMLElement>('.splitter__divider')!
+      divider.setPointerCapture = () => {}
+      divider.releasePointerCapture = () => {}
+      divider.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1 }))
+      divider.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 303 }))
+      divider.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }))
+      expect(row.el.querySelector<HTMLElement>('.splitter')!.style.gridTemplateColumns).toBe('0.3fr 6px 0.7fr')
+
+      row.show({ ...target, pullRequestsFilter: 'noPullRequests' }, true)
+      row.show(target, true)
+      expect(row.el.querySelector<HTMLElement>('.splitter')!.style.gridTemplateColumns).toBe('0.3fr 6px 0.7fr')
+      row.dispose()
+    } finally {
+      Element.prototype.getBoundingClientRect = original
+    }
+  })
+
+  it.each([
+    ['Issues', { issuesEnabled: false }, 'issues', 'pullRequests'],
+    ['Pull Requests', { pullRequestsFilter: 'noPullRequests' }, 'pullRequests', 'issues'],
+  ] as const)('stops the %s pane once a settings edit hides it, so a refresh reads nothing for it', async (_name, hide, hidden, kept) => {
+    const row = mounted()
+    const target = workspace()
+    row.show(target, true)
+    await Promise.resolve()
+    row.show({ ...target, ...hide }, true)
+    for (const fire of refresh) fire()
+    expect(calls[hidden]).toEqual(['w1'])
+    expect(calls[kept]).toEqual(['w1', 'w1'])
     row.dispose()
   })
 

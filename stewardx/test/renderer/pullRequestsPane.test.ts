@@ -109,7 +109,7 @@ describe('the source', () => {
       emptyState: {
         icon: 'pass',
         title: 'No Pull Requests',
-        message: 'You’re not involved in any open pull requests on this repository.',
+        message: "You're not involved in any open pull requests on this repository.",
       },
       unconfiguredState: null,
     })
@@ -283,7 +283,7 @@ describe('PullRequestsPaneView', () => {
 
   it.each([
     ['all', 'This repository has no open pull requests.'],
-    ['mine', 'You’re not involved in any open pull requests on this repository.'],
+    ['mine', "You're not involved in any open pull requests on this repository."],
   ] as const)('reads the filter %s from the workspace for its empty state', async (filter, message) => {
     const { pane } = await shown(workspace({ pullRequestsFilter: filter }))
     expect(pane.el.querySelector('.remote-list__message-title')?.textContent).toBe('No Pull Requests')
@@ -301,7 +301,7 @@ describe('PullRequestsPaneView', () => {
     await tick()
     expect(bridge.pullCalls).toEqual([['w1'], ['w1']])
     expect(pane.el.querySelector('.remote-list__message-body')?.textContent).toBe(
-      'You’re not involved in any open pull requests on this repository.',
+      "You're not involved in any open pull requests on this repository.",
     )
     pane.dispose()
   })

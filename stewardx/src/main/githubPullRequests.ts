@@ -19,11 +19,11 @@ import type { RunCliOptions } from './cli.ts'
  *
  * P7-R33: only the primary query's failure reaches the caller. A failed review-requested query
  * swallows to `[]` and surfaces no message — the pane shows correct rows with zero review badges,
- * not an error. A remote workspace's prefix runs both queries in its VM, rooted at `cwd`'s VM path.
- *
- * This is deliberate (ported verbatim from the Swift), not a P7-R11 violation: P7-R11
+ * not an error. This is deliberate (ported verbatim from the Swift), not a P7-R11 violation: P7-R11
  * is about a worktree's PR *state* ("none" vs "couldn't find out"), and this is a badge on rows that
  * are themselves already correct.
+ *
+ * A remote workspace's prefix runs both queries in its VM, rooted at `cwd`'s VM path.
  */
 export async function readGitHubPullRequests(
   cwd: string,

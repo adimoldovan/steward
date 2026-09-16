@@ -647,10 +647,10 @@ describe('setWorkspaceSettings — the issue settings', () => {
 describe('setWorkspaceSettings — the pull requests filter', () => {
   const patch = { claudeCommand: null, remoteCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github' as const, fizzyBoardID: null }
 
-  it('writes the filter explicitly and leaves the legacy pullRequestsEnabled as it was', () => {
+  it('writes the filter explicitly and clears the legacy pullRequestsEnabled', () => {
     const list = [workspace({ id: 'a', pullRequestsEnabled: false }), workspace({ id: 'b' })]
     const off = setWorkspaceSettings(list, 'a', { ...patch, pullRequestsFilter: 'all' })
-    expect(off?.list[0]).toMatchObject({ pullRequestsFilter: 'all', pullRequestsEnabled: false })
+    expect(off?.list[0]).toMatchObject({ pullRequestsFilter: 'all', pullRequestsEnabled: null })
     const untouched = setWorkspaceSettings(list, 'b', { ...patch, pullRequestsFilter: 'mine' })
     expect(untouched?.list[1]).toMatchObject({ pullRequestsFilter: 'mine', pullRequestsEnabled: null })
     expect(untouched?.changedIDs).toEqual([])

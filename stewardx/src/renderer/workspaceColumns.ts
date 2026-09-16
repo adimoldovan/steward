@@ -33,9 +33,9 @@ export const DEFAULT_CHANGES_RATIO = 2 / 3
  * The middle column's own split when the remote-list row shows: the viewer above, the row below. Not
  * persisted — the row comes and goes with a setting, and a remembered ratio would outlive its reason.
  */
-export const MIN_VIEWER_ROW_PX = 120
-export const MIN_REMOTE_LISTS_PX = 100
-export const DEFAULT_REMOTE_LISTS_RATIO = 0.6
+export const MIN_VIEWER_ROW_PX = 160
+export const MIN_REMOTE_LISTS_PX = 120
+export const DEFAULT_REMOTE_LISTS_RATIO = 2 / 3
 
 /** What the outer split's right-hand side has to hold: the inner split at both its minimums. */
 const MIN_RIGHT_PX = MIN_VIEWER_PX + DIVIDER_PX + MIN_TERMINALS_PX
