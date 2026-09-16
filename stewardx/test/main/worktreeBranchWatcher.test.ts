@@ -364,10 +364,13 @@ describe('WorktreeBranchWatcher scoped, serialized refresh', () => {
     expect(held).toHaveLength(1)
 
     const joined = [w.refresh(new Set(['A'])), w.refresh(new Set(['B'])), w.refresh(new Set(['A']))]
+    const settled = [false, false, false]
+    joined.forEach((promise, index) => void promise.then(() => (settled[index] = true)))
     await release()
 
     expect(listReads).toBe(2)
     expect(held).toHaveLength(3)
+    expect(settled).toEqual([false, false, false])
     await release()
     await Promise.all([first, ...joined])
 
@@ -465,6 +468,24 @@ describe('WorktreeBranchWatcher scoped, serialized refresh', () => {
 
     expect(listReads).toBe(2)
     expect(throwing.branches).toEqual({ a1: 'x', a2: 'x', b1: 'x', c1: 'x' })
+    throwing.dispose()
+  })
+
+  it('rejects every caller that joined a pending run that throws', async () => {
+    let reads = 0
+    const throwing = new WorktreeBranchWatcher(
+      () => {
+        reads += 1
+        return reads === 2 ? Promise.reject(new Error('boom')) : Promise.resolve(list)
+      },
+      HOME,
+      { readBranch: () => Promise.resolve({ type: 'found', branch: 'x' }), startWatch: () => new FakeWatch() },
+    )
+
+    const first = throwing.refresh()
+    const joined = [throwing.refresh(new Set(['A'])), throwing.refresh(new Set(['B']))]
+    await first
+    for (const promise of joined) await expect(promise).rejects.toThrow('boom')
     throwing.dispose()
   })
 

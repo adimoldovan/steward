@@ -91,8 +91,8 @@ export class WorktreeBranchWatcher {
   /**
    * Resolves once a run covering `scope` has finished. A request made while a run is in flight
    * joins the pending run and waits for *that* one — the run in flight started before the request,
-   * so it may have read the list, or a branch, too early to reflect it. A rename awaits this and
-   * expects its new branch in the map.
+   * so it may have read the list, or a branch, too early to reflect it. A caller that awaits this can
+   * rely on the map reflecting every change made before its call.
    */
   refresh(scope: RefreshScope = 'all'): Promise<void> {
     if (this.disposed) return Promise.resolve()
