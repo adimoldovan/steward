@@ -803,6 +803,8 @@ in-column web browser and the pinned Pull Request tab: an Electron `<webview>` o
 the address normalisation rules, the User Agent and viewport presets, and the two kinds of load
 failure. Phase 7 already owns the pull-request detection the second tab is seeded from.
 
+**Detailed plan:** `docs/superpowers/plans/2026-09-16-stewardx-phase-7-integrations.md`.
+
 **Replaces:** `Steward/GitHub/`, `Steward/Fizzy/`, `Steward/Linear/`, `Steward/Issues/`, `Steward/Views/RemoteListPane.swift`, `Steward/Services/LoginShellCLI.swift`, `ProcessRunner.swift`, `ShellQuoting.swift`.
 
 **Adds:** nothing. `gh` and `fizzy` are subprocesses; Linear is one `fetch` call, which is in Node.
