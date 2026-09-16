@@ -187,6 +187,94 @@ describe('the result it returns', () => {
     expect(await result).toEqual({ status: null, stdout: 'partial', stderr: '', timedOut: true })
   })
 
+  // MUTATION (F1): the severe one. Without the SIGKILL escalation and the backstop, this test hangs
+  // forever rather than failing — which is exactly what the app did. An interactive login shell
+  // ignores SIGTERM whenever the line is compound or the tool is a shell function, so neither `exit`
+  // nor `close` ever arrives and the run settles never.
+  it('settles a run whose shell answers nothing at all, escalating SIGTERM to SIGKILL', async () => {
+    vi.useFakeTimers()
+    const { spawn, children } = fakeSpawn()
+
+    const result = runCli('gh pr list', CWD, { spawn })
+    await vi.advanceTimersByTimeAsync(0)
+    const child = children[0]!
+    child.stdout.emit('data', Buffer.from('half an ans'))
+
+    await vi.advanceTimersByTimeAsync(CLI_TIMEOUT_MS)
+    expect(child.kill).toHaveBeenCalledWith('SIGTERM')
+    expect(child.kill).not.toHaveBeenCalledWith('SIGKILL')
+
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(child.kill).toHaveBeenCalledWith('SIGKILL')
+
+    // The child never reports, so the runner stops waiting on its own clock.
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(await result).toEqual({ status: null, stdout: 'half an ans', stderr: '', timedOut: true })
+  })
+
+  // MUTATION (F1): the leak is the half that deadlocks the app. Four unsettled runs take all four
+  // shared slots for the life of the process, and every later `gh`, `fizzy` and probe call blocks on
+  // `acquire()` — with no timeout to rescue it, since the timer only arms once a slot is taken.
+  it('releases the slot of a run that never reported, so later runs still start', async () => {
+    vi.useFakeTimers()
+    const { spawn, children } = fakeSpawn()
+
+    const stuck = Array.from({ length: MAX_CONCURRENT_CLI_RUNS }, (_, i) => runCli(`gh pr list ${i}`, CWD, { spawn }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(children).toHaveLength(MAX_CONCURRENT_CLI_RUNS)
+
+    const queued = runCli('gh api user', CWD, { spawn })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(children).toHaveLength(MAX_CONCURRENT_CLI_RUNS)
+
+    await vi.advanceTimersByTimeAsync(CLI_TIMEOUT_MS + 4_000)
+    for (const run of stuck) expect((await run).timedOut).toBe(true)
+
+    expect(children).toHaveLength(MAX_CONCURRENT_CLI_RUNS + 1)
+    children[MAX_CONCURRENT_CLI_RUNS]!.emit('close', 0)
+    expect((await queued).status).toBe(0)
+  })
+
+  // MUTATION (F4): clearing the timeout only inside `settle` leaves this red. A run that exits
+  // cleanly inside the last drain-grace window would have `timedOut` flipped under it while the
+  // pipes drained, and `toOutcome` reads `timedOut` before `status` — so a successful call would
+  // file in the Activity pane as a red timeout.
+  it('does not file a clean exit inside the last drain window as a timeout', async () => {
+    vi.useFakeTimers()
+    const { spawn, children } = fakeSpawn()
+
+    const result = runCli('gh pr list', CWD, { spawn, timeoutMs: 1_000 })
+    await vi.advanceTimersByTimeAsync(0)
+    const child = children[0]!
+    child.stdout.emit('data', Buffer.from('[]'))
+
+    // Exits cleanly at 900ms, but a backgrounded job holds the pipe so `close` never comes.
+    await vi.advanceTimersByTimeAsync(900)
+    child.emit('exit', 0)
+    await vi.advanceTimersByTimeAsync(2_000)
+
+    expect(await result).toEqual({ status: 0, stdout: '[]', stderr: '', timedOut: false })
+    expect(activityLog.entries(CWD)[0]!.outcome).toEqual({ type: 'exited', code: 0 })
+    expect(child.kill).not.toHaveBeenCalled()
+  })
+
+  // MUTATION (F6): `spawn` can throw where it would normally emit `error`. Inside a Promise executor
+  // that becomes a rejection, and every caller is written as an `await` plus a `status === null`
+  // branch that a rejection skips straight past.
+  it('settles a synchronous throw out of spawn as a launch failure', async () => {
+    const throwing = (() => {
+      throw new Error('spawn EACCES')
+    }) as unknown as Spawn
+
+    expect(await runCli('gh issue list', CWD, { spawn: throwing })).toEqual({
+      status: null,
+      stdout: '',
+      stderr: '',
+      timedOut: false,
+    })
+    expect(activityLog.entries(CWD)[0]!.output).toContain('spawn EACCES')
+  })
+
   it('honours a caller’s own timeout', async () => {
     vi.useFakeTimers()
     const { spawn, children } = fakeSpawn()

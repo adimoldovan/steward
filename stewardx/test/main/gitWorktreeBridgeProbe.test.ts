@@ -177,7 +177,10 @@ describe('remoteBridgeProbe', () => {
     vi.useRealTimers()
   })
 
-  it('runs the full remote script through a login-interactive shell, in the -l -i -c order', async () => {
+  // MUTATION: passing `macPath` as the runner's `cwd` leaves this red, and would fail the launch
+  // with ENOENT on a stopped machine — whose bridge path OrbStack has unmounted — before `orb` ever
+  // ran, costing the refusal the far side's own explanation of why.
+  it('runs the full remote script through a login-interactive shell, in the -l -i -c order, with no cwd', async () => {
     const { spawn, calls, child } = fakeSpawn()
     const macPath = '/Users/adi/OrbStack/dev-vm/srv/app'
     const remote = 'orb -m dev-vm'
@@ -192,25 +195,22 @@ describe('remoteBridgeProbe', () => {
       {
         file: process.env.SHELL ?? '/bin/zsh',
         args: ['-l', '-i', '-c', script(bridgeProbeCommand(macPath), remote)],
-        options: { cwd: macPath, stdio: ['ignore', 'pipe', 'pipe'] },
+        options: { cwd: undefined, stdio: ['ignore', 'pipe', 'pipe'] },
       },
     ])
   })
 
   // MUTATION: a shorter or longer timeout window, or omitting the SIGTERM kill, leaves this red —
   // either it fires before 30s or never fires (this hangs).
-  //
-  // The kill is what ends the run now that the probe goes through `runCli`: the timer signals the
-  // shell and the result comes from its `close`, the way `runGit` has always done it, rather than
-  // resolving out from under a process still running. A real shell answers a SIGTERM with `close`;
-  // the fake one is told to.
   it('reports unreachable and kills the shell after 30 seconds of silence', async () => {
     vi.useFakeTimers()
     const { spawn, child } = fakeSpawn()
     const result = remoteBridgeProbe('/Users/adi/OrbStack/dev-vm', 'orb -m dev-vm', spawn)
     await vi.advanceTimersByTimeAsync(30_000)
     expect(child.kill).toHaveBeenCalledWith('SIGTERM')
-    child.emit('close', null)
+    // The shell answers neither the signal nor anything else — the shape a wedged `orb` actually
+    // takes. The runner's backstop is what ends the probe.
+    await vi.advanceTimersByTimeAsync(4_000)
     await expect(result).resolves.toEqual({ type: 'unreachable', detail: null })
   })
 })

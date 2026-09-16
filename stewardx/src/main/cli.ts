@@ -48,6 +48,18 @@ export const MAX_CONCURRENT_CLI_RUNS = 4
 const DRAIN_GRACE_MS = 2_000
 
 /**
+ * How long `SIGTERM` has to work before `SIGKILL` follows it.
+ *
+ * `-i` is the flag that makes `gh` resolve as a `.zshrc` alias, and it is also the flag that leaves
+ * the shell resident: a compound command line (`…; echo done`) or a tool defined as a shell
+ * *function* is not `exec`'d, so the shell survives the whole run — and an interactive zsh ignores
+ * `SIGTERM`. Measured: `zsh -l -i -c 'sleep 30 && echo done'` is still alive six seconds after the
+ * signal. That is the ordinary shape of a call here, not a corner case, which is why the escalation
+ * is not optional.
+ */
+const TERM_GRACE_MS = 2_000
+
+/**
  * A process result, and nothing more opinionated (P7-R3). `fizzy` reports handled failures inside
  * its JSON envelope with exit status 0, so "non-zero means failed" is true for `gh` and false for
  * `fizzy` — a runner that returned a verdict would have to be wrong for one of its two tools. Each
@@ -71,7 +83,7 @@ export interface CliResult {
 export interface RunCliOptions {
   /** Sends `SIGTERM` and reports `timedOut: true` once this many ms pass with no exit. */
   readonly timeoutMs?: number
-  /** Files this run's activity-log entry under this directory instead of `cwd` — same rule as `RunGitOptions.attributedTo`. */
+  /** Files this run's activity-log entry under this directory instead of `cwd` — same rule as `RunGitOptions.attributedTo`. A run with no `cwd` needs it, or the entry has no workspace to file under. */
   readonly attributedTo?: string
   /** Injected so no unit test ever spawns a real shell. */
   readonly spawn?: Spawn
@@ -91,54 +103,50 @@ function loginShell(): string {
 const limiter = new Semaphore(MAX_CONCURRENT_CLI_RUNS)
 
 /**
- * Runs `commandLine` through a login-interactive shell in `cwd`, behind the shared concurrency cap.
- * `cwd` is always the **Mac-side** path even for a remote workspace: `gh` discovers the repo from
- * the git remote there, and `orb` ignores the caller's working directory entirely (which is why a
- * remote line `cd`s on the far side instead).
+ * Runs `commandLine` through a login-interactive shell, behind the shared concurrency cap.
+ *
+ * `cwd` is **optional but rarely omissible**, and positional rather than an option so that omitting
+ * it is a decision written at the call site instead of a field somebody forgot. For `gh` it decides
+ * everything: `gh` discovers the repo from the git remote of that directory, so a call without one
+ * asks about whatever repo the app happens to be sitting in. Pass the workspace path.
+ *
+ * It is always the **Mac-side** path even for a remote workspace — `orb` ignores the caller's
+ * working directory entirely, which is why a remote line `cd`s on the far side instead. The one
+ * caller that passes none is the bridge probe, which must survive a bridge path that has stopped
+ * existing because the machine is down; see `remoteBridgeProbe`.
+ *
+ * This promise resolves; it does not reject. Every failure — a shell that can't be launched, one
+ * that won't die, a throw out of the spawn itself — arrives as a `CliResult`.
  */
-export function runCli(commandLine: string, cwd: string, options: RunCliOptions = {}): Promise<CliResult> {
+export function runCli(commandLine: string, cwd: string | undefined, options: RunCliOptions = {}): Promise<CliResult> {
   return limiter.run(() => spawnLoginShell(commandLine, cwd, options))
 }
 
-function spawnLoginShell(commandLine: string, cwd: string, options: RunCliOptions): Promise<CliResult> {
+function spawnLoginShell(commandLine: string, cwd: string | undefined, options: RunCliOptions): Promise<CliResult> {
   const timeoutMs = options.timeoutMs ?? CLI_TIMEOUT_MS
   const spawnFn = options.spawn ?? nodeSpawn
   const startedAt = Date.now()
-  const directory = options.attributedTo ?? cwd
+  const directory = options.attributedTo ?? cwd ?? process.cwd()
   // Started beside the spawn and never awaited here, exactly as `runGit` does it: `activityKey` can
   // hang on a dead mount, and gating every CLI call on that stat would make one unmounted workspace
   // stall the others.
   const keyPromise = activityKey(directory)
   return new Promise((resolve) => {
-    // The child inherits the app's environment whole. Nothing is injected and nothing stripped:
-    // both tools authenticate from their own stores, so there is no credential to pass (P7-R5).
-    const child = spawnFn(loginShell(), ['-l', '-i', '-c', commandLine], {
-      cwd,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-
     const stdoutChunks: Buffer[] = []
     const stderrChunks: Buffer[] = []
     let timedOut = false
     let settled = false
-    let graceTimer: ReturnType<typeof setTimeout> | undefined
-
-    const timer = setTimeout(() => {
-      timedOut = true
-      child.kill('SIGTERM')
-    }, timeoutMs)
-
-    // Both streams are read as they arrive. Draining one to completion before touching the other
-    // deadlocks a command that floods both past the ~64KB pipe buffer — Foundation's runner needed
-    // a queue per stream for this, and Node needs both handlers registered up front.
-    child.stdout?.on('data', (chunk: Buffer) => stdoutChunks.push(chunk))
-    child.stderr?.on('data', (chunk: Buffer) => stderrChunks.push(chunk))
+    // Every timer this run arms, so settling cancels the lot: the timeout, the `SIGKILL`
+    // escalation, the backstop, and the post-exit drain grace.
+    const timers: Array<ReturnType<typeof setTimeout>> = []
+    const after = (ms: number, run: () => void): void => {
+      timers.push(setTimeout(run, ms))
+    }
 
     const settle = (status: number | null, ranTimedOut: boolean, launchErrorMessage: string): void => {
       if (settled) return
       settled = true
-      clearTimeout(timer)
-      if (graceTimer !== undefined) clearTimeout(graceTimer)
+      for (const timer of timers) clearTimeout(timer)
       const stdout = Buffer.concat(stdoutChunks)
       const stderr = Buffer.concat(stderrChunks)
       // `resolve` runs in a `finally` so a throw out of `recordCliRun` (or a rejection out of
@@ -153,9 +161,49 @@ function spawnLoginShell(commandLine: string, cwd: string, options: RunCliOption
       void keyPromise.then(finish, () => finish(directory))
     }
 
+    // The child inherits the app's environment whole. Nothing is injected and nothing stripped:
+    // both tools authenticate from their own stores, so there is no credential to pass (P7-R5).
+    // A `cwd` that no longer exists is an ordinary launch failure, reported through `error`.
+    // An absent `cwd` is `undefined` here, which `spawn` reads as "inherit the app's own".
+    const spawnOptions = { cwd, stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'] }
+    let child: ReturnType<Spawn>
+    try {
+      child = spawnFn(loginShell(), ['-l', '-i', '-c', commandLine], spawnOptions)
+    } catch (error) {
+      // `spawn` can throw where it would normally emit `error` — an invalid option shape, EACCES on
+      // some platforms. Every caller is written as an `await` followed by a `status === null`
+      // branch, and a rejection would skip past it.
+      settle(null, false, error instanceof Error ? error.message : String(error))
+      return
+    }
+
+    // Both streams are read as they arrive. Draining one to completion before touching the other
+    // deadlocks a command that floods both past the ~64KB pipe buffer — Foundation's runner needed
+    // a queue per stream for this, and Node needs both handlers registered up front.
+    child.stdout?.on('data', (chunk: Buffer) => stdoutChunks.push(chunk))
+    child.stderr?.on('data', (chunk: Buffer) => stderrChunks.push(chunk))
+
+    after(timeoutMs, () => {
+      timedOut = true
+      child.kill('SIGTERM')
+      // An interactive login shell can ignore `SIGTERM` outright (see `TERM_GRACE_MS`), so the
+      // signal is escalated and then stopped waiting on. A run that never settles holds one of four
+      // shared slots for the life of the process: four of those and every `gh`, `fizzy` and probe
+      // call in the app blocks forever on a slot that is never coming back. So the backstop settles
+      // on this runner's own clock, whatever the child does or fails to do — `SIGKILL` can't be
+      // caught, but even it doesn't guarantee an `exit` event will reach us.
+      after(TERM_GRACE_MS, () => child.kill('SIGKILL'))
+      after(TERM_GRACE_MS + DRAIN_GRACE_MS, () => settle(null, true, ''))
+    })
+
     child.on('error', (error) => settle(null, false, error.message))
     child.on('exit', (code) => {
-      graceTimer = setTimeout(() => settle(code, timedOut, ''), DRAIN_GRACE_MS)
+      // Disarm the timeout here, not only in `settle`: a run that exits cleanly inside the last
+      // `DRAIN_GRACE_MS` of its window would otherwise have `timedOut` flipped under it while the
+      // pipes drained, and the activity log — which reads `timedOut` before `status` — would file a
+      // successful call as a red timeout.
+      for (const timer of timers) clearTimeout(timer)
+      after(DRAIN_GRACE_MS, () => settle(code, timedOut, ''))
     })
     child.on('close', (code) => settle(code, timedOut, ''))
   })

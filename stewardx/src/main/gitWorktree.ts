@@ -321,6 +321,13 @@ export function bridgeProbeResult(run: BridgeProbeRun): BridgeProbe {
  * *script*, and `rooted`'s `exec` before an `if` is a syntax error. Under P7-R2 that is an ordinary
  * choice, not an exception — the runner has no automatic wrapping to opt out of.
  *
+ * It runs with **no `cwd`**, alone among the runner's callers. OrbStack unmounts
+ * `~/OrbStack/<machine>/…` while the machine is stopped — one of the two states this probe exists
+ * to tell apart — so `macPath` is exactly the directory that has gone missing. Handing it to
+ * `spawn` would fail the launch with `ENOENT` before `orb` ever ran, and the refusal the user reads
+ * would lose the far side's own explanation of why. `macPath` is passed as `attributedTo` instead,
+ * so the entry still files under the workspace whose "+" was clicked.
+ *
  * Costs one login-shell spawn before every worktree creation of a remote workspace, so a wedged
  * machine leaves the row's "+" spinning until the timeout.
  *
@@ -328,7 +335,7 @@ export function bridgeProbeResult(run: BridgeProbeRun): BridgeProbe {
  */
 export async function remoteBridgeProbe(macPath: string, remote: string, spawnFn?: Spawn): Promise<BridgeProbe> {
   const line = script(bridgeProbeCommand(macPath), remote)
-  return bridgeProbeResult(await runCli(line, macPath, { spawn: spawnFn }))
+  return bridgeProbeResult(await runCli(line, undefined, { attributedTo: macPath, spawn: spawnFn }))
 }
 
 const REFUSAL_PREFIX = "Can't create a worktree of "

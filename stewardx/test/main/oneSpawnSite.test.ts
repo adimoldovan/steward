@@ -9,24 +9,30 @@ import { describe, expect, it } from 'vitest'
  * remote workspaces exist to prevent — so the rule is held by construction rather than by every one
  * of sixteen later tasks remembering it.
  *
- * It is enforced in two halves, because either alone has a hole:
+ * It is enforced in three halves, because each alone has a hole the next one covers:
  *
- * 1. Only the modules named below may reach `node:child_process` at all. A later task that wants to
- *    spawn `gh` from its own reader has to add itself here first, in a diff a reviewer sees.
- * 2. None of those modules except `cli.ts` may so much as name `gh` or `fizzy` — otherwise an
+ * 1. Only the modules named below may **import** `child_process`. A later task that wants to spawn
+ *    `gh` from its own reader has to add itself here first, in a diff a reviewer sees.
+ * 2. None of those modules except `cli.ts` may so much as **name** `gh` or `fizzy` — otherwise an
  *    already-allowed spawner could quietly learn to run them.
+ * 3. Only the modules named below may **hold a `Spawn`-typed value**. A module handed an injected
+ *    spawn function imports nothing and so passes both other rules while calling `gh` directly —
+ *    and `remoteBridgeProbe` has exactly that signature today, benign only because it forwards to
+ *    `runCli`. It is the signature sixteen later tasks will copy.
  *
  * The *command builders* later tasks write (`gh pr list --json …` and the like) are pure functions
  * that name both tools freely. That is the point: naming a tool is not spawning it, and the check
  * distinguishes the two by looking only at modules that can spawn.
  *
- * Proven by violation: a throwaway `src/main/violator.ts` importing `node:child_process` reddened
- * the first test, and allowlisting that same file reddened the second, before both were removed.
+ * Proven by violation, once per rule: a throwaway `src/main/violator.ts` importing
+ * `node:child_process` reddened rule 1, the bare `child_process` spelling reddened it again after
+ * the regex was widened, allowlisting that same file reddened rule 2, and a module taking a
+ * `spawnFn: Spawn` parameter reddened rule 3. All were removed.
  */
 
 const SOURCE_ROOT = join(import.meta.dirname, '..', '..', 'src')
 
-/** Each module allowed to reach `node:child_process`, with the reason it is allowed to. */
+/** Each module allowed to reach `child_process`, with the reason it is allowed to. */
 const ALLOWED_SPAWNERS = new Map([
   ['main/cli.ts', 'the one `gh`/`fizzy` spawn site (P7-R1)'],
   ['main/git.ts', '`runGit` — `/usr/bin/git` as plain argv, never a shell'],
@@ -34,8 +40,31 @@ const ALLOWED_SPAWNERS = new Map([
   ['main/fileEnumerator.ts', "the palette's `rg`/`git ls-files` scanners"],
 ])
 
-/** An `import`, `require` or dynamic `import()` of the module — never a mention of it in a comment. */
-const SPAWN_IMPORT = /(^\s*import\b[^\n]*['"]node:child_process['"])|(\b(?:require|import)\s*\(\s*['"]node:child_process['"])/m
+/**
+ * Each module allowed to hold a `Spawn`-typed value, with the reason it is allowed to. A shorter
+ * list than the spawners: `git.ts` and `fileEnumerator.ts` call `spawn` directly and never pass one
+ * around, so neither names the type.
+ */
+const ALLOWED_SPAWN_HOLDERS = new Map([
+  ['main/cli.ts', 'the injected spawn is `runCli`’s own test seam'],
+  ['main/externalApps.ts', 'declares the type, and injects one into the GUI bridges'],
+  ['main/gitWorktree.ts', 'forwards its injected spawn to `runCli`, never calls it'],
+])
+
+/**
+ * An `import`, `require` or dynamic `import()` of the module — never a mention of it in a comment.
+ *
+ * Both spellings, because Node and TypeScript accept the bare `'child_process'` and this project
+ * ships no linter to forbid it: requiring the `node:` prefix would leave the whole gate one missing
+ * prefix wide.
+ */
+const SPAWN_IMPORT = /(^\s*import\b[^\n]*['"](?:node:)?child_process['"])|(\b(?:require|import)\s*\(\s*['"](?:node:)?child_process['"])/m
+
+/**
+ * The `Spawn` type as a whole word, which is how a module declares it holds one — as a parameter, a
+ * field or a re-export. `SpawnPty` and `defaultSpawn` are different things and do not match.
+ */
+const SPAWN_TYPE = /\bSpawn\b/
 
 /** The two tool tokens as whole words, so `through` and `high` don't match and `gh pr` does. */
 const TOOL_TOKEN = /\b(gh|fizzy)\b/i
@@ -69,11 +98,20 @@ describe('one spawn site for gh and fizzy (P7-R1)', () => {
     expect(sources.map((source) => source.module)).toContain('main/cli.ts')
   })
 
-  it('lets only the named modules reach node:child_process', async () => {
+  it('lets only the named modules import child_process, under either spelling', async () => {
     const sources = await shippedSources()
     const spawners = sources.filter((source) => SPAWN_IMPORT.test(source.text)).map((source) => source.module)
 
     expect([...spawners].sort()).toEqual([...ALLOWED_SPAWNERS.keys()].sort())
+  })
+
+  // MUTATION: a module handed a `Spawn` imports nothing and names no tool in a way either other rule
+  // sees, so without this a reader could take `spawnFn` as a parameter and call `gh` with it.
+  it('lets only the named modules hold a Spawn-typed value', async () => {
+    const sources = await shippedSources()
+    const holders = sources.filter((source) => SPAWN_TYPE.test(source.text)).map((source) => source.module)
+
+    expect([...holders].sort()).toEqual([...ALLOWED_SPAWN_HOLDERS.keys()].sort())
   })
 
   it('keeps every other spawner from naming gh or fizzy', async () => {
@@ -98,5 +136,23 @@ describe('one spawn site for gh and fizzy (P7-R1)', () => {
     expect(SPAWN_IMPORT.test("import { spawn } from 'node:child_process'")).toBe(true)
     expect(SPAWN_IMPORT.test("const { spawn } = require('node:child_process')")).toBe(true)
     expect(SPAWN_IMPORT.test("await import('node:child_process')")).toBe(true)
+  })
+
+  // MUTATION: dropping `(?:node:)?` from the regex leaves this red. A file importing the bare
+  // specifier and calling `spawn('gh', …)` passed every rule before this round.
+  it('catches the bare child_process spelling as well as the prefixed one', () => {
+    expect(SPAWN_IMPORT.test("import { spawn } from 'child_process'")).toBe(true)
+    expect(SPAWN_IMPORT.test('import { spawn } from "child_process"')).toBe(true)
+    expect(SPAWN_IMPORT.test("const { spawn } = require('child_process')")).toBe(true)
+    expect(SPAWN_IMPORT.test("await import('child_process')")).toBe(true)
+  })
+
+  // MUTATION: `\bSpawn\b` must not be loosened to a substring match — `SpawnPty` and `defaultSpawn`
+  // are the pty layer's, and matching them would put half the session code on the allowlist.
+  it('reads the Spawn type as a whole word', () => {
+    expect(SPAWN_TYPE.test('spawnFn: Spawn = nodeSpawn')).toBe(true)
+    expect(SPAWN_TYPE.test('export type Spawn = typeof nodeSpawn')).toBe(true)
+    expect(SPAWN_TYPE.test('private readonly spawn: SpawnPty = defaultSpawn')).toBe(false)
+    expect(SPAWN_TYPE.test("import { spawn } from 'node:child_process'")).toBe(false)
   })
 })
