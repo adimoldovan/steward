@@ -150,7 +150,10 @@ async function launchOnce(
   const app = await electron.launch({
     // Its own Chromium profile, so a run leaves nothing in the real
     // ~/Library/Application Support/StewardX Dev that a hand-started dev app also uses.
-    args: [`--user-data-dir=${join(root, 'chromium')}`, '.'],
+    // `-ApplePersistenceIgnoreState YES` lands in NSUserDefaults' argument domain for this process only:
+    // it suppresses the crash-history "reopen windows?" alert described at `openApp`, without writing
+    // the developer's defaults. It must follow the app path, or Electron would take `YES` as the app.
+    args: [`--user-data-dir=${join(root, 'chromium')}`, '.', '-ApplePersistenceIgnoreState', 'YES'],
     env: {
       ...process.env,
       STEWARDX_STEWARD_CONFIG_DIR: stewardConfigDir,
@@ -178,8 +181,9 @@ async function launchOnce(
  * Nobody is at the keyboard of a test run to dismiss it. AppKit raises it from crash history for
  * bundle `com.github.Electron`, and the SIGKILL above is what writes that history — so a stalled
  * run makes the next one stall, and a longer timeout or a warm-up launch only feeds the loop.
- * No cure is known: removing `~/Library/'Saved Application State'/com.github.Electron.savedState`
- * was tried and did not clear the stall. The relaunch below is a retry, not a cure. It lives here rather than in Playwright's `retries`,
+ * Removing `~/Library/'Saved Application State'/com.github.Electron.savedState` did not clear the
+ * stall; `-ApplePersistenceIgnoreState YES` in `launchOnce` does, and a sample of a launch with it
+ * showed no alert. The relaunch below stays as a retry for any other cold-start stall. It lives here rather than in Playwright's `retries`,
  * which would re-run failed assertions too and teach everyone that red means "run it again".
  */
 async function openApp(
