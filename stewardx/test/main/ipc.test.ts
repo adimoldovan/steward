@@ -54,6 +54,28 @@ vi.mock('electron', () => ({
   dialog: { showMessageBox: () => Promise.resolve({ response: 1 }) },
 }))
 
+// The PR detector's triggers that `ipc.ts` itself calls are recorded here and never passed through, so
+// no test in this file can reach a real `gh`. The rest of the wiring runs as shipped.
+const pullRequestTriggers = vi.hoisted(() => ({ refreshes: 0, settingsChanges: [] as string[][] }))
+
+vi.mock('../../src/main/worktreePullRequestDetector.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/main/worktreePullRequestDetector.ts')>()
+  return {
+    ...actual,
+    wirePullRequestDetector: (wiring: Parameters<typeof actual.wirePullRequestDetector>[0]) => {
+      actual.wirePullRequestDetector(wiring)
+      return {
+        refresh: async () => {
+          pullRequestTriggers.refreshes += 1
+        },
+        settingsChanged: async (changedIDs: readonly string[]) => {
+          pullRequestTriggers.settingsChanges.push([...changedIDs])
+        },
+      }
+    },
+  }
+})
+
 const { registerHandlers } = await import('../../src/main/ipc.ts')
 
 /** The one callback registered for `event`. Two would mean a subscription the merge forbids. */
@@ -86,6 +108,8 @@ beforeEach(async () => {
   handlers.clear()
   appHandlers.clear()
   sentEvents.length = 0
+  pullRequestTriggers.refreshes = 0
+  pullRequestTriggers.settingsChanges.length = 0
   registerHandlers()
 })
 
@@ -1052,6 +1076,34 @@ describe('the archive auto-purge', () => {
     fireApp('browser-window-focus')
 
     expect(await settleUntil(['parent'])).toEqual(['parent'])
+  })
+})
+
+describe('the pull-request detector triggers', () => {
+  it('refreshes on a foreground return', () => {
+    expect(pullRequestTriggers.refreshes).toBe(0)
+    fireApp('browser-window-focus')
+    expect(pullRequestTriggers.refreshes).toBe(1)
+  })
+
+  it('hands a settings change its changed ids', async () => {
+    await writeFile(
+      join(stewardxDir, 'workspaces.json'),
+      JSON.stringify({
+        workspaces: [
+          { id: 'a', name: 'Alpha', path: join(home, 'a'), remoteCommand: 'orb -m old' },
+          { id: 'a1', name: 'Child', path: join(home, 'a', 'a1'), parentID: 'a', remoteCommand: 'orb -m old' },
+        ],
+      }),
+    )
+
+    await handlers.get('workspaces:mutate')!({}, {
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: null, remoteCommand: 'orb -m new', autoPullOnActivate: true },
+    })
+
+    expect(pullRequestTriggers.settingsChanges.filter((ids) => ids.length > 0).map((ids) => [...ids].sort())).toEqual([['a', 'a1']])
   })
 })
 

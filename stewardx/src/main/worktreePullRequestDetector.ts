@@ -172,11 +172,13 @@ export function wirePullRequestDetector(wiring: PullRequestDetectorWiring): {
   settingsChanged(changedIDs: readonly string[]): Promise<void>
 } {
   const { detector, branchWatcher } = wiring
-  const refreshWith = async (branches: BranchMap): Promise<void> => {
+  // The branch map is read after the list read lands, not taken from the event: two list reads can
+  // land out of order, and the later-applying refresh must not carry the older map.
+  const refresh = async (): Promise<void> => {
     const workspaces = await wiring.readWorkspaces()
-    if (workspaces !== null) await detector.refresh(workspaces, branches)
+    if (workspaces !== null) await detector.refresh(workspaces, branchWatcher.branches)
   }
-  branchWatcher.onChange((branches) => void refreshWith(branches))
+  branchWatcher.onChange(() => void refresh())
   wiring.onConfigChanged(() => {
     void wiring.readWorkspaces().then((workspaces) => {
       if (workspaces !== null) detector.prune(liveWorktreeIDs(workspaces))
@@ -185,7 +187,7 @@ export function wirePullRequestDetector(wiring: PullRequestDetectorWiring): {
   detector.onChange((map) => wiring.broadcast('pullRequests:changed', map))
   wiring.handle('workspaces:pullRequests', () => detector.pullRequests)
   return {
-    refresh: () => refreshWith(branchWatcher.branches),
+    refresh,
     settingsChanged: async (changedIDs) => {
       if (changedIDs.length === 0) return
       const workspaces = await wiring.readWorkspaces()

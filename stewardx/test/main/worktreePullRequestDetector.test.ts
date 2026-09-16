@@ -459,7 +459,14 @@ describe('wirePullRequestDetector', () => {
     close(): void {}
   }
 
-  function wired(initialList: readonly Workspace[]) {
+  interface WiredOptions {
+    /** The list the wiring reads at each trigger. Defaults to the list the branch watcher reads. */
+    readonly readForWiring?: () => Promise<readonly Workspace[] | null>
+    /** The detector's answer per branch. Defaults to absent for every branch. */
+    readonly answers?: Record<string, PullRequestRead>
+  }
+
+  function wired(initialList: readonly Workspace[], options: WiredOptions = {}) {
     let list = initialList
     const branchReads = new Map<string, BranchRead>()
     const watches: FakeWatch[] = []
@@ -471,7 +478,16 @@ describe('wirePullRequestDetector', () => {
         return watch
       },
     })
-    const detector = new WorktreePullRequestDetector(HOME, () => Promise.resolve(absent), () => 0, WINDOW)
+    const queriedBranches: string[] = []
+    const detector = new WorktreePullRequestDetector(
+      HOME,
+      (query) => {
+        queriedBranches.push(query.branch)
+        return Promise.resolve(options.answers?.[query.branch] ?? absent)
+      },
+      () => 0,
+      WINDOW,
+    )
     const calls: string[] = []
     const refresh = detector.refresh.bind(detector)
     detector.refresh = (workspaces, branches) => {
@@ -489,13 +505,13 @@ describe('wirePullRequestDetector', () => {
     const triggers = wirePullRequestDetector({
       detector,
       branchWatcher,
-      readWorkspaces: () => Promise.resolve(list),
+      readWorkspaces: options.readForWiring ?? (() => Promise.resolve(list)),
       onConfigChanged: (listener) => configListeners.push(listener),
       broadcast: (channel, ...args) => sent.push({ channel, args }),
       handle: (channel, handler) => handlers.set(channel, handler),
     })
     return {
-      branchWatcher, branchReads, watches, detector, calls, sent, handlers, triggers,
+      branchWatcher, branchReads, watches, detector, calls, sent, handlers, triggers, queriedBranches,
       setList: (next: readonly Workspace[]) => { list = next },
       configChanged: () => configListeners.forEach((listener) => listener()),
     }
@@ -577,5 +593,99 @@ describe('wirePullRequestDetector', () => {
     answer = found(pr(1))
     await triggers.refresh()
     expect(sent).toHaveLength(1)
+  })
+
+  describe('an unreadable workspace list', () => {
+    /** Rejections nobody awaited, collected for the length of one test. */
+    async function unhandledDuring(run: () => Promise<void>): Promise<unknown[]> {
+      const reasons: unknown[] = []
+      const record = (reason: unknown): void => void reasons.push(reason)
+      process.on('unhandledRejection', record)
+      try {
+        await run()
+        for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve))
+      } finally {
+        process.off('unhandledRejection', record)
+      }
+      return reasons
+    }
+
+    async function seeded(readable: { ok: boolean }) {
+      const t = wired([repo, w1], {
+        readForWiring: () => Promise.resolve(readable.ok ? [repo, w1] : null),
+        answers: { b: found(pr(1)) },
+      })
+      t.branchReads.set('/Users/me/w1', { type: 'found', branch: 'b' })
+      await t.branchWatcher.refresh()
+      await until(() => Object.keys(t.detector.pullRequests).length > 0)
+      t.calls.length = 0
+      t.queriedBranches.length = 0
+      readable.ok = false
+      return t
+    }
+
+    it('a branch change refreshes nothing, reads nothing and keeps the map', async () => {
+      const readable = { ok: true }
+      const t = await seeded(readable)
+      const unhandled = await unhandledDuring(async () => {
+        t.branchReads.set('/Users/me/w1', { type: 'found', branch: 'c' })
+        await t.branchWatcher.refresh()
+      })
+      expect(unhandled).toEqual([])
+      expect(t.calls).toEqual([])
+      expect(t.queriedBranches).toEqual([])
+      expect(t.detector.pullRequests).toEqual({ w1: pr(1) })
+    })
+
+    it('a config change prunes nothing and keeps the map', async () => {
+      const readable = { ok: true }
+      const t = await seeded(readable)
+      const unhandled = await unhandledDuring(async () => t.configChanged())
+      expect(unhandled).toEqual([])
+      expect(t.calls).toEqual([])
+      expect(t.queriedBranches).toEqual([])
+      expect(t.detector.pullRequests).toEqual({ w1: pr(1) })
+    })
+
+    it('a settings change resolves, prunes nothing, reads nothing and keeps the map', async () => {
+      const readable = { ok: true }
+      const t = await seeded(readable)
+      await expect(t.triggers.settingsChanged(['w1'])).resolves.toBeUndefined()
+      expect(t.calls).toEqual([])
+      expect(t.queriedBranches).toEqual([])
+      expect(t.detector.pullRequests).toEqual({ w1: pr(1) })
+    })
+
+    it('the foreground refresh resolves, reads nothing and keeps the map', async () => {
+      const readable = { ok: true }
+      const t = await seeded(readable)
+      await expect(t.triggers.refresh()).resolves.toBeUndefined()
+      expect(t.calls).toEqual([])
+      expect(t.queriedBranches).toEqual([])
+      expect(t.detector.pullRequests).toEqual({ w1: pr(1) })
+    })
+  })
+
+  it('refreshes with the branch map current when the list read lands, not the one the change carried', async () => {
+    const listReads: Array<() => void> = []
+    const t = wired([repo, w1], {
+      readForWiring: () => new Promise((resolve) => listReads.push(() => resolve([repo, w1]))),
+      answers: { b: found(pr(1)), c: found(pr(2)) },
+    })
+    t.branchReads.set('/Users/me/w1', { type: 'found', branch: 'b' })
+    await t.branchWatcher.refresh()
+    t.branchReads.set('/Users/me/w1', { type: 'found', branch: 'c' })
+    await t.branchWatcher.refresh()
+    expect(listReads).toHaveLength(2)
+
+    listReads[1]!()
+    await until(() => t.queriedBranches.length > 0)
+    await flush()
+    listReads[0]!()
+    await flush()
+    await flush()
+
+    expect(t.queriedBranches).toEqual(['c'])
+    expect(t.detector.pullRequests).toEqual({ w1: pr(2) })
   })
 })
