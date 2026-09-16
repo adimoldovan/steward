@@ -99,6 +99,20 @@ vi.mock('../../src/main/worktreeCIStatusDetector.ts', async (importOriginal) => 
   }
 })
 
+// The sheet's pull request search is recorded, never run, so no test here reaches a real `gh`.
+const searchCalls = vi.hoisted(() => [] as unknown[][])
+
+vi.mock('../../src/main/githubPullRequests.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/main/githubPullRequests.ts')>()
+  return {
+    ...actual,
+    searchGitHubPullRequests: async (...args: unknown[]) => {
+      searchCalls.push(args)
+      return { status: 'ok', value: [] }
+    },
+  }
+})
+
 const { registerHandlers } = await import('../../src/main/ipc.ts')
 
 /** The one callback registered for `event`. Two would mean a subscription the merge forbids. */
@@ -152,6 +166,22 @@ async function writeWorkspaces(
 ): Promise<void> {
   await writeFile(join(stewardxDir, 'workspaces.json'), JSON.stringify({ workspaces }))
 }
+
+describe('the New Worktree sheet channels', () => {
+  it('wires remoteLists:searchPullRequests to the search reader, with the workspace path and the query', async () => {
+    searchCalls.length = 0
+    await writeWorkspaces([{ id: 'w1', name: 'project', path: '~/project' }])
+    const result = await handlers.get('remoteLists:searchPullRequests')!({}, 'w1', "it's")
+    expect(result).toEqual({ status: 'ok', items: [] })
+    expect(searchCalls).toEqual([[join(home, 'project'), "it's", 'gh', {}, null]])
+  })
+
+  it('wires the Linear channels, refusing an invalid identifier before the store', async () => {
+    expect(handlers.has('linear:keyStatus')).toBe(true)
+    expect(handlers.has('linear:saveKey')).toBe(true)
+    expect(await handlers.get('linear:lookUp')!({}, 'not an id')).toBeNull()
+  })
+})
 
 describe('workspaces:read', () => {
   it('hands the renderer an expanded path, so a ~-spelled workspace can be compared against the absolute paths every other channel returns', async () => {

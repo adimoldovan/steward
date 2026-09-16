@@ -592,6 +592,7 @@ describe('the Issue tab', () => {
     openIssues(Promise.resolve({ status: 'ok', items: ISSUES }))
     await tick()
     const input = searchInput()
+    input.focus()
     type(searchInput(), 'DARK')
     expect(listRows().map((row) => row.textContent)).toEqual(['#7Dark mode'])
     type(searchInput(), '#34')
@@ -601,6 +602,7 @@ describe('the Issue tab', () => {
     expect(visiblePane().textContent).toContain('No matches for “zzz”')
     // Typing re-renders the rows only, so the box keeps its focus and caret.
     expect(searchInput()).toBe(input)
+    expect(document.activeElement).toBe(input)
   })
 
   it('enables Create on a selection and creates issue-gh-<n> for GitHub', async () => {
@@ -679,6 +681,16 @@ describe('the Pull Request tab', () => {
     visiblePane().querySelector<HTMLButtonElement>('.new-worktree-sheet__retry')!.click()
     await tick()
     expect(loadPullRequests).toHaveBeenCalledTimes(2)
+    expect(listRows()).toHaveLength(1)
+  })
+
+  it('loads the list once for the sheet however often the tab is visited', async () => {
+    const { loadPullRequests } = openPullRequests({ status: 'ok', items: [pullRequest(76, 'Fix it')] })
+    await tick()
+    tabButton('Blank').click()
+    tabButton('Pull Request').click()
+    await tick()
+    expect(loadPullRequests).toHaveBeenCalledTimes(1)
     expect(listRows()).toHaveLength(1)
   })
 
@@ -766,6 +778,10 @@ describe('the Pull Request tab', () => {
     openPullRequests({ status: 'ok', items: [pullRequest(76, 'Fix it')] }, search)
     await vi.advanceTimersByTimeAsync(0)
     type(searchInput(), '   ')
+    await vi.advanceTimersByTimeAsync(PULL_REQUEST_SEARCH_DEBOUNCE_MS)
+    expect(listRows()).toHaveLength(1)
+    type(searchInput(), 'y')
+    type(searchInput(), '')
     await vi.advanceTimersByTimeAsync(PULL_REQUEST_SEARCH_DEBOUNCE_MS)
     expect(listRows()).toHaveLength(1)
     type(searchInput(), 'x')
@@ -893,6 +909,20 @@ describe('the Linear tab', () => {
     expect(confirmButton().disabled).toBe(false)
     confirmButton().click()
     expect(onCreate).toHaveBeenCalledWith({ kind: 'issue', issue: { worktreeName: 'eng-42-fix-login' } }, '')
+  })
+
+  it('clears a found issue as soon as the identifier is edited', async () => {
+    await openLinear({
+      linearKeyStatus: () => Promise.resolve('configured'),
+      lookUpLinearIssue: () => Promise.resolve({ status: 'ok', title: 'Fix login', worktreeName: 'eng-42-fix-login' }),
+    })
+    type(identifierInput(), 'ENG-42')
+    button('Look Up').click()
+    await tick()
+    expect(confirmButton().disabled).toBe(false)
+    type(identifierInput(), 'ENG-43')
+    expect(visiblePane().textContent).not.toContain('Creates worktree')
+    expect(confirmButton().disabled).toBe(true)
   })
 
   it('shows why a lookup found nothing, with Create disabled', async () => {

@@ -26,7 +26,7 @@ export function wireLinear(wiring: LinearIpcWiring): void {
 
   wiring.handle('linear:lookUp', async (identifier): Promise<LinearLookupResult | null> => {
     if (typeof identifier !== 'string' || !isValid(identifier)) return null
-    const read = await lookUpLinearIssue(identifier.trim(), options)
+    const read = await lookUpLinearIssue(identifier, options)
     if (read.status !== 'ok') return { status: 'unavailable', message: read.message }
     return {
       status: 'ok',
