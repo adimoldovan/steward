@@ -5,6 +5,11 @@
  * rejected here rather than silently truncated to its first two segments as the Swift does. The
  * Swift's truncation was never pinned by a test either way, and a truncated owner/repo names a
  * different repository, not a lenient reading of the same one.
+ *
+ * The Swift's result was a `URL` — always `https://host/owner/repo`, whatever scheme the remote
+ * itself carried (`http://` upgraded, `ssh://`/`git://` converted). This result is components, not
+ * a URL, so that guarantee lives nowhere here: a web URL built from `host`/`owner`/`repo` is always
+ * `https`, regardless of the remote's own scheme, and the caller that needs one builds it (Task 4).
  */
 
 export interface GitHubRemote {
@@ -50,5 +55,15 @@ export function parse(remote: string): GitHubRemote | null {
   if (segments.length > 2) return null // P7-R20: reject rather than truncate a nested path
 
   const [owner, repo] = segments as [string, string]
+
+  // P7-R31: replaces the Swift's URL(string:) well-formedness check — reject rather than sanitize.
+  if (hasWhitespaceOrControl(host) || hasWhitespaceOrControl(owner) || hasWhitespaceOrControl(repo)) {
+    return null
+  }
+
   return { host, owner, repo }
+}
+
+function hasWhitespaceOrControl(value: string): boolean {
+  return /[\s\x00-\x1f\x7f]/.test(value)
 }
