@@ -51,6 +51,12 @@ describe('resolveClaudeCommand', () => {
   })
 
   it('returns a command whose first token is not claude verbatim', () => {
+    const base = 'mise exec -- claude'
+    const space = { id: 'wt1', liveSessionID: '<uuid>', settingsPath: '/cfg/hook.json' }
+    expect(resolveClaudeCommand(base, space, resolution({ hasTranscript: true }))).toBe(base)
+  })
+
+  it('returns a claude command that already carries a resume flag mid-command verbatim', () => {
     const base = 'orb -m dev-vm sh -c \'exec claude\''
     const space = { id: 'wt1', liveSessionID: '<uuid>', settingsPath: '/cfg/hook.json' }
     expect(resolveClaudeCommand(base, space, resolution({ hasTranscript: true }))).toBe(base)

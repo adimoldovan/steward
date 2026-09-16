@@ -1086,6 +1086,46 @@ describe('FileTreeView drag and drop', () => {
     view.dispose()
   })
 
+  it('a drop with no FILE_DRAG_TYPE payload still calls preventDefault, so the browser takes no default action', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    const event = dragEvent('drop', fakeTransfer([]))
+    view.el.dispatchEvent(event)
+    await tick()
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(moveCalls).toEqual([])
+
+    view.dispose()
+  })
+
+  it('dragleave to a row still inside the list keeps the root drop-target lit', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    view.el.dispatchEvent(dragEvent('dragover', fakeTransfer([FILE_DRAG_TYPE])))
+    expect(view.el.classList.contains('file-tree--drop-target')).toBe(true)
+
+    const leave = dragEvent('dragleave', fakeTransfer([FILE_DRAG_TYPE]))
+    Object.defineProperty(leave, 'relatedTarget', { value: rowFor(view, '/root/a.txt') })
+    view.el.dispatchEvent(leave)
+
+    expect(view.el.classList.contains('file-tree--drop-target')).toBe(true)
+
+    const leaveOut = dragEvent('dragleave', fakeTransfer([FILE_DRAG_TYPE]))
+    Object.defineProperty(leaveOut, 'relatedTarget', { value: document.body })
+    view.el.dispatchEvent(leaveOut)
+
+    expect(view.el.classList.contains('file-tree--drop-target')).toBe(false)
+
+    view.dispose()
+  })
+
   it('a drop whose source is outside the root calls files.move not at all and shows no alert', async () => {
     vi.stubGlobal('stewardx', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })

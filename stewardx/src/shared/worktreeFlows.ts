@@ -35,6 +35,7 @@ import {
   type Workspace,
 } from './workspace.ts'
 import { toReferenceDate } from './configFile.ts'
+import { displayName, relativeTo, standardize } from './filePath.ts'
 import type { GitWriteOutcome } from './gitNetwork.ts'
 import { generate } from './worktreeName.ts'
 
@@ -184,49 +185,26 @@ export interface WorktreeFlowsState {
 // MARK: - Pure path helpers
 
 /**
- * Collapse `.`, `..` and repeated slashes in an absolute path. `..` at the root is dropped, matching
- * `standardizedFileURL`. Pure string work: this module cannot import `node:path`.
- */
-function normalizeAbsolute(path: string): string {
-  const parts: string[] = []
-  for (const segment of path.split('/')) {
-    if (segment === '' || segment === '.') continue
-    if (segment === '..') {
-      parts.pop()
-      continue
-    }
-    parts.push(segment)
-  }
-  return '/' + parts.join('/')
-}
-
-/** The last path component, for naming an adopted worktree after its folder. */
-function lastComponent(path: string): string {
-  const parts = normalizeAbsolute(path).split('/')
-  return parts[parts.length - 1] ?? ''
-}
-
-/**
  * Resolve the New Worktree sheet's Folder row to a path relative to `parentPath` — `""` for the
  * parent's own folder, `"projects/dashboard"` for one inside it, `null` when it lands outside.
  *
  * The field takes what a person types or a folder panel returns: relative, absolute, `~/…`, with
- * `..` and stray slashes. All of it is normalized and then checked to be at or under the parent, so
- * containment is decided **once**, here, rather than by the two callers — the sheet, which disables
- * Create, and the creation path, which refuses. `parentPath` is already expanded.
+ * `..` and stray slashes. All of it is resolved to an absolute candidate and handed to `relativeTo`
+ * (`filePath.ts`), so containment is decided **once**, by the one rule `isWithin`/`relativeTo` also
+ * use elsewhere in this module — rather than by the two callers here, the sheet, which disables
+ * Create, and the creation path, which refuses. `parentPath` is already expanded. The equal-paths
+ * case answers `""`, not `relativeTo`'s `null`: that's what lets an empty or unchanged Folder row
+ * mean "the parent's own folder".
  */
 export function subpath(folder: string, parentPath: string, home: string): string | null {
   const trimmed = folder.trim()
   if (trimmed === '') return ''
-  const parent = normalizeAbsolute(parentPath)
   if (trimmed.startsWith('~') && home === '') return null
   const expanded = expandTilde(trimmed, home)
+  const parent = '/' + standardize(parentPath).join('/')
   const candidate = expanded.startsWith('/') ? expanded : `${parent}/${expanded}`
-  const path = normalizeAbsolute(candidate)
-  if (path === parent) return ''
-  const prefix = parent === '/' ? '/' : `${parent}/`
-  if (!path.startsWith(prefix)) return null
-  return path.slice(prefix.length)
+  if (standardize(candidate).join('/') === standardize(parent).join('/')) return ''
+  return relativeTo(candidate, parent)
 }
 
 /**
@@ -234,7 +212,7 @@ export function subpath(folder: string, parentPath: string, home: string): strin
  * `<name>` leaf. Shared with the sheet's name suggestions, which stat it.
  */
 export function worktreeContainer(repoPath: string): string {
-  const normalized = normalizeAbsolute(repoPath)
+  const normalized = '/' + standardize(repoPath).join('/')
   const cut = normalized.lastIndexOf('/')
   return `${normalized.slice(0, cut)}/${normalized.slice(cut + 1)}-worktrees`
 }
@@ -506,7 +484,7 @@ export class WorktreeFlows {
     if (list === null) return
     await this.runWorktreeCreation(parent, async () => {
       const looksLikeWorktree = await this.deps.hasDotGit(worktree.path)
-      const name = lastComponent(worktree.path)
+      const name = displayName(worktree.path)
       const decision: { error: string | null; selected: string | null; child: Workspace | null } = {
         error: null,
         selected: null,

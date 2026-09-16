@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GitWriteOutcome } from '../../src/shared/gitNetwork.ts'
+import { relativeTo, standardize } from '../../src/shared/filePath.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 import {
   noRepositoryMessage,
@@ -280,6 +281,40 @@ describe('subpath', () => {
     // A non-~ case is unaffected by an empty home.
     expect(subpath('projects/dash', parent, '')).toBe('projects/dash')
   })
+})
+
+// `subpath`'s containment tail and `shared/filePath.ts`'s `relativeTo` are two independent
+// implementations of the same rule; this pins them to agreeing on it, on absolute candidates, up to
+// the one deliberate difference: an equal path answers `''` here (the New Worktree sheet's Folder
+// row for "the parent's own folder") where `relativeTo` answers `null`.
+describe('subpath agrees with relativeTo on containment', () => {
+  const parent = '/Users/me/a8c'
+  const normalize = (path: string): string => '/' + standardize(path).join('/')
+
+  const candidates = [
+    '',
+    '/',
+    parent,
+    `${parent}/`,
+    `${parent}/projects/dash`,
+    `${parent}/projects//dash`,
+    `${parent}/./projects/dash`,
+    `${parent}/x/../y`,
+    `${parent}/..`,
+    `${parent}/../..`,
+    '/..',
+    '/../..',
+    '/Users/me/other',
+  ]
+
+  for (const candidate of candidates) {
+    it(`agrees for ${JSON.stringify(candidate)}`, () => {
+      const actual = subpath(candidate, parent, HOME)
+      const isParentItself = candidate.trim() === '' || normalize(candidate) === normalize(parent)
+      const expected = isParentItself ? '' : relativeTo(candidate, parent)
+      expect(actual).toBe(expected)
+    })
+  }
 })
 
 describe('worktreeContainer', () => {

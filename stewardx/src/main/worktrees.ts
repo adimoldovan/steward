@@ -28,6 +28,7 @@ import {
   allWorktreesOf,
   expandTilde,
   expiredArchivedIDs,
+  isPurgeableArchive,
   worktreesOf,
   type Workspace,
 } from '../shared/workspace.ts'
@@ -403,6 +404,7 @@ export function registerWorktreeHandlers(
     if (!result.ok) return CONFIG_UNREADABLE
     const worktree = result.workspaces.find((candidate) => candidate.id === id)
     if (worktree === undefined) return "Can't delete the worktree: unknown workspace."
+    if (!isPurgeableArchive(worktree)) return "Can't delete the worktree: not an archived worktree."
     // Never forced: the interactive delete confirms first, and only the purge skips that.
     await flows.permanentlyDeleteWorktree(worktree, false)
     return null

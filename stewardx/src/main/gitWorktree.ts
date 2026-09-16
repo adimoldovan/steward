@@ -22,7 +22,7 @@ import { gitFailureMessage, runGit } from './git.ts'
  * command it's asked for.
  */
 
-/** Create the container directory (`<repo>-worktrees/`) if it's empty, else leave it alone. */
+/** Remove the container directory (`<repo>-worktrees/`) if it's empty, else leave it alone. */
 async function removeContainerIfEmpty(container: string): Promise<void> {
   try {
     const entries = await readdir(container)

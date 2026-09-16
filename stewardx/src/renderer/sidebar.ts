@@ -413,11 +413,10 @@ export class SidebarView implements View {
    * whichever is left.
    *
    * P6-R42 extends that one-surface rule past the three error sources to the dirty-archive
-   * confirmation: both are `.sidebar-alert-backdrop` at the same z-index, and `onDocumentEscape`
-   * fires *every* registered handler, so an error stacked under a confirmation would let one Escape
-   * dismiss the error and cancel the archive in the same keystroke. The confirmation is the one the
-   * user is answering, so it wins; the message is kept, not dropped, and this re-renders from its
-   * sources on the push that clears the confirmation.
+   * confirmation: both are `.sidebar-alert-backdrop` at the same z-index, so showing both at once
+   * would stack two indistinguishable backdrops with only the top one answerable. The confirmation
+   * is the one the user is answering, so it wins; the message is kept, not dropped, and this
+   * re-renders from its sources on the push that clears the confirmation.
    */
   private renderWorktreeAlert(): void {
     const message =

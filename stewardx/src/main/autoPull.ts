@@ -80,8 +80,10 @@ export class AutoPullCoordinator {
     const lastPull = this.lastPullByID.get(id)
     if (lastPull !== undefined && at - lastPull < this.minIntervalMs) return
     this.inFlight.add(id)
-    // Stamped *before* the pull, not after it finishes, so a second activation while a slow pull
-    // runs is throttled even before the in-flight guard would catch it.
+    // Stamped *before* the pull, not after it finishes: the `inFlight` guard above already blocks a
+    // second activation while this one runs, so the early stamp changes nothing there — what it buys
+    // is letting the cheap `throttled()` pre-check short-circuit the next activation before either
+    // of the two awaits below.
     this.lastPullByID.set(id, at)
     this.setStatus(id, { kind: 'inProgress' })
 

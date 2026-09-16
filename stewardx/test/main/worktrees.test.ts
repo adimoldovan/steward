@@ -602,6 +602,26 @@ describe('the archive, delete and dismiss channels', () => {
     expect(written.workspaces.map((entry) => entry.id)).toEqual(['parent'])
   })
 
+  it('refuses to delete a top-level workspace', async () => {
+    await writeWorkspaces(fixture())
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+
+    expect(await handlers.get('worktrees:delete')!({}, 'parent')).toBe(
+      "Can't delete the worktree: not an archived worktree.",
+    )
+    expect(gitFns.removeWorktree).not.toHaveBeenCalled()
+  })
+
+  it('refuses to delete a live, un-archived worktree', async () => {
+    await writeWorkspaces(fixture())
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+
+    expect(await handlers.get('worktrees:delete')!({}, 'child')).toBe(
+      "Can't delete the worktree: not an archived worktree.",
+    )
+    expect(gitFns.removeWorktree).not.toHaveBeenCalled()
+  })
+
   it('removes nothing when the confirmation is cancelled', async () => {
     await archived(800_000_000)
     gitFns.removeWorktree.mockResolvedValue({ ok: true })

@@ -1966,13 +1966,12 @@ describe('the dirty-archive confirmation', () => {
     expect(alertMessage(sidebar)).toContain('"fix-thing"')
   })
 
-  // P6-R42: both surfaces are `.sidebar-alert-backdrop` at one z-index, and `onDocumentEscape` fires
-  // *every* registered handler — stacked, one Escape would dismiss the error and cancel the archive
-  // in the same keystroke. The confirmation is the one the user is answering, so it wins.
+  // P6-R42: both surfaces are `.sidebar-alert-backdrop` at one z-index, so the queued error stays
+  // unmounted — never just hidden under the confirmation — until the confirmation clears; only one
+  // backdrop, and one Escape handler, is ever up at a time.
   it('hides the queued worktree error while a confirmation is up, and brings it back after', async () => {
     const advanceDirtyArchive = vi.fn()
-    const dismissError = vi.fn()
-    const sidebar = await open({ advanceDirtyArchive, dismissError })
+    const sidebar = await open({ advanceDirtyArchive })
 
     pushWorktreeState({ errors: ['boom'] })
     expect(alertMessage(sidebar)).toBe('boom')
@@ -1982,11 +1981,8 @@ describe('the dirty-archive confirmation', () => {
     expect(sidebar.el.querySelectorAll('.sidebar-alert-backdrop')).toHaveLength(1)
     expect(alertMessage(sidebar)).toContain('"fix-thing"')
 
-    // One Escape reaches every registered handler. With both mounted it would cancel the archive
-    // *and* drop the queued error; with only the confirmation mounted it cancels the archive alone.
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     expect(advanceDirtyArchive).toHaveBeenCalledTimes(1)
-    expect(dismissError).not.toHaveBeenCalled()
 
     pushWorktreeState({ errors: ['boom'], confirmingDirtyArchive: null })
 

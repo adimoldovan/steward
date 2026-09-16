@@ -114,17 +114,22 @@ export class FileTreeView implements View {
     this.el.classList.add('file-tree--drop-target')
   }
 
-  private readonly onListDragleave = (): void => {
+  // Rows stop propagation on their own dragover and drop, but not on dragleave, so a bare listener
+  // here sees one every time the pointer crosses from a row back onto the list background — this
+  // stays lit as long as `relatedTarget` is still somewhere inside the list.
+  private readonly onListDragleave = (event: Event): void => {
+    const related = (event as DragEvent).relatedTarget
+    if (related instanceof Node && this.el.contains(related)) return
     this.el.classList.remove('file-tree--drop-target')
   }
 
   private readonly onListDrop = (event: Event): void => {
+    event.preventDefault()
     const transfer = (event as DragEvent).dataTransfer
     this.el.classList.remove('file-tree--drop-target')
     const source = transfer?.getData(FILE_DRAG_TYPE) ?? ''
     const root = this.root
     if (source === '' || root === null) return
-    event.preventDefault()
     void this.commitMove(source, root)
   }
 

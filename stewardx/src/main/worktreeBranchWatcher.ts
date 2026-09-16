@@ -122,8 +122,15 @@ export class WorktreeBranchWatcher {
     }
   }
 
-  /** A `.git` directory that can't be watched (a repo on a dead mount) leaves that repo's branches
-   *  silently unwatched, as `FileWatchers.start` does for an unwatchable workspace root. */
+  /**
+   * A `.git` directory that can't be watched (a repo on a dead mount) leaves that repo's branches
+   * silently unwatched, as `FileWatchers.start` does for an unwatchable workspace root.
+   *
+   * Unlike that workspace-root watcher, this one carries no `HIGH_CHURN_GIT_SUBDIRS` exclusion for
+   * `objects`/`subtree-cache` — deliberately: `isBranchRelevantGitPath` already discards everything
+   * under them event-by-event, so the exclusion would only save a `fs.watch` callback the filter
+   * turns into one string split.
+   */
   private startRepoWatch(id: string, gitDir: string): void {
     let watcher: WatchHandle
     try {
