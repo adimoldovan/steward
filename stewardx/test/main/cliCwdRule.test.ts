@@ -3,22 +3,36 @@ import { join, relative, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
- * P7-R30 — mechanize the `cwd` rule. `runCli`'s `cwd` is optional but required in practice for `gh`:
- * `gh` discovers the repo from the git remote of that directory, so a call without one asks about
- * whatever repo the app happens to be sitting in — the account-mixing failure this phase exists to
- * prevent. Before this check, that rule lived only in `cli.ts`'s doc comment, so a later reader that
- * forgot it would get a *wrong answer*, not an error.
+ * P7-R30 / P7-R35 — `runCli`'s `cwd` is required in practice for `gh`: `gh` discovers the repo from
+ * the git remote of that directory, so a call without one asks about whatever repo the app happens
+ * to be sitting in — the account-mixing failure this phase exists to prevent.
  *
- * Only `gitWorktree.ts`'s bridge probe is allowed to omit `cwd`: it has to survive a bridge path
- * that has stopped existing, so there is no directory to run in.
+ * The rule used to be a text check that walked each `runCli(` call site looking for a literal
+ * `undefined` second argument. P7-R35 replaced the mechanism: `cli.ts` now types `cwd` as
+ * `string | typeof NO_WORKING_DIRECTORY` (never `string | undefined`), so a caller can no longer omit
+ * a directory by forwarding an optional string the type system already knows may be missing — that
+ * is now a compile error, not something only a source-scan could catch. What is left for a text check
+ * is narrower and exact: only `gitWorktree.ts`'s bridge probe may *name* `NO_WORKING_DIRECTORY` at
+ * all, since naming it is the only way to pass it.
  *
- * Proven by violation: a throwaway `runCli(line, undefined)` call added to a disallowed module
- * reddened this check; removing it turned the check green again.
+ * Shapes this check catches:
+ * - a disallowed module importing or otherwise spelling `NO_WORKING_DIRECTORY` (proven by violation
+ *   below: a throwaway `main/violatorCwd.ts` naming it reddened this check; removed once confirmed).
+ *
+ * Shapes it no longer needs to catch, now that the compiler owns them:
+ * - a literal `undefined` passed as `cwd` — doesn't type-check, `cwd` has no `undefined` in its type.
+ * - a `string | undefined` variable forwarded as `cwd` — doesn't type-check, not assignable.
+ * - the `cwd` argument omitted entirely — doesn't type-check, `cwd` is a required parameter.
  */
 
 const SOURCE_ROOT = join(import.meta.dirname, '..', '..', 'src')
 
-const ALLOWED_TO_OMIT_CWD = new Set(['main/gitWorktree.ts'])
+/** `cli.ts` defines and exports the sentinel, so it necessarily names it too — it isn't a "caller" this check is about. */
+const DEFINITION_MODULE = 'main/cli.ts'
+
+const ALLOWED_TO_NAME_SENTINEL = new Set(['main/gitWorktree.ts'])
+
+const SENTINEL_NAME = /\bNO_WORKING_DIRECTORY\b/
 
 async function sourceFiles(directory: string): Promise<string[]> {
   const entries = await readdir(directory, { withFileTypes: true })
@@ -42,86 +56,26 @@ async function shippedSources(): Promise<Array<{ module: string; text: string }>
   )
 }
 
-/**
- * The text of `runCli`'s second (`cwd`) argument, for every call site in `text` — found by tracking
- * paren/bracket/brace depth and string literals rather than a naive comma split, since the first
- * argument (a command-line expression) can itself contain nested calls and commas.
- */
-function cwdArguments(text: string): string[] {
-  const args: string[] = []
-  const callSite = /\brunCli\s*\(/g
-  let match: RegExpExecArray | null
-  while ((match = callSite.exec(text)) !== null) {
-    let depth = 0
-    let argIndex = 0
-    let current = ''
-    let inString: string | null = null
-    for (let i = match.index + match[0].length; i < text.length; i++) {
-      const ch = text[i]!
-      if (inString !== null) {
-        current += ch
-        if (ch === '\\') {
-          i += 1
-          current += text[i] ?? ''
-        } else if (ch === inString) {
-          inString = null
-        }
-        continue
-      }
-      if (ch === '"' || ch === "'" || ch === '`') {
-        inString = ch
-        current += ch
-      } else if (ch === '(' || ch === '[' || ch === '{') {
-        depth += 1
-        current += ch
-      } else if (ch === ')' || ch === ']' || ch === '}') {
-        if (depth === 0) {
-          if (argIndex === 1) args.push(current.trim())
-          break
-        }
-        depth -= 1
-        current += ch
-      } else if (ch === ',' && depth === 0) {
-        if (argIndex === 1) {
-          args.push(current.trim())
-          break
-        }
-        argIndex += 1
-        current = ''
-      } else {
-        current += ch
-      }
-    }
-  }
-  return args
-}
-
-describe('runCli’s cwd is never omitted outside gitWorktree.ts (P7-R30)', () => {
+describe('only gitWorktree.ts may pass NO_WORKING_DIRECTORY to runCli (P7-R30, P7-R35)', () => {
   it('finds the source tree it is meant to be guarding', async () => {
     const sources = await shippedSources()
     expect(sources.map((source) => source.module)).toContain('main/gitWorktree.ts')
   })
 
-  it('reads the literal cwd argument off a real call site, not just the words near it', () => {
-    expect(cwdArguments("runCli(line, undefined, { attributedTo: macPath, spawn: spawnFn })")).toEqual(['undefined'])
-    expect(cwdArguments("runCli(issuesCommand(gh), cwd, options)")).toEqual(['cwd'])
-    expect(cwdArguments("runCli(involvedCommand(gh, ','), cwd)")).toEqual(['cwd'])
-  })
-
-  it('lets only gitWorktree.ts call runCli with an undefined cwd', async () => {
+  it('lets only gitWorktree.ts name the sentinel, outside its own definition in cli.ts', async () => {
     const sources = await shippedSources()
-    const offenders = sources
-      .filter((source) => !ALLOWED_TO_OMIT_CWD.has(source.module))
-      .filter((source) => cwdArguments(source.text).includes('undefined'))
+    const namers = sources
+      .filter((source) => source.module !== DEFINITION_MODULE)
+      .filter((source) => SENTINEL_NAME.test(source.text))
       .map((source) => source.module)
 
-    expect(offenders).toEqual([])
+    expect([...namers].sort()).toEqual([...ALLOWED_TO_NAME_SENTINEL].sort())
   })
 
-  it('still lets the bridge probe itself omit cwd', async () => {
+  it('still lets the bridge probe itself name the sentinel', async () => {
     const sources = await shippedSources()
     const bridgeProbe = sources.find((source) => source.module === 'main/gitWorktree.ts')
     expect(bridgeProbe?.text).toBeDefined()
-    expect(cwdArguments(bridgeProbe!.text)).toContain('undefined')
+    expect(SENTINEL_NAME.test(bridgeProbe!.text)).toBe(true)
   })
 })

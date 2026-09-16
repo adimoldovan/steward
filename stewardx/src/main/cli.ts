@@ -29,6 +29,17 @@ import { Semaphore } from './semaphore.ts'
 export const CLI_TIMEOUT_MS = 30_000
 
 /**
+ * P7-R35: the only value `cwd` may take besides a real path. `gh`/`fizzy` resolve the repo from
+ * `cwd`, so an *absent* one is a decision, not an omission — and `string | undefined` let a caller
+ * reach that state by simply forwarding a value the type system already says may be missing, with no
+ * cast and nothing for a text-based check to see. Typing `cwd` as `string | typeof
+ * NO_WORKING_DIRECTORY` makes `string | undefined` a compile error instead: only a call that spells
+ * this symbol can omit a directory. Maps to `undefined` at the `spawn` call, where that already means
+ * "inherit the app's own".
+ */
+export const NO_WORKING_DIRECTORY = Symbol('no working directory')
+
+/**
  * Slots in the app-wide limiter (`StewardSettings.swift:44`). Shared by everything: background
  * PR/CI detectors polling every worktree queue behind the same four slots as a pane's manual
  * refresh. Without it the first sidebar scan fans one spawn out per worktree at once, each paying
@@ -105,28 +116,37 @@ const limiter = new Semaphore(MAX_CONCURRENT_CLI_RUNS)
 /**
  * Runs `commandLine` through a login-interactive shell, behind the shared concurrency cap.
  *
- * `cwd` is **optional but rarely omissible**, and positional rather than an option so that omitting
- * it is a decision written at the call site instead of a field somebody forgot. For `gh` it decides
+ * `cwd` is positional rather than an option so that omitting it — passing `NO_WORKING_DIRECTORY` — is
+ * a decision written at the call site instead of a field somebody forgot. For `gh` it decides
  * everything: `gh` discovers the repo from the git remote of that directory, so a call without one
  * asks about whatever repo the app happens to be sitting in. Pass the workspace path.
  *
  * It is always the **Mac-side** path even for a remote workspace — `orb` ignores the caller's
  * working directory entirely, which is why a remote line `cd`s on the far side instead. The one
- * caller that passes none is the bridge probe, which must survive a bridge path that has stopped
- * existing because the machine is down; see `remoteBridgeProbe`.
+ * caller that passes `NO_WORKING_DIRECTORY` is the bridge probe, which must survive a bridge path
+ * that has stopped existing because the machine is down; see `remoteBridgeProbe`.
  *
  * This promise resolves; it does not reject. Every failure — a shell that can't be launched, one
  * that won't die, a throw out of the spawn itself — arrives as a `CliResult`.
  */
-export function runCli(commandLine: string, cwd: string | undefined, options: RunCliOptions = {}): Promise<CliResult> {
+export function runCli(
+  commandLine: string,
+  cwd: string | typeof NO_WORKING_DIRECTORY,
+  options: RunCliOptions = {},
+): Promise<CliResult> {
   return limiter.run(() => spawnLoginShell(commandLine, cwd, options))
 }
 
-function spawnLoginShell(commandLine: string, cwd: string | undefined, options: RunCliOptions): Promise<CliResult> {
+function spawnLoginShell(
+  commandLine: string,
+  cwd: string | typeof NO_WORKING_DIRECTORY,
+  options: RunCliOptions,
+): Promise<CliResult> {
   const timeoutMs = options.timeoutMs ?? CLI_TIMEOUT_MS
   const spawnFn = options.spawn ?? nodeSpawn
   const startedAt = Date.now()
-  const directory = options.attributedTo ?? cwd ?? process.cwd()
+  const spawnCwd = cwd === NO_WORKING_DIRECTORY ? undefined : cwd
+  const directory = options.attributedTo ?? spawnCwd ?? process.cwd()
   // Started beside the spawn and never awaited here, exactly as `runGit` does it: `activityKey` can
   // hang on a dead mount, and gating every CLI call on that stat would make one unmounted workspace
   // stall the others.
@@ -164,8 +184,8 @@ function spawnLoginShell(commandLine: string, cwd: string | undefined, options: 
     // The child inherits the app's environment whole. Nothing is injected and nothing stripped:
     // both tools authenticate from their own stores, so there is no credential to pass (P7-R5).
     // A `cwd` that no longer exists is an ordinary launch failure, reported through `error`.
-    // An absent `cwd` is `undefined` here, which `spawn` reads as "inherit the app's own".
-    const spawnOptions = { cwd, stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'] }
+    // `NO_WORKING_DIRECTORY` maps to `undefined` here, which `spawn` reads as "inherit the app's own".
+    const spawnOptions = { cwd: spawnCwd, stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'] }
     let child: ReturnType<Spawn>
     try {
       child = spawnFn(loginShell(), ['-l', '-i', '-c', commandLine], spawnOptions)
@@ -196,15 +216,22 @@ function spawnLoginShell(commandLine: string, cwd: string | undefined, options: 
       after(TERM_GRACE_MS + DRAIN_GRACE_MS, () => settle(null, true, ''))
     })
 
-    child.on('error', (error) => settle(null, false, error.message))
+    // A kill that fails once the timer has already fired (`error`) is still a timeout, not a launch
+    // failure — the live `timedOut` carries that, rather than the `false` a launch failure would need
+    // (F4). Node reports a real exit code only when the process ended on its own, never when a
+    // signal took it down — so `code === null` is the one signal that the timeout's kill is what
+    // ended this run; a code means the call finished regardless of what the timer did meanwhile (F5).
+    // Both `exit` and `close` read it, since either can be the one that arrives.
+    const timedOutForCode = (code: number | null): boolean => timedOut && code === null
+    child.on('error', (error) => settle(null, timedOut, error.message))
     child.on('exit', (code) => {
       // Disarm the timeout here, not only in `settle`: a run that exits cleanly inside the last
       // `DRAIN_GRACE_MS` of its window would otherwise have `timedOut` flipped under it while the
       // pipes drained, and the activity log — which reads `timedOut` before `status` — would file a
       // successful call as a red timeout.
       for (const timer of timers) clearTimeout(timer)
-      after(DRAIN_GRACE_MS, () => settle(code, timedOut, ''))
+      after(DRAIN_GRACE_MS, () => settle(code, timedOutForCode(code), ''))
     })
-    child.on('close', (code) => settle(code, timedOut, ''))
+    child.on('close', (code) => settle(code, timedOutForCode(code), ''))
   })
 }

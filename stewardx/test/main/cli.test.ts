@@ -187,6 +187,43 @@ describe('the result it returns', () => {
     expect(await result).toEqual({ status: null, stdout: 'partial', stderr: '', timedOut: true })
   })
 
+  // Task 4 fix round 1, F4: a `SIGTERM`/`SIGKILL` that can't reach the process ("the process could
+  // not be killed", a documented Node `error` condition) used to settle with a hardcoded `false`,
+  // reading as a plain launch failure — `Couldn't run gh. Is the GitHub CLI installed?` for a call
+  // that ran fine and simply never answered.
+  it('reports a failed post-timeout kill as a timeout, not a launch failure (F4)', async () => {
+    vi.useFakeTimers()
+    const { spawn, children } = fakeSpawn()
+
+    const result = runCli('gh pr list', CWD, { spawn })
+    await vi.advanceTimersByTimeAsync(CLI_TIMEOUT_MS)
+    const child = children[0]!
+    expect(child.kill).toHaveBeenCalledWith('SIGTERM')
+
+    child.emit('error', new Error('kill EPERM'))
+
+    expect(await result).toEqual({ status: null, stdout: '', stderr: '', timedOut: true })
+  })
+
+  // Task 4 fix round 1, F5: the mirror bug, and worse — the call succeeded. If the timeout timer
+  // fires first (setting `timedOut`) and the process then exits cleanly on its own before the
+  // `SIGKILL` lands, the old code still reported `timedOut: true` for a `gh` call that answered.
+  it('does not report a timeout for a call that exits cleanly just after the timer fires (F5)', async () => {
+    vi.useFakeTimers()
+    const { spawn, children } = fakeSpawn()
+
+    const result = runCli('gh pr list', CWD, { spawn })
+    await vi.advanceTimersByTimeAsync(CLI_TIMEOUT_MS)
+    const child = children[0]!
+    expect(child.kill).toHaveBeenCalledWith('SIGTERM')
+
+    child.stdout.emit('data', Buffer.from('[]'))
+    child.emit('exit', 0)
+    await vi.advanceTimersByTimeAsync(2_000)
+
+    expect(await result).toEqual({ status: 0, stdout: '[]', stderr: '', timedOut: false })
+  })
+
   // MUTATION (F1): the severe one. Without the SIGKILL escalation and the backstop, this test hangs
   // forever rather than failing — which is exactly what the app did. An interactive login shell
   // ignores SIGTERM whenever the line is compound or the tool is a shell function, so neither `exit`

@@ -86,7 +86,7 @@ const PR_UNPARSEABLE_MESSAGE = "Couldn't read the pull requests gh returned."
  * divergence: when the array is non-empty but *every* element fails to decode, this reports
  * `unavailable` rather than an empty list. The Swift's plain leniency would make a GitHub schema
  * change look exactly like every PR having closed — the "no pull requests" vs "gh couldn't answer"
- * confusion P7-R11 exists to prevent.
+ * confusion P7-R11 exists to prevent. P7-R34 extends this same rule to the issues reader below.
  */
 export function decodeGitHubPullRequestsResult(result: GhCliOutcome, timeoutMs: number): GithubReadResult<readonly GitHubPullRequest[]> {
   const failure = ghCallFailureMessage(result, timeoutMs, PR_SILENT_STDERR_MESSAGE)
@@ -96,7 +96,7 @@ export function decodeGitHubPullRequestsResult(result: GhCliOutcome, timeoutMs: 
   if (raw === null) return { status: 'unavailable', message: PR_UNPARSEABLE_MESSAGE }
 
   const decoded = decodeListLenient(raw, decodeGitHubPullRequest)
-  if (raw.length > 0 && decoded.values.length === 0) return { status: 'unavailable', message: PR_UNPARSEABLE_MESSAGE }
+  if (decoded.total > 0 && decoded.values.length === 0) return { status: 'unavailable', message: PR_UNPARSEABLE_MESSAGE }
   return { status: 'ok', value: decoded.values }
 }
 

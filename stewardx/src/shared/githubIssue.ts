@@ -65,10 +65,11 @@ const ISSUES_SILENT_STDERR_MESSAGE = 'No GitHub issues available for this worksp
 const ISSUES_UNPARSEABLE_MESSAGE = "Couldn't read the issues gh returned."
 
 /**
- * Port of `GitHubIssuesReader.read` (survey §7). Per-element decode failures are dropped, including
- * when *every* element fails — unlike the pull-request reader, the issues pane has no P7-R9 concern
- * (nothing downstream reads "no open issues" as a signal the way the worktree PR detector reads "no
- * open pull requests"), so this stays the Swift's plain per-element leniency.
+ * Port of `GitHubIssuesReader.read` (survey §7), with P7-R34's extension of P7-R9 to this reader:
+ * when the array is non-empty but *every* element fails to decode, this reports `unavailable` rather
+ * than an empty list. "Every element is bad" is evidence of a broken contract (a `gh` schema change),
+ * not evidence of an empty repository — the pane would otherwise say "This repository has no open
+ * issues.", a false statement, not a degraded one. A genuinely empty `[]` still means no issues.
  */
 export function decodeGitHubIssuesResult(result: GhCliOutcome, timeoutMs: number): GithubReadResult<readonly GitHubIssue[]> {
   const failure = ghCallFailureMessage(result, timeoutMs, ISSUES_SILENT_STDERR_MESSAGE)
@@ -77,5 +78,7 @@ export function decodeGitHubIssuesResult(result: GhCliOutcome, timeoutMs: number
   const raw = parseJsonArrayLenient(result.stdout)
   if (raw === null) return { status: 'unavailable', message: ISSUES_UNPARSEABLE_MESSAGE }
 
-  return { status: 'ok', value: decodeListLenient(raw, decodeGitHubIssue).values }
+  const decoded = decodeListLenient(raw, decodeGitHubIssue)
+  if (decoded.total > 0 && decoded.values.length === 0) return { status: 'unavailable', message: ISSUES_UNPARSEABLE_MESSAGE }
+  return { status: 'ok', value: decoded.values }
 }

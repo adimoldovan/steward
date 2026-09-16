@@ -100,11 +100,15 @@ describe('decodeGitHubIssuesResult', () => {
     expect(decodeGitHubIssuesResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({ status: 'ok', value: [GOOD_ISSUE] })
   })
 
-  // Unlike the PR reader, issues has no P7-R9 override: every element failing still reads as an
-  // empty (successful) list, faithfully porting the Swift's plain per-element leniency.
-  it('reports an ok empty list, not unavailable, when every element is poisoned', () => {
+  // P7-R34: extends P7-R9 to issues — a non-empty array where every element fails to decode reports
+  // unavailable, not an empty list, so a schema change can't read as "no open issues". Kept as its
+  // own test, separate from the genuinely-empty-array case above, so the two can't be confused.
+  it('P7-R34: reports unavailable, not an empty list, when every element is poisoned', () => {
     const stdout = JSON.stringify([{ ...GOOD_ISSUE, url: '' }])
-    expect(decodeGitHubIssuesResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({ status: 'ok', value: [] })
+    expect(decodeGitHubIssuesResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({
+      status: 'unavailable',
+      message: "Couldn't read the issues gh returned.",
+    })
   })
 
   // Sequential-branch guards: each fixture must trip only the branch it's named for.

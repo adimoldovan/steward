@@ -4,7 +4,7 @@ import type { GitWriteOutcome } from '../shared/gitNetwork.ts'
 import type { ExistingWorktreeEntry, ExistingWorktreesResult } from '../shared/gitWorktree.ts'
 import { script } from '../shared/remoteShell.ts'
 import { singleQuoted } from '../shared/shellQuoting.ts'
-import { runCli } from './cli.ts'
+import { NO_WORKING_DIRECTORY, runCli } from './cli.ts'
 import type { Spawn } from './externalApps.ts'
 import { gitFailureMessage, runGit } from './git.ts'
 
@@ -335,7 +335,7 @@ export function bridgeProbeResult(run: BridgeProbeRun): BridgeProbe {
  */
 export async function remoteBridgeProbe(macPath: string, remote: string, spawnFn?: Spawn): Promise<BridgeProbe> {
   const line = script(bridgeProbeCommand(macPath), remote)
-  return bridgeProbeResult(await runCli(line, undefined, { attributedTo: macPath, spawn: spawnFn }))
+  return bridgeProbeResult(await runCli(line, NO_WORKING_DIRECTORY, { attributedTo: macPath, spawn: spawnFn }))
 }
 
 const REFUSAL_PREFIX = "Can't create a worktree of "

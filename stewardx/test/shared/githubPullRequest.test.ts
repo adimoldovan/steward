@@ -221,12 +221,24 @@ describe('mergePullRequests', () => {
 
   // The deterministic tie-break: three PRs sharing a timestamp sort by number descending, proving
   // an exact order rather than merely "some stable order".
-  it('tie-breaks equal updatedAt by number descending, numerically', () => {
+  it('tie-breaks equal updatedAt by number descending', () => {
     const same = '2026-07-01T16:11:01Z'
     const one = pr({ number: 1, url: 'https://x/1', updatedAt: same })
     const two = pr({ number: 2, url: 'https://x/2', updatedAt: same })
     const three = pr({ number: 3, url: 'https://x/3', updatedAt: same })
     expect(mergePullRequests([one, two, three], []).map((p) => p.number)).toEqual([3, 2, 1])
+  })
+
+  // F1: 1/2/3 can't tell numeric from string order apart — string-descending happens to agree with
+  // numeric-descending there. 9/10/100 disagree: numeric descending is [100, 10, 9], but a string
+  // compare (`"10"` sorts before `"100"`, which sorts before `"9"`) gives [10, 100, 9]. A fixture
+  // that can't distinguish the two proves nothing about which one the code does.
+  it('tie-breaks numerically, not lexicographically — pinned with 9/10/100 where the two orders disagree', () => {
+    const same = '2026-07-01T16:11:01Z'
+    const nine = pr({ number: 9, url: 'https://x/9', updatedAt: same })
+    const ten = pr({ number: 10, url: 'https://x/10', updatedAt: same })
+    const hundred = pr({ number: 100, url: 'https://x/100', updatedAt: same })
+    expect(mergePullRequests([nine, ten, hundred], []).map((p) => p.number)).toEqual([100, 10, 9])
   })
 
   it('reuses the same dedup/sort with an empty reviewRequested list (the New Worktree sheet search path)', () => {

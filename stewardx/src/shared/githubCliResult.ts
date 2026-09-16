@@ -34,9 +34,12 @@ function firstNonEmptyLine(text: string): string | null {
 
 /**
  * `null` once the call exited 0 and `stdout` is ready to parse; otherwise the exact message survey
- * §7 pins for that failure. Branch order — timeout, launch failure, non-zero exit — matters only
- * for a `CliResult` outside `runCli`'s own documented contract (status `null` iff a launch failure
- * or a timeout kill; a real exit code otherwise), so the branches never actually overlap.
+ * §7 pins for that failure. Branch order — timeout, launch failure, non-zero exit — relies on one
+ * guarantee of `runCli`'s: `timedOut` is true only when the run never produced a real exit code
+ * (`status` stays `null`), so a real `status` always means `timedOut` is false and the three branches
+ * never overlap. That guarantee is `cli.ts`'s to keep, not this function's — Task 4's fix round found
+ * and closed two places it broke (a post-timeout kill that itself failed settling as a plain launch
+ * failure, and a call that exited cleanly right after the timer fired settling as a timeout).
  */
 export function ghCallFailureMessage(result: GhCliOutcome, timeoutMs: number, silentStderrMessage: string): string | null {
   if (result.timedOut) return timeoutMessage(timeoutMs)
@@ -81,6 +84,7 @@ export function parseJsonObjectLenient(stdout: string): Record<string, unknown> 
 
 export interface DecodedList<T> {
   readonly values: readonly T[]
+  /** The array's own length before decoding — callers compare it against `values.length` to tell a genuinely empty `[]` apart from an array where every element failed (P7-R9, P7-R34). */
   readonly total: number
 }
 
