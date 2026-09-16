@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
 import { configDir, stewardConfigDir } from '../src/main/paths'
 
@@ -12,6 +13,15 @@ describe('config paths', () => {
 
   it('never returns the same directory for both apps', () => {
     expect(configDir()).not.toBe(stewardConfigDir())
+  })
+
+  // Both fall back to `homedir()` when their override is unset, and a write that outlives its own
+  // test's `afterEach` finds it unset — which is how an `ipc.test.ts` fixture once overwrote a real
+  // `~/.config/stewardx/workspaces.json`. `vitest.config.ts` gives the suite a throwaway HOME so the
+  // fallback cannot reach the user's config; this fails if that goes away.
+  it('cannot reach a real home directory from a test run', () => {
+    expect(configDir().startsWith(tmpdir())).toBe(true)
+    expect(stewardConfigDir().startsWith(tmpdir())).toBe(true)
   })
 })
 
