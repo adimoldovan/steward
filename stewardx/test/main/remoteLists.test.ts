@@ -71,6 +71,12 @@ describe('remoteLists:issues', () => {
     expect(read).toEqual({ status: 'ok', items: [{ number: 113, title: 'Card', url: 'https://app.fizzy.do/c/113', isOpen: true, labels: [] }] })
   })
 
+  it('passes the remote prefix to the cards reader', async () => {
+    const { calls, handlers } = wired([workspace({ id: 'w1', issueSource: 'fizzy', fizzyBoardID: 'b1', remoteCommand: 'orb -m dev-vm' })])
+    await handlers.get('remoteLists:issues')!('w1')
+    expect(calls).toEqual(['cards b1 /Users/me/code/w1 orb -m dev-vm'])
+  })
+
   it("shows Fizzy's own error message as unavailable", async () => {
     const { answers, handlers } = wired([workspace({ id: 'w1', issueSource: 'fizzy', fizzyBoardID: 'b1' })])
     answers.cards = { status: 'apiError', message: 'board not found' }

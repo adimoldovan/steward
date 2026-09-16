@@ -1010,6 +1010,28 @@ describe('the remote-list row under the viewer', () => {
     return { shown: rowShown(view), stubs, view }
   }
 
+  it('follows the git-repository answer when it lands after the workspace is showing, both ways', async () => {
+    const stubs = makeStubs()
+    stubs.gitRepoIDs = ['a']
+    stubs.holdGitRepos = true
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = mount(stubs)
+    view.show(repo())
+    await tick()
+    expect(rowShown(view)).toBe(false)
+
+    stubs.releaseGitRepos!()
+    await tick()
+    expect(rowShown(view)).toBe(true)
+
+    stubs.holdGitRepos = false
+    stubs.gitRepoIDs = []
+    window.dispatchEvent(new Event('focus'))
+    await tick()
+    expect(rowShown(view)).toBe(false)
+    view.dispose()
+  })
+
   it('shows for a main git workspace with issues on, viewer above and row below', async () => {
     const { shown, stubs, view } = await shownFor(repo(), ['a'])
     expect(shown).toBe(true)

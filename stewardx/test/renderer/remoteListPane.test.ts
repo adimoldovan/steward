@@ -189,6 +189,18 @@ describe('the header', () => {
   })
 })
 
+describe('a rejected fetch', () => {
+  it('ends loading and shows the unavailable state with the error text', async () => {
+    const { view, source } = harness()
+    view.show(source({ fetch: () => Promise.reject(new Error('bridge gone')) }))
+    await tick()
+    expect(q(view, '.remote-list__spinner')).toBeNull()
+    expect((q(view, '.remote-list__refresh') as HTMLButtonElement).disabled).toBe(false)
+    expect(messageTitle(view)).toBe('Things Unavailable')
+    expect(q(view, '.remote-list__message-body')?.textContent).toBe('bridge gone')
+  })
+})
+
 describe('refresh', () => {
   it('keeps the old list on screen, under the spinner, while a refetch runs', async () => {
     const { view, fetches, source } = harness()
@@ -306,6 +318,40 @@ describe('the cache', () => {
 })
 
 describe('an identity change', () => {
+  it('drops a late read for the old identity when the new one is served from the cache', async () => {
+    const { view, fetches, cache, source } = harness()
+    cache.record('id-2', { status: 'ok', items: ['cached-b'] })
+    view.show(source())
+    view.show(source({ presentation: { identity: 'id-2' } }))
+    expect(rows(view)).toEqual(['cached-b'])
+    fetches[0]!.resolve({ status: 'ok', items: ['late-a'] })
+    await tick()
+    expect(rows(view)).toEqual(['cached-b'])
+  })
+
+  it('clears the old browse link, even when the new source has no browse resolver', async () => {
+    const { view, fetches, browses, source } = harness()
+    view.show(source())
+    fetches[0]!.resolve({ status: 'ok', items: [] })
+    browses[0]!.resolve('https://github.com/o/r/issues')
+    await tick()
+    expect(q(view, '.remote-list__browse')).not.toBeNull()
+
+    view.show(source({ presentation: { identity: 'id-2' } }))
+    expect(q(view, '.remote-list__browse')).toBeNull()
+
+    view.show(
+      source({
+        fetch: null,
+        browseURL: null,
+        presentation: { identity: 'id-3', unconfiguredState: { icon: 'layers-dot', title: 'No Board', message: 'Set one.' } },
+      }),
+    )
+    browses[1]!.resolve('https://github.com/o/r/issues')
+    await tick()
+    expect(q(view, '.remote-list__browse')).toBeNull()
+  })
+
   it('resets everything: the old list goes, and the old read landing late is dropped', async () => {
     const { view, fetches, browses, source } = harness()
     view.show(source())
