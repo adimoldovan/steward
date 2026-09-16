@@ -1,6 +1,7 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { inspect } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activityLog } from '../../src/main/activityLog.ts'
 import { deleteLinearKey, linearKeyStatus, saveLinearKey } from '../../src/main/linearKeyStore.ts'
@@ -12,8 +13,9 @@ import { fakeSafeStorage } from '../helpers/fakeSafeStorage.ts'
  * in no console or stdout/stderr call, no activity log entry, no returned result, no thrown error and
  * no file on disk.
  *
- * Checked by mutation: making `readLinearIssue`'s transport-failure branch return the caught error's
- * message turned the thrown-error case red.
+ * Checked by mutation, each red: `readLinearIssue`'s transport-failure branch returning the caught
+ * error's message; the same branch adding `cause: error` to its result; `saveLinearKey` writing the
+ * fake's plaintext when encryption is not available and then returning `false`.
  */
 
 vi.mock('electron', () => ({ safeStorage: {} }))
@@ -39,15 +41,15 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true })
 })
 
+/**
+ * `util.inspect`, not `JSON.stringify`: `JSON.stringify(new Error(KEY))` is `{}`, and an `Error` inside a
+ * result still reaches the renderer with its message over IPC. `inspect` prints an error's message,
+ * stack and `cause`, at any depth.
+ */
 function stringify(value: unknown): string {
   if (typeof value === 'string') return value
   if (Buffer.isBuffer(value) || value instanceof Uint8Array) return Buffer.from(value).toString('utf8')
-  if (value instanceof Error) return `${value.name} ${value.message} ${value.stack ?? ''}`
-  try {
-    return JSON.stringify(value) ?? String(value)
-  } catch {
-    return String(value)
-  }
+  return inspect(value, { depth: null, maxStringLength: null, maxArrayLength: null, breakLength: Infinity })
 }
 
 async function filesUnder(path: string): Promise<string[]> {
@@ -56,30 +58,39 @@ async function filesUnder(path: string): Promise<string[]> {
   return nested.flat()
 }
 
-/** Runs `drive`, then asserts the key reached none of the places it must never reach. */
-async function expectNoLeak(drive: () => Promise<unknown[]>): Promise<unknown[]> {
-  let results: unknown[] = []
-  let thrown: unknown = null
-  try {
-    results = await drive()
-  } catch (error) {
-    thrown = error
-  }
+async function expectKeyNowhere(results: readonly unknown[], thrown: unknown): Promise<void> {
   expect(stringify(thrown)).not.toContain(KEY)
   expect(thrown).toBeNull()
 
-  for (const result of results) expect(JSON.stringify(result) ?? '').not.toContain(KEY)
+  for (const result of results) expect(stringify(result)).not.toContain(KEY)
 
   for (const { name, spy } of spies) {
     for (const call of spy.mock.calls) expect(call.map(stringify).join(' '), name).not.toContain(KEY)
   }
 
   for (const key of activityLog.recordedDirectories()) {
-    expect(JSON.stringify(activityLog.entries(key))).not.toContain(KEY)
+    expect(stringify(activityLog.entries(key))).not.toContain(KEY)
   }
 
   for (const file of await filesUnder(directory)) {
     expect((await readFile(file)).includes(KEY), file).toBe(false)
+  }
+}
+
+/**
+ * Runs each step in turn and, after **each** one, asserts the key reached none of the places it must
+ * never reach — a plaintext file written by one step would otherwise be overwritten by the next.
+ */
+async function expectNoLeak(steps: ReadonlyArray<() => Promise<unknown>>): Promise<unknown[]> {
+  const results: unknown[] = []
+  for (const step of steps) {
+    let thrown: unknown = null
+    try {
+      results.push(await step())
+    } catch (error) {
+      thrown = error
+    }
+    await expectKeyNowhere(results, thrown)
   }
   return results
 }
@@ -123,10 +134,10 @@ describe('the Linear key does not leak (P7-R6)', () => {
     const encryption = fakeSafeStorage()
     const fetchFn = vi.fn((_input: string | URL | Request, _init?: RequestInit) => respond())
 
-    const results = await expectNoLeak(async () => [
-      await saveLinearKey(KEY, { encryption, directory }),
-      await linearKeyStatus({ encryption, directory }),
-      await lookUpLinearIssue('ENG-42', { encryption, directory, fetchFn }),
+    const results = await expectNoLeak([
+      () => saveLinearKey(KEY, { encryption, directory }),
+      () => linearKeyStatus({ encryption, directory }),
+      () => lookUpLinearIssue('ENG-42', { encryption, directory, fetchFn }),
     ])
 
     expect(results[0]).toBe(true)
@@ -137,35 +148,38 @@ describe('the Linear key does not leak (P7-R6)', () => {
   })
 
   it('keeps the key out of every record when encryption is not available, and on delete', async () => {
-    const results = await expectNoLeak(async () => [
-      await saveLinearKey(KEY, { encryption: fakeSafeStorage('fake-enc:', false), directory }),
-      await saveLinearKey(KEY, { encryption: fakeSafeStorage(), directory }),
-      await deleteLinearKey({ encryption: fakeSafeStorage(), directory }),
-      await linearKeyStatus({ encryption: fakeSafeStorage(), directory }),
+    const results = await expectNoLeak([
+      () => saveLinearKey(KEY, { encryption: fakeSafeStorage('fake-enc:', false), directory }),
+      () => saveLinearKey(KEY, { encryption: fakeSafeStorage(), directory }),
+      () => deleteLinearKey({ encryption: fakeSafeStorage(), directory }),
+      () => linearKeyStatus({ encryption: fakeSafeStorage(), directory }),
     ])
     expect(results).toEqual([false, true, true, 'notConfigured'])
   })
 
   it('would see the key if it reached any of those places', async () => {
-    await expect(expectNoLeak(async () => [{ message: KEY }])).rejects.toThrow()
+    await expect(expectNoLeak([async () => ({ message: KEY })])).rejects.toThrow()
+    await expect(expectNoLeak([async () => ({ status: 'unavailable', cause: new Error(`failed with ${KEY}`) })])).rejects.toThrow()
     await expect(
-      expectNoLeak(async () => {
-        console.info(`key=${KEY}`)
-        return []
-      }),
+      expectNoLeak([
+        async () => {
+          throw new Error('outer', { cause: new Error(KEY) })
+        },
+      ]),
     ).rejects.toThrow()
+    await expect(expectNoLeak([async () => console.info(`key=${KEY}`)])).rejects.toThrow()
     await expect(
-      expectNoLeak(async () => {
-        await writeFile(join(directory, 'plain'), KEY)
-        return []
-      }),
+      expectNoLeak([
+        () => writeFile(join(directory, 'plain'), KEY),
+        () => rm(join(directory, 'plain')),
+      ]),
     ).rejects.toThrow()
-    await rm(join(directory, 'plain'))
+    await rm(join(directory, 'plain'), { force: true })
     await expect(
-      expectNoLeak(async () => {
-        activityLog.record({ id: 'x', startedAt: 0, durationMs: 0, command: `curl -H ${KEY}`, outcome: { type: 'exited', code: 0 }, output: '', repeats: 1 }, directory)
-        return []
-      }),
+      expectNoLeak([
+        async () =>
+          activityLog.record({ id: 'x', startedAt: 0, durationMs: 0, command: `curl -H ${KEY}`, outcome: { type: 'exited', code: 0 }, output: '', repeats: 1 }, directory),
+      ]),
     ).rejects.toThrow()
   })
 })
