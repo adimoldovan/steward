@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   canUseWorktreeName,
+  filterIssues,
+  linearKeySaveOutcome,
+  newWorktreeTabs,
   nextPromptName,
   nextSuggestedWorktreeName,
   promptHasContents,
   promptNameAfterFileLoad,
+  resolvePullRequest,
+  showsIssueTab,
+  showsPullRequestTab,
   unaddedWorktrees,
   usedWorktreeNamesForPlainParent,
   usedWorktreeNamesForRepo,
@@ -257,5 +263,82 @@ describe('usedWorktreeNamesForPlainParent', () => {
 
   it('is empty for a parent with no children', () => {
     expect([...usedWorktreeNamesForPlainParent([])]).toEqual([])
+  })
+})
+
+describe('the source tabs', () => {
+  it('drops the Pull Request tab for a plain worktree or pull requests off (showsPullRequestTab)', () => {
+    expect(showsPullRequestTab(true, false)).toBe(true)
+    expect(showsPullRequestTab(false, false)).toBe(false)
+    expect(showsPullRequestTab(true, true)).toBe(false)
+    expect(showsPullRequestTab(false, true)).toBe(false)
+  })
+
+  it('keeps the Issue tab on a plain worktree only for a Fizzy source, and never with the Issues pane off', () => {
+    expect(showsIssueTab(true, false, 'github')).toBe(true)
+    expect(showsIssueTab(true, false, 'fizzy')).toBe(true)
+    expect(showsIssueTab(true, true, 'github')).toBe(false)
+    expect(showsIssueTab(true, true, 'fizzy')).toBe(true)
+    expect(showsIssueTab(false, false, 'github')).toBe(false)
+    expect(showsIssueTab(false, true, 'fizzy')).toBe(false)
+  })
+
+  it('lists the tabs in the Swift picker order, Linear always last', () => {
+    expect(newWorktreeTabs(false, true, true)).toEqual(['blank', 'existing', 'issue', 'pullRequest', 'prompt', 'linear'])
+    expect(newWorktreeTabs(false, false, false)).toEqual(['blank', 'existing', 'prompt', 'linear'])
+    expect(newWorktreeTabs(true, true, true)).toEqual(['blank', 'issue', 'prompt', 'linear'])
+    expect(newWorktreeTabs(true, false, false)).toEqual(['blank', 'prompt', 'linear'])
+  })
+})
+
+describe('filterIssues', () => {
+  const issues = [
+    { number: 34, title: 'Crash on Launch' },
+    { number: 340, title: 'Other' },
+    { number: 7, title: 'Dark mode' },
+  ]
+
+  it('keeps everything for a blank search', () => {
+    expect(filterIssues(issues, '  ')).toBe(issues)
+  })
+
+  it('matches a trimmed, lower-cased query against #<number> and the title', () => {
+    expect(filterIssues(issues, ' LAUNCH ').map((issue) => issue.number)).toEqual([34])
+    expect(filterIssues(issues, '#34').map((issue) => issue.number)).toEqual([34, 340])
+    expect(filterIssues(issues, '7').map((issue) => issue.number)).toEqual([7])
+    expect(filterIssues(issues, 'nothing')).toEqual([])
+  })
+})
+
+describe('resolvePullRequest', () => {
+  const mine = { status: 'ok' as const, items: [{ url: 'u1' }] }
+  const found = { status: 'ok' as const, items: [{ url: 'u2' }] }
+
+  it('resolves against the default list while the search is blank, and the results otherwise', () => {
+    expect(resolvePullRequest('u1', ' ', mine, found)).toEqual({ url: 'u1' })
+    expect(resolvePullRequest('u2', ' ', mine, found)).toBeNull()
+    expect(resolvePullRequest('u2', 'q', mine, found)).toEqual({ url: 'u2' })
+    expect(resolvePullRequest('u1', 'q', mine, found)).toBeNull()
+  })
+
+  it('is null with no selection, no results yet, or a failed read', () => {
+    expect(resolvePullRequest(null, '', mine, found)).toBeNull()
+    expect(resolvePullRequest('u2', 'q', mine, null)).toBeNull()
+    expect(resolvePullRequest('u1', '', { status: 'unavailable', message: 'x' }, found)).toBeNull()
+  })
+})
+
+describe('linearKeySaveOutcome', () => {
+  it('never saves a blank entry', async () => {
+    const saved: string[] = []
+    expect(await linearKeySaveOutcome(' \n\t ', async (key) => (saved.push(key), true))).toBe('blank')
+    expect(saved).toEqual([])
+  })
+
+  it('saves the trimmed key and reports the store answer', async () => {
+    const saved: string[] = []
+    expect(await linearKeySaveOutcome(' lin_api_x ', async (key) => (saved.push(key), true))).toBe('saved')
+    expect(await linearKeySaveOutcome('lin_api_y', async () => false)).toBe('failed')
+    expect(saved).toEqual(['lin_api_x'])
   })
 })

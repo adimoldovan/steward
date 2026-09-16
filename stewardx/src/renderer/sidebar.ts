@@ -2,6 +2,7 @@ import { copyToClipboard } from './clipboard.ts'
 import { h, type View } from './dom.ts'
 import { openContextMenu } from './fileTreeMenu.ts'
 import type { GitRepoIDStore } from './gitRepoIDs.ts'
+import { issuesSourceFor, type IssueRowActions } from './issuesPane.ts'
 import { openNamePrompt } from './namePrompt.ts'
 import { openNewWorktreeSheet } from './newWorktreeSheet.ts'
 import { onDocumentEscape, registerOverlay } from './overlay.ts'
@@ -22,7 +23,7 @@ import { ciPollStore, pullRequestStore, viewerLoginStore } from './pullRequestMa
 import { insertionIndex, resolveDrop } from '../shared/sidebarDrop.ts'
 import { buildSidebarItems, selectableRowIDs, type SidebarItem } from '../shared/sidebarItems.ts'
 import { names, togglingCollapse } from '../shared/grouping.ts'
-import { nextSuggestedWorktreeName } from '../shared/newWorktreeSheet.ts'
+import { nextSuggestedWorktreeName, showsIssueTab } from '../shared/newWorktreeSheet.ts'
 import { neighbor, type Direction } from '../shared/navigation.ts'
 import type { TerminalState } from '../shared/session.ts'
 import { nameStyle } from '../shared/status.ts'
@@ -52,6 +53,9 @@ import {
 } from '../shared/workspace.ts'
 import type { Mutation } from '../shared/workspaceMutate.ts'
 import { REIMPORT_HINT } from '../shared/configFile.ts'
+
+/** The sheet builds its own rows from an issue source; the pane's row actions are never reached. */
+const NO_ROW_ACTIONS: IssueRowActions = { openURL: () => {}, copy: () => {}, openInWorktree: () => {} }
 
 /** Trim, blank→null — the settings prompt's own resolve, ahead of `setWorkspaceSettings`'s
  * identical one (survey-settings §6 item 6; not a divergence, P5-R28's ledger note on task 7). */
@@ -432,16 +436,26 @@ export class SidebarView implements View {
   private openNewWorktreeSheetFor(workspace: Workspace): void {
     this.closeCurrentOverlay()
     const childNames = worktreesOf(this.workspaces, workspace.id).map((child) => child.name)
+    const isPlainWorktree = !this.gitRepoIDs.has(workspace.id)
+    const id = workspace.id
     this.closeOverlay = openNewWorktreeSheet({
       parentName: workspace.name,
       parentPath: expandTilde(workspace.path, window.stewardx.home),
-      isPlainWorktree: !this.gitRepoIDs.has(workspace.id),
+      isPlainWorktree,
       suggestedName: nextSuggestedWorktreeName(new Set(childNames), ''),
       // P6-R32: `null` ("could not tell") passes straight through — `UsedNames` already carries
       // that state, so there is no need to hide it behind a promise that never settles.
       loadUsedNames: () =>
         window.stewardx.worktrees.usedNames(workspace.id).then((names) => (names === null ? null : new Set(names))),
       loadExistingWorktrees: () => window.stewardx.worktrees.existing(workspace.id),
+      showsIssues: showsIssueTab(showsIssues(workspace), isPlainWorktree, resolvedIssueSource(workspace)),
+      issueSource: issuesSourceFor(workspace, NO_ROW_ACTIONS),
+      showsPullRequests: resolvedPullRequestsFilter(workspace) !== 'noPullRequests',
+      loadPullRequests: () => window.stewardx.remoteLists.pullRequests(id),
+      searchPullRequests: (query) => window.stewardx.remoteLists.searchPullRequests(id, query),
+      linearKeyStatus: () => window.stewardx.linear.keyStatus(),
+      saveLinearKey: (key) => window.stewardx.linear.saveKey(key),
+      lookUpLinearIssue: (identifier) => window.stewardx.linear.lookUp(identifier),
       onCreate: (source, folder) => {
         void window.stewardx.worktrees
           .create(workspace.id, source, folder)

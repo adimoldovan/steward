@@ -26,6 +26,7 @@ beforeEach(() => {
         return Promise.resolve({ status: 'ok', items: [] })
       },
       pullRequestsBrowseURL: () => Promise.resolve(null),
+      searchPullRequests: () => Promise.resolve({ status: 'ok', items: [] }),
       onRefresh: (cb: () => void) => {
         refresh.push(cb)
         return () => {}

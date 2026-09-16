@@ -122,6 +122,10 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['remoteLists.issuesBrowseURL', 'remoteLists:issuesBrowseURL', () => api.remoteLists.issuesBrowseURL('w')],
   ['remoteLists.pullRequests', 'remoteLists:pullRequests', () => api.remoteLists.pullRequests('w')],
   ['remoteLists.pullRequestsBrowseURL', 'remoteLists:pullRequestsBrowseURL', () => api.remoteLists.pullRequestsBrowseURL('w')],
+  ['remoteLists.searchPullRequests', 'remoteLists:searchPullRequests', () => api.remoteLists.searchPullRequests('w', 'q')],
+  ['linear.keyStatus', 'linear:keyStatus', () => api.linear.keyStatus()],
+  ['linear.saveKey', 'linear:saveKey', () => api.linear.saveKey('k')],
+  ['linear.lookUp', 'linear:lookUp', () => api.linear.lookUp('ENG-1')],
 ]
 
 it.each(invokeCases)('%s invokes %s', (_name, channel, call) => {

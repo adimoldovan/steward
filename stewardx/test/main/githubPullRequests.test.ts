@@ -1,8 +1,10 @@
+import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { realpathSync } from 'node:fs'
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { describe, expect, it } from 'vitest'
-import { readGitHubPullRequests } from '../../src/main/githubPullRequests.ts'
+import { afterAll, describe, expect, it } from 'vitest'
+import { readGitHubPullRequests, searchGitHubPullRequests } from '../../src/main/githubPullRequests.ts'
 import type { Spawn } from '../../src/main/externalApps.ts'
 
 const CWD = realpathSync(tmpdir())
@@ -115,6 +117,63 @@ describe('readGitHubPullRequests', () => {
     children[1]!.stdout.emit('data', Buffer.from(JSON.stringify([NEW])))
     children[1]!.emit('close', 0)
 
+    expect(await result).toEqual({ status: 'unavailable', message: "Couldn't run gh. Is the GitHub CLI installed?" })
+  })
+})
+
+describe('searchGitHubPullRequests', () => {
+  const HOSTILE = "it's $(touch pwned); rm -rf ~\n`id` \"x\""
+
+  // A stand-in `gh` that prints each argument it receives NUL-terminated, so a real `/bin/sh` shows
+  // how the command line splits. No real `gh` runs.
+  const bin = mkdtempSync(join(realpathSync(tmpdir()), 'stewardx-search-argv-'))
+  const fakeGh = join(bin, 'gh')
+  writeFileSync(fakeGh, '#!/bin/sh\nfor a in "$@"; do printf \'%s\\0\' "$a"; done\n')
+  chmodSync(fakeGh, 0o755)
+  afterAll(() => rmSync(bin, { recursive: true, force: true }))
+
+  function argvOf(line: string, prelude = ''): string[] {
+    const out = execFileSync('/bin/sh', ['-c', `${prelude}${line}`], { cwd: bin, env: { PATH: '/usr/bin:/bin' } })
+    return out.toString('utf8').split('\0').slice(0, -1)
+  }
+
+  async function commandLine(cwd: string, remote: string | null): Promise<string> {
+    const { spawn, calls, children } = fakeSpawn()
+    const done = searchGitHubPullRequests(cwd, HOSTILE, fakeGh, { spawn }, remote)
+    await settle()
+    expect(calls).toHaveLength(1)
+    children[0]!.emit('close', 0)
+    await done
+    return calls[0]!.args[3]!
+  }
+
+  it('P7-R21: hands gh a hostile query as exactly one --search argument', async () => {
+    const argv = argvOf(await commandLine(CWD, null))
+    expect(argv).toEqual(['pr', 'list', '--state', 'open', '--search', HOSTILE, '--json', 'number,title,url,author,isDraft,updatedAt', '--limit', '100'])
+  })
+
+  it("runs a remote workspace's search through its prefix, rooted at the VM path, with the query still one argument", async () => {
+    const line = await commandLine(`/Users/me/OrbStack/dev-vm${bin}`, 'orb -m dev-vm')
+    expect(line.startsWith(`orb -m dev-vm sh -c 'cd `)).toBe(true)
+    // `orb -m dev-vm <cmd…>` becomes `<cmd…>` here, so the prefixed line runs for real on this machine.
+    expect(argvOf(line, 'orb() { shift 2; "$@"; }; ')).toContain(HOSTILE)
+    expect(argvOf(line, 'orb() { shift 2; "$@"; }; ').filter((arg) => arg === HOSTILE)).toHaveLength(1)
+  })
+
+  it('returns the rows sorted, with no review badge', async () => {
+    const { spawn, children } = fakeSpawn()
+    const result = searchGitHubPullRequests(CWD, 'x', 'gh', { spawn })
+    await settle()
+    children[0]!.stdout.emit('data', Buffer.from(JSON.stringify([OLD, NEW])))
+    children[0]!.emit('close', 0)
+    expect(await result).toEqual({ status: 'ok', value: [{ ...NEW, reviewRequested: false }, { ...OLD, reviewRequested: false }] })
+  })
+
+  it('reports a failed search as unavailable', async () => {
+    const { spawn, children } = fakeSpawn()
+    const result = searchGitHubPullRequests(CWD, 'x', 'gh', { spawn })
+    await settle()
+    children[0]!.emit('error', new Error('spawn ENOENT'))
     expect(await result).toEqual({ status: 'unavailable', message: "Couldn't run gh. Is the GitHub CLI installed?" })
   })
 })

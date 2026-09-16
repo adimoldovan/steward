@@ -61,6 +61,7 @@ const LINEAR_MODULES = [
   'main/linearIssue.ts',
   'main/linearKeyStore.ts',
   'main/linearLookup.ts',
+  'main/linearIpc.ts',
 ]
 
 const STORE = 'main/linearKeyStore.ts'

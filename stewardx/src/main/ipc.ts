@@ -70,7 +70,8 @@ import { WorktreeCIStatusDetector, wireCIStatusDetector } from './worktreeCIStat
 import { wirePullRequestActions } from './worktreePullRequestActions.ts'
 import { wireRemoteLists } from './remoteLists.ts'
 import { readGitHubIssues } from './githubIssues.ts'
-import { readGitHubPullRequests } from './githubPullRequests.ts'
+import { readGitHubPullRequests, searchGitHubPullRequests } from './githubPullRequests.ts'
+import { wireLinear } from './linearIpc.ts'
 import { readFizzyCards } from './fizzyCards.ts'
 import { readFizzyBoardURL } from './fizzyBoardURL.ts'
 import type { BranchMap } from '../shared/worktreeBranches.ts'
@@ -327,6 +328,7 @@ export function registerHandlers(
     home: homedir(),
     readGitHubIssues: (cwd, remoteCommand) => readGitHubIssues(cwd, 'gh', {}, remoteCommand),
     readGitHubPullRequests: (cwd, filter, remoteCommand) => readGitHubPullRequests(cwd, filter, 'gh', {}, remoteCommand),
+    searchGitHubPullRequests: (cwd, query, remoteCommand) => searchGitHubPullRequests(cwd, query, 'gh', {}, remoteCommand),
     readFizzyCards: (boardID, cwd, remoteCommand) => readFizzyCards(boardID, cwd, 'fizzy', {}, remoteCommand),
     readFizzyBoardURL: (boardID, cwd, remoteCommand) => readFizzyBoardURL(boardID, cwd, 'fizzy', {}, remoteCommand),
     repoURL,
@@ -334,6 +336,7 @@ export function registerHandlers(
     handle: (channel, handler) => ipcMain.handle(channel, (_event, ...args: unknown[]) => handler(...args)),
     on: (channel, listener) => ipcMain.on(channel, (_event, ...args: unknown[]) => listener(...args)),
   })
+  wireLinear({ handle: (channel, handler) => ipcMain.handle(channel, (_event, ...args: unknown[]) => handler(...args)) })
 
   ipcMain.handle('workspaces:mutate', async (_event, payload: unknown): Promise<MutateOutcome> => {
     const mutation = validateMutation(payload)

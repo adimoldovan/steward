@@ -18,6 +18,8 @@ export interface IssuesSource extends RemoteListSource<RemoteIssue> {
   readonly accessibilityPrefix: string
   readonly idPrefix: string
   reference(issue: RemoteIssue): string
+  /** The fixed `issue-gh-<n>` / `card-fz-<n>`. */
+  worktreeName(issue: RemoteIssue): string
 }
 
 interface SourceArgs {
@@ -98,18 +100,19 @@ export function issuesSourceFor(workspace: Workspace, actions: IssueRowActions):
     : fizzyCardsSource({ ...args, boardID: workspace.fizzyBoardID })
 }
 
-interface SourceParts extends Omit<IssuesSource, 'row' | 'reference'> {
+interface SourceParts extends Omit<IssuesSource, 'row' | 'reference' | 'worktreeName'> {
   readonly worktreeNamePrefix: string
 }
 
 function buildSource(args: SourceArgs, parts: SourceParts): IssuesSource {
   const { worktreeNamePrefix, ...rest } = parts
   const reference = (issue: RemoteIssue): string => `${parts.idPrefix}${issue.number}`
+  const worktreeName = (issue: RemoteIssue): string => `${worktreeNamePrefix}${issue.number}`
   const source: IssuesSource = {
     ...rest,
     reference,
-    row: (issue) =>
-      issueRow(issue, parts.accessibilityPrefix, reference(issue), `${worktreeNamePrefix}${issue.number}`, args.actions),
+    worktreeName,
+    row: (issue) => issueRow(issue, parts.accessibilityPrefix, reference(issue), worktreeName(issue), args.actions),
   }
   return source
 }

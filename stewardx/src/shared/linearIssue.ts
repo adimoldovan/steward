@@ -142,3 +142,11 @@ export function parseLinearIssueResponse(body: string): LinearIssueOutcome | nul
   const issue = decodeLinearIssue(rawIssue)
   return issue === null ? null : { kind: 'issue', issue }
 }
+
+/**
+ * What the New Worktree sheet's lookup gets back: the issue already reduced to its title and derived
+ * worktree name, or the reason there is none. Not found and Linear's own errors are `unavailable` too.
+ */
+export type LinearLookupResult =
+  | { readonly status: 'ok'; readonly title: string; readonly worktreeName: string }
+  | { readonly status: 'unavailable'; readonly message: string }

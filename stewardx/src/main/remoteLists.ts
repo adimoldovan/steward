@@ -25,6 +25,12 @@ export interface RemoteListsWiring {
     filter: PullRequestFilter,
     remoteCommand: string | null,
   ): Promise<GithubReadResult<readonly GitHubPullRequest[]>>
+  /** The New Worktree sheet's search; `query` is the user's text, untrimmed by main. */
+  searchGitHubPullRequests(
+    cwd: string,
+    query: string,
+    remoteCommand: string | null,
+  ): Promise<GithubReadResult<readonly GitHubPullRequest[]>>
   readFizzyCards(boardID: string, cwd: string, remoteCommand: string | null): Promise<FizzyReadResult>
   readFizzyBoardURL(boardID: string, cwd: string, remoteCommand: string | null): Promise<string | null>
   /** The repo's web URL from its origin remote — a Mac-side `git` read, never prefixed. */
@@ -89,6 +95,22 @@ export function wireRemoteLists(wiring: RemoteListsWiring): void {
       return { status: 'unavailable', message: WORKSPACE_UNREADABLE }
     }
   })
+
+  // The sheet's own fetch, never the pane's cache (P7-R19). The query is the only free text a renderer sends.
+  wiring.handle(
+    'remoteLists:searchPullRequests',
+    async (id, query): Promise<RemoteListRead<GitHubPullRequest>> => {
+      try {
+        const workspace = await find(id)
+        if (workspace === null) return { status: 'unavailable', message: WORKSPACE_UNREADABLE }
+        if (typeof query !== 'string' || query.trim() === '') return { status: 'ok', items: [] }
+        const cwd = expandTilde(workspace.path, wiring.home)
+        return pullRequestsFromGitHubRead(await wiring.searchGitHubPullRequests(cwd, query, workspace.remoteCommand))
+      } catch {
+        return { status: 'unavailable', message: WORKSPACE_UNREADABLE }
+      }
+    },
+  )
 
   wiring.handle('remoteLists:pullRequestsBrowseURL', async (id): Promise<string | null> => {
     try {

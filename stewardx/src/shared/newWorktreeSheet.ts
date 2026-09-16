@@ -6,9 +6,10 @@
  * `canUseWorktreeName` verbatim (`RenameBranchSheet.canRename`'s reason for being a pure static).
  */
 import { generate, isValid, suggestedNameForFileName, suggestedNameForPromptText, NAMES } from './worktreeName.ts'
-import { expandTilde, type Workspace } from './workspace.ts'
+import { expandTilde, type IssueSource, type Workspace } from './workspace.ts'
 import { worktreeContainer } from './worktreeFlows.ts'
 import type { ExistingWorktreesResult } from './gitWorktree.ts'
+import type { RemoteListRead } from './remoteList.ts'
 
 /**
  * The names already taken, or `null` while that set is still loading. `null` is deliberately not
@@ -162,4 +163,65 @@ export async function usedWorktreeNamesForRepo(
  */
 export function usedWorktreeNamesForPlainParent(children: readonly Workspace[]): Set<string> {
   return new Set(children.map((child) => child.name))
+}
+
+/** The sheet's six sources, in the Swift picker's order. */
+export type NewWorktreeTab = 'blank' | 'existing' | 'issue' | 'pullRequest' | 'prompt' | 'linear'
+
+/**
+ * `showsPullRequestTab`: pull requests on *and* a repo to check one out of. Combined here rather than
+ * at the call site so the two cannot be passed out of step.
+ */
+export function showsPullRequestTab(showsPullRequests: boolean, isPlainWorktree: boolean): boolean {
+  return showsPullRequests && !isPlainWorktree
+}
+
+/**
+ * The Issue tab needs the Issues pane on. A plain worktree has no remote to discover GitHub issues
+ * from, so only a Fizzy board — configured per workspace, needing no repo — keeps the tab there.
+ */
+export function showsIssueTab(issuesEnabled: boolean, isPlainWorktree: boolean, source: IssueSource): boolean {
+  return issuesEnabled && (!isPlainWorktree || source === 'fizzy')
+}
+
+/** Linear is a global personal source, like Prompt, so no workspace setting gates it. */
+export function newWorktreeTabs(isPlainWorktree: boolean, showsIssues: boolean, showsPullRequests: boolean): NewWorktreeTab[] {
+  const tabs: NewWorktreeTab[] = ['blank']
+  if (!isPlainWorktree) tabs.push('existing')
+  if (showsIssues) tabs.push('issue')
+  if (showsPullRequestTab(showsPullRequests, isPlainWorktree)) tabs.push('pullRequest')
+  tabs.push('prompt', 'linear')
+  return tabs
+}
+
+/** `filterIssues`: case-insensitive substring over `#<number>` and the title. A blank search keeps all. */
+export function filterIssues<T extends { readonly number: number; readonly title: string }>(issues: readonly T[], search: string): readonly T[] {
+  const query = search.trim().toLowerCase()
+  if (query === '') return issues
+  return issues.filter((issue) => `#${issue.number}`.includes(query) || issue.title.toLowerCase().includes(query))
+}
+
+/**
+ * `resolvePullRequest`: the selection resolved against the list *on screen* — the default list while
+ * the search box is blank, the search results otherwise — so Create never fires for a row not shown.
+ */
+export function resolvePullRequest<T extends { readonly url: string }>(
+  url: string | null,
+  search: string,
+  mine: RemoteListRead<T> | null,
+  found: RemoteListRead<T> | null,
+): T | null {
+  if (url === null) return null
+  const displayed = search.trim() === '' ? mine : found
+  if (displayed === null || displayed.status !== 'ok') return null
+  return displayed.items.find((item) => item.url === url) ?? null
+}
+
+export type LinearKeySaveOutcome = 'blank' | 'saved' | 'failed'
+
+/** `linearKeySaveOutcome`: a blank entry never reaches the store, so it cannot clear a stored key by accident. */
+export async function linearKeySaveOutcome(input: string, save: (key: string) => Promise<boolean>): Promise<LinearKeySaveOutcome> {
+  const key = input.trim()
+  if (key === '') return 'blank'
+  return (await save(key)) ? 'saved' : 'failed'
 }

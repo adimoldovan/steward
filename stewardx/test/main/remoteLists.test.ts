@@ -42,6 +42,10 @@ function wired(list: readonly Workspace[] | null) {
       calls.push(`pulls ${cwd} ${filter} ${remote}`)
       return answers.pulls
     },
+    searchGitHubPullRequests: async (cwd, query, remote) => {
+      calls.push(`search ${cwd} ${query} ${remote}`)
+      return answers.pulls
+    },
     readFizzyCards: async (board, cwd, remote) => {
       calls.push(`cards ${board} ${cwd} ${remote}`)
       return answers.cards
@@ -181,6 +185,37 @@ describe('remoteLists:pullRequests', () => {
     const { calls, handlers } = wired([workspace({ id: 'w1', pullRequestsFilter: 'mine' })])
     await handlers.get('remoteLists:pullRequests')!('w1', 'all', '/etc', 'rm -rf ~')
     expect(calls).toEqual(['pulls /Users/me/code/w1 mine null'])
+  })
+})
+
+describe('remoteLists:searchPullRequests', () => {
+  it('searches with the query as sent, in the workspace path, through its remote prefix', async () => {
+    const { calls, handlers } = wired([workspace({ id: 'w1', pullRequestsFilter: 'mine', remoteCommand: 'orb -m dev-vm' })])
+    expect(await handlers.get('remoteLists:searchPullRequests')!('w1', 'fix login')).toEqual({ status: 'ok', items: [PULL] })
+    expect(calls).toEqual(['search /Users/me/code/w1 fix login orb -m dev-vm'])
+  })
+
+  it('passes a failure through unchanged', async () => {
+    const { answers, handlers } = wired([workspace({ id: 'w1' })])
+    answers.pulls = { status: 'unavailable', message: 'API rate limit exceeded' }
+    expect(await handlers.get('remoteLists:searchPullRequests')!('w1', 'x')).toEqual({ status: 'unavailable', message: 'API rate limit exceeded' })
+  })
+
+  it('runs nothing for an unknown id, a non-string id, or an unreadable config', async () => {
+    for (const [list, id] of [[[workspace({ id: 'w1' })], 'ghost'], [[workspace({ id: 'w1' })], { path: '/etc' }], [null, 'w1']] as const) {
+      const { calls, handlers } = wired(list)
+      const read = (await handlers.get('remoteLists:searchPullRequests')!(id, 'x')) as { status: string }
+      expect(read.status).toBe('unavailable')
+      expect(calls).toEqual([])
+    }
+  })
+
+  it('runs nothing for a blank or non-string query', async () => {
+    for (const query of ['', '   ', undefined, 42, { q: 'x' }]) {
+      const { calls, handlers } = wired([workspace({ id: 'w1' })])
+      expect(await handlers.get('remoteLists:searchPullRequests')!('w1', query)).toEqual({ status: 'ok', items: [] })
+      expect(calls).toEqual([])
+    }
   })
 })
 

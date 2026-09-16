@@ -3,6 +3,7 @@ import {
   mergePullRequests,
   primaryCommand,
   reviewRequestedCommand,
+  searchCommand,
 } from '../shared/githubPullRequest.ts'
 import type { GitHubPullRequest, PullRequestFilter } from '../shared/githubPullRequest.ts'
 import type { GithubReadResult } from '../shared/githubCliResult.ts'
@@ -45,4 +46,21 @@ export async function readGitHubPullRequests(
   const reviewRequested = review.status === 'ok' ? review.value : []
 
   return { status: 'ok', value: mergePullRequests(primary.value, reviewRequested) }
+}
+
+/**
+ * `GitHubPullRequestsReader.search`: the New Worktree sheet's free-text search across all authors. The
+ * query is user input and reaches `gh` only through `searchCommand`'s `singleQuoted` (P7-R21). One
+ * query, merged against nothing — the sheet's rows carry no review badge.
+ */
+export async function searchGitHubPullRequests(
+  cwd: string,
+  query: string,
+  gh = 'gh',
+  options: RunCliOptions = {},
+  remoteCommand: string | null = null,
+): Promise<GithubReadResult<readonly GitHubPullRequest[]>> {
+  const result = await runCli(workspaceCommandLine(searchCommand(query, gh), remoteCommand, cwd), cwd, options)
+  const decoded = decodeGitHubPullRequestsResult(result, options.timeoutMs ?? CLI_TIMEOUT_MS)
+  return decoded.status === 'ok' ? { status: 'ok', value: mergePullRequests(decoded.value, []) } : decoded
 }

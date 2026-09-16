@@ -17,6 +17,8 @@ import type { CIPollMap, ViewerLoginMap } from '../shared/worktreeCIStatus.ts'
 import type { PullRequestMap } from '../shared/worktreePullRequest.ts'
 import type { RemoteIssue, RemoteListRead } from '../shared/remoteList.ts'
 import type { GitHubPullRequest } from '../shared/githubPullRequest.ts'
+import type { LinearLookupResult } from '../shared/linearIssue.ts'
+import type { LinearKeyStatus } from '../shared/linearKey.ts'
 import type { ExistingWorktreesResult } from '../shared/gitWorktree.ts'
 import type { NewWorktreeSource, WorktreeFlowsState } from '../shared/worktreeFlows.ts'
 import type { Mutation, MutateOutcome } from '../shared/workspaceMutate.ts'
@@ -315,12 +317,22 @@ const api = {
       ipcRenderer.invoke('remoteLists:pullRequests', workspaceID),
     pullRequestsBrowseURL: (workspaceID: string): Promise<string | null> =>
       ipcRenderer.invoke('remoteLists:pullRequestsBrowseURL', workspaceID),
+    /** The New Worktree sheet's server-side search across all authors. The query is the only free text. */
+    searchPullRequests: (workspaceID: string, query: string): Promise<RemoteListRead<GitHubPullRequest>> =>
+      ipcRenderer.invoke('remoteLists:searchPullRequests', workspaceID, query),
     /** The app's return to the foreground, on the shared 60s throttle. */
     onRefresh: (cb: () => void): (() => void) => {
       const listener = (): void => cb()
       ipcRenderer.on('remoteLists:refresh', listener)
       return () => ipcRenderer.removeListener('remoteLists:refresh', listener)
     },
+  },
+  /** The New Worktree sheet's Linear tab. The key goes in once, to be saved; nothing brings it back. */
+  linear: {
+    keyStatus: (): Promise<LinearKeyStatus> => ipcRenderer.invoke('linear:keyStatus'),
+    saveKey: (key: string): Promise<boolean> => ipcRenderer.invoke('linear:saveKey', key),
+    /** `null` when main refused an identifier that is not a Linear issue ID. */
+    lookUp: (identifier: string): Promise<LinearLookupResult | null> => ipcRenderer.invoke('linear:lookUp', identifier),
   },
   /** The Activity pane (task 11): a read-only, in-memory log of every git command StewardX ran. */
   activity: {

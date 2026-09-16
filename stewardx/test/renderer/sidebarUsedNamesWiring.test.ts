@@ -43,7 +43,16 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
   }
 }
 
-function stubApi(usedNames: () => Promise<string[] | null>): StewardXApi {
+interface Extra {
+  readonly workspace?: Partial<Workspace>
+  readonly gitRepos?: string[]
+  readonly create?: StewardXApi['worktrees']['create']
+  readonly onStateChanged?: StewardXApi['worktrees']['onStateChanged']
+  readonly remoteLists?: Partial<StewardXApi['remoteLists']>
+  readonly linear?: Partial<StewardXApi['linear']>
+}
+
+function stubApi(usedNames: () => Promise<string[] | null>, extra: Extra = {}): StewardXApi {
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
@@ -52,8 +61,8 @@ function stubApi(usedNames: () => Promise<string[] | null>): StewardXApi {
       chooseTextFile: () => Promise.resolve(null),
     },
     workspaces: {
-      read: () => Promise.resolve({ ok: true, workspaces: [workspace()] }),
-      gitRepos: () => Promise.resolve([]),
+      read: () => Promise.resolve({ ok: true, workspaces: [workspace(extra.workspace)] }),
+      gitRepos: () => Promise.resolve(extra.gitRepos ?? []),
       branches: () => Promise.resolve({}),
       onBranchesChanged: () => () => {},
       pullRequests: () => Promise.resolve({}),
@@ -71,7 +80,7 @@ function stubApi(usedNames: () => Promise<string[] | null>): StewardXApi {
       onChanged: () => () => {},
     },
     worktrees: {
-      create: () => Promise.resolve(null),
+      create: extra.create ?? (() => Promise.resolve(null)),
       quickCreate: () => Promise.resolve(null),
       rename: () => Promise.resolve(null),
       usedNames,
@@ -81,7 +90,7 @@ function stubApi(usedNames: () => Promise<string[] | null>): StewardXApi {
       delete: () => Promise.resolve(null),
       advanceDirtyArchive: () => {},
       dismissError: () => {},
-      onStateChanged: () => () => {},
+      onStateChanged: extra.onStateChanged ?? (() => () => {}),
     },
     uiState: {
       collapsedGroups: () => Promise.resolve([]),
@@ -146,12 +155,14 @@ function stubApi(usedNames: () => Promise<string[] | null>): StewardXApi {
       push: () => Promise.resolve({ ok: true as const }),
     },
     external: { openInVSCode: () => {}, openInITerm: () => {}, openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {} },
-    remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), onRefresh: () => () => {} },
+    remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), onRefresh: () => () => {}, ...extra.remoteLists },
+    linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null), ...extra.linear },
     activity: { entries: () => Promise.resolve([]), onRefresh: () => () => {} },
   }
 }
 
 const stores: GitRepoIDStore[] = []
+let lastSidebar: SidebarView | null = null
 
 afterEach(() => {
   openSpy.mockClear()
@@ -159,12 +170,14 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function openSheetWith(usedNames: () => Promise<string[] | null>): Promise<NewWorktreeSheetOptions> {
-  vi.stubGlobal('stewardx', stubApi(usedNames))
+async function openSheetWith(usedNames: () => Promise<string[] | null>, extra: Extra = {}): Promise<NewWorktreeSheetOptions> {
+  vi.stubGlobal('stewardx', stubApi(usedNames, extra))
   const store = new GitRepoIDStore()
   stores.push(store)
   const sidebar = new SidebarView(() => {}, store)
+  lastSidebar = sidebar
   await sidebar.ready
+  await new Promise((resolve) => setTimeout(resolve, 0))
   sidebar.el.querySelector('.sidebar-add-worktree')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   expect(openSpy).toHaveBeenCalledTimes(1)
   return openSpy.mock.calls[0]![0] as NewWorktreeSheetOptions
@@ -179,5 +192,67 @@ describe('the New Worktree sheet’s loadUsedNames wiring', () => {
   it('resolves the real set when worktrees.usedNames resolves an array', async () => {
     const options = await openSheetWith(() => Promise.resolve(['main', 'dev']))
     await expect(options.loadUsedNames()).resolves.toEqual(new Set(['main', 'dev']))
+  })
+})
+
+const noNames = () => Promise.resolve([])
+
+describe('the New Worktree sheet’s source tabs wiring', () => {
+  it('offers Issues and Pull Requests for a repo with both on, reading them by workspace id', async () => {
+    const pullRequests = vi.fn((_id: string) => Promise.resolve({ status: 'ok' as const, items: [] }))
+    const searchPullRequests = vi.fn((_id: string, _query: string) => Promise.resolve({ status: 'ok' as const, items: [] }))
+    const options = await openSheetWith(noNames, { gitRepos: ['a'], remoteLists: { pullRequests, searchPullRequests } })
+    expect(options.isPlainWorktree).toBe(false)
+    expect(options.showsIssues).toBe(true)
+    expect(options.showsPullRequests).toBe(true)
+    expect(options.issueSource.presentation.title).toBe('Issues')
+    await options.loadPullRequests()
+    await options.searchPullRequests("it's")
+    expect(pullRequests).toHaveBeenCalledWith('a')
+    expect(searchPullRequests).toHaveBeenCalledWith('a', "it's")
+  })
+
+  it('turns the Issue tab off with the Issues pane, and the Pull Request tab off for the none filter', async () => {
+    const options = await openSheetWith(noNames, { gitRepos: ['a'], workspace: { issuesEnabled: false, pullRequestsFilter: 'noPullRequests' } })
+    expect(options.showsIssues).toBe(false)
+    expect(options.showsPullRequests).toBe(false)
+  })
+
+  it('drops a GitHub Issue tab for a non-git workspace but keeps a Fizzy one', async () => {
+    expect((await openSheetWith(noNames)).showsIssues).toBe(false)
+    openSpy.mockClear()
+    const fizzy = await openSheetWith(noNames, { workspace: { issueSource: 'fizzy', fizzyBoardID: 'b1' } })
+    expect(fizzy.isPlainWorktree).toBe(true)
+    expect(fizzy.showsIssues).toBe(true)
+    expect(fizzy.issueSource.presentation.title).toBe('Cards')
+  })
+
+  it('passes the Linear calls straight to the bridge', async () => {
+    const keyStatus = vi.fn(() => Promise.resolve('denied' as const))
+    const saveKey = vi.fn((_key: string) => Promise.resolve(true))
+    const lookUp = vi.fn((_identifier: string) => Promise.resolve(null))
+    const options = await openSheetWith(noNames, { linear: { keyStatus, saveKey, lookUp } })
+    expect(await options.linearKeyStatus()).toBe('denied')
+    expect(await options.saveLinearKey('lin_api_x')).toBe(true)
+    await options.lookUpLinearIssue('ENG-1')
+    expect(saveKey).toHaveBeenCalledWith('lin_api_x')
+    expect(lookUp).toHaveBeenCalledWith('ENG-1')
+  })
+
+  it("sends a Pull Request tab's Create to worktrees.create and shows the refusal the flows push back", async () => {
+    let push: Parameters<StewardXApi['worktrees']['onStateChanged']>[0] = () => {}
+    const onStateChanged = (cb: typeof push) => {
+      push = cb
+      return () => {}
+    }
+    const create = vi.fn((_parentID: string, _source: unknown, _folder: string) => Promise.resolve<string | null>(null))
+    const options = await openSheetWith(noNames, { gitRepos: ['a'], create, onStateChanged })
+    options.onCreate({ kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(create).toHaveBeenCalledWith('a', { kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '')
+    // `openPullRequestInWorktree` reports through the flows' error queue, not the create's return.
+    const refusal = "Can't check out pull request #76 into a worktree yet — the Pull Request tab is not available in this version."
+    push({ creatingParentIDs: [], renamingIDs: [], archivingIDs: [], removingIDs: [], errors: [refusal], confirmingDirtyArchive: null })
+    expect(lastSidebar!.el.querySelector('.viewer-alert__message')?.textContent).toBe(refusal)
   })
 })

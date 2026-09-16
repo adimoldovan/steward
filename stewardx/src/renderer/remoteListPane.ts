@@ -237,15 +237,15 @@ export class RemoteListPaneView<T> implements View {
     this.headerEl.replaceChildren(...header.filter((child) => child !== null))
 
     if (presentation.unconfiguredState !== null && !canFetch) {
-      this.contentEl.replaceChildren(message(presentation.unconfiguredState))
+      this.contentEl.replaceChildren(remoteListMessage(presentation.unconfiguredState))
     } else if (this.result === null) {
       this.contentEl.replaceChildren()
     } else if (this.result.status === 'unavailable') {
       this.contentEl.replaceChildren(
-        message({ icon: presentation.unavailableIcon, title: presentation.unavailableTitle, message: this.result.message }),
+        remoteListMessage({ icon: presentation.unavailableIcon, title: presentation.unavailableTitle, message: this.result.message }),
       )
     } else if (this.result.items.length === 0) {
-      this.contentEl.replaceChildren(message(presentation.emptyState))
+      this.contentEl.replaceChildren(remoteListMessage(presentation.emptyState))
     } else {
       this.contentEl.replaceChildren(h('div', { class: 'remote-list__rows' }, ...this.result.items.map(source.row)))
     }
@@ -296,7 +296,8 @@ export function remoteListRow(parts: RemoteListRowParts): HTMLElement {
   )
 }
 
-function message(state: RemoteListMessage): HTMLElement {
+/** One non-list state: icon, title, message. The New Worktree sheet renders its own states with it too. */
+export function remoteListMessage(state: RemoteListMessage): HTMLElement {
   return h(
     'div',
     { class: 'remote-list__message' },
