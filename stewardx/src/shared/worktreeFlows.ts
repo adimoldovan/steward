@@ -31,6 +31,7 @@ import {
   forPlainWorktree,
   forWorktree,
   isGitBackedWorktree,
+  resolvedGhCommand,
   worktreesOf,
   type Workspace,
 } from './workspace.ts'
@@ -60,10 +61,7 @@ export interface WorktreePullRequest {
   readonly worktreeName: string
 }
 
-/**
- * What the New Worktree sheet hands back. All five cases exist so none can be dropped silently; the
- * `issue` and `pullRequest` tabs are Phase 7's, and their handlers below say how far Phase 6 goes.
- */
+/** What the New Worktree sheet hands back. All five cases exist so none can be dropped silently. */
 export type NewWorktreeSource =
   | { readonly kind: 'blank'; readonly name: string }
   | { readonly kind: 'prompt'; readonly name: string; readonly contents: string }
@@ -98,6 +96,14 @@ export interface WorktreeStore {
  */
 export interface WorktreeGit {
   addWorktree(branch: string, worktreePath: string, repo: string, newBranch: boolean): Promise<GitWriteOutcome>
+  /** `git worktree add --detach` then `<gh> pr checkout <number>`, rolled back when the checkout fails. */
+  addPullRequestWorktree(
+    number: number,
+    worktreePath: string,
+    repo: string,
+    gh: string,
+    remoteCommand: string | null,
+  ): Promise<GitWriteOutcome>
   removeWorktree(worktreePath: string, repo: string, force: boolean): Promise<GitWriteOutcome>
   hasUncommittedChanges(worktreePath: string): Promise<boolean>
   existingBranchNames(repo: string): Promise<ReadonlySet<string>>
@@ -428,13 +434,10 @@ export class WorktreeFlows {
   /**
    * A worktree that checks out a PR. The folder is `pr-<number>`; the checked-out branch is the PR's
    * own head branch, so there is no attach path — `gh pr checkout` reuses a branch that already
-   * exists locally.
+   * exists locally. An existing child for this PR is selected instead.
    *
-   * **Phase 6 ships the front of this ladder only**: the action-time mutability re-check and the
-   * "an existing child for this PR is selected" dedup. The creation step needs
-   * `git worktree add --detach` plus `gh pr checkout`, which the git layer deliberately does not
-   * carry yet, so it reports instead of silently doing nothing. Phase 7 replaces that branch — and
-   * the PR tab that reaches it — together.
+   * The checkout runs with the parent's resolved `gh` command and remote prefix, both read from the
+   * stored workspace — never from the renderer.
    */
   async openPullRequestInWorktree(pullRequest: WorktreePullRequest, parent: Workspace): Promise<void> {
     const list = await this.deps.store.read()
@@ -446,10 +449,19 @@ export class WorktreeFlows {
       this.deps.onSelect(existing.id)
       return
     }
-    this.report(
-      `Can't check out pull request #${pullRequest.number} into a worktree yet — ` +
-        'the Pull Request tab is not available in this version.',
-    )
+
+    await this.runWorktreeCreation(parent, async () => {
+      const repo = this.expanded(parent)
+      const worktreePath = `${worktreeContainer(repo)}/${name}`
+      const result = await this.deps.git.addPullRequestWorktree(
+        pullRequest.number,
+        worktreePath,
+        repo,
+        resolvedGhCommand(parent),
+        resolveCommand(parent.remoteCommand),
+      )
+      await this.insertWorktree(result, name, parent, worktreePath)
+    })
   }
 
   /**
@@ -524,6 +536,7 @@ export class WorktreeFlows {
           parent.id,
           parent.commands,
           parent.remoteCommand,
+          parent.ghCommand,
         )
         decision.child = child
         return insertChild(fresh, child)
@@ -699,13 +712,8 @@ export class WorktreeFlows {
   }
 
   /**
-   * The shared creation tail: `git worktree add` — creating branch `name` when `newBranch`, else
-   * attaching the already-existing branch of that name — at `<container>/<name>`, then insert the
-   * nested workspace and select it. Callers own the gate.
-   *
-   * On a git failure the message goes to the error list. If the worktree lands on disk but the list
-   * changed so it cannot be added, the user is told **where it is and how to remove it** rather than
-   * being left with a directory the app silently orphaned.
+   * `git worktree add` — creating branch `name` when `newBranch`, else attaching the already-existing
+   * branch of that name — at `<container>/<name>`, then the shared tail. Callers own the gate.
    */
   private async addGitWorktree(
     name: string,
@@ -715,6 +723,22 @@ export class WorktreeFlows {
     const repo = this.expanded(parent)
     const worktreePath = `${worktreeContainer(repo)}/${name}`
     const result = await this.deps.git.addWorktree(name, worktreePath, repo, newBranch)
+    return this.insertWorktree(result, name, parent, worktreePath)
+  }
+
+  /**
+   * The shared creation tail: on success insert the nested workspace — with the parent's command,
+   * remote and `gh` snapshots — and select it. On a git failure the message goes to the error list.
+   * If the worktree lands on disk but the list changed so it cannot be added, the user is told
+   * **where it is and how to remove it** rather than being left with a directory the app silently
+   * orphaned.
+   */
+  private async insertWorktree(
+    result: GitWriteOutcome,
+    name: string,
+    parent: Workspace,
+    worktreePath: string,
+  ): Promise<Workspace | null> {
     if (!result.ok) {
       this.report(result.message)
       return null
@@ -727,6 +751,7 @@ export class WorktreeFlows {
       parent.id,
       parent.commands,
       parent.remoteCommand,
+      parent.ghCommand,
     )
     const outcome = await this.deps.store.mutate((fresh) => insertChild(fresh, child))
     if (outcome !== 'written') {

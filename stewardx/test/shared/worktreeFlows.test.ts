@@ -81,6 +81,8 @@ class FakeStore implements WorktreeStore {
 
 interface GitKnobs {
   addResult?: GitWriteOutcome
+  pullRequestResult?: GitWriteOutcome
+  holdPullRequest?: Promise<void>
   removeResult?: GitWriteOutcome
   renameResult?: GitWriteOutcome
   hasUncommitted?: boolean
@@ -98,6 +100,7 @@ interface Harness {
   events: string[]
   rec: {
     addWorktree: { branch: string; path: string; repo: string; newBranch: boolean }[]
+    addPullRequestWorktree: { number: number; path: string; repo: string; gh: string; remote: string | null }[]
     removeWorktree: { path: string; repo: string; force: boolean }[]
     rename: { from: string; to: string; repo: string }[]
     dirtyChecks: string[]
@@ -139,6 +142,7 @@ function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
   let ids = 0
   const rec: Harness['rec'] = {
     addWorktree: [],
+    addPullRequestWorktree: [],
     removeWorktree: [],
     rename: [],
     dirtyChecks: [],
@@ -164,6 +168,11 @@ function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
         rec.addWorktree.push({ branch, path, repo, newBranch })
         events.push('git.addWorktree')
         return git.addResult ?? { ok: true }
+      },
+      async addPullRequestWorktree(number, path, repo, gh, remote) {
+        rec.addPullRequestWorktree.push({ number, path, repo, gh, remote })
+        await git.holdPullRequest
+        return git.pullRequestResult ?? { ok: true }
       },
       async removeWorktree(path, repo, force) {
         rec.removeWorktree.push({ path, repo, force })
@@ -1338,7 +1347,7 @@ describe('openIssueInWorktree', () => {
 describe('openPullRequestInWorktree', () => {
   const repo = workspace({ id: 'repo' })
 
-  it('selects the worktree the PR already has', async () => {
+  it('selects the worktree the PR already has, and runs nothing', async () => {
     const existing = workspace({ id: 'wt', name: 'pr-12', parentID: 'repo' })
     const { flows, rec } = harness([repo, existing], { gitPaths: ['/Users/me/repo'] })
 
@@ -1346,15 +1355,104 @@ describe('openPullRequestInWorktree', () => {
 
     expect(rec.selected).toEqual(['wt'])
     expect(flows.errors).toEqual([])
+    expect(rec.addPullRequestWorktree).toEqual([])
   })
 
-  it('reports rather than silently doing nothing while the checkout path is unbuilt', async () => {
-    const { flows, store, rec } = harness([repo], { gitPaths: ['/Users/me/repo'] })
+  it("checks out into <repo>-worktrees/pr-<n> with the parent's resolved gh and remote", async () => {
+    const remote = workspace({ id: 'repo', path: '~/OrbStack/vm/repo', remoteCommand: 'orb -m vm', ghCommand: '  ghe  ' })
+    const { flows, rec } = harness([remote])
+
+    await flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, remote)
+
+    expect(rec.addPullRequestWorktree).toEqual([
+      { number: 12, path: '/Users/me/OrbStack/vm/repo-worktrees/pr-12', repo: '/Users/me/OrbStack/vm/repo', gh: 'ghe', remote: 'orb -m vm' },
+    ])
+    expect(rec.addWorktree).toEqual([])
+  })
+
+  it('runs bare gh, unprefixed, for a local parent with no override', async () => {
+    const { flows, rec } = harness([repo])
 
     await flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo)
 
-    expect(rec.addWorktree).toEqual([])
+    expect(rec.addPullRequestWorktree.map((call) => [call.gh, call.remote])).toEqual([['gh', null]])
+  })
+
+  it('inserts and selects the child, with the parent commands, remote and gh snapshots', async () => {
+    const commands = [{ name: 'build', command: 'make', shortcut: null }]
+    const parent = workspace({ id: 'repo', path: '~/OrbStack/vm/repo', remoteCommand: 'orb -m vm', ghCommand: 'ghe', commands })
+    const { flows, store, rec } = harness([parent])
+
+    await flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, parent)
+
+    const child = store.list.find((candidate) => candidate.name === 'pr-12')
+    expect(child).toMatchObject({
+      parentID: 'repo',
+      path: '~/OrbStack/vm/repo-worktrees/pr-12',
+      remoteCommand: 'orb -m vm',
+      ghCommand: 'ghe',
+      commands,
+      plainWorktree: false,
+    })
+    expect(rec.selected).toEqual([child!.id])
+    expect(flows.errors).toEqual([])
+  })
+
+  it('reports the checkout failure and inserts nothing', async () => {
+    const message = 'Could not check out PR #12: gh timed out.'
+    const { flows, store, rec } = harness([repo], { git: { pullRequestResult: { ok: false, message } } })
+
+    await flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo)
+
+    expect(flows.errors).toEqual([message])
     expect(store.list).toHaveLength(1)
-    expect(flows.errors[0]).toContain('#12')
+    expect(rec.selected).toEqual([])
+  })
+
+  it('runs under the creation gate: a second checkout for the same parent while one is in flight does nothing', async () => {
+    const hold = deferred<void>()
+    const { flows, rec } = harness([repo], { git: { holdPullRequest: hold.promise } })
+
+    const first = flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(flows.creatingParentIDs.has('repo')).toBe(true)
+    await flows.openPullRequestInWorktree({ number: 13, worktreeName: 'pr-13' }, repo)
+    hold.resolve()
+    await first
+
+    expect(rec.addPullRequestWorktree.map((call) => call.number)).toEqual([12])
+  })
+
+  it('is refused by the remote bridge check before anything runs', async () => {
+    const remote = workspace({ id: 'repo', path: '~/OrbStack/vm/repo', remoteCommand: 'orb -m vm' })
+    const { flows, rec } = harness([remote], { bridgeRefusal: 'sudo ln -sfn / …' })
+
+    await flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, remote)
+
+    expect(rec.addPullRequestWorktree).toEqual([])
+    expect(flows.errors).toEqual(['sudo ln -sfn / …'])
+  })
+
+  it('is what createWorktree runs for a pullRequest source on a repo', async () => {
+    const { flows, rec } = harness([repo], { gitPaths: ['/Users/me/repo'] })
+
+    await flows.createWorktree({ kind: 'pullRequest', pullRequest: { number: 12, worktreeName: 'pr-12' } }, '', repo)
+
+    expect(rec.addPullRequestWorktree.map((call) => call.number)).toEqual([12])
+  })
+})
+
+describe("the other creation flows' gh snapshot", () => {
+  it('a blank worktree and an adopted existing worktree carry the parent ghCommand', async () => {
+    const parent = workspace({ id: 'repo', ghCommand: 'ghe' })
+    const { flows, store } = harness([parent], { gitPaths: ['/Users/me/repo', '/elsewhere/wt'] })
+
+    await flows.createBlankWorktree('fix', parent)
+    await flows.openExistingWorktree({ path: '/elsewhere/wt', branch: 'wt' }, parent)
+
+    expect(store.list.filter((w) => w.parentID === 'repo').map((w) => [w.name, w.ghCommand])).toEqual([
+      ['fix', 'ghe'],
+      ['wt', 'ghe'],
+    ])
   })
 })

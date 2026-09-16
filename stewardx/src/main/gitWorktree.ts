@@ -2,15 +2,16 @@ import { mkdir, readdir, realpath, rmdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { GitWriteOutcome } from '../shared/gitNetwork.ts'
 import type { ExistingWorktreeEntry, ExistingWorktreesResult } from '../shared/gitWorktree.ts'
+import { firstNonEmptyLine, type GhCliOutcome } from '../shared/githubCliResult.ts'
 import { script } from '../shared/remoteShell.ts'
 import { singleQuoted } from '../shared/shellQuoting.ts'
-import { NO_WORKING_DIRECTORY, runCli } from './cli.ts'
+import { workspaceCommandLine } from '../shared/worktreePullRequest.ts'
+import { NO_WORKING_DIRECTORY, runCli, type RunCliOptions } from './cli.ts'
 import type { Spawn } from './externalApps.ts'
 import { gitFailureMessage, runGit } from './git.ts'
 
 /**
- * The git layer for worktrees (#55), ported from `Steward/Git/GitWorktreeService.swift` minus the
- * `gh pr checkout` path (Phase 7's, with the PR tab). Decides no policy: it runs the commands,
+ * The git layer for worktrees (#55), ported from `Steward/Git/GitWorktreeService.swift`. Decides no policy: it runs the commands,
  * reports what happened, and parses `worktree list --porcelain`. The creation ladder, the gates and
  * the rollbacks belong to whatever wires this module up.
  */
@@ -62,6 +63,62 @@ export async function addWorktree(
     return { ok: false, message }
   }
   return { ok: true }
+}
+
+/**
+ * `<gh> pr checkout <number>` (`GitWorktreeService.pullRequestCheckoutCommand`). No `--branch`, so
+ * `gh` names the local branch after the PR's own head ref. It runs through a shell: `number` is typed
+ * `number` so it can carry no metacharacter, and `gh` is the workspace's trusted tool word,
+ * interpolated unquoted so an alias like `ghe` resolves.
+ */
+export function pullRequestCheckoutCommand(number: number, gh = 'gh'): string {
+  return `${gh} pr checkout ${number}`
+}
+
+/** The message for a failed `gh pr checkout`, or `null` when it succeeded. Verbatim from `GitWorktreeService.swift:224-235`. */
+export function pullRequestCheckoutFailure(number: number, result: GhCliOutcome): string | null {
+  if (result.timedOut) return `Could not check out PR #${number}: gh timed out.`
+  if (result.status === null) return `Could not check out PR #${number}: could not launch gh.`
+  if (result.status === 0) return null
+  const detail = firstNonEmptyLine(result.stderr) ?? 'gh pr checkout exited with an error.'
+  return `Could not check out PR #${number}:\n${detail}`
+}
+
+/**
+ * Create a worktree at `worktreePath` (the `pr-<n>` folder) that checks out pull request `number`
+ * (`GitWorktreeService.addPullRequestWorktree`). Two steps: `git worktree add --detach` makes the
+ * worktree at the current commit without a branch and without moving the main checkout, then
+ * `gh pr checkout` inside it fetches the PR and switches to its head branch — `gh` rather than a raw
+ * `git fetch pull/N/head`, so a fork's PR resolves and the branch is set up to push back.
+ *
+ * `git worktree add` always runs Mac-side: it is local file surgery the Mac-side panes must read.
+ * `gh` runs where every other `gh` call runs, prefixed into the VM for a remote workspace and rooted
+ * at the worktree's VM path, so the PR is fetched with that machine's account. If the `gh` step fails
+ * the new worktree is force-removed, so no half-checked-out folder is left behind.
+ */
+export async function addPullRequestWorktree(
+  number: number,
+  worktreePath: string,
+  repo: string,
+  gh: string,
+  remoteCommand: string | null,
+  options: RunCliOptions = {},
+): Promise<GitWriteOutcome> {
+  const container = dirname(worktreePath)
+  await mkdir(container, { recursive: true }).catch(() => undefined)
+  const added = await runGit(['worktree', 'add', '--detach', worktreePath], repo)
+  const addFailure = gitFailureMessage(added, 'Could not create worktree')
+  if (addFailure !== null) {
+    await removeContainerIfEmpty(container)
+    return { ok: false, message: addFailure }
+  }
+
+  const line = workspaceCommandLine(pullRequestCheckoutCommand(number, gh), remoteCommand, worktreePath)
+  const failure = pullRequestCheckoutFailure(number, await runCli(line, worktreePath, options))
+  if (failure === null) return { ok: true }
+  await runGit(['worktree', 'remove', '--force', worktreePath], repo)
+  await removeContainerIfEmpty(container)
+  return { ok: false, message: failure }
 }
 
 /**
@@ -285,12 +342,6 @@ export interface BridgeProbeRun {
   readonly status: number | null
   readonly stdout: string
   readonly stderr: string
-}
-
-/** The first non-empty, trimmed line of `text`, or `null` when there is none — a CLI's readable
- *  first line of stderr on failure, the way `gh`/`fizzy` report "not authenticated" and the like. */
-function firstNonEmptyLine(text: string): string | null {
-  return text.split('\n').map((line) => line.trim()).find((line) => line !== '') ?? null
 }
 
 /**

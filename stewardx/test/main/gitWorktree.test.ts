@@ -1,9 +1,12 @@
 import { execFileSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { chmod, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { Spawn } from '../../src/main/externalApps.ts'
 import {
+  addPullRequestWorktree,
   addWorktree,
   currentBranch,
   existingBranchNames,
@@ -184,6 +187,39 @@ describe(
       expect(outcome.ok).toBe(false)
       expect((await stat(container)).isDirectory()).toBe(true)
       expect((await stat(pathA)).isDirectory()).toBe(true)
+    })
+
+    /** Stands in for `gh pr checkout`: never runs a shell, only ends with `code`. */
+    function fakeGh(code: number): Spawn {
+      return (() => {
+        const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => true })
+        setTimeout(() => child.emit('close', code), 0)
+        return child
+      }) as unknown as Spawn
+    }
+
+    it('addPullRequestWorktree leaves a detached worktree when the checkout succeeds', async () => {
+      makeRepoWithCommit(repo)
+      const path = worktreePath('pr-12')
+      cleanupDirs.push(dirname(path))
+
+      const outcome = await addPullRequestWorktree(12, path, repo, 'gh', null, { spawn: fakeGh(0) })
+
+      expect(outcome).toEqual({ ok: true })
+      expect(git(['rev-parse', '--abbrev-ref', 'HEAD'], path).trim()).toBe('HEAD')
+      expect(git(['rev-parse', '--abbrev-ref', 'HEAD']).trim()).toBe('main')
+    })
+
+    it('addPullRequestWorktree removes the worktree and its empty container when the checkout fails', async () => {
+      makeRepoWithCommit(repo)
+      const path = worktreePath('pr-12')
+      cleanupDirs.push(dirname(path))
+
+      const outcome = await addPullRequestWorktree(12, path, repo, 'gh', null, { spawn: fakeGh(1) })
+
+      expect(outcome).toEqual({ ok: false, message: 'Could not check out PR #12:\ngh pr checkout exited with an error.' })
+      await expect(stat(dirname(path))).rejects.toThrow()
+      expect(git(['worktree', 'list', '--porcelain'])).not.toContain('pr-12')
     })
 
     it('removeWorktree without force refuses a dirty worktree, and git\'s own message survives', async () => {

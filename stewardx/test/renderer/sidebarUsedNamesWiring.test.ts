@@ -240,7 +240,7 @@ describe('the New Worktree sheet’s source tabs wiring', () => {
     expect(lookUp).toHaveBeenCalledWith('ENG-1')
   })
 
-  it("sends a Pull Request tab's Create to worktrees.create and shows the refusal the flows push back", async () => {
+  it("sends a Pull Request tab's Create to worktrees.create and shows the checkout failure the flows push back", async () => {
     let push: Parameters<StewardXApi['worktrees']['onStateChanged']>[0] = () => {}
     const onStateChanged = (cb: typeof push) => {
       push = cb
@@ -251,8 +251,8 @@ describe('the New Worktree sheet’s source tabs wiring', () => {
     options.onCreate({ kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '')
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(create).toHaveBeenCalledWith('a', { kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '')
-    // `openPullRequestInWorktree` reports through the flows' error queue, not the create's return.
-    const refusal = "Can't check out pull request #76 into a worktree yet — the Pull Request tab is not available in this version."
+    // `openPullRequestInWorktree` reports a failed checkout through the flows' error queue, not the create's return.
+    const refusal = 'Could not check out PR #76:\nno pull requests found for branch'
     push({ creatingParentIDs: [], renamingIDs: [], archivingIDs: [], removingIDs: [], errors: [refusal], confirmingDirtyArchive: null })
     expect(lastSidebar!.el.querySelector('.viewer-alert__message')?.textContent).toBe(refusal)
   })

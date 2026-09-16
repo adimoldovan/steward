@@ -37,6 +37,7 @@ import { mutateWorkspaces, readWorkspaces, evictWorktreeState } from './configSt
 import { showMessageBoxIn } from './dialog.ts'
 import { gitQueue } from './git.ts'
 import {
+  addPullRequestWorktree,
   addWorktree,
   bridgeMissingMessage,
   bridgeUnreachableMessage,
@@ -147,6 +148,10 @@ export function queuedWorktreeGit(): WorktreeGit {
   return {
     addWorktree: (branch, worktreePath, repo, newBranch) =>
       gitQueue.run(() => addWorktree(branch, worktreePath, repo, newBranch)),
+    // Queued whole, `gh` step included: `gh pr checkout` fetches and writes refs in the shared repo,
+    // the same class of write `ipc.ts` already queues for fetch and pull.
+    addPullRequestWorktree: (number, worktreePath, repo, gh, remoteCommand) =>
+      gitQueue.run(() => addPullRequestWorktree(number, worktreePath, repo, gh, remoteCommand)),
     removeWorktree: (worktreePath, repo, force) => gitQueue.run(() => removeWorktree(worktreePath, repo, force)),
     hasUncommittedChanges: (worktreePath) => gitQueue.run(() => hasUncommittedChanges(worktreePath)),
     existingBranchNames: (repo) => gitQueue.run(() => existingBranchNames(repo)),

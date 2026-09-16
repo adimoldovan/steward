@@ -1,4 +1,6 @@
+import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Spawn } from '../../src/main/externalApps.ts'
 
 /**
  * Argv-level layer beside `gitWorktree.test.ts`'s real-git outcome tests, not a replacement for
@@ -27,7 +29,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...actual, mkdir: vi.fn(async () => undefined), realpath: vi.fn(async (p: string) => p) }
 })
 
-const { addWorktree, existingBranchNames, existingWorktrees, hasUncommittedChanges, readBranch, removeWorktree, renameBranch } =
+const { addPullRequestWorktree, addWorktree, existingBranchNames, existingWorktrees, hasUncommittedChanges, readBranch, removeWorktree, renameBranch } =
   await import('../../src/main/gitWorktree.ts')
 
 beforeEach(() => {
@@ -118,5 +120,99 @@ describe('gitWorktree argv (whole-array assertions)', () => {
     const outcome = await renameBranch('old-name', 'taken', '/repo')
     expect(outcome).toEqual({ ok: false, message: 'A branch named "taken" already exists.' })
     expect(runGitCalls).toEqual([{ args: ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], cwd: '/repo' }])
+  })
+})
+
+type FakeChild = EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; kill: () => void }
+
+/** A shell that never runs: each test decides how the `gh pr checkout` "process" ends. */
+function fakeShell(end: (child: FakeChild) => void): { spawn: Spawn; calls: Array<{ args: string[]; cwd: unknown }> } {
+  const calls: Array<{ args: string[]; cwd: unknown }> = []
+  const spawn = ((_file: string, args: readonly string[], options: { cwd?: unknown }) => {
+    calls.push({ args: [...args], cwd: options.cwd })
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      kill: () => child.emit('close', null),
+    }) as FakeChild
+    setTimeout(() => end(child), 0)
+    return child as unknown as ReturnType<Spawn>
+  }) as Spawn
+  return { spawn, calls }
+}
+
+const exitsWith = (code: number, stderr = '') => (child: FakeChild) => {
+  if (stderr !== '') child.stderr.emit('data', Buffer.from(stderr))
+  child.emit('close', code)
+}
+
+describe('addPullRequestWorktree', () => {
+  const PATH = '/repo-worktrees/pr-12'
+
+  it('adds the worktree detached, Mac-side in the repo, then runs <gh> pr checkout <n> in the worktree', async () => {
+    const { spawn, calls } = fakeShell(exitsWith(0))
+    const outcome = await addPullRequestWorktree(12, PATH, '/repo', 'ghe', null, { spawn })
+
+    expect(outcome).toEqual({ ok: true })
+    expect(runGitCalls).toEqual([{ args: ['worktree', 'add', '--detach', PATH], cwd: '/repo' }])
+    expect(calls.map((call) => [call.args[3], call.cwd])).toEqual([['ghe pr checkout 12', PATH]])
+  })
+
+  it("prefixes only the gh step for a remote workspace, rooted at the worktree's VM path", async () => {
+    const { spawn, calls } = fakeShell(exitsWith(0))
+    const path = '/Users/me/OrbStack/vm/srv/repo-worktrees/pr-12'
+    await addPullRequestWorktree(12, path, '/Users/me/OrbStack/vm/srv/repo', 'gh', 'orb -m vm', { spawn })
+
+    expect(runGitCalls).toEqual([{ args: ['worktree', 'add', '--detach', path], cwd: '/Users/me/OrbStack/vm/srv/repo' }])
+    expect(calls.map((call) => [call.args[3], call.cwd])).toEqual([
+      ["orb -m vm sh -c 'cd '\\''/srv/repo-worktrees/pr-12'\\'' && exec gh pr checkout 12'", path],
+    ])
+  })
+
+  it('runs no gh when the worktree add fails, and reports git', async () => {
+    runGitMock.mockImplementationOnce(async (args: readonly string[], cwd: string) => {
+      runGitCalls.push({ args: [...args], cwd })
+      return { status: 128, stdout: Buffer.alloc(0), stderr: Buffer.from('fatal: already exists\n'), timedOut: false }
+    })
+    const { spawn, calls } = fakeShell(exitsWith(0))
+    const outcome = await addPullRequestWorktree(12, PATH, '/repo', 'gh', null, { spawn })
+
+    expect(outcome.ok).toBe(false)
+    expect(calls).toEqual([])
+    expect(runGitCalls).toHaveLength(1)
+  })
+
+  const rollback = { args: ['worktree', 'remove', '--force', PATH], cwd: '/repo' }
+
+  it("force-removes the worktree and reports gh's first stderr line when the checkout exits non-zero", async () => {
+    const { spawn } = fakeShell(exitsWith(1, '\n  could not find pull request  \nmore\n'))
+    const outcome = await addPullRequestWorktree(12, PATH, '/repo', 'gh', null, { spawn })
+
+    expect(outcome).toEqual({ ok: false, message: 'Could not check out PR #12:\ncould not find pull request' })
+    expect(runGitCalls[1]).toEqual(rollback)
+  })
+
+  it('falls back to the fixed text when gh exits non-zero with a blank stderr', async () => {
+    const { spawn } = fakeShell(exitsWith(1, '   \n'))
+    const outcome = await addPullRequestWorktree(12, PATH, '/repo', 'gh', null, { spawn })
+
+    expect(outcome).toEqual({ ok: false, message: 'Could not check out PR #12:\ngh pr checkout exited with an error.' })
+    expect(runGitCalls[1]).toEqual(rollback)
+  })
+
+  it('force-removes the worktree when gh cannot be launched', async () => {
+    const { spawn } = fakeShell((child) => child.emit('error', new Error('ENOENT')))
+    const outcome = await addPullRequestWorktree(12, PATH, '/repo', 'gh', null, { spawn })
+
+    expect(outcome).toEqual({ ok: false, message: 'Could not check out PR #12: could not launch gh.' })
+    expect(runGitCalls[1]).toEqual(rollback)
+  })
+
+  it('force-removes the worktree when gh times out', async () => {
+    const { spawn } = fakeShell(() => undefined)
+    const outcome = await addPullRequestWorktree(12, PATH, '/repo', 'gh', null, { spawn, timeoutMs: 5 })
+
+    expect(outcome).toEqual({ ok: false, message: 'Could not check out PR #12: gh timed out.' })
+    expect(runGitCalls[1]).toEqual(rollback)
   })
 })

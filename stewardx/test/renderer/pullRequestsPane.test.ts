@@ -258,11 +258,11 @@ describe('PullRequestsPaneView', () => {
 
   it('hands the refusal to its callback', async () => {
     bridge.pulls = [pull()]
-    bridge.refusal = "Can't check out pull request #76 into a worktree yet."
+    bridge.refusal = "Can't create a worktree: unknown workspace."
     const { pane, refusals } = await shown(workspace())
     openInNewWorktree(pane)
     await tick()
-    expect(refusals).toEqual(["Can't check out pull request #76 into a worktree yet."])
+    expect(refusals).toEqual(["Can't create a worktree: unknown workspace."])
     pane.dispose()
   })
 

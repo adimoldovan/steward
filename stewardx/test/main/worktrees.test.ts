@@ -31,6 +31,7 @@ vi.mock('electron', () => ({
 
 const gitFns = vi.hoisted(() => ({
   addWorktree: vi.fn(),
+  addPullRequestWorktree: vi.fn(),
   removeWorktree: vi.fn(),
   hasUncommittedChanges: vi.fn(async () => false),
   currentBranch: vi.fn(),
@@ -47,6 +48,7 @@ vi.mock('../../src/main/gitWorktree.ts', async (importOriginal) => {
   return {
     ...actual,
     addWorktree: gitFns.addWorktree,
+    addPullRequestWorktree: gitFns.addPullRequestWorktree,
     removeWorktree: gitFns.removeWorktree,
     hasUncommittedChanges: gitFns.hasUncommittedChanges,
     currentBranch: gitFns.currentBranch,
@@ -75,6 +77,7 @@ beforeEach(async () => {
   handlers.clear()
   dialogAnswer.response = 1
   gitFns.addWorktree.mockReset().mockResolvedValue({ ok: true })
+  gitFns.addPullRequestWorktree.mockReset().mockResolvedValue({ ok: true })
   gitFns.removeWorktree.mockReset()
   gitFns.hasUncommittedChanges.mockReset().mockResolvedValue(false)
   gitFns.currentBranch.mockReset()
@@ -421,6 +424,22 @@ describe('worktrees:create', () => {
 
     expect(refusal).toBe("Can't create a worktree: invalid request.")
     expect(gitFns.addWorktree).not.toHaveBeenCalled()
+  })
+
+  it("checks a pull request out with the stored workspace's gh command, and adds the child", async () => {
+    await writeWorkspaces([{ id: 'parent', name: 'repo', path: join(home, 'repo'), ghCommand: ' ghe ' }])
+    await mkdir(join(home, 'repo', '.git'), { recursive: true })
+    const flows = registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    const create = handlers.get('worktrees:create')!
+
+    expect(await create({}, 'parent', { kind: 'pullRequest', pullRequest: { number: 7, worktreeName: 'pr-7' } }, '')).toBeNull()
+
+    expect(gitFns.addPullRequestWorktree).toHaveBeenCalledWith(7, join(home, 'repo-worktrees', 'pr-7'), join(home, 'repo'), 'ghe', null)
+    expect(flows.errors).toEqual([])
+    const stored = JSON.parse(await readFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
+      workspaces: Array<{ name: string; ghCommand?: string }>
+    }
+    expect(stored.workspaces.find((w) => w.name === 'pr-7')?.ghCommand).toBe(' ghe ')
   })
 
   it('refuses an unknown parent id', async () => {
