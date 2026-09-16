@@ -222,14 +222,13 @@ export function registerHandlers(
   )
 
   // The worktree branch cache (survey-detectors-autopull.md §1-4): refreshed only at
-  // explicit points, never inline per render. `refreshBranches` re-reads the list itself rather than
-  // taking one as a parameter, so every trigger below can fire it with no state of its own to carry.
-  let branchWatcher: WorktreeBranchWatcher
-  async function refreshBranches(): Promise<void> {
+  // explicit points, never inline per render. The watcher reads the list itself as each run starts,
+  // so every trigger below can fire it with no state of its own to carry.
+  const branchWatcher = new WorktreeBranchWatcher(async () => {
     const result = await readWorkspaces()
-    if (result.ok) await branchWatcher.refresh(result.workspaces, homedir())
-  }
-  branchWatcher = new WorktreeBranchWatcher(() => void refreshBranches())
+    return result.ok ? result.workspaces : null
+  }, homedir())
+  const refreshBranches = (): Promise<void> => branchWatcher.refresh()
   branchWatcher.onChange((map: BranchMap) => broadcast('branches:changed', map))
   ipcMain.handle('workspaces:branches', () => branchWatcher.branches)
   void refreshBranches()

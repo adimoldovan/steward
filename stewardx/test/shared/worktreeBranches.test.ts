@@ -3,8 +3,10 @@ import type { Workspace } from '../../src/shared/workspace.ts'
 import {
   branchMapsEqual,
   isBranchRelevantGitPath,
+  inScope,
   mergeBranchReads,
   scanTargets,
+  unionScopes,
   type BranchRead,
 } from '../../src/shared/worktreeBranches.ts'
 
@@ -53,27 +55,27 @@ describe('mergeBranchReads', () => {
   const failed: BranchRead = { type: 'failed' }
 
   it('found: sets the entry to the read branch', () => {
-    const next = mergeBranchReads({}, new Map([['w1', found('main')]]))
+    const next = mergeBranchReads({}, new Map([['w1', found('main')]]), new Set(['w1']))
     expect(next).toEqual({ w1: 'main' })
   })
 
   it('found: overwrites a stale entry with the newly read branch', () => {
-    const next = mergeBranchReads({ w1: 'old' }, new Map([['w1', found('new')]]))
+    const next = mergeBranchReads({ w1: 'old' }, new Map([['w1', found('new')]]), new Set(['w1']))
     expect(next).toEqual({ w1: 'new' })
   })
 
   it('absent: clears the entry — git answered, and there is no branch to show', () => {
-    const next = mergeBranchReads({ w1: 'main' }, new Map([['w1', absent]]))
+    const next = mergeBranchReads({ w1: 'main' }, new Map([['w1', absent]]), new Set(['w1']))
     expect(next).toEqual({})
   })
 
   it('failed: keeps the last-known branch rather than clearing it — stale beats gone', () => {
-    const next = mergeBranchReads({ w1: 'main' }, new Map([['w1', failed]]))
+    const next = mergeBranchReads({ w1: 'main' }, new Map([['w1', failed]]), new Set(['w1']))
     expect(next).toEqual({ w1: 'main' })
   })
 
   it('failed: produces no entry when there was never one to keep', () => {
-    const next = mergeBranchReads({}, new Map([['w1', failed]]))
+    const next = mergeBranchReads({}, new Map([['w1', failed]]), new Set(['w1']))
     expect(next).toEqual({})
   })
 
@@ -87,13 +89,52 @@ describe('mergeBranchReads', () => {
       ['w2', absent],
       ['w3', failed],
     ])
-    expect(mergeBranchReads(current, reads)).toEqual({ w1: 'new-main', w3: 'stale' })
+    expect(mergeBranchReads(current, reads, new Set(reads.keys()))).toEqual({ w1: 'new-main', w3: 'stale' })
   })
 
-  it('drops an id no longer in `reads` — removed or archived since the last tick', () => {
+  it('drops an id no longer live — removed or archived since the last tick', () => {
     const current = { w1: 'main', gone: 'orphaned' }
-    const next = mergeBranchReads(current, new Map([['w1', found('main')]]))
+    const next = mergeBranchReads(current, new Map([['w1', found('main')]]), new Set(['w1']))
     expect(next).toEqual({ w1: 'main' })
+  })
+})
+
+describe('mergeBranchReads over a scoped run', () => {
+  const found = (branch: string): BranchRead => ({ type: 'found', branch })
+
+  it('keeps a live, out-of-scope entry exactly as it stands', () => {
+    const current = { a1: 'old-a', b1: 'feature-b' }
+    const next = mergeBranchReads(current, new Map([['a1', found('new-a')]]), new Set(['a1', 'b1']))
+    expect(next).toEqual({ a1: 'new-a', b1: 'feature-b' })
+  })
+
+  it('drops an out-of-scope entry that is no longer live', () => {
+    const current = { a1: 'old-a', b1: 'feature-b' }
+    const next = mergeBranchReads(current, new Map([['a1', found('new-a')]]), new Set(['a1']))
+    expect(next).toEqual({ a1: 'new-a' })
+  })
+
+  it('adds nothing for a live, out-of-scope id that never had an entry', () => {
+    const next = mergeBranchReads({}, new Map(), new Set(['b1']))
+    expect(next).toEqual({})
+  })
+})
+
+describe('unionScopes and inScope', () => {
+  it('unions two repo scopes', () => {
+    expect(unionScopes(new Set(['a']), new Set(['b', 'a']))).toEqual(new Set(['a', 'b']))
+  })
+
+  it("lets 'all' absorb a scope from either side", () => {
+    expect(unionScopes('all', new Set(['a']))).toBe('all')
+    expect(unionScopes(new Set(['a']), 'all')).toBe('all')
+  })
+
+  it('matches a worktree by its parent repo id', () => {
+    const worktree = workspace({ id: 'w1', parentID: 'repo' })
+    expect(inScope(worktree, new Set(['repo']))).toBe(true)
+    expect(inScope(worktree, new Set(['other']))).toBe(false)
+    expect(inScope(worktree, 'all')).toBe(true)
   })
 })
 

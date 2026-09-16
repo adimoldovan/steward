@@ -34,21 +34,45 @@ export function scanTargets(workspaces: readonly Workspace[]): readonly Workspac
 }
 
 /**
- * The three-way fold (survey §3). The next map is built entirely from this tick's `reads`, so an id
- * that isn't in it — removed, archived, or otherwise no longer scanned — is dropped with no special
- * case. `found` updates the entry; `absent` clears it (git answered "no branch": a detached HEAD, or
- * a directory that's gone); `failed` **keeps the last-known branch**. A `symbolic-ref` that couldn't
- * even be launched this tick is not the same as git saying there is no branch, and this map is the
- * root of the sidebar's whole label chain — blanking an entry for one bad tick would cascade into
- * every field that reads off it (Phase 7's PR match, its CI scope). Stale beats gone.
+ * Which repos one refresh reads, as **parent** workspace ids. A `.git` change names the one repo it
+ * came from; every other trigger asks for `'all'`.
  */
-export function mergeBranchReads(current: BranchMap, reads: ReadonlyMap<string, BranchRead>): BranchMap {
+export type RefreshScope = 'all' | ReadonlySet<string>
+
+/** Two pending requests merged into one run: the scopes union, and `'all'` absorbs any scope. */
+export function unionScopes(a: RefreshScope, b: RefreshScope): RefreshScope {
+  if (a === 'all' || b === 'all') return 'all'
+  return new Set([...a, ...b])
+}
+
+export function inScope(target: Workspace, scope: RefreshScope): boolean {
+  return scope === 'all' || (target.parentID !== null && scope.has(target.parentID))
+}
+
+/**
+ * The three-way fold (survey §3). `found` updates the entry; `absent` clears it (git answered "no
+ * branch": a detached HEAD, or a directory that's gone); `failed` **keeps the last-known branch**. A
+ * `symbolic-ref` that couldn't even be launched this tick is not the same as git saying there is no
+ * branch, and this map is the root of the sidebar's whole label chain — blanking an entry for one bad
+ * tick would cascade into every field that reads off it (Phase 7's PR match, its CI scope). Stale
+ * beats gone.
+ *
+ * `live` is every id `scanTargets` returns this tick, `reads` only the ones this run was scoped to.
+ * A live id with no read was out of scope and keeps its entry as it stands; an id not in `live` —
+ * removed, archived — is dropped whether it was in scope or not, so a scoped run still prunes.
+ */
+export function mergeBranchReads(
+  current: BranchMap,
+  reads: ReadonlyMap<string, BranchRead>,
+  live: ReadonlySet<string>,
+): BranchMap {
   const next: Record<string, string> = {}
-  for (const [id, read] of reads) {
-    if (read.type === 'found') {
+  for (const id of live) {
+    const read = reads.get(id)
+    if (read === undefined || read.type === 'failed') {
+      if (Object.hasOwn(current, id)) next[id] = current[id]!
+    } else if (read.type === 'found') {
       next[id] = read.branch
-    } else if (read.type === 'failed' && Object.hasOwn(current, id)) {
-      next[id] = current[id]!
     }
   }
   return next
