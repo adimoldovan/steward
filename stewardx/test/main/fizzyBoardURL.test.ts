@@ -1,7 +1,8 @@
 import { EventEmitter } from 'node:events'
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CLI_TIMEOUT_MS } from '../../src/main/cli.ts'
 import { readFizzyBoardURL } from '../../src/main/fizzyBoardURL.ts'
 import type { Spawn } from '../../src/main/externalApps.ts'
 
@@ -51,6 +52,23 @@ describe('readFizzyBoardURL', () => {
     const result = readFizzyBoardURL('board1', CWD, 'fizzy', { spawn })
     await settle()
     child.emit('error', new Error('spawn ENOENT'))
+    expect(await result).toBeNull()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // F6: a timed-out run can have captured a complete, valid envelope on stdout before the kill —
+  // the fixture must carry one, or this proves nothing about the new timeout check (a launch
+  // failure already returns null for the unrelated reason that stdout is empty).
+  it('F6: returns null on a timeout even though stdout captured a complete, valid envelope first', async () => {
+    vi.useFakeTimers()
+    const { spawn, child } = fakeSpawn()
+    const result = readFizzyBoardURL('board1', CWD, 'fizzy', { spawn })
+    await vi.advanceTimersByTimeAsync(0)
+    child.stdout.emit('data', Buffer.from(JSON.stringify({ success: true, data: { url: 'https://app.fizzy.do/1/boards/x' } })))
+    await vi.advanceTimersByTimeAsync(CLI_TIMEOUT_MS + 4_000)
     expect(await result).toBeNull()
   })
 })

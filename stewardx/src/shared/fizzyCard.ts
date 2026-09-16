@@ -80,6 +80,12 @@ function decodeFizzyEnvelope(stdout: string): EnvelopeOutcome {
 
   // §12 trap 4: `success: false` is trustworthy even when `error` beside it isn't — a malformed
   // `error` shape falls back to the generic message, it never collapses this branch to `null`.
+  //
+  // P7-R37: this branch never reads `data`, even if it's present and malformed. The Swift decodes
+  // `data` unconditionally and a bad shape there fails the whole envelope regardless of `success` —
+  // this port deliberately does not replicate that: `success` is the JSON's own authoritative verdict
+  // (§12 trap 1), and Fizzy's own error message is more useful to the user than a generic "couldn't
+  // read the cards" would be, even when whatever else rode along in the envelope is garbage.
   const error = envelope.error
   const message =
     typeof error === 'object' && error !== null && typeof (error as Record<string, unknown>).message === 'string'

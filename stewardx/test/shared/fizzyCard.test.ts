@@ -143,6 +143,48 @@ describe('decodeFizzyCardsResult', () => {
     const stdout = JSON.stringify({ success: false, error: { message: 'not authenticated' } })
     expect(decodeFizzyCardsResult(outcome({ status: 1, stdout }), TIMEOUT_MS)).toEqual({ status: 'apiError', message: 'not authenticated' })
   })
+
+  it('F3: decodes through rc-file chatter preceding the envelope (two-step lenient parse)', () => {
+    const stdout = `Last login: Mon Sep 15 10:00:00 on ttys000\n${envelope([GOOD_CARD])}`
+    expect(decodeFizzyCardsResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({ status: 'ok', cards: [GOOD_CARD] })
+  })
+
+  it('F5: a non-boolean success ("true" as a string) with an otherwise-valid card array is malformed output, not decoded', () => {
+    // `data: []` here would let a weaker guard (e.g. one that only checks `=== undefined`) answer by
+    // accident — a valid card array is the fixture that only a real boolean-type check can reject.
+    const stdout = JSON.stringify({ success: 'true', data: [GOOD_CARD] })
+    expect(decodeFizzyCardsResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({
+      status: 'unavailable',
+      message: "Couldn't read the cards fizzy returned.",
+    })
+  })
+
+  it("P7-R37: success:false never reads data — Fizzy's own message wins even when data alongside it is malformed", () => {
+    const stdout = JSON.stringify({ success: false, error: { message: 'nope' }, data: { not: 'an array' } })
+    expect(decodeFizzyCardsResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({ status: 'apiError', message: 'nope' })
+  })
+})
+
+describe('F2: decodeFizzyCard — every field guard is pinned individually, not just by a missing url', () => {
+  // Each row breaks exactly one field of an otherwise-valid card. A row sits next to a good card in
+  // the same envelope so the bad one being dropped is what's asserted — a row alone in its own
+  // envelope would trip P7-R36 (all-elements-failed) instead of pinning the field guard.
+  const rows: ReadonlyArray<[string, Record<string, unknown>]> = [
+    ['number missing', { ...GOOD_CARD, number: undefined }],
+    ['number wrong-typed', { ...GOOD_CARD, number: 'thirty-seven' }],
+    ['title missing', { ...GOOD_CARD, title: undefined }],
+    ['title wrong-typed', { ...GOOD_CARD, title: 42 }],
+    ['closed missing', { ...GOOD_CARD, closed: undefined }],
+    ['closed wrong-typed', { ...GOOD_CARD, closed: 'yes' }],
+    ['url missing', { ...GOOD_CARD, url: undefined }],
+    ['url wrong-typed', { ...GOOD_CARD, url: 42 }],
+    ["url is ''", { ...GOOD_CARD, url: '' }],
+  ]
+
+  it.each(rows)('%s: the bad card is dropped, the good card survives', (_label, badCard) => {
+    const stdout = envelope([GOOD_CARD, badCard])
+    expect(decodeFizzyCardsResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({ status: 'ok', cards: [GOOD_CARD] })
+  })
 })
 
 describe('openCards', () => {
