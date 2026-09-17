@@ -21,7 +21,7 @@ import { BROWSER_PARTITION } from '../shared/browserAddress.ts'
 import { MARKDOWN_SCHEME } from '../shared/markdownResourceURL.ts'
 import { allowsRequest, markdownResourceHandler } from './markdownResources.ts'
 import { showMessageBoxIn } from './dialog.ts'
-import { confirmUnsaved, QuitGuard, RendererRequests, unsavedIn } from './quitGuard.ts'
+import { confirmUnsaved, QuitGuard, registerQuitHandlers, RendererRequests, unsavedIn } from './quitGuard.ts'
 
 // This file is bundled to CJS, where __dirname is native. esbuild.mjs defines only
 // `import.meta.url`, so the ESM spellings of this are not available to substitute.
@@ -94,7 +94,7 @@ const quitGuard = new QuitGuard({
   quit: () => app.quit(),
   relaunch: () => app.relaunch(),
 })
-app.on('before-quit', (event) => quitGuard.onBeforeQuit(event))
+registerQuitHandlers(app, quitGuard)
 
 function restoreActiveWorkspaces(): void {
   restoreAtLaunch({
@@ -107,7 +107,7 @@ function restoreActiveWorkspaces(): void {
     open: (workspace, all) => sessions.open(workspace, all),
     running: () => sessions.state().running,
     sleep: (ms) => sleep(ms),
-    cancelled: () => false,
+    cancelled: () => quitGuard.isQuitting,
   }).catch((error: unknown) => {
     console.warn('Could not restore the active workspaces', error)
   })

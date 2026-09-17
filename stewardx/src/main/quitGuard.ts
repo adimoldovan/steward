@@ -112,15 +112,22 @@ interface Preventable {
  */
 export class QuitGuard {
   private quitApproved = false
+  private quitting = false
   private readonly closeApproved = new WeakSet<object>()
   private relaunchPending = false
 
   constructor(private readonly deps: QuitGuardDeps) {}
 
+  /** P9-R3: the quit is going ahead, from the approval onwards. The launch restore stops on it. */
+  get isQuitting(): boolean {
+    return this.quitting
+  }
+
   onBeforeQuit(event: Preventable): void {
     if (this.quitApproved) return
     event.preventDefault()
     void this.check('quit', undefined, async () => {
+      this.quitting = true
       // Before the drain: its exits change the running set, and that must not reach the saved one.
       this.deps.suspendSaving()
       await this.deps.drain().catch((error: unknown) => console.warn('Could not drain the terminals', error))
@@ -148,6 +155,12 @@ export class QuitGuard {
   }
 
   private check(purpose: GuardPurpose, window: object | undefined, approved: () => Promise<void>): Promise<void> {
+    if (guardGate.isBusy) {
+      // This quit is refused outright, and Electron raises `before-quit` a turn after `restart()`
+      // asks for it — so a Restart that lands in a busy gap must not wait for the next quit (P9-R8).
+      if (purpose === 'quit') this.relaunchPending = false
+      return Promise.resolve()
+    }
     return guardGate.run(async () => {
       let ok = false
       try {
@@ -163,6 +176,19 @@ export class QuitGuard {
       await approved()
     }, undefined)
   }
+}
+
+interface QuitEvents {
+  on(event: string, listener: (event: Preventable) => void): unknown
+}
+
+/**
+ * P9-R5: the drain belongs to `before-quit`. A pty killed in `will-quit` can deliver its exit while
+ * Node tears down, which aborts the app — so no `will-quit` handler is registered at all, and this
+ * function is the only place either event name appears.
+ */
+export function registerQuitHandlers(app: QuitEvents, guard: QuitGuard): void {
+  app.on('before-quit', (event) => guard.onBeforeQuit(event))
 }
 
 interface ReplyChannel {

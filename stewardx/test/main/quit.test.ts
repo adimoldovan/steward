@@ -1,17 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ActiveSetRecorder } from '../../src/main/activeWorkspaces.ts'
+import { ActiveSetRecorder, restoreAtLaunch } from '../../src/main/activeWorkspaces.ts'
 import type { PtyLike, SpawnPty } from '../../src/main/pty.ts'
-import { QuitGuard } from '../../src/main/quitGuard.ts'
+import { QuitGuard, registerQuitHandlers } from '../../src/main/quitGuard.ts'
 import { DRAIN_TIMEOUT_MS, SessionManager } from '../../src/main/sessions.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
-
-// Resolved from this file, not from `process.cwd()` — the same reason `panesCss.test.ts` gives.
-const here = dirname(fileURLToPath(import.meta.url))
-const main = readFileSync(join(here, '..', '..', 'src', 'main', 'main.ts'), 'utf8')
 
 /**
  * P9-R5. node-pty delivers a pty's exit back through an N-API thread-safe function, and one that
@@ -23,9 +18,22 @@ const main = readFileSync(join(here, '..', '..', 'src', 'main', 'main.ts'), 'utf
  * exit to reach JavaScript — after which no live pty is left to exit during teardown.
  */
 describe('the quit path', () => {
-  it('drains in before-quit, never in will-quit', () => {
-    expect(main).toMatch(/'before-quit'/)
-    expect(main).not.toMatch(/'will-quit'/)
+  it('registers before-quit and nothing else, and that handler drains before it quits', async () => {
+    const registered = new Map<string, (event: { preventDefault(): void }) => void>()
+    const log: string[] = []
+    const guard = new QuitGuard({
+      confirm: async () => true,
+      suspendSaving: () => log.push('suspendSaving'),
+      drain: async () => void log.push('drain'),
+      quit: () => log.push('quit'),
+      relaunch: () => {},
+    })
+
+    registerQuitHandlers({ on: (event, listener) => void registered.set(event, listener) }, guard)
+
+    expect([...registered.keys()]).toEqual(['before-quit'])
+    registered.get('before-quit')!({ preventDefault: () => log.push('held') })
+    await vi.waitFor(() => expect(log).toEqual(['held', 'suspendSaving', 'drain', 'quit']))
   })
 })
 
@@ -202,6 +210,42 @@ describe('an approved quit', () => {
     expect(log).toEqual(['suspendSaving'])
     finishDrain()
     await vi.waitFor(() => expect(log).toEqual(['suspendSaving', 'drained', 'quit']))
+  })
+})
+
+describe('a quit during a restore', () => {
+  // P9-R3: the walk's `cancelled()` hook is `quitGuard.isQuitting`, which `main.ts` passes it.
+  // Without it the loop would sleep and open records for the rest of its list, and only the
+  // drain's one-way flag would keep those records from making a pty.
+  it('stops the walk before it opens the rest of its list', async () => {
+    const log: string[] = []
+    let finishDrain: () => void = () => {}
+    const guard = new QuitGuard({
+      confirm: async () => true,
+      suspendSaving: () => {},
+      drain: () => new Promise<void>((resolve) => (finishDrain = resolve)),
+      quit: () => log.push('quit'),
+      relaunch: () => {},
+    })
+    const opened: string[] = []
+
+    await restoreAtLaunch({
+      recorder: new ActiveSetRecorder(async () => {}),
+      readSaved: async () => ['a', 'b', 'c'],
+      readWorkspaces: async () => [workspace('a'), workspace('b'), workspace('c')],
+      open: (candidate) => void opened.push(candidate.id),
+      running: () => opened,
+      cancelled: () => guard.isQuitting,
+      // The quit lands in the stagger after the first spawn, as ⌘Q during a restore does.
+      sleep: async () => {
+        guard.onBeforeQuit({ preventDefault: () => {} })
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      },
+    })
+
+    expect(opened).toEqual(['a'])
+    finishDrain()
+    await vi.waitFor(() => expect(log).toEqual(['quit']))
   })
 })
 

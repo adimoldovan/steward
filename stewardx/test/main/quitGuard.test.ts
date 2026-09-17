@@ -177,6 +177,24 @@ describe('QuitGuard, restart (P9-R8)', () => {
     expect(g.log).not.toContain('relaunch')
   })
 
+  it('forgets a restart whose own quit the gate swallowed', async () => {
+    const g = guard([true])
+    g.guard.restart()
+    expect(g.log).toEqual(['quit'])
+
+    // Electron raises `before-quit` on a later turn, and another guard took the gate in the gap.
+    let release: () => void = () => {}
+    const held = guardGate.run(() => new Promise<void>((resolve) => (release = resolve)), undefined)
+    g.guard.onBeforeQuit(event())
+    await flush()
+    release()
+    await held
+
+    g.guard.onBeforeQuit(event())
+    await flush()
+    expect(g.log).not.toContain('relaunch')
+  })
+
   it('forgets a cancelled restart, so a later plain quit does not relaunch', async () => {
     const g = guard([false, true])
     g.guard.restart()
@@ -185,6 +203,42 @@ describe('QuitGuard, restart (P9-R8)', () => {
     g.guard.onBeforeQuit(event())
     await flush()
     expect(g.log).not.toContain('relaunch')
+  })
+})
+
+describe('QuitGuard, isQuitting (P9-R3)', () => {
+  it('says so from the moment the check approves, which is before the drain', async () => {
+    const log: string[] = []
+    let finishDrain: () => void = () => {}
+    const quitGuard = new QuitGuard({
+      confirm: async () => true,
+      suspendSaving: () => {},
+      drain: () => new Promise<void>((resolve) => (finishDrain = resolve)),
+      quit: () => log.push('quit'),
+      relaunch: () => {},
+    })
+
+    expect(quitGuard.isQuitting).toBe(false)
+    quitGuard.onBeforeQuit(event())
+    await flush()
+    expect(quitGuard.isQuitting).toBe(true)
+    expect(log).toEqual([])
+
+    finishDrain()
+    await flush()
+    expect(log).toEqual(['quit'])
+  })
+
+  it('says no after a refused check, and after a close', async () => {
+    const refused = guard([false])
+    refused.guard.onBeforeQuit(event())
+    await flush()
+    expect(refused.guard.isQuitting).toBe(false)
+
+    const closing = guard([true])
+    closing.guard.onWindowClose(event(), { close: () => {} })
+    await flush()
+    expect(closing.guard.isQuitting).toBe(false)
   })
 })
 
