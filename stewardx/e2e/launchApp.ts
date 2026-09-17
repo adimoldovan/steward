@@ -393,6 +393,7 @@ export async function launchApp(options: LaunchAppOptions = {}): Promise<Launche
       await answerMessageBoxes(app, ['Don’t Save', 'Quit']).catch(() => undefined)
       // Quitting is what disposes the ptys, so it happens even if an assertion blew up.
       await app.close()
+      await expectCleanExit(app)
     }
     return {
       app,
@@ -419,9 +420,23 @@ export async function launchApp(options: LaunchAppOptions = {}): Promise<Launche
   return await launched()
 }
 
+/** The process is gone, however it ended. Not evidence of a clean quit: see `expectCleanExit`. */
 export function hasExited(app: ElectronApplication): boolean {
   const child = app.process()
   return child.exitCode !== null || child.signalCode !== null
+}
+
+/**
+ * P9-R5: the process ended with code 0 and no signal. A node-pty exit that lands during teardown
+ * ends it with SIGABRT, which `hasExited` alone would take for a quit.
+ */
+export async function expectCleanExit(app: ElectronApplication): Promise<void> {
+  await expect.poll(() => hasExited(app), { timeout: 20_000, message: 'the app never quit' }).toBe(true)
+  const child = app.process()
+  expect({ exitCode: child.exitCode, signalCode: child.signalCode }, 'the app did not quit cleanly').toEqual({
+    exitCode: 0,
+    signalCode: null,
+  })
 }
 
 /**
