@@ -188,6 +188,7 @@ const sendCases: ReadonlyArray<[string, string, () => void]> = [
   ['terminals.writeBinary', 'terminals:writeBinary', () => api.terminals.writeBinary('key', 'data')],
   ['terminals.resize', 'terminals:resize', () => api.terminals.resize('key', 80, 24)],
   ['terminals.setForeground', 'terminals:setForeground', () => api.terminals.setForeground('w')],
+  ['terminals.stop', 'terminals:stop', () => api.terminals.stop('w')],
   ['files.watch', 'files:watch', () => api.files.watch('w')],
   ['files.unwatch', 'files:unwatch', () => api.files.unwatch('w')],
   ['files.reveal', 'files:reveal', () => api.files.reveal('w', '/a')],

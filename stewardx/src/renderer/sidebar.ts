@@ -743,11 +743,12 @@ export class SidebarView implements View {
     this.closeCurrentOverlay()
     const isRoot = rootWorkspaces(this.workspaces).some((root) => root.id === id)
     const isGitRepo = this.gitRepoIDs.has(id)
+    const isRunning = this.runningWorkspaceIDs.has(id)
     const actions = this.rowActions(workspace)
     // P6-R30: a worktree row's own "Rename…" routes to the branch-rename sheet or the plain
     // workspace-name prompt depending on what's known about it — a root row always gets the latter.
     const entries = isRoot
-      ? workspaceMenuEntries(actions, this.canMutate, isGitRepo)
+      ? workspaceMenuEntries(actions, this.canMutate, isGitRepo, isRunning)
       : worktreeMenuEntries(
           { ...actions, rename: (renameEvent) => this.renameWorktreeRow(workspace, renameEvent) },
           this.canMutate,
@@ -756,6 +757,7 @@ export class SidebarView implements View {
             pullRequestNumber: this.shownPullRequestFor(id)?.number ?? null,
             branchKnown: Object.hasOwn(this.branches, id),
           },
+          isRunning,
         )
     this.closeOverlay = openContextMenu(event, entries)
   }
@@ -815,6 +817,7 @@ export class SidebarView implements View {
         if (pullRequest !== null) copyToClipboard(pullRequestMarkdownLink(pullRequest))
       },
       checkPullRequestState: () => void this.checkPullRequestState(workspace.id),
+      setToIdle: () => window.stewardx.terminals.stop(workspace.id),
     }
   }
 

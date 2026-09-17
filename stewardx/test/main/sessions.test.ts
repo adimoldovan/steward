@@ -713,3 +713,180 @@ describe('data and exit listeners', () => {
     expect(manager.state().running).toEqual(['a'])
   })
 })
+
+describe('stop', () => {
+  it('kills both panes and keeps the session and its scrollback', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    shellPty(recorded).emit('before the stop')
+
+    manager.stop('a')
+
+    expect(recorded.ptys.every((pty) => pty.killed)).toBe(true)
+    expect(manager.state().running).toEqual([])
+    expect(manager.isOpen('a')).toBe(true)
+    expect(manager.isRunning('a')).toBe(false)
+    expect(manager.attach(sessionKey('a', 'shell'))).toEqual({ buffered: 'before the stop', alive: false })
+  })
+
+  it('stops the foreground workspace too', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    manager.setForeground('a')
+    manager.stop('a')
+    expect(manager.state().running).toEqual([])
+  })
+
+  it('is a no-op for a workspace with no session', () => {
+    const published: TerminalState[] = []
+    const manager = new SessionManager(spawns().spawn, (state) => published.push(state))
+    expect(() => manager.stop('nope')).not.toThrow()
+    expect(published).toEqual([])
+  })
+
+  it('reports an exit for each pane it killed, so a pane on screen shows its notice', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const exits: string[] = []
+    manager.onExit((key) => exits.push(key))
+    manager.open(workspace(), [])
+    shellPty(recorded).finish()
+    exits.length = 0
+
+    manager.stop('a')
+
+    expect(exits).toEqual([sessionKey('a', 'claude')])
+  })
+
+  it('publishes the state change and fires the running hook, once', () => {
+    const recorded = spawns()
+    const published: TerminalState[] = []
+    const changes: string[][] = []
+    const manager = new SessionManager(recorded.spawn, (state) => published.push(state))
+    manager.onRunningChanged((running) => changes.push([...running]))
+    manager.open(workspace(), [])
+
+    manager.stop('a')
+    manager.stop('a')
+
+    expect(published).toEqual([
+      { running: ['a'], attention: [] },
+      { running: [], attention: [] },
+    ])
+    expect(changes).toEqual([['a'], []])
+  })
+
+  it('leaves each killed pty for the drain to wait on', async () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    manager.stop('a')
+
+    let drained = false
+    const drain = manager.drain(10_000).then(() => (drained = true))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(drained).toBe(false)
+
+    claudePty(recorded).finish()
+    shellPty(recorded).finish()
+    await drain
+    expect(drained).toBe(true)
+  })
+})
+
+describe('open after a stop', () => {
+  it('respawns both panes into the same buffers', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    shellPty(recorded).emit('kept ')
+    manager.stop('a')
+
+    manager.open(workspace(), [])
+
+    expect(recorded.calls).toHaveLength(4)
+    expect(manager.state().running).toEqual(['a'])
+    recorded.ptys[3]?.emit('new')
+    expect(manager.attach(sessionKey('a', 'shell'))).toEqual({ buffered: 'kept new', alive: true })
+  })
+
+  it('runs the claude command line again in the respawned pane', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace({ claudeCommand: '/bin/cat' }), [])
+    manager.stop('a')
+    manager.open(workspace({ claudeCommand: '/bin/cat' }), [])
+    recorded.ptys[2]?.emit('% ')
+    expect(recorded.ptys[2]?.writes).toEqual(['/bin/cat\n'])
+  })
+
+  it('ignores a late exit from a pty the stop killed', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const exits: string[] = []
+    manager.open(workspace(), [])
+    manager.stop('a')
+    manager.open(workspace(), [])
+    manager.onExit((key) => exits.push(key))
+
+    claudePty(recorded).finish()
+    shellPty(recorded).finish()
+
+    expect(exits).toEqual([])
+    expect(manager.state().running).toEqual(['a'])
+  })
+
+  it('spawns nothing while one pane still runs', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    claudePty(recorded).finish()
+    manager.open(workspace(), [])
+    expect(recorded.calls).toHaveLength(2)
+  })
+
+  it('spawns nothing after a drain', async () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    manager.stop('a')
+    claudePty(recorded).finish()
+    shellPty(recorded).finish()
+    await manager.drain(10)
+
+    manager.open(workspace(), [])
+    manager.open(workspace({ id: 'b' }), [])
+
+    expect(recorded.calls).toHaveLength(2)
+    expect(manager.state().running).toEqual([])
+  })
+})
+
+describe('activity hooks', () => {
+  it('reports a session once when it is created, not when it respawns', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const opened: string[] = []
+    manager.onOpened((id) => opened.push(id))
+    manager.open(workspace(), [])
+    manager.open(workspace(), [])
+    manager.stop('a')
+    manager.open(workspace(), [])
+    expect(opened).toEqual(['a'])
+  })
+
+  it('reports output from both panes, attached or not, and never from a killed pty', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const output: string[] = []
+    manager.onOutput((id) => output.push(id))
+    manager.open(workspace(), [])
+    claudePty(recorded).emit('one')
+    shellPty(recorded).emit('two')
+    manager.stop('a')
+    claudePty(recorded).emit('late')
+    expect(output).toEqual(['a', 'a'])
+  })
+})

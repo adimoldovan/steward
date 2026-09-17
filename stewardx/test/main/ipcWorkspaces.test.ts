@@ -371,6 +371,58 @@ describe('terminals:state', () => {
   })
 })
 
+describe('Set to Idle and the idle sweep', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function writeTwoWorkspaces(extra: Record<string, unknown> = {}): Promise<void> {
+    await mkdir(join(home, 'a'))
+    await mkdir(join(home, 'b'))
+    await writeFile(
+      workspacesFile(),
+      JSON.stringify({
+        ...extra,
+        workspaces: [
+          { id: 'a', name: 'Alpha', path: join(home, 'a') },
+          { id: 'b', name: 'Beta', path: join(home, 'b') },
+        ],
+      }),
+    )
+  }
+
+  it('terminals:stop kills both panes, and the next terminals:open respawns them', async () => {
+    await writeTwoWorkspaces()
+    await openWorkspace('a')
+
+    handlers.get('terminals:stop')!({}, 'a')
+    expect(recordedPtys.map((pty) => pty.killed)).toEqual([true, true])
+    expect(await handlers.get('terminals:state')!({})).toEqual({ running: [], attention: [] })
+
+    await openWorkspace('a')
+    expect(recordedPtys.map((pty) => pty.killed)).toEqual([true, true, false, false])
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(4)
+  })
+
+  it('sweeps a background workspace once a config change enables the policy, and spares the foreground one', async () => {
+    await writeTwoWorkspaces({ idleEviction: { enabled: true, foregroundIdleMinutes: 0, outputQuietMinutes: 0 } })
+    await openWorkspace('a')
+    await openWorkspace('b')
+    handlers.get('terminals:setForeground')!({}, 'b')
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+
+    // Registration read the config before the file existed; this write is what re-reads it.
+    expect((await mutate({ op: 'rename', id: 'b', name: 'Beta 2' })).outcome).toBe('written')
+    for (let attempt = 0; attempt < 100 && !recordedPtys[0]!.killed; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      vi.advanceTimersByTime(30_000)
+    }
+
+    expect(recordedPtys.map((pty) => pty.killed)).toEqual([true, true, false, false])
+  })
+})
+
 describe('config:changed broadcast', () => {
   it('sends config:changed to every open, non-destroyed window after a successful mutation', async () => {
     await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])

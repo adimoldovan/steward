@@ -101,7 +101,7 @@ export class TerminalPaneView implements View {
     }
     if (snapshot.buffered !== '') this.term.write(snapshot.buffered)
     if (heldText !== '') this.term.write(heldText)
-    // A pane whose pre-flight failed is never re-spawned by `open` (survey §1), so the restart
+    // A pane whose pre-flight failed is not re-spawned by `open` while its sibling runs, so the restart
     // affordance has to be reachable from a pty that never existed, not only from one that died.
     if (!snapshot.alive || heldExit) this.markExited()
     // The replayed buffer can leave a full-screen program mid-repaint; SIGWINCH is what redraws it.

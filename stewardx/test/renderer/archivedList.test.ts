@@ -133,6 +133,7 @@ function stubApi(workspaces: Workspace[]): StewardXApi {
       resize: () => {},
       restart: () => Promise.resolve(true),
       setForeground: () => {},
+      stop: () => {},
       onData: () => () => {},
       onExit: () => () => {},
       state: () => Promise.resolve({ running: [], attention: [] }),

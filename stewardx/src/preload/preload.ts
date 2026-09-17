@@ -215,6 +215,8 @@ const api = {
     restart: (key: SessionKey): Promise<boolean> => ipcRenderer.invoke('terminals:restart', key),
     setForeground: (workspaceID: string | null): void =>
       ipcRenderer.send('terminals:setForeground', workspaceID),
+    /** "Set to Idle": kills both panes and keeps their scrollback for the next select. */
+    stop: (workspaceID: string): void => ipcRenderer.send('terminals:stop', workspaceID),
     onData: (cb: (key: SessionKey, data: string) => void): (() => void) => {
       const listener = (_event: IpcRendererEvent, key: SessionKey, data: string): void => cb(key, data)
       ipcRenderer.on('terminals:data', listener)

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { parseConfig, serializeConfig, type ConfigDocument } from '../shared/configFile.ts'
 import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
 import type { Tab, TabsSnapshot } from '../shared/fileTabs.ts'
+import { decodeIdleEviction, DISABLED, type IdleEvictionConfig } from '../shared/idleEviction.ts'
 import type { MutateOutcome, MutationResult } from '../shared/workspaceMutate.ts'
 import type { Workspace } from '../shared/workspace.ts'
 import { expandTilde, isArchived } from '../shared/workspace.ts'
@@ -49,6 +50,17 @@ export async function readWorkspaces(): Promise<ReadResult> {
   const result = parseConfig(text, path)
   if (!result.ok) return result
   return { ok: true, workspaces: [...result.document.workspaces] }
+}
+
+/** The `idleEviction` block of StewardX's `workspaces.json`. A file that is missing or does not parse reads as disabled. */
+export async function readIdleEviction(): Promise<IdleEvictionConfig> {
+  const path = join(configDir(), WORKSPACES_FILE)
+  try {
+    const result = parseConfig(await readFile(path, 'utf8'), path)
+    return result.ok ? decodeIdleEviction(result.document.raw.idleEviction) : DISABLED
+  } catch {
+    return DISABLED
+  }
 }
 
 export type EnsureStewardXConfigResult = 'copied' | 'kept' | 'no-source' | { error: string }

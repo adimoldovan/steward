@@ -9,6 +9,7 @@ import {
   onConfigChanged,
   readCollapsedGroups,
   readGitRepoIDs,
+  readIdleEviction,
   readMarkdownPreviewRatio,
   readSplitRatio,
   readWordWrap,
@@ -18,6 +19,7 @@ import {
   writeSplitRatio,
   writeWordWrap,
 } from '../../src/main/configStore.ts'
+import { DISABLED } from '../../src/shared/idleEviction.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 
 let root: string
@@ -108,6 +110,47 @@ describe('readWorkspaces', () => {
     const after = await readdir(stewardDir)
 
     expect(after).toEqual(before)
+  })
+})
+
+/** Ported from `WorkspaceStoreTests.swift`'s idle eviction tests. Swift's absent block is `nil`, read as disabled. */
+describe('readIdleEviction', () => {
+  async function writeConfig(value: Record<string, unknown>): Promise<void> {
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(join(stewardxDir, 'workspaces.json'), JSON.stringify({ workspaces: [], ...value }))
+  }
+
+  it('loads the block', async () => {
+    await writeConfig({ idleEviction: { enabled: true, foregroundIdleMinutes: 20, outputQuietMinutes: 3 } })
+    expect(await readIdleEviction()).toEqual({ enabled: true, foregroundIdleMinutes: 20, outputQuietMinutes: 3 })
+  })
+
+  it('reads an absent block as DISABLED', async () => {
+    await writeConfig({})
+    expect(await readIdleEviction()).toEqual(DISABLED)
+  })
+
+  it('decodes a present block that is disabled', async () => {
+    await writeConfig({ idleEviction: { enabled: false, foregroundIdleMinutes: 5 } })
+    expect(await readIdleEviction()).toEqual({ enabled: false, foregroundIdleMinutes: 5, outputQuietMinutes: 2 })
+  })
+
+  it('reads a missing or unparseable file as DISABLED', async () => {
+    expect(await readIdleEviction()).toEqual(DISABLED)
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(join(stewardxDir, 'workspaces.json'), '{ "idleEviction": { "enabled": true }, "workspaces": [')
+    expect(await readIdleEviction()).toEqual(DISABLED)
+  })
+
+  it('keeps the block through a workspace mutation', async () => {
+    await writeConfig({
+      idleEviction: { enabled: true, foregroundIdleMinutes: 15, outputQuietMinutes: 1 },
+      workspaces: [{ id: 'a', name: 'Repo', path: '/repo' }],
+    })
+    expect(await mutateWorkspaces((list) => list.map((entry) => ({ ...entry, name: 'Renamed' })))).toMatchObject({
+      outcome: 'written',
+    })
+    expect(await readIdleEviction()).toEqual({ enabled: true, foregroundIdleMinutes: 15, outputQuietMinutes: 1 })
   })
 })
 

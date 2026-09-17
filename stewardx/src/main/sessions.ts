@@ -131,6 +131,8 @@ export class SessionManager {
   private dataListener: ((key: SessionKey, data: string) => void) | null = null
   private exitListener: ((key: SessionKey, exitCode: number) => void) | null = null
   private runningListener: ((running: readonly string[]) => void) | null = null
+  private openedListener: ((workspaceID: string) => void) | null = null
+  private outputListener: ((workspaceID: string) => void) | null = null
   /**
    * Every pty whose exit has not reached JavaScript yet, killed or not. Not the panes: a kill bumps
    * the pane's generation, which hides the exit from the pane callback but not from this.
@@ -156,17 +158,40 @@ export class SessionManager {
     this.runningListener = listener
   }
 
+  /** A new session record, once — a respawn into an existing record does not fire it. */
+  onOpened(listener: (workspaceID: string) => void): void {
+    this.openedListener = listener
+  }
+
+  /** Every chunk from a live pty of either pane, attached or not. */
+  onOutput(listener: (workspaceID: string) => void): void {
+    this.outputListener = listener
+  }
+
   /** Whether `workspaceID` already has a session, so a caller can skip the work of building one. */
   isOpen(workspaceID: string): boolean {
     return this.sessions.has(workspaceID)
   }
 
+  isRunning(workspaceID: string): boolean {
+    const session = this.sessions.get(workspaceID)
+    return session !== undefined && PANES.some((pane) => session.panes[pane].pty !== null)
+  }
+
   /**
-   * Idempotent: the first call spawns both panes, later calls return the same session. `all` is the
-   * whole workspace list, which is what says whether a plain worktree shares this workspace's cwd.
+   * The first call spawns both panes. A later call is a no-op while either pane runs, and respawns
+   * both into their kept buffers when neither does — after a `stop`, or after both exited (P9-R10).
+   * `all` is the whole workspace list, which is what says whether a plain worktree shares this
+   * workspace's cwd.
    */
   open(workspace: Workspace, all: readonly Workspace[]): void {
-    if (this.sessions.has(workspace.id)) return
+    const existing = this.sessions.get(workspace.id)
+    if (existing !== undefined) {
+      if (this.isRunning(workspace.id)) return
+      for (const pane of PANES) this.spawnPane(existing, pane)
+      this.publishIfChanged()
+      return
+    }
     const home = homedir()
     const session: Session = {
       workspace,
@@ -176,6 +201,7 @@ export class SessionManager {
     }
     this.sessions.set(workspace.id, session)
     for (const pane of PANES) this.spawnPane(session, pane)
+    this.openedListener?.(workspace.id)
     this.publishIfChanged()
   }
 
@@ -247,6 +273,23 @@ export class SessionManager {
     this.publishIfChanged()
   }
 
+  /**
+   * P9-R10: kills both panes and keeps the record and its buffers, so the next `open` respawns into
+   * the same scrollback. The kill hides each pty's own exit, so the exit is reported here instead: a
+   * pane on screen shows its notice rather than going silently dead. A no-op with no session.
+   */
+  stop(workspaceID: string): void {
+    const session = this.sessions.get(workspaceID)
+    if (session === undefined) return
+    for (const kind of PANES) {
+      const pane = session.panes[kind]
+      if (pane.pty === null) continue
+      this.killPane(pane)
+      this.exitListener?.(sessionKey(workspaceID, kind), 0)
+    }
+    this.publishIfChanged()
+  }
+
   setForeground(workspaceID: string | null): void {
     this.foreground = workspaceID
     if (workspaceID !== null) this.attention.delete(workspaceID)
@@ -278,8 +321,8 @@ export class SessionManager {
 
   state(): TerminalState {
     const running: string[] = []
-    for (const [id, session] of this.sessions) {
-      if (PANES.some((pane) => session.panes[pane].pty !== null)) running.push(id)
+    for (const id of this.sessions.keys()) {
+      if (this.isRunning(id)) running.push(id)
     }
     return { running, attention: [...this.attention] }
   }
@@ -330,6 +373,7 @@ export class SessionManager {
       if (pane.generation !== generation) return
       pane.buffer.append(data)
       if (this.attached.has(key)) this.dataListener?.(key, data)
+      this.outputListener?.(session.workspace.id)
       if (exited) return
       if (kind === 'claude' && data.includes(BEL)) this.flagAttention(session.workspace.id)
       if (pane.sawOutput) return

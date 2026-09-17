@@ -119,6 +119,7 @@ function stubApi(usedNames: () => Promise<string[] | null>, extra: Extra = {}): 
       resize: () => {},
       restart: () => Promise.resolve(true),
       setForeground: () => {},
+      stop: () => {},
       onData: () => () => {},
       onExit: () => () => {},
       state: () => Promise.resolve({ running: [], attention: [] }),

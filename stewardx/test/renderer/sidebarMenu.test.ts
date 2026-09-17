@@ -58,9 +58,12 @@ interface Spies {
   rename: Mock<(id: string, newName: string) => Promise<string | null>>
   renameAnswer: string | null
   archive: Mock<(id: string) => Promise<string | null>>
+  stop: Mock<(workspaceID: string) => void>
 }
 
 let spies: Spies
+/** What `terminals.state()` answers when the sidebar reads it. */
+let runningIDs: string[] = []
 
 interface PullRequestMaps {
   pullRequests?: PullRequestMap
@@ -89,6 +92,7 @@ function stubApi(
     rename: vi.fn((_id: string, _newName: string) => Promise.resolve(spies.renameAnswer)),
     renameAnswer: null,
     archive: vi.fn((_id: string) => Promise.resolve(null)),
+    stop: vi.fn(),
   }
   // happy-dom ships no clipboard, and `navigator` itself is not writable — the menu reads
   // `navigator.clipboard` at click time, so the property is what has to be replaced.
@@ -163,9 +167,10 @@ function stubApi(
       resize: () => {},
       restart: () => Promise.resolve(true),
       setForeground: () => {},
+      stop: (workspaceID: string) => spies.stop(workspaceID),
       onData: () => () => {},
       onExit: () => () => {},
-      state: () => Promise.resolve({ running: [], attention: [] }),
+      state: () => Promise.resolve({ running: [...runningIDs], attention: [] }),
       onState: () => () => {},
     },
     files: {
@@ -274,6 +279,7 @@ afterEach(() => {
   stores.length = 0
   document.body.replaceChildren()
   vi.unstubAllGlobals()
+  runningIDs = []
 })
 
 describe('the workspace row menu', () => {
@@ -283,6 +289,8 @@ describe('the workspace row menu', () => {
     rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
 
     expect(menuEntries()).toEqual([
+      'Set to Idle',
+      '—',
       'Rename…',
       'Group ▸',
       'Work Status ▸',
@@ -305,6 +313,8 @@ describe('the workspace row menu', () => {
     rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
 
     expect(menuEntries()).toEqual([
+      'Set to Idle',
+      '—',
       'Rename…',
       'Group ▸',
       'Work Status ▸',
@@ -333,6 +343,50 @@ describe('the workspace row menu', () => {
   })
 })
 
+describe('Set to Idle', () => {
+  function item(): Element | undefined {
+    return [...document.querySelectorAll('.file-tree-menu__item')].find((candidate) => candidate.textContent === 'Set to Idle')
+  }
+
+  it('stops the running workspace by its id', async () => {
+    runningIDs = ['a']
+    const sidebar = await sidebarFor([workspace()])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    expect(item()?.classList.contains('file-tree-menu__item--disabled')).toBe(false)
+    pick('Set to Idle')
+
+    expect(spies.stop).toHaveBeenCalledWith('a')
+    sidebar.dispose()
+  })
+
+  it('stops a running worktree by its own id', async () => {
+    runningIDs = ['a1']
+    const sidebar = await sidebarFor([
+      workspace({ id: 'a', name: 'steward' }),
+      workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
+    ])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    pick('Set to Idle')
+
+    expect(spies.stop).toHaveBeenCalledWith('a1')
+    sidebar.dispose()
+  })
+
+  it('is disabled, and stops nothing, for a workspace that is not running', async () => {
+    runningIDs = ['other']
+    const sidebar = await sidebarFor([workspace()])
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    expect(item()?.classList.contains('file-tree-menu__item--disabled')).toBe(true)
+    pick('Set to Idle')
+
+    expect(spies.stop).not.toHaveBeenCalled()
+    sidebar.dispose()
+  })
+})
+
 describe('the worktree row menu', () => {
   const fixture = [
     workspace({ id: 'a', name: 'steward' }),
@@ -345,6 +399,8 @@ describe('the worktree row menu', () => {
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
 
     expect(menuEntries()).toEqual([
+      'Set to Idle',
+      '—',
       'Open in VS Code',
       'Open in iTerm2',
       '—',
@@ -369,6 +425,8 @@ describe('the worktree row menu', () => {
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
 
     expect(menuEntries()).toEqual([
+      'Set to Idle',
+      '—',
       'Open on GitHub',
       'Open in VS Code',
       'Open in iTerm2',
@@ -567,7 +625,7 @@ describe('a failed read', () => {
 
     rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
 
-    expect(menuEntries()).toEqual(['Open in VS Code', 'Open in iTerm2', '—', 'Copy Path', 'Reveal in Finder'])
+    expect(menuEntries()).toEqual(['Set to Idle', '—', 'Open in VS Code', 'Open in iTerm2', '—', 'Copy Path', 'Reveal in Finder'])
     sidebar.dispose()
   })
 
@@ -580,7 +638,7 @@ describe('a failed read', () => {
 
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
 
-    expect(menuEntries()).toEqual(['Open in VS Code', 'Open in iTerm2', '—', 'Copy Path', 'Reveal in Finder'])
+    expect(menuEntries()).toEqual(['Set to Idle', '—', 'Open in VS Code', 'Open in iTerm2', '—', 'Copy Path', 'Reveal in Finder'])
     sidebar.dispose()
   })
 
@@ -595,6 +653,8 @@ describe('a failed read', () => {
     rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
 
     expect(menuEntries()).toEqual([
+      'Set to Idle',
+      '—',
       'Open on GitHub',
       'Open in VS Code',
       'Open in iTerm2',
@@ -1302,7 +1362,7 @@ describe('a rejected read', () => {
 
     rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
 
-    expect(menuEntries()).toEqual(['Open in VS Code', 'Open in iTerm2', '—', 'Copy Path', 'Reveal in Finder'])
+    expect(menuEntries()).toEqual(['Set to Idle', '—', 'Open in VS Code', 'Open in iTerm2', '—', 'Copy Path', 'Reveal in Finder'])
     sidebar.dispose()
   })
 })
@@ -1353,6 +1413,8 @@ describe('the worktree row PR items', () => {
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
 
     expect(menuEntries()).toEqual([
+      'Set to Idle',
+      '—',
       'Open Pull Request #42',
       'Copy Pull Request Link',
       'Open on GitHub',
@@ -1387,7 +1449,7 @@ describe('the worktree row PR items', () => {
 
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
 
-    expect(menuEntries().slice(0, 5)).toEqual(['Open in VS Code', 'Open in iTerm2', '—', 'Check PR State', '—'])
+    expect(menuEntries().slice(2, 7)).toEqual(['Open in VS Code', 'Open in iTerm2', '—', 'Check PR State', '—'])
     sidebar.dispose()
   })
 
@@ -1396,7 +1458,7 @@ describe('the worktree row PR items', () => {
 
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
 
-    expect(menuEntries().slice(0, 5)).toEqual(['Open Pull Request #42', 'Copy Pull Request Link', 'Open in VS Code', 'Open in iTerm2', '—'])
+    expect(menuEntries().slice(2, 7)).toEqual(['Open Pull Request #42', 'Copy Pull Request Link', 'Open in VS Code', 'Open in iTerm2', '—'])
     sidebar.dispose()
   })
 
@@ -1408,7 +1470,7 @@ describe('the worktree row PR items', () => {
 
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
 
-    expect(menuEntries()[0]).toBe('Open Pull Request #43')
+    expect(menuEntries()[2]).toBe('Open Pull Request #43')
     sidebar.dispose()
   })
 

@@ -214,6 +214,7 @@ function stubApi(overrides: {
       resize: () => {},
       restart: () => Promise.resolve(true),
       setForeground: () => {},
+      stop: () => {},
       state: overrides.terminalState ?? (() => Promise.resolve({ running: [], attention: [] })),
       onData: () => () => {},
       onExit: () => () => {},

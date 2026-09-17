@@ -18,6 +18,7 @@ import {
   readColumnRatios,
   readFileTreeVisible,
   readGitRepoIDs,
+  readIdleEviction,
   readOpenFiles,
   readMarkdownPreviewRatio,
   readSplitRatio,
@@ -65,6 +66,7 @@ import type { SpawnPty } from './pty.ts'
 import { showOpenDialogIn } from './dialog.ts'
 import { RefreshOnActivation } from './refreshOnActivation.ts'
 import { SessionManager } from './sessions.ts'
+import { IdleSweep } from './idleSweep.ts'
 import { AutoPullCoordinator } from './autoPull.ts'
 import { WorktreeBranchWatcher } from './worktreeBranchWatcher.ts'
 import { WorktreePullRequestDetector, wirePullRequestDetector } from './worktreePullRequestDetector.ts'
@@ -194,6 +196,10 @@ export function registerHandlers(
   const sessions = new SessionManager(spawn, (state) => broadcast('terminals:state', state))
   sessions.onData((key, data) => broadcast('terminals:data', key, data))
   sessions.onExit((key, exitCode) => broadcast('terminals:exit', key, exitCode))
+  const idleSweep = new IdleSweep(sessions)
+  const loadIdleEviction = (): void => void readIdleEviction().then((config) => idleSweep.setConfig(config))
+  loadIdleEviction()
+  onConfigChanged(loadIdleEviction)
 
   ipcMain.handle('workspaces:read', () => readWorkspacesForRenderer())
   ipcMain.handle('workspaces:gitRepos', () => readGitRepoIDs())
@@ -428,8 +434,9 @@ export function registerHandlers(
   ipcMain.handle('terminals:open', async (_event, workspaceID: unknown) => {
     if (typeof workspaceID !== 'string') return
     // Every workspace click lands here and most of them are already warm, so the config read —
-    // 35 KB, a parse and a full decode on a real config — is left to the one call that needs it.
-    if (sessions.isOpen(workspaceID)) return
+    // 35 KB, a parse and a full decode on a real config — is left to the one call that needs it. A
+    // stopped session needs it too: `open` respawns it (P9-R10).
+    if (sessions.isRunning(workspaceID)) return
     const result = await readWorkspaces()
     if (!result.ok) return
     const workspace = result.workspaces.find((candidate) => candidate.id === workspaceID)
@@ -457,7 +464,12 @@ export function registerHandlers(
     if (validKey(key)) sessions.resize(key, cols as number, rows as number)
   })
   ipcMain.on('terminals:setForeground', (_event, workspaceID: unknown) => {
-    if (typeof workspaceID === 'string' || workspaceID === null) sessions.setForeground(workspaceID)
+    if (typeof workspaceID !== 'string' && workspaceID !== null) return
+    sessions.setForeground(workspaceID)
+    idleSweep.setForeground(workspaceID)
+  })
+  ipcMain.on('terminals:stop', (_event, workspaceID: unknown) => {
+    if (typeof workspaceID === 'string') sessions.stop(workspaceID)
   })
 
   const watchers = new FileWatchers((workspaceID, signal: WatchSignal) =>

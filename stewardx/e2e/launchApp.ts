@@ -291,6 +291,8 @@ export interface LaunchAppOptions {
    * real remote, say — makes it before the launch, because the repository set is read once at startup.
    */
   extraWorkspaces?: ReadonlyArray<{ id: string; name: string; path: string; settings?: Readonly<Record<string, unknown>> }>
+  /** Top-level keys written beside `workspaces` in the fixture's `workspaces.json`, such as `idleEviction`. */
+  topLevel?: Readonly<Record<string, unknown>>
 }
 
 /**
@@ -333,6 +335,7 @@ export async function launchApp(options: LaunchAppOptions = {}): Promise<Launche
   buildGitRepository(workspacePath(workspaces, GIT_WORKSPACE_ID))
 
   const file: { workspaces: Array<Record<string, unknown>> } = {
+    ...options.topLevel,
     workspaces: FIXTURE.map((shape) => ({
       id: shape.id,
       name: shape.name,

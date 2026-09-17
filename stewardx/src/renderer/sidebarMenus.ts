@@ -26,6 +26,7 @@ export interface RowMenuActions {
   readonly openPullRequest: () => void
   readonly copyPullRequestLink: () => void
   readonly checkPullRequestState: () => void
+  readonly setToIdle: () => void
 }
 
 /** What a worktree row's PR items are built from: the PR the row shows, and whether its branch is known. */
@@ -50,7 +51,20 @@ function externalAppEntries(actions: RowMenuActions, isGitRepo: boolean): MenuEn
   ]
 }
 
-export function workspaceMenuEntries(actions: RowMenuActions, canMutate: boolean, isGitRepo: boolean): MenuEntry[] {
+/**
+ * First in both menus, as in Steward (f-72). It writes no config, so `canMutate` does not gate it;
+ * a workspace that is not running has nothing to stop, so the item is disabled there.
+ */
+function setToIdleEntries(actions: RowMenuActions, isRunning: boolean): MenuEntry[] {
+  return [{ label: 'Set to Idle', disabled: !isRunning, run: actions.setToIdle }, 'separator']
+}
+
+export function workspaceMenuEntries(
+  actions: RowMenuActions,
+  canMutate: boolean,
+  isGitRepo: boolean,
+  isRunning: boolean,
+): MenuEntry[] {
   const head: MenuEntry[] = canMutate
     ? [
         { label: 'Rename…', run: actions.rename },
@@ -64,6 +78,7 @@ export function workspaceMenuEntries(actions: RowMenuActions, canMutate: boolean
     ? ['separator', { label: 'Remove from StewardX…', run: actions.remove }]
     : []
   return [
+    ...setToIdleEntries(actions, isRunning),
     ...head,
     ...externalAppEntries(actions, isGitRepo),
     { label: 'Copy Path', run: actions.copyPath },
@@ -82,6 +97,7 @@ export function worktreeMenuEntries(
   canMutate: boolean,
   isGitRepo: boolean,
   pullRequest: WorktreePullRequestMenu,
+  isRunning: boolean,
 ): MenuEntry[] {
   const pullRequestLinks: MenuEntry[] =
     pullRequest.pullRequestNumber === null
@@ -106,6 +122,7 @@ export function worktreeMenuEntries(
       ]
     : []
   return [
+    ...setToIdleEntries(actions, isRunning),
     ...pullRequestLinks,
     ...externalAppEntries(actions, isGitRepo),
     ...checkState,
