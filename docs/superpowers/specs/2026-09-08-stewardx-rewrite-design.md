@@ -27,7 +27,7 @@ those — it never reaches the user, and if it rots we delete it in an afternoon
 
 The first budget is hard. The second is pragmatic.
 
-### Budget 1 — ships in the app: five packages, and it stays five
+### Budget 1 — ships in the app: seven packages, and it stays seven
 
 | Package | Why nothing else will do | Status |
 |---|---|---|
@@ -36,9 +36,11 @@ The first budget is hard. The second is pragmatic.
 | `@xterm/addon-fit` | 2 KB. Measures the cell box to get `cols`/`rows` right. Hand-rolling this is twenty lines that are wrong on fractional pixels | spent, Phase 2 |
 | `node-pty` | The pty. There is no other option on npm | spent, Phase 2 |
 | `@vscode/codicons` | A font file and a stylesheet, no code. It **is** the VS Code icon set | spent, Phase 0 |
+| `markdown-it` | The markdown parser VS Code uses. A CommonMark and GFM parser is not thirty lines, and a hand-rolled one is a security surface for untrusted READMEs | spent, Phase 8 |
+| `markdown-it-footnote` | From the markdown-it organisation, no dependencies. Footnotes need block and inline rules plus a tail pass; task lists and heading ids were small enough to write in-tree, this was not | spent, Phase 8 |
 
-Phase 8 adds `markdown-it` and its GFM plugins. That is the only planned sixth. Anything
-else must be argued for in the phase plan that wants it, against the rejection table below.
+Five from Phases 0 to 3, and the two Phase 8 adds for markdown (`markdown-it` brings five small
+transitive packages that reach the bundle, `entities` and `linkify-it` the largest). Anything else must be argued for in the phase plan that wants it, against the rejection table below.
 
 **Rule: a shipped dependency must earn its place against the standard library, the
 platform, and thirty lines of our own code — in that order.**
