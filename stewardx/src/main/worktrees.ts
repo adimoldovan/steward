@@ -36,7 +36,7 @@ import {
 import type { ExistingWorktreesResult } from '../shared/gitWorktree.ts'
 import { mutateWorkspaces, readWorkspaces, evictWorktreeState } from './configStore.ts'
 import { confirmPermanentWorktreeDelete } from './confirmRemoveWorkspace.ts'
-import type { UnsavedDeps } from './quitGuard.ts'
+import { guardGate, type UnsavedDeps } from './quitGuard.ts'
 import { gitQueue } from './git.ts'
 import {
   addPullRequestWorktree,
@@ -310,7 +310,10 @@ export function registerWorktreeHandlers(
       broadcast('workspaces:evicted', id)
     },
     seedClaudeInput: (workspace, contents) => sessions.write(sessionKey(workspace.id, 'claude'), contents),
-    confirmPermanentDelete: (id) => confirmPermanentDelete(id, unsaved()),
+    // The fourth guard on the one gate (P9-R12): this prompt asks about the same buffers the quit
+    // guard does, so the two must never stand open together. A held gate answers `false`, which the
+    // flow reads as a decline and deletes nothing. The forced purge never gets here.
+    confirmPermanentDelete: (id) => guardGate.run(() => confirmPermanentDelete(id, unsaved()), false),
     ensureSpace: (id, sessionID) => ensureSpace(id, sessionID),
     seedSpace: (id, sessionID) => seedSpace(id, sessionID),
     removeSpace: (id) => removeSpace(id),

@@ -71,6 +71,7 @@ const {
   validateNewWorktreeSource,
 } = await import('../../src/main/worktrees.ts')
 const { deriveLinearWorktreeName } = await import('../../src/shared/linearWorktreeName.ts')
+const { guardGate } = await import('../../src/main/quitGuard.ts')
 
 let home: string
 let originalHome: string | undefined
@@ -82,6 +83,7 @@ beforeEach(async () => {
   renderer.dirty = []
   renderer.scopes = []
   renderer.asked = []
+  renderer.answer = (options) => Promise.resolve((renderer.asked.push(options), dialogAnswer.response))
   gitFns.addWorktree.mockReset().mockResolvedValue({ ok: true })
   gitFns.addPullRequestWorktree.mockReset().mockResolvedValue({ ok: true })
   gitFns.removeWorktree.mockReset()
@@ -115,13 +117,15 @@ const renderer = {
   dirty: [] as DirtyDocument[] | null,
   scopes: [] as unknown[],
   asked: [] as MessageBoxOptions[],
+  /** Answers every prompt. Replaced by a test that needs one to stay open. */
+  answer: (options: MessageBoxOptions): Promise<number> => Promise.resolve((renderer.asked.push(options), dialogAnswer.response)),
 }
 
 function unsaved(): UnsavedDeps {
   return {
     dirtyDocuments: async (ids) => (renderer.scopes.push(ids), renderer.dirty),
     saveDocuments: async () => null,
-    ask: async (options) => (renderer.asked.push(options), dialogAnswer.response),
+    ask: (options) => renderer.answer(options),
   }
 }
 
@@ -804,6 +808,49 @@ describe('the archive, delete and dismiss channels', () => {
 
     expect(readColumnRatios('child')).toBeNull()
     expect(broadcasts.filter(([channel]) => channel === 'workspaces:evicted')).toEqual([['workspaces:evicted', 'child']])
+  })
+
+  // P9-R12: one gate for every guard. The permanent delete asks about the same buffers the quit
+  // guard does, so its prompt and a ⌘Q prompt must never stand open together.
+  it('deletes nothing, and asks nothing, while another guard holds the gate', async () => {
+    await archived(800_000_000)
+    gitFns.removeWorktree.mockResolvedValue({ ok: true })
+    dialogAnswer.response = 0
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
+
+    let release: () => void = () => {}
+    const held = guardGate.run(() => new Promise<void>((resolve) => (release = resolve)), undefined)
+    // Released before the assertions, so a failure here cannot leave the gate held for the next test.
+    const refusal = await handlers.get('worktrees:delete')!({}, 'child')
+    const whileHeld = { scopes: [...renderer.scopes], asked: [...renderer.asked], removes: gitFns.removeWorktree.mock.calls.length }
+    release()
+    await held
+
+    expect(refusal).toBeNull()
+    expect(whileHeld).toEqual({ scopes: [], asked: [], removes: 0 })
+    // The gate is free again, so the next Delete… asks and goes through.
+    expect(await handlers.get('worktrees:delete')!({}, 'child')).toBeNull()
+    expect(gitFns.removeWorktree).toHaveBeenCalledTimes(1)
+  })
+
+  it('holds the gate while its own prompt is open, so a quit check answers at once', async () => {
+    await archived(800_000_000)
+    gitFns.removeWorktree.mockResolvedValue({ ok: true })
+    let answer: (value: number) => void = () => {}
+    renderer.answer = (options) => {
+      renderer.asked.push(options)
+      return new Promise<number>((resolve) => (answer = resolve))
+    }
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
+
+    const pending = handlers.get('worktrees:delete')!({}, 'child')
+    await vi.waitFor(() => expect(renderer.asked).toHaveLength(1))
+
+    expect(await guardGate.run(async () => 'ran', 'busy')).toBe('busy')
+
+    answer(1)
+    await pending
+    expect(await guardGate.run(async () => 'ran', 'busy')).toBe('ran')
   })
 
   it('removes nothing when the unsaved prompt is cancelled', async () => {
