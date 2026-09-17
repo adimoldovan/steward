@@ -86,7 +86,7 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['workspaces.ciPolls', 'workspaces:ciPolls', () => api.workspaces.ciPolls()],
   ['workspaces.viewerLogins', 'workspaces:viewerLogins', () => api.workspaces.viewerLogins()],
   ['workspaces.mutate', 'workspaces:mutate', () => api.workspaces.mutate({ op: 'archive', id: 'w' })],
-  ['workspaces.confirmRemove', 'workspaces:confirmRemove', () => api.workspaces.confirmRemove('w')],
+  ['workspaces.remove', 'workspaces:remove', () => api.workspaces.remove('w')],
   ['uiState.collapsedGroups', 'uiState:collapsedGroups', () => api.uiState.collapsedGroups()],
   ['uiState.setCollapsedGroups', 'uiState:setCollapsedGroups', () => api.uiState.setCollapsedGroups([])],
   ['uiState.splitRatio', 'uiState:splitRatio', () => api.uiState.splitRatio()],
@@ -223,6 +223,7 @@ it.each(sendCases)('%s sends %s', (_name, channel, call) => {
 const onCases: ReadonlyArray<[string, string, () => () => void]> = [
   ['workspaces.onChanged', 'config:changed', () => api.workspaces.onChanged(() => {})],
   ['workspaces.onSelect', 'workspaces:select', () => api.workspaces.onSelect(() => {})],
+  ['workspaces.onEvicted', 'workspaces:evicted', () => api.workspaces.onEvicted(() => {})],
   ['workspaces.onBranchesChanged', 'branches:changed', () => api.workspaces.onBranchesChanged(() => {})],
   ['workspaces.onAutoPullChanged', 'autoPull:state', () => api.workspaces.onAutoPullChanged(() => {})],
   ['workspaces.onPullRequestsChanged', 'pullRequests:changed', () => api.workspaces.onPullRequestsChanged(() => {})],

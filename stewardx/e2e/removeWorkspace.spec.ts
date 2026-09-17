@@ -5,6 +5,7 @@ import type { TerminalState } from '../src/shared/session.ts'
 import {
   answeredMessageBoxes,
   answerMessageBoxes,
+  expectCleanExit,
   launchApp,
   paneText,
   runInPane,
@@ -142,6 +143,39 @@ test('removing a workspace with an edited buffer asks to save: Cancel keeps it, 
     expect(await answeredMessageBoxes(app)).toEqual([prompt])
     expect(readFileSync(path, 'utf8')).toBe('original-EDITED')
     await expectRunning(window, [])
+  } finally {
+    await launched.close()
+  }
+})
+
+// P9-R12: the removal takes the buffers with it, so the next quit has nothing left to ask about.
+test('Don’t Save drops the removed workspace’s buffer, and the quit that follows asks nothing', async () => {
+  const launched = await launchApp()
+  const { app, window } = launched
+  try {
+    const found = launched.workspaces.find((workspace) => workspace.id === 'alpha1')
+    if (found === undefined) throw new Error('The fixture no longer has a workspace alpha1')
+    const path = join(found.path, 'edit.txt')
+    writeFileSync(path, 'original', 'utf8')
+    await workspaceRow(window, 'frontend').click()
+    await window.locator(`.file-row[data-path="${path}"] .file-row__main`).click()
+    await expect(window.locator('.editor-pane .monaco-editor')).toBeVisible()
+    await expect.poll(() => window.locator('.editor-pane .view-line').first().textContent()).toContain('original')
+    await window.locator('.editor-pane .view-line').first().click()
+    await window.keyboard.press('Meta+ArrowRight')
+    await window.keyboard.type('-EDITED')
+    await expect(window.locator('.tab .tab__dot')).toHaveCount(1)
+
+    await answerMessageBoxes(app, ['Don’t Save'])
+    await removeFromMenu(window, 'frontend')
+    await expect(workspaceRow(window, 'frontend')).toHaveCount(0)
+
+    // Every prompt from here answers Cancel, so a quit that still asked about the dropped buffer
+    // would be cancelled and the app would never exit.
+    await answerMessageBoxes(app, [])
+    await app.evaluate(({ app: electronApp }) => electronApp.quit()).catch(() => undefined)
+    await expectCleanExit(app)
+    expect(readFileSync(path, 'utf8')).toBe('original')
   } finally {
     await launched.close()
   }

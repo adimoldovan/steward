@@ -112,8 +112,8 @@ function mutate(payload: unknown): Promise<MutateOutcome> {
   return handlers.get('workspaces:mutate')!({}, payload) as Promise<MutateOutcome>
 }
 
-function confirmRemove(id: unknown): Promise<boolean> {
-  return handlers.get('workspaces:confirmRemove')!({}, id) as Promise<boolean>
+function removeWorkspace(id: unknown): Promise<MutateOutcome> {
+  return handlers.get('workspaces:remove')!({}, id) as Promise<MutateOutcome>
 }
 
 function openWorkspace(id: string): Promise<void> {
@@ -492,55 +492,105 @@ describe('config:changed broadcast', () => {
   })
 })
 
-// The seam between "the renderer asks" and "the dialog is shown": both sides of it are tested
-// elsewhere, so a handler that answered `true` without ever showing a box went unnoticed.
-describe('workspaces:confirmRemove', () => {
-  it('shows the box built from the list on disk, and answers false for Cancel', async () => {
+// One channel confirms and removes (review finding 1), so the list is read once and the cascade
+// cannot grow between the prompt and the write.
+describe('workspaces:remove', () => {
+  async function writeFamily(): Promise<void> {
+    for (const dir of ['a', 'a1', 'b']) await mkdir(join(home, dir), { recursive: true })
     await writeWorkspacesFile([
-      { id: 'a', name: 'Alpha', path: '/a' },
-      { id: 'a1', name: 'fix', path: '/a/fix', parentID: 'a' },
+      { id: 'a', name: 'Alpha', path: join(home, 'a') },
+      { id: 'a1', name: 'fix', path: join(home, 'a1'), parentID: 'a' },
+      { id: 'b', name: 'Beta', path: join(home, 'b') },
     ])
+  }
 
-    await expect(confirmRemove('a')).resolves.toBe(false)
+  async function remainingIDs(): Promise<string[]> {
+    const written = JSON.parse(await readWorkspacesFile()) as { workspaces: Array<{ id: string }> }
+    return written.workspaces.map((workspace) => workspace.id)
+  }
+
+  it('shows the box built from the list on disk, and removes nothing on Cancel', async () => {
+    await writeFamily()
+
+    await expect(removeWorkspace('a')).resolves.toEqual({ outcome: 'refused' })
 
     expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
     const call = dialog.showMessageBox.mock.calls[0]!
     const options = call[call.length - 1] as { message: string; buttons: string[] }
     expect(options.message).toBe('Remove workspace “Alpha” and its worktree from StewardX?')
     expect(options.buttons).toEqual(['Remove', 'Cancel'])
+    expect(await remainingIDs()).toEqual(['a', 'a1', 'b'])
   })
 
-  it('answers true for Remove', async () => {
-    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+  it('removes the whole cascade on Remove, and tells the renderer to drop its buffers', async () => {
+    await writeFamily()
+    const open = fakeWindow()
+    windows.push(open)
     dialog.showMessageBox.mockResolvedValue({ response: 0 })
 
-    await expect(confirmRemove('a')).resolves.toBe(true)
+    await expect(removeWorkspace('a')).resolves.toEqual({ outcome: 'written' })
+
+    expect(await remainingIDs()).toEqual(['b'])
+    expect(open.webContents.send.mock.calls.filter(([channel]) => channel === 'workspaces:evicted')).toEqual([
+      ['workspaces:evicted', 'a'],
+      ['workspaces:evicted', 'a1'],
+    ])
   })
 
-  it('answers false without asking when the id is not a string', async () => {
-    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+  // The failure the two-channel version had: a worktree created while the prompt was open joined the
+  // cascade unasked, with its buffers never checked and its name never in the sentence.
+  it('refuses to write when a worktree joined the cascade while the prompt was open', async () => {
+    await writeFamily()
+    await mkdir(join(home, 'a2'), { recursive: true })
+    dialog.showMessageBox.mockImplementation(async () => {
+      await writeWorkspacesFile([
+        { id: 'a', name: 'Alpha', path: join(home, 'a') },
+        { id: 'a1', name: 'fix', path: join(home, 'a1'), parentID: 'a' },
+        { id: 'a2', name: 'late', path: join(home, 'a2'), parentID: 'a' },
+        { id: 'b', name: 'Beta', path: join(home, 'b') },
+      ])
+      return { response: 0 }
+    })
 
-    await expect(confirmRemove(42)).resolves.toBe(false)
+    const outcome = await removeWorkspace('a')
+
+    expect(outcome.outcome).toBe('failed')
+    expect(outcome).toHaveProperty('error', expect.stringContaining('changed while the confirmation was open'))
+    expect(await remainingIDs()).toEqual(['a', 'a1', 'a2', 'b'])
+  })
+
+  it('answers refused without asking when the id is not a string, or is not in the list', async () => {
+    await writeFamily()
+    dialog.showMessageBox.mockResolvedValue({ response: 0 })
+
+    await expect(removeWorkspace(42)).resolves.toEqual({ outcome: 'refused' })
+    await expect(removeWorkspace('gone')).resolves.toEqual({ outcome: 'refused' })
 
     expect(dialog.showMessageBox).not.toHaveBeenCalled()
+    expect(await remainingIDs()).toEqual(['a', 'a1', 'b'])
   })
 
-  it('answers false without asking when the config cannot be read', async () => {
+  it('fails without asking when the config cannot be read', async () => {
     await writeFile(workspacesFile(), '{ not json')
     dialog.showMessageBox.mockResolvedValue({ response: 0 })
 
-    await expect(confirmRemove('a')).resolves.toBe(false)
-
+    expect((await removeWorkspace('a')).outcome).toBe('failed')
     expect(dialog.showMessageBox).not.toHaveBeenCalled()
   })
 
-  it('answers false without asking for an id that is not in the list', async () => {
-    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
-    dialog.showMessageBox.mockResolvedValue({ response: 0 })
+  // Review finding 2: two prompts about the same buffers must never stand open together.
+  it('answers refused, and asks nothing, while another removal prompt is open', async () => {
+    await writeFamily()
+    let answer: (value: { response: number }) => void = () => {}
+    dialog.showMessageBox.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
 
-    await expect(confirmRemove('gone')).resolves.toBe(false)
+    const first = removeWorkspace('a')
+    await vi.waitFor(() => expect(dialog.showMessageBox).toHaveBeenCalledTimes(1))
+    await expect(removeWorkspace('b')).resolves.toEqual({ outcome: 'refused' })
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
 
-    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+    answer({ response: 1 })
+    await expect(first).resolves.toEqual({ outcome: 'refused' })
   })
 })
 
@@ -620,7 +670,7 @@ describe('removal', () => {
     handlers.get('lifecycle:ready')!({ sender: contents })
     dialog.showMessageBox.mockResolvedValue({ response: 1 })
 
-    await expect(confirmRemove('a')).resolves.toBe(false)
+    await expect(removeWorkspace('a')).resolves.toEqual({ outcome: 'refused' })
 
     expect(asked).toEqual([['a', 'a1']])
     const call = dialog.showMessageBox.mock.calls[0]!

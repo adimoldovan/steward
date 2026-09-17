@@ -69,8 +69,16 @@ const api = {
      *  of it read inline per render. */
     branches: (): Promise<BranchMap> => ipcRenderer.invoke('workspaces:branches'),
     mutate: (mutation: Mutation): Promise<MutateOutcome> => ipcRenderer.invoke('workspaces:mutate', mutation),
-    /** The main-process confirmation for `Remove from StewardX…`; true only when Remove was picked. */
-    confirmRemove: (id: string): Promise<boolean> => ipcRenderer.invoke('workspaces:confirmRemove', id),
+    /** `Remove from StewardX…`: main confirms and removes in one call, so the cascade is read once. */
+    remove: (id: string): Promise<MutateOutcome> => ipcRenderer.invoke('workspaces:remove', id),
+    /** A workspace that left the list: the viewer drops its buffers, its name and its browser guests. */
+    onEvicted: (cb: (id: string) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, id: unknown): void => {
+        if (typeof id === 'string') cb(id)
+      }
+      ipcRenderer.on('workspaces:evicted', listener)
+      return () => ipcRenderer.removeListener('workspaces:evicted', listener)
+    },
     onChanged: (cb: () => void): (() => void) => {
       const listener = (): void => cb()
       ipcRenderer.on('config:changed', listener)

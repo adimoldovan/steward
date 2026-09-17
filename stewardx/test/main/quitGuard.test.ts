@@ -4,6 +4,7 @@ import {
   asDirtyDocuments,
   asSaveResult,
   confirmUnsaved,
+  guardGate,
   QuitGuard,
   RendererRequests,
   RENDERER_ANSWER_MS,
@@ -92,6 +93,40 @@ describe('QuitGuard, quit', () => {
     expect(log).toEqual([])
     expect(warn).toHaveBeenCalled()
     warn.mockRestore()
+  })
+})
+
+// Review finding 2: the quit guard, the window close and the removal share one gate, so two prompts
+// about the same buffers never stand open together.
+describe('the shared guard gate', () => {
+  it('holds the quit while another guard has the gate, and asks once it is free', async () => {
+    let release: () => void = () => {}
+    const held = guardGate.run(() => new Promise<void>((resolve) => (release = resolve)), undefined)
+    const g = guard([true])
+
+    const first = event()
+    g.guard.onBeforeQuit(first)
+    await flush()
+    expect(first.prevented).toBe(1)
+    expect(g.log).toEqual([])
+
+    release()
+    await held
+    g.guard.onBeforeQuit(event())
+    await flush()
+    expect(g.log).toEqual(['confirm:quit', 'suspendSaving', 'drain', 'quit'])
+  })
+
+  it('holds the gate while its own check is open, so a removal answers at once', async () => {
+    const g = guard()
+    g.guard.onBeforeQuit(event())
+    await flush()
+
+    expect(await guardGate.run(async () => 'ran', 'busy')).toBe('busy')
+
+    g.answer(false)
+    await flush()
+    expect(await guardGate.run(async () => 'ran', 'busy')).toBe('ran')
   })
 })
 

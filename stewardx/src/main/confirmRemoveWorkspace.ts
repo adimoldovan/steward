@@ -50,11 +50,26 @@ export function permanentDeleteMessage(documents: readonly DirtyDocument[]): str
 }
 
 /**
+ * What the clean prompt promises. Swift's sentence word for word for a git worktree; a plain one
+ * shares its parent's folder, so nothing leaves disk and saying `git worktree remove` would scare a
+ * reader off a safe action (review finding 3, a ruling — Swift has the same fault).
+ */
+export function permanentDeleteDetail(gitBacked: boolean): string {
+  return gitBacked
+    ? 'This removes the worktree from disk with git worktree remove. It can’t be undone.'
+    : 'This removes the worktree from StewardX. The folder it shares with its parent stays on disk.'
+}
+
+/**
  * The archived worktree's Delete… (`WorkspaceDeletionGuard.confirmPermanentWorktreeDelete`). It
  * always asks, and an unsaved buffer gets no Save: saving would write a file that is about to be
  * removed, and the uncommitted change would make `git worktree remove` refuse. The purge never asks.
  */
-export async function confirmPermanentWorktreeDelete(deps: UnsavedDeps, id: string): Promise<boolean> {
+export async function confirmPermanentWorktreeDelete(
+  deps: UnsavedDeps,
+  id: string,
+  gitBacked: boolean,
+): Promise<boolean> {
   const dirty = await deps.dirtyDocuments([id])
   if (dirty === null) return askAnyway(deps.ask, 'Delete this worktree anyway?', 'Delete')
   const response = await deps.ask(
@@ -62,7 +77,7 @@ export async function confirmPermanentWorktreeDelete(deps: UnsavedDeps, id: stri
       ? {
           type: 'warning',
           message: 'Permanently delete this worktree?',
-          detail: 'This removes the worktree from disk with git worktree remove. It can’t be undone.',
+          detail: permanentDeleteDetail(gitBacked),
           buttons: ['Delete', 'Cancel'],
           defaultId: 1,
           cancelId: 1,

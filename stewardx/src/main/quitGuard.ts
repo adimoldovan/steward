@@ -19,6 +19,32 @@ export const READY_CHANNEL = 'lifecycle:ready'
 
 export type GuardPurpose = 'quit' | 'close'
 
+/**
+ * One unsaved-changes prompt at a time, across the quit guard, the window close and the removal. Two
+ * open at once would ask about the same buffers twice, save them twice, and stack two conflict
+ * alerts in a viewer that holds one answer slot.
+ */
+class GuardGate {
+  private busy = false
+
+  get isBusy(): boolean {
+    return this.busy
+  }
+
+  /** Runs `fn` alone, or answers `whenBusy` at once while another guard holds the gate. */
+  async run<T>(fn: () => Promise<T>, whenBusy: T): Promise<T> {
+    if (this.busy) return whenBusy
+    this.busy = true
+    try {
+      return await fn()
+    } finally {
+      this.busy = false
+    }
+  }
+}
+
+export const guardGate = new GuardGate()
+
 export interface UnsavedDeps {
   /** The buffers of the workspaces `ids`, or of every workspace when `null`. `null` when the renderer gave no answer in time. */
   dirtyDocuments(ids?: readonly string[] | null): Promise<readonly DirtyDocument[] | null>
@@ -81,13 +107,12 @@ interface Preventable {
 
 /**
  * `before-quit` and the window's `close` are held with `preventDefault` until the check approves,
- * then the quit or the close is asked for again and let through. One check at a time: a second ⌘Q
- * while a prompt is up does nothing.
+ * then the quit or the close is asked for again and let through. One prompt at a time, through
+ * `guardGate`: a second ⌘Q while any guard's prompt is up does nothing.
  */
 export class QuitGuard {
   private quitApproved = false
   private readonly closeApproved = new WeakSet<object>()
-  private checking = false
   private relaunchPending = false
 
   constructor(private readonly deps: QuitGuardDeps) {}
@@ -95,7 +120,6 @@ export class QuitGuard {
   onBeforeQuit(event: Preventable): void {
     if (this.quitApproved) return
     event.preventDefault()
-    if (this.checking) return
     void this.check('quit', undefined, async () => {
       // Before the drain: its exits change the running set, and that must not reach the saved one.
       this.deps.suspendSaving()
@@ -108,7 +132,7 @@ export class QuitGuard {
 
   /** P9-R8. `app.relaunch()` cannot be taken back, so it is called only once the quit is approved. */
   restart(): void {
-    if (this.checking) return
+    if (guardGate.isBusy) return
     this.relaunchPending = true
     this.deps.quit()
   }
@@ -117,16 +141,14 @@ export class QuitGuard {
   onWindowClose(event: Preventable, window: { close(): void }): void {
     if (this.quitApproved || this.closeApproved.has(window)) return
     event.preventDefault()
-    if (this.checking) return
     void this.check('close', window, async () => {
       this.closeApproved.add(window)
       window.close()
     })
   }
 
-  private async check(purpose: GuardPurpose, window: object | undefined, approved: () => Promise<void>): Promise<void> {
-    this.checking = true
-    try {
+  private check(purpose: GuardPurpose, window: object | undefined, approved: () => Promise<void>): Promise<void> {
+    return guardGate.run(async () => {
       let ok = false
       try {
         ok = await this.deps.confirm(purpose, window)
@@ -137,11 +159,9 @@ export class QuitGuard {
         this.relaunchPending = false
         return
       }
-      // Still checking through the drain, so a second ⌘Q during it asks nothing.
+      // The gate is held through the drain, so a second ⌘Q during it asks nothing.
       await approved()
-    } finally {
-      this.checking = false
-    }
+    }, undefined)
   }
 }
 

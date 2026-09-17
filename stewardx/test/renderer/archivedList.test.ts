@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { ArchivedWorktreesView, retentionCaption } from '../../src/renderer/archivedList.ts'
 import { isOverlayOpen, onDocumentEscape } from '../../src/renderer/overlay.ts'
 import type { StewardXApi } from '../../src/preload/preload.ts'
-import type { Mutation } from '../../src/shared/workspaceMutate.ts'
+import type { Mutation, MutateOutcome } from '../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 import type { WorktreeFlowsState } from '../../src/shared/worktreeFlows.ts'
 import { toReferenceDate } from '../../src/shared/configFile.ts'
@@ -41,7 +41,7 @@ interface Harness {
   /** What the next `read` answers. A failure case swaps this rather than the whole bridge. */
   read: () => Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>
   mutations: Mutation[]
-  confirmRemove: Mock<(id: string) => Promise<boolean>>
+  remove: Mock<(id: string) => Promise<MutateOutcome>>
   /** `worktrees:delete`'s stub — the archived modal's `Delete…` calls it and nothing else. */
   deleteWorktree: Mock<(id: string) => Promise<string | null>>
   changed: Set<() => void>
@@ -55,7 +55,7 @@ function stubApi(workspaces: Workspace[]): StewardXApi {
     workspaces,
     read: () => Promise.resolve({ ok: true as const, workspaces: harness.workspaces }),
     mutations: [],
-    confirmRemove: vi.fn(() => Promise.resolve(false)),
+    remove: vi.fn(() => Promise.resolve({ outcome: 'refused' } as MutateOutcome)),
     deleteWorktree: vi.fn(() => Promise.resolve(null)),
     changed: new Set(),
     worktreeState: new Set(),
@@ -85,7 +85,8 @@ function stubApi(workspaces: Workspace[]): StewardXApi {
         harness.mutations.push(mutation)
         return Promise.resolve({ outcome: 'written' as const })
       },
-      confirmRemove: (id: string) => harness.confirmRemove(id),
+      remove: (id: string) => harness.remove(id),
+      onEvicted: () => () => {},
       onSelect: () => () => {},
       onChanged: (cb: () => void) => {
         harness.changed.add(cb)
@@ -266,7 +267,7 @@ describe('ArchivedWorktreesView', () => {
     buttonIn(view, 0, 'Unarchive').dispatchEvent(new Event('click', { bubbles: true }))
 
     expect(harness.mutations).toEqual([{ op: 'unarchive', id: 'new' }])
-    expect(harness.confirmRemove).not.toHaveBeenCalled()
+    expect(harness.remove).not.toHaveBeenCalled()
     expect(rowNames(view)).toEqual(['archived-last', 'archived-first'])
 
     // The write's broadcast is what refreshes the list, exactly as it refreshes the sidebar.
@@ -292,7 +293,7 @@ describe('ArchivedWorktreesView', () => {
 
     expect(harness.deleteWorktree.mock.calls).toEqual([['new']])
     expect(harness.mutations).toEqual([])
-    expect(harness.confirmRemove).not.toHaveBeenCalled()
+    expect(harness.remove).not.toHaveBeenCalled()
     view.dispose()
   })
 

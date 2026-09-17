@@ -582,6 +582,22 @@ export class FileViewerView implements View {
     })
   }
 
+  /**
+   * A workspace that left the list: its buffers, its name and its browser guests go with it (Swift's
+   * `files.evict`, P9-R12). Main drives it after the write, so nothing unsaved is dropped for a
+   * removal that never landed. On-screen, the view first switches to nothing.
+   */
+  evict(workspaceID: string): void {
+    if (workspaceID === this.workspace?.id) this.show(null)
+    this.stores.get(workspaceID)?.dispose()
+    this.stores.delete(workspaceID)
+    this.workspaceNames.delete(workspaceID)
+    const session = this.browserSessions.get(workspaceID)
+    session?.browser.dispose()
+    session?.pullRequest.dispose()
+    this.browserSessions.delete(workspaceID)
+  }
+
   dispose(): void {
     this.answerConflict?.('cancel')
     this.disposed = true

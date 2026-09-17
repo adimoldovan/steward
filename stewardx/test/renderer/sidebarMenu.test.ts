@@ -47,7 +47,7 @@ interface Spies {
   mutations: Mutation[]
   /** What `mutate` answers. A test that cares about a failed write sets it before acting. */
   outcome: MutateOutcome
-  confirmRemove: Mock<(id: string) => Promise<boolean>>
+  remove: Mock<(id: string) => Promise<MutateOutcome>>
   reveal: Mock<(workspaceID: string, filePath: string) => void>
   writeText: Mock<(text: string) => Promise<void>>
   openOnGitHub: Mock<(workspaceID: string) => void>
@@ -81,7 +81,7 @@ function stubApi(
   spies = {
     mutations: [],
     outcome: { outcome: 'written' },
-    confirmRemove: vi.fn(() => Promise.resolve(false)),
+    remove: vi.fn(() => Promise.resolve({ outcome: 'refused' } as MutateOutcome)),
     reveal: vi.fn(),
     writeText: vi.fn(() => Promise.resolve()),
     openOnGitHub: vi.fn(),
@@ -125,7 +125,8 @@ function stubApi(
         spies.mutations.push(mutation)
         return Promise.resolve(spies.outcome)
       },
-      confirmRemove: (id: string) => spies.confirmRemove(id),
+      remove: (id: string) => spies.remove(id),
+      onEvicted: () => () => {},
       onSelect: () => () => {},
       onChanged: () => () => {},
     },
@@ -1176,29 +1177,30 @@ describe('openSettingsForWorkspace and canMutateNow', () => {
   })
 })
 
+// One channel: main confirms and removes, so the renderer sends no `remove` mutation of its own and
+// no worktree can join the cascade between the two calls (review finding 1).
 describe('Remove from StewardX…', () => {
-  it('sends nothing when the confirmation is cancelled', async () => {
+  it('asks main to remove the row, and sends no mutation of its own', async () => {
     const sidebar = await sidebarFor([workspace()])
-    spies.confirmRemove.mockResolvedValue(false)
 
     rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
     pick('Remove from StewardX…')
     await tick()
 
-    expect(spies.confirmRemove).toHaveBeenCalledWith('a')
+    expect(spies.remove).toHaveBeenCalledWith('a')
     expect(spies.mutations).toEqual([])
     sidebar.dispose()
   })
 
-  it('sends the removal once the confirmation is accepted', async () => {
+  it('shows the banner when the removal fails', async () => {
     const sidebar = await sidebarFor([workspace()])
-    spies.confirmRemove.mockResolvedValue(true)
+    spies.remove.mockResolvedValue({ outcome: 'failed', error: 'the config changed' })
 
     rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
     pick('Remove from StewardX…')
     await tick()
 
-    expect(spies.mutations).toEqual([{ op: 'remove', ids: ['a'] }])
+    expect(sidebar.el.querySelector('.sidebar-banner')?.textContent).toContain('the config changed')
     sidebar.dispose()
   })
 })

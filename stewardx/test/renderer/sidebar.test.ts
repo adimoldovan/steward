@@ -162,7 +162,8 @@ function stubApi(overrides: {
         return () => autoPullHandlers.delete(cb)
       },
       mutate: overrides.mutate ?? (() => Promise.resolve({ outcome: 'refused' })),
-      confirmRemove: () => Promise.resolve(false),
+      remove: () => Promise.resolve({ outcome: 'refused' } as const),
+      onEvicted: () => () => {},
       onChanged: overrides.onChanged ?? (() => () => {}),
       onSelect: overrides.onSelect ?? (() => () => {}),
     },

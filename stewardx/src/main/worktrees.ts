@@ -28,6 +28,7 @@ import {
   allWorktreesOf,
   expandTilde,
   expiredArchivedIDs,
+  isGitBackedWorktree,
   isPurgeableArchive,
   worktreesOf,
   type Workspace,
@@ -302,7 +303,12 @@ export function registerWorktreeHandlers(
     resolvePath,
     remoteBridgeRefusal: composeRemoteBridgeRefusal(remoteBridgeProbe),
     evictSession: (id) => sessions.evictWorkspace(id),
-    evictPersistedState: (id) => evictWorktreeState(id),
+    evictPersistedState: (id) => {
+      evictWorktreeState(id)
+      // The renderer's own half of the eviction: the deleted worktree's buffers, its name and its
+      // browser guests. Here rather than at the call site, so both delete routes get it (P9-R12).
+      broadcast('workspaces:evicted', id)
+    },
     seedClaudeInput: (workspace, contents) => sessions.write(sessionKey(workspace.id, 'claude'), contents),
     confirmPermanentDelete: (id) => confirmPermanentDelete(id, unsaved()),
     ensureSpace: (id, sessionID) => ensureSpace(id, sessionID),
@@ -433,6 +439,9 @@ export function registerWorktreeHandlers(
 /** The interactive permanent delete's confirmation, for a worktree still in the list. The purge never asks. */
 async function confirmPermanentDelete(id: string, unsaved: UnsavedDeps): Promise<boolean> {
   const result = await readWorkspaces()
-  if (!result.ok || !result.workspaces.some((candidate) => candidate.id === id)) return false
-  return confirmPermanentWorktreeDelete(unsaved, id)
+  if (!result.ok) return false
+  const worktree = result.workspaces.find((candidate) => candidate.id === id)
+  if (worktree === undefined) return false
+  // The same predicate the flow routes on: only a git-backed worktree reaches `git worktree remove`.
+  return confirmPermanentWorktreeDelete(unsaved, id, isGitBackedWorktree(worktree))
 }

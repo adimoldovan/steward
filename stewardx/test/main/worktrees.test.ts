@@ -773,6 +773,39 @@ describe('the archive, delete and dismiss channels', () => {
     expect(gitFns.removeWorktree).toHaveBeenCalledTimes(1)
   })
 
+  // A plain worktree shares its parent's folder, so the prompt must not promise a folder goes.
+  it('tells a plain worktree’s prompt that the shared folder stays', async () => {
+    const [parent, child] = fixture()
+    await writeWorkspaces([parent!, { ...child!, plainWorktree: true, archivedAt: 800_000_000 }])
+    const broadcasts: unknown[][] = []
+    registerWorktreeHandlers(fakeSessions(), async () => {}, (...args) => broadcasts.push(args), unsaved)
+
+    expect(await handlers.get('worktrees:delete')!({}, 'child')).toBeNull()
+
+    expect(renderer.asked[0]?.detail).toBe(
+      'This removes the worktree from StewardX. The folder it shares with its parent stays on disk.',
+    )
+    expect(gitFns.removeWorktree).not.toHaveBeenCalled()
+  })
+
+  // Both halves of the state reclaim, on the permanent-delete route as on the removal route: the
+  // persisted layout in main, and the buffers in the renderer.
+  it('reclaims the deleted worktree’s layout and tells the renderer to drop its buffers', async () => {
+    await archived(800_000_000)
+    gitFns.removeWorktree.mockResolvedValue({ ok: true })
+    dialogAnswer.response = 0
+    const { readColumnRatios, writeColumnRatios } = await import('../../src/main/configStore.ts')
+    writeColumnRatios('child', { tree: 0.3, viewer: 0.5 })
+    expect(readColumnRatios('child')).not.toBeNull()
+    const broadcasts: unknown[][] = []
+    registerWorktreeHandlers(fakeSessions(), async () => {}, (...args) => broadcasts.push(args), unsaved)
+
+    expect(await handlers.get('worktrees:delete')!({}, 'child')).toBeNull()
+
+    expect(readColumnRatios('child')).toBeNull()
+    expect(broadcasts.filter(([channel]) => channel === 'workspaces:evicted')).toEqual([['workspaces:evicted', 'child']])
+  })
+
   it('removes nothing when the unsaved prompt is cancelled', async () => {
     await archived(800_000_000)
     gitFns.removeWorktree.mockResolvedValue({ ok: true })

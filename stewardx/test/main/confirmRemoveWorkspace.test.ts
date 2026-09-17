@@ -215,28 +215,44 @@ describe('permanentDeleteMessage', () => {
 describe('confirmPermanentWorktreeDelete', () => {
   it('with nothing unsaved, asks the permanence prompt and proceeds only on Delete', async () => {
     const d = deps([0])
-    await expect(confirmPermanentWorktreeDelete(d.unsaved, 'wt')).resolves.toBe(true)
+    await expect(confirmPermanentWorktreeDelete(d.unsaved, 'wt', true)).resolves.toBe(true)
     expect(d.scopes).toEqual([['wt']])
     expect(d.asked[0]).toMatchObject({ message: 'Permanently delete this worktree?', buttons: ['Delete', 'Cancel'], cancelId: 1 })
 
-    await expect(confirmPermanentWorktreeDelete(deps([1]).unsaved, 'wt')).resolves.toBe(false)
+    await expect(confirmPermanentWorktreeDelete(deps([1]).unsaved, 'wt', true)).resolves.toBe(false)
+  })
+
+  // Review finding 3 (a ruling): a plain worktree shares its parent's folder, and nothing leaves disk.
+  it('promises git worktree remove for a git worktree, and only the entry for a plain one', async () => {
+    const git = deps([1])
+    await confirmPermanentWorktreeDelete(git.unsaved, 'wt', true)
+    const plain = deps([1])
+    await confirmPermanentWorktreeDelete(plain.unsaved, 'p', false)
+
+    expect(git.asked[0]?.detail).toBe('This removes the worktree from disk with git worktree remove. It can’t be undone.')
+    expect(plain.asked[0]?.detail).toBe(
+      'This removes the worktree from StewardX. The folder it shares with its parent stays on disk.',
+    )
+    // Same title and buttons for both: only the sentence about the disk differs.
+    expect(plain.asked[0]?.message).toBe(git.asked[0]?.message)
+    expect(plain.asked[0]?.buttons).toEqual(git.asked[0]?.buttons)
   })
 
   it('with unsaved buffers, offers Delete Anyway and never saves', async () => {
     const proceed = deps([0], [doc('a.md', 'wt')])
-    await expect(confirmPermanentWorktreeDelete(proceed.unsaved, 'wt')).resolves.toBe(true)
+    await expect(confirmPermanentWorktreeDelete(proceed.unsaved, 'wt', true)).resolves.toBe(true)
     expect(proceed.asked[0]?.buttons).toEqual(['Delete Anyway', 'Cancel'])
     expect(proceed.asked[0]?.defaultId).toBe(1)
     expect(proceed.saves).toEqual([])
 
     const cancel = deps([1], [doc('a.md', 'wt')])
-    await expect(confirmPermanentWorktreeDelete(cancel.unsaved, 'wt')).resolves.toBe(false)
+    await expect(confirmPermanentWorktreeDelete(cancel.unsaved, 'wt', true)).resolves.toBe(false)
     expect(cancel.saves).toEqual([])
   })
 
   it('asks whether to delete anyway when the renderer does not answer', async () => {
     const d = deps([1], null)
-    await expect(confirmPermanentWorktreeDelete(d.unsaved, 'wt')).resolves.toBe(false)
+    await expect(confirmPermanentWorktreeDelete(d.unsaved, 'wt', true)).resolves.toBe(false)
     expect(d.asked[0]).toMatchObject({
       message: 'StewardX couldn’t check for unsaved changes. Delete this worktree anyway?',
       buttons: ['Delete', 'Cancel'],

@@ -801,7 +801,7 @@ export class SidebarView implements View {
       openSettings: (event) => this.openSettings(workspace, event),
       copyPath: () => copyToClipboard(workspace.path),
       reveal: () => window.stewardx.files.reveal(workspace.id, workspace.path),
-      remove: () => void this.confirmRemove(workspace),
+      remove: () => void this.removeWorkspace(workspace),
       // Through the flows, never the bare `{ op: 'archive' }` mutation: that wrote the stamp and
       // nothing else, so a dirty worktree lost its uncommitted work to the purge with no warning
       // and its session was left running with no row to reach it through. `commitArchive` is what
@@ -955,9 +955,14 @@ export class SidebarView implements View {
     })
   }
 
-  private async confirmRemove(workspace: Workspace): Promise<void> {
-    if (!(await window.stewardx.workspaces.confirmRemove(workspace.id))) return
-    this.mutate({ op: 'remove', ids: [workspace.id] })
+  /** One call: main confirms and removes, so no worktree can join the cascade while the prompt is open. */
+  private async removeWorkspace(workspace: Workspace): Promise<void> {
+    try {
+      const outcome = await window.stewardx.workspaces.remove(workspace.id)
+      if (outcome.outcome === 'failed') this.setBanner(outcome.error)
+    } catch (error) {
+      this.setBanner(error instanceof Error ? error.message : String(error))
+    }
   }
 
   dispose(): void {

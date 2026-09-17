@@ -199,7 +199,8 @@ function open(options: Options = {}): Harness {
       activated: () => {},
       onAutoPullChanged: () => () => {},
       mutate: () => Promise.resolve({ outcome: 'refused' }),
-      confirmRemove: () => Promise.resolve(false),
+      remove: () => Promise.resolve({ outcome: 'refused' } as const),
+      onEvicted: () => () => {},
       onSelect: () => () => {},
       onChanged: () => () => {},
     },
@@ -2405,6 +2406,56 @@ describe('the unsaved buffers main asks about (P9-R7)', () => {
     click(h.view, '.viewer-alert__button', 'Keep Disk Version')
     expect(await kept).toEqual({ cancelled: false, failed: [] })
     expect(h.saves.every((save) => !save.force)).toBe(true)
+  })
+
+  // P9-R12: a removed workspace must not keep the app asking to save its files at the next quit.
+  it('evict drops a removed workspace’s buffers, leaving the others alone', async () => {
+    const h = await twoDirtyStores()
+
+    h.view.evict('w1')
+
+    expect(h.view.dirtyDocuments(null)).toEqual([{ path: '/root/b.ts', name: 'b.ts', workspaceID: 'w2' }])
+    // The store is gone, not merely emptied: a save aimed at it writes nothing.
+    expect(await h.view.saveDocuments([{ path: '/root/a.ts', name: 'a.ts', workspaceID: 'w1' }])).toEqual({
+      cancelled: false,
+      failed: [],
+    })
+    expect(h.saves).toEqual([])
+
+    // A fresh store on the way back in, not the disposed one: the file is read from disk again, and
+    // the edit that was dropped is not there to come back.
+    h.view.show({ ...workspace('w1'), name: 'frontend' })
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    expect(h.readCalls.filter((path) => path === '/root/a.ts')).toHaveLength(2)
+    expect(h.view.dirtyDocuments(['w1'])).toEqual([])
+  })
+
+  // The guests of a removed workspace keep running otherwise, with no row to reach them through.
+  it('evict takes the removed workspace’s browser panes with it', async () => {
+    const h = open({ reads })
+    h.view.show(workspace('w1'))
+    h.view.show(workspace('w2'))
+    expect(h.view.el.querySelectorAll('.browser-pane')).toHaveLength(4)
+
+    h.view.evict('w1')
+
+    expect(h.view.el.querySelectorAll('.browser-pane')).toHaveLength(2)
+    // A workspace of the same id added again gets fresh panes, not the disposed ones.
+    h.view.show(workspace('w1'))
+    expect(h.view.el.querySelectorAll('.browser-pane')).toHaveLength(4)
+  })
+
+  it('evict of the workspace on screen empties the viewer and forgets its buffers', async () => {
+    const h = await twoDirtyStores()
+
+    h.view.evict('w2')
+
+    expect(h.view.dirtyDocuments(null)).toEqual([{ path: '/root/a.ts', name: 'a.ts', workspaceID: 'w1' }])
+    expect(h.view.el.querySelector('.tab')).toBeNull()
+    // Back to `w1`: its own buffer survived the eviction of the other workspace.
+    h.view.show({ ...workspace('w1'), name: 'frontend' })
+    expect(h.view.dirtyDocuments(['w1'])).toEqual([{ path: '/root/a.ts', name: 'a.ts', workspaceID: 'w1' }])
   })
 
   it('answers Cancel for a conflict alert that a workspace switch takes down', async () => {

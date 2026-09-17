@@ -8,6 +8,7 @@ import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import { parseSessionKey } from '../shared/session.ts'
 import type { SessionKey } from '../shared/session.ts'
 import { applyMutationDetailed, validateMutation } from '../shared/workspaceMutate.ts'
+import { idsToRemove } from '../shared/workspaceMutations.ts'
 import { confirmRemoveWorkspace } from './confirmRemoveWorkspace.ts'
 import type { MutateOutcome } from '../shared/workspaceMutate.ts'
 import { expandTilde, type Workspace } from '../shared/workspace.ts'
@@ -66,7 +67,7 @@ import { defaultSpawn } from './pty.ts'
 import type { SpawnPty } from './pty.ts'
 import { showMessageBoxIn, showOpenDialogIn } from './dialog.ts'
 import { removeSpace } from './claudeSpaces.ts'
-import { RendererRequests, unsavedIn, type UnsavedDeps } from './quitGuard.ts'
+import { guardGate, RendererRequests, unsavedIn, type UnsavedDeps } from './quitGuard.ts'
 import { RefreshOnActivation } from './refreshOnActivation.ts'
 import { SessionManager } from './sessions.ts'
 import { IdleSweep } from './idleSweep.ts'
@@ -183,6 +184,14 @@ function writeOptions(value: unknown): WriteOptions {
     baseline: typeof baseline === 'string' ? baseline : null,
     force: 'force' in value && value.force === true,
   }
+}
+
+/** What a removal answers when the workspace grew or lost a worktree while its prompt was open. */
+export const CASCADE_CHANGED =
+  'The workspace’s worktrees changed while the confirmation was open. Nothing was removed — try again.'
+
+function sameIDs(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  return a.size === b.size && [...a].every((id) => b.has(id))
 }
 
 /**
@@ -382,24 +391,54 @@ export function registerHandlers(
         if (workspace !== undefined) sessions.open(workspace, result.list ?? [])
       }
     }
-    // P9-R12: after the write, so a removal that never reached disk keeps its sessions. The
-    // confirmation (`workspaces:confirmRemove`) came before it.
-    for (const id of result.removedIDs ?? []) {
+    // P9-R12: after the write, so a removal that never reached disk keeps its sessions.
+    evictRemoved(result.removedIDs ?? [])
+    return result.outcome === 'failed' ? { outcome: 'failed', error: result.error } : { outcome: result.outcome }
+  })
+  /**
+   * P9-R12: everything a removed id leaves behind, in main's hands — the session, the persisted
+   * layout and tabs, the Claude sidecar, and the renderer's own buffers, names and browser guests
+   * (the push). Only ever called after a written outcome.
+   */
+  function evictRemoved(ids: readonly string[]): void {
+    for (const id of ids) {
       sessions.evictWorkspace(id)
       evictWorktreeState(id)
       removeSpace(id)
+      broadcast('workspaces:evicted', id)
     }
-    return result.outcome === 'failed' ? { outcome: 'failed', error: result.error } : { outcome: result.outcome }
-  })
-  // The confirmation lives here, not in the renderer, which has no modal until Task 5c. The id is
-  // all the renderer sends: the name, the worktree count and the ids whose buffers are checked are
-  // read here, so they describe the list the removal will actually run against.
-  ipcMain.handle('workspaces:confirmRemove', async (_event, id: unknown): Promise<boolean> => {
-    if (typeof id !== 'string') return false
-    const current = await readWorkspaces()
-    if (!current.ok) return false
-    return confirmRemoveWorkspace(unsaved(), current.workspaces, id)
-  })
+  }
+
+  /**
+   * `Remove from StewardX…`, confirmation and write in one call (review finding 1). Two channels
+   * read the list twice, and a worktree created while the prompt was open joined the cascade
+   * unasked: its buffers were never checked and its name was never in the sentence. So the cascade
+   * is computed once, and the write refuses if the list no longer gives the same set. The prompt is
+   * in main, not the renderer, which has no modal machinery. `guardGate` keeps this prompt and the
+   * quit guard's — about the same buffers — from standing open together.
+   */
+  ipcMain.handle(
+    'workspaces:remove',
+    async (_event, id: unknown): Promise<MutateOutcome> =>
+      guardGate.run(async () => {
+        if (typeof id !== 'string') return { outcome: 'refused' }
+        const current = await readWorkspaces()
+        if (!current.ok) return { outcome: 'failed', error: current.error }
+        const confirmed = idsToRemove(current.workspaces, id)
+        if (!(await confirmRemoveWorkspace(unsaved(), current.workspaces, id))) return { outcome: 'refused' }
+        let cascadeChanged = false
+        const result = await mutateWorkspacesDetailed((list) => {
+          if (!sameIDs(idsToRemove(list, id), confirmed)) {
+            cascadeChanged = true
+            return null
+          }
+          return applyMutationDetailed(list, { op: 'remove', ids: [id] }, toReferenceDate(Date.now()))
+        })
+        if (cascadeChanged) return { outcome: 'failed', error: CASCADE_CHANGED }
+        if (result.outcome === 'written') evictRemoved(result.removedIDs ?? [])
+        return result.outcome === 'failed' ? { outcome: 'failed', error: result.error } : { outcome: result.outcome }
+      }, { outcome: 'refused' }),
+  )
   // P5-R6: one broadcaster, wired at the write itself. A handler that forgets to broadcast is a
   // silent staleness bug, so this cannot live at each mutate call site.
   onConfigChanged(() => broadcast('config:changed'))
