@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { guardBrowserSession, type BrowserSession } from '../../src/main/browserGuard.ts'
-import { allowsFrameNavigation, allowsRequest, markdownResourceHandler, previewLinkURL } from '../../src/main/markdownResources.ts'
+import { allowsRequest, markdownResourceHandler, previewLinkURL } from '../../src/main/markdownResources.ts'
 import { markdownBaseURL, markdownResourceURL } from '../../src/shared/markdownResourceURL.ts'
 
 const ID = 'Ws-A1'
@@ -159,29 +159,6 @@ describe('markdownResourceHandler', () => {
   })
 })
 
-describe('allowsFrameNavigation', () => {
-  it.each([
-    [false, 'about:srcdoc', true],
-    [false, 'about:blank', true],
-    [false, 'blob:file:///6f1c1a52-0000-4000-8000-000000000000', true],
-    [false, 'blob:https://example.com/6f1c1a52-0000-4000-8000-000000000000', false],
-    [false, 'blob:null/6f1c1a52-0000-4000-8000-000000000000', false],
-    [false, 'blob:stewardx-markdown://local/6f1c1a52-0000-4000-8000-000000000000', false],
-    [false, 'blob:file://evil/6f1c1a52-0000-4000-8000-000000000000', false],
-    [false, 'https://example.com/', false],
-    [false, 'http://example.com/', false],
-    [false, 'file:///etc/hosts', false],
-    [false, 'stewardx-markdown://local/Ws-A1/a.png', false],
-    [false, 'about:srcdoc#x', false],
-    [false, 'javascript:alert(1)', false],
-    [false, 'data:text/html,hi', false],
-    [false, '', false],
-    [true, 'https://example.com/', true],
-  ])('main frame %s, %s → %s', (isMainFrame, url, allowed) => {
-    expect(allowsFrameNavigation(isMainFrame, url)).toBe(allowed)
-  })
-})
-
 /** Source files under `root` that name `webRequest` outside a comment line, relative to `root`. */
 function filesUsingWebRequest(root: string): string[] {
   return (readdirSync(root, { recursive: true }) as string[])
@@ -206,6 +183,7 @@ describe('allowsRequest', () => {
     ['subFrame', 'stewardx-markdown://local/Ws-A1/a.png', false],
     ['subFrame', 'blob:https://example.com/6f1c1a52-0000-4000-8000-000000000000', false],
     ['subFrame', 'blob:file://evil/6f1c1a52', false],
+    ['subFrame', 'blob:null/6f1c1a52-0000-4000-8000-000000000000', false],
     ['subFrame', 'data:text/html,hi', false],
     ['subFrame', '', false],
     ['mainFrame', 'file:///app/out/renderer/index.html', true],

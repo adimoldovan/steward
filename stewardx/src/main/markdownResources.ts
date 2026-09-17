@@ -81,25 +81,15 @@ async function readAtMost(path: string, cap: number): Promise<Uint8Array<ArrayBu
   }
 }
 
-/**
- * The main window's rule for its subframes: the preview frame may hold its own `srcdoc` or a
- * blank document and nothing else, so a document that tries to go somewhere stays put. Blobs of
- * the app's own origin (loaded from `file:`) are the PDF preview, whose `<embed>` loads into a
- * subframe; a sandboxed document runs no script, so it cannot mint one. That allowance is
- * unproven in e2e. The main frame is `will-navigate`'s to judge.
- */
-export function allowsFrameNavigation(isMainFrame: boolean, url: string): boolean {
-  return isMainFrame || url === 'about:srcdoc' || url === 'about:blank' || url.startsWith('blob:file:///')
-}
-
 /** Chromium's built-in PDF viewer, which the PDF preview's `<embed>` loads into a subframe. */
 export const PDF_VIEWER_ORIGIN = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'
 
 /**
- * The default session's rule for requests, applied in `webRequest.onBeforeRequest`. `will-frame-navigate` did not
- * fire for a subframe navigation the parent started, so this is the layer that stops a frame loading a page: a
- * subframe request passes only for the PDF preview's blob and its viewer. `about:` URLs make no request and never
- * reach it. Every other resource type is decided elsewhere (the CSPs and the scheme handler).
+ * The default session's rule for requests, applied in `webRequest.onBeforeRequest`. It is main's navigation layer,
+ * behind the app CSP's `frame-src blob:`: a subframe request passes only for the PDF preview's blob and its viewer.
+ * (`will-frame-navigate` never fired for a subframe navigation the parent started.) `about:` URLs make no request and
+ * never reach it; the preview view recovers from them. Every other resource type is decided elsewhere (the CSPs and
+ * the scheme handler).
  */
 export function allowsRequest(resourceType: string, url: string): boolean {
   return resourceType !== 'subFrame' || url.startsWith('blob:file:///') || url.startsWith(PDF_VIEWER_ORIGIN)

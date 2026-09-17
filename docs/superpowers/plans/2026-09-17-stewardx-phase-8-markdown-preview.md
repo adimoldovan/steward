@@ -46,9 +46,12 @@ that sentence, and each is held by two independent layers, so one mistake is not
 | threat | layer 1 | layer 2 |
 |---|---|---|
 | script | the frame's `sandbox` has no `allow-scripts` | the frame's CSP `script-src 'none'`, and the tag filter |
-| navigation (a click, `<meta http-equiv="refresh">`, a form) | the parent routes every click and denies by default | main denies every subframe navigation (`will-frame-navigate`) |
+| navigation (a click, `<meta http-equiv="refresh">`, a form) | the parent routes every click and denies by default | the app CSP `frame-src blob:` and main's `webRequest` filter, which cancels every subframe request except the PDF preview |
 | disk read outside the workspace | the renderer rewrites every `src` to the preview scheme, dropping what it cannot place | main's scheme handler checks containment after decoding, and serves only image types under a size cap |
 | network | the frame CSP allows `https:` images only | `default-src 'none'` |
+
+`about:` URLs make no request, so neither navigation layer sees them; the view's recovery puts the document back, and
+such a page carries nothing.
 
 The e2e acceptance tests attack layer 1 and layer 2 together, in the real app. Unit tests prove each layer alone.
 
@@ -105,8 +108,9 @@ Serving images only is stricter than Steward, which served any file under the ro
 **P8-R8 — navigation: deny by default, route only a reader's click.** Fragment → scroll in the frame (heading ids,
 P8-R4). A file under the workspace → open as a tab. `http:`, `https:`, `mailto:` → the system browser, through a
 preview-specific gate in main; the existing `OPENABLE_SCHEMES` stays `https:`-only for its other callers
-(`pane Q11`). Anything else does nothing. Main's `will-frame-navigate` denies every subframe navigation except
-`about:srcdoc` and `about:blank`, as a pure decision function beside `browserGuard.ts`'s. Steward's WebKit
+(`pane Q11`). Anything else does nothing. Main's `webRequest` filter cancels every subframe request except the PDF
+preview's, as a pure decision function (`allowsRequest`) beside `browserGuard.ts`'s; `about:` URLs make no request
+and are covered by the view's recovery. Steward's WebKit
 bookkeeping (`selfNavigation`, `reissueLoad`) is not ported (`pane §8`).
 *Cost if wrong:* a link does nothing it should.
 
@@ -148,7 +152,7 @@ design doc's budget table (P8-R4). `src/shared/markdownHTML.ts`: one configured 
 ### Task 2 — the image scheme and the navigation guard, in main
 `src/main/markdownResources.ts` per P8-R7 and `render §5`; `imageTypeFor` moves to `src/shared/`; the URL builder
 and its inverse in `src/shared/`. Register the scheme privileged before ready and handle it on the default session.
-The `will-frame-navigate` deny (P8-R8) as a pure function plus its wiring in `main.ts`. Port
+The subframe request filter (P8-R8) as a pure function plus its `webRequest` wiring in `main.ts`. Port
 `MarkdownPreviewResourcesTests` per `render §7.2`, including the `%2F..%2F` decode case and `\0`.
 
 ### Task 3 — the preview document

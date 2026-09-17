@@ -244,9 +244,6 @@ async function recordNavigations(app: ElectronApplication): Promise<void> {
       attachedTo: { id: contents.id, type: contents.getType(), url: contents.getURL() },
       events,
     }
-    contents.on('will-frame-navigate', (event) => {
-      events.push({ event: 'will-frame-navigate', url: event.url, isMainFrame: event.isMainFrame, frameName: event.frame?.name ?? null })
-    })
     contents.on('did-start-navigation', (event) => {
       events.push({ event: 'did-start-navigation', url: event.url, isMainFrame: event.isMainFrame, isSameDocument: event.isSameDocument })
     })
@@ -305,18 +302,36 @@ async function navigationOutcome(
  * Everything `recordNavigations` saw, and every `webContents` there is now. Each frame request also carries what the
  * app's rule decides for it, computed here in the test process from the same pure function main calls.
  */
-async function navigations(app: ElectronApplication): Promise<string> {
+async function navigationLog(app: ElectronApplication): Promise<{ attachedTo: unknown; all: unknown; events: unknown[] | null }> {
   const seen = await app.evaluate(({ webContents }) => ({
     record: (globalThis as { __stewardxNavigations?: { attachedTo: unknown; events: Array<Record<string, unknown>> } }).__stewardxNavigations ?? null,
     all: webContents.getAllWebContents().map((contents) => ({ id: contents.id, type: contents.getType(), url: contents.getURL() })),
   }))
-  if (seen.record === null) return `main is not recording navigations; all webContents ${JSON.stringify(seen.all)}`
-  const events = seen.record.events.map((entry) =>
-    typeof entry.resourceType === 'string' && typeof entry.url === 'string'
-      ? { ...entry, rule: allowsRequest(entry.resourceType, entry.url) ? 'allow' : 'cancel' }
-      : entry,
-  )
-  return `main's listeners attached to ${JSON.stringify(seen.record.attachedTo)}; all webContents ${JSON.stringify(seen.all)}; events ${JSON.stringify(events)}`
+  const events =
+    seen.record?.events.map((entry) =>
+      typeof entry.resourceType === 'string' && typeof entry.url === 'string'
+        ? { ...entry, rule: allowsRequest(entry.resourceType, entry.url) ? 'allow' : 'cancel' }
+        : entry,
+    ) ?? null
+  return { attachedTo: seen.record?.attachedTo ?? null, all: seen.all, events }
+}
+
+async function navigations(app: ElectronApplication): Promise<string> {
+  const log = await navigationLog(app)
+  if (log.events === null) return `main is not recording navigations; all webContents ${JSON.stringify(log.all)}`
+  return `main's listeners attached to ${JSON.stringify(log.attachedTo)}; all webContents ${JSON.stringify(log.all)}; events ${JSON.stringify(log.events)}`
+}
+
+/**
+ * Keeps the navigation log of a passing run too: attached to the result, and written to
+ * `test-results/markdown-preview-<name>-navigations.json`, where it can be read after the run.
+ */
+async function saveNavigationLog(app: ElectronApplication, name: string): Promise<void> {
+  const body = JSON.stringify(await navigationLog(app), null, 2)
+  await test.info().attach(`${name}-navigations`, { body, contentType: 'application/json' })
+  const dir = test.info().project.outputDir
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, `markdown-preview-${name}-navigations.json`), body, 'utf8')
 }
 
 async function sendFrameTo(window: Page, url: string): Promise<void> {
@@ -841,9 +856,8 @@ test('the preview frame never navigates to content: not by a meta refresh, and n
     expect.soft(outcome.completed, `${why} — a request for it completed`).toBe(0)
     expect.soft(outcome.committedOK, `${why} — it committed with a 2xx response`).toBe(0)
 
-    // An about:blank navigation makes no request and raises no will-frame-navigate, so main never sees it and it
-    // commits. It carries nothing: no script (sandbox), no network, no text. What matters is that the view puts the
-    // document back.
+    // An about:blank navigation makes no request, so main never sees it and it commits. It carries nothing: no script
+    // (sandbox), no network, no text. What matters is that the view puts the document back.
     await expectFrameShows(window, 'EDITED-REFRESH', 'before sending the frame to about:blank?stewardx-probe', () => navigations(app))
     await watchAddedFrames(window)
     await stampFrame(window, 'about')
@@ -853,6 +867,7 @@ test('the preview frame never navigates to content: not by a meta refresh, and n
       note: () => navigations(app),
     })
   } finally {
+    await saveNavigationLog(app, 'https').catch(() => undefined)
     await close()
   }
 })
@@ -1063,6 +1078,7 @@ test('the PDF preview still loads its viewer under the frame request rule', asyn
     const urls = await eventually(frameURLs, loaded, 30_000)
     expect(loaded(urls), `the PDF embed never held both its blob:file:/// frame and the viewer frame; frames ${JSON.stringify(urls)}; ${await navigations(app)}`).toBe(true)
   } finally {
+    await saveNavigationLog(app, 'pdf').catch(() => undefined)
     await close()
   }
 })

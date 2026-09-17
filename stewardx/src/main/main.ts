@@ -15,7 +15,7 @@ import { reimportFromSteward } from './reimportFromSteward.ts'
 import { guardBrowserSession, guardEmbedder } from './browserGuard.ts'
 import { BROWSER_PARTITION } from '../shared/browserAddress.ts'
 import { MARKDOWN_SCHEME } from '../shared/markdownResourceURL.ts'
-import { allowsFrameNavigation, allowsRequest, markdownResourceHandler } from './markdownResources.ts'
+import { allowsRequest, markdownResourceHandler } from './markdownResources.ts'
 
 // This file is bundled to CJS, where __dirname is native. esbuild.mjs defines only
 // `import.meta.url`, so the ESM spellings of this are not available to substitute.
@@ -61,9 +61,6 @@ function createWindow(): void {
   })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => event.preventDefault())
-  window.webContents.on('will-frame-navigate', (event) => {
-    if (!allowsFrameNavigation(event.isMainFrame, event.url)) event.preventDefault()
-  })
   guardEmbedder(window.webContents as unknown as Parameters<typeof guardEmbedder>[0])
 
   void window.loadFile(join(here, '..', 'renderer', 'index.html'))
