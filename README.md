@@ -275,6 +275,12 @@ what the rendered document is *not* allowed to do. Four things are worth knowing
 tested (`MarkdownHTMLTests`, `MarkdownPreviewWebViewTests`, which drives a real web view headlessly),
 so what's left there is what only an eye can judge.
 
+**StewardX renders the preview differently, to the same rules.** markdown-it with GitHub's tag filter
+replaces cmark-gfm. The page is a sandboxed `srcdoc` iframe with no `allow-scripts`, not a `WKWebView`, and
+the parent window routes each click. Local images come from a `stewardx-markdown:` scheme in main, which
+serves only image files under the workspace root. Main also cancels every subframe request except the PDF
+preview's, so the frame cannot load a page. Proved end to end in `stewardx/e2e/markdownPreview.spec.ts`.
+
 ## Terminal mouse behavior
 
 Mouse **clicks and drags are not forwarded to programs running in the terminal** (e.g.
