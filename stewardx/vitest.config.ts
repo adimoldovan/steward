@@ -1,6 +1,7 @@
 import { mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 
 /**
@@ -20,12 +21,20 @@ const HOME_SINK = join(tmpdir(), 'stewardx-vitest-home')
 rmSync(HOME_SINK, { recursive: true, force: true })
 mkdirSync(HOME_SINK, { recursive: true })
 
+/**
+ * Hides this checkout from git. A git call that loses its `cwd` runs in Vitest's own directory, and
+ * there a discard test's `git clean -f -d` or `git restore` would act on the developer's real work
+ * tree. Under the ceiling, git finds no repository there and fails; temp repositories are unaffected.
+ */
+const GIT_CEILING = dirname(dirname(fileURLToPath(import.meta.url)))
+const ENV = { HOME: HOME_SINK, GIT_CEILING_DIRECTORIES: GIT_CEILING }
+
 export default defineConfig({
   test: {
     globals: true,
     projects: [
-      { test: { name: 'main', environment: 'node', include: ['test/**/*.test.ts'], exclude: ['test/renderer/**'], env: { HOME: HOME_SINK } } },
-      { test: { name: 'renderer', environment: 'happy-dom', include: ['test/renderer/**/*.test.ts'], env: { HOME: HOME_SINK } } },
+      { test: { name: 'main', environment: 'node', include: ['test/**/*.test.ts'], exclude: ['test/renderer/**'], env: ENV } },
+      { test: { name: 'renderer', environment: 'happy-dom', include: ['test/renderer/**/*.test.ts'], env: ENV } },
     ],
   },
 })
