@@ -153,6 +153,7 @@ const dom = {
   head: get<HTMLHeadElement | null>(Document.prototype, 'head'),
   getElementById: method<[string], Element | null>(Document.prototype, 'getElementById'),
   getElementsByTagName: method<[string], HTMLCollectionOf<Element>>(Document.prototype, 'getElementsByTagName'),
+  addEventListener: method<[string, (event: Event) => void, AddEventListenerOptions], void>(EventTarget.prototype, 'addEventListener'),
   getSelection: method<[], Selection | null>(Document.prototype, 'getSelection'),
   execCommand: method<[string], boolean>(Document.prototype, 'execCommand'),
   nodeType: get<number>(Node.prototype, 'nodeType'),
@@ -375,12 +376,15 @@ export class MarkdownPreviewView implements View {
   private listen(doc: Document): void {
     const controller = new AbortController()
     const options = { capture: true, signal: controller.signal }
-    doc.addEventListener('click', (event) => this.click(event, doc), options)
-    doc.addEventListener('auxclick', (event) => event.preventDefault(), options)
-    doc.addEventListener('submit', (event) => event.preventDefault(), options)
-    doc.addEventListener('contextmenu', (event) => this.contextMenu(event as MouseEvent, doc), options)
-    // A press in the frame never reaches the parent document, where the menu listens for an outside press.
-    doc.addEventListener('mousedown', () => this.closeMenu?.(), options)
+    dom.addEventListener(doc, 'click', (event) => this.click(event, doc), options)
+    dom.addEventListener(doc, 'auxclick', (event) => event.preventDefault(), options)
+    dom.addEventListener(doc, 'submit', (event) => event.preventDefault(), options)
+    dom.addEventListener(doc, 'contextmenu', (event) => this.contextMenu(event as MouseEvent, doc), options)
+    // A press or a key in the frame never reaches the parent document, where the menu listens for both.
+    dom.addEventListener(doc, 'mousedown', () => this.closeMenu?.(), options)
+    dom.addEventListener(doc, 'keydown', (event) => {
+      if ((event as KeyboardEvent).key === 'Escape') this.closeMenu?.()
+    }, options)
     this.listeners = controller
   }
 

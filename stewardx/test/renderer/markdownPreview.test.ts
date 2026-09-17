@@ -660,7 +660,7 @@ describe('MarkdownPreviewView: clicks', () => {
       // Capture on the container runs before the view's own load listener.
       harness.view.el.addEventListener('load', (event) => {
         const doc = (event.target as HTMLIFrameElement).contentDocument!
-        shadow(doc, ['body', 'head'])
+        shadow(doc, ['body', 'head', 'addEventListener'])
         shadow(Element.prototype.querySelector.call(doc.documentElement, 'head')!, ['firstElementChild'])
       }, true)
       harness.view.update('adopted')
@@ -813,6 +813,15 @@ describe('MarkdownPreviewView: the context menu', () => {
     rightClick(frameBody(harness), { clientX: 20, clientY: 30 })
     const menu = document.querySelector<HTMLElement>('.file-tree-menu')!
     expect([menu.style.left, menu.style.top]).toEqual(['320px', '130px'])
+  })
+
+  it('closes on Escape pressed in the frame, and on no other key', async () => {
+    const harness = await loaded('some words')
+    rightClick(frameBody(harness))
+    frameBody(harness).dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
+    expect(document.querySelectorAll('.file-tree-menu')).toHaveLength(1)
+    frameBody(harness).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(document.querySelectorAll('.file-tree-menu')).toHaveLength(0)
   })
 
   it('closes on a press in the frame, on a second right-click, and on dispose', async () => {

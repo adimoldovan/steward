@@ -51,7 +51,7 @@ export function linkPasteReplacement({ path, text, start, end, clipboard }: Link
   return markdownLink(selected, url)
 }
 
-/** A link never spans a line, so any link the selection touches is on the selection's own line. */
+/** Scans the whole text: no link pattern crosses a line, so a match on another line never overlaps the selection. */
 function touchesLink(text: string, start: number, end: number): boolean {
   for (const match of text.matchAll(LINK)) {
     if (match.index < end && match.index + match[0].length > start) return true

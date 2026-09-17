@@ -951,18 +951,18 @@ test('the PDF preview still renders under the frame-navigation rule', async () =
   }
 })
 
-interface SavedClipboard {
+interface ClipboardContents {
   readonly text: string
   readonly html: string
   /** What `read()` reported, for a failure message. */
-  readonly types?: readonly string[]
+  readonly types: readonly string[]
 }
 
 /**
  * The clipboard's plain text and HTML, read in main. Electron's clipboard is the promise-based W3C shape, so its HTML
  * is the `text/html` entry of `read()`, the successor of the old `readHTML()`.
  */
-async function clipboardContents(app: ElectronApplication): Promise<SavedClipboard> {
+async function clipboardContents(app: ElectronApplication): Promise<ClipboardContents> {
   return await app.evaluate(async ({ clipboard }) => {
     const items = await clipboard.read()
     let html = ''
@@ -973,26 +973,57 @@ async function clipboardContents(app: ElectronApplication): Promise<SavedClipboa
   })
 }
 
-/** The user's clipboard, read before a test changes it and written back after. Plain text and HTML only. */
-async function saveClipboard(app: ElectronApplication): Promise<SavedClipboard> {
-  return await clipboardContents(app)
+const SAVED_CLIPBOARD = '__stewardxSavedClipboard'
+
+/**
+ * Keeps the user's whole clipboard in main — every item, every type, its data as `read()` gave it — so it can be written
+ * back as it was. It stays in main because a Blob does not survive the trip to the test. A clipboard that cannot be read
+ * fails the test here, before anything changes it.
+ */
+async function saveClipboard(app: ElectronApplication): Promise<void> {
+  await app.evaluate(async ({ clipboard }, key) => {
+    const items = await clipboard.read()
+    const saved = await Promise.all(
+      items.map(async (item) => {
+        const entries: Record<string, unknown> = {}
+        for (const type of item.types) entries[type] = await item.getType(type)
+        return entries
+      }),
+    )
+    ;(globalThis as Record<string, unknown>)[key] = saved
+  }, SAVED_CLIPBOARD)
 }
 
-async function restoreClipboard(app: ElectronApplication, saved: SavedClipboard | null): Promise<void> {
-  if (saved === null) return
+/**
+ * Writes the saved clipboard back. Only a closed app is excused, since it has nothing left to restore through; any
+ * other failure is thrown, because the user's clipboard may now hold what the test put there.
+ */
+async function restoreClipboard(app: ElectronApplication): Promise<void> {
   try {
-    await app.evaluate(async ({ clipboard, ClipboardItem }, prior) => {
-      if (prior.text === '' && prior.html === '') {
-        clipboard.clear()
-        return
-      }
-      const entries: Record<string, string> = { 'text/plain': prior.text }
-      if (prior.html !== '') entries['text/html'] = prior.html
-      await clipboard.write([new ClipboardItem(entries)])
-    }, saved)
-  } catch {
-    // An app that already died cannot restore it, and must still be closed.
+    await app.evaluate(async ({ clipboard, ClipboardItem }, key) => {
+      const store = globalThis as Record<string, unknown>
+      const saved = store[key] as Array<Record<string, Blob | Electron.ClipboardBookmark>> | undefined
+      if (saved === undefined) return
+      if (saved.length === 0) clipboard.clear()
+      else await clipboard.write(saved.map((entries) => new ClipboardItem(entries)))
+      delete store[key]
+    }, SAVED_CLIPBOARD)
+  } catch (error) {
+    if (/has been closed|Target closed|Connection closed/i.test(String(error))) return
+    throw new Error(`the user's clipboard may not have been restored: ${String(error)}`)
   }
+}
+
+/** Restores the clipboard, then closes the app whatever the restore did, then reports a failed restore. */
+async function restoreClipboardAndClose(app: ElectronApplication, close: () => Promise<void>): Promise<void> {
+  let failure: unknown = null
+  try {
+    await restoreClipboard(app)
+  } catch (error) {
+    failure = error
+  }
+  await close()
+  if (failure !== null) throw failure
 }
 
 const CLIPBOARD_SENTINEL = 'STEWARDX-CLIPBOARD-SENTINEL'
@@ -1013,7 +1044,7 @@ async function frameSelection(window: Page): Promise<{ selected: string; frameFo
 /** The rendered HTML a copy of the document must carry: its heading as an element, with the heading's text. */
 const COPIED_HEADING = /<h1\b[^>]*>\s*COPY-HEADING\s*<\/h1>/
 
-function copiedDocument(contents: SavedClipboard): boolean {
+function copiedDocument(contents: ClipboardContents): boolean {
   return COPIED_HEADING.test(contents.html) && contents.text.includes('COPY-HEADING') && contents.text.includes('Copy body words')
 }
 
@@ -1026,15 +1057,14 @@ async function menuItems(window: Page): Promise<Array<{ label: string; disabled:
   )
 }
 
-test('the preview copies its rendered HTML with ⌘A and ⌘C, and from its context menu', async () => {
+test('the preview copies its rendered HTML through the Edit menu roles, ⌘A and ⌘C, and its context menu', async () => {
   const { app, window, workspaces, close } = await launchApp()
   const workspace = fixtureWorkspace(workspaces)
   const path = join(workspace.path, 'copy.md')
   writeFileSync(path, '# COPY-HEADING\n\nCopy body words with **bold** text.\n', 'utf8')
-  let saved: SavedClipboard | null = null
 
   try {
-    saved = await saveClipboard(app)
+    await saveClipboard(app)
     await openPinned(window, path)
     await turnPreviewOn(window, 'COPY-HEADING')
     const frameBox = await window.locator(FRAME).boundingBox()
@@ -1042,28 +1072,52 @@ test('the preview copies its rendered HTML with ⌘A and ⌘C, and from its cont
     // Below the short document: no text under the pointer, so a right-click there selects nothing.
     const empty = { x: frameBox.x + frameBox.width / 2, y: frameBox.y + frameBox.height - 20 }
 
-    // The keyboard: focus the frame, select everything in it, copy.
+    const clearFrameSelection = async (): Promise<void> => {
+      await window.evaluate((selector) => {
+        const frame = document.querySelector<HTMLIFrameElement>(selector)!
+        Document.prototype.getSelection.call(frame.contentDocument!)?.removeAllRanges()
+      }, FRAME)
+    }
+    const selectsDocument = (state: { selected: string }): boolean =>
+      state.selected.includes('COPY-HEADING') && state.selected.includes('Copy body words')
+    const copiedSource = (contents: ClipboardContents): boolean =>
+      contents.text.includes('# COPY-HEADING') || contents.text.includes('**bold**')
+
+    // The Edit menu roles. Select All and Copy call these on the window's webContents, which picks the focused frame in
+    // the browser process; a role item's own click() does nothing from main (see copy.spec.ts), so this is its reachable half.
+    const roles = await app.evaluate(({ Menu }) => {
+      const edit = Menu.getApplicationMenu()?.items.find((item) => item.label === 'Edit')
+      return (edit?.submenu?.items ?? []).map((item) => (item.role ?? '').toLowerCase())
+    })
+    expect(roles, `the Edit menu roles are ${JSON.stringify(roles)}`).toEqual(expect.arrayContaining(['selectall', 'copy']))
+    await setClipboardText(app, CLIPBOARD_SENTINEL)
+    await window.mouse.click(empty.x, empty.y)
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.selectAll())
+    const selectedByRole = await eventually(() => frameSelection(window), selectsDocument, 5_000)
+    expect(
+      selectsDocument(selectedByRole),
+      `webContents.selectAll() after a click in the frame did not select the rendered document there: ${JSON.stringify(selectedByRole)}`,
+    ).toBe(true)
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.copy())
+    const byRole = await eventually(() => clipboardContents(app), copiedDocument, 5_000)
+    expect(copiedDocument(byRole), `webContents.copy() did not put the rendered document on the clipboard; clipboard ${JSON.stringify(byRole)}`).toBe(true)
+    expect(copiedSource(byRole), `webContents.copy() copied the markdown source; clipboard ${JSON.stringify(byRole)}`).toBe(false)
+
+    // The keys as Playwright sends them: Chromium's editing commands in the renderer's focused frame. A second real path,
+    // so it is checked softly and the menu cases still run if it fails.
+    await clearFrameSelection()
     await setClipboardText(app, CLIPBOARD_SENTINEL)
     await window.mouse.click(empty.x, empty.y)
     await window.keyboard.press('Meta+A')
-    const selectedByKey = await frameSelection(window)
-    expect(
-      selectedByKey.selected.includes('COPY-HEADING') && selectedByKey.selected.includes('Copy body words'),
-      `⌘A did not select the rendered document in the frame: ${JSON.stringify(selectedByKey)}`,
-    ).toBe(true)
+    const selectedByKey = await eventually(() => frameSelection(window), selectsDocument, 5_000)
+    expect.soft(selectsDocument(selectedByKey), `⌘A did not select the rendered document in the frame: ${JSON.stringify(selectedByKey)}`).toBe(true)
     await window.keyboard.press('Meta+C')
     const byKey = await eventually(() => clipboardContents(app), copiedDocument, 5_000)
-    expect(copiedDocument(byKey), `⌘C did not put the rendered document on the clipboard; clipboard ${JSON.stringify(byKey)}`).toBe(true)
-    expect(
-      byKey.text.includes('# COPY-HEADING') || byKey.text.includes('**bold**'),
-      `⌘C copied the markdown source, not the rendered text; clipboard ${JSON.stringify(byKey)}`,
-    ).toBe(false)
+    expect.soft(copiedDocument(byKey), `⌘C did not put the rendered document on the clipboard; clipboard ${JSON.stringify(byKey)}`).toBe(true)
+    expect.soft(copiedSource(byKey), `⌘C copied the markdown source, not the rendered text; clipboard ${JSON.stringify(byKey)}`).toBe(false)
 
     // The context menu: nothing selected, so Copy is offered but disabled.
-    await window.evaluate((selector) => {
-      const frame = document.querySelector<HTMLIFrameElement>(selector)!
-      Document.prototype.getSelection.call(frame.contentDocument!)?.removeAllRanges()
-    }, FRAME)
+    await clearFrameSelection()
     await setClipboardText(app, CLIPBOARD_SENTINEL)
     await window.mouse.click(empty.x, empty.y, { button: 'right' })
     const unselected = await frameSelection(window)
@@ -1106,8 +1160,7 @@ test('the preview copies its rendered HTML with ⌘A and ⌘C, and from its cont
       `the menu's Copy did not put the rendered document on the clipboard; clipboard ${JSON.stringify(byMenu)}, frame selection ${JSON.stringify(await frameSelection(window))}`,
     ).toBe(true)
   } finally {
-    await restoreClipboard(app, saved)
-    await close()
+    await restoreClipboardAndClose(app, close)
   }
 })
 
@@ -1122,10 +1175,9 @@ test('a URL pasted over a word in a markdown file makes a link, and one undo res
   const path = join(workspace.path, 'paste.md')
   writeFileSync(path, 'Visit LINKWORD today\n', 'utf8')
   const url = 'https://example.invalid/page'
-  let saved: SavedClipboard | null = null
 
   try {
-    saved = await saveClipboard(app)
+    await saveClipboard(app)
     await openPinned(window, path)
     const before = await eventually(() => editorText(window), (text) => text.includes('Visit LINKWORD today'), 5_000)
     expect(before, 'the editor never showed the document').toContain('Visit LINKWORD today')
@@ -1147,7 +1199,6 @@ test('a URL pasted over a word in a markdown file makes a link, and one undo res
     expect(undone, `one undo after the link paste left the editor showing ${JSON.stringify(undone)}`).toContain('Visit LINKWORD today')
     expect(undone, `one undo left part of the link behind: ${JSON.stringify(undone)}`).not.toContain('](')
   } finally {
-    await restoreClipboard(app, saved)
-    await close()
+    await restoreClipboardAndClose(app, close)
   }
 })

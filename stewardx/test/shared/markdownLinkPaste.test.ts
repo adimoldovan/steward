@@ -14,9 +14,12 @@ describe('linkURL', () => {
     expect(linkURL('WWW.Example.com/path')).toBe('https://WWW.Example.com/path')
   })
 
-  it('refuses any other scheme', () => {
+  it('refuses a scheme outside the allowed set', () => {
     expect(linkURL('javascript://alert(1)')).toBeNull()
     expect(linkURL('data://text/html,x')).toBeNull()
+  })
+
+  it('accepts a file URL', () => {
     expect(linkURL('file:///Users/x/a.md')).toBe('file:///Users/x/a.md')
   })
 
@@ -100,7 +103,7 @@ describe('linkPasteReplacement', () => {
     expect(paste({ text, ...at(' ok', text) })).toBe('[ ok](https://example.com)')
   })
 
-  it('looks for links on the selection’s own line only', () => {
+  it('ignores links on other lines', () => {
     const text = '[a](https://a.example)\nplain words\n[b](https://b.example)'
     expect(paste({ text, ...at('plain words', text) })).toBe('[plain words](https://example.com)')
   })

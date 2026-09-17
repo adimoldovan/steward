@@ -1,6 +1,7 @@
 import { monaco } from './monaco.ts'
 import { h, themeValue, type View } from './dom.ts'
 import type { CreateBuffer, DocumentBuffer, FileDocument } from './documents.ts'
+import { isMarkdown } from '../shared/markdownHTML.ts'
 import { linkPasteReplacement } from '../shared/markdownLinkPaste.ts'
 
 /**
@@ -106,10 +107,12 @@ export class EditorView implements View {
   /** A URL pasted over a selection in a markdown file becomes a link to it, as one undo step. */
   private pasteLink(event: ClipboardEvent): void {
     const model = this.editor.getModel()
+    // Before any read of the buffer, so a paste into a large file of another kind copies nothing.
+    if (model === null || !isMarkdown(model.uri.path)) return
     const selections = this.editor.getSelections()
     const selection = selections?.length === 1 ? selections[0]! : null
     const clipboard = event.clipboardData?.getData('text/plain') ?? ''
-    if (model === null || selection === null) return
+    if (selection === null) return
     const replacement = linkPasteReplacement({
       path: model.uri.path,
       text: model.getValue(),
