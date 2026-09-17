@@ -269,3 +269,27 @@ describe('external:openURL', () => {
     expect(httpsURL('HTTP://x/1')).toBeNull()
   })
 })
+
+describe('external:openPreviewLink', () => {
+  it('opens http:, https: and mailto: links', () => {
+    const { listeners, opened } = wired([])
+    for (const url of ['http://example.com/a', 'https://example.com/b', 'mailto:me@example.com']) {
+      listeners.get('external:openPreviewLink')!(url)
+    }
+    expect(opened).toEqual(['http://example.com/a', 'https://example.com/b', 'mailto:me@example.com'])
+  })
+
+  it('opens nothing for file:, javascript:, data:, the preview scheme, a malformed URL or a non-string', () => {
+    const { listeners, opened } = wired([])
+    const refused = ['file:///etc/hosts', 'javascript:alert(1)', 'data:text/html,x', 'stewardx-markdown://local/w/a.md', 'ftp://example.com', 'not a url', 42]
+    for (const url of refused) listeners.get('external:openPreviewLink')!(url)
+    expect(opened).toEqual([])
+  })
+
+  it('leaves the pane links gate at https: only', () => {
+    const { listeners, opened } = wired([])
+    listeners.get('external:openURL')!('mailto:me@example.com')
+    listeners.get('external:openURL')!('http://example.com')
+    expect(opened).toEqual([])
+  })
+})

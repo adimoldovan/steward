@@ -120,6 +120,20 @@
   min-height: 0;
 }
 
+.markdown-preview {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The same background as the frame's page, so nothing flashes before the shell paints. */
+.markdown-preview__frame {
+  flex: 1;
+  border: 0;
+  background: var(--vscode-editor-background);
+}
+
 .viewer-pane {
   flex: 1;
   min-width: 0;

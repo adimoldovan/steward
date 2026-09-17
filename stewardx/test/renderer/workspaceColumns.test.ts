@@ -272,7 +272,7 @@ function stubApi(stubs: Stubs): StewardXApi {
     external: {
       openInVSCode: () => {},
       openInITerm: () => {},
-      openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {},
+      openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {}, openPreviewLink: () => {},
     },
     remoteLists: {
       issues: (id) => {

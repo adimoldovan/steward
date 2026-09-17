@@ -304,6 +304,15 @@ move `node-pty` to a `utilityProcess` — the IPC surface is the same either way
 `contextIsolation: true`, `nodeIntegration: false`, a typed preload bridge. This is not
 optional: StewardX renders markdown from repositories you clone.
 
+The markdown preview is the one place the renderer's CSP widens: `img-src` gains `https:` and
+`stewardx-markdown:`. The preview is a `srcdoc` frame, and a srcdoc document inherits the app's
+policy on top of its own, so without the widening no badge or workspace image could load. The
+cost is that the app window, too, may now show a remote image; script stays `'self'` only. The
+frame's own policy is the narrower one (`default-src 'none'`, `script-src 'none'`, images from
+those two sources only, no `'self'`), its `sandbox` has no `allow-scripts`, and every URL is
+rewritten before the document reaches it. `frame-src` does not change: a srcdoc load is not a
+fetch, so no fetch directive is checked for it.
+
 ## What we lose, knowingly
 
 - **QuickLook.** `QLPreviewView` previews any file type for free. StewardX renders

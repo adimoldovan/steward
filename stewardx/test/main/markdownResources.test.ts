@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { guardBrowserSession, type BrowserSession } from '../../src/main/browserGuard.ts'
-import { allowsFrameNavigation, markdownResourceHandler } from '../../src/main/markdownResources.ts'
+import { allowsFrameNavigation, markdownResourceHandler, previewLinkURL } from '../../src/main/markdownResources.ts'
 import { markdownBaseURL, markdownResourceURL } from '../../src/shared/markdownResourceURL.ts'
 
 const ID = 'Ws-A1'
@@ -209,5 +209,27 @@ describe('the preview scheme', () => {
     }
     guardBrowserSession(fake)
     expect(schemes).toEqual(['file'])
+  })
+})
+
+describe('previewLinkURL', () => {
+  it.each([
+    ['http://example.com/a', 'http://example.com/a'],
+    ['https://example.com/a?b#c', 'https://example.com/a?b#c'],
+    ['HTTPS://Example.com', 'https://example.com/'],
+    ['mailto:me@example.com', 'mailto:me@example.com'],
+    ['file:///etc/hosts', null],
+    ['javascript:alert(1)', null],
+    ['data:text/html,x', null],
+    ['blob:file:///x', null],
+    ['stewardx-markdown://local/w/a.png', null],
+    ['ftp://example.com', null],
+    ['about:blank', null],
+    ['', null],
+    ['not a url', null],
+    [42, null],
+    [null, null],
+  ])('%s → %s', (url, expected) => {
+    expect(previewLinkURL(url)).toBe(expected)
   })
 })

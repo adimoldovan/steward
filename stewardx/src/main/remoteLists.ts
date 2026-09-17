@@ -16,6 +16,7 @@ import {
   resolvedPullRequestsFilter,
   type Workspace,
 } from '../shared/workspace.ts'
+import { previewLinkURL } from './markdownResources.ts'
 import { httpsURL } from './worktreePullRequestActions.ts'
 
 const WORKSPACE_UNREADABLE = "Couldn't read this workspace's settings."
@@ -139,6 +140,11 @@ export function wireRemoteLists(wiring: RemoteListsWiring): void {
 
   wiring.on('external:openURL', (url) => {
     const target = httpsURL(url)
+    if (target !== null) wiring.openExternal(target).catch(() => undefined)
+  })
+
+  wiring.on('external:openPreviewLink', (url) => {
+    const target = previewLinkURL(url)
     if (target !== null) wiring.openExternal(target).catch(() => undefined)
   })
 }

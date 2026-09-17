@@ -307,6 +307,8 @@ const api = {
     openPullRequest: (workspaceID: string): void => ipcRenderer.send('external:openPullRequest', workspaceID),
     /** A row's or a browse link's URL. Main opens only `https:`. */
     openURL: (url: string): void => ipcRenderer.send('external:openURL', url),
+    /** A link clicked in the markdown preview. Main opens only `http:`, `https:` and `mailto:`. */
+    openPreviewLink: (url: string): void => ipcRenderer.send('external:openPreviewLink', url),
   },
   /** The Issues and Pull Requests panes. Main resolves the source, board, filter, path and remote prefix from the id alone. */
   remoteLists: {

@@ -30,6 +30,22 @@ export function markdownResourceHandler(
   }
 }
 
+const PREVIEW_LINK_SCHEMES = new Set(['http:', 'https:', 'mailto:'])
+
+/**
+ * The one gate for a link the preview sends to the system. Wider than `httpsURL` by `http:` and `mailto:`, which a
+ * README links to and which Steward opened; nothing else in the app goes through it.
+ */
+export function previewLinkURL(url: unknown): string | null {
+  if (typeof url !== 'string') return null
+  try {
+    const parsed = new URL(url)
+    return PREVIEW_LINK_SCHEMES.has(parsed.protocol) ? parsed.href : null
+  } catch {
+    return null
+  }
+}
+
 function notFound(): Response {
   return new Response(null, { status: 404 })
 }
