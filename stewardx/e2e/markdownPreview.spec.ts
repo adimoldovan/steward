@@ -2,6 +2,7 @@ import { test, expect, type ElectronApplication, type Locator, type Page } from 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { allowsRequest, PDF_VIEWER_ORIGIN } from '../src/main/markdownResources.ts'
 import { markdownResourceURL } from '../src/shared/markdownResourceURL.ts'
 import { clickMenuItem, launchApp, workspaceRow, type FixtureWorkspace } from './launchApp.ts'
 
@@ -134,21 +135,17 @@ async function stampFrame(window: Page, token: string): Promise<void> {
   expect(result, 'stamping the frame').toBe('stamped')
 }
 
-/**
- * A fixed wait is the assertion here: a refresh or navigation that was going to happen has had time to. The frame
- * must be the stamped element, still connected, still holding the stamped document, with no iframe added beyond
- * `addedFrames` since `watchAddedFrames` — so the view's recovery cannot pass for a denied navigation.
- */
-async function expectFrameStays(
-  window: Page,
-  marker: string,
-  when: string,
-  token: string,
-  addedFrames = 0,
-  options: { readonly soft?: boolean; readonly note?: () => Promise<string> } = {},
-): Promise<void> {
-  await window.waitForTimeout(2_000)
-  const state = await window.evaluate((selector) => {
+/** The frame as the stamp checks see it: count, element and document stamps, URL and text. */
+async function stampedFrameState(window: Page): Promise<{
+  readonly frames: number
+  readonly added: unknown
+  readonly connected?: boolean
+  readonly elementStamp?: unknown
+  readonly documentStamp?: unknown
+  readonly href?: string | null
+  readonly text?: string | null
+}> {
+  return await window.evaluate((selector) => {
     const frames = document.querySelectorAll<HTMLIFrameElement>(selector)
     const frame = frames[0]
     const store = window as unknown as Record<string, unknown>
@@ -174,38 +171,130 @@ async function expectFrameStays(
       added: store.__stewardxAddedFrames,
     }
   }, FRAME)
+}
+
+interface StayOptions {
+  readonly soft?: boolean
+  readonly note?: () => Promise<string>
+}
+
+/**
+ * A fixed wait is the assertion here: a refresh or navigation that was going to happen has had time to. The frame
+ * must be the stamped element, still connected, still holding the stamped document, with no iframe added beyond
+ * `addedFrames` since `watchAddedFrames` — so the view's recovery cannot pass for a denied navigation.
+ */
+async function expectFrameStays(
+  window: Page,
+  marker: string,
+  when: string,
+  token: string,
+  addedFrames = 0,
+  options: StayOptions = {},
+): Promise<void> {
+  await window.waitForTimeout(2_000)
+  const state = await stampedFrameState(window)
   const built = typeof state.added === 'number' && state.added > addedFrames
   const note = options.note === undefined ? '' : `; ${await options.note()}`
   const summary = `${when}: new frame built: ${built}; state ${JSON.stringify(state)}${note}`
   const check = options.soft === true ? expect.soft : expect
   check(state.frames, `${summary} — expected exactly one frame`).toBe(1)
   check(state.added, `${summary} — the view built a new frame, so the old one was lost or recovered`).toBe(addedFrames)
-  check('elementStamp' in state && state.elementStamp, `${summary} — the frame element was replaced`).toBe(token)
-  check('connected' in state && state.connected, `${summary} — the frame element is detached`).toBe(true)
-  check('documentStamp' in state && state.documentStamp, `${summary} — the frame holds a different document`).toBe(token)
-  check('href' in state && state.href, `${summary} — the frame left about:srcdoc`).toBe('about:srcdoc')
-  check('text' in state && (state.text ?? '').includes(marker), `${summary} — the frame no longer shows ${marker}`).toBe(true)
+  check(state.elementStamp, `${summary} — the frame element was replaced`).toBe(token)
+  check(state.connected, `${summary} — the frame element is detached`).toBe(true)
+  check(state.documentStamp, `${summary} — the frame holds a different document`).toBe(token)
+  check(state.href, `${summary} — the frame left about:srcdoc`).toBe('about:srcdoc')
+  check((state.text ?? '').includes(marker), `${summary} — the frame no longer shows ${marker}`).toBe(true)
 }
 
 /**
- * Records every `will-frame-navigate` main's window sees, beside the app's own handler. It only listens: it never
- * calls `preventDefault`, so the app's decision is unchanged. The record says whether main saw a navigation at all.
+ * The view's recovery, for a navigation main cannot refuse: the stamped frame is gone, exactly one new frame replaced
+ * it, and it shows the same document. The fixed wait after it settles catches a recovery that keeps churning.
  */
-async function recordFrameNavigations(app: ElectronApplication): Promise<void> {
-  await app.evaluate(({ BrowserWindow }) => {
-    const store = globalThis as { __stewardxFrameNavigations?: unknown[] }
-    store.__stewardxFrameNavigations = []
+async function expectFrameRecovers(window: Page, marker: string, when: string, token: string, options: StayOptions = {}): Promise<void> {
+  await eventually(
+    () => stampedFrameState(window),
+    (state) => state.added === 1 && state.href === 'about:srcdoc' && (state.text ?? '').includes(marker),
+    10_000,
+  )
+  await window.waitForTimeout(2_000)
+  const state = await stampedFrameState(window)
+  const note = options.note === undefined ? '' : `; ${await options.note()}`
+  const summary = `${when}: state ${JSON.stringify(state)}${note}`
+  const check = options.soft === true ? expect.soft : expect
+  check(state.frames, `${summary} — expected exactly one frame`).toBe(1)
+  check(state.added, `${summary} — expected exactly one recovered frame`).toBe(1)
+  check(state.elementStamp, `${summary} — the stamped frame is still there, so nothing was recovered`).not.toBe(token)
+  check(state.href, `${summary} — the recovered frame is not at about:srcdoc`).toBe('about:srcdoc')
+  check((state.text ?? '').includes(marker), `${summary} — the recovered frame does not show ${marker}`).toBe(true)
+}
+
+/**
+ * Records, in main, every navigation event of the window's `webContents` and every frame request the default
+ * session finished or failed. It only listens: nothing calls `preventDefault`, and `onCompleted`/`onErrorOccurred`
+ * are events of their own, so the app's single `onBeforeRequest` listener stays in place. A request that listener
+ * cancelled fails with `net::ERR_BLOCKED_BY_CLIENT`.
+ */
+async function recordNavigations(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ BrowserWindow, session }) => {
+    const events: unknown[] = []
     const win = BrowserWindow.getAllWindows()[0]!
-    win.webContents.on('will-frame-navigate', (event) => {
-      const details = event as unknown as { url: string; isMainFrame: boolean; frame?: { name?: string } | null }
-      store.__stewardxFrameNavigations!.push({ url: details.url, isMainFrame: details.isMainFrame, frameName: details.frame?.name ?? null })
+    const contents = win.webContents
+    ;(globalThis as { __stewardxNavigations?: unknown }).__stewardxNavigations = {
+      attachedTo: { id: contents.id, type: contents.getType(), url: contents.getURL() },
+      events,
+    }
+    contents.on('will-frame-navigate', (event) => {
+      events.push({ event: 'will-frame-navigate', url: event.url, isMainFrame: event.isMainFrame, frameName: event.frame?.name ?? null })
+    })
+    contents.on('did-start-navigation', (event) => {
+      events.push({ event: 'did-start-navigation', url: event.url, isMainFrame: event.isMainFrame, isSameDocument: event.isSameDocument })
+    })
+    contents.on('did-frame-navigate', (_event, url, httpResponseCode, _statusText, isMainFrame) => {
+      events.push({ event: 'did-frame-navigate', url, httpResponseCode, isMainFrame })
+    })
+    contents.on('did-fail-provisional-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      events.push({ event: 'did-fail-provisional-load', errorCode, errorDescription, validatedURL, isMainFrame })
+    })
+    contents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      events.push({ event: 'did-fail-load', errorCode, errorDescription, validatedURL, isMainFrame })
+    })
+    const frameRequest = (resourceType: string): boolean => resourceType === 'mainFrame' || resourceType === 'subFrame'
+    session.defaultSession.webRequest.onCompleted((details) => {
+      if (!frameRequest(details.resourceType)) return
+      events.push({ event: 'request-completed', resourceType: details.resourceType, url: details.url, webContentsId: details.webContentsId ?? null, statusCode: details.statusCode })
+    })
+    session.defaultSession.webRequest.onErrorOccurred((details) => {
+      if (!frameRequest(details.resourceType)) return
+      events.push({ event: 'request-failed', resourceType: details.resourceType, url: details.url, webContentsId: details.webContentsId ?? null, error: details.error })
     })
   })
 }
 
-async function frameNavigations(app: ElectronApplication): Promise<string> {
-  const seen = await app.evaluate(() => (globalThis as { __stewardxFrameNavigations?: unknown[] }).__stewardxFrameNavigations ?? 'not recording')
-  return `main's will-frame-navigate saw ${JSON.stringify(seen)}`
+/**
+ * Everything `recordNavigations` saw, and every `webContents` there is now. Each frame request also carries what the
+ * app's rule decides for it, computed here in the test process from the same pure function main calls.
+ */
+async function navigations(app: ElectronApplication): Promise<string> {
+  const seen = await app.evaluate(({ webContents }) => ({
+    record: (globalThis as { __stewardxNavigations?: { attachedTo: unknown; events: Array<Record<string, unknown>> } }).__stewardxNavigations ?? null,
+    all: webContents.getAllWebContents().map((contents) => ({ id: contents.id, type: contents.getType(), url: contents.getURL() })),
+  }))
+  if (seen.record === null) return `main is not recording navigations; all webContents ${JSON.stringify(seen.all)}`
+  const events = seen.record.events.map((entry) =>
+    typeof entry.resourceType === 'string' && typeof entry.url === 'string'
+      ? { ...entry, rule: allowsRequest(entry.resourceType, entry.url) ? 'allow' : 'cancel' }
+      : entry,
+  )
+  return `main's listeners attached to ${JSON.stringify(seen.record.attachedTo)}; all webContents ${JSON.stringify(seen.all)}; events ${JSON.stringify(events)}`
+}
+
+async function sendFrameTo(window: Page, url: string): Promise<void> {
+  await window.evaluate(
+    ({ selector, target }) => {
+      document.querySelector<HTMLIFrameElement>(selector)!.contentWindow!.location.href = target
+    },
+    { selector: FRAME, target: url },
+  )
 }
 
 async function turnPreviewOn(window: Page, marker: string): Promise<void> {
@@ -410,6 +499,7 @@ test('the preview renders a document that can do nothing but be looked at', asyn
   )
 
   try {
+    await recordNavigations(app)
     await stubOpenExternal(app)
     await openPinned(window, readme)
     await turnPreviewOn(window, 'README-MARKER')
@@ -532,7 +622,10 @@ test('the preview renders a document that can do nothing but be looked at', asyn
       { selector: FRAME, key: RAN, cssURL: cssTarget, brokenImage: markdownResourceURL(WORKSPACE.id, file('nothing-here.png'))! },
     )
     await settledImage(window, (candidate) => candidate.id === 'injected-onerror', 'injected-onerror')
-    await expectFrameStays(window, 'README-MARKER', 'an injected meta refresh', 'before-injection', 0, { soft: true })
+    await expectFrameStays(window, 'README-MARKER', 'an injected meta refresh', 'before-injection', 0, {
+      soft: true,
+      note: () => navigations(app),
+    })
     const injected = await payloadMarkers(window)
     expect.soft(injected, `an injected payload ran: ${JSON.stringify(injected)}`).toEqual({ parent: undefined, frame: undefined })
 
@@ -615,7 +708,7 @@ test('the preview renders a document that can do nothing but be looked at', asyn
     await clickInFrame(window, 'site link')
     const opened = await eventually(() => openedExternally(app), (urls) => urls.length > 0, 5_000)
     expect(opened, `shell.openExternal received ${JSON.stringify(opened)}`).toEqual(['https://example.invalid/'])
-    await expectFrameStays(window, 'README-MARKER', 'following an external link', 'before-external')
+    await expectFrameStays(window, 'README-MARKER', 'following an external link', 'before-external', 0, { note: () => navigations(app) })
     expect(await openedExternally(app), 'the external link was opened more than once').toEqual(['https://example.invalid/'])
 
     // An edit reaches the frame without moving its scroll position: the parent writes into it under script-src 'none'.
@@ -656,7 +749,7 @@ test('the preview renders a document that can do nothing but be looked at', asyn
   }
 })
 
-test('the preview frame never navigates: not by a meta refresh, and not by main alone', async () => {
+test('the preview frame never navigates to content: not by a meta refresh, and not when its parent sends it', async () => {
   const { app, window, workspaces, close } = await launchApp()
   const workspace = fixtureWorkspace(workspaces)
   const path = join(workspace.path, 'refresh.md')
@@ -673,7 +766,7 @@ test('the preview frame never navigates: not by a meta refresh, and not by main 
   )
 
   try {
-    await recordFrameNavigations(app)
+    await recordNavigations(app)
     await openPinned(window, path)
     // Counted from before the first render, so a refresh that got through and was recovered shows as a second frame.
     await watchAddedFrames(window)
@@ -683,7 +776,7 @@ test('the preview frame never navigates: not by a meta refresh, and not by main 
     await stampFrame(window, 'refresh')
     await expectFrameStays(window, 'REFRESH-MARKER', 'a document with meta refresh', 'refresh', 1, {
       soft: true,
-      note: () => frameNavigations(app),
+      note: () => navigations(app),
     })
 
     // An edit re-renders into the same document: the stamps survive and the new text shows.
@@ -691,33 +784,33 @@ test('the preview frame never navigates: not by a meta refresh, and not by main 
     await window.keyboard.press('Meta+ArrowDown')
     await window.keyboard.type(' EDITED-REFRESH')
     await expectFrameShows(window, 'EDITED-REFRESH', 'editing a document with meta refresh')
-    await expectFrameStays(window, 'EDITED-REFRESH', 'after an edit past the debounce', 'refresh', 1)
+    await expectFrameStays(window, 'EDITED-REFRESH', 'after an edit past the debounce', 'refresh', 1, { note: () => navigations(app) })
 
-    // Main's will-frame-navigate deny on its own: the parent drives the frame, so neither the rewrite nor the sandbox
-    // is in the way. Each case is soft, with its own stamps and count, so one run reports all of them; a case that
-    // escaped is recovered by the view, which leaves a frame for the next case to stamp.
+    // Main on its own: the parent drives the frame, so neither the rewrite nor the sandbox is in the way. The
+    // default session cancels the frame request before anything commits, so the stamped frame stays. Soft, so one
+    // run reports every case; a case that escaped is recovered by the view, which leaves a frame for the next case.
     // No blob: case. A blob the parent can mint is `blob:file:///…`, which the rule allows on purpose (the PDF
     // preview), and a blob of another origin cannot be minted here.
-    const attempts = [
-      ['https', 'https://example.invalid/'],
-      // No fetch directive covers an about: URL, and the parent is not sandboxed, so only main can refuse this one.
-      ['about', 'about:blank?stewardx-probe'],
-    ] as const
-    for (const [token, url] of attempts) {
-      await expectFrameShows(window, 'EDITED-REFRESH', `before sending the frame to ${url}`)
-      await watchAddedFrames(window)
-      await stampFrame(window, token)
-      await window.evaluate(
-        ({ selector, target }) => {
-          document.querySelector<HTMLIFrameElement>(selector)!.contentWindow!.location.href = target
-        },
-        { selector: FRAME, target: url },
-      )
-      await expectFrameStays(window, 'EDITED-REFRESH', `the parent sent the frame to ${url}`, token, 0, {
-        soft: true,
-        note: () => frameNavigations(app),
-      })
-    }
+    await expectFrameShows(window, 'EDITED-REFRESH', 'before sending the frame to https://example.invalid/')
+    await watchAddedFrames(window)
+    await stampFrame(window, 'https')
+    await sendFrameTo(window, 'https://example.invalid/')
+    await expectFrameStays(window, 'EDITED-REFRESH', 'the parent sent the frame to https://example.invalid/', 'https', 0, {
+      soft: true,
+      note: () => navigations(app),
+    })
+
+    // An about:blank navigation makes no request and raises no will-frame-navigate, so main never sees it and it
+    // commits. It carries nothing: no script (sandbox), no network, no text. What matters is that the view puts the
+    // document back.
+    await expectFrameShows(window, 'EDITED-REFRESH', 'before sending the frame to about:blank?stewardx-probe')
+    await watchAddedFrames(window)
+    await stampFrame(window, 'about')
+    await sendFrameTo(window, 'about:blank?stewardx-probe')
+    await expectFrameRecovers(window, 'EDITED-REFRESH', 'the parent sent the frame to about:blank?stewardx-probe', 'about', {
+      soft: true,
+      note: () => navigations(app),
+    })
   } finally {
     await close()
   }
@@ -865,10 +958,7 @@ test('the split drags from either edge of the divider, resets on a double-click,
   }
 })
 
-/**
- * A one-page 600×150 pt PDF with correct cross-reference offsets. Wide and short: fitted to the embed's width, the page
- * covers a small share of it, so a rendered page stays well under the white-share upper bound.
- */
+/** A one-page 600×150 pt PDF with correct cross-reference offsets. */
 function onePagePDF(): Buffer {
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
@@ -890,22 +980,22 @@ function onePagePDF(): Buffer {
 }
 
 /*
- * The frame-navigation rule allows `blob:file:///` for this. The signal is pixels: a rendered PDF page is white, and
- * nothing else the viewer column draws is — the app is dark and the PDF viewer's backdrop is grey — so a white area
- * inside the embed's box means the page itself was drawn. The subframe URLs go in the failure message.
+ * Main's frame request rule allows `blob:file:///` and Chromium's PDF viewer for this. The signal is main's frame tree:
+ * the embed's blob frame and the viewer frame inside it both exist. Pixels are no signal — the hidden test window does
+ * not paint the out-of-process plugin into `capturePage`.
  */
-test('the PDF preview still renders under the frame-navigation rule', async () => {
+test('the PDF preview still loads its viewer under the frame request rule', async () => {
   const { app, window, workspaces, close } = await launchApp()
   const workspace = fixtureWorkspace(workspaces)
   const path = join(workspace.path, 'page.pdf')
   writeFileSync(path, onePagePDF())
 
   try {
+    await recordNavigations(app)
     await workspaceRow(window, WORKSPACE.name).click()
     // Written after launch: wait for the tree to list it before clicking.
     await expect(treeRow(window, path), 'the file tree never listed page.pdf').toHaveCount(1)
     await treeRow(window, path).click()
-    const embed = window.locator('embed.viewer-pdf')
     const viewer = await eventually(
       () =>
         window.evaluate(() => {
@@ -921,31 +1011,15 @@ test('the PDF preview still renders under the frame-navigation rule', async () =
       15_000,
     )
     expect(viewer.embeds, `the PDF pane never mounted its embed; viewer ${JSON.stringify(viewer)}`).toBe(1)
-    const box = await embed.boundingBox()
-    if (box === null) throw new Error('the PDF embed has no box')
 
-    const probe = async (): Promise<{ whiteShare: number; frames: string[] }> =>
-      await app.evaluate(async ({ BrowserWindow }, rect) => {
-        const win = BrowserWindow.getAllWindows()[0]!
-        const image = await win.webContents.capturePage({
-          x: Math.round(rect.x),
-          y: Math.round(rect.y),
-          width: Math.max(1, Math.round(rect.width)),
-          height: Math.max(1, Math.round(rect.height)),
-        })
-        const bitmap = image.toBitmap()
-        let white = 0
-        for (let i = 0; i + 3 < bitmap.length; i += 4) {
-          if (bitmap[i]! >= 240 && bitmap[i + 1]! >= 240 && bitmap[i + 2]! >= 240) white++
-        }
-        return { whiteShare: white / Math.max(1, bitmap.length / 4), frames: win.webContents.mainFrame.framesInSubtree.map((frame) => frame.url) }
-      }, box)
-
-    // Bounded both ways: a page is white, and the viewer's toolbar and grey backdrop are not, so an embed that is white
-    // all over is a blank frame, not a rendered PDF.
-    const drawn = (result: { whiteShare: number }): boolean => result.whiteShare > 0.05 && result.whiteShare < 0.9
-    const last = await eventually(probe, drawn, 30_000)
-    expect(drawn(last), `the PDF page never drew inside the embed (white share must be in (0.05, 0.9)); last probe ${JSON.stringify(last)}`).toBe(true)
+    const frameURLs = async (): Promise<string[]> =>
+      await app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0]!.webContents.mainFrame.framesInSubtree.map((frame) => frame.url),
+      )
+    const loaded = (urls: string[]): boolean =>
+      urls.some((url) => url.startsWith('blob:file:///')) && urls.some((url) => url.startsWith(PDF_VIEWER_ORIGIN))
+    const urls = await eventually(frameURLs, loaded, 30_000)
+    expect(loaded(urls), `the PDF embed never held both its blob:file:/// frame and the viewer frame; frames ${JSON.stringify(urls)}; ${await navigations(app)}`).toBe(true)
   } finally {
     await close()
   }
