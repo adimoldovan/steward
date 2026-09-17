@@ -21,15 +21,7 @@ import { BROWSER_PARTITION } from '../shared/browserAddress.ts'
 import { MARKDOWN_SCHEME } from '../shared/markdownResourceURL.ts'
 import { allowsRequest, markdownResourceHandler } from './markdownResources.ts'
 import { showMessageBoxIn } from './dialog.ts'
-import {
-  asDirtyDocuments,
-  asSaveResult,
-  confirmUnsaved,
-  QuitGuard,
-  RENDERER_ANSWER_MS,
-  RendererRequests,
-  type UnsavedDeps,
-} from './quitGuard.ts'
+import { confirmUnsaved, QuitGuard, RendererRequests, unsavedIn } from './quitGuard.ts'
 
 // This file is bundled to CJS, where __dirname is native. esbuild.mjs defines only
 // `import.meta.url`, so the ESM spellings of this are not available to substitute.
@@ -88,23 +80,16 @@ sessions.onRunningChanged((running) => activeSet.onRunningChanged(new Set(runnin
 
 const rendererRequests = new RendererRequests(ipcMain)
 
-/** The window's renderer holds every buffer. With no window there is nothing unsaved to ask about. */
-function unsavedIn(window: BrowserWindow | undefined): UnsavedDeps {
-  const contents = window === undefined || window.isDestroyed() ? null : window.webContents
-  return {
-    dirtyDocuments: async () =>
-      contents === null
-        ? []
-        : asDirtyDocuments(await rendererRequests.request(contents, 'lifecycle:dirtyDocuments', null, RENDERER_ANSWER_MS)),
-    saveDocuments: async (documents) =>
-      contents === null ? null : asSaveResult(await rendererRequests.request(contents, 'lifecycle:saveDocuments', documents, null)),
-    ask: async (options) => (await showMessageBoxIn(dialog, window, options)).response,
-  }
-}
-
 const quitGuard = new QuitGuard({
   confirm: (purpose, window) =>
-    confirmUnsaved(unsavedIn(window instanceof BrowserWindow ? window : BrowserWindow.getAllWindows()[0]), purpose),
+    confirmUnsaved(
+      unsavedIn(
+        rendererRequests,
+        window instanceof BrowserWindow ? window : BrowserWindow.getAllWindows()[0],
+        async (parent, options) => (await showMessageBoxIn(dialog, parent, options)).response,
+      ),
+      purpose,
+    ),
   suspendSaving: () => activeSet.suspendSaving(),
   drain: () => sessions.drain(),
   quit: () => app.quit(),

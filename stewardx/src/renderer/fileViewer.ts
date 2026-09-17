@@ -302,6 +302,8 @@ export class FileViewerView implements View {
   private alertEl: HTMLElement | null = null
   /** Answers the conflict alert `saveDocuments` put up, so a switch or a dispose that takes it down cannot leave main waiting. */
   private answerConflict: ((choice: ConflictChoice) => void) | null = null
+  /** The name of every workspace a store was made for, for a conflict alert about one not on screen. */
+  private readonly workspaceNames = new Map<string, string>()
 
   private disposed = false
 
@@ -376,6 +378,7 @@ export class FileViewerView implements View {
    */
   show(workspace: Workspace | null): void {
     const id = workspace?.id ?? null
+    if (workspace !== null) this.workspaceNames.set(workspace.id, workspace.name)
     if (id === (this.workspace?.id ?? null)) {
       // A settings edit re-selects the same id with a new object: a changed Default URL still seeds an unloaded browser.
       this.workspace = workspace
@@ -552,11 +555,15 @@ export class FileViewerView implements View {
         if (outcome.outcome === 'denied') return { outcome: 'failed', reason: DENIED_REASON }
         return { outcome: 'written' }
       },
-      (document) => this.askConflict(document.path),
+      (document) =>
+        this.askConflict(
+          document.path,
+          document.workspaceID === this.workspace?.id ? undefined : this.workspaceNames.get(document.workspaceID),
+        ),
     )
   }
 
-  private askConflict(path: string): Promise<ConflictChoice> {
+  private askConflict(path: string, workspaceName: string | undefined): Promise<ConflictChoice> {
     const covered = this.alert
     return new Promise((resolve) => {
       const answer = (choice: ConflictChoice): void => {
@@ -570,7 +577,7 @@ export class FileViewerView implements View {
         overwrite: () => answer('overwrite'),
         keepDiskVersion: () => answer('keepDisk'),
         cancel: () => answer('cancel'),
-      })
+      }, workspaceName)
       this.render()
     })
   }

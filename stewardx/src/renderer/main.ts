@@ -76,6 +76,7 @@ window.stewardx.menu.on('menu:openSettings', () => sidebar.openSettingsForSelect
 // P9-R7: the quit guard in main asks about the buffers only the viewer holds.
 window.stewardx.lifecycle.onDirtyDocuments((ids) => columns.viewer.dirtyDocuments(ids))
 window.stewardx.lifecycle.onSaveDocuments((documents) => columns.viewer.saveDocuments(documents))
+window.stewardx.lifecycle.ready()
 
 let archivedWorktrees: ArchivedWorktreesView | null = null
 window.stewardx.menu.on('menu:showArchived', () => {

@@ -1,3 +1,4 @@
+import type { MessageBoxOptions } from 'electron'
 import { randomUUID } from 'node:crypto'
 import type { DirtyDocument, SaveDocumentsResult } from '../shared/unsavedChanges.ts'
 import {
@@ -13,6 +14,7 @@ import {
 export const RENDERER_ANSWER_MS = 5_000
 
 export const REPLY_CHANNEL = 'lifecycle:reply'
+export const READY_CHANNEL = 'lifecycle:ready'
 
 export type GuardPurpose = 'quit' | 'close'
 
@@ -129,11 +131,14 @@ interface ReplyChannel {
   on(channel: string, listener: (event: { sender: unknown }, ...args: unknown[]) => void): void
 }
 
+type GoneEvent = 'destroyed' | 'render-process-gone'
+const GONE_EVENTS: readonly GoneEvent[] = ['destroyed', 'render-process-gone']
+
 interface RendererContents {
   isDestroyed(): boolean
   send(channel: string, ...args: unknown[]): void
-  once(event: 'destroyed', listener: () => void): unknown
-  removeListener(event: 'destroyed', listener: () => void): unknown
+  once(event: GoneEvent, listener: () => void): unknown
+  removeListener(event: GoneEvent, listener: () => void): unknown
 }
 
 /**
@@ -143,8 +148,12 @@ interface RendererContents {
  */
 export class RendererRequests {
   private readonly pending = new Map<string, { sender: unknown; resolve: (value: unknown) => void }>()
+  private readonly ready = new WeakSet<object>()
 
   constructor(ipc: ReplyChannel) {
+    ipc.on(READY_CHANNEL, (event) => {
+      if (typeof event.sender === 'object' && event.sender !== null) this.ready.add(event.sender)
+    })
     ipc.on(REPLY_CHANNEL, (event, id, value) => {
       if (typeof id !== 'string') return
       const request = this.pending.get(id)
@@ -153,7 +162,15 @@ export class RendererRequests {
     })
   }
 
-  /** `null` on no answer within `timeoutMs` (never, when `null`), or when the window goes away first. */
+  /** Whether the renderer has registered its answers. One that has not yet cannot hold an unsaved buffer. */
+  isReady(contents: RendererContents): boolean {
+    return this.ready.has(contents)
+  }
+
+  /**
+   * `null` on no answer within `timeoutMs` (never, when `null`), or when the window or its renderer
+   * process goes away first — a crashed renderer does not destroy its `webContents`.
+   */
   request(contents: RendererContents, channel: string, arg: unknown, timeoutMs: number | null): Promise<unknown> {
     if (contents.isDestroyed()) return Promise.resolve(null)
     const id = randomUUID()
@@ -162,15 +179,45 @@ export class RendererRequests {
       const finish = (value: unknown): void => {
         if (!this.pending.delete(id)) return
         clearTimeout(timer)
-        contents.removeListener('destroyed', gone)
+        for (const name of GONE_EVENTS) contents.removeListener(name, gone)
         resolve(value)
       }
       const gone = (): void => finish(null)
       this.pending.set(id, { sender: contents, resolve: finish })
-      contents.once('destroyed', gone)
+      for (const name of GONE_EVENTS) contents.once(name, gone)
       if (timeoutMs !== null) timer = setTimeout(gone, timeoutMs)
       contents.send(channel, id, arg)
     })
+  }
+}
+
+interface RendererWindow {
+  isDestroyed(): boolean
+  readonly webContents: RendererContents
+}
+
+/**
+ * The window's renderer holds every buffer. No window, a destroyed one, or a renderer that is not
+ * ready yet has nothing unsaved. A prompt gets no parent once the window is gone.
+ */
+export function unsavedIn<W extends RendererWindow>(
+  requests: RendererRequests,
+  window: W | undefined,
+  show: (parent: W | undefined, options: MessageBoxOptions) => Promise<number>,
+): UnsavedDeps {
+  const live = (): W | undefined => (window === undefined || window.isDestroyed() ? undefined : window)
+  return {
+    dirtyDocuments: async () => {
+      const contents = live()?.webContents
+      if (contents === undefined || !requests.isReady(contents)) return []
+      return asDirtyDocuments(await requests.request(contents, 'lifecycle:dirtyDocuments', null, RENDERER_ANSWER_MS))
+    },
+    saveDocuments: async (documents) => {
+      const contents = live()?.webContents
+      if (contents === undefined) return null
+      return asSaveResult(await requests.request(contents, 'lifecycle:saveDocuments', documents, null))
+    },
+    ask: (options) => show(live(), options),
   }
 }
 

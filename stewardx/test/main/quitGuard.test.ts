@@ -7,6 +7,7 @@ import {
   QuitGuard,
   RendererRequests,
   RENDERER_ANSWER_MS,
+  unsavedIn,
   type QuitGuardDeps,
 } from '../../src/main/quitGuard.ts'
 import type { DirtyDocument } from '../../src/shared/unsavedChanges.ts'
@@ -241,19 +242,20 @@ describe('RendererRequests', () => {
   function wiring() {
     const listeners = new Map<string, Listener>()
     const ipc = { on: (channel: string, listener: Listener) => void listeners.set(channel, listener) }
-    const destroyed: Array<() => void> = []
+    /** The `destroyed` and `render-process-gone` listeners a request left on the window. */
+    const gone = new Map<string, Array<() => void>>()
     const sent: unknown[][] = []
     const contents = {
       isDestroyed: () => false,
       send: (...args: unknown[]) => void sent.push(args),
-      once: (_name: 'destroyed', listener: () => void) => void destroyed.push(listener),
-      removeListener: (_name: 'destroyed', listener: () => void) => {
-        const index = destroyed.indexOf(listener)
-        if (index >= 0) destroyed.splice(index, 1)
-      },
+      once: (name: 'destroyed' | 'render-process-gone', listener: () => void) =>
+        void gone.set(name, [...(gone.get(name) ?? []), listener]),
+      removeListener: (name: 'destroyed' | 'render-process-gone', listener: () => void) =>
+        void gone.set(name, (gone.get(name) ?? []).filter((candidate) => candidate !== listener)),
     }
+    const listening = () => [...gone.values()].flat().length
     const reply = (sender: unknown, id: unknown, value: unknown) => listeners.get('lifecycle:reply')?.({ sender }, id, value)
-    return { requests: new RendererRequests(ipc), contents, sent, destroyed, reply }
+    return { requests: new RendererRequests(ipc), contents, sent, gone, listening, reply }
   }
 
   it('resolves with the reply that carries its id, from the window it asked', async () => {
@@ -265,7 +267,7 @@ describe('RendererRequests', () => {
     w.reply(w.contents, 'another-id', ['wrong id'])
     w.reply(w.contents, id, ['right'])
     expect(await pending).toEqual(['right'])
-    expect(w.destroyed).toEqual([])
+    expect(w.listening()).toBe(0)
   })
 
   it('resolves null when no answer comes in time', async () => {
@@ -280,8 +282,9 @@ describe('RendererRequests', () => {
   it('resolves null when the window goes away first, and at once for one already gone', async () => {
     const w = wiring()
     const pending = w.requests.request(w.contents, 'lifecycle:saveDocuments', [], null)
-    w.destroyed[0]!()
+    w.gone.get('destroyed')![0]!()
     expect(await pending).toBeNull()
+    expect(w.listening()).toBe(0)
 
     const gone = { ...w.contents, isDestroyed: () => true }
     expect(await w.requests.request(gone, 'lifecycle:saveDocuments', [], null)).toBeNull()
@@ -310,5 +313,87 @@ describe('the renderer’s answers', () => {
     expect(asSaveResult({ cancelled: 'no', failed: [] })).toBeNull()
     expect(asSaveResult({ cancelled: false, failed: [{ name: 'a' }] })).toBeNull()
     expect(asSaveResult(null)).toBeNull()
+  })
+})
+
+describe('RendererRequests, M1 and M2', () => {
+  type Listener = (event: { sender: unknown }, ...args: unknown[]) => void
+
+  function wiring() {
+    const listeners = new Map<string, Listener>()
+    const gone = new Map<string, () => void>()
+    const contents = {
+      isDestroyed: () => false,
+      send: () => {},
+      once: (name: 'destroyed' | 'render-process-gone', listener: () => void) => void gone.set(name, listener),
+      removeListener: () => {},
+    }
+    const requests = new RendererRequests({ on: (channel: string, listener: Listener) => void listeners.set(channel, listener) })
+    return { requests, contents, gone, ready: (sender: unknown) => listeners.get('lifecycle:ready')?.({ sender }) }
+  }
+
+  it('ends a pending request when the renderer process goes away, which does not destroy the webContents', async () => {
+    const w = wiring()
+    const pending = w.requests.request(w.contents, 'lifecycle:saveDocuments', [], null)
+    w.gone.get('render-process-gone')!()
+    expect(await pending).toBeNull()
+  })
+
+  it('knows a renderer only once it said it is ready', () => {
+    const w = wiring()
+    expect(w.requests.isReady(w.contents)).toBe(false)
+    w.ready({})
+    expect(w.requests.isReady(w.contents)).toBe(false)
+    w.ready(w.contents)
+    expect(w.requests.isReady(w.contents)).toBe(true)
+  })
+})
+
+describe('unsavedIn', () => {
+  type Listener = (event: { sender: unknown }, ...args: unknown[]) => void
+
+  function wiring(destroyed = false) {
+    const listeners = new Map<string, Listener>()
+    const sent: unknown[][] = []
+    const contents = {
+      isDestroyed: () => false,
+      send: (...args: unknown[]) => void sent.push(args),
+      once: () => {},
+      removeListener: () => {},
+    }
+    const window = { destroyed, isDestroyed() { return this.destroyed }, webContents: contents }
+    const requests = new RendererRequests({ on: (channel: string, listener: Listener) => void listeners.set(channel, listener) })
+    const parents: unknown[] = []
+    const show = async (parent: typeof window | undefined) => (parents.push(parent), 1)
+    return { requests, window, sent, parents, show, ready: () => listeners.get('lifecycle:ready')?.({ sender: contents }) }
+  }
+
+  it('reports nothing unsaved for a renderer that has not said it is ready, without asking it', async () => {
+    const w = wiring()
+    expect(await unsavedIn(w.requests, w.window, w.show).dirtyDocuments()).toEqual([])
+    expect(w.sent).toEqual([])
+  })
+
+  it('asks a ready renderer', async () => {
+    const w = wiring()
+    w.ready()
+    void unsavedIn(w.requests, w.window, w.show).dirtyDocuments()
+    expect(w.sent.map((args) => args[0])).toEqual(['lifecycle:dirtyDocuments'])
+  })
+
+  it('reports nothing unsaved with no window, or a destroyed one', async () => {
+    const w = wiring(true)
+    w.ready()
+    expect(await unsavedIn(w.requests, w.window, w.show).dirtyDocuments()).toEqual([])
+    expect(await unsavedIn(w.requests, undefined, w.show).dirtyDocuments()).toEqual([])
+  })
+
+  it('shows the prompt with no parent once the window is destroyed', async () => {
+    const w = wiring()
+    const deps = unsavedIn(w.requests, w.window, w.show)
+    await deps.ask({ message: 'first' })
+    w.window.destroyed = true
+    await deps.ask({ message: 'second' })
+    expect(w.parents).toEqual([w.window, undefined])
   })
 })

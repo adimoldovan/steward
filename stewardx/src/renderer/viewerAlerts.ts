@@ -29,9 +29,11 @@ export const DENIED_REASON = 'The file is outside this workspace’s folder.'
 export function saveConflictAlert(
   path: string,
   actions: { readonly overwrite: () => void; readonly keepDiskVersion: () => void; readonly cancel: () => void },
+  /** Set when the file belongs to a workspace other than the one on screen, as a quit's Save All can ask. */
+  workspaceName?: string,
 ): AlertSpec {
   return {
-    title: `“${displayName(path)}” changed on disk`,
+    title: `“${displayName(path)}”${workspaceName === undefined ? '' : ` in “${workspaceName}”`} changed on disk`,
     message:
       'Its contents changed since you started editing. Overwriting replaces those changes with your version; keeping the disk version discards your edits and loads the version on disk.',
     buttons: [

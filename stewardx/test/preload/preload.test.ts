@@ -183,6 +183,7 @@ const sendCases: ReadonlyArray<[string, string, () => void]> = [
   ['uiState.setColumnRatios', 'uiState:setColumnRatios', () => api.uiState.setColumnRatios('w', { tree: 0.3, viewer: 0.7 })],
   ['uiState.setOpenFiles', 'uiState:setOpenFiles', () => api.uiState.setOpenFiles('w', { openFiles: [], activeURL: null })],
   ['terminals.detach', 'terminals:detach', () => api.terminals.detach('key')],
+  ['lifecycle.ready', 'lifecycle:ready', () => api.lifecycle.ready()],
   ['terminals.write', 'terminals:write', () => api.terminals.write('key', 'data')],
   ['terminals.writeBinary', 'terminals:writeBinary', () => api.terminals.writeBinary('key', 'data')],
   ['terminals.resize', 'terminals:resize', () => api.terminals.resize('key', 80, 24)],

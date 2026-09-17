@@ -50,6 +50,8 @@ interface Harness {
   menu: Map<string, (checked: boolean) => void>
   /** The two lifecycle handlers main.ts registers, so a test can ask them what main would. */
   lifecycle: {
+    /** How many lifecycle handlers were registered when the renderer said it was ready, or null before it did. */
+    readyAfter?: number | null
     dirtyDocuments?: Parameters<StewardXApi['lifecycle']['onDirtyDocuments']>[0]
     saveDocuments?: Parameters<StewardXApi['lifecycle']['onSaveDocuments']>[0]
   }
@@ -179,6 +181,9 @@ function stubApi(ws: Workspace): StewardXApi {
     lifecycle: {
       onDirtyDocuments: (cb) => ((harness.lifecycle.dirtyDocuments = cb), () => {}),
       onSaveDocuments: (cb) => ((harness.lifecycle.saveDocuments = cb), () => {}),
+      ready: () => {
+        harness.lifecycle.readyAfter = [harness.lifecycle.dirtyDocuments, harness.lifecycle.saveDocuments].filter(Boolean).length
+      },
     },
     activity: {
       entries: () => Promise.resolve([]),
@@ -234,6 +239,13 @@ describe('main.ts wiring', () => {
 
     expect(harness.lifecycle.dirtyDocuments?.(null)).toEqual([])
     expect(await harness.lifecycle.saveDocuments?.([])).toEqual({ cancelled: false, failed: [] })
+  }, 20_000)
+
+  // M2: main counts a renderer that has not said ready as holding nothing, so the signal must follow both handlers.
+  it('tells main it is ready once both lifecycle handlers are registered', async () => {
+    await boot(workspace([]))
+
+    expect(harness.lifecycle.readyAfter).toBe(2)
   }, 20_000)
 
   // MUTATION: reverting the ⌘K listener to `!event.metaKey || event.key.toLowerCase() !== 'k'`

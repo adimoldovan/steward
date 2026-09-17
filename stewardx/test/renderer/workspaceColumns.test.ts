@@ -292,7 +292,7 @@ function stubApi(stubs: Stubs): StewardXApi {
       onRefresh: () => () => {},
     },
     linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null) },
-    lifecycle: { onDirtyDocuments: () => () => {}, onSaveDocuments: () => () => {} },
+    lifecycle: { onDirtyDocuments: () => () => {}, onSaveDocuments: () => () => {}, ready: () => {} },
     activity: {
       entries: () => Promise.resolve([]),
       onRefresh: () => () => {},

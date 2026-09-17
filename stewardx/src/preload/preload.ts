@@ -363,6 +363,8 @@ const api = {
       answering('lifecycle:dirtyDocuments', cb),
     onSaveDocuments: (cb: (documents: DirtyDocument[]) => Promise<SaveDocumentsResult>): (() => void) =>
       answering('lifecycle:saveDocuments', cb),
+    /** After both handlers are registered: until then main counts this renderer as holding nothing unsaved. */
+    ready: (): void => ipcRenderer.send('lifecycle:ready'),
   },
   /** The Activity pane (task 11): a read-only, in-memory log of every git command StewardX ran. */
   activity: {

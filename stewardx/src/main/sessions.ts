@@ -261,6 +261,7 @@ export class SessionManager {
   /**
    * P9-R5: kills every pty and resolves once each exit has reached JavaScript, or after `timeoutMs`.
    * A pty exit that lands while Node tears down aborts the app, so after this nothing spawns again.
+   * One-way: nothing undoes it, so a quit cancelled after the drain leaves every terminal dead.
    */
   async drain(timeoutMs = DRAIN_TIMEOUT_MS): Promise<void> {
     this.drained = true
