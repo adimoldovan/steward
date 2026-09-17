@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Two dependency budgets** (see the spec). **Shipped: five, and it stays five** — `monaco-editor`, `@xterm/xterm`, `@xterm/addon-fit`, `node-pty`, `@vscode/codicons`, plus `markdown-it` in Phase 8. A sixth needs an argument in the phase plan that wants it. **Build and test: not rationed** — `electron`, `typescript`, `esbuild`, `vitest`, `happy-dom`, `@playwright/test`, plus `@electron/rebuild` in Phase 2 and `electron-builder` in Phase 11.
+- **Two dependency budgets** (see the spec). **Shipped: seven** — `monaco-editor`, `@xterm/xterm`, `@xterm/addon-fit`, `node-pty`, `@vscode/codicons`, plus `markdown-it` and `markdown-it-footnote` in Phase 8 (P8-R4). An eighth needs an argument in the phase plan that wants it. **Build and test: not rationed** — `electron`, `typescript`, `esbuild`, `vitest`, `happy-dom`, `@playwright/test`, plus `@electron/rebuild` in Phase 2 and `electron-builder` in Phase 11.
 - **No UI framework.** Hand-written DOM through the 25-line `h()` helper in `src/renderer/dom.ts`. No React, no virtual DOM, no component library. This is a *shipped* rejection; it says nothing about test tooling.
 - **Every phase merges with its unit tests.** A phase whose acceptance criterion is a behaviour, not a value, also owes a Playwright test for that behaviour.
 - **`npm test` is Vitest and must stay safe to run unattended.** `npm run test:e2e` launches the real app window — agents do not run it unprompted, for the reason `StewardUITests` is a separate scheme.
@@ -875,5 +875,5 @@ failure. Phase 7 already owns the pull-request detection the second tab is seede
 - **Coverage.** Every directory under `Steward/` appears in exactly one phase. `Steward/Assets.xcassets` is replaced by StewardX's own icon in Phase 0 and 11. `Tools/GenerateAppIcon.swift` has no counterpart and is dropped.
 - **Ordering.** Phase 2 before Phase 3 is deliberate: terminals alone make the app usable, and a rewrite that is not usable early does not get finished.
 - **The one-way door.** Phase 5 forks the config. Before it, going back to Steward costs nothing. After it, the two configs drift. Do not merge Phase 5 until Phases 1 to 4 have been used for real work for a week.
-- **The shipped budget holds.** Phase 0 ships 1 package, Phase 2 adds 3, Phase 3 adds 1, Phase 8 adds `markdown-it` — five, then six. Every other phase adds none. Test and build tooling is counted separately and not rationed; Phase 2 adds `@electron/rebuild` to it.
+- **The shipped budget holds.** Phase 0 ships 1 package, Phase 2 adds 3, Phase 3 adds 1, Phase 8 adds `markdown-it` and `markdown-it-footnote` — five, then seven. Every other phase adds none. Test and build tooling is counted separately and not rationed; Phase 2 adds `@electron/rebuild` to it.
 - **The two faults that justify the rewrite are both proven by an end-to-end test**, in Phase 2 (terminal mouse) and Phase 3 (issue #69). Neither phase merges on a hand-wave. Phase 4 adds the third of Steward's editor workarounds to that list: folding, proven in the diff pane's own gutter.
