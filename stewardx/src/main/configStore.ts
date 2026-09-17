@@ -244,11 +244,16 @@ async function readRatio(file: string): Promise<number> {
   }
 }
 
+/** Writes land in the order they were asked for: two concurrent `writeFile`s on one file can finish either way round. */
+const ratioQueue = new SerialQueue()
+
 async function writeRatio(file: string, ratio: number): Promise<void> {
   if (!isRatio(ratio)) return
-  const dir = configDir()
-  await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, file), JSON.stringify(ratio), 'utf8')
+  await ratioQueue.run(async () => {
+    const dir = configDir()
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, file), JSON.stringify(ratio), 'utf8')
+  })
 }
 
 /** One global number, not one per workspace: two terminal panes only ever want one remembered ratio. */

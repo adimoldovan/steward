@@ -200,6 +200,34 @@ describe('SplitterView', () => {
     expect(onCommit.mock.calls).toEqual([[topFraction(splitter)]])
   })
 
+  it('commits nothing for a press that moves nothing, so a double-click writes only its reset', () => {
+    const onCommit = vi.fn()
+    const splitter = mount(0.3, onCommit, HEIGHT, { resetRatio: 0.5 })
+    const el = divider(splitter)
+    for (let press = 0; press < 2; press++) {
+      el.dispatchEvent(new PointerEvent('pointerdown', { clientY: 180, pointerId: 1, bubbles: true }))
+      el.dispatchEvent(new PointerEvent('pointerup', { clientY: 180, pointerId: 1, bubbles: true }))
+    }
+    expect(onCommit).not.toHaveBeenCalled()
+    el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    expect(onCommit.mock.calls).toEqual([[0.5]])
+  })
+
+  it('neither moves nor commits when the container cannot hold both minimums with room to spare', () => {
+    // 120 + 120 + the divider: both minimums fit exactly, so there is nowhere to drag to.
+    for (const height of [200, 246]) {
+      const onCommit = vi.fn()
+      const splitter = mount(0.3, onCommit, height)
+      expect(splitter.el.style.gridTemplateRows).toBe('0.5fr 6px 0.5fr')
+      drag(splitter, height / 2, 10)
+      expect(splitter.el.style.gridTemplateRows, `at ${height}px`).toBe('0.5fr 6px 0.5fr')
+      expect(onCommit, `at ${height}px`).not.toHaveBeenCalled()
+      resizeTo(splitter, HEIGHT)
+      expect(topFraction(splitter), `the stored ratio survived at ${height}px`).toBe(0.3)
+      splitter.dispose()
+    }
+  })
+
   it('ignores pointer movement that is not part of a drag', () => {
     const splitter = mount(0.5)
     divider(splitter).dispatchEvent(new PointerEvent('pointermove', { clientY: 100, pointerId: 1, bubbles: true }))

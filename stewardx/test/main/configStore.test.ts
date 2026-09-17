@@ -592,6 +592,13 @@ describe('the markdown preview ratio', () => {
     expect(JSON.parse(await readFile(join(stewardxDir, 'markdown-preview-ratio.json'), 'utf8'))).toBe(0.7)
   })
 
+  it('keeps the last of many writes asked for at once', async () => {
+    const ratios: number[] = Array.from({ length: 40 }, (_, i) => (i % 2 === 0 ? 0.25 : 0.123456789012345))
+    ratios.push(0.5)
+    await Promise.all(ratios.map((ratio) => writeMarkdownPreviewRatio(ratio)))
+    expect(await readMarkdownPreviewRatio()).toBe(0.5)
+  })
+
   it('ignores a ratio that is not a fraction of the pane', async () => {
     await writeMarkdownPreviewRatio(0.7)
     for (const bad of [0, 1, -0.2, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) await writeMarkdownPreviewRatio(bad)

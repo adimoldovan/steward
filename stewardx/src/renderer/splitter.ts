@@ -50,6 +50,8 @@ export class SplitterView implements View {
   /** What the user asked for. What is applied is this, clamped to the size of the moment. */
   private ratio: number
   private dragging = false
+  /** The ratio at pointer-down, so a press that moves nothing commits nothing. */
+  private dragStartRatio = 0
 
   constructor(
     start: HTMLElement,
@@ -94,6 +96,7 @@ export class SplitterView implements View {
 
   private readonly onPointerDown = (event: PointerEvent): void => {
     this.dragging = true
+    this.dragStartRatio = this.ratio
     this.divider.setPointerCapture(event.pointerId)
     event.preventDefault()
   }
@@ -102,7 +105,8 @@ export class SplitterView implements View {
     if (!this.dragging) return
     const rect = this.el.getBoundingClientRect()
     const size = this.axis === 'columns' ? rect.width : rect.height
-    if (size === 0) return
+    // Too narrow for both minimums: the split shows an even fallback, and a nudge must not move it or store it.
+    if (!this.resizable(size)) return
     const pointer = this.axis === 'columns' ? event.clientX - rect.left : event.clientY - rect.top
     const startSize = pointer - DIVIDER_PX / 2
     this.ratio = this.clamp(startSize / (size - DIVIDER_PX), size)
@@ -113,7 +117,16 @@ export class SplitterView implements View {
     if (!this.dragging) return
     this.dragging = false
     this.divider.releasePointerCapture(event.pointerId)
-    this.onCommit(this.ratio)
+    if (this.ratio !== this.dragStartRatio) this.onCommit(this.ratio)
+  }
+
+  private size(): number {
+    const rect = this.el.getBoundingClientRect()
+    return this.axis === 'columns' ? rect.width : rect.height
+  }
+
+  private resizable(size: number): boolean {
+    return size - DIVIDER_PX > this.minStart + this.minEnd
   }
 
   private clamp(ratio: number, size: number): number {
@@ -121,9 +134,7 @@ export class SplitterView implements View {
   }
 
   private apply(): void {
-    const rect = this.el.getBoundingClientRect()
-    const size = this.axis === 'columns' ? rect.width : rect.height
-    const template = tracksTemplate(this.clamp(this.ratio, size))
+    const template = tracksTemplate(this.clamp(this.ratio, this.size()))
     if (this.axis === 'columns') this.el.style.gridTemplateColumns = template
     else this.el.style.gridTemplateRows = template
   }
