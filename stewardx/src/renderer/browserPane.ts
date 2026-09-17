@@ -30,13 +30,15 @@ interface WebviewElement extends HTMLElement {
 }
 
 /**
- * The production guest: a `<webview>` on the browser partition. Main forces the partition and the
- * hardened preferences whatever these attributes say (P7-R16); they are set so the request matches.
+ * The production guest: a `<webview>` on the browser partition. Main forces the hardened preferences
+ * whatever these attributes say, and refuses the attach outright for any other partition (P7-R16).
  * Before `dom-ready` a load is an attribute write, which is also what the attach reads.
  */
 export class WebviewGuest implements BrowserGuest {
   readonly el = document.createElement('webview') as WebviewElement
   private ready = false
+  /** A user agent chosen before `dom-ready`: the attribute is read only at attach, so it is applied once ready. */
+  private pendingUserAgent: string | null | undefined = undefined
 
   constructor(events: GuestEvents) {
     this.el.className = 'browser-pane__webview'
@@ -48,6 +50,11 @@ export class WebviewGuest implements BrowserGuest {
       this.el.addEventListener(name, (event) => handler(event as unknown as Record<string, unknown>))
     on('dom-ready', () => {
       this.ready = true
+      const pending = this.pendingUserAgent
+      if (pending === undefined) return
+      this.pendingUserAgent = undefined
+      this.el.setUserAgent(pending ?? navigator.userAgent)
+      this.el.reload()
     })
     on('did-start-navigation', (event) => {
       if (event.isMainFrame === true && event.isInPlace !== true) events.didStartNavigation()
@@ -98,8 +105,12 @@ export class WebviewGuest implements BrowserGuest {
 
   /** `null` is the session's own user agent, which is the embedder's. */
   setUserAgent(userAgent: string | null): void {
-    if (this.ready) this.el.setUserAgent(userAgent ?? navigator.userAgent)
-    else if (userAgent === null) this.el.removeAttribute('useragent')
+    if (this.ready) {
+      this.el.setUserAgent(userAgent ?? navigator.userAgent)
+      return
+    }
+    this.pendingUserAgent = userAgent
+    if (userAgent === null) this.el.removeAttribute('useragent')
     else this.el.setAttribute('useragent', userAgent)
   }
 }

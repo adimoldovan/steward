@@ -16,3 +16,5 @@ export type MenuChannel =
   | 'menu:openSettings'
   | 'menu:reimportFromSteward'
   | 'menu:showArchived'
+  /** Not a menu item: main forwards ⌘L from a browser guest, which would otherwise swallow it. */
+  | 'menu:focusAddressBar'

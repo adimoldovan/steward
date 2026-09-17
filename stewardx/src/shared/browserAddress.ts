@@ -43,8 +43,8 @@ export function normalizedURL(raw: string): string | null {
   } catch {
     return null
   }
+  // No hostname check: the URL parser already refuses an http(s) URL without a host.
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
-  if (url.hostname === '') return null
   return url.href
 }
 

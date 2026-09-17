@@ -13,6 +13,8 @@ import type { DirectoryEntry, WatchSignal } from '../../src/shared/fileSystem.ts
 import type { MenuChannel } from '../../src/shared/menu.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../../src/shared/gitStatus.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
+import type { BrowserGuest, GuestEvents } from '../../src/renderer/browserController.ts'
+import { fakeGuests } from '../helpers/fakeGuest.ts'
 
 const WIDTH = 1600
 /** Every store `mount` builds, disposed in `afterEach` regardless of whether the test disposed its view. */
@@ -337,6 +339,7 @@ function mount(
   shown: Array<string | null> = [],
   buffers = new Map<string, FakeBuffer>(),
   created: string[] = [],
+  createGuest?: (events: GuestEvents) => BrowserGuest,
 ): WorkspaceColumnsView {
   const gitRepos = new GitRepoIDStore()
   gitRepoStores.push(gitRepos)
@@ -351,6 +354,7 @@ function mount(
         created.push(path)
         return buffer
       },
+      createGuest,
     },
     gitRepos,
   })
@@ -1107,6 +1111,27 @@ describe('the remote-list row under the viewer', () => {
     view.show(target)
     expect(rowShown(view)).toBe(true)
     expect(stubs.issuesCalls).toEqual(['a'])
+    view.dispose()
+  })
+})
+
+describe('the Browser view’s Default URL', () => {
+  it('reaches the viewer on a re-selection, seeding an unloaded Browser and never replacing a loaded one', async () => {
+    const stubs = makeStubs()
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const { guests, create } = fakeGuests()
+    const view = mount(stubs, [], new Map(), [], create)
+    const target = workspace('a', '/a')
+    view.show(target)
+    await tick()
+
+    view.show({ ...target, browserURL: 'http://localhost:5173' })
+    view.viewer.showSpecial('browser')
+    expect(guests[0]!.calls).toEqual(['load http://localhost:5173/'])
+
+    view.show({ ...target, browserURL: 'http://localhost:9999' })
+    expect(view.viewer.browserSession('a').browser.controller.urlString).toBe('http://localhost:5173')
+    expect(guests[0]!.calls).toHaveLength(1)
     view.dispose()
   })
 })

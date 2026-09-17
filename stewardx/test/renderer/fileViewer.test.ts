@@ -2022,6 +2022,49 @@ describe('FileViewerView Browser and Pull Request views', () => {
     expect(controller.addressError).toBeNull()
   })
 
+  it('does not save a dirty file on ⌘S while a special view covers it', async () => {
+    const { h } = withBrowser({ reads: { '/root/a.ts': { kind: 'text', text: 'one' } } })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    edit(h, 'one\ntwo')
+    h.view.showSpecial('browser')
+
+    h.fire('menu:save')
+    await tick()
+    expect(h.saves).toEqual([])
+    expect(h.view.el.querySelector('.tab__dot')).not.toBeNull()
+  })
+
+  it('takes ⌘L only with ⌘ alone, not a plain l or ⌘ with another modifier', async () => {
+    const { h } = withBrowser()
+    h.view.show({ ...workspace(), browserURL: 'http://localhost:3000' })
+    h.view.showSpecial('browser')
+    const input = shownPane(h.view)!.querySelector('.browser-pane__address') as HTMLInputElement
+    for (const modifiers of [{}, { metaKey: true, ctrlKey: true }, { metaKey: true, altKey: true }, { metaKey: true, shiftKey: true }]) {
+      const event = new KeyboardEvent('keydown', { key: 'l', bubbles: true, cancelable: true, ...modifiers })
+      document.dispatchEvent(event)
+      expect(event.defaultPrevented, JSON.stringify(modifiers)).toBe(false)
+      expect(document.activeElement, JSON.stringify(modifiers)).not.toBe(input)
+    }
+  })
+
+  it('focuses the address bar when main forwards ⌘L from inside the guest, only while a special view shows', async () => {
+    const { h } = withBrowser({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } } })
+    h.view.show({ ...workspace(), browserURL: 'http://localhost:3000' })
+    h.view.showSpecial('browser')
+    const input = shownPane(h.view)!.querySelector('.browser-pane__address') as HTMLInputElement
+
+    h.fire('menu:focusAddressBar')
+    expect(document.activeElement).toBe(input)
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length])
+
+    input.blur()
+    h.view.open('/root/a.ts')
+    h.fire('menu:focusAddressBar')
+    expect(document.activeElement).not.toBe(input)
+  })
+
   it('⌘L focuses the address bar with its text selected, and a second press re-selects', async () => {
     const { h } = withBrowser()
     h.view.show({ ...workspace(), browserURL: 'http://localhost:3000' })

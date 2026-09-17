@@ -1,11 +1,12 @@
 import { test, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { launchApp, workspaceRow } from './launchApp.ts'
 
 const MARKER = 'STEWARDX-BROWSER-PAGE'
 /** Pure blue, so a pixel read over the guest can tell the page from anything the embedder draws. */
-const PAGE = `<!doctype html><html><body style="margin:0;background:rgb(0,0,255);height:100vh"><p style="color:rgb(0,0,255)">${MARKER}</p></body></html>`
+const PAGE = `<!doctype html><html><body style="margin:0;background:rgb(0,0,255);height:100vh"><p style="color:rgb(0,0,255)">${MARKER}</p><script>window.keys = []; addEventListener('keydown', (event) => window.keys.push(event.key))</script></body></html>`
 
 function listen(server: Server): Promise<number> {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)))
@@ -69,6 +70,48 @@ test('the Browser view loads a local page in a locked-down guest, under DOM over
 
     expect(await inGuest(app, 'typeof require')).toBe('undefined')
     expect(await inGuest(app, 'typeof process')).toBe('undefined')
+    // The browser partition's session denies permission checks, which Electron otherwise grants.
+    expect(await inGuest(app, "navigator.permissions.query({ name: 'geolocation' }).then((status) => status.state)")).toBe('denied')
+
+    // ⌘L typed into a focused page reaches the address bar through main, and never the page.
+    await visiblePane(window).locator('webview').click()
+    await app.evaluate(({ webContents }) => {
+      const guest = webContents.getAllWebContents().find((contents) => contents.getType() === 'webview')!
+      guest.focus()
+      guest.sendInputEvent({ type: 'keyDown', keyCode: 'l', modifiers: ['meta'] })
+      guest.sendInputEvent({ type: 'char', keyCode: 'l', modifiers: ['meta'] })
+      guest.sendInputEvent({ type: 'keyUp', keyCode: 'l', modifiers: ['meta'] })
+    })
+    await expect
+      .poll(() => window.evaluate(() => document.activeElement?.classList.contains('browser-pane__address') === true))
+      .toBe(true)
+    expect(
+      await window.evaluate(() => {
+        const input = document.activeElement as HTMLInputElement
+        return [input.selectionStart, input.selectionEnd, input.value.length]
+      }),
+    ).toEqual([0, `http://127.0.0.1:${port}/`.length, `http://127.0.0.1:${port}/`.length])
+    expect(await inGuest(app, 'window.keys')).toEqual([])
+
+    // A popup opens no window and loads in place.
+    await inGuest(app, "window.open('/popup'); 'opened'")
+    await expect.poll(() => inGuest(app, 'location.href'), { timeout: 20_000 }).toBe(`http://127.0.0.1:${port}/popup`)
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1)
+    await go(window, `127.0.0.1:${port}`)
+    await expect.poll(() => inGuest(app, 'location.href'), { timeout: 20_000 }).toBe(`http://127.0.0.1:${port}/`)
+
+    // main refuses file: whatever starts the load — here the guest's own loadURL, past the renderer's normaliser.
+    const hosts = readFileSync('/etc/hosts', 'utf8')
+    const hostsLine = hosts.split('\n').find((line) => /^\s*\d/.test(line))!.trim()
+    await app.evaluate(async ({ webContents }) => {
+      const guest = webContents.getAllWebContents().find((contents) => contents.getType() === 'webview')!
+      await guest.loadURL('file:///etc/hosts').catch(() => undefined)
+      while (guest.isLoading()) await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    const afterFile = String(await inGuest(app, "document.body ? document.body.innerText : ''"))
+    expect(afterFile).not.toContain(hostsLine)
+    await go(window, `127.0.0.1:${port}`)
+    await expect.poll(() => inGuest(app, 'location.href'), { timeout: 20_000 }).toBe(`http://127.0.0.1:${port}/`)
 
     // A DOM overlay over the guest: the viewport menu drops down over the page.
     const webview = visiblePane(window).locator('webview')

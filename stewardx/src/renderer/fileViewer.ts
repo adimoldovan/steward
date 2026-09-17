@@ -331,6 +331,7 @@ export class FileViewerView implements View {
 
     this.disposers.push(window.stewardx.menu.on('menu:save', () => void this.saveActive()))
     this.disposers.push(window.stewardx.menu.on('menu:closeTab', () => this.closeActiveTabOrWindow()))
+    this.disposers.push(window.stewardx.menu.on('menu:focusAddressBar', () => this.activeSpecialPane()?.focusAddressBar()))
     this.disposers.push(
       window.stewardx.files.onChanged((workspaceID, signal) => {
         // Deliberately every batch, not only a tree-changing one: the stat this re-runs is what
@@ -563,7 +564,6 @@ export class FileViewerView implements View {
 
   showSpecial(tab: SpecialTab): void {
     if (this.workspace === null || this.alert !== null) return
-    if (tab === 'pullRequest' && this.pullRequestURL === null) return
     this.special = tab
     this.render()
   }

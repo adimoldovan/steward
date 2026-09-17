@@ -164,7 +164,12 @@ export class WorkspaceColumnsView implements View {
     this.terminals.show(workspace)
     // Also unconditional: the issue and pull request settings are read live, and an edit re-selects the same id.
     this.updateRemoteLists(workspace)
-    if (id === this.workspaceID) return
+    if (id === this.workspaceID) {
+      // A settings edit re-selects the same id with a new object; the viewer reads the Default URL off it.
+      this.workspace = workspace
+      this.viewer.show(workspace)
+      return
+    }
     // The watch belongs here rather than to the file tree, which was its first consumer but is not
     // its only one: the document store reloads an externally edited file on the same signal, and
     // the viewer re-stats the open tab on it. Both stay on screen when the tree is hidden.
