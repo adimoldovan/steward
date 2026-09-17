@@ -700,6 +700,29 @@ describe('data and exit listeners', () => {
     expect(manager.restart(sessionKey('nope', 'claude'))).toBe(false)
   })
 
+  it('does not repeat a failure line that is already the last text in the buffer', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const gone = workspace({ path: join(temp, 'gone') })
+    manager.open(gone, [])
+    manager.open(gone, [])
+    manager.restart(sessionKey('a', 'claude'))
+    const line = `Workspace path is not an existing directory: ${join(temp, 'gone')}\r\n`
+    expect(manager.attach(sessionKey('a', 'claude')).buffered).toBe(line)
+    expect(manager.attach(sessionKey('a', 'shell')).buffered).toBe(line)
+  })
+
+  it('still sends a repeated failure line to an attached renderer', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const data: string[] = []
+    manager.onData((_key, chunk) => data.push(chunk))
+    manager.open(workspace({ path: join(temp, 'gone') }), [])
+    manager.attach(sessionKey('a', 'claude'))
+    manager.restart(sessionKey('a', 'claude'))
+    expect(data).toEqual([`Workspace path is not an existing directory: ${join(temp, 'gone')}\r\n`])
+  })
+
   it('reports a spawn failure as pane content, so an attached renderer sees it', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
@@ -865,6 +888,17 @@ describe('open after a stop', () => {
 })
 
 describe('activity hooks', () => {
+  it('reports an eviction of an open session, and nothing for an unknown id', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const evicted: string[] = []
+    manager.onEvicted((id) => evicted.push(id))
+    manager.open(workspace(), [])
+    manager.evictWorkspace('a')
+    manager.evictWorkspace('nope')
+    expect(evicted).toEqual(['a'])
+  })
+
   it('reports a session once when it is created, not when it respawns', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})

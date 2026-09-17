@@ -9,6 +9,7 @@ const MINUTE_MS = 60_000
 export interface SweepSessions {
   onOpened(listener: (workspaceID: string) => void): void
   onOutput(listener: (workspaceID: string) => void): void
+  onEvicted(listener: (workspaceID: string) => void): void
   state(): { running: readonly string[] }
   stop(workspaceID: string): void
 }
@@ -36,6 +37,7 @@ export class IdleSweep {
   private readonly lastOutputAt = new Map<string, number>()
   private readonly leftForegroundAt = new Map<string, number>()
   private timer: unknown = null
+  private loads = 0
 
   constructor(
     private readonly sessions: SweepSessions,
@@ -53,6 +55,17 @@ export class IdleSweep {
       if (last !== undefined && now - last < ACTIVITY_COALESCE_MS) return
       this.lastOutputAt.set(id, now)
     })
+    sessions.onEvicted((id) => {
+      this.lastOutputAt.delete(id)
+      this.leftForegroundAt.delete(id)
+    })
+  }
+
+  /** Two reads can finish out of order; only the newest one is applied. */
+  async load(read: () => Promise<IdleEvictionConfig>): Promise<void> {
+    const load = ++this.loads
+    const config = await read()
+    if (load === this.loads) this.setConfig(config)
   }
 
   /** The timer exists only while the policy is enabled. */

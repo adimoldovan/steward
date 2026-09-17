@@ -197,7 +197,7 @@ export function registerHandlers(
   sessions.onData((key, data) => broadcast('terminals:data', key, data))
   sessions.onExit((key, exitCode) => broadcast('terminals:exit', key, exitCode))
   const idleSweep = new IdleSweep(sessions)
-  const loadIdleEviction = (): void => void readIdleEviction().then((config) => idleSweep.setConfig(config))
+  const loadIdleEviction = (): void => void idleSweep.load(readIdleEviction)
   loadIdleEviction()
   onConfigChanged(loadIdleEviction)
 

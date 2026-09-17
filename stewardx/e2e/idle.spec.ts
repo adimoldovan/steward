@@ -34,6 +34,9 @@ test('the sweep stops a workspace left in the background, and a reselect brings 
     await expect
       .poll(() => isRunning(window, 'alpha1'), { timeout: SWEEP_BOUND_MS, message: 'the sweep never stopped frontend' })
       .toBe(false)
+    // One sweep stops every idle workspace in one synchronous pass, so the first state without
+    // `alpha1` also shows whether the sweep spared the selected `alpha2`.
+    expect((await terminalState(window)).running).toContain('alpha2')
     await expect(workspaceRow(window, 'frontend').locator('.sidebar-name')).toHaveClass(/name-idle/)
 
     await workspaceRow(window, 'frontend').click()

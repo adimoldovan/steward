@@ -133,6 +133,7 @@ export class SessionManager {
   private runningListener: ((running: readonly string[]) => void) | null = null
   private openedListener: ((workspaceID: string) => void) | null = null
   private outputListener: ((workspaceID: string) => void) | null = null
+  private evictedListener: ((workspaceID: string) => void) | null = null
   /**
    * Every pty whose exit has not reached JavaScript yet, killed or not. Not the panes: a kill bumps
    * the pane's generation, which hides the exit from the pane callback but not from this.
@@ -166,6 +167,10 @@ export class SessionManager {
   /** Every chunk from a live pty of either pane, attached or not. */
   onOutput(listener: (workspaceID: string) => void): void {
     this.outputListener = listener
+  }
+
+  onEvicted(listener: (workspaceID: string) => void): void {
+    this.evictedListener = listener
   }
 
   /** Whether `workspaceID` already has a session, so a caller can skip the work of building one. */
@@ -270,6 +275,7 @@ export class SessionManager {
     if (session === undefined) return
     for (const pane of PANES) this.killPane(session.panes[pane])
     this.sessions.delete(workspaceID)
+    this.evictedListener?.(workspaceID)
     this.publishIfChanged()
   }
 
@@ -394,10 +400,13 @@ export class SessionManager {
     })
   }
 
-  /** A pane that never spawned shows why in its own content, so a renderer already attached is not left blank. */
+  /**
+   * A pane that never spawned shows why in its own content, so a renderer already attached is not left
+   * blank. Each retry of the same failure would add the same line again, so the buffer keeps one.
+   */
   private reportFailure(pane: Pane, key: SessionKey, message: string): void {
     const text = `${message}\r\n`
-    pane.buffer.append(text)
+    if (!pane.buffer.read().endsWith(text)) pane.buffer.append(text)
     if (this.attached.has(key)) this.dataListener?.(key, text)
   }
 

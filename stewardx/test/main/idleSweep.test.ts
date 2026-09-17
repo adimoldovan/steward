@@ -252,6 +252,46 @@ describe('evaluate', () => {
   })
 })
 
+describe('eviction', () => {
+  it('forgets the clocks of an evicted workspace, as Steward does', () => {
+    sweep.setConfig(enabled(0, 0))
+    open('a')
+    expect(sweep.isIdle('a')).toBe(true)
+    sessions.evictWorkspace('a')
+    expect(sweep.isIdle('a')).toBe(false)
+  })
+})
+
+describe('load', () => {
+  function deferred(): { promise: Promise<IdleEvictionConfig>; resolve: (config: IdleEvictionConfig) => void } {
+    let resolve: (config: IdleEvictionConfig) => void = () => {}
+    const promise = new Promise<IdleEvictionConfig>((done) => (resolve = done))
+    return { promise, resolve }
+  }
+
+  it('applies only the newest read when an older one finishes last', async () => {
+    const older = deferred()
+    const newer = deferred()
+    const first = sweep.load(() => older.promise)
+    const second = sweep.load(() => newer.promise)
+
+    newer.resolve(enabled(0, 0))
+    await second
+    older.resolve(DISABLED)
+    await first
+
+    open('a')
+    expect(sweep.isIdle('a')).toBe(true)
+    expect(liveTimers()).toHaveLength(1)
+  })
+
+  it('applies a read that finishes in order', async () => {
+    await sweep.load(() => Promise.resolve(enabled(0, 0)))
+    open('a')
+    expect(sweep.isIdle('a')).toBe(true)
+  })
+})
+
 describe('the timer', () => {
   it('exists only while the policy is enabled, and sweeps every 30 seconds', () => {
     sweep.setConfig(DISABLED)
