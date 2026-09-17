@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { bufferURI, createMonacoBuffer, editorOptions } from '../../src/renderer/editor.ts'
+import { bufferURI, createMonacoBuffer, editorOptions, pasteLink, type PasteLinkEditor } from '../../src/renderer/editor.ts'
 import { monaco } from '../../src/renderer/monaco.ts'
 
 // Resolved from this file, not from `process.cwd()`, as the other CSS-reading tests are.
@@ -135,6 +135,37 @@ describe('createMonacoBuffer', () => {
     subscription.dispose()
     buffer.setValue('three')
     expect(changes).toBe(1)
+    buffer.dispose()
+  })
+})
+
+describe('pasteLink', () => {
+  it('leaves a paste into Monaco’s own widgets (Find/Replace, the command palette) alone', () => {
+    const buffer = createMonacoBuffer('/repo/README.md', 'click here to go', 'w1')
+    const model = monaco.editor.getModel(bufferURI('/repo/README.md', 'w1'))!
+    const selection = new monaco.Selection(1, 1, 1, 'click here'.length + 1)
+    // A stub, not a live editor — happy-dom cannot render one (see the note above `editorOptions`).
+    // Read methods throw if the guard is missing and the handler reaches for them anyway.
+    const stub: PasteLinkEditor = {
+      hasTextFocus: () => false,
+      getModel: () => {
+        throw new Error('pasteLink read the model despite the editor having no text focus')
+      },
+      getSelections: () => [selection],
+      pushUndoStop: () => {
+        throw new Error('pasteLink pushed an undo stop despite the editor having no text focus')
+      },
+      executeEdits: () => {
+        throw new Error('pasteLink edited the buffer despite the editor having no text focus')
+      },
+    }
+    const event = new ClipboardEvent('paste', { clipboardData: new DataTransfer(), cancelable: true })
+    event.clipboardData!.setData('text/plain', 'https://example.com')
+
+    pasteLink(stub, event)
+
+    expect(model.getValue()).toBe('click here to go')
+    expect(event.defaultPrevented).toBe(false)
     buffer.dispose()
   })
 })

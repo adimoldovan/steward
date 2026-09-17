@@ -2162,6 +2162,29 @@ describe('FileViewerView markdown preview', () => {
     expect(toggle(h.view)).toBeNull()
   })
 
+  it('hides the toggle for a markdown tab that can never show a preview: too large, or binary/NUL', async () => {
+    const TOO_BIG = '/root/docs/big.md'
+    const BINARY = '/root/docs/binary.md'
+    const h = openMarkdown({
+      reads: {
+        [TOO_BIG]: { kind: 'tooLarge', byteCount: 209_715_200 },
+        [BINARY]: { kind: 'nonText', extension: 'md' },
+      },
+    })
+    h.view.open(TOO_BIG)
+    await tick()
+    expect(toggle(h.view)).toBeNull()
+
+    h.view.open(BINARY)
+    await tick()
+    expect(toggle(h.view)).toBeNull()
+
+    // Still offered once the tab is back on an editable file.
+    h.view.open(README)
+    await tick()
+    expect(toggle(h.view)).not.toBeNull()
+  })
+
   it('splits the editor with the preview, and gives the editor back whole when turned off, never disposing it', async () => {
     const h = openMarkdown()
     h.view.open(README)

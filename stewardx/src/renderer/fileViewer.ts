@@ -915,7 +915,17 @@ export class FileViewerView implements View {
     this.pullRequestChip.classList.toggle('special-tab--active', this.special === 'pullRequest')
     this.browserChip.classList.toggle('special-tab--active', this.special === 'browser')
     const active = this.tabs.active
-    const showsToggle = workspaceID !== null && this.special === null && active !== null && !isDiffTab(active) && isMarkdown(active)
+    // 'tooLarge' and 'nonText' (binary, or a NUL byte) can never build a preview; 'loading' stays
+    // shown so the chip does not flicker while the file opens.
+    const documentStateKind = active === null ? null : (this.store?.get(active)?.state.kind ?? null)
+    const showsToggle =
+      workspaceID !== null &&
+      this.special === null &&
+      active !== null &&
+      !isDiffTab(active) &&
+      isMarkdown(active) &&
+      documentStateKind !== 'tooLarge' &&
+      documentStateKind !== 'nonText'
     const previewOn = showsToggle && this.store?.get(active)?.showsMarkdownPreview === true
     this.previewToggle.classList.toggle('special-tab--active', previewOn)
     this.previewToggle.setAttribute('aria-pressed', String(previewOn))

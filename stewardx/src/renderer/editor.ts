@@ -85,6 +85,52 @@ function modelOf(buffer: DocumentBuffer): monaco.editor.ITextModel {
   return buffer.model
 }
 
+/** The slice of the Monaco editor `pasteLink` needs, narrow enough for a stub to stand in for it in tests. */
+export interface PasteLinkEditor {
+  hasTextFocus(): boolean
+  getModel(): monaco.editor.ITextModel | null
+  getSelections(): monaco.Selection[] | null
+  pushUndoStop(): void
+  executeEdits(
+    source: string,
+    edits: monaco.editor.IIdentifiedSingleEditOperation[],
+    endCursorState?: (inverseEditOperations: monaco.editor.IValidEditOperation[]) => monaco.Selection[] | null,
+  ): boolean
+}
+
+/** A URL pasted over a selection in a markdown file becomes a link to it, as one undo step. */
+export function pasteLink(editor: PasteLinkEditor, event: ClipboardEvent): void {
+  // Monaco's Find/Replace widget and its Go to Line / command palette quick input are overlay
+  // widgets that live inside the editor's own container, so the capture listener on that container
+  // sees their pastes too. `hasTextFocus` is true only for the editor's own text area, so a paste
+  // into one of those widgets is left alone.
+  if (!editor.hasTextFocus()) return
+  const model = editor.getModel()
+  // Before any read of the buffer, so a paste into a large file of another kind copies nothing.
+  if (model === null || !isMarkdown(model.uri.path)) return
+  const selections = editor.getSelections()
+  const selection = selections?.length === 1 ? selections[0]! : null
+  const clipboard = event.clipboardData?.getData('text/plain') ?? ''
+  if (selection === null) return
+  const replacement = linkPasteReplacement({
+    path: model.uri.path,
+    text: model.getValue(),
+    start: model.getOffsetAt(selection.getStartPosition()),
+    end: model.getOffsetAt(selection.getEndPosition()),
+    clipboard,
+  })
+  if (replacement === null) return
+  event.preventDefault()
+  event.stopPropagation()
+  editor.pushUndoStop()
+  editor.executeEdits('markdown-link-paste', [{ range: selection, text: replacement, forceMoveMarkers: true }], (inverse) => {
+    // The inverse edit's range is where the link now sits; the caret goes after it, as a paste leaves it.
+    const inserted = inverse[0]!.range
+    return [new monaco.Selection(inserted.endLineNumber, inserted.endColumn, inserted.endLineNumber, inserted.endColumn)]
+  })
+  editor.pushUndoStop()
+}
+
 /**
  * One editor for the whole viewer column, re-pointed at each document's model rather than rebuilt
  * per file (ruling T3-R8): rebuilding would throw away the caret and scroll this saves. The editor
@@ -101,35 +147,7 @@ export class EditorView implements View {
     this.el = h('div', { class: 'editor-pane' })
     this.editor = monaco.editor.create(this.el, editorOptions(wordWrap))
     // Capture on the container runs before Monaco's own paste handling, for ⌘V, Edit ▸ Paste and the context menu alike.
-    this.el.addEventListener('paste', (event) => this.pasteLink(event), true)
-  }
-
-  /** A URL pasted over a selection in a markdown file becomes a link to it, as one undo step. */
-  private pasteLink(event: ClipboardEvent): void {
-    const model = this.editor.getModel()
-    // Before any read of the buffer, so a paste into a large file of another kind copies nothing.
-    if (model === null || !isMarkdown(model.uri.path)) return
-    const selections = this.editor.getSelections()
-    const selection = selections?.length === 1 ? selections[0]! : null
-    const clipboard = event.clipboardData?.getData('text/plain') ?? ''
-    if (selection === null) return
-    const replacement = linkPasteReplacement({
-      path: model.uri.path,
-      text: model.getValue(),
-      start: model.getOffsetAt(selection.getStartPosition()),
-      end: model.getOffsetAt(selection.getEndPosition()),
-      clipboard,
-    })
-    if (replacement === null) return
-    event.preventDefault()
-    event.stopPropagation()
-    this.editor.pushUndoStop()
-    this.editor.executeEdits('markdown-link-paste', [{ range: selection, text: replacement, forceMoveMarkers: true }], (inverse) => {
-      // The inverse edit's range is where the link now sits; the caret goes after it, as a paste leaves it.
-      const inserted = inverse[0]!.range
-      return [new monaco.Selection(inserted.endLineNumber, inserted.endColumn, inserted.endLineNumber, inserted.endColumn)]
-    })
-    this.editor.pushUndoStop()
+    this.el.addEventListener('paste', (event) => pasteLink(this.editor, event), true)
   }
 
   /** Shows `target`, stashing the outgoing tab's caret and scroll and restoring the incoming one's. */

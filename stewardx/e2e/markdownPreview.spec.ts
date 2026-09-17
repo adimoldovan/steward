@@ -797,7 +797,7 @@ test('the preview renders a document that can do nothing but be looked at', asyn
   }
 })
 
-test('the preview frame never navigates to content: not by a meta refresh, and not when its parent sends it', async () => {
+test('the preview frame never navigates to content on its own, not by a meta refresh, and a navigation its parent starts is refused or recovered', async () => {
   const { app, window, workspaces, close } = await launchApp()
   const workspace = fixtureWorkspace(workspaces)
   const path = join(workspace.path, 'refresh.md')

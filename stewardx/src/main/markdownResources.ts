@@ -87,9 +87,8 @@ export const PDF_VIEWER_ORIGIN = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgi
 /**
  * The default session's rule for requests, applied in `webRequest.onBeforeRequest`. It is main's navigation layer,
  * behind the app CSP's `frame-src blob:`: a subframe request passes only for the PDF preview's blob and its viewer.
- * (`will-frame-navigate` never fired for a subframe navigation the parent started.) `about:` URLs make no request and
- * never reach it; the preview view recovers from them. Every other resource type is decided elsewhere (the CSPs and
- * the scheme handler).
+ * `about:` URLs make no request and never reach it; the preview view recovers from them. Every other resource type
+ * is decided elsewhere (the CSPs and the scheme handler).
  */
 export function allowsRequest(resourceType: string, url: string): boolean {
   return resourceType !== 'subFrame' || url.startsWith('blob:file:///') || url.startsWith(PDF_VIEWER_ORIGIN)
