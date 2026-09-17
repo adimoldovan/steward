@@ -1,0 +1,252 @@
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import {
+  ActiveSetRecorder,
+  readActiveSet,
+  restorableIDs,
+  restore,
+  saveActiveSet,
+  type RestoreDeps,
+} from '../../src/main/activeWorkspaces.ts'
+import type { Workspace } from '../../src/shared/workspace.ts'
+
+function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
+  return {
+    name: overrides.id,
+    path: '~/code/steward',
+    parentID: null,
+    group: null,
+    archivedAt: null,
+    plainWorktree: false,
+    claudeCommand: null,
+    remoteCommand: null,
+    ghCommand: null,
+    browserURL: null,
+    workStatus: null,
+    autoPullOnActivate: null,
+    issuesEnabled: null,
+    issueSource: null,
+    fizzyBoardID: null,
+    pullRequestsEnabled: null,
+    pullRequestsFilter: null,
+    commands: null,
+    ...overrides,
+  }
+}
+
+let dir: string
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'stewardx-active-workspaces-'))
+})
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+describe('readActiveSet / saveActiveSet', () => {
+  it('reads an empty set when the file is missing', async () => {
+    expect(await readActiveSet(dir)).toEqual([])
+  })
+
+  it('round-trips what was saved', async () => {
+    await saveActiveSet(dir, ['a', 'b'])
+    expect(await readActiveSet(dir)).toEqual(['a', 'b'])
+  })
+
+  it('reads a corrupt file as empty, and leaves it on disk unchanged', async () => {
+    const path = join(dir, 'active-workspaces.json')
+    await writeFile(path, '{not json')
+
+    expect(await readActiveSet(dir)).toEqual([])
+
+    expect(await readFile(path, 'utf8')).toBe('{not json')
+  })
+
+  it('saves through a temp file and a rename, leaving no temp file behind', async () => {
+    await saveActiveSet(dir, ['a'])
+
+    const entries = await readdir(dir)
+    expect(entries).toEqual(['active-workspaces.json'])
+  })
+})
+
+describe('restorableIDs', () => {
+  it('follows config order', () => {
+    const result = restorableIDs(['c', 'a'], [workspace({ id: 'a' }), workspace({ id: 'b' }), workspace({ id: 'c' })])
+    expect(result).toEqual(['a', 'c'])
+  })
+
+  it('skips unknown ids', () => {
+    const result = restorableIDs(['gone', 'a'], [workspace({ id: 'a' })])
+    expect(result).toEqual(['a'])
+  })
+
+  it('restores nothing when nothing was saved', () => {
+    expect(restorableIDs([], [workspace({ id: 'a' })])).toEqual([])
+  })
+})
+
+describe('ActiveSetRecorder', () => {
+  it('is claimed once and suspends persistence for its span', () => {
+    const recorder = new ActiveSetRecorder(async () => {})
+
+    expect(recorder.isRestoring).toBe(false)
+    expect(recorder.beginRestore()).toBe(true)
+    expect(recorder.isRestoring).toBe(true)
+    expect(recorder.beginRestore()).toBe(false)
+    expect(recorder.isRestoring).toBe(true)
+    recorder.endRestore(new Set(), new Set())
+    expect(recorder.isRestoring).toBe(false)
+    expect(recorder.beginRestore()).toBe(false)
+  })
+
+  it('saves on every running-set change, except while restoring', () => {
+    const saved: string[][] = []
+    const recorder = new ActiveSetRecorder(async (ids) => {
+      saved.push(ids)
+    })
+
+    recorder.onRunningChanged(new Set(['a']))
+    expect(saved).toEqual([['a']])
+
+    recorder.beginRestore()
+    recorder.onRunningChanged(new Set(['a', 'b']))
+    expect(saved).toEqual([['a']])
+  })
+
+  it('a run with no sessions leaves the remembered set alone', () => {
+    const saved: string[][] = []
+    const recorder = new ActiveSetRecorder(async (ids) => {
+      saved.push(ids)
+    })
+
+    recorder.endRestore(new Set(), new Set())
+
+    expect(saved).toEqual([])
+  })
+
+  it('a run with sessions records an empty set', () => {
+    const saved: string[][] = []
+    const recorder = new ActiveSetRecorder(async (ids) => {
+      saved.push(ids)
+    })
+
+    recorder.endRestore(new Set(), new Set(['a']))
+
+    expect(saved).toEqual([[]])
+  })
+
+  it('suspendSaving stops later saves', () => {
+    const saved: string[][] = []
+    const recorder = new ActiveSetRecorder(async (ids) => {
+      saved.push(ids)
+    })
+
+    recorder.suspendSaving()
+    recorder.onRunningChanged(new Set(['a']))
+
+    expect(saved).toEqual([])
+  })
+})
+
+describe('restore', () => {
+  function deps(overrides: Partial<RestoreDeps> & { workspaces: Workspace[] }): RestoreDeps & { spawned: string[] } {
+    const spawned: string[] = []
+    const { workspaces, ...rest } = overrides
+    return {
+      staggerMs: 0,
+      sleep: async () => {},
+      cancelled: () => false,
+      lookup: async (id) => workspaces.find((w) => w.id === id),
+      spawn: (w) => {
+        spawned.push(w.id)
+      },
+      ...rest,
+      spawned,
+    }
+  }
+
+  it('spawns each workspace in order', async () => {
+    const d = deps({ workspaces: [workspace({ id: 'a' }), workspace({ id: 'b' })] })
+
+    await restore(['a', 'b'], d)
+
+    expect(d.spawned).toEqual(['a', 'b'])
+  })
+
+  it('paces spawns rather than iterations', async () => {
+    const sleeps: number[] = []
+    const d = deps({
+      workspaces: [workspace({ id: 'a' }), workspace({ id: 'c' })],
+      staggerMs: 300,
+      sleep: async (ms) => {
+        sleeps.push(ms)
+      },
+    })
+
+    await restore(['a', 'b', 'c'], d)
+
+    // b is not live, so it costs no slot: exactly one stagger, not two.
+    expect(sleeps).toEqual([300])
+    expect(d.spawned).toEqual(['a', 'c'])
+  })
+
+  it('skips a workspace deleted mid-loop', async () => {
+    const workspaces = [workspace({ id: 'a' }), workspace({ id: 'b' })]
+    const d = deps({
+      workspaces,
+      spawn: (w) => {
+        d.spawned.push(w.id)
+        if (w.id === 'a') workspaces.splice(workspaces.findIndex((x) => x.id === 'b'), 1)
+      },
+    })
+
+    await restore(['a', 'b'], d)
+
+    expect(d.spawned).toEqual(['a'])
+  })
+
+  it('skips archived worktrees', async () => {
+    const d = deps({
+      workspaces: [workspace({ id: 'a', archivedAt: 1 }), workspace({ id: 'b' })],
+    })
+
+    await restore(['a', 'b'], d)
+
+    expect(d.spawned).toEqual(['b'])
+  })
+
+  it('looks each workspace up again at its turn, spawning the current value', async () => {
+    const workspaces = [workspace({ id: 'a' }), workspace({ id: 'b', remoteCommand: null })]
+    const spawnedCommands: (string | null)[] = []
+    const d = deps({
+      workspaces,
+      spawn: (w) => {
+        d.spawned.push(w.id)
+        spawnedCommands.push(w.remoteCommand)
+        if (w.id === 'a') {
+          const b = workspaces.find((x) => x.id === 'b')
+          if (b) b.remoteCommand = 'orb -m dev-vm'
+        }
+      },
+    })
+
+    await restore(['a', 'b'], d)
+
+    expect(spawnedCommands).toEqual([null, 'orb -m dev-vm'])
+  })
+
+  it('stops without spawning more once cancelled', async () => {
+    const d = deps({
+      workspaces: [workspace({ id: 'a' }), workspace({ id: 'b' })],
+      cancelled: () => true,
+    })
+
+    await restore(['a', 'b'], d)
+
+    expect(d.spawned).toEqual(['a'])
+  })
+})
