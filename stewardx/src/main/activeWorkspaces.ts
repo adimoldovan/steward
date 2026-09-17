@@ -75,7 +75,9 @@ export class ActiveSetRecorder {
 
   onRunningChanged(running: ReadonlySet<string>): void {
     if (this.restoring || this.suspended) return
-    void this.save([...running])
+    this.save([...running]).catch((error: unknown) => {
+      console.warn('Could not save the active workspace set', error)
+    })
   }
 
   /** One restore per instance, mirroring the Swift statics being process-wide. */
@@ -90,7 +92,9 @@ export class ActiveSetRecorder {
   endRestore(running: ReadonlySet<string>, opened: ReadonlySet<string>): void {
     this.restoring = false
     if (opened.size === 0) return
-    void this.save([...running])
+    this.save([...running]).catch((error: unknown) => {
+      console.warn('Could not save the active workspace set', error)
+    })
   }
 
   suspendSaving(): void {

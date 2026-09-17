@@ -1,7 +1,7 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ActiveSetRecorder,
   readActiveSet,
@@ -65,7 +65,7 @@ describe('readActiveSet / saveActiveSet', () => {
     expect(await readFile(path, 'utf8')).toBe('{not json')
   })
 
-  it('saves through a temp file and a rename, leaving no temp file behind', async () => {
+  it('leaves no temp file behind after a save', async () => {
     await saveActiveSet(dir, ['a'])
 
     const entries = await readdir(dir)
@@ -149,6 +149,28 @@ describe('ActiveSetRecorder', () => {
     recorder.onRunningChanged(new Set(['a']))
 
     expect(saved).toEqual([])
+  })
+
+  it('a save that rejects causes no unhandled rejection, and later saves still run', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const saved: string[][] = []
+    let calls = 0
+    const recorder = new ActiveSetRecorder(async (ids) => {
+      calls += 1
+      if (calls === 1) throw new Error('boom')
+      saved.push(ids)
+    })
+
+    recorder.onRunningChanged(new Set(['a']))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    recorder.onRunningChanged(new Set(['b']))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(saved).toEqual([['b']])
+
+    warn.mockRestore()
   })
 })
 
