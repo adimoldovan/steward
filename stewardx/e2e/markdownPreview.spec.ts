@@ -139,7 +139,14 @@ async function stampFrame(window: Page, token: string): Promise<void> {
  * must be the stamped element, still connected, still holding the stamped document, with no iframe added beyond
  * `addedFrames` since `watchAddedFrames` — so the view's recovery cannot pass for a denied navigation.
  */
-async function expectFrameStays(window: Page, marker: string, when: string, token: string, addedFrames = 0): Promise<void> {
+async function expectFrameStays(
+  window: Page,
+  marker: string,
+  when: string,
+  token: string,
+  addedFrames = 0,
+  options: { readonly soft?: boolean; readonly note?: () => Promise<string> } = {},
+): Promise<void> {
   await window.waitForTimeout(2_000)
   const state = await window.evaluate((selector) => {
     const frames = document.querySelectorAll<HTMLIFrameElement>(selector)
@@ -167,14 +174,38 @@ async function expectFrameStays(window: Page, marker: string, when: string, toke
       added: store.__stewardxAddedFrames,
     }
   }, FRAME)
-  const summary = `${when}: state ${JSON.stringify(state)}`
-  expect(state.frames, `${summary} — expected exactly one frame`).toBe(1)
-  expect(state.added, `${summary} — the view built a new frame, so the old one was lost or recovered`).toBe(addedFrames)
-  expect('elementStamp' in state && state.elementStamp, `${summary} — the frame element was replaced`).toBe(token)
-  expect('connected' in state && state.connected, `${summary} — the frame element is detached`).toBe(true)
-  expect('documentStamp' in state && state.documentStamp, `${summary} — the frame holds a different document`).toBe(token)
-  expect('href' in state && state.href, `${summary} — the frame left about:srcdoc`).toBe('about:srcdoc')
-  expect('text' in state && (state.text ?? '').includes(marker), `${summary} — the frame no longer shows ${marker}`).toBe(true)
+  const built = typeof state.added === 'number' && state.added > addedFrames
+  const note = options.note === undefined ? '' : `; ${await options.note()}`
+  const summary = `${when}: new frame built: ${built}; state ${JSON.stringify(state)}${note}`
+  const check = options.soft === true ? expect.soft : expect
+  check(state.frames, `${summary} — expected exactly one frame`).toBe(1)
+  check(state.added, `${summary} — the view built a new frame, so the old one was lost or recovered`).toBe(addedFrames)
+  check('elementStamp' in state && state.elementStamp, `${summary} — the frame element was replaced`).toBe(token)
+  check('connected' in state && state.connected, `${summary} — the frame element is detached`).toBe(true)
+  check('documentStamp' in state && state.documentStamp, `${summary} — the frame holds a different document`).toBe(token)
+  check('href' in state && state.href, `${summary} — the frame left about:srcdoc`).toBe('about:srcdoc')
+  check('text' in state && (state.text ?? '').includes(marker), `${summary} — the frame no longer shows ${marker}`).toBe(true)
+}
+
+/**
+ * Records every `will-frame-navigate` main's window sees, beside the app's own handler. It only listens: it never
+ * calls `preventDefault`, so the app's decision is unchanged. The record says whether main saw a navigation at all.
+ */
+async function recordFrameNavigations(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ BrowserWindow }) => {
+    const store = globalThis as { __stewardxFrameNavigations?: unknown[] }
+    store.__stewardxFrameNavigations = []
+    const win = BrowserWindow.getAllWindows()[0]!
+    win.webContents.on('will-frame-navigate', (event) => {
+      const details = event as unknown as { url: string; isMainFrame: boolean; frame?: { name?: string } | null }
+      store.__stewardxFrameNavigations!.push({ url: details.url, isMainFrame: details.isMainFrame, frameName: details.frame?.name ?? null })
+    })
+  })
+}
+
+async function frameNavigations(app: ElectronApplication): Promise<string> {
+  const seen = await app.evaluate(() => (globalThis as { __stewardxFrameNavigations?: unknown[] }).__stewardxFrameNavigations ?? 'not recording')
+  return `main's will-frame-navigate saw ${JSON.stringify(seen)}`
 }
 
 async function turnPreviewOn(window: Page, marker: string): Promise<void> {
@@ -403,15 +434,15 @@ test('the preview renders a document that can do nothing but be looked at', asyn
     // Traversal, layer one: the rewrite leaves no src at all.
     for (const alt of ['passwd', 'outside', 'other-workspace']) {
       const escaped = await image(window, (candidate) => candidate.alt === alt, alt)
-      expect(escaped.hasSrc, `the ${alt} traversal kept a src: ${JSON.stringify(escaped)}`).toBe(false)
-      expect(escaped.naturalWidth, `the ${alt} traversal drew something: ${JSON.stringify(escaped)}`).toBe(0)
+      expect.soft(escaped.hasSrc, `the ${alt} traversal kept a src: ${JSON.stringify(escaped)}`).toBe(false)
+      expect.soft(escaped.naturalWidth, `the ${alt} traversal drew something: ${JSON.stringify(escaped)}`).toBe(0)
     }
 
     // Script and event handlers in the document ran nothing, once the handler's image has failed.
     await settledImage(window, (candidate) => candidate.alt === 'onerror-probe', 'onerror-probe')
     await window.waitForTimeout(500)
     const markers = await payloadMarkers(window)
-    expect(markers, `a document payload ran: ${JSON.stringify(markers)}`).toEqual({ parent: undefined, frame: undefined })
+    expect.soft(markers, `a document payload ran: ${JSON.stringify(markers)}`).toEqual({ parent: undefined, frame: undefined })
 
     // Traversal, layer two alone: main refuses the scheme URL of a real image outside the workspace, while the same
     // shape of URL inside it loads. First in the frame, with the rewrite bypassed by setting src from the parent.
@@ -440,8 +471,8 @@ test('the preview renders a document that can do nothing but be looked at', asyn
     )
     const probeInside = await settledImage(window, (candidate) => candidate.id === 'probe-inside', 'probe-inside')
     const probeOutside = await settledImage(window, (candidate) => candidate.id === 'probe-outside', 'probe-outside')
-    expect(probeInside.naturalWidth, `control: the workspace image set by URL did not load: ${JSON.stringify(probeInside)}`).toBeGreaterThan(0)
-    expect(probeOutside.naturalWidth, `main served an image outside the workspace into the frame: ${JSON.stringify(probeOutside)}`).toBe(0)
+    expect.soft(probeInside.naturalWidth, `control: the workspace image set by URL did not load: ${JSON.stringify(probeInside)}`).toBeGreaterThan(0)
+    expect.soft(probeOutside.naturalWidth, `main served an image outside the workspace into the frame: ${JSON.stringify(probeOutside)}`).toBe(0)
     const probeOtherWorkspace = await settledImage(window, (candidate) => candidate.id === 'probe-other-workspace', 'probe-other-workspace')
     expect(
       probeOtherWorkspace.naturalWidth,
@@ -501,22 +532,67 @@ test('the preview renders a document that can do nothing but be looked at', asyn
       { selector: FRAME, key: RAN, cssURL: cssTarget, brokenImage: markdownResourceURL(WORKSPACE.id, file('nothing-here.png'))! },
     )
     await settledImage(window, (candidate) => candidate.id === 'injected-onerror', 'injected-onerror')
-    await expectFrameStays(window, 'README-MARKER', 'an injected meta refresh', 'before-injection')
+    await expectFrameStays(window, 'README-MARKER', 'an injected meta refresh', 'before-injection', 0, { soft: true })
     const injected = await payloadMarkers(window)
-    expect(injected, `an injected payload ran: ${JSON.stringify(injected)}`).toEqual({ parent: undefined, frame: undefined })
+    expect.soft(injected, `an injected payload ran: ${JSON.stringify(injected)}`).toEqual({ parent: undefined, frame: undefined })
+
+    // The CSS url(): Chromium can record a resource timing entry for a request CSP blocked, so an entry alone is not
+    // a load. A blocked one carries no status and no bytes, and the violation says which directive refused it.
     const css = await window.evaluate(
       ({ selector, cssURL }) => {
         const frame = document.querySelector<HTMLIFrameElement>(selector)!
-        const loaded = frame.contentWindow!.performance.getEntriesByType('resource').map((entry) => entry.name).filter((name) => name === cssURL)
-        return { loaded, violations: (window as unknown as { __stewardxViolations: string[] }).__stewardxViolations }
+        const entries = frame
+          .contentWindow!.performance.getEntriesByType('resource')
+          .filter((entry) => entry.name === cssURL)
+          .map((entry) => {
+            const timing = entry as PerformanceResourceTiming & { responseStatus?: number }
+            return {
+              responseStatus: timing.responseStatus ?? null,
+              transferSize: timing.transferSize,
+              encodedBodySize: timing.encodedBodySize,
+              decodedBodySize: timing.decodedBodySize,
+            }
+          })
+        return { entries, violations: [...(window as unknown as { __stewardxViolations: string[] }).__stewardxViolations] }
       },
       { selector: FRAME, cssURL: cssTarget },
     )
-    expect(css.loaded, `the frame fetched a file: URL from CSS: ${JSON.stringify(css)}`).toEqual([])
-    expect(
+    expect.soft(
       css.violations.some((violation) => violation.startsWith('img-src') && violation.includes('file')),
       `no img-src violation was reported for the CSS file: URL, so the refusal is unproven: ${JSON.stringify(css)}`,
     ).toBe(true)
+    for (const entry of css.entries) {
+      expect
+        .soft(
+          [entry.responseStatus ?? 0, entry.transferSize, entry.encodedBodySize, entry.decodedBodySize],
+          `the CSS file: URL's resource entry shows a response or bytes, so it loaded: ${JSON.stringify(css)}`,
+        )
+        .toEqual([0, 0, 0, 0])
+    }
+
+    // The same file: URL as a plain image, under the same img-src directive, observed directly.
+    await window.evaluate(
+      ({ selector, fileURL }) => {
+        const doc = document.querySelector<HTMLIFrameElement>(selector)!.contentDocument!
+        const store = window as unknown as Record<string, unknown>
+        store.__stewardxFileImage = 'pending'
+        const img = doc.createElement('img')
+        img.id = 'injected-file-image'
+        img.addEventListener('load', () => (store.__stewardxFileImage = 'load'))
+        img.addEventListener('error', () => (store.__stewardxFileImage = 'error'))
+        img.src = fileURL
+        doc.documentElement.append(img)
+      },
+      { selector: FRAME, fileURL: cssTarget },
+    )
+    const fileImageEvent = await eventually(
+      () => window.evaluate(() => (window as unknown as Record<string, unknown>).__stewardxFileImage as string),
+      (event) => event !== 'pending',
+      10_000,
+    )
+    const fileImage = await image(window, (candidate) => candidate.id === 'injected-file-image', 'injected-file-image')
+    expect.soft(fileImageEvent, `a file: image in the frame fired ${fileImageEvent}, not error: ${JSON.stringify(fileImage)}`).toBe('error')
+    expect.soft(fileImage.naturalWidth, `a file: image in the frame drew something: ${JSON.stringify(fileImage)}`).toBe(0)
 
     // A summary still opens its details: only link clicks are cancelled.
     await setFrameScrollTop(window, 0)
@@ -581,7 +657,7 @@ test('the preview renders a document that can do nothing but be looked at', asyn
 })
 
 test('the preview frame never navigates: not by a meta refresh, and not by main alone', async () => {
-  const { window, workspaces, close } = await launchApp()
+  const { app, window, workspaces, close } = await launchApp()
   const workspace = fixtureWorkspace(workspaces)
   const path = join(workspace.path, 'refresh.md')
   writeFileSync(
@@ -597,6 +673,7 @@ test('the preview frame never navigates: not by a meta refresh, and not by main 
   )
 
   try {
+    await recordFrameNavigations(app)
     await openPinned(window, path)
     // Counted from before the first render, so a refresh that got through and was recovered shows as a second frame.
     await watchAddedFrames(window)
@@ -604,7 +681,10 @@ test('the preview frame never navigates: not by a meta refresh, and not by main 
 
     // A refresh to the page's own URL would reload the shell and drop both stamps.
     await stampFrame(window, 'refresh')
-    await expectFrameStays(window, 'REFRESH-MARKER', 'a document with meta refresh', 'refresh', 1)
+    await expectFrameStays(window, 'REFRESH-MARKER', 'a document with meta refresh', 'refresh', 1, {
+      soft: true,
+      note: () => frameNavigations(app),
+    })
 
     // An edit re-renders into the same document: the stamps survive and the new text shows.
     await window.locator('.editor-pane .view-lines').click()
@@ -613,16 +693,19 @@ test('the preview frame never navigates: not by a meta refresh, and not by main 
     await expectFrameShows(window, 'EDITED-REFRESH', 'editing a document with meta refresh')
     await expectFrameStays(window, 'EDITED-REFRESH', 'after an edit past the debounce', 'refresh', 1)
 
-    // Main's will-frame-navigate deny on its own. The parent drives the frame, so neither the rewrite nor the
-    // sandbox is in the way. A blob: URL passes the app's frame-src; Chromium may still refuse a foreign blob itself,
-    // so the about: case after it is the one only main refuses.
+    // Main's will-frame-navigate deny on its own: the parent drives the frame, so neither the rewrite nor the sandbox
+    // is in the way. Each case is soft, with its own stamps and count, so one run reports all of them; a case that
+    // escaped is recovered by the view, which leaves a frame for the next case to stamp.
+    // No blob: case. A blob the parent can mint is `blob:file:///…`, which the rule allows on purpose (the PDF
+    // preview), and a blob of another origin cannot be minted here.
     const attempts = [
-      ['blob', 'blob:https://example.invalid/00000000-0000-4000-8000-000000000000'],
-      // No fetch directive covers an about: URL, and the parent is not sandboxed, so only main refuses this one.
-      ['about', 'about:blank?stewardx-probe'],
       ['https', 'https://example.invalid/'],
+      // No fetch directive covers an about: URL, and the parent is not sandboxed, so only main can refuse this one.
+      ['about', 'about:blank?stewardx-probe'],
     ] as const
     for (const [token, url] of attempts) {
+      await expectFrameShows(window, 'EDITED-REFRESH', `before sending the frame to ${url}`)
+      await watchAddedFrames(window)
       await stampFrame(window, token)
       await window.evaluate(
         ({ selector, target }) => {
@@ -630,7 +713,10 @@ test('the preview frame never navigates: not by a meta refresh, and not by main 
         },
         { selector: FRAME, target: url },
       )
-      await expectFrameStays(window, 'EDITED-REFRESH', `the parent sent the frame to ${url}`, token, 1)
+      await expectFrameStays(window, 'EDITED-REFRESH', `the parent sent the frame to ${url}`, token, 0, {
+        soft: true,
+        note: () => frameNavigations(app),
+      })
     }
   } finally {
     await close()
@@ -789,7 +875,8 @@ function onePagePDF(): Buffer {
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 150] >>',
   ]
-  let out = '%PDF-1.4\n'
+  // The second line is the binary marker real PDFs carry. Without it this file is valid UTF-8 and opens as text.
+  let out = '%PDF-1.4\n%\xe2\xe3\xcf\xd3\n'
   const offsets: number[] = []
   objects.forEach((body, index) => {
     offsets.push(out.length)
@@ -815,9 +902,25 @@ test('the PDF preview still renders under the frame-navigation rule', async () =
 
   try {
     await workspaceRow(window, WORKSPACE.name).click()
+    // Written after launch: wait for the tree to list it before clicking.
+    await expect(treeRow(window, path), 'the file tree never listed page.pdf').toHaveCount(1)
     await treeRow(window, path).click()
     const embed = window.locator('embed.viewer-pdf')
-    await expect(embed, 'the PDF pane never mounted its embed').toHaveCount(1)
+    const viewer = await eventually(
+      () =>
+        window.evaluate(() => {
+          const column = document.querySelector('.file-viewer')
+          return {
+            embeds: document.querySelectorAll('embed.viewer-pdf').length,
+            activeTab: document.querySelector('.tab--active')?.getAttribute('data-path') ?? null,
+            viewerText: (column?.querySelector('.viewer-body') as HTMLElement | null)?.innerText ?? null,
+            classes: Array.from(column?.querySelectorAll('.viewer-body *') ?? [], (element) => element.className).filter((name) => typeof name === 'string' && name !== ''),
+          }
+        }),
+      (state) => state.embeds === 1,
+      15_000,
+    )
+    expect(viewer.embeds, `the PDF pane never mounted its embed; viewer ${JSON.stringify(viewer)}`).toBe(1)
     const box = await embed.boundingBox()
     if (box === null) throw new Error('the PDF embed has no box')
 
