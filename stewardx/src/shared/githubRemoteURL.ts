@@ -9,7 +9,7 @@
  * The Swift's result was a `URL` — always `https://host/owner/repo`, whatever scheme the remote
  * itself carried (`http://` upgraded, `ssh://`/`git://` converted). This result is components, not
  * a URL, so that guarantee lives nowhere here: a web URL built from `host`/`owner`/`repo` is always
- * `https`, regardless of the remote's own scheme, and the caller that needs one builds it (Task 4).
+ * `https`, regardless of the remote's own scheme, and `toWebURL` below builds it.
  */
 
 export interface GitHubRemote {
@@ -71,8 +71,7 @@ function hasWhitespaceOrControl(value: string): boolean {
 /**
  * P7-R32: the repo's web base URL — always `https`, whatever scheme the remote itself carried, the
  * guarantee `parse`'s `URL` result used to carry in the Swift (this module's own doc comment, and
- * survey §1). Small and pure so "open in browser" (a later task) needs nothing more than this plus
- * `parse`.
+ * survey §1).
  */
 export function toWebURL(remote: GitHubRemote): string {
   return `https://${remote.host}/${remote.owner}/${remote.repo}`

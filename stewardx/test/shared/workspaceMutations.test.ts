@@ -548,6 +548,20 @@ describe('setWorkspaceSettings', () => {
     expect(result?.changedIDs).toEqual(['a'])
   })
 
+  // A gh-only edit must not evict a running session, but the pull request detector has to drop the
+  // answers the old tool word gave; blank and `gh` resolve to the same tool, so that is no change.
+  it('lists the target for the pull request detector, and nothing to evict, when only the resolved gh command changes', () => {
+    const settings = { claudeCommand: null, remoteCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' } as const
+    const list = [workspace({ id: 'a', ghCommand: null })]
+    const edited = setWorkspaceSettings(list, 'a', { ...settings, ghCommand: 'ghe' })
+    expect(edited?.changedIDs).toEqual([])
+    expect(edited?.pullRequestIDs).toEqual(['a'])
+    const same = setWorkspaceSettings(list, 'a', { ...settings, ghCommand: ' gh ' })
+    expect(same?.pullRequestIDs).toEqual([])
+    const both = setWorkspaceSettings(list, 'a', { ...settings, claudeCommand: 'claude', ghCommand: 'ghe' })
+    expect(both?.pullRequestIDs).toEqual(['a'])
+  })
+
   // Mutation 4 (raw-vs-resolved): a stray-whitespace edit that resolves to the same value must
   // not read as a change — comparing raw strings instead of trimmed ones would.
   it('a whitespace-only edit to the same resolved remote command is not a change', () => {

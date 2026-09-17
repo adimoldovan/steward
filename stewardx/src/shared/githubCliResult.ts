@@ -1,8 +1,9 @@
 /**
- * Shared plumbing for the `gh`-backed readers (viewer, issues, pull requests — Task 4), ported from
- * `LoginShellCLI`'s two-stage JSON parse and each reader's `read`/`fetch` error branching (survey
- * §7, §9.2). One shape for "did this `gh` call itself fail, and what does the pane say" so the three
- * readers don't grow three bespoke copies of the same branching.
+ * Shared plumbing for the `gh` and `fizzy` readers, ported from `LoginShellCLI`'s two-stage JSON parse
+ * and each reader's `read`/`fetch` error branching (survey §7, §9.2): the lenient JSON parse, the
+ * per-element list decode, `firstNonEmptyLine`, and `ghCallFailureMessage`. Only the issues and pull
+ * requests readers use that last one; Fizzy reports failure inside its envelope, and the viewer, PR
+ * discovery and CI poll readers collapse every failure to one value.
  *
  * Structurally typed against `CliResult` (`src/main/cli.ts`) rather than importing it — nothing in
  * `src/shared/` may import from `src/main/` or `node:*`.
@@ -37,9 +38,9 @@ export function firstNonEmptyLine(text: string): string | null {
  * §7 pins for that failure. Branch order — timeout, launch failure, non-zero exit — relies on one
  * guarantee of `runCli`'s: `timedOut` is true only when the run never produced a real exit code
  * (`status` stays `null`), so a real `status` always means `timedOut` is false and the three branches
- * never overlap. That guarantee is `cli.ts`'s to keep, not this function's — Task 4's fix round found
- * and closed two places it broke (a post-timeout kill that itself failed settling as a plain launch
- * failure, and a call that exited cleanly right after the timer fired settling as a timeout).
+ * never overlap. That guarantee is `cli.ts`'s to keep, not this function's — two places it once broke
+ * are a post-timeout kill that itself failed settling as a plain launch failure, and a call that
+ * exited cleanly right after the timer fired settling as a timeout.
  */
 export function ghCallFailureMessage(result: GhCliOutcome, timeoutMs: number, silentStderrMessage: string): string | null {
   if (result.timedOut) return timeoutMessage(timeoutMs)
@@ -77,7 +78,7 @@ function tryParseObject(text: string): Record<string, unknown> | null {
   }
 }
 
-/** Raw stdout first, then a `{`…`}` slice fallback — the object counterpart used only by the viewer reader (survey §4/§9.2). */
+/** Raw stdout first, then a `{`…`}` slice fallback — the object counterpart used by the object-shaped readers (survey §4/§9.2). */
 export function parseJsonObjectLenient(stdout: string): Record<string, unknown> | null {
   return tryParseObject(stdout) ?? tryParseObject(sliceBetween(stdout, '{', '}') ?? '')
 }

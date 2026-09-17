@@ -182,7 +182,7 @@ export function wirePullRequestDetector(wiring: PullRequestDetectorWiring): {
     const workspaces = await wiring.readWorkspaces()
     if (workspaces !== null) await detector.refresh(workspaces, branchWatcher.branches)
   }
-  branchWatcher.onChange(() => void refresh())
+  branchWatcher.onChange(() => void refresh().catch(() => undefined))
   wiring.onConfigChanged(() => {
     void wiring.readWorkspaces().then((workspaces) => {
       if (workspaces !== null) detector.prune(liveWorktreeIDs(workspaces))

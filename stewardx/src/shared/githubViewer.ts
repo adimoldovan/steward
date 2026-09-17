@@ -4,7 +4,7 @@ import type { GhCliOutcome } from './githubCliResult.ts'
 /**
  * Port of `GitHubViewerReader` (survey §2, §4): the authenticated GitHub login, resolved from
  * `gh api user`. `gh` is a bare token, never quoted — quoting it would defeat the alias resolution
- * that running through a login-interactive shell exists to provide (Task 4's quoting ruling).
+ * that running through a login-interactive shell exists to provide (see the `src/main/cli.ts` header).
  */
 export function viewerCommand(gh = 'gh'): string {
   return `${gh} api user`

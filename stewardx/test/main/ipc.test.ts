@@ -56,7 +56,7 @@ vi.mock('electron', () => ({
 
 // The PR detector's triggers that `ipc.ts` itself calls are recorded here and never passed through, so
 // no test in this file can reach a real `gh`. The rest of the wiring runs as shipped.
-const pullRequestTriggers = vi.hoisted(() => ({ refreshes: 0, settingsChanges: [] as string[][], detector: null as unknown }))
+const pullRequestTriggers = vi.hoisted(() => ({ refreshes: 0, rejectRefresh: false, settingsChanges: [] as string[][], detector: null as unknown }))
 
 vi.mock('../../src/main/worktreePullRequestDetector.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/main/worktreePullRequestDetector.ts')>()
@@ -68,6 +68,7 @@ vi.mock('../../src/main/worktreePullRequestDetector.ts', async (importOriginal) 
       return {
         refresh: async () => {
           pullRequestTriggers.refreshes += 1
+          if (pullRequestTriggers.rejectRefresh) throw new Error('refresh failed')
         },
         settingsChanged: async (changedIDs: readonly string[]) => {
           pullRequestTriggers.settingsChanges.push([...changedIDs])
@@ -146,6 +147,7 @@ beforeEach(async () => {
   appHandlers.clear()
   sentEvents.length = 0
   pullRequestTriggers.refreshes = 0
+  pullRequestTriggers.rejectRefresh = false
   pullRequestTriggers.settingsChanges.length = 0
   ciWiring.actives.length = 0
   registerHandlers()
@@ -1148,6 +1150,36 @@ describe('the pull-request detector triggers', () => {
     expect(pullRequestTriggers.refreshes).toBe(0)
     fireApp('browser-window-focus')
     expect(pullRequestTriggers.refreshes).toBe(1)
+  })
+
+  it('swallows a foreground refresh that rejects', async () => {
+    pullRequestTriggers.rejectRefresh = true
+    const unhandled: unknown[] = []
+    const record = (reason: unknown): void => void unhandled.push(reason)
+    process.on('unhandledRejection', record)
+    try {
+      fireApp('browser-window-focus')
+      for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve))
+    } finally {
+      process.off('unhandledRejection', record)
+    }
+    expect(pullRequestTriggers.refreshes).toBe(1)
+    expect(unhandled).toEqual([])
+  })
+
+  it('hands a ghCommand-only settings change the target', async () => {
+    await writeFile(
+      join(stewardxDir, 'workspaces.json'),
+      JSON.stringify({ workspaces: [{ id: 'a', name: 'Alpha', path: join(home, 'a') }] }),
+    )
+
+    await handlers.get('workspaces:mutate')!({}, {
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: null, remoteCommand: null, ghCommand: 'ghe', browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+    })
+
+    expect(pullRequestTriggers.settingsChanges).toEqual([['a']])
   })
 
   it('hands a settings change its changed ids', async () => {

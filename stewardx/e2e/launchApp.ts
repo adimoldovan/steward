@@ -16,6 +16,14 @@ const here = dirname(fileURLToPath(import.meta.url))
 const CLAUDE_STAND_IN = '/bin/cat'
 
 /**
+ * Settings on every fixture workspace, so the default suite never runs the real `gh` or `fizzy`
+ * against the developer's own account: the Issues and Pull Requests panes stay unbuilt, and the tool
+ * word the worktree PR detector runs — which a git worktree inherits from its parent, and which no
+ * setting turns off — is a command that only fails. Only `extraWorkspaces` can turn the lists on.
+ */
+const NO_REMOTE_LISTS = { issuesEnabled: false, pullRequestsFilter: 'none', ghCommand: '/usr/bin/false' }
+
+/**
  * Printed by the `claude` shim function (see `claudeShim`) before it hands off to `cat`, so a spec
  * can prove the shim actually ran instead of silently falling through to the real `claude` this
  * machine has installed.
@@ -271,6 +279,12 @@ export interface LaunchAppOptions {
    * paths. A zsh **function** takes precedence over every `PATH` lookup, with no ordering to lose.
    */
   claudeShim?: boolean
+  /**
+   * Workspaces appended to the fixture's `workspaces.json` as given, at directories the spec built
+   * itself. A spec that needs a directory other than a fresh temporary one — a git repository with a
+   * real remote, say — makes it before the launch, because the repository set is read once at startup.
+   */
+  extraWorkspaces?: ReadonlyArray<{ id: string; name: string; path: string; settings?: Readonly<Record<string, unknown>> }>
 }
 
 /**
@@ -312,7 +326,7 @@ export async function launchApp(options: LaunchAppOptions = {}): Promise<Launche
   for (const workspace of workspaces) mkdirSync(workspace.path, { recursive: true })
   buildGitRepository(workspacePath(workspaces, GIT_WORKSPACE_ID))
 
-  const file = {
+  const file: { workspaces: Array<Record<string, unknown>> } = {
     workspaces: FIXTURE.map((shape) => ({
       id: shape.id,
       name: shape.name,
@@ -322,8 +336,22 @@ export async function launchApp(options: LaunchAppOptions = {}): Promise<Launche
       archivedAt: shape.archivedAt,
       plainWorktree: shape.plainWorktree,
       claudeCommand: options.claudeShim === true ? 'claude' : CLAUDE_STAND_IN,
+      ...NO_REMOTE_LISTS,
       ...(shape.commands === undefined ? {} : { commands: shape.commands }),
     })),
+  }
+  for (const extra of options.extraWorkspaces ?? []) {
+    file.workspaces.push({
+      id: extra.id,
+      name: extra.name,
+      path: extra.path,
+      parentID: null,
+      group: null,
+      archivedAt: null,
+      plainWorktree: false,
+      claudeCommand: CLAUDE_STAND_IN,
+      ...extra.settings,
+    })
   }
   writeFileSync(join(stewardConfigDir, 'workspaces.json'), JSON.stringify(file, null, 2), 'utf8')
   const stewardConfigSnapshot = snapshotDirectory(stewardConfigDir)

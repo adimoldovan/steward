@@ -158,6 +158,8 @@ export interface MutationResult {
    * plus any cascaded children). Task 7b's main-process caller reads this to evict sessions;
    * the other eight ops leave it `undefined`. */
   changedIDs?: string[]
+  /** Only set by `setWorkspaceSettings`: the ids whose pull request answers are stale (`SettingsOutcome.pullRequestIDs`). */
+  pullRequestIDs?: string[]
 }
 
 /**
@@ -214,7 +216,7 @@ export function applyMutationDetailed(
     }
     case 'setWorkspaceSettings': {
       const outcome = setWorkspaceSettings(list, mutation.id, mutation.settings)
-      return outcome === null ? null : { list: outcome.list, changedIDs: outcome.changedIDs }
+      return outcome === null ? null : { list: outcome.list, changedIDs: outcome.changedIDs, pullRequestIDs: outcome.pullRequestIDs }
     }
   }
 }

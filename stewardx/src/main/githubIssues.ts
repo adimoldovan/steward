@@ -8,7 +8,7 @@ import type { RunCliOptions } from './cli.ts'
 /**
  * The thin reader half of `GitHubIssuesReader` (survey §2, §7) — `issuesCommand`/
  * `decodeGitHubIssuesResult` do the real work in `src/shared/githubIssue.ts`; this just spawns
- * `gh issue list` and hands the result to the parser. `cwd` is required (P7-R30): `gh` resolves the
+ * `gh issue list` and hands the result to the parser. `cwd` is required (P7-R35): `gh` resolves the
  * repo from it, and an omitted `cwd` would silently ask about whatever repo the app is sitting in.
  * A remote workspace's prefix runs the call in its VM, rooted at `cwd`'s VM path.
  */

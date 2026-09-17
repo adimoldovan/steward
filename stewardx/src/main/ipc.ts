@@ -291,7 +291,7 @@ export function registerHandlers(
   // 60s throttle is irrelevant against a 7-day retention (P6-R39).
   const foregroundRefresh = new RefreshOnActivation(60_000, () => {
     void refreshBranches()
-    void pullRequests.refresh()
+    void pullRequests.refresh().catch(() => undefined)
     broadcast('activity:refresh')
     broadcast('remoteLists:refresh')
     void runArchivePurge(worktreeFlows)
@@ -349,8 +349,9 @@ export function registerHandlers(
     // Only `setWorkspaceSettings` ever sets `changedIDs` — the target when either resolved setting
     // changed, plus any cascaded worktree children whose resolved remote command changed (task 7b
     // brief §2, f-243): a session already running under the old `claudeCommandLine`/
-    // `shellCommandLine` is torn down so the next open rebuilds it.
-    void pullRequests.settingsChanged(result.changedIDs ?? [])
+    // `shellCommandLine` is torn down so the next open rebuilds it. The PR detector gets a wider list:
+    // those ids plus a target whose resolved `gh` command changed, which needs no session torn down.
+    void pullRequests.settingsChanged(result.pullRequestIDs ?? [])
     for (const id of result.changedIDs ?? []) {
       sessions.evictWorkspace(id)
       // The one id (if any) the renderer is currently looking at: left dead, its two panes would

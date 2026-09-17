@@ -1,7 +1,8 @@
 import { test, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { pathToFileURL } from 'node:url'
 import { launchApp, workspaceRow } from './launchApp.ts'
 
 const MARKER = 'STEWARDX-BROWSER-PAGE'
@@ -45,7 +46,7 @@ async function pixelAt(app: ElectronApplication, x: number, y: number): Promise<
   }, { x, y })
 }
 
-test('the Browser view loads a local page in a locked-down guest, under DOM overlays, and keeps it across a switch', async () => {
+test('the Browser view loads a local page in a locked-down guest, under DOM overlays, and keeps it across a switch', async ({}, testInfo) => {
   let requests = 0
   const server = createServer((_request, response) => {
     requests += 1
@@ -101,15 +102,17 @@ test('the Browser view loads a local page in a locked-down guest, under DOM over
     await expect.poll(() => inGuest(app, 'location.href'), { timeout: 20_000 }).toBe(`http://127.0.0.1:${port}/`)
 
     // main refuses file: whatever starts the load — here the guest's own loadURL, past the renderer's normaliser.
-    const hosts = readFileSync('/etc/hosts', 'utf8')
-    const hostsLine = hosts.split('\n').find((line) => /^\s*\d/.test(line))!.trim()
-    await app.evaluate(async ({ webContents }) => {
+    const localFile = testInfo.outputPath('local-file.txt')
+    const localFileText = 'stewardx-local-file-sentinel'
+    mkdirSync(testInfo.outputDir, { recursive: true })
+    writeFileSync(localFile, localFileText)
+    await app.evaluate(async ({ webContents }, url) => {
       const guest = webContents.getAllWebContents().find((contents) => contents.getType() === 'webview')!
-      await guest.loadURL('file:///etc/hosts').catch(() => undefined)
+      await guest.loadURL(url).catch(() => undefined)
       while (guest.isLoading()) await new Promise((resolve) => setTimeout(resolve, 50))
-    })
+    }, pathToFileURL(localFile).href)
     const afterFile = String(await inGuest(app, "document.body ? document.body.innerText : ''"))
-    expect(afterFile).not.toContain(hostsLine)
+    expect(afterFile).not.toContain(localFileText)
     await go(window, `127.0.0.1:${port}`)
     await expect.poll(() => inGuest(app, 'location.href'), { timeout: 20_000 }).toBe(`http://127.0.0.1:${port}/`)
 

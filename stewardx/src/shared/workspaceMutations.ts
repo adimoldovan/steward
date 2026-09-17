@@ -14,6 +14,7 @@ import {
   allWorktreesOf,
   isArchived,
   normalizedGroup,
+  resolvedGhCommand,
   rootWorkspaces,
   worktreesOf,
   type IssueSource,
@@ -202,6 +203,11 @@ export interface SettingsOutcome {
    * remote prefix, not for `claudeCommand` in general.
    */
   changedIDs: string[]
+  /**
+   * `changedIDs`, plus the target when only its resolved `gh` command changed: that edit leaves the
+   * running sessions alone, but every pull request answer read with the old tool word is stale.
+   */
+  pullRequestIDs: string[]
 }
 
 /** `resolvedRemoteCommand` (`Workspace.swift:291-294`): trim, blank→null. Shared with `configFile.ts`'s
@@ -256,11 +262,15 @@ export function setWorkspaceSettings(
         }
       : w,
   )
+  const ghChanged = resolvedGhCommand(target) !== resolvedGhCommand(next[index] as Workspace)
+  const withPullRequestIDs = (changedIDs: string[]): string[] =>
+    ghChanged && !changedIDs.includes(id) ? [...changedIDs, id] : changedIDs
   if (remoteCommand === previousRemote) {
     // No remote-command cascade to run, but the target itself still needs evicting when only
     // `claudeCommand` moved — an empty `changedIDs` here would leave that edit unapplied to the
     // running session.
-    return { list: next, changedIDs: claudeCommand === previousClaude ? [] : [id] }
+    const changedIDs = claudeCommand === previousClaude ? [] : [id]
+    return { list: next, changedIDs, pullRequestIDs: withPullRequestIDs(changedIDs) }
   }
 
   const changedIDs = [id]
@@ -273,5 +283,5 @@ export function setWorkspaceSettings(
   }
 
   const withCascade = cascaded.size === 0 ? next : next.map((w) => cascaded.get(w.id) ?? w)
-  return { list: withCascade, changedIDs }
+  return { list: withCascade, changedIDs, pullRequestIDs: withPullRequestIDs(changedIDs) }
 }

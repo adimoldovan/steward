@@ -52,13 +52,19 @@ const ALLOWED_SPAWN_HOLDERS = new Map([
 ])
 
 /**
- * An `import`, `require` or dynamic `import()` of the module — never a mention of it in a comment.
+ * An `import`, `require`, dynamic `import()` or `process.getBuiltinModule()` of the module — never a
+ * mention of it in a comment. `getBuiltinModule` needs no import statement at all, so without it a
+ * module could spawn `gh` while importing nothing.
+ *
+ * Not caught, a text check's ceiling: `createRequire(import.meta.url)('child_process')`,
+ * `process.getBuiltinModule?.('child_process')` and `process['getBuiltinModule']('child_process')`.
  *
  * Both spellings, because Node and TypeScript accept the bare `'child_process'` and this project
  * ships no linter to forbid it: requiring the `node:` prefix would leave the whole gate one missing
  * prefix wide.
  */
-const SPAWN_IMPORT = /(^\s*import\b[^\n]*['"](?:node:)?child_process['"])|(\b(?:require|import)\s*\(\s*['"](?:node:)?child_process['"])/m
+const SPAWN_IMPORT =
+  /(^\s*import\b[^\n]*['"](?:node:)?child_process['"])|(\b(?:require|import|getBuiltinModule)\s*\(\s*['"](?:node:)?child_process['"])/m
 
 /**
  * The `Spawn` type as a whole word, which is how a module declares it holds one — as a parameter, a
@@ -145,6 +151,11 @@ describe('one spawn site for gh and fizzy (P7-R1)', () => {
     expect(SPAWN_IMPORT.test('import { spawn } from "child_process"')).toBe(true)
     expect(SPAWN_IMPORT.test("const { spawn } = require('child_process')")).toBe(true)
     expect(SPAWN_IMPORT.test("await import('child_process')")).toBe(true)
+  })
+
+  it('catches process.getBuiltinModule, which reaches child_process with no import', () => {
+    expect(SPAWN_IMPORT.test("process.getBuiltinModule('node:child_process').spawn('gh', [])")).toBe(true)
+    expect(SPAWN_IMPORT.test('process.getBuiltinModule("child_process")')).toBe(true)
   })
 
   // MUTATION: `\bSpawn\b` must not be loosened to a substring match — `SpawnPty` and `defaultSpawn`

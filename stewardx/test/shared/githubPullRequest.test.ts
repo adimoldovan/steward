@@ -181,6 +181,13 @@ describe('decodeGitHubPullRequestsResult', () => {
     })
   })
 
+  it('non-zero exit is a failure even when stdout holds a parseable list', () => {
+    expect(decodeGitHubPullRequestsResult(outcome({ status: 1, stdout: '[]', stderr: 'HTTP 502\n' }), TIMEOUT_MS)).toEqual({
+      status: 'unavailable',
+      message: 'HTTP 502',
+    })
+  })
+
   it('non-zero exit with silent stderr uses the pull-request-specific fixed message', () => {
     expect(decodeGitHubPullRequestsResult(outcome({ status: 1, stderr: '' }), TIMEOUT_MS)).toEqual({
       status: 'unavailable',

@@ -35,7 +35,7 @@ export interface SettingsPromptValues {
   readonly commands: readonly WorkspaceCommand[]
   readonly issuesEnabled: boolean
   readonly issueSource: IssueSource
-  /** The raw field text; trimming is the caller's, like the two command fields. */
+  /** The raw field text; trimming is the caller's, like the claude, remote and gh command fields. */
   readonly fizzyBoardID: string
   readonly pullRequestsFilter: PullRequestFilter
 }
@@ -143,14 +143,14 @@ function removeCommand(commands: readonly WorkspaceCommand[], index: number): Wo
 }
 
 /**
- * The two settings StewardX honours (P5-R25): the claude command override (`sessions.ts:51`) and
- * the OrbStack remote-command prefix (`sessions.ts:52,75`), plus the workspace's command list
- * (f-105, task 10a). Same positioned-overlay style as `openNamePrompt` — Return commits every
- * field, Escape and an outside click cancel — with the Commands section swapping between a list
- * and an add/edit form in place, rather than opening a second overlay: it stays a descendant of
+ * The workspace settings StewardX honours — the claude command, the OrbStack remote-command prefix,
+ * the `gh` command, the Browser's default address, auto-pull, the Issues list and its Fizzy board,
+ * the Pull Requests filter, and the workspace's command list (f-105). Same positioned-overlay style
+ * as `openNamePrompt` — Return commits every field, Escape and an outside click cancel — with the
+ * Commands section swapping between a list and an add/edit form in place, rather than opening a second overlay: it stays a descendant of
  * `el`, so the existing outside-click check (`!el.contains(target)`) already treats a click inside
- * it as inside the prompt, and its own Enter is bound to its own fields, never the two top-level
- * ones, so it can't fire the outer commit. Escape is one document-level handler for the whole
+ * it as inside the prompt, and its own Enter is bound to its own fields, never the top-level
+ * fields, so it can't fire the outer commit. Escape is one document-level handler for the whole
  * prompt: it cancels the open editor when there is one, and closes the prompt otherwise.
  */
 export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOptions): () => void {

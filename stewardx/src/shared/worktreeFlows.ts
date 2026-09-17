@@ -48,13 +48,13 @@ export interface ExistingWorktreeChoice {
   readonly branch: string | null
 }
 
-/** The slice of a GitHub issue or Fizzy card this module needs. Phase 7 supplies the rest. */
+/** The slice of a GitHub issue or Fizzy card this module needs. */
 export interface WorktreeIssue {
   /** `issue-gh-<n>` / `card-fz-<n>` — the branch *and* the folder, so it can already be taken. */
   readonly worktreeName: string
 }
 
-/** The slice of a pull request this module needs. Phase 7 supplies the rest. */
+/** The slice of a pull request this module needs. */
 export interface WorktreePullRequest {
   readonly number: number
   /** `pr-<n>` — the folder only. The checked-out branch is the PR's own head branch. */
@@ -410,9 +410,6 @@ export class WorktreeFlows {
    * taken. In order: an existing worktree child for it is selected; an existing *branch* with no
    * worktree is attached (`git worktree add`, no `-b`) — a prior worktree removed but its branch
    * left behind, or a branch made outside the app; otherwise a fresh branch and worktree.
-   *
-   * Phase 6 has no issues pane, so nothing calls this yet; the ladder itself needs only Phase 6's
-   * git layer, so it ships whole rather than as a stub Phase 7 would have to re-derive.
    */
   async openIssueInWorktree(issue: WorktreeIssue, parent: Workspace): Promise<void> {
     const list = await this.deps.store.read()

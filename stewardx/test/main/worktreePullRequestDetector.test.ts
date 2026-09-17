@@ -647,6 +647,20 @@ describe('wirePullRequestDetector', () => {
       expect(t.detector.pullRequests).toEqual({ w1: pr(1) })
     })
 
+    it('a list read that rejects on a branch change leaves no unhandled rejection', async () => {
+      const rejecting = { on: false }
+      const t = wired([repo, w1], {
+        readForWiring: () => (rejecting.on ? Promise.reject(new Error('list read failed')) : Promise.resolve([repo, w1])),
+      })
+      rejecting.on = true
+      const unhandled = await unhandledDuring(async () => {
+        t.branchReads.set('/Users/me/w1', { type: 'found', branch: 'b' })
+        await t.branchWatcher.refresh()
+      })
+      expect(unhandled).toEqual([])
+      expect(t.calls).toEqual([])
+    })
+
     it('a config change prunes nothing and keeps the map', async () => {
       const readable = { ok: true }
       const t = await seeded(readable)

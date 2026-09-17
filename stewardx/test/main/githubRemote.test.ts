@@ -47,10 +47,21 @@ describe('parseRemote', () => {
     expect(parseRemote('git@github.com:a8c/steward.git/')).toBe('https://github.com/a8c/steward')
   })
 
-  // MUTATION: `components.prefix(2)` becoming "join every component" would fold a nested repo
-  // path into the URL instead of truncating at owner/repo.
-  it('uses only the first two path components', () => {
-    expect(parseRemote('https://github.com/a8c/steward/extra/nesting')).toBe('https://github.com/a8c/steward')
+  // P7-R20: a truncated owner/repo names a different repository, so the browse link refuses it.
+  it('refuses a path with more than two components rather than truncating it', () => {
+    expect(parseRemote('https://github.com/a8c/steward/extra/nesting')).toBeNull()
+    expect(parseRemote('git@gitlab.com:group/subgroup/repo.git')).toBeNull()
+  })
+
+  // P7-R31: refused, not cleaned — a sanitised name would still be a guess at the repository.
+  it('refuses a host, owner or repo holding whitespace or a control character', () => {
+    expect(parseRemote('git@github.com:a8c/ste ward.git')).toBeNull()
+    expect(parseRemote('git@github.com:a\tc/steward.git')).toBeNull()
+    expect(parseRemote('https://git\u0001hub.com/a8c/steward')).toBeNull()
+  })
+
+  it('builds https from an http remote', () => {
+    expect(parseRemote('http://github.com/a8c/steward.git')).toBe('https://github.com/a8c/steward')
   })
 
   it('returns null for an empty string', () => {

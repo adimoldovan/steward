@@ -11,6 +11,7 @@ import {
   MAX_ENTRIES_PER_DIRECTORY,
   MAX_OUTPUT_BYTES,
   REDACTION_SLACK,
+  recordCliRun,
   recordGitRun,
   redact,
 } from '../../src/main/activityLog.ts'
@@ -293,6 +294,23 @@ describe('redact', () => {
   // untouched; the wide class would redact through to `host.com`.
   it('does not treat a / before @ as part of the userinfo', () => {
     expect(redact('https://a/b@host.com/path')).toBe('https://a/b@host.com/path')
+  })
+})
+
+describe('the recorded command line', () => {
+  const dir = '/tmp/stewardx-activity-redact-test'
+  const run = { directory: dir, startedAt: Date.now(), status: 0, timedOut: false, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), launchErrorMessage: '' }
+
+  beforeEach(() => {
+    activityLog.removeAll()
+  })
+
+  it('redacts a credential in a git argv and in a CLI command line before either is shown', async () => {
+    const key = await activityKey(dir)
+    recordGitRun({ ...run, args: ['clone', 'https://adi:ghp_secret@github.com/o/r.git'] }, key)
+    recordCliRun({ ...run, commandLine: 'gh repo clone https://ghp_secret@github.com/o/r' }, key)
+    const commands = activityLog.entries(key).map((recorded) => recorded.command)
+    expect(commands.sort()).toEqual(['gh repo clone https://***@github.com/o/r', 'git clone https://***@github.com/o/r.git'])
   })
 })
 

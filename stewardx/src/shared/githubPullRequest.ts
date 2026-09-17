@@ -31,8 +31,8 @@ function prListCommand(gh: string, search: string | null): string {
 
 /**
  * Both fixed `@me` search terms go through `singleQuoted` like every other interpolated value
- * (Task 4's quoting ruling overrides the Swift, which double-quoted them as trusted literals —
- * Task 3 proved `singleQuoted` is a no-op for these two strings).
+ * (P7-R21 overrides the Swift, which double-quoted them as trusted literals — for these two strings
+ * both quotings reach `gh` as the same word).
  */
 export function involvedCommand(gh = 'gh'): string {
   return prListCommand(gh, singleQuoted('involves:@me'))
@@ -46,7 +46,7 @@ export function reviewRequestedCommand(gh = 'gh'): string {
   return prListCommand(gh, singleQuoted('review-requested:@me'))
 }
 
-/** Free-text search behind the New Worktree sheet (later task) — the query is user input, so it is the one case that must reject shell injection. */
+/** Free-text search behind the New Worktree sheet — the query is user input, so it is the one case that must reject shell injection. */
 export function searchCommand(query: string, gh = 'gh'): string {
   return prListCommand(gh, singleQuoted(query))
 }

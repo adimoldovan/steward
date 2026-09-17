@@ -16,7 +16,7 @@ import type { RunCliOptions } from './cli.ts'
  * per-query parse, and `mergePullRequests` do the real work in `src/shared/githubPullRequest.ts`;
  * this runs the primary query (chosen by `filter`) and the `review-requested:@me` query concurrently
  * ("a caller firing two queries runs them concurrently rather than accepting 60s", `cli.ts`), then
- * merges them. `cwd` is required (P7-R30) for the same reason as the other two readers.
+ * merges them. `cwd` is required (P7-R35) for the same reason as the other readers.
  *
  * P7-R33: only the primary query's failure reaches the caller. A failed review-requested query
  * swallows to `[]` and surfaces no message — the pane shows correct rows with zero review badges,

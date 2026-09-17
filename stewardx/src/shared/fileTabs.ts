@@ -3,8 +3,9 @@ import { displayName, standardize } from './filePath.ts'
 
 /**
  * One open tab: a file path and whether it occupies the single reusable preview slot. Ported
- * from `FileTabs.Tab` (survey §2) with the diff and `specialTab` variants dropped — this phase
- * has no git-diff view and the browser/pull-request panel is deferred to Phase 7.
+ * from `FileTabs.Tab` (survey §2) with the diff and `specialTab` variants dropped. The Browser and
+ * Pull Request views are never a `Tab`: they are a mode beside the tab set (`SpecialTab` in
+ * `src/renderer/fileViewer.ts`).
  */
 export interface Tab {
   readonly url: string

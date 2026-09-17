@@ -13,7 +13,7 @@ import { Semaphore } from './semaphore.ts'
  *
  * There is therefore **no argv escape hatch**. Every value a caller interpolates into that line —
  * branch name, search query, board id, path — goes through `singleQuoted` from
- * `src/shared/shellQuoting.ts` (P7-R24), so a branch named `$(rm -rf ~)` reaches `gh` as those
+ * `src/shared/shellQuoting.ts` (P7-R24), so a branch named `$(touch pwned)` reaches `gh` as those
  * literal characters. The one thing never quoted is the configured tool token itself (`gh`, or a
  * user's own `ghe`): quoting a bare word blocks the alias resolution that running through `-l -i`
  * exists to provide, and that token is the user's own config, at the same trust level as
@@ -217,10 +217,10 @@ function spawnLoginShell(
     })
 
     // A kill that fails once the timer has already fired (`error`) is still a timeout, not a launch
-    // failure — the live `timedOut` carries that, rather than the `false` a launch failure would need
-    // (F4). Node reports a real exit code only when the process ended on its own, never when a
+    // failure — the live `timedOut` carries that, rather than the `false` a launch failure would need.
+    // Node reports a real exit code only when the process ended on its own, never when a
     // signal took it down — so `code === null` is the one signal that the timeout's kill is what
-    // ended this run; a code means the call finished regardless of what the timer did meanwhile (F5).
+    // ended this run; a code means the call finished regardless of what the timer did meanwhile.
     // Both `exit` and `close` read it, since either can be the one that arrives.
     const timedOutForCode = (code: number | null): boolean => timedOut && code === null
     child.on('error', (error) => settle(null, timedOut, error.message))
