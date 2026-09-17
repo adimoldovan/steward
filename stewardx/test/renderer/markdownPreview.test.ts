@@ -493,6 +493,18 @@ describe('MarkdownPreviewView: the frame', () => {
     expect(harness.frame().contentDocument?.body ?? null).toBeNull()
   })
 
+  it('gives a frame that rendered a fresh recovery budget', async () => {
+    const harness = mount()
+    harness.view.update('v0')
+    await shows(harness, 'v0')
+    for (let i = 1; i <= 4; i++) {
+      const doc = harness.doc()
+      doc.documentElement.removeChild(doc.body)
+      harness.view.update(`v${i}`)
+      await shows(harness, `v${i}`)
+    }
+  })
+
   it('picks up a re-attached frame and shows the latest document', async () => {
     const harness = mount()
     harness.view.update('first')
@@ -516,6 +528,19 @@ describe('MarkdownPreviewView: the frame', () => {
     await until(() => harness.frame() !== frame)
     expect(harness.frame()).not.toBe(frame)
     expect(harness.frame().getAttribute('srcdoc')).toBe(markdownPreviewShell())
+    await shows(harness, 'first')
+  })
+
+  it('never writes into a load whose policy is not the shell\'s', async () => {
+    const harness = mount()
+    harness.view.update('first')
+    await shows(harness, 'first')
+    const frame = harness.frame()
+    frame.remove()
+    frame.setAttribute('srcdoc', '<html><head><meta http-equiv="Content-Security-Policy" content="default-src *"></head><body>foreign</body></html>')
+    harness.view.el.append(frame)
+    await until(() => harness.frame() !== frame)
+    expect(harness.frame()).not.toBe(frame)
     await shows(harness, 'first')
   })
 
@@ -608,7 +633,7 @@ describe('MarkdownPreviewView: clicks', () => {
   })
 
   it('falls back to an id the document wrote, and decodes the fragment', async () => {
-    const harness = await loaded('<a id="café">here</a>\n\n[jump](#caf%C3%A9) [nowhere](#missing) [empty](#)')
+    const harness = await loaded('<a id="café">here</a> <p id="user-content-">decoy</p>\n\n[jump](#caf%C3%A9) [nowhere](#missing) [empty](#)')
     const scrolled = scrolls()
     for (const text of ['jump', 'nowhere', 'empty']) click(anchor(harness, text))
     expect(scrolled).toEqual(['café'])

@@ -100,6 +100,7 @@ describe('linkPasteReplacement', () => {
       expect(paste({ text, ...at(word, text) }), word).toBeNull()
     }
     expect(paste({ text, ...at('see', text) })).toBe('[see](https://example.com)')
+    expect(paste({ text, ...at('see ', text) }), 'ends where a link starts').toBe('[see ](https://example.com)')
     expect(paste({ text, ...at(' ok', text) })).toBe('[ ok](https://example.com)')
   })
 

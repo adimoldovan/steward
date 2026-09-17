@@ -176,6 +176,7 @@ describe('allowsRequest', () => {
     ['subFrame', 'blob:file:///6f1c1a52-0000-4000-8000-000000000000', true],
     ['subFrame', 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html', true],
     ['subFrame', 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjaz/index.html', false],
+    ['subFrame', 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjaix/index.html', false],
     ['subFrame', 'chrome-extension://evil/mhjfbmdgcfjbbpaeojofohoefgiehjai/', false],
     ['subFrame', 'https://example.com/', false],
     ['subFrame', 'http://127.0.0.1:3000/', false],
@@ -247,6 +248,8 @@ describe('previewLinkURL', () => {
     ['not a url', null],
     [42, null],
     [null, null],
+    [['https://example.com/'], null],
+    [{ toString: () => 'https://example.com/' }, null],
   ])('%s → %s', (url, expected) => {
     expect(previewLinkURL(url)).toBe(expected)
   })

@@ -79,6 +79,7 @@ describe('markdownBaseURL', () => {
 describe('parseMarkdownResourceURL', () => {
   it.each([
     ['another scheme', 'https://example.com/Ws-A1/a.png'],
+    ['another scheme on the same host', 'https://local/Ws-A1/a.png'],
     ['a relative URL', 'stewardx-markdown:a.png'],
     ['another host', 'stewardx-markdown://remote/Ws-A1/a.png'],
     ['no path after the id', 'stewardx-markdown://local/Ws-A1'],

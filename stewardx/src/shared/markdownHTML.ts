@@ -48,7 +48,7 @@ md.core.ruler.push('task_lists', (state: StateCore) => {
     inline.children!.unshift(checkbox)
     item.attrJoin('class', 'task-list-item')
     const list = listOpening(tokens, i - 2)
-    if (list && !list.attrGet('class')) list.attrSet('class', 'contains-task-list')
+    if (list) list.attrSet('class', 'contains-task-list')
   }
 })
 
