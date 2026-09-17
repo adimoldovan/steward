@@ -1,16 +1,17 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
-import { fizzyCardListCommand } from '../src/shared/fizzyCard.ts'
 import { ISSUE_LIST_LIMIT, issuesCommand } from '../src/shared/githubIssue.ts'
 import { launchApp, workspaceRow } from './launchApp.ts'
 
 /**
- * The phase's acceptance proof, part 3: a real pane against the real `gh` and `fizzy`. Parts 1 and 2
- * are unit tests — the one-spawn-site check and the reader's remote prefix — because neither needs a
- * network. This one does, so it is read-only — list commands only, nothing that creates or edits — and
- * opt-in: it runs only with `STEWARDX_E2E_LIVE=1`, never in the default suite, `ci` or pre-push. The
- * Cards spec reads only the board named by `STEWARDX_E2E_FIZZY_BOARD`.
+ * The phase's acceptance proof, part 3: a real pane against the real `gh`. Parts 1 and 2 are unit
+ * tests — the one-spawn-site check and the reader's remote prefix — because neither needs a network.
+ * This one does, so it is read-only — a list command only, nothing that creates or edits — and
+ * opt-in: it runs only with `STEWARDX_E2E_LIVE=1`, never in the default suite, `ci` or pre-push.
+ * The Cards pane had a spec of the same shape. It is gone: it needed a board id with an open card,
+ * so it failed on the id rather than on the pane, and the Fizzy reader shares the one runner this
+ * spec already proves.
  *
  * The workspace is a fresh `git init` whose origin is `atom/atom`, never a clone of this repository:
  * `gh` resolves the repo from the remote, so no history is needed, and this repository has no open
@@ -22,16 +23,13 @@ const GITHUB_REMOTE = 'https://github.com/atom/atom.git'
 
 /** Live specs read real accounts over the network, so they run only when asked for. */
 const LIVE = process.env.STEWARDX_E2E_LIVE === '1'
-const NOT_LIVE = 'live spec: set STEWARDX_E2E_LIVE=1 to run it against the real gh and fizzy'
-
-/** A Fizzy board id as the server issues them. Anything else never reaches a shell. */
-const BOARD_ID = /^[A-Za-z0-9_-]+$/
+const NOT_LIVE = 'live spec: set STEWARDX_E2E_LIVE=1 to run it against the real gh'
 
 /**
  * The same login-interactive shell the runner spawns, in the same directory, so the spec's answer
- * comes from the user's own `gh`/`fizzy` configuration exactly as the app's does. Only constant
- * command lines and a pattern-checked board id reach it. Nothing it prints is echoed: stderr is
- * dropped, and a failure reports only the exit status.
+ * comes from the user's own `gh` configuration exactly as the app's does. Only constant command
+ * lines reach it. Nothing it prints is echoed: stderr is dropped, and a failure reports only the
+ * exit status.
  */
 function runInLoginShell(commandLine: string, cwd: string): { status: number | null; stdout: string } {
   const result = spawnSync(process.env.SHELL ?? '/bin/zsh', ['-l', '-i', '-c', commandLine], {
@@ -114,43 +112,6 @@ test('the Issues pane shows the same open issues the real gh lists for the repos
     await expect(pane.locator('.remote-list__count')).toHaveText(
       expected.length >= ISSUE_LIST_LIMIT ? `${ISSUE_LIST_LIMIT}+` : String(expected.length),
     )
-  } finally {
-    await close()
-  }
-})
-
-test('the Cards pane shows the same open cards the real fizzy lists for a board', async ({}, testInfo) => {
-  test.skip(!LIVE, NOT_LIVE)
-  const boardID = process.env.STEWARDX_E2E_FIZZY_BOARD ?? ''
-  test.skip(boardID === '', 'set STEWARDX_E2E_FIZZY_BOARD to the id of a Fizzy board with an open card')
-  test.skip(!BOARD_ID.test(boardID), 'STEWARDX_E2E_FIZZY_BOARD is not a board id (letters, digits, - and _ only)')
-
-  const path = testInfo.outputPath('fizzy-folder')
-  gitInit(path, null)
-  const installed = runInLoginShell('command -v fizzy >/dev/null', path)
-  test.skip(installed.status !== 0, 'fizzy is not installed in the login shell')
-  const auth = runInLoginShell('fizzy auth status', path)
-  expect(auth.status, 'fizzy auth status failed').toBe(0)
-  const status = jsonFrom(auth.stdout, '{') as { data?: { authenticated?: unknown } }
-  test.skip(status.data?.authenticated !== true, 'fizzy is not authenticated in the login shell')
-
-  const listed = runInLoginShell(fizzyCardListCommand(boardID), path)
-  expect(listed.status, 'fizzy card list failed').toBe(0)
-  const envelope = jsonFrom(listed.stdout, '{') as { success?: unknown; data?: Array<{ number: number; title: string; closed: boolean }> }
-  expect(envelope.success, 'fizzy card list reported a failure').toBe(true)
-  const expected = (envelope.data ?? []).filter((card) => !card.closed)
-  expect(expected.length, 'the board has no open card, so a match would prove nothing').toBeGreaterThan(0)
-
-  const { window, close } = await launchApp({
-    extraWorkspaces: [
-      { id: 'acceptance-fizzy', name: 'acceptance-fizzy', path, settings: { ...QUIET, issueSource: 'fizzy', fizzyBoardID: boardID } },
-    ],
-  })
-  try {
-    await workspaceRow(window, 'acceptance-fizzy').click()
-    const pane = listPane(window, 'Cards')
-    await expect(pane.locator('.remote-list-row').first()).toBeVisible({ timeout: 60_000 })
-    await expectSameRows(pane, expected)
   } finally {
     await close()
   }

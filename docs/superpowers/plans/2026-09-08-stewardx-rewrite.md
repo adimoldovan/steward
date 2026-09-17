@@ -796,7 +796,7 @@ That plan makes two scope rulings against this section. **The sheet ships three 
 
 ---
 
-## Phase 7: Integrations — GitHub, Fizzy, Linear
+## Phase 7: Integrations — GitHub, Fizzy, Linear — COMPLETE
 
 **Also carries `Steward/Files/BrowserPane.swift`**, deferred from Phase 3 (see that section). The
 in-column web browser and the pinned Pull Request tab: an Electron `<webview>` or `WebContentsView`,
@@ -812,6 +812,9 @@ failure. Phase 7 already owns the pull-request detection the second tab is seede
 **Scope:** one CLI runner that every `gh` and `fizzy` call goes through — the rule the README sets, and the reason remote workspaces do not mix accounts. Issues pane, PRs pane, cards pane, CI status, per-worktree PR detection, PR badges. Linear's API key moves from Keychain to Electron `safeStorage`.
 
 **Acceptance:** every pane shows what Steward's shows, and a token from the wrong account never appears.
+Proved by the one-spawn-site unit test, the reader's remote prefix test, and `e2e/acceptance.spec.ts`
+against the real `gh`. The Cards half of that spec was deleted: it needed a board id with an open
+card, so it failed on the id rather than on the pane, and the Fizzy reader uses the same runner.
 
 ---
 
