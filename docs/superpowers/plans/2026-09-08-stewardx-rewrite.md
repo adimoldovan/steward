@@ -834,11 +834,11 @@ failure. Phase 7 already owns the pull-request detection the second tab is seede
 
 ---
 
-## Phase 9: Lifecycle
+## Phase 9: Lifecycle — COMPLETE
 
 **Detailed plan:** `docs/superpowers/plans/2026-09-17-stewardx-phase-9-lifecycle.md`.
 
-**Replaces:** `ActiveWorkspaceRestore.swift`, `WorkspaceEvictor.swift`, `IdleEvictionConfig.swift`, `AppQuitGuard.swift`, `AppRelauncher.swift`, `WorkspaceDeletionGuard.swift`, `Steward/Services/AsyncSemaphore.swift`, `Diag.swift`.
+**Replaces:** `ActiveWorkspaceRestore.swift`, `WorkspaceEvictor.swift`, `IdleEvictionConfig.swift`, `AppQuitGuard.swift`, `AppRelauncher.swift`, `WorkspaceDeletionGuard.swift`, `Steward/Services/AsyncSemaphore.swift`, `Diag.swift`. `AsyncSemaphore` was already ported in Phase 7 (`semaphore.ts`). Two of these are dropped rather than ported: `AppRelauncher`'s `/bin/sh` wait loop, which `app.relaunch()` replaces (P9-R8), and `Diag.swift`, which measures a main-thread stall that cannot drop terminal frames in StewardX because xterm renders in the renderer (P9-R9).
 
 **Scope:** remember and restore active workspaces, with the two rules from the README — saving is suspended while the restore walks its list, and a run that opens no session writes nothing. One workspace per second. Idle eviction, off by default. Quit and deletion guards.
 

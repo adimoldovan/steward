@@ -141,6 +141,14 @@ Restore spawns sessions that may never be looked at — as worktree creation doe
 pty's initial `cols`/`rows` off that frame and clamps them to 2×1, and with no layout pass to correct it
 the pane's `claude` would wrap every line at two columns.
 
+**StewardX keeps the same set in a file.** `active-workspaces.json` under `~/.config/stewardx/` holds
+the running ids, rewritten whenever that set changes, and main starts them one second apart once the
+first window has loaded. ⌘Q asks about unsaved editor buffers first — Save All, Cancel, Don't Save —
+then drains the terminals, killing every pty and waiting for its exit; saving is suspended before the
+drain, so those exits cannot shrink the saved set. The idle sweep and Set to Idle stop a session
+instead of evicting it, so its scrollback is still there at the next select. Proved end to end in
+`stewardx/e2e/restore.spec.ts`, `quit.spec.ts` and `idle.spec.ts`.
+
 ## Remote workspaces (OrbStack VMs)
 
 A workspace with a **remote command** set (per-workspace settings, e.g. `orb -m dev-vm`) runs
