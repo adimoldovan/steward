@@ -182,6 +182,18 @@ describe('allowsFrameNavigation', () => {
   })
 })
 
+/** Source files under `root` that name `webRequest` outside a comment line, relative to `root`. */
+function filesUsingWebRequest(root: string): string[] {
+  return (readdirSync(root, { recursive: true }) as string[])
+    .filter((name) => /\.[cm]?[jt]sx?$/.test(name))
+    .filter((name) =>
+      readFileSync(join(root, name), 'utf8')
+        .split('\n')
+        .some((line) => /\bwebRequest\b/.test(line) && !/^\s*(\/\/|\/\*|\*)/.test(line)),
+    )
+    .sort()
+}
+
 describe('allowsRequest', () => {
   it.each([
     ['subFrame', 'blob:file:///6f1c1a52-0000-4000-8000-000000000000', true],
@@ -205,16 +217,8 @@ describe('allowsRequest', () => {
   })
 
   it('is the default session\'s only request listener, and the browser partition has none', () => {
-    const MAIN = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'main')
-    const calls = readdirSync(MAIN)
-      .filter((name) => name.endsWith('.ts'))
-      .flatMap((name) =>
-        readFileSync(join(MAIN, name), 'utf8')
-          .split('\n')
-          .filter((line) => /\.webRequest\./.test(line))
-          .map((line) => `${name}: ${line.trim()}`),
-      )
-    expect(calls).toEqual(['main.ts: session.defaultSession.webRequest.onBeforeRequest((details, callback) => {'])
+    const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src')
+    expect(filesUsingWebRequest(SRC)).toEqual(['main/main.ts'])
   })
 })
 

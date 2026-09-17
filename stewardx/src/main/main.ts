@@ -79,6 +79,7 @@ void app.whenReady().then(async () => {
   // The default session only: the browser partition must never reach a workspace file.
   session.defaultSession.protocol.handle(MARKDOWN_SCHEME, markdownResourceHandler(workspaceRoot))
   // One listener per session is kept, so this is the default session's only one. The browser partition is untouched.
+  // Session-wide on purpose, not per window: `<webview>` guests run on the browser partition, so they are not affected.
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
     callback({ cancel: !allowsRequest(details.resourceType, details.url) })
   })

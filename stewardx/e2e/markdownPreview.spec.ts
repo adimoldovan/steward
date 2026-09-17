@@ -89,10 +89,11 @@ async function frameState(window: Page): Promise<FrameState> {
   }, FRAME)
 }
 
-async function expectFrameShows(window: Page, marker: string, when: string): Promise<void> {
+async function expectFrameShows(window: Page, marker: string, when: string, note?: () => Promise<string>): Promise<void> {
   const shows = (state: FrameState): boolean => state.frames === 1 && state.href === 'about:srcdoc' && (state.text ?? '').includes(marker)
   const state = await eventually(() => frameState(window), shows)
-  expect(shows(state), `${when}: the frame never showed ${marker} at about:srcdoc; last state ${JSON.stringify(state)}`).toBe(true)
+  const extra = shows(state) || note === undefined ? '' : `; ${await note()}`
+  expect(shows(state), `${when}: the frame never showed ${marker} at about:srcdoc; last state ${JSON.stringify(state)}${extra}`).toBe(true)
 }
 
 /**
@@ -258,7 +259,8 @@ async function recordNavigations(app: ElectronApplication): Promise<void> {
     contents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
       events.push({ event: 'did-fail-load', errorCode, errorDescription, validatedURL, isMainFrame })
     })
-    const frameRequest = (resourceType: string): boolean => resourceType === 'mainFrame' || resourceType === 'subFrame'
+    // `object` too: the PDF preview's `<embed>` load is reported as one, not as a subframe.
+    const frameRequest = (resourceType: string): boolean => resourceType === 'mainFrame' || resourceType === 'subFrame' || resourceType === 'object'
     session.defaultSession.webRequest.onCompleted((details) => {
       if (!frameRequest(details.resourceType)) return
       events.push({ event: 'request-completed', resourceType: details.resourceType, url: details.url, webContentsId: details.webContentsId ?? null, statusCode: details.statusCode })
@@ -268,6 +270,35 @@ async function recordNavigations(app: ElectronApplication): Promise<void> {
       events.push({ event: 'request-failed', resourceType: details.resourceType, url: details.url, webContentsId: details.webContentsId ?? null, error: details.error })
     })
   })
+}
+
+const ERR_BLOCKED_BY_CLIENT = -20
+const ERR_BLOCKED_BY_CSP = -30
+const ERR_NAME_NOT_RESOLVED = -105
+
+/**
+ * What main recorded for URLs starting with `prefix`. Failure codes come from both fail events: Electron raises
+ * `did-fail-load` beside `did-fail-provisional-load` for an error page, with the same code.
+ */
+async function navigationOutcome(
+  app: ElectronApplication,
+  prefix: string,
+): Promise<{ failCodes: number[]; completed: number; committedOK: number }> {
+  return await app.evaluate((_electron, prefix) => {
+    const events = (globalThis as { __stewardxNavigations?: { events: Array<Record<string, unknown>> } }).__stewardxNavigations?.events ?? []
+    const named = (key: string) => (entry: Record<string, unknown>) => typeof entry[key] === 'string' && (entry[key] as string).startsWith(prefix)
+    return {
+      failCodes: events
+        .filter((entry) => entry.event === 'did-fail-provisional-load' || entry.event === 'did-fail-load')
+        .filter(named('validatedURL'))
+        .map((entry) => entry.errorCode as number),
+      completed: events.filter((entry) => entry.event === 'request-completed').filter(named('url')).length,
+      committedOK: events
+        .filter((entry) => entry.event === 'did-frame-navigate')
+        .filter(named('url'))
+        .filter((entry) => (entry.httpResponseCode as number) >= 200 && (entry.httpResponseCode as number) < 300).length,
+    }
+  }, prefix)
 }
 
 /**
@@ -699,7 +730,8 @@ test('the preview renders a document that can do nothing but be looked at', asyn
 
     // A fragment link scrolls the frame, and the frame stays put.
     await expectFragmentScroll(window, 'jump to far heading', 'user-content-far-heading', 'a fragment link')
-    expect((await frameState(window)).href).toBe('about:srcdoc')
+    const afterFragment = await frameState(window)
+    expect(afterFragment.href, `the fragment link moved the frame; state ${JSON.stringify(afterFragment)}; ${await navigations(app)}`).toBe('about:srcdoc')
 
     // An external link goes to main's gate once, and the frame stays put.
     await setFrameScrollTop(window, 0)
@@ -786,24 +818,33 @@ test('the preview frame never navigates to content: not by a meta refresh, and n
     await expectFrameShows(window, 'EDITED-REFRESH', 'editing a document with meta refresh')
     await expectFrameStays(window, 'EDITED-REFRESH', 'after an edit past the debounce', 'refresh', 1, { note: () => navigations(app) })
 
-    // Main on its own: the parent drives the frame, so neither the rewrite nor the sandbox is in the way. The
-    // default session cancels the frame request before anything commits, so the stamped frame stays. Soft, so one
-    // run reports every case; a case that escaped is recovered by the view, which leaves a frame for the next case.
+    // The parent drives the frame, so neither the rewrite nor the sandbox is in the way. What refuses it is the app
+    // CSP's `frame-src blob:` or main's frame request rule: the CSP runs first, and either way Chromium commits an error
+    // page that the view replaces. So the frame is recovered, and main's record must show a refusal code, never a DNS
+    // failure — which is what `example.invalid` gets with both defences gone. This proves "the CSP or the rule", not
+    // the rule alone; the rule's own proof is its unit table.
     // No blob: case. A blob the parent can mint is `blob:file:///…`, which the rule allows on purpose (the PDF
     // preview), and a blob of another origin cannot be minted here.
-    await expectFrameShows(window, 'EDITED-REFRESH', 'before sending the frame to https://example.invalid/')
+    await expectFrameShows(window, 'EDITED-REFRESH', 'before sending the frame to https://example.invalid/', () => navigations(app))
     await watchAddedFrames(window)
     await stampFrame(window, 'https')
     await sendFrameTo(window, 'https://example.invalid/')
-    await expectFrameStays(window, 'EDITED-REFRESH', 'the parent sent the frame to https://example.invalid/', 'https', 0, {
+    await expectFrameRecovers(window, 'EDITED-REFRESH', 'the parent sent the frame to https://example.invalid/', 'https', {
       soft: true,
       note: () => navigations(app),
     })
+    const outcome = await navigationOutcome(app, 'https://example.invalid')
+    const refused = outcome.failCodes.some((code) => code === ERR_BLOCKED_BY_CSP || code === ERR_BLOCKED_BY_CLIENT)
+    const why = `the parent sent the frame to https://example.invalid/: ${JSON.stringify(outcome)}; ${await navigations(app)}`
+    expect.soft(refused, `${why} — no refusal code (-30 CSP or -20 blocked by client) was recorded`).toBe(true)
+    expect.soft(outcome.failCodes, `${why} — the request reached DNS, so nothing refused it`).not.toContain(ERR_NAME_NOT_RESOLVED)
+    expect.soft(outcome.completed, `${why} — a request for it completed`).toBe(0)
+    expect.soft(outcome.committedOK, `${why} — it committed with a 2xx response`).toBe(0)
 
     // An about:blank navigation makes no request and raises no will-frame-navigate, so main never sees it and it
     // commits. It carries nothing: no script (sandbox), no network, no text. What matters is that the view puts the
     // document back.
-    await expectFrameShows(window, 'EDITED-REFRESH', 'before sending the frame to about:blank?stewardx-probe')
+    await expectFrameShows(window, 'EDITED-REFRESH', 'before sending the frame to about:blank?stewardx-probe', () => navigations(app))
     await watchAddedFrames(window)
     await stampFrame(window, 'about')
     await sendFrameTo(window, 'about:blank?stewardx-probe')
@@ -980,7 +1021,8 @@ function onePagePDF(): Buffer {
 }
 
 /*
- * Main's frame request rule allows `blob:file:///` and Chromium's PDF viewer for this. The signal is main's frame tree:
+ * Main's frame request rule allows `blob:file:///` and Chromium's PDF viewer, in case it sees their requests; the
+ * record says whether it does. The signal is main's frame tree:
  * the embed's blob frame and the viewer frame inside it both exist. Pixels are no signal — the hidden test window does
  * not paint the out-of-process plugin into `capturePage`.
  */
