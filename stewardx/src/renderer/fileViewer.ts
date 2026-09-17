@@ -2,7 +2,7 @@ import { copyToClipboard } from './clipboard.ts'
 import { h, type View } from './dom.ts'
 import { diffTabURL, isDiffTab, parseDiffTab } from '../shared/diffTab.ts'
 import { displayName, isWithin, standardize } from '../shared/filePath.ts'
-import { MAX_EDITABLE_BYTES } from '../shared/fileTree.ts'
+import { imageTypeFor, MAX_EDITABLE_BYTES } from '../shared/fileTree.ts'
 import {
   activate,
   close as closeTab,
@@ -49,29 +49,6 @@ import { BrowserPaneView, WebviewGuest } from './browserPane.ts'
 export const SPINNER_DELAY_MS = 400
 /** P4-R16: matches `changedFiles.ts`'s `DEBOUNCE_MS` for the same `files:changed` burst. */
 export const DIFF_RELOAD_DEBOUNCE_MS = 150
-
-/**
- * The extensions the preview draws itself, and the type each blob is labelled with. Steward routed
- * every one of these to QuickLook by the NUL-byte test alone and never looked at an extension
- * (survey-viewer §1.1); with no QuickLook to hand off to, an extension is all that is left to tell
- * a PNG from a tarball. Formats Chromium cannot decode are deliberately absent: an `<img>` that
- * silently draws nothing is worse than the "can't preview this" pane.
- */
-const IMAGE_TYPES: Readonly<Record<string, string>> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  bmp: 'image/bmp',
-  ico: 'image/x-icon',
-  svg: 'image/svg+xml',
-  avif: 'image/avif',
-}
-
-export function imageTypeFor(extension: string): string | null {
-  return IMAGE_TYPES[extension] ?? null
-}
 
 /** What the viewer shows below the tab strip. Every branch is decided by `route` and nothing else. */
 export type Route =

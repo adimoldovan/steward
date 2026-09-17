@@ -162,3 +162,26 @@ export function categoryFor(pathOrName: string): FileCategory {
 export function iconFor(pathOrName: string): string {
   return CATEGORY_ICONS[categoryFor(pathOrName)]
 }
+
+/**
+ * The extensions the preview draws itself, and the type each blob is labelled with. Steward routed
+ * every one of these to QuickLook by the NUL-byte test alone and never looked at an extension
+ * (survey-viewer §1.1); with no QuickLook to hand off to, an extension is all that is left to tell
+ * a PNG from a tarball. Formats Chromium cannot decode are deliberately absent: an `<img>` that
+ * silently draws nothing is worse than the "can't preview this" pane.
+ */
+const IMAGE_TYPES: Readonly<Record<string, string>> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  svg: 'image/svg+xml',
+  avif: 'image/avif',
+}
+
+export function imageTypeFor(extension: string): string | null {
+  return IMAGE_TYPES[extension] ?? null
+}

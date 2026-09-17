@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, imageTypeFor, route, type Route } from '../../src/renderer/fileViewer.ts'
+import { formatBytes, route, type Route } from '../../src/renderer/fileViewer.ts'
+import { imageTypeFor } from '../../src/shared/fileTree.ts'
 import { MAX_EDITABLE_BYTES } from '../../src/shared/fileTree.ts'
 import type { DocumentState } from '../../src/renderer/documents.ts'
 import type { PathKind } from '../../src/shared/fileSystem.ts'

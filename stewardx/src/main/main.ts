@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, session } from 'electron'
+import { app, BrowserWindow, dialog, Menu, protocol, session } from 'electron'
 import type { Dialog } from 'electron'
 import { join } from 'node:path'
 import {
@@ -8,12 +8,14 @@ import {
   writeFileTreeVisible,
   writeWordWrap,
 } from './configStore.ts'
-import { registerHandlers } from './ipc.ts'
+import { registerHandlers, workspaceRoot } from './ipc.ts'
 import { menuTemplate } from './menu.ts'
 import { addWorkspace } from './addWorkspace.ts'
 import { reimportFromSteward } from './reimportFromSteward.ts'
 import { guardBrowserSession, guardEmbedder } from './browserGuard.ts'
 import { BROWSER_PARTITION } from '../shared/browserAddress.ts'
+import { MARKDOWN_SCHEME } from '../shared/markdownResourceURL.ts'
+import { allowsFrameNavigation, markdownResourceHandler } from './markdownResources.ts'
 
 // This file is bundled to CJS, where __dirname is native. esbuild.mjs defines only
 // `import.meta.url`, so the ESM spellings of this are not available to substitute.
@@ -59,16 +61,23 @@ function createWindow(): void {
   })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => event.preventDefault())
+  window.webContents.on('will-frame-navigate', (event) => {
+    if (!allowsFrameNavigation(event.isMainFrame, event.url)) event.preventDefault()
+  })
   guardEmbedder(window.webContents as unknown as Parameters<typeof guardEmbedder>[0])
 
   void window.loadFile(join(here, '..', 'renderer', 'index.html'))
 }
 
 registerHandlers()
+// Privileges can only be granted before ready. Not `bypassCSP`: the preview's policy stays the gate.
+protocol.registerSchemesAsPrivileged([{ scheme: MARKDOWN_SCHEME, privileges: { standard: true, secure: true } }])
 
 void app.whenReady().then(async () => {
   await ensureStewardXConfig()
   guardBrowserSession(session.fromPartition(BROWSER_PARTITION) as unknown as Parameters<typeof guardBrowserSession>[0])
+  // The default session only: the browser partition must never reach a workspace file.
+  session.defaultSession.protocol.handle(MARKDOWN_SCHEME, markdownResourceHandler(workspaceRoot))
   const [fileTreeVisible, wordWrap] = await Promise.all([readFileTreeVisible(), readWordWrap()])
   // The window the item was clicked in, or any window there is. `getFocusedWindow()` alone is
   // null while the window is minimised — its menu bar still fires ⌃⌘] and ⌘2 — so the shortcuts

@@ -134,7 +134,7 @@ async function workspaceRootAndName(workspaceID: unknown): Promise<{ root: strin
   return workspace === undefined ? null : { root: expandTilde(workspace.path, homedir()), name: workspace.name }
 }
 
-async function workspaceRoot(workspaceID: unknown): Promise<string | null> {
+export async function workspaceRoot(workspaceID: unknown): Promise<string | null> {
   return (await workspaceRootAndName(workspaceID))?.root ?? null
 }
 
