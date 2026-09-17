@@ -276,7 +276,7 @@ async function openedExternally(app: ElectronApplication): Promise<string[]> {
  * the sandbox may refuse them. It never scrolls: the text must already be on screen, so a scroll seen afterwards
  * came from the click.
  */
-async function clickInFrame(window: Page, text: string): Promise<void> {
+async function clickInFrame(window: Page, text: string, button: 'left' | 'right' = 'left'): Promise<void> {
   const point = await window.evaluate(
     ({ selector, wanted }) => {
       const frame = document.querySelector<HTMLIFrameElement>(selector)
@@ -302,7 +302,7 @@ async function clickInFrame(window: Page, text: string): Promise<void> {
     { selector: FRAME, wanted: text },
   )
   if (typeof point === 'string') throw new Error(point)
-  await window.mouse.click(point.x, point.y)
+  await window.mouse.click(point.x, point.y, { button })
 }
 
 /** Where the element with `id` sits, relative to the frame's viewport, and how tall that viewport is. */
@@ -844,6 +844,207 @@ test('the PDF preview still renders under the frame-navigation rule', async () =
     const last = await eventually(probe, drawn, 30_000)
     expect(drawn(last), `the PDF page never drew inside the embed (white share must be in (0.05, 0.9)); last probe ${JSON.stringify(last)}`).toBe(true)
   } finally {
+    await close()
+  }
+})
+
+interface SavedClipboard {
+  readonly text: string
+  readonly html: string
+  /** What `read()` reported, for a failure message. */
+  readonly types?: readonly string[]
+}
+
+/**
+ * The clipboard's plain text and HTML, read in main. Electron's clipboard is the promise-based W3C shape, so its HTML
+ * is the `text/html` entry of `read()`, the successor of the old `readHTML()`.
+ */
+async function clipboardContents(app: ElectronApplication): Promise<SavedClipboard> {
+  return await app.evaluate(async ({ clipboard }) => {
+    const items = await clipboard.read()
+    let html = ''
+    for (const item of items) {
+      if (item.types.includes('text/html')) html = await ((await item.getType('text/html')) as Blob).text()
+    }
+    return { text: await clipboard.readText(), html, types: items.flatMap((item) => item.types) }
+  })
+}
+
+/** The user's clipboard, read before a test changes it and written back after. Plain text and HTML only. */
+async function saveClipboard(app: ElectronApplication): Promise<SavedClipboard> {
+  return await clipboardContents(app)
+}
+
+async function restoreClipboard(app: ElectronApplication, saved: SavedClipboard | null): Promise<void> {
+  if (saved === null) return
+  try {
+    await app.evaluate(async ({ clipboard, ClipboardItem }, prior) => {
+      if (prior.text === '' && prior.html === '') {
+        clipboard.clear()
+        return
+      }
+      const entries: Record<string, string> = { 'text/plain': prior.text }
+      if (prior.html !== '') entries['text/html'] = prior.html
+      await clipboard.write([new ClipboardItem(entries)])
+    }, saved)
+  } catch {
+    // An app that already died cannot restore it, and must still be closed.
+  }
+}
+
+const CLIPBOARD_SENTINEL = 'STEWARDX-CLIPBOARD-SENTINEL'
+
+async function setClipboardText(app: ElectronApplication, text: string): Promise<void> {
+  await app.evaluate(async ({ clipboard }, value) => await clipboard.writeText(value), text)
+}
+
+/** What the frame has selected, and whether the frame is what the page has focused. */
+async function frameSelection(window: Page): Promise<{ selected: string; frameFocused: boolean }> {
+  return await window.evaluate((selector) => {
+    const frame = document.querySelector<HTMLIFrameElement>(selector)!
+    const selection = Document.prototype.getSelection.call(frame.contentDocument!)
+    return { selected: selection === null ? '' : selection.toString(), frameFocused: document.activeElement === frame }
+  }, FRAME)
+}
+
+/** The rendered HTML a copy of the document must carry: its heading as an element, with the heading's text. */
+const COPIED_HEADING = /<h1\b[^>]*>\s*COPY-HEADING\s*<\/h1>/
+
+function copiedDocument(contents: SavedClipboard): boolean {
+  return COPIED_HEADING.test(contents.html) && contents.text.includes('COPY-HEADING') && contents.text.includes('Copy body words')
+}
+
+async function menuItems(window: Page): Promise<Array<{ label: string; disabled: boolean }>> {
+  return await window.evaluate(() =>
+    Array.from(document.querySelectorAll('.file-tree-menu__item'), (item) => ({
+      label: item.textContent ?? '',
+      disabled: item.getAttribute('aria-disabled') === 'true',
+    })),
+  )
+}
+
+test('the preview copies its rendered HTML with ⌘A and ⌘C, and from its context menu', async () => {
+  const { app, window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const path = join(workspace.path, 'copy.md')
+  writeFileSync(path, '# COPY-HEADING\n\nCopy body words with **bold** text.\n', 'utf8')
+  let saved: SavedClipboard | null = null
+
+  try {
+    saved = await saveClipboard(app)
+    await openPinned(window, path)
+    await turnPreviewOn(window, 'COPY-HEADING')
+    const frameBox = await window.locator(FRAME).boundingBox()
+    if (frameBox === null) throw new Error('the preview frame has no box')
+    // Below the short document: no text under the pointer, so a right-click there selects nothing.
+    const empty = { x: frameBox.x + frameBox.width / 2, y: frameBox.y + frameBox.height - 20 }
+
+    // The keyboard: focus the frame, select everything in it, copy.
+    await setClipboardText(app, CLIPBOARD_SENTINEL)
+    await window.mouse.click(empty.x, empty.y)
+    await window.keyboard.press('Meta+A')
+    const selectedByKey = await frameSelection(window)
+    expect(
+      selectedByKey.selected.includes('COPY-HEADING') && selectedByKey.selected.includes('Copy body words'),
+      `⌘A did not select the rendered document in the frame: ${JSON.stringify(selectedByKey)}`,
+    ).toBe(true)
+    await window.keyboard.press('Meta+C')
+    const byKey = await eventually(() => clipboardContents(app), copiedDocument, 5_000)
+    expect(copiedDocument(byKey), `⌘C did not put the rendered document on the clipboard; clipboard ${JSON.stringify(byKey)}`).toBe(true)
+    expect(
+      byKey.text.includes('# COPY-HEADING') || byKey.text.includes('**bold**'),
+      `⌘C copied the markdown source, not the rendered text; clipboard ${JSON.stringify(byKey)}`,
+    ).toBe(false)
+
+    // The context menu: nothing selected, so Copy is offered but disabled.
+    await window.evaluate((selector) => {
+      const frame = document.querySelector<HTMLIFrameElement>(selector)!
+      Document.prototype.getSelection.call(frame.contentDocument!)?.removeAllRanges()
+    }, FRAME)
+    await setClipboardText(app, CLIPBOARD_SENTINEL)
+    await window.mouse.click(empty.x, empty.y, { button: 'right' })
+    const unselected = await frameSelection(window)
+    const firstMenu = await menuItems(window)
+    expect(
+      firstMenu,
+      `a right-click with nothing selected showed ${JSON.stringify(firstMenu)}; frame selection ${JSON.stringify(unselected)}`,
+    ).toEqual([
+      { label: 'Copy', disabled: true },
+      { label: 'Select All', disabled: false },
+    ])
+
+    await window.locator('.file-tree-menu__item', { hasText: 'Select All' }).click()
+    await expect(window.locator('.file-tree-menu'), 'picking Select All left the menu open').toHaveCount(0)
+    const selectedByMenu = await eventually(
+      () => frameSelection(window),
+      (state) => state.selected.includes('COPY-HEADING') && state.selected.includes('Copy body words'),
+      5_000,
+    )
+    expect(
+      selectedByMenu.selected.includes('COPY-HEADING') && selectedByMenu.selected.includes('Copy body words'),
+      `the menu's Select All did not select the rendered document: ${JSON.stringify(selectedByMenu)}`,
+    ).toBe(true)
+
+    // Inside the selection a right-click keeps it, so Copy is enabled and copies the rendered HTML.
+    await clickInFrame(window, 'COPY-HEADING', 'right')
+    const secondMenu = await menuItems(window)
+    expect(
+      secondMenu,
+      `a right-click inside the selection showed ${JSON.stringify(secondMenu)}; frame selection ${JSON.stringify(await frameSelection(window))}`,
+    ).toEqual([
+      { label: 'Copy', disabled: false },
+      { label: 'Select All', disabled: false },
+    ])
+    expect((await clipboardContents(app)).text, 'the clipboard changed before Copy was picked').toBe(CLIPBOARD_SENTINEL)
+    await window.locator('.file-tree-menu__item', { hasText: 'Copy' }).click()
+    const byMenu = await eventually(() => clipboardContents(app), copiedDocument, 5_000)
+    expect(
+      copiedDocument(byMenu),
+      `the menu's Copy did not put the rendered document on the clipboard; clipboard ${JSON.stringify(byMenu)}, frame selection ${JSON.stringify(await frameSelection(window))}`,
+    ).toBe(true)
+  } finally {
+    await restoreClipboard(app, saved)
+    await close()
+  }
+})
+
+/** The editor's visible text, with Monaco's rendered spaces made plain again. */
+async function editorText(window: Page): Promise<string> {
+  return ((await window.locator('.editor-pane .view-lines').textContent()) ?? '').replace(/\u00a0/g, ' ')
+}
+
+test('a URL pasted over a word in a markdown file makes a link, and one undo restores the word', async () => {
+  const { app, window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const path = join(workspace.path, 'paste.md')
+  writeFileSync(path, 'Visit LINKWORD today\n', 'utf8')
+  const url = 'https://example.invalid/page'
+  let saved: SavedClipboard | null = null
+
+  try {
+    saved = await saveClipboard(app)
+    await openPinned(window, path)
+    const before = await eventually(() => editorText(window), (text) => text.includes('Visit LINKWORD today'), 5_000)
+    expect(before, 'the editor never showed the document').toContain('Visit LINKWORD today')
+
+    // Select LINKWORD with the keyboard: the start of the document, past "Visit ", then eight characters.
+    await window.locator('.editor-pane .view-lines').click()
+    await window.keyboard.press('Meta+ArrowUp')
+    for (let i = 0; i < 'Visit '.length; i++) await window.keyboard.press('ArrowRight')
+    for (let i = 0; i < 'LINKWORD'.length; i++) await window.keyboard.press('Shift+ArrowRight')
+    await setClipboardText(app, url)
+    await window.keyboard.press('Meta+V')
+
+    const linked = `Visit [LINKWORD](${url}) today`
+    const pasted = await eventually(() => editorText(window), (text) => text.includes(linked), 5_000)
+    expect(pasted, `pasting a URL over the selected word left the editor showing ${JSON.stringify(pasted)}`).toContain(linked)
+
+    await window.keyboard.press('Meta+Z')
+    const undone = await eventually(() => editorText(window), (text) => text.includes('Visit LINKWORD today'), 5_000)
+    expect(undone, `one undo after the link paste left the editor showing ${JSON.stringify(undone)}`).toContain('Visit LINKWORD today')
+    expect(undone, `one undo left part of the link behind: ${JSON.stringify(undone)}`).not.toContain('](')
+  } finally {
+    await restoreClipboard(app, saved)
     await close()
   }
 })

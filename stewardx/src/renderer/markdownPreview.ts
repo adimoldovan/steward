@@ -7,6 +7,7 @@ import {
   parseMarkdownResourceURL,
 } from '../shared/markdownResourceURL.ts'
 import { h, themeValue, type View } from './dom.ts'
+import { openContextMenu } from './fileTreeMenu.ts'
 
 /**
  * The frame's own policy. A srcdoc frame also inherits the app's policy, and a load must pass both, so this is
@@ -152,6 +153,8 @@ const dom = {
   head: get<HTMLHeadElement | null>(Document.prototype, 'head'),
   getElementById: method<[string], Element | null>(Document.prototype, 'getElementById'),
   getElementsByTagName: method<[string], HTMLCollectionOf<Element>>(Document.prototype, 'getElementsByTagName'),
+  getSelection: method<[], Selection | null>(Document.prototype, 'getSelection'),
+  execCommand: method<[string], boolean>(Document.prototype, 'execCommand'),
   nodeType: get<number>(Node.prototype, 'nodeType'),
   parentElement: get<Element | null>(Node.prototype, 'parentElement'),
   childNodes: get<NodeListOf<ChildNode>>(Node.prototype, 'childNodes'),
@@ -251,7 +254,6 @@ export interface MarkdownPreviewOptions extends PreviewPlace {
   openFile(path: string): void
   /** Main opens only `http:`, `https:` and `mailto:`. */
   openExternal(url: string): void
-  onContextMenu?(event: MouseEvent): void
 }
 
 const MAX_RECOVERIES = 3
@@ -274,6 +276,7 @@ export class MarkdownPreviewView implements View {
   private shown: string | null = null
   private pending: string | null = null
   private recoveries = 0
+  private closeMenu: (() => void) | null = null
 
   constructor(private readonly options: MarkdownPreviewOptions) {
     this.frame = this.createFrame()
@@ -292,6 +295,7 @@ export class MarkdownPreviewView implements View {
   }
 
   dispose(): void {
+    this.closeMenu?.()
     this.listeners?.abort()
     this.el.remove()
   }
@@ -374,9 +378,35 @@ export class MarkdownPreviewView implements View {
     doc.addEventListener('click', (event) => this.click(event, doc), options)
     doc.addEventListener('auxclick', (event) => event.preventDefault(), options)
     doc.addEventListener('submit', (event) => event.preventDefault(), options)
-    const onContextMenu = this.options.onContextMenu
-    if (onContextMenu) doc.addEventListener('contextmenu', (event) => onContextMenu(event as MouseEvent), options)
+    doc.addEventListener('contextmenu', (event) => this.contextMenu(event as MouseEvent, doc), options)
+    // A press in the frame never reaches the parent document, where the menu listens for an outside press.
+    doc.addEventListener('mousedown', () => this.closeMenu?.(), options)
     this.listeners = controller
+  }
+
+  /**
+   * Copy and Select All, acting on the frame document so Chromium's own copy writes the HTML. The frame runs no script,
+   * so an event there is real input or the parent's own code; `isTrusted` also turns away any event a script built.
+   */
+  private contextMenu(event: MouseEvent, doc: Document): void {
+    if (!event.isTrusted) return
+    const selection = dom.getSelection(doc)
+    const hasSelection = selection !== null && !selection.isCollapsed
+    // The event's coordinates are the frame's; the menu is placed in the parent's.
+    const box = this.frame.getBoundingClientRect()
+    const at = new MouseEvent('contextmenu', { clientX: box.left + event.clientX, clientY: box.top + event.clientY })
+    event.preventDefault()
+    this.closeMenu?.()
+    this.closeMenu = openContextMenu(at, [
+      { label: 'Copy', disabled: !hasSelection, run: () => this.command(doc, 'copy') },
+      { label: 'Select All', run: () => this.command(doc, 'selectAll') },
+    ])
+  }
+
+  /** Focus goes back to the frame first: the menu item took it, and the frame's selection is what the command acts on. */
+  private command(doc: Document, name: 'copy' | 'selectAll'): void {
+    this.frame.focus()
+    dom.execCommand(doc, name)
   }
 
   private click(event: Event, doc: Document): void {

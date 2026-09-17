@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   FRAME_CSP,
   inertRewrite,
@@ -718,16 +718,129 @@ describe('MarkdownPreviewView: clicks', () => {
     click(anchor(harness, 'go'))
     expect(harness.opened).toEqual(['/Users/me/repo/docs/two.md'])
   })
+})
 
-  it('hands a context menu to the hook', async () => {
-    const menus: string[] = []
-    const view = new MarkdownPreviewView({ ...PLACE, openFile: () => {}, openExternal: () => {}, onContextMenu: (event) => menus.push(event.type) })
-    views.push(view)
-    document.body.append(view.el)
-    view.update('menu-marker')
-    const frame = view.el.querySelector('iframe')!
-    await until(() => frame.contentDocument?.body?.textContent?.includes('menu-marker') === true)
-    frame.contentDocument!.body.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    expect(menus).toEqual(['contextmenu'])
+describe('MarkdownPreviewView: the context menu', () => {
+  const commands: Array<{ name: string; doc: Document }> = []
+
+  beforeEach(() => {
+    commands.length = 0
+    // happy-dom has no execCommand; the view calls it through the prototype, so that is where it is recorded.
+    Object.defineProperty(Document.prototype, 'execCommand', {
+      configurable: true,
+      writable: true,
+      value: function (this: Document, name: string) {
+        commands.push({ name, doc: this })
+        return true
+      },
+    })
+  })
+
+  afterEach(() => {
+    delete (Document.prototype as { execCommand?: unknown }).execCommand
+    vi.restoreAllMocks()
+  })
+
+  async function loaded(markdown: string): Promise<Harness> {
+    const harness = mount()
+    harness.view.update(`${markdown}\n\nloaded-marker`)
+    await shows(harness, 'loaded-marker')
+    return harness
+  }
+
+  /** A right-click as input delivers it. happy-dom marks no event trusted, so the flag is set by hand. */
+  function rightClick(target: Node, init: MouseEventInit = {}, trusted = true): MouseEvent {
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, ...init })
+    if (trusted) Object.defineProperty(event, 'isTrusted', { value: true })
+    target.dispatchEvent(event)
+    return event
+  }
+
+  function items(): Array<{ label: string; disabled: boolean }> {
+    return Array.from(document.querySelectorAll('.file-tree-menu__item'), (item) => ({
+      label: item.textContent ?? '',
+      disabled: item.getAttribute('aria-disabled') === 'true',
+    }))
+  }
+
+  function pick(label: string): void {
+    const item = Array.from(document.querySelectorAll('.file-tree-menu__item')).find((element) => element.textContent === label)!
+    item.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  }
+
+  it('offers Copy, disabled with nothing selected, and Select All', async () => {
+    const harness = await loaded('some words')
+    const event = rightClick(frameBody(harness))
+    expect(event.defaultPrevented).toBe(true)
+    expect(items()).toEqual([
+      { label: 'Copy', disabled: true },
+      { label: 'Select All', disabled: false },
+    ])
+    pick('Copy')
+    expect(commands).toEqual([])
+  })
+
+  it('enables Copy over a selection, and copies from the frame document', async () => {
+    const harness = await loaded('some words')
+    harness.doc().getSelection()!.selectAllChildren(frameBody(harness))
+    rightClick(frameBody(harness))
+    expect(items()).toEqual([
+      { label: 'Copy', disabled: false },
+      { label: 'Select All', disabled: false },
+    ])
+    pick('Copy')
+    expect(commands.map(({ name, doc }) => [name, doc === harness.doc()])).toEqual([['copy', true]])
+    expect(document.querySelector('.file-tree-menu')).toBeNull()
+  })
+
+  it('selects all in the frame document', async () => {
+    const harness = await loaded('some words')
+    rightClick(frameBody(harness))
+    pick('Select All')
+    expect(commands.map(({ name, doc }) => [name, doc === harness.doc()])).toEqual([['selectAll', true]])
+  })
+
+  it('opens nothing for an event a script built', async () => {
+    const harness = await loaded('some words')
+    const event = rightClick(frameBody(harness), {}, false)
+    expect(document.querySelector('.file-tree-menu')).toBeNull()
+    expect(event.defaultPrevented).toBe(false)
+  })
+
+  it('places the menu where the pointer is in the parent, not in the frame', async () => {
+    const harness = await loaded('some words')
+    vi.spyOn(harness.frame(), 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 100, 400, 500))
+    rightClick(frameBody(harness), { clientX: 20, clientY: 30 })
+    const menu = document.querySelector<HTMLElement>('.file-tree-menu')!
+    expect([menu.style.left, menu.style.top]).toEqual(['320px', '130px'])
+  })
+
+  it('closes on a press in the frame, on a second right-click, and on dispose', async () => {
+    const harness = await loaded('some words')
+    rightClick(frameBody(harness))
+    frameBody(harness).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(document.querySelectorAll('.file-tree-menu')).toHaveLength(0)
+    rightClick(frameBody(harness))
+    rightClick(frameBody(harness))
+    expect(document.querySelectorAll('.file-tree-menu')).toHaveLength(1)
+    harness.view.dispose()
+    expect(document.querySelectorAll('.file-tree-menu')).toHaveLength(0)
+  })
+
+  it('reads the selection and runs commands through the prototype when the document shadows them', async () => {
+    const harness = await loaded('some words')
+    harness.doc().getSelection()!.selectAllChildren(frameBody(harness))
+    for (const name of ['getSelection', 'execCommand']) {
+      Object.defineProperty(harness.doc(), name, {
+        configurable: true,
+        get: () => {
+          throw new Error('read a shadowed member')
+        },
+      })
+    }
+    rightClick(harness.doc().documentElement)
+    expect(items()[0]).toEqual({ label: 'Copy', disabled: false })
+    pick('Copy')
+    expect(commands.map(({ name }) => name)).toEqual(['copy'])
   })
 })

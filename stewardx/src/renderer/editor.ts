@@ -1,6 +1,7 @@
 import { monaco } from './monaco.ts'
 import { h, themeValue, type View } from './dom.ts'
 import type { CreateBuffer, DocumentBuffer, FileDocument } from './documents.ts'
+import { linkPasteReplacement } from '../shared/markdownLinkPaste.ts'
 
 /**
  * The editor settings that are real choices; everything else is Monaco's default (survey-viewer §2).
@@ -98,6 +99,34 @@ export class EditorView implements View {
   constructor(wordWrap: boolean) {
     this.el = h('div', { class: 'editor-pane' })
     this.editor = monaco.editor.create(this.el, editorOptions(wordWrap))
+    // Capture on the container runs before Monaco's own paste handling, for ⌘V, Edit ▸ Paste and the context menu alike.
+    this.el.addEventListener('paste', (event) => this.pasteLink(event), true)
+  }
+
+  /** A URL pasted over a selection in a markdown file becomes a link to it, as one undo step. */
+  private pasteLink(event: ClipboardEvent): void {
+    const model = this.editor.getModel()
+    const selections = this.editor.getSelections()
+    const selection = selections?.length === 1 ? selections[0]! : null
+    const clipboard = event.clipboardData?.getData('text/plain') ?? ''
+    if (model === null || selection === null) return
+    const replacement = linkPasteReplacement({
+      path: model.uri.path,
+      text: model.getValue(),
+      start: model.getOffsetAt(selection.getStartPosition()),
+      end: model.getOffsetAt(selection.getEndPosition()),
+      clipboard,
+    })
+    if (replacement === null) return
+    event.preventDefault()
+    event.stopPropagation()
+    this.editor.pushUndoStop()
+    this.editor.executeEdits('markdown-link-paste', [{ range: selection, text: replacement, forceMoveMarkers: true }], (inverse) => {
+      // The inverse edit's range is where the link now sits; the caret goes after it, as a paste leaves it.
+      const inserted = inverse[0]!.range
+      return [new monaco.Selection(inserted.endLineNumber, inserted.endColumn, inserted.endLineNumber, inserted.endColumn)]
+    })
+    this.editor.pushUndoStop()
   }
 
   /** Shows `target`, stashing the outgoing tab's caret and scroll and restoring the incoming one's. */
