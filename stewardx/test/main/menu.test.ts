@@ -72,6 +72,18 @@ describe('menuTemplate', () => {
     expect(rolesOf(submenuOf(menuTemplate(vi.fn()), 'StewardX'))).toContain('quit')
   })
 
+  // P9-R8: no key equivalent, never disabled, as Steward's; main runs it through the quit guard.
+  it('offers Restart StewardX right above Quit, sending menu:restart', () => {
+    const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
+    const app = submenuOf(menuTemplate(send), 'StewardX')
+    const index = app.findIndex((item) => item.label === 'Restart StewardX')
+    const item = app[index]!
+    expect(app[index + 1]?.role).toBe('quit')
+    expect(item.accelerator).toBeUndefined()
+    invoke(item)
+    expect(send.mock.calls[0]?.[0]).toBe('menu:restart')
+  })
+
   // Cmd-W is in the File menu, not in `windowMenu` — Electron 44's `windowMenu` is Minimize, Zoom
   // and Bring All to Front. Spelling the File menu out to make room for Save is what could lose it.
   it('keeps the File and Window menus, so Cmd-M survives', () => {

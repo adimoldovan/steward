@@ -386,6 +386,11 @@ export async function launchApp(options: LaunchAppOptions = {}): Promise<Launche
     const quitApp = async (): Promise<void> => {
       if (quit) return
       quit = true
+      // A spec that quit the app itself (`quit.spec.ts`) leaves nothing to close.
+      if (hasExited(app)) return
+      // Any buffer a spec left edited would hold the quit on the unsaved-changes prompt, with nobody
+      // at the keyboard to answer it.
+      await answerMessageBoxes(app, ['Don’t Save', 'Quit']).catch(() => undefined)
       // Quitting is what disposes the ptys, so it happens even if an assertion blew up.
       await app.close()
     }
@@ -412,6 +417,35 @@ export async function launchApp(options: LaunchAppOptions = {}): Promise<Launche
     }
   }
   return await launched()
+}
+
+export function hasExited(app: ElectronApplication): boolean {
+  const child = app.process()
+  return child.exitCode !== null || child.signalCode !== null
+}
+
+/**
+ * Replaces `dialog.showMessageBox` in main with one that picks the first button whose label is in
+ * `labels`, or the cancel button when none is, and remembers every message it was asked to show.
+ * Each call starts a fresh record.
+ */
+export async function answerMessageBoxes(app: ElectronApplication, labels: readonly string[]): Promise<void> {
+  await app.evaluate(({ dialog }, answers) => {
+    const record = globalThis as unknown as { stewardxMessageBoxes?: string[] }
+    record.stewardxMessageBoxes = []
+    const answer = async (...args: unknown[]) => {
+      const options = args.at(-1) as { message: string; buttons?: string[]; cancelId?: number }
+      record.stewardxMessageBoxes?.push(options.message)
+      const index = (options.buttons ?? []).findIndex((button) => answers.includes(button))
+      return { response: index >= 0 ? index : (options.cancelId ?? 0), checkboxChecked: false }
+    }
+    dialog.showMessageBox = answer as typeof dialog.showMessageBox
+  }, labels)
+}
+
+/** The messages the stubbed `showMessageBox` was asked to show since `answerMessageBoxes`. */
+export async function answeredMessageBoxes(app: ElectronApplication): Promise<string[]> {
+  return await app.evaluate(() => (globalThis as unknown as { stewardxMessageBoxes?: string[] }).stewardxMessageBoxes ?? [])
 }
 
 /** The row for a fixture workspace, found by the name it renders. */

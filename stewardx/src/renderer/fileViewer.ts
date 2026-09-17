@@ -47,6 +47,7 @@ import { BrowserController, syncPullRequestBrowser, type BrowserGuest, type Gues
 import { BrowserPaneView, WebviewGuest } from './browserPane.ts'
 import { MarkdownPreviewView } from './markdownPreview.ts'
 import { SplitterView } from './splitter.ts'
+import { saveAll, type ConflictChoice, type DirtyDocument, type SaveDocumentsResult } from '../shared/unsavedChanges.ts'
 
 /** `DelayedProgressView.swift:11` — nothing at all for this long, then a spinner (survey-viewer §1.5). */
 export const SPINNER_DELAY_MS = 400
@@ -299,6 +300,8 @@ export class FileViewerView implements View {
   private alert: AlertSpec | null = null
   private renderedAlert: AlertSpec | null = null
   private alertEl: HTMLElement | null = null
+  /** Answers the conflict alert `saveDocuments` put up, so a switch or a dispose that takes it down cannot leave main waiting. */
+  private answerConflict: ((choice: ConflictChoice) => void) | null = null
 
   private disposed = false
 
@@ -379,6 +382,7 @@ export class FileViewerView implements View {
       if (workspace !== null) this.browserSession(workspace.id).browser.controller.updateDefaultURLIfUnloaded(resolvedBrowserURL(workspace))
       return
     }
+    this.answerConflict?.('cancel')
     // Before the store is let go of: the editor stashes the outgoing tab's view state into its
     // document, and should not be left pointing at a model in a store this view is no longer
     // rendering.
@@ -526,7 +530,53 @@ export class FileViewerView implements View {
     return root === undefined ? null : `/${[...standardize(root), ...standardize(ref.path)].join('/')}`
   }
 
+  /** P9-R7: the unsaved buffers in the stores of `ids`, or in every store when `null`. */
+  dirtyDocuments(ids: readonly string[] | null): DirtyDocument[] {
+    const documents: DirtyDocument[] = []
+    for (const [workspaceID, store] of this.stores) {
+      if (ids !== null && !ids.includes(workspaceID)) continue
+      for (const path of store.dirtyPaths()) documents.push({ path, name: displayName(path), workspaceID })
+    }
+    return documents
+  }
+
+  /** P9-R7: each through its own store's save, a conflict through the same alert ⌘S raises. */
+  saveDocuments(documents: readonly DirtyDocument[]): Promise<SaveDocumentsResult> {
+    return saveAll(
+      documents,
+      async (document, force) => {
+        const store = this.stores.get(document.workspaceID)
+        const outcome: SaveOutcome = store === undefined ? { outcome: 'noop' } : await store.save(document.path, { force })
+        if (outcome.outcome === 'conflict') return { outcome: 'conflict' }
+        if (outcome.outcome === 'failed') return { outcome: 'failed', reason: outcome.message }
+        if (outcome.outcome === 'denied') return { outcome: 'failed', reason: DENIED_REASON }
+        return { outcome: 'written' }
+      },
+      (document) => this.askConflict(document.path),
+    )
+  }
+
+  private askConflict(path: string): Promise<ConflictChoice> {
+    const covered = this.alert
+    return new Promise((resolve) => {
+      const answer = (choice: ConflictChoice): void => {
+        this.answerConflict = null
+        this.alert = covered
+        this.render()
+        resolve(choice)
+      }
+      this.answerConflict = answer
+      this.alert = saveConflictAlert(path, {
+        overwrite: () => answer('overwrite'),
+        keepDiskVersion: () => answer('keepDisk'),
+        cancel: () => answer('cancel'),
+      })
+      this.render()
+    })
+  }
+
   dispose(): void {
+    this.answerConflict?.('cancel')
     this.disposed = true
     if (this.diffReloadTimer !== null) clearTimeout(this.diffReloadTimer)
     for (const dispose of this.disposers) dispose()

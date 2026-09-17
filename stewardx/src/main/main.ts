@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, protocol, session } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session } from 'electron'
 import type { Dialog } from 'electron'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -20,6 +20,16 @@ import { guardBrowserSession, guardEmbedder } from './browserGuard.ts'
 import { BROWSER_PARTITION } from '../shared/browserAddress.ts'
 import { MARKDOWN_SCHEME } from '../shared/markdownResourceURL.ts'
 import { allowsRequest, markdownResourceHandler } from './markdownResources.ts'
+import { showMessageBoxIn } from './dialog.ts'
+import {
+  asDirtyDocuments,
+  asSaveResult,
+  confirmUnsaved,
+  QuitGuard,
+  RENDERER_ANSWER_MS,
+  RendererRequests,
+  type UnsavedDeps,
+} from './quitGuard.ts'
 
 // This file is bundled to CJS, where __dirname is native. esbuild.mjs defines only
 // `import.meta.url`, so the ESM spellings of this are not available to substitute.
@@ -63,6 +73,7 @@ function createWindow(): BrowserWindow {
       webviewTag: true,
     },
   })
+  window.on('close', (event) => quitGuard.onWindowClose(event, window))
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => event.preventDefault())
   guardEmbedder(window.webContents as unknown as Parameters<typeof guardEmbedder>[0])
@@ -74,6 +85,32 @@ function createWindow(): BrowserWindow {
 const sessions = registerHandlers()
 const activeSet = new ActiveSetRecorder((ids) => saveActiveSet(configDir(), ids))
 sessions.onRunningChanged((running) => activeSet.onRunningChanged(new Set(running)))
+
+const rendererRequests = new RendererRequests(ipcMain)
+
+/** The window's renderer holds every buffer. With no window there is nothing unsaved to ask about. */
+function unsavedIn(window: BrowserWindow | undefined): UnsavedDeps {
+  const contents = window === undefined || window.isDestroyed() ? null : window.webContents
+  return {
+    dirtyDocuments: async () =>
+      contents === null
+        ? []
+        : asDirtyDocuments(await rendererRequests.request(contents, 'lifecycle:dirtyDocuments', null, RENDERER_ANSWER_MS)),
+    saveDocuments: async (documents) =>
+      contents === null ? null : asSaveResult(await rendererRequests.request(contents, 'lifecycle:saveDocuments', documents, null)),
+    ask: async (options) => (await showMessageBoxIn(dialog, window, options)).response,
+  }
+}
+
+const quitGuard = new QuitGuard({
+  confirm: (purpose, window) =>
+    confirmUnsaved(unsavedIn(window instanceof BrowserWindow ? window : BrowserWindow.getAllWindows()[0]), purpose),
+  suspendSaving: () => activeSet.suspendSaving(),
+  drain: () => sessions.drain(),
+  quit: () => app.quit(),
+  relaunch: () => app.relaunch(),
+})
+app.on('before-quit', (event) => quitGuard.onBeforeQuit(event))
 
 function restoreActiveWorkspaces(): void {
   restoreAtLaunch({
@@ -128,6 +165,10 @@ void app.whenReady().then(async () => {
           // otherwise the failure would be a silent unhandled rejection in the main process.
           if (channel === 'menu:reimportFromSteward') {
             void reimportFromSteward(dialog, target).catch(reportStartupFailure(dialog, 'Re-import failed'))
+            return
+          }
+          if (channel === 'menu:restart') {
+            quitGuard.restart()
             return
           }
           if (channel === 'menu:addWorkspace') {

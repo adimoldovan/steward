@@ -73,6 +73,10 @@ const sidebar = new SidebarView((workspace) => {
 
 window.stewardx.menu.on('menu:openSettings', () => sidebar.openSettingsForSelected())
 
+// P9-R7: the quit guard in main asks about the buffers only the viewer holds.
+window.stewardx.lifecycle.onDirtyDocuments((ids) => columns.viewer.dirtyDocuments(ids))
+window.stewardx.lifecycle.onSaveDocuments((documents) => columns.viewer.saveDocuments(documents))
+
 let archivedWorktrees: ArchivedWorktreesView | null = null
 window.stewardx.menu.on('menu:showArchived', () => {
   // P6-R45: refuse rather than mount invisibly. This modal is z-1100, and the sidebar's worktree

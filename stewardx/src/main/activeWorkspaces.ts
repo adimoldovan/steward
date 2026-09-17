@@ -88,10 +88,10 @@ export class ActiveSetRecorder {
     return true
   }
 
-  /** `opened.isEmpty` writes nothing — a config that failed to parse must not erase the remembered set. */
+  /** `opened.isEmpty` writes nothing — a config that failed to parse must not erase the remembered set — and neither does a restore a quit overtook. */
   endRestore(running: ReadonlySet<string>, opened: ReadonlySet<string>): void {
     this.restoring = false
-    if (opened.size === 0) return
+    if (opened.size === 0 || this.suspended) return
     this.save([...running]).catch((error: unknown) => {
       console.warn('Could not save the active workspace set', error)
     })

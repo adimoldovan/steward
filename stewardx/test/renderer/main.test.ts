@@ -48,12 +48,17 @@ interface Harness {
   activated: string[]
   /** `menu.on`'s registrations, so a test can fire a menu item the way the main process would. */
   menu: Map<string, (checked: boolean) => void>
+  /** The two lifecycle handlers main.ts registers, so a test can ask them what main would. */
+  lifecycle: {
+    dirtyDocuments?: Parameters<StewardXApi['lifecycle']['onDirtyDocuments']>[0]
+    saveDocuments?: Parameters<StewardXApi['lifecycle']['onSaveDocuments']>[0]
+  }
 }
 
 let harness: Harness
 
 function stubApi(ws: Workspace): StewardXApi {
-  harness = { writes: [], activated: [], menu: new Map() }
+  harness = { writes: [], activated: [], menu: new Map(), lifecycle: {} }
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
@@ -171,6 +176,10 @@ function stubApi(ws: Workspace): StewardXApi {
     },
     remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), onRefresh: () => () => {} },
     linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null) },
+    lifecycle: {
+      onDirtyDocuments: (cb) => ((harness.lifecycle.dirtyDocuments = cb), () => {}),
+      onSaveDocuments: (cb) => ((harness.lifecycle.saveDocuments = cb), () => {}),
+    },
     activity: {
       entries: () => Promise.resolve([]),
       onRefresh: () => () => {},
@@ -217,6 +226,14 @@ describe('main.ts wiring', () => {
     await boot(workspace([]))
 
     expect(harness.activated).toEqual(['ws-1'])
+  }, 20_000)
+
+  // P9-R7: without these two registrations main's quit guard gets no answer and asks "Quit anyway?".
+  it('answers main’s lifecycle questions from the file viewer', async () => {
+    await boot(workspace([]))
+
+    expect(harness.lifecycle.dirtyDocuments?.(null)).toEqual([])
+    expect(await harness.lifecycle.saveDocuments?.([])).toEqual({ cancelled: false, failed: [] })
   }, 20_000)
 
   // MUTATION: reverting the ⌘K listener to `!event.metaKey || event.key.toLowerCase() !== 'k'`

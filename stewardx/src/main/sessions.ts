@@ -29,6 +29,9 @@ const BEL = '\u0007'
 const INITIAL_COLS = 120
 const INITIAL_ROWS = 30
 
+/** P9-R5: how long a quit waits for the killed ptys' exits before it goes on without them. */
+export const DRAIN_TIMEOUT_MS = 3_000
+
 /**
  * The claude pane's command line, resolved fresh on every spawn — that is what lets a session
  * started on the first run resume on the next one (survey §8.4).
@@ -128,6 +131,12 @@ export class SessionManager {
   private dataListener: ((key: SessionKey, data: string) => void) | null = null
   private exitListener: ((key: SessionKey, exitCode: number) => void) | null = null
   private runningListener: ((running: readonly string[]) => void) | null = null
+  /**
+   * Every pty whose exit has not reached JavaScript yet, killed or not. Not the panes: a kill bumps
+   * the pane's generation, which hides the exit from the pane callback but not from this.
+   */
+  private readonly unexited = new Map<PtyLike, Promise<void>>()
+  private drained = false
 
   constructor(
     private readonly spawn: SpawnPty = defaultSpawn,
@@ -249,6 +258,23 @@ export class SessionManager {
     return this.foreground
   }
 
+  /**
+   * P9-R5: kills every pty and resolves once each exit has reached JavaScript, or after `timeoutMs`.
+   * A pty exit that lands while Node tears down aborts the app, so after this nothing spawns again.
+   */
+  async drain(timeoutMs = DRAIN_TIMEOUT_MS): Promise<void> {
+    this.drained = true
+    const exits = [...this.unexited.values()]
+    for (const session of this.sessions.values()) {
+      for (const pane of PANES) this.killPane(session.panes[pane])
+    }
+    this.publishIfChanged()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const bound = new Promise<void>((resolve) => (timer = setTimeout(resolve, timeoutMs)))
+    await Promise.race([Promise.all(exits), bound])
+    clearTimeout(timer)
+  }
+
   state(): TerminalState {
     const running: string[] = []
     for (const [id, session] of this.sessions) {
@@ -264,6 +290,7 @@ export class SessionManager {
   }
 
   private spawnPane(session: Session, kind: PaneKind): void {
+    if (this.drained) return
     const pane = session.panes[kind]
     const generation = ++pane.generation
     pane.sawOutput = false
@@ -292,6 +319,8 @@ export class SessionManager {
       return
     }
     pane.pty = pty
+    let exitArrived: () => void = () => {}
+    this.unexited.set(pty, new Promise((resolve) => (exitArrived = resolve)))
     // A child that prints an error and exits still has that output delivered; what a dead pane must
     // not do is take the auto-run line or ring the sidebar.
     let exited = false
@@ -310,6 +339,8 @@ export class SessionManager {
     })
 
     pty.onExit(({ exitCode }) => {
+      this.unexited.delete(pty)
+      exitArrived()
       if (pane.generation !== generation || exited) return
       exited = true
       pane.pty = null

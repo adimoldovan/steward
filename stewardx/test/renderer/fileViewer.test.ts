@@ -318,6 +318,7 @@ function open(options: Options = {}): Harness {
     },
     remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), onRefresh: () => () => {} },
     linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null) },
+    lifecycle: { onDirtyDocuments: () => () => {}, onSaveDocuments: () => () => {} },
     activity: {
       entries: () => Promise.resolve([]),
       onRefresh: () => () => {},
@@ -2310,5 +2311,97 @@ describe('FileViewerView markdown preview', () => {
     } finally {
       rect.mockRestore()
     }
+  })
+})
+
+describe('the unsaved buffers main asks about (P9-R7)', () => {
+  const reads: Record<string, FileContents> = {
+    '/root/a.ts': { kind: 'text', text: 'one' },
+    '/root/b.ts': { kind: 'text', text: 'two' },
+  }
+
+  /** `a.ts` edited in `w1`, then `b.ts` edited in `w2` — the stores of two workspaces. */
+  async function twoDirtyStores(write?: Options['write']): Promise<Harness> {
+    const h = open({ reads, write })
+    h.view.show(workspace('w1'))
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    edit(h, 'one+')
+    h.view.show(workspace('w2'))
+    h.view.openPinned('/root/b.ts')
+    await tick()
+    edit(h, 'two+')
+    return h
+  }
+
+  it('lists the dirty buffers of every store, or of the named ones', async () => {
+    const h = await twoDirtyStores()
+    expect(h.view.dirtyDocuments(null)).toEqual([
+      { path: '/root/a.ts', name: 'a.ts', workspaceID: 'w1' },
+      { path: '/root/b.ts', name: 'b.ts', workspaceID: 'w2' },
+    ])
+    expect(h.view.dirtyDocuments(['w2'])).toEqual([{ path: '/root/b.ts', name: 'b.ts', workspaceID: 'w2' }])
+    expect(h.view.dirtyDocuments([])).toEqual([])
+  })
+
+  it('saves each through its own store, in a workspace not on screen too', async () => {
+    const h = await twoDirtyStores()
+    const result = await h.view.saveDocuments(h.view.dirtyDocuments(null))
+    expect(result).toEqual({ cancelled: false, failed: [] })
+    expect(h.saves).toEqual([
+      { path: '/root/a.ts', text: 'one+', force: false },
+      { path: '/root/b.ts', text: 'two+', force: false },
+    ])
+    expect(h.view.dirtyDocuments(null)).toEqual([])
+  })
+
+  it('reports a failed or refused write by name and reason', async () => {
+    const h = await twoDirtyStores((path) =>
+      path === '/root/a.ts' ? { outcome: 'failed', message: 'EACCES: permission denied' } : { outcome: 'denied' },
+    )
+    expect(await h.view.saveDocuments(h.view.dirtyDocuments(null))).toEqual({
+      cancelled: false,
+      failed: [
+        { name: 'a.ts', reason: 'EACCES: permission denied' },
+        { name: 'b.ts', reason: 'The file is outside this workspace’s folder.' },
+      ],
+    })
+  })
+
+  it('asks through the conflict alert, force-writes on Overwrite, and takes the alert down', async () => {
+    const h = await twoDirtyStores((_path, _text, force) => (force ? { outcome: 'written' } : { outcome: 'conflict' }))
+    const pending = h.view.saveDocuments([{ path: '/root/a.ts', name: 'a.ts', workspaceID: 'w1' }])
+    await tick()
+    expect(textOf(h.view, '.viewer-alert__title')).toBe('“a.ts” changed on disk')
+    click(h.view, '.viewer-alert__button', 'Overwrite')
+    expect(await pending).toEqual({ cancelled: false, failed: [] })
+    expect(h.saves.at(-1)).toEqual({ path: '/root/a.ts', text: 'one+', force: true })
+    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
+  })
+
+  it('stops on Cancel and goes on past Keep Disk Version without writing', async () => {
+    const h = await twoDirtyStores(() => ({ outcome: 'conflict' }))
+    const cancelled = h.view.saveDocuments(h.view.dirtyDocuments(null))
+    await tick()
+    click(h.view, '.viewer-alert__button', 'Cancel')
+    expect(await cancelled).toEqual({ cancelled: true, failed: [] })
+    expect(h.saves).toHaveLength(1)
+
+    const kept = h.view.saveDocuments(h.view.dirtyDocuments(null))
+    await tick()
+    click(h.view, '.viewer-alert__button', 'Keep Disk Version')
+    await tick()
+    click(h.view, '.viewer-alert__button', 'Keep Disk Version')
+    expect(await kept).toEqual({ cancelled: false, failed: [] })
+    expect(h.saves.every((save) => !save.force)).toBe(true)
+  })
+
+  it('answers Cancel for a conflict alert that a workspace switch takes down', async () => {
+    const h = await twoDirtyStores(() => ({ outcome: 'conflict' }))
+    const pending = h.view.saveDocuments(h.view.dirtyDocuments(['w1']))
+    await tick()
+    h.view.show(workspace('w1'))
+    expect(await pending).toEqual({ cancelled: true, failed: [] })
+    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
   })
 })

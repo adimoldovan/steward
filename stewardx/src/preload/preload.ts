@@ -22,6 +22,22 @@ import type { LinearKeyStatus } from '../shared/linearKey.ts'
 import type { ExistingWorktreesResult } from '../shared/gitWorktree.ts'
 import type { NewWorktreeSource, WorktreeFlowsState } from '../shared/worktreeFlows.ts'
 import type { Mutation, MutateOutcome } from '../shared/workspaceMutate.ts'
+import type { DirtyDocument, SaveDocumentsResult } from '../shared/unsavedChanges.ts'
+
+/**
+ * Main asks, the renderer answers: the reply goes back on `lifecycle:reply` with the request's id. A
+ * handler that throws answers `null`, which main reads as no answer, rather than leaving it waiting.
+ */
+function answering<A, R>(channel: string, cb: (arg: A) => R | Promise<R>): () => void {
+  const listener = (_event: IpcRendererEvent, id: unknown, arg: A): void => {
+    void Promise.resolve()
+      .then(() => cb(arg))
+      .catch(() => null)
+      .then((value) => ipcRenderer.send('lifecycle:reply', id, value))
+  }
+  ipcRenderer.on(channel, listener)
+  return () => ipcRenderer.removeListener(channel, listener)
+}
 
 /** The whole privileged surface the renderer can see. It grows one method at a time. */
 const api = {
@@ -340,6 +356,13 @@ const api = {
     saveKey: (key: string): Promise<boolean> => ipcRenderer.invoke('linear:saveKey', key),
     /** `null` when main refused an identifier that is not a Linear issue ID. */
     lookUp: (identifier: string): Promise<LinearLookupResult | null> => ipcRenderer.invoke('linear:lookUp', identifier),
+  },
+  /** P9-R7: the quit guard's questions about unsaved buffers. */
+  lifecycle: {
+    onDirtyDocuments: (cb: (ids: string[] | null) => DirtyDocument[]): (() => void) =>
+      answering('lifecycle:dirtyDocuments', cb),
+    onSaveDocuments: (cb: (documents: DirtyDocument[]) => Promise<SaveDocumentsResult>): (() => void) =>
+      answering('lifecycle:saveDocuments', cb),
   },
   /** The Activity pane (task 11): a read-only, in-memory log of every git command StewardX ran. */
   activity: {

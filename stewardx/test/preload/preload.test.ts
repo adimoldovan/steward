@@ -252,7 +252,7 @@ it.each(onCases)('%s subscribes on %s and unsubscribes the same listener from th
  * `menu.on` is the one deliberate exclusion: its channel is an argument, not a literal, so it has a
  * test of its own below rather than a table row.
  */
-const HAND_TESTED_MEMBERS: readonly string[] = ['menu.on']
+const HAND_TESTED_MEMBERS: readonly string[] = ['menu.on', 'lifecycle.onDirtyDocuments', 'lifecycle.onSaveDocuments']
 
 /** Every function reachable on the exposed bridge, as dotted paths (`worktrees.commitArchive`). */
 function memberPaths(value: unknown, prefix = ''): string[] {
@@ -296,4 +296,37 @@ it("menu.on forwards its caller's channel and coerces a missing checked payload 
 
   unsubscribe()
   expect(removed).toEqual([{ channel: 'menu:toggleWordWrap', listener }])
+})
+
+describe('lifecycle (P9-R7)', () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  it('answers a dirty-documents request on lifecycle:reply, with the request id', async () => {
+    const unsubscribe = api.lifecycle.onDirtyDocuments((ids) => [{ path: '/a', name: 'a', workspaceID: ids?.[0] ?? 'none' }])
+    expect(onChannels).toEqual(['lifecycle:dirtyDocuments'])
+    const listener = onListeners[0] as (event: unknown, id: unknown, ids: unknown) => void
+    listener(undefined, 'request-1', ['w1'])
+    await settle()
+    expect(sent).toEqual([{ channel: 'lifecycle:reply', args: ['request-1', [{ path: '/a', name: 'a', workspaceID: 'w1' }]] }])
+
+    unsubscribe()
+    expect(removed).toEqual([{ channel: 'lifecycle:dirtyDocuments', listener }])
+  })
+
+  it('answers a save request once the save resolves', async () => {
+    api.lifecycle.onSaveDocuments(async (documents) => ({ cancelled: documents.length === 0, failed: [] }))
+    expect(onChannels).toEqual(['lifecycle:saveDocuments'])
+    const listener = onListeners[0] as (event: unknown, id: unknown, documents: unknown) => void
+    listener(undefined, 'request-2', [])
+    await settle()
+    expect(sent).toEqual([{ channel: 'lifecycle:reply', args: ['request-2', { cancelled: true, failed: [] }] }])
+  })
+
+  it('answers null when the handler throws, so main is not left waiting', async () => {
+    api.lifecycle.onSaveDocuments(() => Promise.reject(new Error('boom')))
+    const listener = onListeners[0] as (event: unknown, id: unknown, documents: unknown) => void
+    listener(undefined, 'request-3', [])
+    await settle()
+    expect(sent).toEqual([{ channel: 'lifecycle:reply', args: ['request-3', null] }])
+  })
 })

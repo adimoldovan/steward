@@ -45,6 +45,8 @@ export function menuTemplate(
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
+        // Handled entirely in the main process, through the quit guard — see `main.ts`.
+        { label: 'Restart StewardX', click: sends('menu:restart') },
         { role: 'quit' },
       ],
     },
