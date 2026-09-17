@@ -46,7 +46,7 @@ that sentence, and each is held by two independent layers, so one mistake is not
 | threat | layer 1 | layer 2 |
 |---|---|---|
 | script | the frame's `sandbox` has no `allow-scripts` | the frame's CSP `script-src 'none'`, and the tag filter |
-| navigation (a click, `<meta http-equiv="refresh">`, a form) | the parent routes every click and denies by default | the app CSP `frame-src blob:` and main's `webRequest` filter, which cancels every subframe request except the PDF preview |
+| navigation (a click, `<meta http-equiv="refresh">`, a form) | the parent routes every click and denies by default; the rewrite drops `meta` and `base`; the parent cancels `submit`, and the frame CSP has `form-action 'none'` | the app CSP `frame-src blob:` and main's `webRequest` filter, which cancels every subframe request except the PDF preview |
 | disk read outside the workspace | the renderer rewrites every `src` to the preview scheme, dropping what it cannot place | main's scheme handler checks containment after decoding, and serves only image types under a size cap |
 | network | the frame CSP allows `https:` images only | `default-src 'none'` |
 

@@ -1,5 +1,6 @@
 import { test, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { allowsRequest, PDF_VIEWER_ORIGIN } from '../src/main/markdownResources.ts'
@@ -327,7 +328,7 @@ async function navigations(app: ElectronApplication): Promise<string> {
  * `test-results/markdown-preview-<name>-navigations.json`, where it can be read after the run.
  */
 async function saveNavigationLog(app: ElectronApplication, name: string): Promise<void> {
-  const body = JSON.stringify(await navigationLog(app), null, 2)
+  const body = JSON.stringify(await navigationLog(app), null, 2).replaceAll(homedir(), '~')
   await test.info().attach(`${name}-navigations`, { body, contentType: 'application/json' })
   const dir = test.info().project.outputDir
   mkdirSync(dir, { recursive: true })

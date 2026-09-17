@@ -278,8 +278,9 @@ so what's left there is what only an eye can judge.
 **StewardX renders the preview differently, to the same rules.** markdown-it with GitHub's tag filter
 replaces cmark-gfm. The page is a sandboxed `srcdoc` iframe with no `allow-scripts`, not a `WKWebView`, and
 the parent window routes each click. Local images come from a `stewardx-markdown:` scheme in main, which
-serves only image files under the workspace root. Main also cancels every subframe request except the PDF
-preview's, so the frame cannot load a page. Proved end to end in `stewardx/e2e/markdownPreview.spec.ts`.
+serves only image files under the workspace root. The app CSP (`frame-src blob:`) and main, which cancels every
+subframe request except the PDF preview's, keep the frame from loading a page. An `about:` URL makes no request,
+so the view puts the document back after one loads. Proved end to end in `stewardx/e2e/markdownPreview.spec.ts`.
 
 ## Terminal mouse behavior
 
