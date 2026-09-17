@@ -42,7 +42,7 @@ Phase 9 replaces 1,001 lines of Swift across eight files. Two things the surveys
 4. **`~/.config/steward/` is read-only.** StewardX writes only under `configDir()` (`~/.config/stewardx/`, or
    `STEWARDX_CONFIG_DIR`). The e2e does not sandbox `HOME`, so a write anywhere else escapes the fixture (`seams §6`).
 5. **No `node:*` import reaches the renderer.**
-6. **No quit handler kills, evicts or disposes a pty.** ptys die with the process (P9-R5).
+6. **A pty's exit reaches JavaScript before Node tears down, never during it** (P9-R5).
 7. **Run the full e2e suite after every task, and again before the phase closes.** The controller's sandbox cannot
    launch Electron, so the user runs it; a task is not complete until that run is green.
 8. **Test safety (binding, from the Phase 7 incident).** No destructive command text anywhere
@@ -67,11 +67,16 @@ Phase 9 replaces 1,001 lines of Swift across eight files. Two things the surveys
 - **P9-R4 — Two save rules, as the README states.** The set is saved on every running-set change, except while the
   restore walks its list or after `suspendSaving()` was called. The restore's end writes through `record`, which
   writes nothing when the run opened no session (`swift §1`).
-- **P9-R5 — `quit.test.ts` changes its rule, not its purpose.** It stops forbidding the event names and forbids
-  what caused the abort: no function registered for `before-quit`, `will-quit` or a window `close` may reach
-  `kill`, `evictWorkspace`, `stop` or `dispose` of a pty. The quit guard lives in `src/main/quitGuard.ts`; the test
-  scans every `src/main` file that registers those events. Cost if wrong: an abort on quit, which the per-task e2e
-  run shows at once.
+- **P9-R5 — Quit drains the ptys before Node tears down.** `quit.test.ts` rests on a measurement from Phase 2:
+  killing a pty in `will-quit` aborted 5/5, not killing aborted 0/5. The field disagrees. The machine holds 20
+  Electron crash reports from 14 to 17 September with one stack: node-pty's thread-safe exit callback throws inside
+  `node::FreeEnvironment` → `CleanupHandles`, with no quit handler registered. A pty that exits while Node tears down
+  aborts the app whether or not StewardX killed it, and Phase 9's relaunch e2e quits with twelve live ptys. So the
+  rule turns around: on an approved quit, main kills every pty and waits until each exit has reached JavaScript,
+  bounded at 3 s, and only then lets the quit continue. `quit.test.ts` changes to assert that order. Before the
+  code, Task 4 measures it: a standalone Electron script that spawns twelve ptys and quits, run ten times without
+  and ten times with the drain, by the user outside the sandbox; the abort counts go in the report. Cost if wrong:
+  the drain adds up to 3 s to a quit, and the measurement shows it before it ships.
 - **P9-R6 — The quit guard checks unsaved buffers only,** across every workspace's store, as Steward's does
   (`swift §4`). It does not ask about running sessions or dirty git: the acceptance quits with six running, and
   Steward never asked. The window's `close` goes through the same guard, because on macOS closing the window
@@ -166,13 +171,14 @@ Idle" stops the selected workspace.
 **Survey:** `swift §4` (decision core, all three alerts verbatim, all tests), `swift §5`, `seams §3`.
 **Consumes:** Task 1's `suspendSaving`.
 
-- P9-R5: rewrite `quit.test.ts` first, and prove it RED against a scratch handler that calls `kill`.
+- P9-R5: the measurement script first (`scripts/quit-abort-probe/`, not shipped), then `quit.test.ts`, then the drain.
 - P9-R7: `FileViewer.dirtyDocuments(ids | null)` across its stores, and `saveDocuments(paths)` through the
   existing save and conflict path; the two channels in preload.
 - `unsavedPrompt.ts`: `confirmDiscarding` and the text builders for "quitting" and "deleting", ported with every
   test in `swift §4`, over an injected `ask` so no dialog opens in a unit test.
 - `quitGuard.ts`: `before-quit` and the window `close` call `preventDefault` until the guard approves, then quit or
-  close again; on approval it calls `suspendSaving()`. The 5 s no-answer path of P9-R7.
+  close again. On an approved quit it calls `suspendSaving()` first, then drains the ptys (P9-R5), so the drain's
+  exits never shrink the saved set. The 5 s no-answer path of P9-R7.
 - P9-R8: "Restart StewardX".
 - `launchApp`'s `quitApp` and `close` stub the dialog to answer "Don’t Save" before they quit, so a spec that
   leaves an edited buffer does not hang on the new prompt; `quit.spec.ts` opts out.
