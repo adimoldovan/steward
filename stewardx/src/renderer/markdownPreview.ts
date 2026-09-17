@@ -108,6 +108,7 @@ export type PreviewLink =
 const REMOVED_ELEMENTS = new Set([
   'meta', 'base', 'link', 'object', 'embed', 'frame', 'frameset', 'portal', 'script', 'iframe', 'style',
   'foreignobject', 'animate', 'animatemotion', 'animatetransform', 'set', 'discard',
+  'button', 'select', 'textarea', 'option', 'datalist', 'output', 'keygen',
 ])
 
 const REMOVED_ATTRIBUTES = new Set([
@@ -117,6 +118,54 @@ const REMOVED_ATTRIBUTES = new Set([
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
 /** A CSS value that can fetch: `url(`, `image-set(`, or an escape that could spell either. */
 const CSS_FETCH = /url\s*\(|image-set|\\/i
+/** `url(#id)` names an element of the same document, such as an SVG gradient, and fetches nothing. */
+const FRAGMENT_URL = /url\(\s*(['"]?)#[^'"()\\\s]*\1\s*\)/gi
+
+function cssFetches(value: string): boolean {
+  return CSS_FETCH.test(value.replace(FRAGMENT_URL, ''))
+}
+
+/*
+ * A document's markup can shadow members of the objects it lives in: `<img name="body">` replaces `document.body`,
+ * `<input name="closest">` replaces `form.closest`. So every member read on a parsed or frame document, or on an
+ * element whose kind the document chose, goes through the prototype, never through the instance.
+ */
+function member(proto: object, name: string): PropertyDescriptor {
+  for (let current: object | null = proto; current !== null; current = Object.getPrototypeOf(current)) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, name)
+    if (descriptor) return descriptor
+  }
+  throw new Error(`no ${name}`)
+}
+
+const get =
+  <T>(proto: object, name: string) =>
+  (target: object): T =>
+    member(proto, name).get!.call(target) as T
+const method =
+  <A extends unknown[], R>(proto: object, name: string) =>
+  (target: object, ...args: A): R =>
+    (member(proto, name).value as (...args: A) => R).apply(target, args)
+
+const dom = {
+  body: get<HTMLElement | null>(Document.prototype, 'body'),
+  head: get<HTMLHeadElement | null>(Document.prototype, 'head'),
+  getElementById: method<[string], Element | null>(Document.prototype, 'getElementById'),
+  getElementsByTagName: method<[string], HTMLCollectionOf<Element>>(Document.prototype, 'getElementsByTagName'),
+  nodeType: get<number>(Node.prototype, 'nodeType'),
+  parentElement: get<Element | null>(Node.prototype, 'parentElement'),
+  childNodes: get<NodeListOf<ChildNode>>(Node.prototype, 'childNodes'),
+  localName: get<string>(Element.prototype, 'localName'),
+  namespaceURI: get<string | null>(Element.prototype, 'namespaceURI'),
+  attributes: get<NamedNodeMap>(Element.prototype, 'attributes'),
+  firstElementChild: get<Element | null>(Element.prototype, 'firstElementChild'),
+  closest: method<[string], Element | null>(Element.prototype, 'closest'),
+  getAttribute: method<[string], string | null>(Element.prototype, 'getAttribute'),
+  setAttribute: method<[string, string], void>(Element.prototype, 'setAttribute'),
+  removeAttribute: method<[string], void>(Element.prototype, 'removeAttribute'),
+  remove: method<[], void>(Element.prototype, 'remove'),
+  scrollIntoView: method<[], void>(Element.prototype, 'scrollIntoView'),
+}
 const EXTERNAL_SCHEMES = new Set(['http:', 'https:', 'mailto:'])
 
 /**
@@ -127,37 +176,36 @@ const EXTERNAL_SCHEMES = new Set(['http:', 'https:', 'mailto:'])
 export function inertRewrite(doc: Document, place: PreviewPlace): Map<Element, PreviewLink> {
   const base = markdownBaseURL(place.workspaceID, place.documentPath) ?? undefined
   const links = new Map<Element, PreviewLink>()
-  for (const element of Array.from(doc.getElementsByTagName('*'))) {
-    const name = element.localName.toLowerCase()
-    if (REMOVED_ELEMENTS.has(name)) {
-      element.remove()
+  for (const element of Array.from(dom.getElementsByTagName(doc, '*'))) {
+    const name = dom.localName(element).toLowerCase()
+    const type = dom.getAttribute(element, 'type')?.toLowerCase()
+    // A checkbox is a task list's; any other control could open a picker or take typing.
+    if (REMOVED_ELEMENTS.has(name) || (name === 'input' && type !== 'checkbox')) {
+      dom.remove(element)
       continue
     }
-    const isSVG = element.namespaceURI === SVG_NAMESPACE
-    for (const { name: attribute, value } of Array.from(element.attributes)) {
+    if (name === 'input') dom.setAttribute(element, 'disabled', '')
+    const isSVG = dom.namespaceURI(element) === SVG_NAMESPACE
+    for (const { name: attribute, value } of Array.from(dom.attributes(element))) {
       const lower = attribute.toLowerCase()
-      if (
-        lower.startsWith('on') ||
-        REMOVED_ATTRIBUTES.has(lower) ||
-        ((lower === 'style' || isSVG) && CSS_FETCH.test(value))
-      ) {
-        element.removeAttribute(attribute)
+      if (lower.startsWith('on') || REMOVED_ATTRIBUTES.has(lower) || ((lower === 'style' || isSVG) && cssFetches(value))) {
+        dom.removeAttribute(element, attribute)
       }
     }
-    const src = element.getAttribute('src')
+    const src = dom.getAttribute(element, 'src')
     if (src !== null) {
       const image = imageURL(src, base, place)
-      if (image === null) element.removeAttribute('src')
-      else element.setAttribute('src', image)
+      if (image === null) dom.removeAttribute(element, 'src')
+      else dom.setAttribute(element, 'src', image)
     }
-    const href = element.getAttribute('href')
+    const href = dom.getAttribute(element, 'href')
     if (href === null) continue
     if (name === 'a' || name === 'area') {
       const link = routeLink(href, base, place)
       links.set(element, link)
-      element.setAttribute('href', link.kind === 'fragment' ? `#${link.fragment}` : '#')
+      dom.setAttribute(element, 'href', link.kind === 'fragment' ? `#${link.fragment}` : '#')
     } else if (!href.startsWith('#')) {
-      element.removeAttribute('href')
+      dom.removeAttribute(element, 'href')
     }
   }
   return links
@@ -249,7 +297,7 @@ export class MarkdownPreviewView implements View {
   }
 
   private createFrame(): HTMLIFrameElement {
-    // `sandbox` before `srcdoc`, so the shell never loads unsandboxed.
+    // A srcdoc frame loads when it is inserted, and both attributes are set before that.
     const frame = h('iframe', {
       class: 'markdown-preview__frame',
       title: 'Markdown preview',
@@ -277,12 +325,13 @@ export class MarkdownPreviewView implements View {
     this.body = null
     const doc = frame.contentDocument
     // A load that is not our shell (a navigation that got past every other layer) is never written into.
-    if (doc === null || doc.body === null || !isShell(doc)) {
+    const body = doc === null ? null : dom.body(doc)
+    if (doc === null || body === null || !isShell(doc)) {
       this.recover()
       return
     }
     this.doc = doc
-    this.body = doc.body
+    this.body = body
     this.listen(doc)
     const markdown = this.pending ?? this.shown
     this.pending = null
@@ -309,7 +358,8 @@ export class MarkdownPreviewView implements View {
     // Carried by position: matching by content would break on the very edit being made.
     const open = Array.from(body.querySelectorAll('details'), (details) => details.open)
     // Inserting adopts each node into the frame's document.
-    body.replaceChildren(...Array.from(parsed.body.childNodes))
+    const parsedBody = dom.body(parsed)
+    body.replaceChildren(...(parsedBody === null ? [] : Array.from(dom.childNodes(parsedBody))))
     Array.from(body.querySelectorAll('details')).forEach((details, index) => {
       if (index < open.length) details.open = open[index]!
     })
@@ -331,9 +381,10 @@ export class MarkdownPreviewView implements View {
 
   private click(event: Event, doc: Document): void {
     const target = event.target as Node | null
-    const element = target?.nodeType === 1 ? (target as Element) : (target?.parentElement ?? null)
+    if (target === null) return
+    const element = dom.nodeType(target) === 1 ? (target as Element) : dom.parentElement(target)
     // Only a link is cancelled: a click's default also opens a `<summary>`.
-    const anchor = element?.closest('a, area')
+    const anchor = element === null ? null : dom.closest(element, 'a, area')
     if (!anchor) return
     event.preventDefault()
     const link = this.links.get(anchor)
@@ -345,11 +396,13 @@ export class MarkdownPreviewView implements View {
 }
 
 function isShell(doc: Document): boolean {
-  const first = doc.head?.firstElementChild
+  const head = dom.head(doc)
+  const first = head === null ? null : dom.firstElementChild(head)
   return (
-    first?.localName === 'meta' &&
-    first.getAttribute('http-equiv') === 'Content-Security-Policy' &&
-    first.getAttribute('content') === FRAME_CSP
+    first !== null &&
+    dom.localName(first) === 'meta' &&
+    dom.getAttribute(first, 'http-equiv') === 'Content-Security-Policy' &&
+    dom.getAttribute(first, 'content') === FRAME_CSP
   )
 }
 
@@ -362,6 +415,6 @@ function scrollToFragment(doc: Document, fragment: string): void {
     return
   }
   if (name === '') return
-  const target = doc.getElementById(`user-content-${name}`) ?? doc.getElementById(name)
-  target?.scrollIntoView()
+  const target = dom.getElementById(doc, `user-content-${name}`) ?? dom.getElementById(doc, name)
+  if (target !== null) dom.scrollIntoView(target)
 }

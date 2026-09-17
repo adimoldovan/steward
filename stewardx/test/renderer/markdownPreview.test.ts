@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   FRAME_CSP,
   inertRewrite,
@@ -8,7 +8,7 @@ import {
   type PreviewPlace,
 } from '../../src/renderer/markdownPreview.ts'
 import { markdownResourceURL } from '../../src/shared/markdownResourceURL.ts'
-import { sleep, until } from '../helpers/wait.ts'
+import { until } from '../helpers/wait.ts'
 
 /*
  * happy-dom enforces neither CSP nor `sandbox`, loads no image and runs no navigation. These tests prove the
@@ -68,8 +68,21 @@ describe('the shell', () => {
     expect(markdownPreviewShell()).toBe(shell)
   })
 
-  it('takes the editor background from the theme', () => {
-    expect(doc.head.querySelector('style')!.textContent).toContain('background: #1f1f1f')
+  it('takes its colours and fonts from the theme', () => {
+    const root = document.documentElement.style
+    root.setProperty('--vscode-editor-background', '#102030')
+    root.setProperty('--vscode-editor-foreground', '#a0b0c0')
+    root.setProperty('--vscode-editor-font-family', 'Test Mono')
+    try {
+      const style = parse(markdownPreviewShell()).head.querySelector('style')!.textContent
+      expect(style).toContain('background: #102030;')
+      expect(style).toContain('color: #a0b0c0;')
+      expect(style).toContain('font-family: Test Mono;')
+    } finally {
+      root.removeProperty('--vscode-editor-background')
+      root.removeProperty('--vscode-editor-foreground')
+      root.removeProperty('--vscode-editor-font-family')
+    }
   })
 })
 
@@ -107,6 +120,34 @@ describe('inertRewrite: elements', () => {
   })
 })
 
+describe('inertRewrite: form controls', () => {
+  it.each([
+    ['a file input', '<input type="file">'],
+    ['a FILE input', '<input type="FILE">'],
+    ['a text input', '<input>'],
+    ['a password input', '<input type="password">'],
+    ['an image input', '<input type="image" src="pic.png">'],
+    ['a submit input', '<input type="submit">'],
+    ['a color input', '<input type="color">'],
+    ['a button', '<button>go</button>'],
+    ['a select', '<select><option>a</option></select>'],
+    ['an option', '<option>a</option>'],
+    ['a textarea', '<textarea>typed</textarea>'],
+    ['a datalist', '<datalist><option value="a"></option></datalist>'],
+    ['an output', '<output>1</output>'],
+    ['a keygen', '<keygen>'],
+  ])('removes %s', (_name, html) => {
+    const { doc } = rewritten(`<form><p>before</p>${html}</form>`)
+    expect(doc.querySelectorAll('input, button, select, option, textarea, datalist, output, keygen')).toHaveLength(0)
+    expect(doc.querySelector('p')!.textContent).toBe('before')
+  })
+
+  it('keeps a checkbox, disabled', () => {
+    const { doc } = rewritten('<input id="a" type="checkbox" checked><input id="b" type="CheckBox" disabled>')
+    for (const id of ['a', 'b']) expect(doc.getElementById(id)!.hasAttribute('disabled')).toBe(true)
+  })
+})
+
 describe('inertRewrite: attributes', () => {
   it.each([
     ['onerror', '<img id="t" src="https://example.com/a.png" onerror="alert(1)">'],
@@ -116,12 +157,12 @@ describe('inertRewrite: attributes', () => {
     ['srcdoc', '<div id="t" srcdoc="<p>x</p>"></div>'],
     ['srcset', '<img id="t" srcset="https://example.com/a.png 2x">'],
     ['ping', '<a id="t" href="https://example.com" ping="https://example.com/ping">x</a>'],
-    ['formaction', '<button id="t" formaction="https://example.com/">x</button>'],
+    ['formaction', '<input id="t" type="checkbox" formaction="https://example.com/">'],
     ['action', '<form id="t" action="https://example.com/"></form>'],
     ['xlink:href', '<svg><use id="t" xlink:href="#icon"></use></svg>'],
     ['poster', '<video id="t" poster="https://example.com/a.png"></video>'],
     ['background', '<table id="t" background="https://example.com/a.png"></table>'],
-    ['autofocus', '<input id="t" autofocus>'],
+    ['autofocus', '<input id="t" type="checkbox" autofocus>'],
   ])('strips %s', (attribute, html) => {
     const { doc } = rewritten(html)
     const element = doc.getElementById('t')!
@@ -142,6 +183,25 @@ describe('inertRewrite: attributes', () => {
   it('keeps a style that cannot fetch', () => {
     const { doc } = rewritten('<p id="t" style="text-align:right">x</p>')
     expect(doc.getElementById('t')!.getAttribute('style')).toBe('text-align:right')
+  })
+
+  it.each([
+    ['a style', '<p id="t" style="fill:url(#grad)">x</p>', 'style'],
+    ['a quoted style', `<p id="t" style='mask: url( "#m" )'>x</p>`, 'style'],
+    ['an svg paint', '<svg><rect id="t" fill="url(#grad)"></rect></svg>', 'fill'],
+    ['an svg marker', "<svg><path id=\"t\" marker-end=\"url('#arrow')\"></path></svg>", 'marker-end'],
+  ])('keeps a same-document url(#id) in %s', (_name, html, attribute) => {
+    const { doc } = rewritten(html)
+    expect(doc.getElementById('t')!.hasAttribute(attribute)).toBe(true)
+  })
+
+  it.each([
+    ['a fragment beside a remote url', '<p id="t" style="fill:url(#g); background:url(https://example.com/a.png)">x</p>', 'style'],
+    ['a url that only starts with #', '<svg><rect id="t" fill="url(#g) url(x.svg#g)"></rect></svg>', 'fill'],
+    ['an escaped fragment', '<p id="t" style="fill:url(\\#g)">x</p>', 'style'],
+  ])('still strips %s', (_name, html, attribute) => {
+    const { doc } = rewritten(html)
+    expect(doc.getElementById('t')!.hasAttribute(attribute)).toBe(false)
   })
 
   it('strips an svg presentation attribute that references another document', () => {
@@ -203,7 +263,7 @@ describe('inertRewrite: image sources', () => {
   })
 
   it('applies the same rule to every element with a src', () => {
-    const { doc } = rewritten('<input id="i" type="image" src="file:///etc/passwd"><video id="v" src="pic.mp4"></video>')
+    const { doc } = rewritten('<audio id="i" src="file:///etc/passwd"></audio><video id="v" src="pic.mp4"></video>')
     expect(doc.getElementById('i')!.hasAttribute('src')).toBe(false)
     expect(doc.getElementById('v')!.getAttribute('src')).toBe(resource('/Users/me/repo/docs/pic.mp4'))
   })
@@ -290,7 +350,7 @@ async function shows(harness: Harness, text: string): Promise<void> {
   expect(frameBody(harness).textContent).toContain(text)
 }
 
-function click(element: Element, init: MouseEventInit = {}): MouseEvent {
+function click(element: Node, init: MouseEventInit = {}): MouseEvent {
   const event = new MouseEvent('click', { bubbles: true, cancelable: true, ...init })
   element.dispatchEvent(event)
   return event
@@ -413,14 +473,22 @@ describe('MarkdownPreviewView: the frame', () => {
       if (doc?.body) doc.documentElement.removeChild(doc.body)
     }
     const frames = new Set<EventTarget>([harness.frame()])
-    // Capture on the container runs before the view's own load listener on the frame.
-    harness.view.el.addEventListener('load', (event) => {
-      frames.add(event.target!)
-      kill(event.target as HTMLIFrameElement)
-    }, true)
+    // Settles on the first load the view answers without building another frame.
+    const settled = new Promise<void>((resolve) => {
+      // Capture on the container runs before the view's own load listener on the frame; a listener added to the
+      // frame here runs after it.
+      harness.view.el.addEventListener('load', (event) => {
+        const frame = event.target as HTMLIFrameElement
+        frames.add(frame)
+        kill(frame)
+        frame.addEventListener('load', () => {
+          if (harness.frame() === frame || frames.size > 10) resolve()
+        }, { once: true })
+      }, true)
+    })
     kill(harness.frame())
     harness.view.update('second')
-    await sleep(300)
+    await settled
     expect(frames.size).toBe(4)
     expect(harness.frame().contentDocument?.body ?? null).toBeNull()
   })
@@ -478,6 +546,19 @@ describe('MarkdownPreviewView: clicks', () => {
     return harness
   }
 
+  /** Records scrolls through the prototype, which is where the view calls it. */
+  function scrolls(): string[] {
+    const scrolled: string[] = []
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(this.id)
+    })
+    return scrolled
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   function anchor(harness: Harness, text: string): Element {
     return Array.from(harness.doc().querySelectorAll('a, area')).find((a) => a.textContent === text || a.getAttribute('alt') === text)!
   }
@@ -520,10 +601,7 @@ describe('MarkdownPreviewView: clicks', () => {
 
   it('scrolls to a heading by its prefixed id first', async () => {
     const harness = await loaded('<p id="install">decoy</p>\n\n# Install\n\n[jump](#install)')
-    const scrolled: string[] = []
-    for (const element of Array.from(harness.doc().querySelectorAll('[id]'))) {
-      element.scrollIntoView = () => scrolled.push(element.id)
-    }
+    const scrolled = scrolls()
     expect(click(anchor(harness, 'jump')).defaultPrevented).toBe(true)
     expect(scrolled).toEqual(['user-content-install'])
     expect(harness.opened).toEqual([])
@@ -531,9 +609,7 @@ describe('MarkdownPreviewView: clicks', () => {
 
   it('falls back to an id the document wrote, and decodes the fragment', async () => {
     const harness = await loaded('<a id="café">here</a>\n\n[jump](#caf%C3%A9) [nowhere](#missing) [empty](#)')
-    const scrolled: string[] = []
-    const target = harness.doc().getElementById('café')!
-    target.scrollIntoView = () => scrolled.push(target.id)
+    const scrolled = scrolls()
     for (const text of ['jump', 'nowhere', 'empty']) click(anchor(harness, text))
     expect(scrolled).toEqual(['café'])
   })
@@ -554,24 +630,86 @@ describe('MarkdownPreviewView: clicks', () => {
     expect(submit.defaultPrevented).toBe(true)
   })
 
-  it('routes in a hostile document that names elements after the frame document’s own members', async () => {
-    const harness = await loaded(
-      '<img name="body"><img name="getElementById"><form name="addEventListener"></form><img id="head" name="documentElement">\n\n' +
-        '# Target\n\n[jump](#target) [other](other.md) [web](https://example.com/)',
-    )
-    const scrolled: string[] = []
-    const heading = harness.doc().querySelector('h1')!
-    heading.scrollIntoView = () => scrolled.push(heading.id)
-    click(anchor(harness, 'jump'))
-    click(anchor(harness, 'other'))
-    click(anchor(harness, 'web'))
-    expect(scrolled).toEqual(['user-content-target'])
-    expect(harness.opened).toEqual(['/Users/me/repo/docs/other.md'])
-    expect(harness.external).toEqual(['https://example.com/'])
+  /*
+   * A document's markup can shadow members of the objects it lives in (`<img name="getElementById">`,
+   * `<input name="closest">` in a form). happy-dom implements no named property access, so these tests stand in for
+   * it with own properties that throw: they prove the view reads every such member through the prototype. That
+   * Chromium's real shadowing is defeated is proven by the preview e2e.
+   */
+  describe('with members shadowed on the instance', () => {
+    const SHADOWED = () => {
+      throw new Error('read a shadowed member')
+    }
+    const shadow = (target: object, names: string[]) => {
+      for (const name of names) Object.defineProperty(target, name, { get: SHADOWED, configurable: true })
+    }
 
-    harness.view.update('# Target\n\nswapped')
-    await shows(harness, 'swapped')
-    expect(harness.doc().querySelector('img')).toBeNull()
+    it('routes and scrolls when the frame document is shadowed', async () => {
+      const harness = await loaded('# Target\n\n[jump](#target) [other](other.md)')
+      shadow(harness.doc(), ['body', 'head', 'getElementById'])
+      shadow(harness.doc().querySelector('h1')!, ['scrollIntoView'])
+      const scrolled = scrolls()
+      click(anchor(harness, 'jump'))
+      click(anchor(harness, 'other'))
+      expect(scrolled).toEqual(['user-content-target'])
+      expect(harness.opened).toEqual(['/Users/me/repo/docs/other.md'])
+    })
+
+    it('adopts a loading shell whose members are shadowed', async () => {
+      const harness = mount()
+      // Capture on the container runs before the view's own load listener.
+      harness.view.el.addEventListener('load', (event) => {
+        const doc = (event.target as HTMLIFrameElement).contentDocument!
+        shadow(doc, ['body', 'head'])
+        shadow(Element.prototype.querySelector.call(doc.documentElement, 'head')!, ['firstElementChild'])
+      }, true)
+      harness.view.update('adopted')
+      await until(() => harness.frame().contentDocument?.documentElement.textContent?.includes('adopted') === true)
+      expect(harness.frame().contentDocument!.documentElement.textContent).toContain('adopted')
+    })
+
+    it('routes a click whose target is shadowed', async () => {
+      const harness = await loaded('[**bold** other](other.md)')
+      const strong = harness.doc().querySelector('a strong')!
+      shadow(strong, ['closest', 'nodeType'])
+      expect(click(strong).defaultPrevented).toBe(true)
+      const text: Node = strong.firstChild!
+      shadow(text, ['nodeType', 'parentElement'])
+      expect(click(text).defaultPrevented).toBe(true)
+      expect(harness.opened).toEqual(['/Users/me/repo/docs/other.md', '/Users/me/repo/docs/other.md'])
+    })
+
+    it('renders from a parsed document whose members are shadowed', async () => {
+      const parse = DOMParser.prototype.parseFromString
+      vi.spyOn(DOMParser.prototype, 'parseFromString').mockImplementation(function (this: DOMParser, ...args) {
+        const parsed = parse.apply(this, args)
+        const body = parsed.body
+        shadow(parsed, ['body', 'getElementsByTagName'])
+        shadow(body, ['childNodes'])
+        return parsed
+      })
+      try {
+        const harness = mount()
+        harness.view.update('<img src="file:///etc/passwd">\n\nrendered')
+        await shows(harness, 'rendered')
+        expect(harness.doc().querySelector('img')!.hasAttribute('src')).toBe(false)
+      } finally {
+        vi.restoreAllMocks()
+      }
+    })
+
+    it('rewrites an element whose members are shadowed', () => {
+      const doc = parse('<form id="f" action="https://example.com/" onsubmit="x()"><a id="a" href="other.md">x</a></form><meta id="m">')
+      shadow(doc.getElementById('f')!, ['attributes', 'getAttribute', 'setAttribute', 'removeAttribute', 'remove'])
+      shadow(doc.getElementById('a')!, ['setAttribute'])
+      shadow(doc.getElementById('m')!, ['remove'])
+      const links = inertRewrite(doc, PLACE)
+      const form = doc.querySelector('form')!
+      expect(Element.prototype.hasAttribute.call(form, 'action')).toBe(false)
+      expect(Element.prototype.hasAttribute.call(form, 'onsubmit')).toBe(false)
+      expect(links.get(doc.querySelector('a')!)).toEqual({ kind: 'file', path: '/Users/me/repo/docs/other.md' })
+      expect(doc.querySelector('meta')).toBeNull()
+    })
   })
 
   it('uses the routes of the current render, not a stale one', async () => {
