@@ -20,7 +20,7 @@ const METACHARACTERS = [
   '#', '<', '>', '\n', 'a',
 ]
 
-const HAND_PICKED = ['$(rm -rf ~)', '`id`', `a'b"c`, 'involves:@me', '$HOME', "it's", '']
+const HAND_PICKED = ['$(touch pwned)', '`id`', `a'b"c`, 'involves:@me', '$HOME', "it's", '']
 
 function generatedCorpus(): string[] {
   const values: string[] = [...METACHARACTERS]
@@ -35,7 +35,7 @@ function generatedCorpus(): string[] {
 const CORPUS = [...generatedCorpus(), ...HAND_PICKED]
 
 // A PATH/HOME that resolve to nothing, so a double-quoted value that breaks out into command
-// substitution (`$(rm -rf ~)` is in HAND_PICKED) fails to find the command instead of running it.
+// substitution (`$(touch pwned)` is in HAND_PICKED) fails to find the command instead of running it.
 const SANDBOX_ENV = {
   PATH: '/nonexistent/stewardx-shell-quoting-oracle-sandbox',
   HOME: '/nonexistent/stewardx-shell-quoting-oracle-sandbox',

@@ -26,7 +26,7 @@ describe('fizzyCardListCommand', () => {
   })
 
   it('neutralizes a shell injection attempt in the board id', () => {
-    expect(fizzyCardListCommand("x'; rm -rf ~ #")).toBe("fizzy card list --board 'x'\\''; rm -rf ~ #'")
+    expect(fizzyCardListCommand("x'; touch pwned #")).toBe("fizzy card list --board 'x'\\''; touch pwned #'")
   })
 
   it('is a prefix replacement, not an append, for an overridden fizzy token', () => {

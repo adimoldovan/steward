@@ -121,7 +121,7 @@ describe('remoteLists:issues', () => {
 
   it('ignores every argument after the id — a path or command sent alongside it is never used', async () => {
     const { calls, handlers } = wired([workspace({ id: 'w1' })])
-    await handlers.get('remoteLists:issues')!('w1', '/etc', 'rm -rf ~')
+    await handlers.get('remoteLists:issues')!('w1', '/etc', 'touch pwned')
     expect(calls).toEqual(['issues /Users/me/code/w1 gh null'])
   })
 })
@@ -197,7 +197,7 @@ describe('remoteLists:pullRequests', () => {
 
   it('ignores every argument after the id — a filter, path or command sent alongside it is never used', async () => {
     const { calls, handlers } = wired([workspace({ id: 'w1', pullRequestsFilter: 'mine' })])
-    await handlers.get('remoteLists:pullRequests')!('w1', 'all', '/etc', 'rm -rf ~')
+    await handlers.get('remoteLists:pullRequests')!('w1', 'all', '/etc', 'touch pwned')
     expect(calls).toEqual(['pulls /Users/me/code/w1 mine gh null'])
   })
 })

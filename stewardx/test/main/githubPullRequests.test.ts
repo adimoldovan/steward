@@ -122,7 +122,8 @@ describe('readGitHubPullRequests', () => {
 })
 
 describe('searchGitHubPullRequests', () => {
-  const HOSTILE = "it's $(touch pwned); rm -rf ~\n`id` \"x\""
+  // Every command in it is harmless on purpose: a quoting regression runs it in a real shell.
+  const HOSTILE = "it's $(touch pwned); touch pwned-too\n`id` \"x\""
 
   // A stand-in `gh` that prints each argument it receives NUL-terminated, so a real `/bin/sh` shows
   // how the command line splits. No real `gh` runs.
@@ -133,7 +134,7 @@ describe('searchGitHubPullRequests', () => {
   afterAll(() => rmSync(bin, { recursive: true, force: true }))
 
   function argvOf(line: string, prelude = ''): string[] {
-    const out = execFileSync('/bin/sh', ['-c', `${prelude}${line}`], { cwd: bin, env: { PATH: '/usr/bin:/bin' } })
+    const out = execFileSync('/bin/sh', ['-c', `${prelude}${line}`], { cwd: bin, env: { PATH: '/usr/bin:/bin', HOME: bin } })
     return out.toString('utf8').split('\0').slice(0, -1)
   }
 
