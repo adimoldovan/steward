@@ -31,6 +31,15 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
   }
 }
 
+describe('validateMutation — remove', () => {
+  // P9-R12: `workspaces:remove` holds the gate, checks the cascade's buffers and asks. A remove
+  // that arrived over `workspaces:mutate` would take all three away, so the payload is refused.
+  it('refuses a remove op, whatever its ids', () => {
+    expect(validateMutation({ op: 'remove', ids: ['a'] })).toBeNull()
+    expect(validateMutation({ op: 'remove', ids: [] })).toBeNull()
+  })
+})
+
 describe('validateMutation — setWorkStatus', () => {
   it('accepts a valid payload', () => {
     expect(validateMutation({ op: 'setWorkStatus', id: 'a', status: 'waitingForCI' })).toEqual({

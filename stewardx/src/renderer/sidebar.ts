@@ -100,6 +100,8 @@ export class SidebarView implements View {
   private collapsedGroups: ReadonlySet<string> = EMPTY_SET
   private runningWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
   private attentionWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
+  /** Whether a `terminals:state` push has landed, which makes the catch-up read's answer stale. */
+  private sawTerminalPush = false
   private selection: string | null = null
   private items: SidebarItem[] = []
   private rows = new Map<string, RowEntry>()
@@ -190,11 +192,14 @@ export class SidebarView implements View {
         this.renderDirtyArchiveAlert()
       }),
     )
-    // A launch restore can publish before this window subscribes.
+    // A launch restore can publish before this window subscribes. The answer carries the set as it
+    // was when main read it, so a push that arrived meanwhile is newer and the answer is dropped:
+    // `publishIfChanged` sends nothing for a set that has not changed, so a row this answer took
+    // back would stay cold until some other change (P9-R11).
     window.stewardx.terminals
       .state()
       .then((state) => {
-        if (!this.disposed) this.onTerminalState(state)
+        if (!this.disposed && !this.sawTerminalPush) this.onTerminalState(state)
       })
       .catch(() => {})
     this.ready = this.load()
@@ -218,6 +223,7 @@ export class SidebarView implements View {
   }
 
   private readonly onTerminalState = (state: TerminalState): void => {
+    this.sawTerminalPush = true
     this.runningWorkspaceIDs = new Set(state.running)
     this.attentionWorkspaceIDs = new Set(state.attention)
     this.rebuild()

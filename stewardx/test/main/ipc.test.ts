@@ -26,12 +26,14 @@ type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 // let a second `app.on('browser-window-focus', …)` overwrite the first, so the whole suite stayed
 // green with the merge P6-R39 made undone (fix round 1, MIN-2). `fireApp` below refuses to fire an
 // event that has more than one.
-const { handlers, appHandlers, sentEvents, fakeWindow } = vi.hoisted(() => {
+const { handlers, appHandlers, sentEvents, fakeWindow, messageBox } = vi.hoisted(() => {
   const sentEvents: Array<{ channel: string; args: unknown[] }> = []
   return {
     handlers: new Map<string, IpcHandler>(),
     appHandlers: new Map<string, Array<() => void>>(),
     sentEvents,
+    /** Cancel unless a test says otherwise, so no prompt in this file decides anything by accident. */
+    messageBox: { response: 1 },
     fakeWindow: {
       isDestroyed: () => false,
       webContents: { send: (channel: string, ...args: unknown[]) => sentEvents.push({ channel, args }) },
@@ -51,7 +53,7 @@ vi.mock('electron', () => ({
   },
   BrowserWindow: { getAllWindows: () => [fakeWindow] },
   shell: { showItemInFolder: () => {} },
-  dialog: { showMessageBox: () => Promise.resolve({ response: 1 }) },
+  dialog: { showMessageBox: () => Promise.resolve({ response: messageBox.response }) },
 }))
 
 // The PR detector's triggers that `ipc.ts` itself calls are recorded here and never passed through, so
@@ -1081,7 +1083,10 @@ describe('auto-pull triggers', () => {
     await settleStatuses(1, 10)
     expect(pushedStatuses()).toEqual([])
 
-    await handlers.get('workspaces:mutate')!({}, { op: 'remove', ids: ['w1'] })
+    // Through the guarded channel: removal has no other one (P9-R12).
+    messageBox.response = 0
+    await handlers.get('workspaces:remove')!({}, 'w1')
+    messageBox.response = 1
     await writeGitWorkspace()
     handlers.get('workspaces:activated')!({}, 'w1')
 

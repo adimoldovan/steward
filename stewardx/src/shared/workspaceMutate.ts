@@ -117,8 +117,12 @@ export function validateMutation(payload: unknown): Mutation | null {
   switch (candidate.op) {
     case 'add':
       return isWorkspace(candidate.workspace) ? { op: 'add', workspace: candidate.workspace } : null
+    // P9-R12: removal has one channel, `workspaces:remove`, which holds the gate, checks the whole
+    // cascade's unsaved buffers and asks. Accepting it here would be a second way in with none of
+    // the three. The op stays in `Mutation` because that handler calls `applyMutationDetailed`
+    // directly, which the renderer cannot reach.
     case 'remove':
-      return isStringArray(candidate.ids) ? { op: 'remove', ids: candidate.ids } : null
+      return null
     case 'moveRoots':
       return isStringArray(candidate.ids) && isNullableString(candidate.beforeID) && isNullableString(candidate.group)
         ? { op: 'moveRoots', ids: candidate.ids, beforeID: candidate.beforeID, group: candidate.group }

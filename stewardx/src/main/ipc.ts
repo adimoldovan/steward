@@ -391,8 +391,6 @@ export function registerHandlers(
         if (workspace !== undefined) sessions.open(workspace, result.list ?? [])
       }
     }
-    // P9-R12: after the write, so a removal that never reached disk keeps its sessions.
-    evictRemoved(result.removedIDs ?? [])
     return result.outcome === 'failed' ? { outcome: 'failed', error: result.error } : { outcome: result.outcome }
   })
   /**

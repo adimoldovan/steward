@@ -492,8 +492,8 @@ describe('config:changed broadcast', () => {
   })
 })
 
-// One channel confirms and removes (review finding 1), so the list is read once and the cascade
-// cannot grow between the prompt and the write.
+// P9-R12: one channel confirms and removes, so the list is read once and the cascade cannot grow
+// between the prompt and the write.
 describe('workspaces:remove', () => {
   async function writeFamily(): Promise<void> {
     for (const dir of ['a', 'a1', 'b']) await mkdir(join(home, dir), { recursive: true })
@@ -625,8 +625,9 @@ describe('removal', () => {
     const [spaceA, spaceA1, spaceB] = [await seedSidecar('a'), await seedSidecar('a1'), await seedSidecar('b')]
     handlers.get('uiState:setColumnRatios')!({}, 'a1', { tree: 0.3, viewer: 0.5 })
     handlers.get('uiState:setColumnRatios')!({}, 'b', { tree: 0.3, viewer: 0.5 })
+    dialog.showMessageBox.mockResolvedValue({ response: 0 })
 
-    expect(await mutate({ op: 'remove', ids: ['a'] })).toEqual({ outcome: 'written' })
+    expect(await removeWorkspace('a')).toEqual({ outcome: 'written' })
 
     expect(recordedPtys.map((pty) => pty.killed)).toEqual([true, true, true, true, false, false])
     expect(await handlers.get('terminals:state')!({})).toEqual({ running: ['b'], attention: [] })
@@ -644,8 +645,9 @@ describe('removal', () => {
     await openWorkspace('a')
     const space = await seedSidecar('a')
 
+    dialog.showMessageBox.mockResolvedValue({ response: 0 })
     await chmod(stewardxDir, 0o555)
-    const outcome = await mutate({ op: 'remove', ids: ['a'] })
+    const outcome = await removeWorkspace('a')
     await chmod(stewardxDir, 0o755)
 
     expect(outcome.outcome).toBe('failed')

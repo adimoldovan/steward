@@ -628,6 +628,31 @@ describe('SidebarView', () => {
       sidebar.dispose()
     })
 
+    // P9-R11: the read leaves main with the set as it is then. A restore spawn publishing in the
+    // same turn makes that answer older than the push it lands behind.
+    it('drops the catch-up read once a push has arrived, so an older snapshot cannot take a row back', async () => {
+      let answer: (state: TerminalState) => void = () => {}
+      vi.stubGlobal(
+        'stewardx',
+        stubApi({
+          read: () => Promise.resolve({ ok: true, workspaces: fixture() }),
+          terminalState: () => new Promise<TerminalState>((resolve) => (answer = resolve)),
+        }),
+      )
+      const sidebar = newSidebar(() => {})
+      await sidebar.ready
+
+      pushState({ running: ['a'], attention: [] })
+      expect(nameClass(sidebar, 0)).toContain('name-running')
+
+      answer({ running: [], attention: [] })
+      await Promise.resolve()
+      await Promise.resolve()
+
+      expect(nameClass(sidebar, 0)).toContain('name-running')
+      sidebar.dispose()
+    })
+
     it('moves a row from idle to running to attention', async () => {
       const sidebar = await loaded()
       expect(nameClass(sidebar, 0)).toContain('name-idle')
