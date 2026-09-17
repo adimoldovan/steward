@@ -1,5 +1,5 @@
 import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
+import { type ChildProcess, execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -170,6 +170,7 @@ async function launchOnce(
       ...extraEnv,
     },
   })
+  processes.set(app, app.process())
   try {
     return { app, window: await app.firstWindow({ timeout }) }
   } catch (error) {
@@ -420,9 +421,18 @@ export async function launchApp(options: LaunchAppOptions = {}): Promise<Launche
   return await launched()
 }
 
+// `app.process()` throws once Playwright has disposed the app, which a quit does.
+const processes = new WeakMap<ElectronApplication, ChildProcess>()
+
+function processOf(app: ElectronApplication): ChildProcess {
+  const child = processes.get(app)
+  if (child === undefined) throw new Error('the app was not started by launchApp')
+  return child
+}
+
 /** The process is gone, however it ended. Not evidence of a clean quit: see `expectCleanExit`. */
 export function hasExited(app: ElectronApplication): boolean {
-  const child = app.process()
+  const child = processOf(app)
   return child.exitCode !== null || child.signalCode !== null
 }
 
@@ -432,7 +442,7 @@ export function hasExited(app: ElectronApplication): boolean {
  */
 export async function expectCleanExit(app: ElectronApplication): Promise<void> {
   await expect.poll(() => hasExited(app), { timeout: 20_000, message: 'the app never quit' }).toBe(true)
-  const child = app.process()
+  const child = processOf(app)
   expect({ exitCode: child.exitCode, signalCode: child.signalCode }, 'the app did not quit cleanly').toEqual({
     exitCode: 0,
     signalCode: null,
