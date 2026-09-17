@@ -3,7 +3,7 @@ import { mkdir, readdir, stat } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { ipcMain } from 'electron'
 import {
   WorktreeFlows,
   type ExistingWorktreeChoice,
@@ -34,7 +34,8 @@ import {
 } from '../shared/workspace.ts'
 import type { ExistingWorktreesResult } from '../shared/gitWorktree.ts'
 import { mutateWorkspaces, readWorkspaces, evictWorktreeState } from './configStore.ts'
-import { showMessageBoxIn } from './dialog.ts'
+import { confirmPermanentWorktreeDelete } from './confirmRemoveWorkspace.ts'
+import type { UnsavedDeps } from './quitGuard.ts'
 import { gitQueue } from './git.ts'
 import {
   addPullRequestWorktree,
@@ -278,14 +279,15 @@ export async function runArchivePurge(
  * `worktrees:existing`, `worktrees:archive`, `worktrees:delete`, `worktrees:advanceDirtyArchive`)
  * plus the push (`worktrees:state`) and its `worktrees:dismissError`.
  *
- * `sessions`, `refreshBranches` and `broadcast` are the three things this module cannot reach on
- * its own — the session manager `ipc.ts` already owns, the branch-cache nudge it already defines,
- * and the one broadcaster every channel in `ipc.ts` shares.
+ * `sessions`, `refreshBranches`, `broadcast` and `unsaved` are the four things this module cannot
+ * reach on its own — the session manager `ipc.ts` already owns, the branch-cache nudge it already
+ * defines, the one broadcaster every channel in `ipc.ts` shares, and the renderer's unsaved buffers.
  */
 export function registerWorktreeHandlers(
   sessions: SessionManager,
   refreshBranches: () => Promise<void>,
   broadcast: (channel: string, ...args: unknown[]) => void,
+  unsaved: () => UnsavedDeps,
 ): WorktreeFlows {
   const home = homedir()
 
@@ -302,7 +304,7 @@ export function registerWorktreeHandlers(
     evictSession: (id) => sessions.evictWorkspace(id),
     evictPersistedState: (id) => evictWorktreeState(id),
     seedClaudeInput: (workspace, contents) => sessions.write(sessionKey(workspace.id, 'claude'), contents),
-    confirmPermanentDelete: (id) => confirmPermanentDelete(id),
+    confirmPermanentDelete: (id) => confirmPermanentDelete(id, unsaved()),
     ensureSpace: (id, sessionID) => ensureSpace(id, sessionID),
     seedSpace: (id, sessionID) => seedSpace(id, sessionID),
     removeSpace: (id) => removeSpace(id),
@@ -428,24 +430,9 @@ export function registerWorktreeHandlers(
   return flows
 }
 
-/**
- * The interactive permanent delete's confirmation — a plain destructive confirmation, following
- * `confirmRemoveWorkspace.ts`'s shape. Deliberately silent about terminal history, unlike the
- * dirty-archive confirmation: by the time a worktree can be deleted it is archived, and archiving
- * evicted its session already.
- */
-async function confirmPermanentDelete(id: string): Promise<boolean> {
+/** The interactive permanent delete's confirmation, for a worktree still in the list. The purge never asks. */
+async function confirmPermanentDelete(id: string, unsaved: UnsavedDeps): Promise<boolean> {
   const result = await readWorkspaces()
-  if (!result.ok) return false
-  const worktree = result.workspaces.find((candidate) => candidate.id === id)
-  if (worktree === undefined) return false
-  const confirmation = await showMessageBoxIn(dialog, BrowserWindow.getAllWindows()[0], {
-    type: 'warning',
-    message: `Permanently delete “${worktree.name}”?`,
-    detail: "This removes its git worktree from disk and can't be undone.",
-    buttons: ['Delete', 'Cancel'],
-    defaultId: 1,
-    cancelId: 1,
-  })
-  return confirmation.response === 0
+  if (!result.ok || !result.workspaces.some((candidate) => candidate.id === id)) return false
+  return confirmPermanentWorktreeDelete(unsaved, id)
 }

@@ -249,6 +249,23 @@ describe('applyMutationDetailed — the widened dispatch that carries changedIDs
     expect(result?.changedIDs).toBeUndefined()
   })
 
+  // P9-R12: the handler stops and evicts exactly what the removal took, archived children included.
+  it('reports every cascaded id for a remove, and no removedIDs for any other op', () => {
+    const list = [
+      workspace({ id: 'a' }),
+      workspace({ id: 'a1', parentID: 'a' }),
+      workspace({ id: 'a2', parentID: 'a', archivedAt: 1 }),
+      workspace({ id: 'b' }),
+      workspace({ id: 'b1', parentID: 'b' }),
+    ]
+    const result = applyMutationDetailed(list, { op: 'remove', ids: ['a'] }, at)
+    expect(result?.removedIDs).toEqual(['a', 'a1', 'a2'])
+    expect(result?.list.map((w) => w.id)).toEqual(['b', 'b1'])
+
+    expect(applyMutationDetailed(list, { op: 'remove', ids: ['ghost'] }, at)).toBeNull()
+    expect(applyMutationDetailed(list, { op: 'rename', id: 'a', name: 'x' }, at)?.removedIDs).toBeUndefined()
+  })
+
   it('applyMutation is exactly applyMutationDetailed with changedIDs dropped', () => {
     const list = [
       workspace({ id: 'a', remoteCommand: null }),

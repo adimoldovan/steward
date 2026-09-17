@@ -151,7 +151,7 @@ export interface WorktreeFlowDeps {
   evictPersistedState(id: string): void
   /** Pre-type the prompt, unsubmitted, into the worktree's Claude pane. */
   seedClaudeInput(workspace: Workspace, contents: string): void
-  /** The interactive permanent delete's confirmation. The purge never calls it. */
+  /** The interactive permanent delete's confirmation, unsaved buffers included (P9-R12). The purge never calls it. */
   confirmPermanentDelete(id: string): Promise<boolean>
 
   /** One-time seed: never clobbers a live id the SessionStart hook recorded. */

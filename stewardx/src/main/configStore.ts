@@ -177,7 +177,7 @@ export function mutateWorkspaces(
  */
 export function mutateWorkspacesDetailed(
   apply: (list: readonly Workspace[]) => MutationResult | null,
-): Promise<MutateOutcome & { changedIDs?: string[]; pullRequestIDs?: string[]; list?: Workspace[] }> {
+): Promise<MutateOutcome & { changedIDs?: string[]; pullRequestIDs?: string[]; removedIDs?: string[]; list?: Workspace[] }> {
   return configQueue.run(async () => {
     const current = await readWorkspaces()
     if (!current.ok) return { outcome: 'failed', error: current.error }
@@ -185,7 +185,13 @@ export function mutateWorkspacesDetailed(
     if (mutated === null) return { outcome: 'refused' }
     const written = await writeWorkspacesUnqueued(mutated.list)
     return written.ok
-      ? { outcome: 'written', changedIDs: mutated.changedIDs, pullRequestIDs: mutated.pullRequestIDs, list: mutated.list }
+      ? {
+          outcome: 'written',
+          changedIDs: mutated.changedIDs,
+          pullRequestIDs: mutated.pullRequestIDs,
+          removedIDs: mutated.removedIDs,
+          list: mutated.list,
+        }
       : { outcome: 'failed', error: written.error }
   })
 }

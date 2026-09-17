@@ -543,3 +543,87 @@ describe('workspaces:confirmRemove', () => {
     expect(dialog.showMessageBox).not.toHaveBeenCalled()
   })
 })
+
+// P9-R12: a removed workspace, and every worktree the removal cascaded to, leaves nothing running.
+describe('removal', () => {
+  async function writeFamily(): Promise<void> {
+    for (const dir of ['a', 'a1', 'b']) await mkdir(join(home, dir))
+    await writeWorkspacesFile([
+      { id: 'a', name: 'Alpha', path: join(home, 'a') },
+      { id: 'a1', name: 'fix', path: join(home, 'a1'), parentID: 'a' },
+      { id: 'b', name: 'Beta', path: join(home, 'b') },
+    ])
+  }
+
+  async function seedSidecar(id: string): Promise<string> {
+    const dir = join(stewardxDir, 'claude-sessions', id)
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'live-session'), 'session-id')
+    return dir
+  }
+
+  async function exists(path: string): Promise<boolean> {
+    return readFile(join(path, 'live-session')).then(
+      () => true,
+      () => false,
+    )
+  }
+
+  it('stops and evicts the workspace and its worktree, drops their layout and Claude spaces, and spares the rest', async () => {
+    await writeFamily()
+    for (const id of ['a', 'a1', 'b']) await openWorkspace(id)
+    const [spaceA, spaceA1, spaceB] = [await seedSidecar('a'), await seedSidecar('a1'), await seedSidecar('b')]
+    handlers.get('uiState:setColumnRatios')!({}, 'a1', { tree: 0.3, viewer: 0.5 })
+    handlers.get('uiState:setColumnRatios')!({}, 'b', { tree: 0.3, viewer: 0.5 })
+
+    expect(await mutate({ op: 'remove', ids: ['a'] })).toEqual({ outcome: 'written' })
+
+    expect(recordedPtys.map((pty) => pty.killed)).toEqual([true, true, true, true, false, false])
+    expect(await handlers.get('terminals:state')!({})).toEqual({ running: ['b'], attention: [] })
+    expect([await exists(spaceA), await exists(spaceA1), await exists(spaceB)]).toEqual([false, false, true])
+    expect(await handlers.get('uiState:columnRatios')!({}, 'a1')).toBeNull()
+    expect(await handlers.get('uiState:columnRatios')!({}, 'b')).not.toBeNull()
+    // Evicted, not stopped: a stopped record would restart its pane.
+    const { sessionKey } = await import('../../src/shared/session.ts')
+    expect(await handlers.get('terminals:restart')!({}, sessionKey('a1', 'shell'))).toBe(false)
+    expect(recordedPtys).toHaveLength(6)
+  })
+
+  it('evicts nothing when the write fails', async () => {
+    await writeFamily()
+    await openWorkspace('a')
+    const space = await seedSidecar('a')
+
+    await chmod(stewardxDir, 0o555)
+    const outcome = await mutate({ op: 'remove', ids: ['a'] })
+    await chmod(stewardxDir, 0o755)
+
+    expect(outcome.outcome).toBe('failed')
+    expect(recordedPtys.every((pty) => !pty.killed)).toBe(true)
+    expect(await exists(space)).toBe(true)
+  })
+
+  it('asks the ready renderer for the buffers of exactly the cascaded ids, and shows the unsaved prompt', async () => {
+    await writeFamily()
+    const asked: unknown[] = []
+    const contents = {
+      isDestroyed: () => false,
+      once: () => {},
+      removeListener: () => {},
+      send: vi.fn((channel: string, id: string, arg: unknown) => {
+        if (channel !== 'lifecycle:dirtyDocuments') return
+        asked.push(arg)
+        handlers.get('lifecycle:reply')!({ sender: contents }, id, [{ path: join(home, 'a1', 'x.md'), name: 'x.md', workspaceID: 'a1' }])
+      }),
+    }
+    windows.push({ isDestroyed: () => false, webContents: contents })
+    handlers.get('lifecycle:ready')!({ sender: contents })
+    dialog.showMessageBox.mockResolvedValue({ response: 1 })
+
+    await expect(confirmRemove('a')).resolves.toBe(false)
+
+    expect(asked).toEqual([['a', 'a1']])
+    const call = dialog.showMessageBox.mock.calls[0]!
+    expect((call[call.length - 1] as { message: string }).message).toBe('Do you want to save the changes you made to x.md?')
+  })
+})

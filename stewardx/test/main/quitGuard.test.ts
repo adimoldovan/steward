@@ -381,6 +381,15 @@ describe('unsavedIn', () => {
     expect(w.sent.map((args) => args[0])).toEqual(['lifecycle:dirtyDocuments'])
   })
 
+  it('scopes the question to the given workspaces, and to every one without them', async () => {
+    const w = wiring()
+    w.ready()
+    const deps = unsavedIn(w.requests, w.window, w.show)
+    void deps.dirtyDocuments(['a', 'a1'])
+    void deps.dirtyDocuments()
+    expect(w.sent.map((args) => args[2])).toEqual([['a', 'a1'], null])
+  })
+
   it('reports nothing unsaved with no window, or a destroyed one', async () => {
     const w = wiring(true)
     w.ready()

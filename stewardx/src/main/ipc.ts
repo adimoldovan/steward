@@ -12,6 +12,7 @@ import { confirmRemoveWorkspace } from './confirmRemoveWorkspace.ts'
 import type { MutateOutcome } from '../shared/workspaceMutate.ts'
 import { expandTilde, type Workspace } from '../shared/workspace.ts'
 import {
+  evictWorktreeState,
   mutateWorkspacesDetailed,
   onConfigChanged,
   readCollapsedGroups,
@@ -63,7 +64,9 @@ import type { GitDiffResult } from '../shared/gitDiff.ts'
 import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts'
 import { defaultSpawn } from './pty.ts'
 import type { SpawnPty } from './pty.ts'
-import { showOpenDialogIn } from './dialog.ts'
+import { showMessageBoxIn, showOpenDialogIn } from './dialog.ts'
+import { removeSpace } from './claudeSpaces.ts'
+import { RendererRequests, unsavedIn, type UnsavedDeps } from './quitGuard.ts'
 import { RefreshOnActivation } from './refreshOnActivation.ts'
 import { SessionManager } from './sessions.ts'
 import { IdleSweep } from './idleSweep.ts'
@@ -183,7 +186,8 @@ function writeOptions(value: unknown): WriteOptions {
 }
 
 /**
- * Returns the session manager, which `main.ts` restores the active workspaces through. `spawn` and `trashItem` are
+ * Returns the session manager, which `main.ts` restores the active workspaces through. `requests` is the one
+ * `main.ts` asks the renderer through for the quit guard. `spawn` and `trashItem` are
  * overridable only for tests — `trashItem` defaults to Electron's real `shell.trashItem` so a test
  * can prove that is the call `files:trash` makes, without moving anything to the real Trash
  * (ruling P5-R68).
@@ -192,7 +196,14 @@ export function registerHandlers(
   spawn: SpawnPty = defaultSpawn,
   trashItem: TrashItem = (path) => shell.trashItem(path),
   launchers: ExternalLaunchers = { openInVSCode, openInITerm },
+  requests: RendererRequests = new RendererRequests(ipcMain),
 ): SessionManager {
+  const unsaved = (): UnsavedDeps =>
+    unsavedIn(
+      requests,
+      BrowserWindow.getAllWindows()[0],
+      async (parent, options) => (await showMessageBoxIn(dialog, parent, options)).response,
+    )
   const sessions = new SessionManager(spawn, (state) => broadcast('terminals:state', state))
   sessions.onData((key, data) => broadcast('terminals:data', key, data))
   sessions.onExit((key, exitCode) => broadcast('terminals:exit', key, exitCode))
@@ -266,7 +277,7 @@ export function registerHandlers(
   // The worktree flows' main-process half — the deps object, and the channels plus the push that
   // put it on the bus. Ships no UI; see `worktrees.ts`. Registered *above* the foreground refresher
   // below because that one purges through the handle this returns.
-  const worktreeFlows = registerWorktreeHandlers(sessions, refreshBranches, broadcast)
+  const worktreeFlows = registerWorktreeHandlers(sessions, refreshBranches, broadcast, unsaved)
   // The launch half of the archive auto-purge; the foreground half rides the refresher below.
   void runArchivePurge(worktreeFlows)
 
@@ -371,16 +382,23 @@ export function registerHandlers(
         if (workspace !== undefined) sessions.open(workspace, result.list ?? [])
       }
     }
+    // P9-R12: after the write, so a removal that never reached disk keeps its sessions. The
+    // confirmation (`workspaces:confirmRemove`) came before it.
+    for (const id of result.removedIDs ?? []) {
+      sessions.evictWorkspace(id)
+      evictWorktreeState(id)
+      removeSpace(id)
+    }
     return result.outcome === 'failed' ? { outcome: 'failed', error: result.error } : { outcome: result.outcome }
   })
   // The confirmation lives here, not in the renderer, which has no modal until Task 5c. The id is
-  // all the renderer sends: the name and the worktree count the sentence quotes are read here, so
-  // they describe the list the removal will actually run against.
+  // all the renderer sends: the name, the worktree count and the ids whose buffers are checked are
+  // read here, so they describe the list the removal will actually run against.
   ipcMain.handle('workspaces:confirmRemove', async (_event, id: unknown): Promise<boolean> => {
     if (typeof id !== 'string') return false
     const current = await readWorkspaces()
     if (!current.ok) return false
-    return confirmRemoveWorkspace(dialog, BrowserWindow.getAllWindows()[0], current.workspaces, id)
+    return confirmRemoveWorkspace(unsaved(), current.workspaces, id)
   })
   // P5-R6: one broadcaster, wired at the write itself. A handler that forgets to broadcast is a
   // silent staleness bug, so this cannot live at each mutate call site.

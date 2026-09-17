@@ -74,11 +74,10 @@ function createWindow(): BrowserWindow {
   return window
 }
 
-const sessions = registerHandlers()
+const rendererRequests = new RendererRequests(ipcMain)
+const sessions = registerHandlers(undefined, undefined, undefined, rendererRequests)
 const activeSet = new ActiveSetRecorder((ids) => saveActiveSet(configDir(), ids))
 sessions.onRunningChanged((running) => activeSet.onRunningChanged(new Set(running)))
-
-const rendererRequests = new RendererRequests(ipcMain)
 
 const quitGuard = new QuitGuard({
   confirm: (purpose, window) =>

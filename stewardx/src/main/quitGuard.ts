@@ -8,6 +8,7 @@ import {
   QUIT_CONSEQUENCE,
   reportSaveFailures,
   type Ask,
+  type UnsavedAction,
 } from './unsavedPrompt.ts'
 
 /** P9-R7: how long main waits for the renderer to list its unsaved buffers. */
@@ -19,8 +20,8 @@ export const READY_CHANNEL = 'lifecycle:ready'
 export type GuardPurpose = 'quit' | 'close'
 
 export interface UnsavedDeps {
-  /** `null` when the renderer gave no answer in time. */
-  dirtyDocuments(): Promise<readonly DirtyDocument[] | null>
+  /** The buffers of the workspaces `ids`, or of every workspace when `null`. `null` when the renderer gave no answer in time. */
+  dirtyDocuments(ids?: readonly string[] | null): Promise<readonly DirtyDocument[] | null>
   /** `null` when the renderer went away before it answered. */
   saveDocuments(documents: readonly DirtyDocument[]): Promise<SaveDocumentsResult | null>
   ask: Ask
@@ -30,22 +31,39 @@ export interface UnsavedDeps {
 export async function confirmUnsaved(deps: UnsavedDeps, purpose: GuardPurpose): Promise<boolean> {
   const dirty = await deps.dirtyDocuments()
   if (dirty === null) {
-    const [question, go] = purpose === 'quit' ? ['Quit anyway?', 'Quit'] : ['Close the window anyway?', 'Close']
-    const response = await deps.ask({
-      type: 'warning',
-      message: `StewardX couldn’t check for unsaved changes. ${question}`,
-      buttons: [go, 'Cancel'],
-      defaultId: 1,
-      cancelId: 1,
-    })
-    return response === 0
+    return purpose === 'quit'
+      ? askAnyway(deps.ask, 'Quit anyway?', 'Quit')
+      : askAnyway(deps.ask, 'Close the window anyway?', 'Close')
   }
+  return purpose === 'quit'
+    ? confirmSaving(deps, dirty, 'quitting', QUIT_CONSEQUENCE)
+    : confirmSaving(deps, dirty, 'closing', CLOSE_CONSEQUENCE)
+}
+
+/** What a guard asks when the renderer could not list its buffers. Cancel is the default. */
+export async function askAnyway(ask: Ask, question: string, go: string): Promise<boolean> {
+  const response = await ask({
+    type: 'warning',
+    message: `StewardX couldn’t check for unsaved changes. ${question}`,
+    buttons: [go, 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  })
+  return response === 0
+}
+
+/** The Save All / Cancel / Don’t Save prompt, saving through the renderer. Nothing dirty proceeds without asking. */
+export function confirmSaving(
+  deps: UnsavedDeps,
+  dirty: readonly DirtyDocument[],
+  action: UnsavedAction,
+  consequence: string,
+): Promise<boolean> {
   return confirmDiscarding({
     dirtyDocuments: dirty,
-    present: (documents) => presentUnsaved(deps.ask, documents, purpose === 'quit' ? 'quitting' : 'closing'),
+    present: (documents) => presentUnsaved(deps.ask, documents, action),
     saveAll: async (documents) => (await deps.saveDocuments(documents)) ?? { cancelled: true, failed: [] },
-    onSaveFailure: (failures) =>
-      reportSaveFailures(deps.ask, failures, purpose === 'quit' ? QUIT_CONSEQUENCE : CLOSE_CONSEQUENCE),
+    onSaveFailure: (failures) => reportSaveFailures(deps.ask, failures, consequence),
   })
 }
 
@@ -207,10 +225,10 @@ export function unsavedIn<W extends RendererWindow>(
 ): UnsavedDeps {
   const live = (): W | undefined => (window === undefined || window.isDestroyed() ? undefined : window)
   return {
-    dirtyDocuments: async () => {
+    dirtyDocuments: async (ids = null) => {
       const contents = live()?.webContents
       if (contents === undefined || !requests.isReady(contents)) return []
-      return asDirtyDocuments(await requests.request(contents, 'lifecycle:dirtyDocuments', null, RENDERER_ANSWER_MS))
+      return asDirtyDocuments(await requests.request(contents, 'lifecycle:dirtyDocuments', ids, RENDERER_ANSWER_MS))
     },
     saveDocuments: async (documents) => {
       const contents = live()?.webContents

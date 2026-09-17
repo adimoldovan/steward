@@ -117,7 +117,7 @@ export function worktreeMenuEntries(
         { label: 'Settings…', run: actions.openSettings },
         'separator',
         // Plain, not destructive: archiving is reversible and must not read as dangerous
-        // (survey §1b item 11). StewardX has no dirty check, so it also never confirms.
+        // (survey §1b item 11). Only a git worktree with uncommitted changes asks first.
         { label: 'Archive', run: actions.archive },
       ]
     : []

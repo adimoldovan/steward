@@ -6,6 +6,9 @@ import type { SessionManager } from '../../src/main/sessions.ts'
 import type { BridgeProbe } from '../../src/main/gitWorktree.ts'
 import type { ExistingWorktreesResult } from '../../src/shared/gitWorktree.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
+import type { DirtyDocument } from '../../src/shared/unsavedChanges.ts'
+import type { UnsavedDeps } from '../../src/main/quitGuard.ts'
+import type { MessageBoxOptions } from 'electron'
 
 type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 
@@ -76,6 +79,9 @@ let originalConfigDir: string | undefined
 beforeEach(async () => {
   handlers.clear()
   dialogAnswer.response = 1
+  renderer.dirty = []
+  renderer.scopes = []
+  renderer.asked = []
   gitFns.addWorktree.mockReset().mockResolvedValue({ ok: true })
   gitFns.addPullRequestWorktree.mockReset().mockResolvedValue({ ok: true })
   gitFns.removeWorktree.mockReset()
@@ -102,6 +108,21 @@ afterEach(async () => {
 
 async function writeWorkspaces(workspaces: unknown[]): Promise<void> {
   await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), JSON.stringify({ workspaces }))
+}
+
+/** The renderer's unsaved buffers, as `confirmPermanentDelete` sees them. Each prompt answers `dialogAnswer`. */
+const renderer = {
+  dirty: [] as DirtyDocument[] | null,
+  scopes: [] as unknown[],
+  asked: [] as MessageBoxOptions[],
+}
+
+function unsaved(): UnsavedDeps {
+  return {
+    dirtyDocuments: async (ids) => (renderer.scopes.push(ids), renderer.dirty),
+    saveDocuments: async () => null,
+    ask: async (options) => (renderer.asked.push(options), dialogAnswer.response),
+  }
 }
 
 function fakeSessions(): SessionManager {
@@ -385,7 +406,7 @@ describe('the onBranchRenamed nudge', () => {
     gitFns.renameBranch.mockResolvedValue({ ok: true })
     const refreshBranches = vi.fn(async () => {})
 
-    registerWorktreeHandlers(fakeSessions(), refreshBranches, () => {})
+    registerWorktreeHandlers(fakeSessions(), refreshBranches, () => {}, unsaved)
     const rename = handlers.get('worktrees:rename')!
     await rename({}, 'child', 'new-name')
 
@@ -402,7 +423,7 @@ describe('the onBranchRenamed nudge', () => {
     gitFns.renameBranch.mockResolvedValue({ ok: false, message: 'A branch named "new-name" already exists.' })
     const refreshBranches = vi.fn(async () => {})
 
-    registerWorktreeHandlers(fakeSessions(), refreshBranches, () => {})
+    registerWorktreeHandlers(fakeSessions(), refreshBranches, () => {}, unsaved)
     const rename = handlers.get('worktrees:rename')!
     await rename({}, 'child', 'new-name')
 
@@ -420,7 +441,7 @@ describe('the worktrees:state push', () => {
     gitFns.renameBranch.mockResolvedValue({ ok: true })
     const broadcast = vi.fn()
 
-    registerWorktreeHandlers(fakeSessions(), async () => {}, broadcast)
+    registerWorktreeHandlers(fakeSessions(), async () => {}, broadcast, unsaved)
     const rename = handlers.get('worktrees:rename')!
     await rename({}, 'child', 'new-name')
 
@@ -450,7 +471,7 @@ describe('worktrees:create', () => {
   it('refuses a malformed source instead of forwarding it', async () => {
     await writeWorkspaces([{ id: 'parent', name: 'repo', path: join(home, 'repo') }])
     await mkdir(join(home, 'repo', '.git'), { recursive: true })
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const create = handlers.get('worktrees:create')!
 
     const refusal = await create({}, 'parent', { kind: 'blank' }, '')
@@ -462,7 +483,7 @@ describe('worktrees:create', () => {
   it("checks a pull request out with the stored workspace's gh command, and adds the child", async () => {
     await writeWorkspaces([{ id: 'parent', name: 'repo', path: join(home, 'repo'), ghCommand: ' ghe ' }])
     await mkdir(join(home, 'repo', '.git'), { recursive: true })
-    const flows = registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    const flows = registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const create = handlers.get('worktrees:create')!
 
     expect(await create({}, 'parent', { kind: 'pullRequest', pullRequest: { number: 7, worktreeName: 'pr-7' } }, '')).toBeNull()
@@ -477,7 +498,7 @@ describe('worktrees:create', () => {
 
   it('refuses an unknown parent id', async () => {
     await writeWorkspaces([])
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const create = handlers.get('worktrees:create')!
 
     expect(await create({}, 'nope', { kind: 'blank', name: 'ember' }, '')).toBe(
@@ -487,7 +508,7 @@ describe('worktrees:create', () => {
 
   it('refuses, rather than silently no-opping, when the config cannot be read', async () => {
     await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'not json')
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const create = handlers.get('worktrees:create')!
 
     const refusal = await create({}, 'parent', { kind: 'blank', name: 'ember' }, '')
@@ -499,7 +520,7 @@ describe('worktrees:create', () => {
 describe('worktrees:quickCreate', () => {
   it('refuses an unknown parent id instead of doing nothing', async () => {
     await writeWorkspaces([])
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const quickCreate = handlers.get('worktrees:quickCreate')!
 
     expect(await quickCreate({}, 'nope')).toBe("Can't create a worktree: unknown workspace.")
@@ -507,7 +528,7 @@ describe('worktrees:quickCreate', () => {
 
   it('refuses, rather than silently no-opping, when the config cannot be read', async () => {
     await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'not json')
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const quickCreate = handlers.get('worktrees:quickCreate')!
 
     expect(await quickCreate({}, 'parent')).toContain('workspaces.json')
@@ -517,7 +538,7 @@ describe('worktrees:quickCreate', () => {
 describe('worktrees:rename — refusal paths', () => {
   it('refuses an unknown worktree id', async () => {
     await writeWorkspaces([])
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const rename = handlers.get('worktrees:rename')!
 
     expect(await rename({}, 'nope', 'new-name')).toBe("Can't rename the branch: unknown workspace.")
@@ -525,7 +546,7 @@ describe('worktrees:rename — refusal paths', () => {
 
   it('refuses, rather than silently no-opping, when the config cannot be read', async () => {
     await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'not json')
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const rename = handlers.get('worktrees:rename')!
 
     expect(await rename({}, 'child', 'new-name')).toContain('workspaces.json')
@@ -547,7 +568,7 @@ describe('worktrees:usedNames', () => {
       },
     ])
     await mkdir(join(home, 'proj'), { recursive: true })
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const usedNames = handlers.get('worktrees:usedNames')!
 
     const names = (await usedNames({}, 'parent')) as string[]
@@ -559,7 +580,7 @@ describe('worktrees:usedNames', () => {
     await writeWorkspaces([{ id: 'parent', name: 'repo', path: join(home, 'repo') }])
     await mkdir(join(home, 'repo', '.git'), { recursive: true })
     gitFns.existingBranchNames.mockResolvedValue(new Set(['cobalt']))
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const usedNames = handlers.get('worktrees:usedNames')!
 
     const names = (await usedNames({}, 'parent')) as string[]
@@ -569,7 +590,7 @@ describe('worktrees:usedNames', () => {
 
   it('is null, not [], for an unknown parent — an empty set would assert every name is free', async () => {
     await writeWorkspaces([])
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const usedNames = handlers.get('worktrees:usedNames')!
 
     expect(await usedNames({}, 'nope')).toBeNull()
@@ -577,7 +598,7 @@ describe('worktrees:usedNames', () => {
 
   it('is null, not [], when the config cannot be read', async () => {
     await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'not json')
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const usedNames = handlers.get('worktrees:usedNames')!
 
     expect(await usedNames({}, 'parent')).toBeNull()
@@ -599,7 +620,7 @@ describe('worktrees:existing', () => {
         { path: notYetAdded, branch: 'other' },
       ],
     })
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const existing = handlers.get('worktrees:existing')!
 
     const result = (await existing({}, 'parent')) as { type: string; worktrees: Array<{ path: string }> }
@@ -631,7 +652,7 @@ describe('the archive, delete and dismiss channels', () => {
     const evicted: string[] = []
     const sessions = { evictWorkspace: (id: string) => evicted.push(id), write: () => {} } as unknown as SessionManager
 
-    registerWorktreeHandlers(sessions, async () => {}, () => {})
+    registerWorktreeHandlers(sessions, async () => {}, () => {}, unsaved)
     const refusal = await handlers.get('worktrees:archive')!({}, 'child', false)
 
     expect(refusal).toBeNull()
@@ -651,7 +672,7 @@ describe('the archive, delete and dismiss channels', () => {
     gitFns.hasUncommittedChanges.mockResolvedValue(true)
     const broadcast = vi.fn()
 
-    const flows = registerWorktreeHandlers(fakeSessions(), async () => {}, broadcast)
+    const flows = registerWorktreeHandlers(fakeSessions(), async () => {}, broadcast, unsaved)
     await handlers.get('worktrees:archive')!({}, 'child', false)
     expect(flows.confirmingDirtyArchive?.id).toBe('child')
 
@@ -671,10 +692,20 @@ describe('the archive, delete and dismiss channels', () => {
     await archived(800_000_000)
     gitFns.removeWorktree.mockResolvedValue({ ok: true })
     dialogAnswer.response = 0
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
 
     expect(await handlers.get('worktrees:delete')!({}, 'child')).toBeNull()
 
+    expect(renderer.asked).toEqual([
+      {
+        type: 'warning',
+        message: 'Permanently delete this worktree?',
+        detail: 'This removes the worktree from disk with git worktree remove. It can’t be undone.',
+        buttons: ['Delete', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+      },
+    ])
     expect(gitFns.removeWorktree).toHaveBeenCalledWith(
       join(home, 'repo-worktrees', 'fix-thing'),
       join(home, 'repo'),
@@ -688,7 +719,7 @@ describe('the archive, delete and dismiss channels', () => {
 
   it('refuses to delete a top-level workspace', async () => {
     await writeWorkspaces(fixture())
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
 
     expect(await handlers.get('worktrees:delete')!({}, 'parent')).toBe(
       "Can't delete the worktree: not an archived worktree.",
@@ -698,7 +729,7 @@ describe('the archive, delete and dismiss channels', () => {
 
   it('refuses to delete a live, un-archived worktree', async () => {
     await writeWorkspaces(fixture())
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
 
     expect(await handlers.get('worktrees:delete')!({}, 'child')).toBe(
       "Can't delete the worktree: not an archived worktree.",
@@ -709,18 +740,70 @@ describe('the archive, delete and dismiss channels', () => {
   it('removes nothing when the confirmation is cancelled', async () => {
     await archived(800_000_000)
     gitFns.removeWorktree.mockResolvedValue({ ok: true })
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
 
     expect(await handlers.get('worktrees:delete')!({}, 'child')).toBeNull()
 
     expect(gitFns.removeWorktree).not.toHaveBeenCalled()
   })
 
+  // P9-R12: an archived worktree keeps its buffers, and a non-force `git worktree remove` would
+  // still succeed over them, so the prompt names them and offers no Save.
+  it('asks Delete Anyway for the worktree’s own unsaved buffers, and deletes on it without saving', async () => {
+    await archived(800_000_000)
+    gitFns.removeWorktree.mockResolvedValue({ ok: true })
+    renderer.dirty = [{ path: join(home, 'repo-worktrees', 'fix-thing', 'a.md'), name: 'a.md', workspaceID: 'child' }]
+    dialogAnswer.response = 0
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
+
+    expect(await handlers.get('worktrees:delete')!({}, 'child')).toBeNull()
+
+    expect(renderer.scopes).toEqual([['child']])
+    expect(renderer.asked).toEqual([
+      {
+        type: 'warning',
+        message: '“a.md” has unsaved changes. Delete this worktree anyway?',
+        detail:
+          'Deleting the worktree removes it from disk and discards these unsaved changes. Cancel and save them first if you want to keep them.',
+        buttons: ['Delete Anyway', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+      },
+    ])
+    expect(gitFns.removeWorktree).toHaveBeenCalledTimes(1)
+  })
+
+  it('removes nothing when the unsaved prompt is cancelled', async () => {
+    await archived(800_000_000)
+    gitFns.removeWorktree.mockResolvedValue({ ok: true })
+    renderer.dirty = [{ path: '/x/a.md', name: 'a.md', workspaceID: 'child' }]
+    const flows = registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
+
+    expect(await handlers.get('worktrees:delete')!({}, 'child')).toBeNull()
+
+    expect(renderer.asked.map((options) => options.buttons)).toEqual([['Delete Anyway', 'Cancel']])
+    expect(gitFns.removeWorktree).not.toHaveBeenCalled()
+    expect(flows.errors).toEqual([])
+  })
+
+  it('never asks the renderer or the user for the forced purge', async () => {
+    await archived(800_000_000)
+    gitFns.removeWorktree.mockResolvedValue({ ok: true })
+    renderer.dirty = [{ path: '/x/a.md', name: 'a.md', workspaceID: 'child' }]
+    const flows = registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
+
+    await flows.purgeExpiredArchives(['child'])
+
+    expect(renderer.scopes).toEqual([])
+    expect(renderer.asked).toEqual([])
+    expect(gitFns.removeWorktree).toHaveBeenCalledTimes(1)
+  })
+
   it('advances the dirty-archive queue on the dismiss channel', async () => {
     await writeWorkspaces(fixture())
     gitFns.hasUncommittedChanges.mockResolvedValue(true)
 
-    const flows = registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    const flows = registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     await handlers.get('worktrees:archive')!({}, 'child', false)
     expect(flows.confirmingDirtyArchive?.id).toBe('child')
 
@@ -731,7 +814,7 @@ describe('the archive, delete and dismiss channels', () => {
 
   it('refuses an unknown id rather than acting on nothing, on both channels', async () => {
     await writeWorkspaces(fixture())
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
 
     expect(await handlers.get('worktrees:archive')!({}, 'nope', false)).toBe(
       "Can't archive the worktree: unknown workspace.",
@@ -743,7 +826,7 @@ describe('the archive, delete and dismiss channels', () => {
 
   it('refuses both channels when the config will not parse', async () => {
     await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), '{ not json')
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {})
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
 
     expect(await handlers.get('worktrees:archive')!({}, 'child', false)).toContain("Couldn't read the workspace list.")
     expect(await handlers.get('worktrees:delete')!({}, 'child')).toContain("Couldn't read the workspace list.")

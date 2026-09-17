@@ -160,6 +160,8 @@ export interface MutationResult {
   changedIDs?: string[]
   /** Only set by `setWorkspaceSettings`: the ids whose pull request answers are stale (`SettingsOutcome.pullRequestIDs`). */
   pullRequestIDs?: string[]
+  /** Only set by `remove`: every id the removal took, cascaded worktree children included (P9-R12). */
+  removedIDs?: string[]
 }
 
 /**
@@ -184,7 +186,7 @@ export function applyMutationDetailed(
         for (const cascaded of idsToRemove(list, id)) ids.add(cascaded)
       }
       const next = remove(list, ids)
-      return next === null ? null : { list: next }
+      return next === null ? null : { list: next, removedIDs: [...ids] }
     }
     case 'moveRoots': {
       const next = moveRoots(list, mutation.ids, mutation.beforeID, mutation.group)
