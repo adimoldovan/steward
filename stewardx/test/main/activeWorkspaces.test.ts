@@ -66,6 +66,12 @@ describe('readActiveSet / saveActiveSet', () => {
     expect(await readFile(path, 'utf8')).toBe('{not json')
   })
 
+  it('reads a file whose ids are not all strings as empty', async () => {
+    await writeFile(join(dir, 'active-workspaces.json'), JSON.stringify({ ids: ['a', 42] }))
+
+    expect(await readActiveSet(dir)).toEqual([])
+  })
+
   it('leaves no temp file behind after a save', async () => {
     await saveActiveSet(dir, ['a'])
 
@@ -343,6 +349,19 @@ describe('restoreAtLaunch', () => {
     await l.run()
 
     expect(l.opened).toEqual(['b'])
+  })
+
+  it('skips the turn of a workspace whose config read fails, rather than taking the last list it read', async () => {
+    let reads = 0
+    const l = launch({
+      saved: ['a', 'b'],
+      workspaces: () => (reads++ < 2 ? [workspace({ id: 'a' }), workspace({ id: 'b' })] : null),
+    })
+
+    await l.run()
+
+    expect(l.opened).toEqual(['a'])
+    expect(l.saves).toEqual([['a']])
   })
 
   it('keeps walking past a workspace whose open throws, and records the rest', async () => {

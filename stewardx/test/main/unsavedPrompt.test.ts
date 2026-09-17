@@ -119,6 +119,16 @@ describe('the wording', () => {
     )
   })
 
+  it('leads with no reason when the failures share an empty one', () => {
+    const failures = [
+      { name: 'a.md', reason: '' },
+      { name: 'b.md', reason: '' },
+    ]
+    expect(saveFailureInformativeText(failures, 'Quitting was cancelled.')).toBe(
+      'Quitting was cancelled. These files still have unsaved edits: a.md, b.md.',
+    )
+  })
+
   it('leads with no reason when several failures disagree', () => {
     const failures = [
       { name: 'a.md', reason: 'ENOSPC: no space left on device' },
@@ -151,6 +161,11 @@ describe('the dialogs', () => {
     ])
     expect(await presentUnsaved(asking(1).ask, [doc('Notes.md')], 'quitting')).toBe('cancel')
     expect(await presentUnsaved(asking(2).ask, [doc('Notes.md')], 'quitting')).toBe('discard')
+  })
+
+  it('reads a button index it does not know as Cancel, never as Don’t Save', async () => {
+    expect(await presentUnsaved(asking(3).ask, [doc('Notes.md')], 'quitting')).toBe('cancel')
+    expect(await presentUnsaved(asking(-1).ask, [doc('Notes.md')], 'quitting')).toBe('cancel')
   })
 
   it('uses the delete body when deleting', async () => {

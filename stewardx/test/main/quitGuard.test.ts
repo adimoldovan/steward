@@ -162,6 +162,21 @@ describe('QuitGuard, restart (P9-R8)', () => {
     expect(g.log).toEqual(['quit', 'confirm:quit', 'suspendSaving', 'drain', 'relaunch', 'quit'])
   })
 
+  it('does nothing while another guard holds the gate, and leaves no relaunch pending', async () => {
+    let release: () => void = () => {}
+    const held = guardGate.run(() => new Promise<void>((resolve) => (release = resolve)), undefined)
+    const g = guard([true])
+
+    g.guard.restart()
+    expect(g.log).toEqual([])
+
+    release()
+    await held
+    g.guard.onBeforeQuit(event())
+    await flush()
+    expect(g.log).not.toContain('relaunch')
+  })
+
   it('forgets a cancelled restart, so a later plain quit does not relaunch', async () => {
     const g = guard([false, true])
     g.guard.restart()
@@ -385,6 +400,10 @@ describe('RendererRequests, M1 and M2', () => {
 })
 
 describe('unsavedIn', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   type Listener = (event: { sender: unknown }, ...args: unknown[]) => void
 
   function wiring(destroyed = false) {
@@ -414,6 +433,23 @@ describe('unsavedIn', () => {
     w.ready()
     void unsavedIn(w.requests, w.window, w.show).dirtyDocuments()
     expect(w.sent.map((args) => args[0])).toEqual(['lifecycle:dirtyDocuments'])
+  })
+
+  it('gives a ready renderer five seconds to answer, and no longer', async () => {
+    vi.useFakeTimers()
+    const w = wiring()
+    w.ready()
+    let answer: unknown = 'waiting'
+    void unsavedIn(w.requests, w.window, w.show)
+      .dirtyDocuments()
+      .then((value) => (answer = value))
+
+    // The literal, not `RENDERER_ANSWER_MS`: a bound taken from the module under test proves nothing.
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(answer).toBe('waiting')
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(answer).toBeNull()
   })
 
   it('scopes the question to the given workspaces, and to every one without them', async () => {

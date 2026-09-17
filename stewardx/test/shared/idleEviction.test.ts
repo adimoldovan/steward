@@ -35,6 +35,13 @@ describe('decodeIdleEviction', () => {
     })
   })
 
+  it('falls back to the default for a threshold that is not finite', () => {
+    // `JSON.parse('1e999')` is `Infinity`, which passes `>= 0` and would never let a session go idle.
+    expect(
+      decodeIdleEviction({ enabled: true, foregroundIdleMinutes: Number.POSITIVE_INFINITY, outputQuietMinutes: 5 }),
+    ).toEqual({ enabled: true, foregroundIdleMinutes: 30, outputQuietMinutes: 5 })
+  })
+
   it('keeps zero thresholds', () => {
     expect(decodeIdleEviction({ enabled: true, foregroundIdleMinutes: 0, outputQuietMinutes: 0 })).toEqual({
       enabled: true,
