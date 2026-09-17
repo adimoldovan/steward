@@ -106,6 +106,10 @@ describe('markdownHTML: heading ids', () => {
     expect(html).toContain('<h1 id="user-content-title-2">')
   })
 
+  it('slugs a numbered heading so its anchor matches GitHub\'s', () => {
+    expect(markdownHTML('## 1. Same-directory relative')).toContain('<h2 id="user-content-1-same-directory-relative">')
+  })
+
   it('gives a heading with no slug no id', () => {
     expect(markdownHTML('# !!!')).toContain('<h1>!!!</h1>')
   })

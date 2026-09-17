@@ -7,6 +7,7 @@ import {
   type PreviewLink,
   type PreviewPlace,
 } from '../../src/renderer/markdownPreview.ts'
+import { markdownHTML } from '../../src/shared/markdownHTML.ts'
 import { markdownResourceURL } from '../../src/shared/markdownResourceURL.ts'
 import { until } from '../helpers/wait.ts'
 
@@ -297,6 +298,14 @@ describe('inertRewrite: links', () => {
     const result = link(href)
     expect(result.target).toEqual(expected)
     expect(result.href).toBe(rendered)
+  })
+
+  it('rewrites an image inline with text and an image inside a link, and routes the link', () => {
+    const { doc, links } = rewritten(markdownHTML('see ![icon](pic.png) here\n\n[![badge](./images/b.png)](https://example.com)'))
+    const [inline, badge] = Array.from(doc.querySelectorAll('img'), (img) => img.getAttribute('src'))
+    expect(inline).toBe(markdownResourceURL(PLACE.workspaceID, '/Users/me/repo/docs/pic.png'))
+    expect(badge).toBe(markdownResourceURL(PLACE.workspaceID, '/Users/me/repo/docs/images/b.png'))
+    expect(links.get(doc.querySelector('a')!)).toEqual({ kind: 'external', url: 'https://example.com/' })
   })
 
   it('routes an image map area like a link', () => {
