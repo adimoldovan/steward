@@ -26,7 +26,7 @@ const FILLER = Array.from({ length: 80 }, (_, i) => `Filler paragraph ${i + 1}.`
 /** Written by any payload that runs. Harmless: a string on a window. */
 const RAN = '__stewardxPreviewRan'
 
-/** `docs-site`, a sibling fixture workspace under the same temp root. */
+/** `docs-site`, a sibling fixture workspace: only its id is used, to name a file of this one. */
 const OTHER_WORKSPACE_ID = 'alpha2'
 
 function fixtureWorkspace(workspaces: readonly FixtureWorkspace[]): FixtureWorkspace {
@@ -345,11 +345,9 @@ test('the preview renders a document that can do nothing but be looked at', asyn
   writeFileSync(outsideImage, PNG)
   writeFileSync(file('pic.png'), PNG)
   writeFileSync(file('other.md'), 'OTHER-FILE-MARKER\n', 'utf8')
-  // A second fixture workspace's own image, named by a climb past this workspace's id segment in the preview URL.
-  // Main would serve it (it is inside that workspace), so only the rewrite's workspace-id check stops it.
-  const otherWorkspace = workspaces.find((candidate) => candidate.id === OTHER_WORKSPACE_ID)
-  if (otherWorkspace === undefined) throw new Error(`The fixture no longer has a workspace ${OTHER_WORKSPACE_ID}`)
-  const otherWorkspaceImage = join(otherWorkspace.path, 'other-workspace.png')
+  // A real image under this workspace's root, named through another workspace's id: a climb past the id segment of
+  // the preview URL. Its path passes the root check, so only the rewrite's workspace-id check refuses it.
+  const otherWorkspaceImage = file('cross-id.png')
   writeFileSync(otherWorkspaceImage, PNG)
   const climb = '../'.repeat(workspace.path.split('/').filter((segment) => segment !== '').length + 1)
   const otherWorkspaceSrc = `${climb}${OTHER_WORKSPACE_ID}${otherWorkspaceImage}`
@@ -419,7 +417,8 @@ test('the preview renders a document that can do nothing but be looked at', asyn
     // shape of URL inside it loads. First in the frame, with the rewrite bypassed by setting src from the parent.
     const insideURL = markdownResourceURL(WORKSPACE.id, file('pic.png'))!
     const outsideURL = markdownResourceURL(WORKSPACE.id, outsideImage)!
-    const otherWorkspaceURL = markdownResourceURL(OTHER_WORKSPACE_ID, otherWorkspaceImage)!
+    // By its own workspace's URL, so the control shows the file itself is servable.
+    const otherWorkspaceURL = markdownResourceURL(WORKSPACE.id, otherWorkspaceImage)!
     await window.evaluate(
       ({ selector, probes }) => {
         const doc = document.querySelector<HTMLIFrameElement>(selector)!.contentDocument!
@@ -446,7 +445,7 @@ test('the preview renders a document that can do nothing but be looked at', asyn
     const probeOtherWorkspace = await settledImage(window, (candidate) => candidate.id === 'probe-other-workspace', 'probe-other-workspace')
     expect(
       probeOtherWorkspace.naturalWidth,
-      `control: main does serve the other workspace's image by its own URL, which is why the rewrite must drop the climb: ${JSON.stringify(probeOtherWorkspace)}`,
+      `control: main serves the image named by the cross-workspace climb through its own workspace's URL: ${JSON.stringify(probeOtherWorkspace)}`,
     ).toBeGreaterThan(0)
 
     // Then from the renderer page itself, which has no rewrite at all. An Image rather than fetch: the app's CSP has
@@ -780,12 +779,15 @@ test('the split drags from either edge of the divider, resets on a double-click,
   }
 })
 
-/** A one-page PDF with correct cross-reference offsets, so the viewer has nothing to repair. */
+/**
+ * A one-page 600×150 pt PDF with correct cross-reference offsets. Wide and short: fitted to the embed's width, the page
+ * covers a small share of it, so a rendered page stays well under the white-share upper bound.
+ */
 function onePagePDF(): Buffer {
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 150] >>',
   ]
   let out = '%PDF-1.4\n'
   const offsets: number[] = []
