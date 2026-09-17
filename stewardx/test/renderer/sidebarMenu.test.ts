@@ -1177,8 +1177,8 @@ describe('openSettingsForWorkspace and canMutateNow', () => {
   })
 })
 
-// One channel: main confirms and removes, so the renderer sends no `remove` mutation of its own and
-// no worktree can join the cascade between the two calls (review finding 1).
+// P9-R12: one channel — main confirms and removes, so the renderer sends no `remove` mutation of
+// its own and no worktree can join the cascade between the two calls.
 describe('Remove from StewardX…', () => {
   it('asks main to remove the row, and sends no mutation of its own', async () => {
     const sidebar = await sidebarFor([workspace()])

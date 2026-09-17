@@ -143,11 +143,16 @@ the pane's `claude` would wrap every line at two columns.
 
 **StewardX keeps the same set in a file.** `active-workspaces.json` under `~/.config/stewardx/` holds
 the running ids, rewritten whenever that set changes, and main starts them one second apart once the
-first window has loaded. ⌘Q asks about unsaved editor buffers first — Save All, Cancel, Don't Save —
-then drains the terminals, killing every pty and waiting for its exit; saving is suspended before the
-drain, so those exits cannot shrink the saved set. The idle sweep and Set to Idle stop a session
-instead of evicting it, so its scrollback is still there at the next select. Proved end to end in
-`stewardx/e2e/restore.spec.ts`, `quit.spec.ts` and `idle.spec.ts`.
+first window has loaded. ⌘Q asks about unsaved editor buffers first — Save (or Save All), Cancel,
+Don’t Save — then drains the terminals, killing every pty and waiting for its exit; saving is
+suspended before the drain, so those exits cannot shrink the saved set. The idle sweep and Set to
+Idle stop a session instead of evicting it, so its scrollback is still there at the next select.
+Proved end to end in `stewardx/e2e/restore.spec.ts`, `quit.spec.ts` and `idle.spec.ts`.
+
+StewardX adds a third way out of the set to the two above. The restore reads the config again at
+each workspace's turn, so a read that fails at that moment skips the workspace with no retry, and
+the record written at the end no longer holds it. One transient read failure therefore forgets the
+workspace for every later launch, and nothing reports it.
 
 ## Remote workspaces (OrbStack VMs)
 

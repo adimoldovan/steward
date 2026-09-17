@@ -243,7 +243,7 @@ describe('main.ts wiring', () => {
     expect(await harness.lifecycle.saveDocuments?.([])).toEqual({ cancelled: false, failed: [] })
   }, 20_000)
 
-  // M2: main counts a renderer that has not said ready as holding nothing, so the signal must follow both handlers.
+  // P9-R7: main counts a renderer that has not said ready as holding nothing, so the signal must follow both handlers.
   it('tells main it is ready once both lifecycle handlers are registered', async () => {
     await boot(workspace([]))
 
