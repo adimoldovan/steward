@@ -817,6 +817,8 @@ failure. Phase 7 already owns the pull-request detection the second tab is seede
 
 ## Phase 8: Markdown preview
 
+**Detailed plan:** `docs/superpowers/plans/2026-09-17-stewardx-phase-8-markdown-preview.md`.
+
 **Replaces:** `MarkdownHTML.swift`, `MarkdownPreviewPane.swift`, `MarkdownPreviewResources.swift`, `MarkdownPreviewContextMenu.swift`, `MarkdownLinkPaste.swift`, `MarkdownHighlightProvider.swift`, `MarkdownCompositeHighlightProvider.swift`, and the `cmark-gfm` dependency.
 
 **Adds:** `markdown-it` and its GFM plugins — the only planned addition to the budget. It is what VS Code uses.
