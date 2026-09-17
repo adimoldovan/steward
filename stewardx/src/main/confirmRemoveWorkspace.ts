@@ -52,7 +52,7 @@ export function permanentDeleteMessage(documents: readonly DirtyDocument[]): str
 /**
  * What the clean prompt promises. Swift's sentence word for word for a git worktree; a plain one
  * shares its parent's folder, so nothing leaves disk and saying `git worktree remove` would scare a
- * reader off a safe action (P9-R12; a ruling of this task — Swift has the same fault).
+ * reader off a safe action (P9-R12; Swift has the same fault).
  */
 export function permanentDeleteDetail(gitBacked: boolean): string {
   return gitBacked

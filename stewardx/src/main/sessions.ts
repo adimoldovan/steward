@@ -258,9 +258,9 @@ export class SessionManager {
    * Kills both panes and drops the `Session` record entirely, so the next `open()` rebuilds it from
    * a fresh `Workspace` — how a `setWorkspaceSettings` mutation makes a changed `remoteCommand` or
    * `claudeCommand` take effect on a session that is already running (survey-settings §6 item 3,
-   * f-243): `open()` is a no-op while a record for the id still exists, and `claudeCommandLine`/
-   * `shellCommandLine` are only ever resolved from the cached `Workspace`. A no-op for an id with no
-   * open session.
+   * f-243): `open()` respawns into a record that still exists rather than rebuilding it, and
+   * `claudeCommandLine`/`shellCommandLine` are only ever resolved from the cached `Workspace`. A
+   * no-op for an id with no open session.
    *
    * Never reopens on its own — this method takes only an id, not the fresh `Workspace` and workspace
    * list `open()` needs. `ipc.ts`'s mutate handler is the caller with both in hand, and it re-opens

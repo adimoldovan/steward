@@ -53,7 +53,7 @@ export interface UnsavedDeps {
   ask: Ask
 }
 
-/** P9-R6/R7: unsaved buffers only. A renderer that cannot answer gets a Quit anyway prompt, Cancel the default. */
+/** P9-R6/R7: unsaved buffers only. A renderer that cannot answer gets an anyway prompt, Cancel the default. */
 export async function confirmUnsaved(deps: UnsavedDeps, purpose: GuardPurpose): Promise<boolean> {
   const dirty = await deps.dirtyDocuments()
   if (dirty === null) {
