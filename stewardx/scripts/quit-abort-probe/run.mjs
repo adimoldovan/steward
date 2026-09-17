@@ -11,7 +11,7 @@ const electron = createRequire(import.meta.url)('electron')
 const probe = join(dirname(fileURLToPath(import.meta.url)), 'probe.mjs')
 const RUNS = Number(process.env.PROBE_RUNS ?? 10)
 const PTYS = process.env.PROBE_PTYS ?? '12'
-const RUN_TIMEOUT_MS = 60000
+const RUN_TIMEOUT_MS = 20000
 
 const CONFIGS = [
   { mode: 'leave', output: 'idle' },
@@ -24,8 +24,12 @@ async function runOnce(config) {
   const home = await mkdtemp(join(tmpdir(), 'quit-abort-probe-'))
   const env = { ...process.env, PROBE_MODE: config.mode, PROBE_OUTPUT: config.output, PROBE_PTYS: PTYS, PROBE_HOME: home }
   delete env.ELECTRON_RUN_AS_NODE
-  const child = spawn(electron, [probe], { env, stdio: ['ignore', 'pipe', 'ignore'] })
+  const child = spawn(electron, [probe], { env, stdio: ['ignore', 'pipe', 'pipe'] })
   let stdout = ''
+  let stderr = ''
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk
+  })
   let reportedAt = null
   let hung = false
   child.stdout.on('data', (chunk) => {
@@ -51,6 +55,8 @@ async function runOnce(config) {
   return {
     code,
     signal,
+    stdout,
+    stderr,
     ok,
     hung,
     error: result?.error,
@@ -76,6 +82,11 @@ for (const config of CONFIGS) {
     results.push(result)
     const outcome = result.hung ? 'hung' : result.aborted ? 'ABORT' : !result.ok ? `no result (${result.error ?? 'no report line'})` : 'clean'
     console.log(`${name} run ${run}/${RUNS}: ${outcome} (code ${result.code}, signal ${result.signal})`)
+    if (!result.ok && !result.aborted) {
+      console.log(result.stdout.trim())
+      console.log(result.stderr.trim().split('\n').slice(-20).join('\n'))
+      process.exit(1)
+    }
   }
   rows.push({
     configuration: name,

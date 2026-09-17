@@ -7,6 +7,8 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+const step = (name) => process.stderr.write(`probe: ${name}\n`)
+step('loaded')
 app.dock?.hide()
 
 const MODE = process.env.PROBE_MODE ?? 'leave'
@@ -39,55 +41,68 @@ delete env.ELECTRON_RUN_AS_NODE
 
 const { spawn } = createRequire(import.meta.url)('node-pty')
 
-await app.whenReady()
+// Never await ready at the top level: Electron holds ready until the ESM entry finishes loading.
+async function main() {
+  step('ready')
 
-let exitsSeen = 0
-const ptys = []
-const exited = []
-const printed = []
-for (let index = 0; index < PTYS; index += 1) {
-  const pty = spawn(shell, args, { cwd: home, env, cols: 80, rows: 24 })
-  ptys.push(pty)
-  printed.push(new Promise((resolve) => pty.onData(() => resolve())))
-  exited.push(
-    new Promise((resolve) =>
-      pty.onExit(() => {
-        exitsSeen += 1
-        resolve()
-      }),
-    ),
-  )
-}
+  let exitsSeen = 0
+  const ptys = []
+  const exited = []
+  const printed = []
+  for (let index = 0; index < PTYS; index += 1) {
+    const pty = spawn(shell, args, { cwd: home, env, cols: 80, rows: 24 })
+    ptys.push(pty)
+    printed.push(new Promise((resolve) => pty.onData(() => resolve())))
+    exited.push(
+      new Promise((resolve) =>
+        pty.onExit(() => {
+          exitsSeen += 1
+          resolve()
+        }),
+      ),
+    )
+  }
 
-const timedOut = await Promise.race([
-  Promise.all(printed).then(() => false),
-  new Promise((resolve) => setTimeout(() => resolve(true), FIRST_OUTPUT_TIMEOUT_MS)),
-])
-if (timedOut) {
-  for (const pty of ptys) pty.kill()
-  await fail(`not every pty printed within ${FIRST_OUTPUT_TIMEOUT_MS} ms`)
-}
-
-// Quits once the line is flushed: stdout to a pipe is asynchronous on macOS, and an abort would lose it.
-function reportThenQuit(drainMs) {
-  const line = JSON.stringify({ mode: MODE, ptys: PTYS, output: OUTPUT, exitsBeforeQuit: exitsSeen, drainMs })
-  process.stdout.write(`${line}\n`, () => app.quit())
-}
-
-if (MODE === 'drain') {
-  let drained = false
-  app.on('before-quit', (event) => {
-    if (drained) return
-    event.preventDefault()
-    drained = true
-    const started = Date.now()
+  step('spawned')
+  const timedOut = await Promise.race([
+    Promise.all(printed).then(() => false),
+    new Promise((resolve) => setTimeout(() => resolve(true), FIRST_OUTPUT_TIMEOUT_MS)),
+  ])
+  if (timedOut) {
     for (const pty of ptys) pty.kill()
-    const bound = new Promise((resolve) => setTimeout(resolve, DRAIN_BOUND_MS))
-    void Promise.race([Promise.all(exited), bound]).then(() => {
-      reportThenQuit(Date.now() - started)
+    await fail(`not every pty printed within ${FIRST_OUTPUT_TIMEOUT_MS} ms`)
+  }
+
+  step('every pty printed')
+
+  // Quits once the line is flushed: stdout to a pipe is asynchronous on macOS, and an abort would lose it.
+  function reportThenQuit(drainMs) {
+    const line = JSON.stringify({ mode: MODE, ptys: PTYS, output: OUTPUT, exitsBeforeQuit: exitsSeen, drainMs })
+    process.stdout.write(`${line}\n`, () => {
+      step('quitting')
+      app.quit()
     })
-  })
-  app.quit()
-} else {
-  reportThenQuit(0)
+  }
+
+  if (MODE === 'drain') {
+    let drained = false
+    app.on('before-quit', (event) => {
+      if (drained) return
+      event.preventDefault()
+      drained = true
+      const started = Date.now()
+      step('draining')
+      for (const pty of ptys) pty.kill()
+      const bound = new Promise((resolve) => setTimeout(resolve, DRAIN_BOUND_MS))
+      void Promise.race([Promise.all(exited), bound]).then(() => {
+        reportThenQuit(Date.now() - started)
+      })
+    })
+    app.quit()
+  } else {
+    reportThenQuit(0)
+  }
 }
+
+step('waiting for ready')
+void app.whenReady().then(main)
