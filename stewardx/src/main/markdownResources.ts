@@ -1,3 +1,4 @@
+import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { extensionOf, imageTypeFor } from '../shared/fileTree.ts'
 import { parseMarkdownResourceURL } from '../shared/markdownResourceURL.ts'
@@ -35,11 +36,13 @@ function notFound(): Response {
 
 /**
  * Reads up to `cap + 1` bytes from an open handle, with no stat first: a size read before the
- * bytes is a claim about a file that may have grown since. A directory throws on read.
+ * bytes is a claim about a file that may have grown since. Non-blocking, and only a regular file:
+ * opening or reading a FIFO would otherwise wait for a writer that never comes.
  */
 async function readAtMost(path: string, cap: number): Promise<Uint8Array<ArrayBuffer> | null> {
-  const handle = await open(path, 'r')
+  const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
   try {
+    if (!(await handle.stat()).isFile()) return null
     const chunks: Uint8Array[] = []
     let total = 0
     while (total <= cap) {
@@ -64,10 +67,11 @@ async function readAtMost(path: string, cap: number): Promise<Uint8Array<ArrayBu
 
 /**
  * The main window's rule for its subframes: the preview frame may hold its own `srcdoc` or a
- * blank document and nothing else, so a document that tries to go somewhere stays put. `blob:` is
- * the PDF preview, whose `<embed>` loads the renderer's own blob into a subframe; a sandboxed
- * document runs no script, so it cannot mint one. The main frame is `will-navigate`'s to judge.
+ * blank document and nothing else, so a document that tries to go somewhere stays put. Blobs of
+ * the app's own origin (loaded from `file:`) are the PDF preview, whose `<embed>` loads into a
+ * subframe; a sandboxed document runs no script, so it cannot mint one. That allowance is
+ * unproven in e2e. The main frame is `will-navigate`'s to judge.
  */
 export function allowsFrameNavigation(isMainFrame: boolean, url: string): boolean {
-  return isMainFrame || url === 'about:srcdoc' || url === 'about:blank' || url.startsWith('blob:')
+  return isMainFrame || url === 'about:srcdoc' || url === 'about:blank' || url.startsWith('blob:file:///')
 }

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -129,6 +130,12 @@ describe('markdownResourceHandler', () => {
       await expectRefused(await get(urlFor(join(root, 'folder.png'))))
     })
 
+    // Without a non-blocking open this hangs until a writer appears; the timeout makes that a failure.
+    it('a FIFO named like an image', { timeout: 2000 }, async () => {
+      execFileSync('mkfifo', [join(root, 'pipe.png')])
+      await expectRefused(await get(urlFor(join(root, 'pipe.png'))))
+    })
+
     it('a missing file', async () => {
       await expectRefused(await get(urlFor(join(root, 'missing.png'))))
     })
@@ -157,6 +164,10 @@ describe('allowsFrameNavigation', () => {
     [false, 'about:srcdoc', true],
     [false, 'about:blank', true],
     [false, 'blob:file:///6f1c1a52-0000-4000-8000-000000000000', true],
+    [false, 'blob:https://example.com/6f1c1a52-0000-4000-8000-000000000000', false],
+    [false, 'blob:null/6f1c1a52-0000-4000-8000-000000000000', false],
+    [false, 'blob:stewardx-markdown://local/6f1c1a52-0000-4000-8000-000000000000', false],
+    [false, 'blob:file://evil/6f1c1a52-0000-4000-8000-000000000000', false],
     [false, 'https://example.com/', false],
     [false, 'http://example.com/', false],
     [false, 'file:///etc/hosts', false],

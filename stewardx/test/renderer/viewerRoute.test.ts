@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { formatBytes, route, type Route } from '../../src/renderer/fileViewer.ts'
-import { imageTypeFor } from '../../src/shared/fileTree.ts'
-import { MAX_EDITABLE_BYTES } from '../../src/shared/fileTree.ts'
+import { imageTypeFor, MAX_EDITABLE_BYTES } from '../../src/shared/fileTree.ts'
 import type { DocumentState } from '../../src/renderer/documents.ts'
 import type { PathKind } from '../../src/shared/fileSystem.ts'
 import { diffTabURL } from '../../src/shared/diffTab.ts'
