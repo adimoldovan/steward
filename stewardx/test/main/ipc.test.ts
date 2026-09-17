@@ -342,6 +342,18 @@ describe('files:pathKind and files:bytes', () => {
   })
 })
 
+describe('uiState:markdownPreviewRatio', () => {
+  it('round-trips a number and writes nothing for anything else', async () => {
+    const read = handlers.get('uiState:markdownPreviewRatio')!
+    const write = handlers.get('uiState:setMarkdownPreviewRatio')!
+    expect(await read({})).toBe(0.5)
+    await write({}, 0.3)
+    expect(await read({})).toBe(0.3)
+    await write({}, '0.7')
+    expect(await read({})).toBe(0.3)
+  })
+})
+
 describe('uiState:columnRatios and uiState:openFiles', () => {
   it('round-trips both per workspace and refuses a payload that is not what it claims to be', async () => {
     await writeFile(join(home, 'open.txt'), 'x')

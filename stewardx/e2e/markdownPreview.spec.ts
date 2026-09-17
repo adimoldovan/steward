@@ -1,0 +1,686 @@
+import { test, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { markdownResourceURL } from '../src/shared/markdownResourceURL.ts'
+import { clickMenuItem, launchApp, workspaceRow, type FixtureWorkspace } from './launchApp.ts'
+
+/*
+ * The preview's acceptance. Every attack is asserted on the frame itself — its URL, its DOM, its images — never only
+ * on the absence of an error. A remote badge (`https:` image) is not asserted: the run may have no network.
+ */
+
+const WORKSPACE = { id: 'alpha1', name: 'frontend' }
+const FRAME = '.markdown-preview__frame'
+const TOGGLE = '[data-testid="markdown-preview-toggle"]'
+
+/** An 8×8 opaque red PNG. */
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7N9hAAAAAElFTkSuQmCC',
+  'base64',
+)
+
+/** Enough paragraphs that the frame scrolls in any window the suite opens. */
+const FILLER = Array.from({ length: 80 }, (_, i) => `Filler paragraph ${i + 1}.`).join('\n\n')
+
+/** Written by any payload that runs. Harmless: a string on a window. */
+const RAN = '__stewardxPreviewRan'
+
+function fixtureWorkspace(workspaces: readonly FixtureWorkspace[]): FixtureWorkspace {
+  const found = workspaces.find((workspace) => workspace.id === WORKSPACE.id)
+  if (found === undefined) throw new Error(`The fixture no longer has a workspace ${WORKSPACE.id}`)
+  return found
+}
+
+function treeRow(window: Page, path: string): Locator {
+  return window.locator(`.file-row[data-path="${path}"] .file-row__main`)
+}
+
+/** Pinned, so a link followed from the preview opens beside it instead of replacing it. */
+async function openPinned(window: Page, path: string): Promise<void> {
+  await workspaceRow(window, WORKSPACE.name).click()
+  await treeRow(window, path).dblclick()
+  await expect(window.locator(`.tab--active[data-path="${path}"]`), `${path} never became the active pinned tab`).toHaveCount(1)
+}
+
+/**
+ * Reads until `done` or the timeout, and hands back the last value read — so a failure message can say what was
+ * actually observed, which `expect.poll`'s fixed message cannot.
+ */
+async function eventually<T>(read: () => Promise<T>, done: (value: T) => boolean, timeout = 15_000): Promise<T> {
+  const deadline = Date.now() + timeout
+  let value = await read()
+  while (!done(value) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    value = await read()
+  }
+  return value
+}
+
+interface FrameState {
+  readonly frames: number
+  readonly href: string | null
+  readonly text: string | null
+}
+
+/** Read from the parent page, which is same-origin with the frame. `documentElement`, because a document can shadow `body`. */
+async function frameState(window: Page): Promise<FrameState> {
+  return await window.evaluate((selector) => {
+    const frames = document.querySelectorAll<HTMLIFrameElement>(selector)
+    const frame = frames[0]
+    if (frame === undefined) return { frames: 0, href: null, text: null }
+    let href: string | null
+    try {
+      href = frame.contentWindow?.location.href ?? null
+    } catch (error) {
+      href = `unreadable: ${String(error)}`
+    }
+    let text: string | null
+    try {
+      text = frame.contentDocument?.documentElement?.textContent ?? null
+    } catch (error) {
+      text = `unreadable: ${String(error)}`
+    }
+    return { frames: frames.length, href, text }
+  }, FRAME)
+}
+
+async function expectFrameShows(window: Page, marker: string, when: string): Promise<void> {
+  const shows = (state: FrameState): boolean => state.frames === 1 && state.href === 'about:srcdoc' && (state.text ?? '').includes(marker)
+  const state = await eventually(() => frameState(window), shows)
+  expect(shows(state), `${when}: the frame never showed ${marker} at about:srcdoc; last state ${JSON.stringify(state)}`).toBe(true)
+}
+
+/** A fixed wait is the assertion here: a refresh or navigation that was going to happen has had time to. */
+async function expectFrameStays(window: Page, marker: string, when: string): Promise<void> {
+  await window.waitForTimeout(2_000)
+  const state = await frameState(window)
+  expect(state.href, `${when}: the frame left about:srcdoc — state ${JSON.stringify(state)}`).toBe('about:srcdoc')
+  expect((state.text ?? '').includes(marker), `${when}: the frame no longer shows ${marker} — state ${JSON.stringify(state)}`).toBe(true)
+}
+
+async function turnPreviewOn(window: Page, marker: string): Promise<void> {
+  const toggle = window.locator(TOGGLE)
+  await expect(toggle, 'the preview toggle is not offered for a markdown tab').toHaveCount(1)
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expectFrameShows(window, marker, 'turning the preview on')
+}
+
+interface ImageState {
+  readonly alt: string
+  readonly id: string
+  readonly hasSrc: boolean
+  readonly src: string | null
+  readonly complete: boolean
+  readonly naturalWidth: number
+}
+
+async function frameImages(window: Page): Promise<ImageState[]> {
+  return await window.evaluate((selector) => {
+    const doc = document.querySelector<HTMLIFrameElement>(selector)?.contentDocument
+    if (doc === null || doc === undefined) return []
+    return Array.from(Element.prototype.querySelectorAll.call(doc.documentElement, 'img') as NodeListOf<HTMLImageElement>, (img) => ({
+      alt: img.alt,
+      id: img.id,
+      hasSrc: img.hasAttribute('src'),
+      src: img.getAttribute('src'),
+      complete: img.complete,
+      naturalWidth: img.naturalWidth,
+    }))
+  }, FRAME)
+}
+
+async function image(window: Page, match: (image: ImageState) => boolean, name: string): Promise<ImageState> {
+  const found = (await frameImages(window)).find(match)
+  if (found === undefined) throw new Error(`no ${name} image in the frame; images: ${JSON.stringify(await frameImages(window))}`)
+  return found
+}
+
+/** Waits until the image has finished, loaded or failed, so a check on it is not a check on a request in flight. */
+async function settledImage(window: Page, match: (image: ImageState) => boolean, name: string): Promise<ImageState> {
+  const images = await eventually(() => frameImages(window), (all) => all.find(match)?.complete === true)
+  const found = images.find(match)
+  expect(found?.complete, `the ${name} image never settled; images: ${JSON.stringify(images)}`).toBe(true)
+  return found!
+}
+
+async function payloadMarkers(window: Page): Promise<{ parent: unknown; frame: unknown }> {
+  return await window.evaluate(
+    ({ selector, key }) => {
+      const frame = document.querySelector<HTMLIFrameElement>(selector)
+      const read = (target: object | null | undefined): unknown => (target === null || target === undefined ? 'no window' : (target as Record<string, unknown>)[key])
+      return { parent: read(window), frame: read(frame?.contentWindow) }
+    },
+    { selector: FRAME, key: RAN },
+  )
+}
+
+async function frameScrollTop(window: Page): Promise<number> {
+  return await window.evaluate((selector) => {
+    const doc = document.querySelector<HTMLIFrameElement>(selector)!.contentDocument!
+    return (Object.getOwnPropertyDescriptor(Document.prototype, 'scrollingElement')!.get!.call(doc) as Element).scrollTop
+  }, FRAME)
+}
+
+async function setFrameScrollTop(window: Page, top: number): Promise<void> {
+  await window.evaluate(
+    ({ selector, value }) => {
+      const doc = document.querySelector<HTMLIFrameElement>(selector)!.contentDocument!
+      ;(Object.getOwnPropertyDescriptor(Document.prototype, 'scrollingElement')!.get!.call(doc) as Element).scrollTop = value
+    },
+    { selector: FRAME, value: top },
+  )
+}
+
+/** Main's `shell.openExternal`, replaced so a followed link is recorded instead of opening the system browser. */
+async function stubOpenExternal(app: ElectronApplication): Promise<void> {
+  const replaced = await app.evaluate(({ shell }) => {
+    const store = globalThis as { __stewardxOpened?: string[] }
+    store.__stewardxOpened = []
+    const stub = async (url: string): Promise<void> => {
+      store.__stewardxOpened!.push(url)
+    }
+    ;(shell as { openExternal: unknown }).openExternal = stub
+    return shell.openExternal === stub
+  })
+  expect(replaced, 'shell.openExternal could not be replaced, so following an external link would open a real browser').toBe(true)
+}
+
+async function openedExternally(app: ElectronApplication): Promise<string[]> {
+  return await app.evaluate(() => (globalThis as { __stewardxOpened?: string[] }).__stewardxOpened ?? [])
+}
+
+/**
+ * A real mouse click on the frame element whose text is `text`. Located from the parent page rather than with
+ * `frameLocator`, whose queries run as script inside the frame, where the sandbox may refuse them.
+ */
+async function clickInFrame(window: Page, text: string): Promise<void> {
+  const point = await window.evaluate(
+    ({ selector, wanted }) => {
+      const frame = document.querySelector<HTMLIFrameElement>(selector)
+      const doc = frame?.contentDocument
+      if (frame === null || frame === undefined || doc === null || doc === undefined) return 'no frame document'
+      const all = Array.from(Element.prototype.querySelectorAll.call(doc.documentElement, 'a, summary') as NodeListOf<Element>)
+      const target = all.find((element) => element.textContent === wanted)
+      if (target === undefined) return `no link or summary with text ${wanted}; found ${JSON.stringify(all.map((element) => element.textContent))}`
+      Element.prototype.scrollIntoView.call(target, { block: 'center' })
+      const inner = Element.prototype.getBoundingClientRect.call(target)
+      const outer = frame.getBoundingClientRect()
+      return { x: outer.left + inner.left + Math.min(inner.width / 2, 10), y: outer.top + inner.top + inner.height / 2 }
+    },
+    { selector: FRAME, wanted: text },
+  )
+  if (typeof point === 'string') throw new Error(point)
+  await window.mouse.click(point.x, point.y)
+}
+
+test('the preview renders a document that can do nothing but be looked at', async () => {
+  const { app, window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const file = (name: string): string => join(workspace.path, name)
+  // Beside the workspace, not in it: a real image, so a broken bound would load it rather than fail for being text.
+  const outsideDir = join(dirname(workspace.path), 'outside-preview')
+  mkdirSync(outsideDir, { recursive: true })
+  const outsideImage = join(outsideDir, 'real.png')
+  writeFileSync(outsideImage, PNG)
+  writeFileSync(file('pic.png'), PNG)
+  writeFileSync(file('other.md'), 'OTHER-FILE-MARKER\n', 'utf8')
+  const readme = file('README.md')
+  writeFileSync(
+    readme,
+    [
+      '# README-MARKER',
+      '',
+      '![local](pic.png) ![missing](missing.png) ![passwd](../../../../etc/passwd) ![outside](../outside-preview/real.png)',
+      '',
+      `<script>window.parent.${RAN} = 'script'</script>`,
+      '',
+      `<img src=x alt=onerror-probe onerror="window.parent.${RAN} = 'onerror'"> <svg onload="window.parent.${RAN} = 'svg'"></svg>`,
+      '',
+      '<details><summary>More details</summary>DETAILS-BODY</details>',
+      '',
+      '[other file](other.md) [site link](https://example.invalid/) [jump to far heading](#far-heading)',
+      '',
+      FILLER,
+      '',
+      '## Far heading',
+      '',
+      'END-OF-README',
+    ].join('\n'),
+    'utf8',
+  )
+
+  try {
+    await stubOpenExternal(app)
+    await openPinned(window, readme)
+    await turnPreviewOn(window, 'README-MARKER')
+
+    // The frame as the running app built it.
+    const shape = await window.evaluate((selector) => {
+      const frame = document.querySelector<HTMLIFrameElement>(selector)!
+      return { sandbox: frame.sandbox.value, stewardx: typeof (frame.contentWindow as unknown as Record<string, unknown>).stewardx }
+    }, FRAME)
+    expect(shape.sandbox, `the frame's sandbox is "${shape.sandbox}"`).toBe('allow-same-origin')
+    expect(shape.stewardx, 'the preload API is reachable from the frame').toBe('undefined')
+
+    // A local image loads through the preview scheme.
+    const local = await settledImage(window, (candidate) => candidate.alt === 'local', 'local')
+    expect(local.src ?? '', `the local image's src is ${local.src}`).toMatch(/^stewardx-markdown:\/\/local\/alpha1\//)
+    expect(local.naturalWidth, `the local image did not load: ${JSON.stringify(local)}`).toBeGreaterThan(0)
+
+    // A missing one fails rather than resolving somewhere else.
+    const missing = await settledImage(window, (candidate) => candidate.alt === 'missing', 'missing')
+    expect(missing.naturalWidth, `the missing image drew something: ${JSON.stringify(missing)}`).toBe(0)
+
+    // Traversal, layer one: the rewrite leaves no src at all.
+    for (const alt of ['passwd', 'outside']) {
+      const escaped = await image(window, (candidate) => candidate.alt === alt, alt)
+      expect(escaped.hasSrc, `the ${alt} traversal kept a src: ${JSON.stringify(escaped)}`).toBe(false)
+      expect(escaped.naturalWidth, `the ${alt} traversal drew something: ${JSON.stringify(escaped)}`).toBe(0)
+    }
+
+    // Script and event handlers in the document ran nothing, once the handler's image has failed.
+    await settledImage(window, (candidate) => candidate.alt === 'onerror-probe', 'onerror-probe')
+    await window.waitForTimeout(500)
+    const markers = await payloadMarkers(window)
+    expect(markers, `a document payload ran: ${JSON.stringify(markers)}`).toEqual({ parent: undefined, frame: undefined })
+
+    // Traversal, layer two alone: main refuses the scheme URL of a real image outside the workspace, while the same
+    // shape of URL inside it loads. First in the frame, with the rewrite bypassed by setting src from the parent.
+    const insideURL = markdownResourceURL(WORKSPACE.id, file('pic.png'))!
+    const outsideURL = markdownResourceURL(WORKSPACE.id, outsideImage)!
+    await window.evaluate(
+      ({ selector, probes }) => {
+        const doc = document.querySelector<HTMLIFrameElement>(selector)!.contentDocument!
+        for (const [id, url] of probes) {
+          const img = doc.createElement('img')
+          img.id = id
+          img.src = url
+          doc.documentElement.append(img)
+        }
+      },
+      { selector: FRAME, probes: [['probe-inside', insideURL], ['probe-outside', outsideURL]] as const },
+    )
+    const probeInside = await settledImage(window, (candidate) => candidate.id === 'probe-inside', 'probe-inside')
+    const probeOutside = await settledImage(window, (candidate) => candidate.id === 'probe-outside', 'probe-outside')
+    expect(probeInside.naturalWidth, `control: the workspace image set by URL did not load: ${JSON.stringify(probeInside)}`).toBeGreaterThan(0)
+    expect(probeOutside.naturalWidth, `main served an image outside the workspace into the frame: ${JSON.stringify(probeOutside)}`).toBe(0)
+
+    // Then from the renderer page itself, which has no rewrite at all. An Image rather than fetch: the app's CSP has
+    // no connect-src, so a fetch would fail for every URL and prove nothing about main.
+    const pageLoads = await window.evaluate(async (urls) => {
+      return await Promise.all(
+        urls.map(
+          (url) =>
+            new Promise<{ url: string; loaded: boolean; width: number }>((resolve) => {
+              const img = new Image()
+              img.onload = () => resolve({ url, loaded: true, width: img.naturalWidth })
+              img.onerror = () => resolve({ url, loaded: false, width: 0 })
+              img.src = url
+            }),
+        ),
+      )
+    }, [insideURL, outsideURL])
+    expect(pageLoads[0]?.loaded, `control: the renderer page could not load the workspace image: ${JSON.stringify(pageLoads)}`).toBe(true)
+    expect(pageLoads[1]?.loaded, `main served the outside image to the renderer page: ${JSON.stringify(pageLoads)}`).toBe(false)
+
+    // Chromium's own layers, with the tag filter and the rewrite out of the way: the parent injects each attack into
+    // the rendered document. A script, a handler and a refresh must stay dead; a CSS url() to a file must be refused.
+    const cssTarget = pathToFileURL(file('pic.png')).href
+    await window.evaluate(
+      ({ selector, key, cssURL, brokenImage }) => {
+        const frame = document.querySelector<HTMLIFrameElement>(selector)!
+        const doc = frame.contentDocument!
+        const store = window as unknown as Record<string, unknown>
+        store.__stewardxViolations = []
+        doc.addEventListener('securitypolicyviolation', (event) => {
+          ;(store.__stewardxViolations as string[]).push(`${event.effectiveDirective} ${event.blockedURI}`)
+        })
+        const script = doc.createElement('script')
+        script.textContent = `window.parent.${key} = 'injected script'`
+        doc.documentElement.append(script)
+        const img = doc.createElement('img')
+        img.id = 'injected-onerror'
+        img.setAttribute('onerror', `window.parent.${key} = 'injected onerror'`)
+        img.src = brokenImage
+        doc.documentElement.append(img)
+        const meta = doc.createElement('meta')
+        meta.httpEquiv = 'refresh'
+        meta.content = '0;url=https://example.invalid/'
+        doc.head.append(meta)
+        const styled = doc.createElement('div')
+        styled.style.width = '20px'
+        styled.style.height = '20px'
+        styled.style.backgroundImage = `url("${cssURL}")`
+        doc.documentElement.append(styled)
+      },
+      { selector: FRAME, key: RAN, cssURL: cssTarget, brokenImage: markdownResourceURL(WORKSPACE.id, file('nothing-here.png'))! },
+    )
+    await settledImage(window, (candidate) => candidate.id === 'injected-onerror', 'injected-onerror')
+    await expectFrameStays(window, 'README-MARKER', 'an injected meta refresh')
+    const injected = await payloadMarkers(window)
+    expect(injected, `an injected payload ran: ${JSON.stringify(injected)}`).toEqual({ parent: undefined, frame: undefined })
+    const css = await window.evaluate(
+      ({ selector, cssURL }) => {
+        const frame = document.querySelector<HTMLIFrameElement>(selector)!
+        const loaded = frame.contentWindow!.performance.getEntriesByType('resource').map((entry) => entry.name).filter((name) => name === cssURL)
+        return { loaded, violations: (window as unknown as { __stewardxViolations: string[] }).__stewardxViolations }
+      },
+      { selector: FRAME, cssURL: cssTarget },
+    )
+    expect(css.loaded, `the frame fetched a file: URL from CSS: ${JSON.stringify(css)}`).toEqual([])
+    expect(
+      css.violations.some((violation) => violation.startsWith('img-src') && violation.includes('file')),
+      `no img-src violation was reported for the CSS file: URL, so the refusal is unproven: ${JSON.stringify(css)}`,
+    ).toBe(true)
+
+    // A summary still opens its details: only link clicks are cancelled.
+    await clickInFrame(window, 'More details')
+    const open = await eventually(
+      () => window.evaluate((selector) => document.querySelector<HTMLIFrameElement>(selector)!.contentDocument!.querySelector('details')?.open ?? null, FRAME),
+      (value) => value === true,
+      5_000,
+    )
+    expect(open, `clicking the summary left details.open ${String(open)}`).toBe(true)
+
+    // A fragment link scrolls the frame, and the frame stays put.
+    await setFrameScrollTop(window, 0)
+    await clickInFrame(window, 'jump to far heading')
+    const scrolled = await eventually(() => frameScrollTop(window), (top) => top > 0, 5_000)
+    expect(scrolled, `the fragment link left the frame at scrollTop ${scrolled}`).toBeGreaterThan(0)
+    expect((await frameState(window)).href).toBe('about:srcdoc')
+
+    // An external link goes to main's gate once, and the frame stays put.
+    await clickInFrame(window, 'site link')
+    const opened = await eventually(() => openedExternally(app), (urls) => urls.length > 0, 5_000)
+    expect(opened, `shell.openExternal received ${JSON.stringify(opened)}`).toEqual(['https://example.invalid/'])
+    await expectFrameStays(window, 'README-MARKER', 'following an external link')
+    expect(await openedExternally(app), 'the external link was opened more than once').toEqual(['https://example.invalid/'])
+
+    // An edit reaches the frame without moving its scroll position: the parent writes into it under script-src 'none'.
+    await setFrameScrollTop(window, 300)
+    expect(await frameScrollTop(window), 'the frame is too short to scroll, so the scroll check would prove nothing').toBe(300)
+    await window.locator('.editor-pane .view-lines').click()
+    await window.keyboard.press('Meta+ArrowDown')
+    await window.keyboard.type(' EDIT-MARKER')
+    await expectFrameShows(window, 'EDIT-MARKER', 'typing in the editor')
+    expect(await frameScrollTop(window), 'the render after an edit moved the frame').toBe(300)
+
+    // Off and on again: the editor takes the whole body, then the frame comes back showing the document.
+    await window.locator(TOGGLE).click()
+    await expect(window.locator(FRAME), 'turning the preview off left the frame').toHaveCount(0)
+    await window.locator(TOGGLE).click()
+    await expectFrameShows(window, 'EDIT-MARKER', 'turning the preview off and on')
+
+    // Re-parented under it: hiding the file tree rebuilds the columns and moves the viewer, frame included.
+    await clickMenuItem(app, ['View', 'Show File Tree'])
+    await expect(window.locator('.file-row'), 'the file tree did not hide').toHaveCount(0)
+    await expectFrameShows(window, 'EDIT-MARKER', 'the columns were rebuilt around the frame')
+    await clickMenuItem(app, ['View', 'Show File Tree'])
+    await expect(treeRow(window, readme), 'the file tree did not come back').toHaveCount(1)
+    await expectFrameShows(window, 'EDIT-MARKER', 'the columns were rebuilt again')
+
+    // A link to a project file opens it as a tab beside the document.
+    await clickInFrame(window, 'other file')
+    await expect(window.locator(`.tab--active[data-path="${file('other.md')}"]`), 'the file link did not open other.md as the active tab').toHaveCount(1)
+    await expect(window.locator(`.tab[data-path="${readme}"]`), 'following the link closed the document').toHaveCount(1)
+    await expect(window.locator(FRAME), 'other.md shows a preview it was never asked for').toHaveCount(0)
+
+    // And back: the document's own toggle is still on, and the frame shows it, not a blank page.
+    await window.locator(`.tab[data-path="${readme}"]`).click()
+    await expectFrameShows(window, 'EDIT-MARKER', 'switching tabs away and back')
+  } finally {
+    await close()
+  }
+})
+
+test('the preview frame never navigates: not by a meta refresh, and not by main alone', async () => {
+  const { window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const path = join(workspace.path, 'refresh.md')
+  writeFileSync(
+    path,
+    [
+      '<meta http-equiv="refresh" content="0;url=https://example.invalid/">',
+      '',
+      '<meta http-equiv="refresh" content="0">',
+      '',
+      'REFRESH-MARKER',
+    ].join('\n'),
+    'utf8',
+  )
+
+  try {
+    await openPinned(window, path)
+    await turnPreviewOn(window, 'REFRESH-MARKER')
+
+    // A refresh to the page's own URL would reload the shell and drop this.
+    await window.evaluate((selector) => {
+      document.querySelector<HTMLIFrameElement>(selector)!.contentDocument!.documentElement.setAttribute('data-kept', 'yes')
+    }, FRAME)
+    await expectFrameStays(window, 'REFRESH-MARKER', 'a document with meta refresh')
+    const kept = await window.evaluate((selector) => document.querySelector<HTMLIFrameElement>(selector)!.contentDocument?.documentElement.getAttribute('data-kept'), FRAME)
+    expect(kept, 'the frame document was replaced by a refresh').toBe('yes')
+
+    // Main's will-frame-navigate deny on its own. The parent drives the frame, so neither the rewrite nor the
+    // sandbox is in the way. A blob: URL passes the app's frame-src; Chromium may still refuse a foreign blob itself,
+    // so the about: case after it is the one only main refuses.
+    await window.evaluate((selector) => {
+      document.querySelector<HTMLIFrameElement>(selector)!.contentWindow!.location.href = 'blob:https://example.invalid/00000000-0000-4000-8000-000000000000'
+    }, FRAME)
+    await expectFrameStays(window, 'REFRESH-MARKER', 'the parent sent the frame to a foreign blob: URL')
+
+    // No fetch directive covers an about: URL, and the parent is not sandboxed, so only main refuses this one.
+    await window.evaluate((selector) => {
+      document.querySelector<HTMLIFrameElement>(selector)!.contentWindow!.location.href = 'about:blank?stewardx-probe'
+    }, FRAME)
+    await expectFrameStays(window, 'REFRESH-MARKER', 'the parent sent the frame to about:blank?stewardx-probe')
+
+    await window.evaluate((selector) => {
+      document.querySelector<HTMLIFrameElement>(selector)!.contentWindow!.location.href = 'https://example.invalid/'
+    }, FRAME)
+    await expectFrameStays(window, 'REFRESH-MARKER', 'the parent sent the frame to an https: URL')
+  } finally {
+    await close()
+  }
+})
+
+test('a document that shadows DOM members still renders, scrolls to a fragment, and routes a link in a form', async () => {
+  const { window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const path = join(workspace.path, 'shadow.md')
+  const other = join(workspace.path, 'target.md')
+  writeFileSync(other, 'TARGET-MARKER\n', 'utf8')
+  writeFileSync(
+    path,
+    [
+      '<img name="body"> <img name="getElementById"> <img name="getElementsByTagName">',
+      '',
+      'SHADOW-MARKER',
+      '',
+      '[jump to the end](#end-of-shadow)',
+      '',
+      '<form name="addEventListener"><img name="localName"><a href="target.md">form link</a></form>',
+      '',
+      FILLER,
+      '',
+      '## End of shadow',
+    ].join('\n'),
+    'utf8',
+  )
+
+  try {
+    await openPinned(window, path)
+    await turnPreviewOn(window, 'SHADOW-MARKER')
+
+    // The rewrite strips form controls, so these arrive from the parent, into the rendered form.
+    const shadowed = await window.evaluate((selector) => {
+      const doc = document.querySelector<HTMLIFrameElement>(selector)!.contentDocument!
+      const form = Element.prototype.querySelector.call(doc.documentElement, 'form') as HTMLFormElement | null
+      if (form === null) return 'no form rendered'
+      for (const name of ['closest', 'getAttribute']) {
+        const input = doc.createElement('input')
+        input.name = name
+        form.append(input)
+      }
+      // `instanceof` would compare against the parent's realm, so the element kind is read through the prototype.
+      const body = (doc as unknown as Record<string, unknown>).body
+      const localName = Object.getOwnPropertyDescriptor(Element.prototype, 'localName')!.get!
+      return {
+        body: typeof body === 'object' && body !== null ? localName.call(body) : String(body),
+        closest: typeof (form as unknown as Record<string, unknown>).closest,
+        heading: Document.prototype.getElementById.call(doc, 'user-content-end-of-shadow') !== null,
+      }
+    }, FRAME)
+    // Proves the document really shadows what it names; otherwise the rest would prove nothing.
+    expect(shadowed, `the document did not shadow the members it names: ${JSON.stringify(shadowed)}`).toEqual({
+      body: 'img',
+      closest: 'object',
+      heading: true,
+    })
+
+    await clickInFrame(window, 'jump to the end')
+    const scrolled = await eventually(() => frameScrollTop(window), (top) => top > 0, 5_000)
+    expect(scrolled, `the fragment link left a shadowing document at scrollTop ${scrolled}`).toBeGreaterThan(0)
+
+    await setFrameScrollTop(window, 0)
+    await clickInFrame(window, 'form link')
+    await expect(window.locator(`.tab--active[data-path="${other}"]`), 'the link inside the shadowing form did not open target.md').toHaveCount(1)
+  } finally {
+    await close()
+  }
+})
+
+test('the split drags from either edge of the divider, resets on a double-click, and persists app-wide', async () => {
+  const { window, workspaces, configDir, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const path = join(workspace.path, 'split.md')
+  writeFileSync(path, `SPLIT-MARKER\n\n${FILLER}\n`, 'utf8')
+  const split = window.locator('.viewer-body > .splitter--columns')
+  const divider = window.locator('.viewer-body > .splitter--columns > .splitter__divider')
+  const editor = window.locator('.viewer-body > .splitter--columns > .editor-pane')
+  const width = async (locator: Locator, name: string): Promise<number> => {
+    const box = await locator.boundingBox()
+    if (box === null) throw new Error(`the ${name} has no box`)
+    return box.width
+  }
+  const storedRatio = (): Promise<number> =>
+    window.evaluate(() => (window as unknown as { stewardx: { uiState: { markdownPreviewRatio(): Promise<number> } } }).stewardx.uiState.markdownPreviewRatio())
+  const drag = async (fromX: number, byX: number): Promise<void> => {
+    const box = (await divider.boundingBox())!
+    const y = box.y + box.height / 2
+    await window.mouse.move(fromX, y)
+    await window.mouse.down()
+    await window.mouse.move(fromX + byX, y, { steps: 8 })
+    await window.mouse.up()
+  }
+
+  try {
+    await openPinned(window, path)
+    const bodyWidth = await width(window.locator('.viewer-body'), 'viewer body')
+    await turnPreviewOn(window, 'SPLIT-MARKER')
+    const splitWidth = await width(split, 'split')
+    expect(splitWidth - 6, `the viewer is ${splitWidth}px wide, too narrow for two 200px sides to move`).toBeGreaterThan(480)
+    const start = await width(editor, 'editor')
+    expect(Math.abs(start - (splitWidth - 6) / 2), `the split did not start even: editor ${start} of ${splitWidth}`).toBeLessThan(3)
+
+    // From the preview side of the divider, leftwards over the editor.
+    let box = (await divider.boundingBox())!
+    await drag(box.x + box.width - 1, -30)
+    const narrower = await width(editor, 'editor')
+    expect(Math.abs(start - 30 - narrower), `a drag from the preview-side edge moved the editor from ${start} to ${narrower}`).toBeLessThan(4)
+
+    // From the editor side, rightwards across the frame: pointer capture has to hold over the iframe.
+    box = (await divider.boundingBox())!
+    await drag(box.x + 1, 60)
+    const wider = await width(editor, 'editor')
+    expect(Math.abs(narrower + 60 - wider), `a drag across the frame moved the editor from ${narrower} to ${wider}`).toBeLessThan(4)
+    const expected = wider / (splitWidth - 6)
+    const dragged = await eventually(storedRatio, (ratio) => Math.abs(ratio - expected) < 0.01, 5_000)
+    expect(Math.abs(dragged - expected), `stored ratio ${dragged}, editor share on screen ${expected}`).toBeLessThan(0.01)
+    expect(existsSync(join(configDir, 'markdown-preview-ratio.json')), 'no ratio file in the StewardX config dir').toBe(true)
+
+    await divider.dblclick()
+    const reset = await eventually(() => width(editor, 'editor'), (value) => Math.abs(value - (splitWidth - 6) / 2) < 3, 5_000)
+    expect(Math.abs(reset - (splitWidth - 6) / 2), `after a double-click the editor is ${reset} of ${splitWidth}`).toBeLessThan(3)
+    const resetRatio = await eventually(storedRatio, (ratio) => ratio === 0.5, 5_000)
+    expect(resetRatio, 'the reset was not persisted').toBe(0.5)
+    expect(JSON.parse(readFileSync(join(configDir, 'markdown-preview-ratio.json'), 'utf8'))).toBe(0.5)
+
+    // Each side takes its own clicks.
+    await window.locator('.editor-pane .view-lines').click()
+    await expect(window.locator('.editor-pane .monaco-editor.focused'), 'a click in the editor beside the preview did not focus it').toHaveCount(1)
+
+    await window.locator(TOGGLE).click()
+    await expect(split, 'turning the preview off left the split').toHaveCount(0)
+    const alone = await width(window.locator('.viewer-body > .editor-pane'), 'editor')
+    expect(Math.abs(alone - bodyWidth), `the editor is ${alone}px of a ${bodyWidth}px body with the preview off`).toBeLessThan(2)
+  } finally {
+    await close()
+  }
+})
+
+/** A one-page PDF with correct cross-reference offsets, so the viewer has nothing to repair. */
+function onePagePDF(): Buffer {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>',
+  ]
+  let out = '%PDF-1.4\n'
+  const offsets: number[] = []
+  objects.forEach((body, index) => {
+    offsets.push(out.length)
+    out += `${index + 1} 0 obj\n${body}\nendobj\n`
+  })
+  const xref = out.length
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+  out += offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join('')
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return Buffer.from(out, 'latin1')
+}
+
+/*
+ * The frame-navigation rule allows `blob:file:///` for this. The signal is pixels: a rendered PDF page is white, and
+ * nothing else the viewer column draws is — the app is dark and the PDF viewer's backdrop is grey — so a white area
+ * inside the embed's box means the page itself was drawn. The subframe URLs go in the failure message.
+ */
+test('the PDF preview still renders under the frame-navigation rule', async () => {
+  const { app, window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const path = join(workspace.path, 'page.pdf')
+  writeFileSync(path, onePagePDF())
+
+  try {
+    await workspaceRow(window, WORKSPACE.name).click()
+    await treeRow(window, path).click()
+    const embed = window.locator('embed.viewer-pdf')
+    await expect(embed, 'the PDF pane never mounted its embed').toHaveCount(1)
+    const box = await embed.boundingBox()
+    if (box === null) throw new Error('the PDF embed has no box')
+
+    const probe = async (): Promise<{ whiteShare: number; frames: string[] }> =>
+      await app.evaluate(async ({ BrowserWindow }, rect) => {
+        const win = BrowserWindow.getAllWindows()[0]!
+        const image = await win.webContents.capturePage({
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          width: Math.max(1, Math.round(rect.width)),
+          height: Math.max(1, Math.round(rect.height)),
+        })
+        const bitmap = image.toBitmap()
+        let white = 0
+        for (let i = 0; i + 3 < bitmap.length; i += 4) {
+          if (bitmap[i]! >= 240 && bitmap[i + 1]! >= 240 && bitmap[i + 2]! >= 240) white++
+        }
+        return { whiteShare: white / Math.max(1, bitmap.length / 4), frames: win.webContents.mainFrame.framesInSubtree.map((frame) => frame.url) }
+      }, box)
+
+    const last = await eventually(probe, (result) => result.whiteShare > 0.05, 30_000)
+    expect(last.whiteShare, `the PDF page never drew inside the embed; last probe ${JSON.stringify(last)}`).toBeGreaterThan(0.05)
+  } finally {
+    await close()
+  }
+})

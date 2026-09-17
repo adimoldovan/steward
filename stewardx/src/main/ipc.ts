@@ -19,12 +19,14 @@ import {
   readFileTreeVisible,
   readGitRepoIDs,
   readOpenFiles,
+  readMarkdownPreviewRatio,
   readSplitRatio,
   readWordWrap,
   readWorkspaces,
   writeCollapsedGroups,
   writeColumnRatios,
   writeOpenFiles,
+  writeMarkdownPreviewRatio,
   writeSplitRatio,
   writeWordWrap,
 } from './configStore.ts'
@@ -395,6 +397,10 @@ export function registerHandlers(
   ipcMain.handle('uiState:splitRatio', () => readSplitRatio())
   ipcMain.handle('uiState:setSplitRatio', (_event, ratio: unknown) => {
     if (typeof ratio === 'number') return writeSplitRatio(ratio)
+  })
+  ipcMain.handle('uiState:markdownPreviewRatio', () => readMarkdownPreviewRatio())
+  ipcMain.handle('uiState:setMarkdownPreviewRatio', (_event, ratio: unknown) => {
+    if (typeof ratio === 'number') return writeMarkdownPreviewRatio(ratio)
   })
   ipcMain.handle('uiState:wordWrap', () => readWordWrap())
   ipcMain.handle('uiState:setWordWrap', (_event, wrap: unknown) => {

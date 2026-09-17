@@ -92,6 +92,8 @@ function stubApi(): StewardXApi {
       collapsedGroups: () => Promise.resolve([]),
       setCollapsedGroups: () => Promise.resolve(),
       splitRatio: () => Promise.resolve(0.5),
+      markdownPreviewRatio: () => Promise.resolve(0.5),
+      setMarkdownPreviewRatio: () => Promise.resolve(),
       setSplitRatio: () => Promise.resolve(),
       wordWrap: () => Promise.resolve(false),
       setWordWrap: () => Promise.resolve(),

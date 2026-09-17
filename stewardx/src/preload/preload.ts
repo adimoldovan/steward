@@ -151,6 +151,9 @@ const api = {
       ipcRenderer.invoke('uiState:setCollapsedGroups', names),
     splitRatio: (): Promise<number> => ipcRenderer.invoke('uiState:splitRatio'),
     setSplitRatio: (ratio: number): Promise<void> => ipcRenderer.invoke('uiState:setSplitRatio', ratio),
+    /** The editor's share of the editor/markdown-preview split, app-wide. */
+    markdownPreviewRatio: (): Promise<number> => ipcRenderer.invoke('uiState:markdownPreviewRatio'),
+    setMarkdownPreviewRatio: (ratio: number): Promise<void> => ipcRenderer.invoke('uiState:setMarkdownPreviewRatio', ratio),
     /** App-wide editor word wrap, off unless it was turned on. */
     wordWrap: (): Promise<boolean> => ipcRenderer.invoke('uiState:wordWrap'),
     setWordWrap: (wrap: boolean): Promise<void> => ipcRenderer.invoke('uiState:setWordWrap', wrap),

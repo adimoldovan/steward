@@ -9,10 +9,12 @@ import {
   onConfigChanged,
   readCollapsedGroups,
   readGitRepoIDs,
+  readMarkdownPreviewRatio,
   readSplitRatio,
   readWordWrap,
   readWorkspaces,
   writeCollapsedGroups,
+  writeMarkdownPreviewRatio,
   writeSplitRatio,
   writeWordWrap,
 } from '../../src/main/configStore.ts'
@@ -574,6 +576,32 @@ describe('the split ratio', () => {
 
     expect(JSON.parse(await readFile(join(stewardxDir, 'split-ratio.json'), 'utf8'))).toBe(0.4)
     expect(await readdir(stewardDir)).toEqual(before)
+  })
+})
+
+describe('the markdown preview ratio', () => {
+  it('defaults to an even split when nothing is stored', async () => {
+    expect(await readMarkdownPreviewRatio()).toBe(0.5)
+  })
+
+  it('round-trips a write, apart from the terminals\' split ratio', async () => {
+    await writeSplitRatio(0.3)
+    await writeMarkdownPreviewRatio(0.7)
+    expect(await readMarkdownPreviewRatio()).toBe(0.7)
+    expect(await readSplitRatio()).toBe(0.3)
+    expect(JSON.parse(await readFile(join(stewardxDir, 'markdown-preview-ratio.json'), 'utf8'))).toBe(0.7)
+  })
+
+  it('ignores a ratio that is not a fraction of the pane', async () => {
+    await writeMarkdownPreviewRatio(0.7)
+    for (const bad of [0, 1, -0.2, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) await writeMarkdownPreviewRatio(bad)
+    expect(await readMarkdownPreviewRatio()).toBe(0.7)
+  })
+
+  it('falls back to an even split when the stored value is corrupt', async () => {
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(join(stewardxDir, 'markdown-preview-ratio.json'), '"wide"')
+    expect(await readMarkdownPreviewRatio()).toBe(0.5)
   })
 })
 

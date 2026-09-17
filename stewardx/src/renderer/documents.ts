@@ -63,6 +63,8 @@ export class FileDocument {
   private subscription: { dispose(): void } | null = null
   /** Stashed on the way out of the tab, restored on the way back. Only the editor reads it. */
   viewState: monaco.editor.ICodeEditorViewState | null = null
+  /** Whether the markdown preview shows beside this file. Off for every new tab, never persisted. */
+  showsMarkdownPreview = false
 
   /** `createBuffer` arrives already bound to its workspace — the store owns that half. */
   constructor(

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DIFF_RELOAD_DEBOUNCE_MS,
   FileViewerView,
+  MARKDOWN_PREVIEW_DEBOUNCE_MS,
   SPINNER_DELAY_MS,
   type FileViewerOptions,
   type ViewerDiffEditor,
@@ -19,6 +20,9 @@ import type { TabsSnapshot } from '../../src/shared/fileTabs.ts'
 import type { Workspace } from '../../src/shared/workspace.ts'
 import type { PullRequestMap } from '../../src/shared/worktreePullRequest.ts'
 import { fakeGuests } from '../helpers/fakeGuest.ts'
+import { sleep, until } from '../helpers/wait.ts'
+import { markdownResourceURL } from '../../src/shared/markdownResourceURL.ts'
+import { MarkdownPreviewView } from '../../src/renderer/markdownPreview.ts'
 
 function workspace(id = 'w1'): Workspace {
   return {
@@ -124,6 +128,7 @@ interface Options {
   readonly write?: (path: string, text: string, force: boolean) => WriteResult
   readonly pullRequests?: FileViewerOptions['pullRequests']
   readonly createGuest?: FileViewerOptions['createGuest']
+  readonly previewRatio?: () => Promise<number>
 }
 
 interface Harness {
@@ -143,6 +148,8 @@ interface Harness {
   readonly bytesCalls: string[]
   readonly saves: Array<{ path: string; text: string; force: boolean }>
   readonly disposedBuffers: string[]
+  readonly previewLinks: string[]
+  readonly previewRatioWrites: number[]
   /** How many `files:changed` listeners the viewer holds — it must not grow with the workspace count. */
   changedListenerCount(): number
   fire(channel: MenuChannel): void
@@ -166,6 +173,8 @@ function open(options: Options = {}): Harness {
   const copiedText: string[] = []
   const bytesCalls: string[] = []
   const saves: Array<{ path: string; text: string; force: boolean }> = []
+  const previewLinks: string[] = []
+  const previewRatioWrites: number[] = []
   disposedBuffers.length = 0
 
   const api: StewardXApi = {
@@ -211,6 +220,11 @@ function open(options: Options = {}): Harness {
       collapsedGroups: () => Promise.resolve([]),
       setCollapsedGroups: () => Promise.resolve(),
       splitRatio: () => Promise.resolve(0.5),
+      markdownPreviewRatio: () => options.previewRatio?.() ?? Promise.resolve(0.5),
+      setMarkdownPreviewRatio: (ratio) => {
+        previewRatioWrites.push(ratio)
+        return Promise.resolve()
+      },
       setSplitRatio: () => Promise.resolve(),
       wordWrap: () => Promise.resolve(options.wordWrap ?? false),
       setWordWrap: () => Promise.resolve(),
@@ -297,7 +311,9 @@ function open(options: Options = {}): Harness {
     external: {
       openInVSCode: () => {},
       openInITerm: () => {},
-      openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {}, openPreviewLink: () => {},
+      openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {}, openPreviewLink: (url) => {
+        previewLinks.push(url)
+      },
     },
     remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), onRefresh: () => () => {} },
     linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null) },
@@ -347,6 +363,8 @@ function open(options: Options = {}): Harness {
     bytesCalls,
     saves,
     disposedBuffers,
+    previewLinks,
+    previewRatioWrites,
     changedListenerCount: () => changedHandlers.size,
     fire: (channel) => {
       for (const handler of [...(menuHandlers.get(channel) ?? [])]) handler(false)
@@ -2088,5 +2106,185 @@ describe('FileViewerView Browser and Pull Request views', () => {
     h.view.open('/root/a.ts')
     expect(press().defaultPrevented).toBe(false)
     expect(document.activeElement).not.toBe(input)
+  })
+})
+
+describe('FileViewerView markdown preview', () => {
+  const README = '/root/docs/README.md'
+  const NOTES = '/root/docs/notes.md'
+  const CODE = '/root/a.ts'
+
+  function openMarkdown(options: Options = {}): Harness {
+    const h = open({
+      reads: {
+        [README]: { kind: 'text', text: '# Readme\n\n[notes](notes.md) [site](https://example.com/) ![pic](pic.png)' },
+        [NOTES]: { kind: 'text', text: 'notes text' },
+        [CODE]: { kind: 'text', text: 'const a = 1' },
+      },
+      ...options,
+    })
+    document.body.append(h.view.el)
+    h.view.show(workspace())
+    return h
+  }
+
+  const toggle = (view: FileViewerView): HTMLElement | null => view.el.querySelector('[data-testid="markdown-preview-toggle"]')
+  const frame = (view: FileViewerView): HTMLIFrameElement | null => view.el.querySelector('.markdown-preview__frame')
+  const frameText = (view: FileViewerView): string => frame(view)?.contentDocument?.body?.textContent ?? ''
+
+  async function turnOn(h: Harness): Promise<void> {
+    toggle(h.view)!.click()
+    await until(() => frameText(h.view).includes('Readme') || frameText(h.view).includes('notes text'))
+  }
+
+  it('offers the toggle only while a markdown file is the active tab', async () => {
+    const h = openMarkdown()
+    expect(toggle(h.view)).toBeNull()
+    h.view.open(README)
+    await tick()
+    const chip = toggle(h.view)!
+    expect(chip.getAttribute('aria-pressed')).toBe('false')
+    expect(chip.title).toBe('Show the rendered markdown preview')
+    expect(chip.getAttribute('aria-label')).toBe('Preview Markdown')
+    // Before the Browser chip, as Steward places it before the pinned tabs.
+    expect(chip.nextElementSibling?.getAttribute('data-special')).toBe('browser')
+
+    h.view.openPinned(CODE)
+    await tick()
+    expect(toggle(h.view)).toBeNull()
+
+    h.view.openDiff('docs/README.md', false)
+    await tick()
+    expect(toggle(h.view)).toBeNull()
+
+    h.view.openPinned(README)
+    h.view.showSpecial('browser')
+    expect(toggle(h.view)).toBeNull()
+  })
+
+  it('splits the editor with the preview, and gives the editor back whole when turned off, never disposing it', async () => {
+    const h = openMarkdown()
+    h.view.open(README)
+    await tick()
+    const editor = h.editors[0]!
+    expect(frame(h.view)).toBeNull()
+
+    await turnOn(h)
+    const chip = toggle(h.view)!
+    expect(chip.getAttribute('aria-pressed')).toBe('true')
+    expect(chip.title).toBe('Hide the rendered markdown preview')
+    const split = h.view.el.querySelector('.viewer-body > .splitter--columns')!
+    expect(split.firstElementChild).toBe(editor.el)
+    expect(split.lastElementChild?.querySelector('.markdown-preview__frame')).toBe(frame(h.view))
+    expect(frame(h.view)!.getAttribute('sandbox')).toBe('allow-same-origin')
+    expect(editor.shown?.path).toBe(README)
+
+    toggle(h.view)!.click()
+    await tick()
+    expect(frame(h.view)).toBeNull()
+    expect(h.view.el.querySelector('.splitter')).toBeNull()
+    expect(editor.el.parentElement?.classList.contains('viewer-body')).toBe(true)
+    expect(h.editors).toHaveLength(1)
+    expect(editor.disposeCount).toBe(0)
+    expect(editor.shown?.path).toBe(README)
+  })
+
+  it('keeps the toggle per tab, and forgets it when the tab closes', async () => {
+    const h = openMarkdown()
+    h.view.openPinned(README)
+    await tick()
+    await turnOn(h)
+
+    h.view.openPinned(NOTES)
+    await tick()
+    expect(toggle(h.view)!.getAttribute('aria-pressed')).toBe('false')
+    expect(frame(h.view)).toBeNull()
+
+    h.view.openPinned(README)
+    await until(() => frameText(h.view).includes('Readme'))
+    expect(toggle(h.view)!.getAttribute('aria-pressed')).toBe('true')
+    expect(h.view.tabsSnapshot()).toEqual({
+      openFiles: [
+        { url: README, isPreview: false },
+        { url: NOTES, isPreview: false },
+      ],
+      activeURL: README,
+    })
+
+    click(h.view, '.tab--active .tab__close')
+    await tick()
+    h.view.openPinned(README)
+    await tick()
+    expect(toggle(h.view)!.getAttribute('aria-pressed')).toBe('false')
+    expect(frame(h.view)).toBeNull()
+  })
+
+  it('renders the editor text at once when shown, then each edit after the debounce', async () => {
+    const h = openMarkdown()
+    h.view.open(README)
+    await tick()
+    edit(h, 'unsaved first')
+    await tick()
+    const update = vi.spyOn(MarkdownPreviewView.prototype, 'update')
+    toggle(h.view)!.click()
+    expect(update.mock.calls).toEqual([['unsaved first']])
+    await until(() => frameText(h.view).includes('unsaved first'))
+    expect(frameText(h.view)).toContain('unsaved first')
+
+    edit(h, 'second')
+    edit(h, 'third')
+    await sleep(MARKDOWN_PREVIEW_DEBOUNCE_MS / 2)
+    expect(update.mock.calls).toEqual([['unsaved first']])
+    expect(frameText(h.view)).toContain('unsaved first')
+    await until(() => frameText(h.view).includes('third'))
+    expect(frameText(h.view)).toContain('third')
+    expect(update.mock.calls).toEqual([['unsaved first'], ['third']])
+    update.mockRestore()
+  })
+
+  it('places the document by its tab: images and links resolve against the tab path in the tab workspace', async () => {
+    const h = openMarkdown()
+    h.view.open(README)
+    await tick()
+    await turnOn(h)
+    const doc = frame(h.view)!.contentDocument!
+    expect(doc.querySelector('img')?.getAttribute('src')).toBe(markdownResourceURL('w1', '/root/docs/pic.png'))
+
+    const links = [...doc.querySelectorAll('a')]
+    links[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    expect(h.previewLinks).toEqual(['https://example.com/'])
+
+    links[0]!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    await tick()
+    expect(h.view.tabsSnapshot().activeURL).toBe(NOTES)
+  })
+
+  it('applies the stored ratio, and persists a double-click reset app-wide', async () => {
+    let release: (ratio: number) => void = () => {}
+    const h = openMarkdown({ previewRatio: () => new Promise((resolve) => (release = resolve)) })
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 0, left: 0, width: 1006, height: 600 } as DOMRect)
+    try {
+      h.view.open(README)
+      await tick()
+      await turnOn(h)
+      const split = (): HTMLElement => h.view.el.querySelector('.splitter--columns')!
+      expect(split().style.gridTemplateColumns).toBe('0.5fr 6px 0.5fr')
+
+      release(0.3)
+      await tick()
+      expect(split().style.gridTemplateColumns).toBe('0.3fr 6px 0.7fr')
+
+      split().querySelector('.splitter__divider')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+      expect(split().style.gridTemplateColumns).toBe('0.5fr 6px 0.5fr')
+      expect(h.previewRatioWrites).toEqual([0.5])
+
+      // Another previewed file takes the ratio of the moment, not the one read at launch.
+      h.view.openPinned(NOTES)
+      await tick()
+      await turnOn(h)
+      expect(split().style.gridTemplateColumns).toBe('0.5fr 6px 0.5fr')
+    } finally {
+      rect.mockRestore()
+    }
   })
 })

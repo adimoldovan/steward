@@ -12,6 +12,8 @@ export interface SplitterOptions {
   /** Minimum px for the first child, and for the second. The three columns each have their own (plan Architecture). */
   readonly minStart?: number
   readonly minEnd?: number
+  /** A double-click on the divider returns to this ratio and commits it. No reset when absent. */
+  readonly resetRatio?: number
 }
 
 export function tracksTemplate(ratio: number): string {
@@ -26,7 +28,7 @@ export function clampRatio(
   minEnd: number = MIN_PANE_PX,
 ): number {
   const flexible = size - DIVIDER_PX
-  if (!(flexible > 0)) return 0.5
+  if (!(flexible > 0) || !Number.isFinite(ratio)) return 0.5
   const low = minStart / flexible
   const high = 1 - minEnd / flexible
   if (low > high) return 0.5
@@ -70,6 +72,14 @@ export class SplitterView implements View {
       onPointerup: this.onPointerUp as EventListener,
       onPointercancel: this.onPointerUp as EventListener,
     })
+    const resetRatio = options.resetRatio
+    if (resetRatio !== undefined) {
+      this.divider.addEventListener('dblclick', () => {
+        this.ratio = resetRatio
+        this.apply()
+        this.onCommit(resetRatio)
+      })
+    }
     this.el = h('div', { class: columns ? 'splitter splitter--columns' : 'splitter' }, start, this.divider, end)
     this.observer = new ResizeObserver(() => this.apply())
     this.observer.observe(this.el)

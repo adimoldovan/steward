@@ -97,6 +97,8 @@ function stubApi(ws: Workspace): StewardXApi {
       collapsedGroups: () => Promise.resolve([]),
       setCollapsedGroups: () => Promise.resolve(),
       splitRatio: () => Promise.resolve(0.5),
+      markdownPreviewRatio: () => Promise.resolve(0.5),
+      setMarkdownPreviewRatio: () => Promise.resolve(),
       setSplitRatio: () => Promise.resolve(),
       // Never resolves: keeps `FileViewerView` from ever constructing a live Monaco editor.
       wordWrap: () => new Promise<boolean>(() => {}),

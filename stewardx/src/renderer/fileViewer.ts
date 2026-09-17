@@ -3,6 +3,7 @@ import { h, type View } from './dom.ts'
 import { diffTabURL, isDiffTab, parseDiffTab } from '../shared/diffTab.ts'
 import { displayName, isWithin, standardize } from '../shared/filePath.ts'
 import { imageTypeFor, MAX_EDITABLE_BYTES } from '../shared/fileTree.ts'
+import { isMarkdown } from '../shared/markdownHTML.ts'
 import {
   activate,
   close as closeTab,
@@ -44,11 +45,17 @@ import { resolvedBrowserURL, type Workspace } from '../shared/workspace.ts'
 import type { PullRequestMap } from '../shared/worktreePullRequest.ts'
 import { BrowserController, syncPullRequestBrowser, type BrowserGuest, type GuestEvents } from './browserController.ts'
 import { BrowserPaneView, WebviewGuest } from './browserPane.ts'
+import { MarkdownPreviewView } from './markdownPreview.ts'
+import { SplitterView } from './splitter.ts'
 
 /** `DelayedProgressView.swift:11` — nothing at all for this long, then a spinner (survey-viewer §1.5). */
 export const SPINNER_DELAY_MS = 400
 /** P4-R16: matches `changedFiles.ts`'s `DEBOUNCE_MS` for the same `files:changed` burst. */
 export const DIFF_RELOAD_DEBOUNCE_MS = 150
+/** Steward's: a burst of typing renders once, this long after the last keystroke. */
+export const MARKDOWN_PREVIEW_DEBOUNCE_MS = 200
+const MARKDOWN_PREVIEW_MIN_PX = 200
+const EVEN_SPLIT = 0.5
 
 /** What the viewer shows below the tab strip. Every branch is decided by `route` and nothing else. */
 export type Route =
@@ -196,6 +203,9 @@ function terminalHasFocus(): boolean {
 
 interface Pane {
   readonly el: HTMLElement
+  /** Called on every render, after the pane is mounted. */
+  sync?(): void
+  setRatio?(ratio: number): void
   dispose(): void
 }
 
@@ -225,6 +235,14 @@ export class FileViewerView implements View {
   private readonly pullRequestChip = specialChip('pullRequest', 'git-pull-request', 'Pull Request', 'Pull request')
   private readonly browserChip = specialChip('browser', 'globe', 'Browser', 'Web browser')
   private readonly specialChipsEl = h('div', { class: 'tab-bar__special' })
+  private readonly previewToggleIcon = h('i', { class: 'codicon codicon-eye-closed' })
+  private readonly previewToggle = h(
+    'div',
+    { class: 'special-tab', role: 'button', 'aria-label': 'Preview Markdown', 'data-testid': 'markdown-preview-toggle' },
+    this.previewToggleIcon,
+  )
+  /** The editor's share beside the markdown preview, app-wide. */
+  private previewRatio = EVEN_SPLIT
   private readonly browserSessions = new Map<string, BrowserSession>()
   private special: SpecialTab | null = null
   /** The current workspace's PR URL as last seen, so only a change reaches `syncPullRequestBrowser`. */
@@ -301,6 +319,7 @@ export class FileViewerView implements View {
     })
     this.browserChip.addEventListener('click', () => this.showSpecial('browser'))
     this.pullRequestChip.addEventListener('click', () => this.showSpecial('pullRequest'))
+    this.previewToggle.addEventListener('click', () => this.toggleMarkdownPreview())
     this.el.append(h('div', { class: 'viewer-header' }, this.tabBar.el, this.specialChipsEl), this.bodyEl, this.browserHostEl)
     if (options.pullRequests !== undefined) {
       this.disposers.push(options.pullRequests.subscribe((map) => this.onPullRequests(map)))
@@ -334,6 +353,14 @@ export class FileViewerView implements View {
         this.editor = this.options.createEditor(wordWrap)
         this.diffEditor = this.options.createDiffEditor(wordWrap)
         this.render()
+      })
+    void window.stewardx.uiState
+      .markdownPreviewRatio()
+      .catch((): number => EVEN_SPLIT)
+      .then((ratio) => {
+        if (this.disposed) return
+        this.previewRatio = ratio
+        this.pane?.setRatio?.(ratio)
       })
 
     this.render()
@@ -542,6 +569,14 @@ export class FileViewerView implements View {
   showSpecial(tab: SpecialTab): void {
     if (this.workspace === null || this.alert !== null) return
     this.special = tab
+    this.render()
+  }
+
+  private toggleMarkdownPreview(): void {
+    const active = this.tabs.active
+    const doc = active === null ? undefined : this.store?.get(active)
+    if (doc === undefined) return
+    doc.showsMarkdownPreview = !doc.showsMarkdownPreview
     this.render()
   }
 
@@ -849,9 +884,12 @@ export class FileViewerView implements View {
     // when it does. Every other branch is keyed on its own contents, so a re-render while a file
     // is still loading keeps the same pane — and with it the spinner's delay, which restarting
     // would postpone for ever.
+    // The preview is in the key with the tab it belongs to, so a toggle or a switch between two previewed files
+    // rebuilds the split; the text is not, or every keystroke would rebuild the frame.
+    const previewing = activeDocument?.showsMarkdownPreview === true
     const key =
       next.kind === 'editor'
-        ? `editor:${this.editor === null ? 'pending' : 'ready'}`
+        ? `editor:${this.editor === null ? 'pending' : 'ready'}${previewing ? `:preview:${this.workspace?.id}:${active}` : ''}`
         : next.kind === 'diff'
           ? this.diffPaneKey(next)
           : JSON.stringify(next)
@@ -861,6 +899,7 @@ export class FileViewerView implements View {
       this.pane = this.buildPane(next)
       this.bodyEl.append(this.pane.el)
     }
+    this.pane?.sync?.()
     // Pointed at the document on the editor branch and at nothing off it. Letting go matters:
     // a tab closed while an image is showing disposes its Monaco model, and an editor still
     // holding that model is holding a disposed one.
@@ -875,16 +914,26 @@ export class FileViewerView implements View {
     if (this.special === 'pullRequest' && this.pullRequestURL === null) this.special = null
     this.pullRequestChip.classList.toggle('special-tab--active', this.special === 'pullRequest')
     this.browserChip.classList.toggle('special-tab--active', this.special === 'browser')
-    const chips = workspaceID === null ? [] : this.pullRequestURL === null ? [this.browserChip] : [this.pullRequestChip, this.browserChip]
+    const active = this.tabs.active
+    const showsToggle = workspaceID !== null && this.special === null && active !== null && !isDiffTab(active) && isMarkdown(active)
+    const previewOn = showsToggle && this.store?.get(active)?.showsMarkdownPreview === true
+    this.previewToggle.classList.toggle('special-tab--active', previewOn)
+    this.previewToggle.setAttribute('aria-pressed', String(previewOn))
+    this.previewToggle.title = previewOn ? 'Hide the rendered markdown preview' : 'Show the rendered markdown preview'
+    this.previewToggleIcon.className = `codicon codicon-${previewOn ? 'eye' : 'eye-closed'}`
+    const chips = [
+      ...(showsToggle ? [this.previewToggle] : []),
+      ...(workspaceID === null ? [] : this.pullRequestURL === null ? [this.browserChip] : [this.pullRequestChip, this.browserChip]),
+    ]
     if (chips.length !== this.specialChipsEl.children.length || chips.some((chip, i) => this.specialChipsEl.children[i] !== chip)) {
       this.specialChipsEl.replaceChildren(...chips)
     }
-    const active = this.activeSpecialPane()
-    this.bodyEl.hidden = active !== null
-    this.browserHostEl.hidden = active === null
+    const specialPane = this.activeSpecialPane()
+    this.bodyEl.hidden = specialPane !== null
+    this.browserHostEl.hidden = specialPane === null
     for (const session of this.browserSessions.values()) {
-      session.browser.setShown(session.browser === active)
-      session.pullRequest.setShown(session.pullRequest === active)
+      session.browser.setShown(session.browser === specialPane)
+      session.pullRequest.setShown(session.pullRequest === specialPane)
     }
   }
 
@@ -901,6 +950,12 @@ export class FileViewerView implements View {
       case 'editor': {
         const editor = this.editor
         if (editor === null) return staticPane(h('div', { class: 'viewer-pane' }))
+        const active = this.tabs.active
+        const workspace = this.workspace
+        // Only a markdown tab's toggle is ever offered, so only a markdown document can have this on.
+        if (active !== null && workspace !== null && this.store?.get(active)?.showsMarkdownPreview === true) {
+          return this.markdownPane(editor, active, workspace)
+        }
         // Detached, never disposed: this instance outlives every routing change (ruling T3-R8).
         return { el: editor.el, dispose: () => editor.el.remove() }
       }
@@ -914,6 +969,61 @@ export class FileViewerView implements View {
         return staticPane(this.externalPane(next.path))
       case 'diff':
         return this.diffPane(next)
+    }
+  }
+
+  /**
+   * The editor and the rendered document side by side. The editor is re-parented into the split and detached again
+   * on the way out, never disposed. The document place comes from the tab, never from the markdown.
+   */
+  private markdownPane(editor: ViewerEditor, path: string, workspace: Workspace): Pane {
+    const store = this.store
+    const preview = new MarkdownPreviewView({
+      workspaceID: workspace.id,
+      workspaceRoot: workspace.path,
+      documentPath: path,
+      openFile: (target) => this.open(target),
+      openExternal: (url) => window.stewardx.external.openPreviewLink(url),
+    })
+    const split = new SplitterView(
+      editor.el,
+      preview.el,
+      this.previewRatio,
+      (ratio) => {
+        this.previewRatio = ratio
+        void window.stewardx.uiState.setMarkdownPreviewRatio(ratio).catch(() => undefined)
+      },
+      { axis: 'columns', minStart: MARKDOWN_PREVIEW_MIN_PX, minEnd: MARKDOWN_PREVIEW_MIN_PX, resetRatio: EVEN_SPLIT },
+    )
+    let sent: string | null = null
+    let timer: ReturnType<typeof setTimeout> | null = null
+    return {
+      el: split.el,
+      // ponytail: markdown-it renders on the renderer's main thread, a few ms for a typical README; a very long
+      // document can hitch typing once per debounce. Move the render to a Worker if that is ever measured.
+      sync: () => {
+        const markdown = store?.get(path)?.text ?? ''
+        if (markdown === sent) return
+        const first = sent === null
+        sent = markdown
+        if (timer !== null) clearTimeout(timer)
+        timer = null
+        if (first) {
+          preview.update(markdown)
+          return
+        }
+        timer = setTimeout(() => {
+          timer = null
+          preview.update(markdown)
+        }, MARKDOWN_PREVIEW_DEBOUNCE_MS)
+      },
+      setRatio: (ratio) => split.setRatio(ratio),
+      dispose: () => {
+        if (timer !== null) clearTimeout(timer)
+        editor.el.remove()
+        preview.dispose()
+        split.dispose()
+      },
     }
   }
 

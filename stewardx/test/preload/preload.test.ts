@@ -91,6 +91,8 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['uiState.setCollapsedGroups', 'uiState:setCollapsedGroups', () => api.uiState.setCollapsedGroups([])],
   ['uiState.splitRatio', 'uiState:splitRatio', () => api.uiState.splitRatio()],
   ['uiState.setSplitRatio', 'uiState:setSplitRatio', () => api.uiState.setSplitRatio(0.5)],
+  ['uiState.markdownPreviewRatio', 'uiState:markdownPreviewRatio', () => api.uiState.markdownPreviewRatio()],
+  ['uiState.setMarkdownPreviewRatio', 'uiState:setMarkdownPreviewRatio', () => api.uiState.setMarkdownPreviewRatio(0.5)],
   ['uiState.wordWrap', 'uiState:wordWrap', () => api.uiState.wordWrap()],
   ['uiState.setWordWrap', 'uiState:setWordWrap', () => api.uiState.setWordWrap(true)],
   ['uiState.fileTreeVisible', 'uiState:fileTreeVisible', () => api.uiState.fileTreeVisible()],

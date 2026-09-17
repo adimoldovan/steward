@@ -15,7 +15,8 @@ import { SerialQueue } from './serialQueue.ts'
 const WORKSPACES_FILE = 'workspaces.json'
 const SIDEBAR_STATE_FILE = 'sidebar-state.json'
 const SPLIT_RATIO_FILE = 'split-ratio.json'
-const DEFAULT_SPLIT_RATIO = 0.5
+const MARKDOWN_PREVIEW_RATIO_FILE = 'markdown-preview-ratio.json'
+const EVEN_SPLIT = 0.5
 const WORD_WRAP_FILE = 'word-wrap.json'
 /** `@AppStorage("editorWrapLines")`, whose default is `false` (survey-viewer §2). */
 const DEFAULT_WORD_WRAP = false
@@ -234,23 +235,29 @@ function isRatio(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 && value < 1
 }
 
-/** One global number, not one per workspace: two terminal panes only ever want one remembered ratio. */
-export async function readSplitRatio(): Promise<number> {
+async function readRatio(file: string): Promise<number> {
   try {
-    const text = await readFile(join(configDir(), SPLIT_RATIO_FILE), 'utf8')
-    const parsed: unknown = JSON.parse(text)
-    return isRatio(parsed) ? parsed : DEFAULT_SPLIT_RATIO
+    const parsed: unknown = JSON.parse(await readFile(join(configDir(), file), 'utf8'))
+    return isRatio(parsed) ? parsed : EVEN_SPLIT
   } catch {
-    return DEFAULT_SPLIT_RATIO
+    return EVEN_SPLIT
   }
 }
 
-export async function writeSplitRatio(ratio: number): Promise<void> {
+async function writeRatio(file: string, ratio: number): Promise<void> {
   if (!isRatio(ratio)) return
   const dir = configDir()
   await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, SPLIT_RATIO_FILE), JSON.stringify(ratio), 'utf8')
+  await writeFile(join(dir, file), JSON.stringify(ratio), 'utf8')
 }
+
+/** One global number, not one per workspace: two terminal panes only ever want one remembered ratio. */
+export const readSplitRatio = (): Promise<number> => readRatio(SPLIT_RATIO_FILE)
+export const writeSplitRatio = (ratio: number): Promise<void> => writeRatio(SPLIT_RATIO_FILE, ratio)
+
+/** The editor's share beside the markdown preview: app-wide, like Steward's. */
+export const readMarkdownPreviewRatio = (): Promise<number> => readRatio(MARKDOWN_PREVIEW_RATIO_FILE)
+export const writeMarkdownPreviewRatio = (ratio: number): Promise<void> => writeRatio(MARKDOWN_PREVIEW_RATIO_FILE, ratio)
 
 /** App-wide, like Steward's: one setting for the editor, not one per workspace or per file. */
 export async function readWordWrap(): Promise<boolean> {
