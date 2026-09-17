@@ -13,7 +13,7 @@ This repo holds two apps while the rewrite runs (see
   `~/.config/steward/` read-only and never writes there — Phase 5 forks its own copy under
   `~/.config/stewardx/`. Its Claude hook env var is `STEWARDX_SPACE_ID`, never `STEWARD_SPACE_ID`.
 
-StewardX keeps a hard budget on **shipped** dependencies — five, listed in the design doc —
+StewardX keeps a hard budget on **shipped** dependencies — seven, listed in the design doc —
 and no UI framework. Build and test tooling is not rationed. Do not add a shipped
 dependency without changing that doc first.
 

@@ -3,7 +3,7 @@ import { isMarkdown, markdownHTML } from '../../src/shared/markdownHTML.ts'
 
 describe('markdownHTML: GitHub-flavored syntax', () => {
   it('renders emphasis and headings', () => {
-    expect(markdownHTML('# Title')).toContain('<h1 id="title">Title</h1>')
+    expect(markdownHTML('# Title')).toContain('<h1 id="user-content-title">Title</h1>')
     expect(markdownHTML('*hi*')).toContain('<em>hi</em>')
   })
 
@@ -86,33 +86,39 @@ describe('markdownHTML: task lists', () => {
 describe('markdownHTML: heading ids', () => {
   it('slugs like GitHub: lower-case, punctuation dropped except - and _, spaces to -', () => {
     expect(markdownHTML('## Hello, World! snake_case & kebab-case')).toContain(
-      '<h2 id="hello-world-snake_case--kebab-case">',
+      '<h2 id="user-content-hello-world-snake_case--kebab-case">',
     )
   })
 
   it('slugs the rendered text, not the markdown source', () => {
-    expect(markdownHTML('# A *b* `c` [d](https://example.com)')).toContain('<h1 id="a-b-c-d">')
+    expect(markdownHTML('# A *b* `c` [d](https://example.com)')).toContain('<h1 id="user-content-a-b-c-d">')
   })
 
   it('keeps non-ASCII letters', () => {
-    expect(markdownHTML('# Über Café')).toContain('<h1 id="über-café">')
+    expect(markdownHTML('# Über Café')).toContain('<h1 id="user-content-über-café">')
   })
 
   it('numbers duplicates, including one that collides with an earlier suffix', () => {
     const html = markdownHTML('# Title\n\n## Title\n\n# Title-1\n\n# Title')
-    expect(html).toContain('<h1 id="title">')
-    expect(html).toContain('<h2 id="title-1">')
-    expect(html).toContain('<h1 id="title-1-1">')
-    expect(html).toContain('<h1 id="title-2">')
+    expect(html).toContain('<h1 id="user-content-title">')
+    expect(html).toContain('<h2 id="user-content-title-1">')
+    expect(html).toContain('<h1 id="user-content-title-1-1">')
+    expect(html).toContain('<h1 id="user-content-title-2">')
   })
 
   it('gives a heading with no slug no id', () => {
     expect(markdownHTML('# !!!')).toContain('<h1>!!!</h1>')
   })
 
+  it('cannot collide with a footnote id', () => {
+    const html = markdownHTML('# fn1\n\ntext[^1]\n\n[^1]: note')
+    expect(html).toContain('<h1 id="user-content-fn1">')
+    expect(html.match(/id="fn1"/g)).toHaveLength(1)
+  })
+
   it('starts counting afresh on each render', () => {
     markdownHTML('# Title')
-    expect(markdownHTML('# Title')).toContain('<h1 id="title">')
+    expect(markdownHTML('# Title')).toContain('<h1 id="user-content-title">')
   })
 })
 
@@ -154,11 +160,21 @@ describe('markdownHTML: raw HTML', () => {
     expect(markdownHTML('<div><xmp>x</xmp></div>')).toBe('<div>&lt;xmp>x&lt;/xmp></div>')
   })
 
-  it('filters after a tab or newline but not a form feed', () => {
+  it('filters after a tab or newline', () => {
     expect(markdownHTML('a <script\tx> b')).toContain('&lt;script\tx>')
     expect(markdownHTML('<script\nx>')).toContain('&lt;script\nx>')
-    expect(markdownHTML('<div><script\fx></div>')).toContain('<script\fx>')
   })
+
+  // Stricter than GitHub: a browser ends the tag name at a form feed or a `/`, so both still build the element.
+  for (const name of ['script', 'style', 'textarea', 'iframe']) {
+    for (const follower of ['\f', '/x']) {
+      const tag = `<${name}${follower}>`
+      it(`filters ${JSON.stringify(tag)} in block and inline HTML`, () => {
+        expect(markdownHTML(`<div>${tag}</div>`)).toBe(`<div>&lt;${tag.slice(1)}</div>`)
+        expect(markdownHTML(`a ${tag} b`)).not.toContain(tag)
+      })
+    }
+  }
 
   it('lets near-miss names through', () => {
     expect(markdownHTML('a <scripts> b')).toBe('<p>a <scripts> b</p>\n')

@@ -11,11 +11,12 @@ export function isMarkdown(path: string): boolean {
 }
 
 /**
- * GitHub's tagfilter, exact: only the `<` of these nine tags is escaped, so no tag forms and the rest is inert text.
- * The follower class is cmark's whitespace (no `\f` or `\v`), then `>` or `/>`; `<scripty>` is left alone.
+ * GitHub's tagfilter names: only the `<` of these nine tags is escaped, so no tag forms and the rest is inert text.
+ * The name ends where the browser's tokenizer ends it (whitespace including `\f`, `/` or `>`), not where cmark does:
+ * cmark lets `<script\f>` and `<script/x>` through, and a browser builds both. `<scripty>` is left alone.
  */
 const TAG_FILTER =
-  /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[\t\n\r ]|>|\/>))/gi
+  /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)[\t\n\f\r \/>])/gi
 
 const TASK_MARKER = /^\[([ xX])\](?=[ \t])/
 
@@ -78,7 +79,8 @@ md.core.ruler.push('heading_ids', (state: StateCore) => {
       id = `${base}-${n}`
     }
     seen.set(id, 0)
-    tokens[i]!.attrSet('id', id)
+    // As on GitHub: a document cannot name an id the page's own code or the footnotes (`fn1`) use.
+    tokens[i]!.attrSet('id', `user-content-${id}`)
   }
 })
 

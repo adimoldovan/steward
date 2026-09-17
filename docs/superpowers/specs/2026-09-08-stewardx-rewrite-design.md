@@ -39,8 +39,9 @@ The first budget is hard. The second is pragmatic.
 | `markdown-it` | The markdown parser VS Code uses. A CommonMark and GFM parser is not thirty lines, and a hand-rolled one is a security surface for untrusted READMEs | spent, Phase 8 |
 | `markdown-it-footnote` | From the markdown-it organisation, no dependencies. Footnotes need block and inline rules plus a tail pass; task lists and heading ids were small enough to write in-tree, this was not | spent, Phase 8 |
 
-Five from Phases 0 to 3, and the two Phase 8 adds for markdown (`markdown-it` brings five small
-transitive packages that reach the bundle, `entities` and `linkify-it` the largest). Anything else must be argued for in the phase plan that wants it, against the rejection table below.
+Phases 0 to 3 spent five, and Phase 8 adds two for markdown. `markdown-it` brings five small
+transitive packages that reach the bundle, `entities` and `linkify-it` the largest. Anything
+else must be argued for in the phase plan that wants it, against the rejection table below.
 
 **Rule: a shipped dependency must earn its place against the standard library, the
 platform, and thirty lines of our own code — in that order.**
