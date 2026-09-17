@@ -251,6 +251,11 @@ rewrite exists partly to make its menus mouse-driveable. But it is a live option
 to `node-pty` directly, so an ACP-backed session could be added beside the pty one later
 without touching the panes.
 
+**Superset** ([superset-sh/superset](https://github.com/superset-sh/superset), Elastic License 2.0) is
+the closer analogue, found on 2026-09-17, and from then on the design reference. Its stack is further
+from ours than emdash's; what it offers is what it learned. The analysis and what StewardX takes from
+it: `docs/superpowers/research/2026-09-17-superset.md`.
+
 **A note on the category.** Crystal — Electron, MIT, the same shape as Steward — was
 deprecated in February 2026. Vibe Kanban's company shut down in April 2026. Melty was
 abandoned by its own authors in favour of Conductor. Three of the nearest analogues died
