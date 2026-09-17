@@ -815,7 +815,7 @@ failure. Phase 7 already owns the pull-request detection the second tab is seede
 
 ---
 
-## Phase 8: Markdown preview
+## Phase 8: Markdown preview — COMPLETE
 
 **Detailed plan:** `docs/superpowers/plans/2026-09-17-stewardx-phase-8-markdown-preview.md`.
 
@@ -835,6 +835,8 @@ failure. Phase 7 already owns the pull-request detection the second tab is seede
 ---
 
 ## Phase 9: Lifecycle
+
+**Detailed plan:** `docs/superpowers/plans/2026-09-17-stewardx-phase-9-lifecycle.md`.
 
 **Replaces:** `ActiveWorkspaceRestore.swift`, `WorkspaceEvictor.swift`, `IdleEvictionConfig.swift`, `AppQuitGuard.swift`, `AppRelauncher.swift`, `WorkspaceDeletionGuard.swift`, `Steward/Services/AsyncSemaphore.swift`, `Diag.swift`.
 
