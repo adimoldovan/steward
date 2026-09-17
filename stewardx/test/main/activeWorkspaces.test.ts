@@ -275,7 +275,12 @@ describe('restore', () => {
 })
 
 describe('restoreAtLaunch', () => {
-  function launch(options: { saved: string[]; workspaces: Workspace[] | null | (() => Workspace[] | null); failing?: string[] }) {
+  function launch(options: {
+    saved: string[]
+    workspaces: Workspace[] | null | (() => Workspace[] | null)
+    failing?: string[]
+    throwing?: string[]
+  }) {
     const saves: string[][] = []
     const opened: string[] = []
     const sleeps: number[] = []
@@ -288,6 +293,7 @@ describe('restoreAtLaunch', () => {
         readSaved: async () => options.saved,
         readWorkspaces: async () => (typeof options.workspaces === 'function' ? options.workspaces() : options.workspaces),
         open: (w) => {
+          if ((options.throwing ?? []).includes(w.id)) throw new Error('open failed')
           opened.push(w.id)
         },
         running: () => opened.filter((id) => !(options.failing ?? []).includes(id)),
@@ -337,6 +343,21 @@ describe('restoreAtLaunch', () => {
     await l.run()
 
     expect(l.opened).toEqual(['b'])
+  })
+
+  it('keeps walking past a workspace whose open throws, and records the rest', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const l = launch({
+      saved: ['a', 'b', 'c'],
+      workspaces: [workspace({ id: 'a' }), workspace({ id: 'b' }), workspace({ id: 'c' })],
+      throwing: ['b'],
+    })
+
+    await l.run()
+
+    expect(l.opened).toEqual(['a', 'c'])
+    expect(l.saves).toEqual([['a', 'c']])
+    warn.mockRestore()
   })
 
   it('runs once per recorder', async () => {

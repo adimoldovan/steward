@@ -190,10 +190,13 @@ export class SidebarView implements View {
         this.renderDirtyArchiveAlert()
       }),
     )
-    // After subscribing, so no push falls between: a launch restore can publish before this window exists.
-    void window.stewardx.terminals.state().then((state) => {
-      if (!this.disposed) this.onTerminalState(state)
-    })
+    // A launch restore can publish before this window subscribes.
+    window.stewardx.terminals
+      .state()
+      .then((state) => {
+        if (!this.disposed) this.onTerminalState(state)
+      })
+      .catch(() => {})
     this.ready = this.load()
     this.gitRepoIDsReady = gitRepos.ready.then(() => {
       if (this.disposed) return

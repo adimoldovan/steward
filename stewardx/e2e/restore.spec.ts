@@ -8,8 +8,15 @@ function worktreeRow(window: Page, label: string): Locator {
   return window.locator('.sidebar-row--worktree').filter({ hasText: label })
 }
 
-function runningNames(window: Page): Locator {
-  return window.locator('.sidebar-name.name-running')
+/** Not idle: a claude pane that rings BEL in the background reads attention, which outranks running. */
+function liveNames(window: Page): Locator {
+  return window.locator('.sidebar-name:not(.name-idle)')
+}
+
+async function expectRunning(window: Page, ids: readonly string[]): Promise<void> {
+  await expect
+    .poll(async () => [...(await terminalState(window)).running].sort(), { timeout: 20_000 })
+    .toEqual([...ids].sort())
 }
 
 /** The main process's own answer, not the sidebar's styling of it. */
@@ -38,6 +45,8 @@ async function expectSaved(launched: LaunchedApp, ids: readonly string[]): Promi
     .toEqual([...ids].sort())
 }
 
+const SIX = ['alpha1', 'alpha2', 'alpha2-w1', 'beta1', 'beta2', 'lonely']
+
 test('a relaunch brings back the six running workspaces, in the background', async () => {
   let launched = await launchApp()
   try {
@@ -46,14 +55,16 @@ test('a relaunch brings back the six running workspaces, in the background', asy
       await workspaceRow(window, name).click()
     }
     await worktreeRow(window, 'wt-fix-nav').click()
-    await expect(runningNames(window)).toHaveCount(6, { timeout: 20_000 })
-    await expectSaved(launched, ['alpha1', 'alpha2', 'alpha2-w1', 'beta1', 'beta2', 'lonely'])
+    await expectRunning(window, SIX)
+    await expect(liveNames(window)).toHaveCount(6)
+    await expectSaved(launched, SIX)
 
     launched = await launched.relaunch()
 
     // Launch alone selects nothing (no selection is remembered), so the restored workspaces run in
     // the background: six running rows, no selected row, and the empty panes placeholder.
-    await expect(runningNames(launched.window)).toHaveCount(6, { timeout: 20_000 })
+    await expectRunning(launched.window, SIX)
+    await expect(liveNames(launched.window)).toHaveCount(6)
     await expect(launched.window.locator('.sidebar-row--selected')).toHaveCount(0)
     await expect(launched.window.locator('.panes-empty')).toHaveCount(1)
   } finally {
@@ -93,17 +104,15 @@ test('a relaunch skips a workspace removed from the config between runs', async 
     await expectSaved(launched, ['alpha1', 'alpha2'])
     await launched.quitApp()
 
-    // `frontend` comes first in config order, so `docs-site` running proves the walk went past the gap.
+    // `alpha1` is filtered out before the walk; the walk skipping a mid-restore gap is a unit test.
     const configFile = join(launched.configDir, 'workspaces.json')
     const doc = JSON.parse(readFileSync(configFile, 'utf8')) as { workspaces: Array<{ id: string }> }
     doc.workspaces = doc.workspaces.filter((workspace) => workspace.id !== 'alpha1')
     writeFileSync(configFile, JSON.stringify(doc, null, 2), 'utf8')
 
     launched = await launched.relaunch()
-    await expect
-      .poll(async () => (await terminalState(launched.window)).running, { timeout: 20_000 })
-      .toEqual(['alpha2'])
-    await expect(workspaceRow(launched.window, 'docs-site').locator('.sidebar-name')).toHaveClass(/name-running/)
+    await expectRunning(launched.window, ['alpha2'])
+    await expect(workspaceRow(launched.window, 'docs-site').locator('.sidebar-name')).not.toHaveClass(/name-idle/)
     await expectSaved(launched, ['alpha2'])
   } finally {
     await launched.close()

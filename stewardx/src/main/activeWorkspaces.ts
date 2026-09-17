@@ -158,8 +158,13 @@ export async function restoreAtLaunch(deps: LaunchRestoreDeps): Promise<void> {
         return list.find((workspace) => workspace.id === id)
       },
       spawn: (workspace) => {
-        deps.open(workspace, latest)
-        opened.add(workspace.id)
+        // One workspace that throws costs only its own id, as a failed spawn does (P9-R2).
+        try {
+          deps.open(workspace, latest)
+          opened.add(workspace.id)
+        } catch (error) {
+          console.warn('Could not restore a workspace', error)
+        }
       },
       sleep: deps.sleep,
       staggerMs: 1000,
