@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { expectPaneText, expectPaneVisible, focusPane, launchApp, paneText, runInPane, workspaceRow } from './launchApp.ts'
+import { expectPaneText, expectPaneTextUnwrapped, expectPaneVisible, focusPane, launchApp, paneText, runInPane, workspaceRow } from './launchApp.ts'
 
 // `echo MARK''ER` prints `MARKER` while the line the shell echoes back keeps the quotes, so a
 // match on the marker is a match on the command's *output*, never on the keystrokes.
@@ -23,7 +23,8 @@ test('both panes run in the workspace directory, and a live workspace reads runn
     // Behind a marker the prompt cannot supply: a developer's own PS1 may well print the cwd, and
     // then a bare `pwd -P` would pass without ever running.
     await runInPane(window, 'shell', 'echo PWD-$(pwd -P)')
-    await expectPaneText(window, 'shell', `PWD-${frontend.path}`)
+    // The temp path is long enough to wrap in a narrow pane.
+    await expectPaneTextUnwrapped(window, 'shell', `PWD-${frontend.path}`)
 
     // Off the selection, so the running colour is the row's own rather than the selection's white.
     await workspaceRow(window, 'docs-site').click()
