@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { guardBrowserSession, type BrowserSession } from '../../src/main/browserGuard.ts'
-import { allowsFrameNavigation, markdownResourceHandler, previewLinkURL } from '../../src/main/markdownResources.ts'
+import { allowsFrameNavigation, allowsRequest, markdownResourceHandler, previewLinkURL } from '../../src/main/markdownResources.ts'
 import { markdownBaseURL, markdownResourceURL } from '../../src/shared/markdownResourceURL.ts'
 
 const ID = 'Ws-A1'
@@ -179,6 +179,42 @@ describe('allowsFrameNavigation', () => {
     [true, 'https://example.com/', true],
   ])('main frame %s, %s → %s', (isMainFrame, url, allowed) => {
     expect(allowsFrameNavigation(isMainFrame, url)).toBe(allowed)
+  })
+})
+
+describe('allowsRequest', () => {
+  it.each([
+    ['subFrame', 'blob:file:///6f1c1a52-0000-4000-8000-000000000000', true],
+    ['subFrame', 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html', true],
+    ['subFrame', 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjaz/index.html', false],
+    ['subFrame', 'chrome-extension://evil/mhjfbmdgcfjbbpaeojofohoefgiehjai/', false],
+    ['subFrame', 'https://example.com/', false],
+    ['subFrame', 'http://127.0.0.1:3000/', false],
+    ['subFrame', 'file:///etc/hosts', false],
+    ['subFrame', 'stewardx-markdown://local/Ws-A1/a.png', false],
+    ['subFrame', 'blob:https://example.com/6f1c1a52-0000-4000-8000-000000000000', false],
+    ['subFrame', 'blob:file://evil/6f1c1a52', false],
+    ['subFrame', 'data:text/html,hi', false],
+    ['subFrame', '', false],
+    ['mainFrame', 'file:///app/out/renderer/index.html', true],
+    ['image', 'stewardx-markdown://local/Ws-A1/a.png', true],
+    ['image', 'https://example.com/badge.svg', true],
+    ['script', 'file:///app/out/renderer/main.js', true],
+  ])('%s %s → %s', (resourceType, url, allowed) => {
+    expect(allowsRequest(resourceType, url)).toBe(allowed)
+  })
+
+  it('is the default session\'s only request listener, and the browser partition has none', () => {
+    const MAIN = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'main')
+    const calls = readdirSync(MAIN)
+      .filter((name) => name.endsWith('.ts'))
+      .flatMap((name) =>
+        readFileSync(join(MAIN, name), 'utf8')
+          .split('\n')
+          .filter((line) => /\.webRequest\./.test(line))
+          .map((line) => `${name}: ${line.trim()}`),
+      )
+    expect(calls).toEqual(['main.ts: session.defaultSession.webRequest.onBeforeRequest((details, callback) => {'])
   })
 })
 

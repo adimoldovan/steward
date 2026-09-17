@@ -15,7 +15,7 @@ import { reimportFromSteward } from './reimportFromSteward.ts'
 import { guardBrowserSession, guardEmbedder } from './browserGuard.ts'
 import { BROWSER_PARTITION } from '../shared/browserAddress.ts'
 import { MARKDOWN_SCHEME } from '../shared/markdownResourceURL.ts'
-import { allowsFrameNavigation, markdownResourceHandler } from './markdownResources.ts'
+import { allowsFrameNavigation, allowsRequest, markdownResourceHandler } from './markdownResources.ts'
 
 // This file is bundled to CJS, where __dirname is native. esbuild.mjs defines only
 // `import.meta.url`, so the ESM spellings of this are not available to substitute.
@@ -78,6 +78,10 @@ void app.whenReady().then(async () => {
   guardBrowserSession(session.fromPartition(BROWSER_PARTITION) as unknown as Parameters<typeof guardBrowserSession>[0])
   // The default session only: the browser partition must never reach a workspace file.
   session.defaultSession.protocol.handle(MARKDOWN_SCHEME, markdownResourceHandler(workspaceRoot))
+  // One listener per session is kept, so this is the default session's only one. The browser partition is untouched.
+  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+    callback({ cancel: !allowsRequest(details.resourceType, details.url) })
+  })
   const [fileTreeVisible, wordWrap] = await Promise.all([readFileTreeVisible(), readWordWrap()])
   // The window the item was clicked in, or any window there is. `getFocusedWindow()` alone is
   // null while the window is minimised — its menu bar still fires ⌃⌘] and ⌘2 — so the shortcuts

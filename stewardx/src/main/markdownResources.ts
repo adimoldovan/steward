@@ -91,3 +91,16 @@ async function readAtMost(path: string, cap: number): Promise<Uint8Array<ArrayBu
 export function allowsFrameNavigation(isMainFrame: boolean, url: string): boolean {
   return isMainFrame || url === 'about:srcdoc' || url === 'about:blank' || url.startsWith('blob:file:///')
 }
+
+/** Chromium's built-in PDF viewer, which the PDF preview's `<embed>` loads into a subframe. */
+export const PDF_VIEWER_ORIGIN = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'
+
+/**
+ * The default session's rule for requests, applied in `webRequest.onBeforeRequest`. `will-frame-navigate` did not
+ * fire for a subframe navigation the parent started, so this is the layer that stops a frame loading a page: a
+ * subframe request passes only for the PDF preview's blob and its viewer. `about:` URLs make no request and never
+ * reach it. Every other resource type is decided elsewhere (the CSPs and the scheme handler).
+ */
+export function allowsRequest(resourceType: string, url: string): boolean {
+  return resourceType !== 'subFrame' || url.startsWith('blob:file:///') || url.startsWith(PDF_VIEWER_ORIGIN)
+}
