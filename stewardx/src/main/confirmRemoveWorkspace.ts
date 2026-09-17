@@ -19,7 +19,7 @@ export function removalMessage(list: readonly Workspace[], id: string): string |
 
 /**
  * `Remove from StewardX…`'s confirmation (`WorkspaceDeletionGuard.confirm`). It always asks: with no
- * unsaved buffer in the workspace or its worktrees, the plain removal prompt; with some, the Save All
+ * unsaved buffer in the workspace or its worktrees, the plain removal prompt; with some, the Save
  * / Cancel / Don’t Save prompt, which is itself the confirmation. Nothing is removed from disk — only
  * StewardX's own config entry, which is what the clean prompt's detail says.
  */

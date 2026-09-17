@@ -78,7 +78,7 @@ export async function askAnyway(ask: Ask, question: string, go: string): Promise
   return response === 0
 }
 
-/** The Save All / Cancel / Don’t Save prompt, saving through the renderer. Nothing dirty proceeds without asking. */
+/** The Save / Cancel / Don’t Save prompt, saving through the renderer. Nothing dirty proceeds without asking. */
 export function confirmSaving(
   deps: UnsavedDeps,
   dirty: readonly DirtyDocument[],

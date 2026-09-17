@@ -135,6 +135,7 @@ let originalHome: string | undefined
 // the timers are faked and drained, as `uiStateStore.test.ts` does. Only the two functions the
 // write policy uses: faking more would reach into the `fs/promises` calls every case awaits.
 beforeEach(async () => {
+  messageBox.response = 1
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   originalHome = process.env.HOME
   home = await mkdtemp(join(tmpdir(), 'stewardx-ipc-home-'))
@@ -1086,7 +1087,6 @@ describe('auto-pull triggers', () => {
     // Through the guarded channel: removal has no other one (P9-R12).
     messageBox.response = 0
     await handlers.get('workspaces:remove')!({}, 'w1')
-    messageBox.response = 1
     await writeGitWorkspace()
     handlers.get('workspaces:activated')!({}, 'w1')
 
