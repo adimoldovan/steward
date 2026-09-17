@@ -1,13 +1,17 @@
 import { app, BrowserWindow, dialog, Menu, protocol, session } from 'electron'
 import type { Dialog } from 'electron'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { ActiveSetRecorder, readActiveSet, restoreAtLaunch, saveActiveSet } from './activeWorkspaces.ts'
 import {
   ensureStewardXConfig,
   readFileTreeVisible,
   readWordWrap,
+  readWorkspaces,
   writeFileTreeVisible,
   writeWordWrap,
 } from './configStore.ts'
+import { configDir } from './paths.ts'
 import { registerHandlers, workspaceRoot } from './ipc.ts'
 import { menuTemplate } from './menu.ts'
 import { addWorkspace } from './addWorkspace.ts'
@@ -35,7 +39,7 @@ function reportStartupFailure(dialog: Pick<Dialog, 'showErrorBox'>, label: strin
 
 app.setName(isDev ? 'StewardX Dev' : 'StewardX')
 
-function createWindow(): void {
+function createWindow(): BrowserWindow {
   // The e2e suite drives the app through CDP, which needs the window to exist and lay out, not to
   // be seen. Off screen as well as hidden, because sidebar.spec minimises and restores the window,
   // and macOS cannot put one in the Dock and take it back out without ordering it in. Only the
@@ -64,9 +68,30 @@ function createWindow(): void {
   guardEmbedder(window.webContents as unknown as Parameters<typeof guardEmbedder>[0])
 
   void window.loadFile(join(here, '..', 'renderer', 'index.html'))
+  return window
 }
 
-registerHandlers()
+const sessions = registerHandlers()
+const activeSet = new ActiveSetRecorder((ids) => saveActiveSet(configDir(), ids))
+sessions.onRunningChanged((running) => activeSet.onRunningChanged(new Set(running)))
+
+function restoreActiveWorkspaces(): void {
+  restoreAtLaunch({
+    recorder: activeSet,
+    readSaved: () => readActiveSet(configDir()),
+    readWorkspaces: async () => {
+      const result = await readWorkspaces().catch(() => null)
+      return result?.ok === true ? result.workspaces : null
+    },
+    open: (workspace, all) => sessions.open(workspace, all),
+    running: () => sessions.state().running,
+    sleep: (ms) => sleep(ms),
+    cancelled: () => false,
+  }).catch((error: unknown) => {
+    console.warn('Could not restore the active workspaces', error)
+  })
+}
+
 // Privileges can only be granted before ready. Not `bypassCSP`: the preview's policy stays the gate.
 protocol.registerSchemesAsPrivileged([{ scheme: MARKDOWN_SCHEME, privileges: { standard: true, secure: true } }])
 
@@ -117,7 +142,8 @@ void app.whenReady().then(async () => {
       ),
     ),
   )
-  createWindow()
+  // Once the first window has loaded, so the sidebar is there to show the restored rows light up.
+  createWindow().webContents.once('did-finish-load', restoreActiveWorkspaces)
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

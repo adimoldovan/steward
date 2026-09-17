@@ -113,6 +113,7 @@ function baseApi(): StewardXApi {
       setForeground: () => {},
       onData: () => () => {},
       onExit: () => () => {},
+      state: () => Promise.resolve({ running: [], attention: [] }),
       onState: () => () => {},
     },
     files: {

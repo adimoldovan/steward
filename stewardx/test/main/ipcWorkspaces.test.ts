@@ -361,6 +361,16 @@ describe('session eviction after setWorkspaceSettings', () => {
   })
 })
 
+describe('terminals:state', () => {
+  it('answers with the running set a workspace open put there', async () => {
+    await mkdir(join(home, 'a'))
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: join(home, 'a') }])
+    await openWorkspace('a')
+
+    expect(await handlers.get('terminals:state')!({})).toEqual({ running: ['a'], attention: [] })
+  })
+})
+
 describe('config:changed broadcast', () => {
   it('sends config:changed to every open, non-destroyed window after a successful mutation', async () => {
     await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])

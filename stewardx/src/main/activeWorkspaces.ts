@@ -130,3 +130,42 @@ export async function restore(ids: readonly string[], deps: RestoreDeps): Promis
     spawnedLast = true
   }
 }
+
+export interface LaunchRestoreDeps {
+  recorder: ActiveSetRecorder
+  readSaved(): Promise<string[]>
+  /** The live config; `null` when it cannot be read, which restores nothing or skips that turn's id. */
+  readWorkspaces(): Promise<Workspace[] | null>
+  open(workspace: Workspace, all: readonly Workspace[]): void
+  running(): readonly string[]
+  sleep(ms: number): Promise<void>
+  cancelled(): boolean
+}
+
+/** The whole launch restore: claim it, walk the remembered ids against a fresh read at each turn, then record. */
+export async function restoreAtLaunch(deps: LaunchRestoreDeps): Promise<void> {
+  if (!deps.recorder.beginRestore()) return
+  const opened = new Set<string>()
+  try {
+    const initial = await deps.readWorkspaces()
+    const ids = initial === null ? [] : restorableIDs(await deps.readSaved(), initial)
+    let latest: readonly Workspace[] = initial ?? []
+    await restore(ids, {
+      lookup: async (id) => {
+        const list = await deps.readWorkspaces()
+        if (list === null) return undefined
+        latest = list
+        return list.find((workspace) => workspace.id === id)
+      },
+      spawn: (workspace) => {
+        deps.open(workspace, latest)
+        opened.add(workspace.id)
+      },
+      sleep: deps.sleep,
+      staggerMs: 1000,
+      cancelled: deps.cancelled,
+    })
+  } finally {
+    deps.recorder.endRestore(new Set(deps.running()), opened)
+  }
+}

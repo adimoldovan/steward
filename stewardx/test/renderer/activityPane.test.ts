@@ -123,6 +123,7 @@ function stubApi(stubs: Stubs): StewardXApi {
       setForeground: () => {},
       onData: () => () => {},
       onExit: () => () => {},
+      state: () => Promise.resolve({ running: [], attention: [] }),
       onState: () => () => {},
     },
     files: {

@@ -99,6 +99,7 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['uiState.columnRatios', 'uiState:columnRatios', () => api.uiState.columnRatios('w')],
   ['uiState.openFiles', 'uiState:openFiles', () => api.uiState.openFiles('w')],
   ['terminals.open', 'terminals:open', () => api.terminals.open('w')],
+  ['terminals.state', 'terminals:state', () => api.terminals.state()],
   ['terminals.attach', 'terminals:attach', () => api.terminals.attach('key')],
   ['terminals.restart', 'terminals:restart', () => api.terminals.restart('key')],
   ['files.list', 'files:list', () => api.files.list('w', '/')],

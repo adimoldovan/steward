@@ -258,6 +258,7 @@ function open(options: Options = {}): Harness {
       setForeground: () => {},
       onData: () => () => {},
       onExit: () => () => {},
+      state: () => Promise.resolve({ running: [], attention: [] }),
       onState: () => () => {},
     },
     files: {

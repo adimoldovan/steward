@@ -127,6 +127,7 @@ export class SessionManager {
   private published: TerminalState = { running: [], attention: [] }
   private dataListener: ((key: SessionKey, data: string) => void) | null = null
   private exitListener: ((key: SessionKey, exitCode: number) => void) | null = null
+  private runningListener: ((running: readonly string[]) => void) | null = null
 
   constructor(
     private readonly spawn: SpawnPty = defaultSpawn,
@@ -139,6 +140,11 @@ export class SessionManager {
 
   onExit(listener: (key: SessionKey, exitCode: number) => void): void {
     this.exitListener = listener
+  }
+
+  /** Every change to the running set, and only those — an attention-only change does not fire it. */
+  onRunningChanged(listener: (running: readonly string[]) => void): void {
+    this.runningListener = listener
   }
 
   /** Whether `workspaceID` already has a session, so a caller can skip the work of building one. */
@@ -335,9 +341,11 @@ export class SessionManager {
 
   private publishIfChanged(): void {
     const state = this.state()
-    if (sameSet(state.running, this.published.running) && sameSet(state.attention, this.published.attention)) return
+    const runningChanged = !sameSet(state.running, this.published.running)
+    if (!runningChanged && sameSet(state.attention, this.published.attention)) return
     this.published = state
     this.publish(state)
+    if (runningChanged) this.runningListener?.(state.running)
   }
 }
 

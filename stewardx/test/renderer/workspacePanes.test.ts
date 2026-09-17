@@ -47,6 +47,7 @@ function stubApi(): StewardXApi {
       setForeground: () => {},
       onData: () => () => {},
       onExit: () => () => {},
+      state: () => Promise.resolve({ running: [], attention: [] }),
       onState: () => () => {},
     },
     worktrees: {

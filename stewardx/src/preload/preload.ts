@@ -183,6 +183,8 @@ const api = {
   },
   terminals: {
     open: (workspaceID: string): Promise<void> => ipcRenderer.invoke('terminals:open', workspaceID),
+    /** The current state, for a subscriber that may have missed the pushes before it. */
+    state: (): Promise<TerminalState> => ipcRenderer.invoke('terminals:state'),
     attach: (key: SessionKey): Promise<{ buffered: string; alive: boolean }> =>
       ipcRenderer.invoke('terminals:attach', key),
     /** Stops the live forwarding `attach` started. The pty keeps running. */

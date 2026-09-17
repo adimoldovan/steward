@@ -193,6 +193,7 @@ function stubApi(overrides: Partial<StewardXApi['files']> = {}): StewardXApi {
       setForeground: () => {},
       onData: () => () => {},
       onExit: () => () => {},
+      state: () => Promise.resolve({ running: [], attention: [] }),
       onState: () => () => {},
     },
     files: {

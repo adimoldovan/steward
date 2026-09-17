@@ -7,6 +7,7 @@ import {
   readActiveSet,
   restorableIDs,
   restore,
+  restoreAtLaunch,
   saveActiveSet,
   type RestoreDeps,
 } from '../../src/main/activeWorkspaces.ts'
@@ -270,5 +271,80 @@ describe('restore', () => {
     await restore(['a', 'b'], d)
 
     expect(d.spawned).toEqual(['a'])
+  })
+})
+
+describe('restoreAtLaunch', () => {
+  function launch(options: { saved: string[]; workspaces: Workspace[] | null | (() => Workspace[] | null); failing?: string[] }) {
+    const saves: string[][] = []
+    const opened: string[] = []
+    const sleeps: number[] = []
+    const recorder = new ActiveSetRecorder(async (ids) => {
+      saves.push(ids)
+    })
+    const run = (): Promise<void> =>
+      restoreAtLaunch({
+        recorder,
+        readSaved: async () => options.saved,
+        readWorkspaces: async () => (typeof options.workspaces === 'function' ? options.workspaces() : options.workspaces),
+        open: (w) => {
+          opened.push(w.id)
+        },
+        running: () => opened.filter((id) => !(options.failing ?? []).includes(id)),
+        sleep: async (ms) => {
+          sleeps.push(ms)
+        },
+        cancelled: () => false,
+      })
+    return { saves, opened, sleeps, run }
+  }
+
+  it('opens the remembered workspaces a second apart, then records what runs', async () => {
+    const l = launch({ saved: ['b', 'a'], workspaces: [workspace({ id: 'a' }), workspace({ id: 'b' })], failing: ['b'] })
+
+    await l.run()
+
+    expect(l.opened).toEqual(['a', 'b'])
+    expect(l.sleeps).toEqual([1000])
+    expect(l.saves).toEqual([['a']])
+  })
+
+  it('restores nothing and writes nothing when the config cannot be read', async () => {
+    const l = launch({ saved: ['a'], workspaces: null })
+
+    await l.run()
+
+    expect(l.opened).toEqual([])
+    expect(l.saves).toEqual([])
+  })
+
+  it('skips a workspace removed from the config between runs', async () => {
+    const l = launch({ saved: ['gone', 'a'], workspaces: [workspace({ id: 'a' })] })
+
+    await l.run()
+
+    expect(l.opened).toEqual(['a'])
+    expect(l.saves).toEqual([['a']])
+  })
+
+  it('skips a workspace removed while the restore walks, by reading the config at each turn', async () => {
+    let reads = 0
+    const l = launch({
+      saved: ['a', 'b'],
+      workspaces: () => (reads++ === 0 ? [workspace({ id: 'a' }), workspace({ id: 'b' })] : [workspace({ id: 'b' })]),
+    })
+
+    await l.run()
+
+    expect(l.opened).toEqual(['b'])
+  })
+
+  it('runs once per recorder', async () => {
+    const l = launch({ saved: ['a'], workspaces: [workspace({ id: 'a' })] })
+
+    await l.run()
+    await l.run()
+
+    expect(l.opened).toEqual(['a'])
   })
 })

@@ -123,6 +123,7 @@ function stubApi(overrides: {
   onSelect?: (cb: (id: string) => void) => () => void
   mutate?: (mutation: Mutation) => Promise<MutateOutcome>
   recheckPullRequest?: (id: string) => Promise<void>
+  terminalState?: () => Promise<TerminalState>
   worktrees?: {
     create?: (parentID: string, source: NewWorktreeSource, folder: string) => Promise<string | null>
     quickCreate?: (parentID: string) => Promise<string | null>
@@ -213,6 +214,7 @@ function stubApi(overrides: {
       resize: () => {},
       restart: () => Promise.resolve(true),
       setForeground: () => {},
+      state: overrides.terminalState ?? (() => Promise.resolve({ running: [], attention: [] })),
       onData: () => () => {},
       onExit: () => () => {},
       onState: (cb) => {
@@ -606,6 +608,22 @@ describe('SidebarView', () => {
       await sidebar.ready
       return sidebar
     }
+
+    it('reads the running state it missed before subscribing', async () => {
+      vi.stubGlobal(
+        'stewardx',
+        stubApi({
+          read: () => Promise.resolve({ ok: true, workspaces: fixture() }),
+          terminalState: () => Promise.resolve({ running: ['a'], attention: [] }),
+        }),
+      )
+      const sidebar = newSidebar(() => {})
+      await sidebar.ready
+      await Promise.resolve()
+
+      expect(nameClass(sidebar, 0)).toContain('name-running')
+      sidebar.dispose()
+    })
 
     it('moves a row from idle to running to attention', async () => {
       const sidebar = await loaded()

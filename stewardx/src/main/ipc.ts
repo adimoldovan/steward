@@ -181,7 +181,7 @@ function writeOptions(value: unknown): WriteOptions {
 }
 
 /**
- * Returns the session manager so the app can dispose it on quit. `spawn` and `trashItem` are
+ * Returns the session manager, which `main.ts` restores the active workspaces through. `spawn` and `trashItem` are
  * overridable only for tests — `trashItem` defaults to Electron's real `shell.trashItem` so a test
  * can prove that is the call `files:trash` makes, without moving anything to the real Trash
  * (ruling P5-R68).
@@ -436,6 +436,8 @@ export function registerHandlers(
     if (workspace === undefined) return
     sessions.open(workspace, result.workspaces)
   })
+  // P9-R11: a state published before the renderer subscribed is otherwise lost.
+  ipcMain.handle('terminals:state', () => sessions.state())
   ipcMain.handle('terminals:attach', (_event, key: unknown) =>
     validKey(key) ? sessions.attach(key) : { buffered: '', alive: false },
   )

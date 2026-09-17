@@ -255,8 +255,13 @@ export interface LaunchedApp {
    * is unaffected.
    */
   quitApp(): Promise<void>
-  /** Quits the app (if not already) and removes the fixture. */
+  /** Quits the app (if not already) and removes the fixture. Removes it once, whichever handle calls it. */
   close(): Promise<void>
+  /**
+   * Quits this app (if not already) and launches a new one on the same fixture root and both config
+   * directories. Use the handle it returns from then on; this one's `app` and `window` are dead.
+   */
+  relaunch(): Promise<LaunchedApp>
 }
 
 function workspacePath(workspaces: readonly FixtureWorkspace[], id: string): string {
@@ -359,40 +364,54 @@ export async function launchApp(options: LaunchAppOptions = {}): Promise<Launche
   const probePath = join(root, 'mouse-probe.cjs')
   copyFileSync(join(here, 'mouseProbe.cjs'), probePath)
 
-  let opened: OpenedApp
-  try {
-    opened = await openApp(root, stewardConfigDir, configDir, extraEnv)
-  } catch (error) {
-    // A launch that never returns has no `close` to call, and would otherwise leave its fixture
-    // behind in the temporary directory.
+  let removed = false
+  const removeRoot = (): void => {
+    if (removed) return
+    removed = true
     rmSync(root, { recursive: true, force: true })
-    throw error
   }
-  const { app, window } = opened
-  let quit = false
-  const quitApp = async (): Promise<void> => {
-    if (quit) return
-    quit = true
-    // Quitting is what disposes the ptys, so it happens even if an assertion blew up.
-    await app.close()
-  }
-  return {
-    app,
-    window,
-    workspaces,
-    probePath,
-    stewardConfigDir,
-    configDir,
-    stewardConfigSnapshot,
-    quitApp,
-    close: async () => {
-      try {
+
+  const launched = async (): Promise<LaunchedApp> => {
+    let opened: OpenedApp
+    try {
+      opened = await openApp(root, stewardConfigDir, configDir, extraEnv)
+    } catch (error) {
+      // A launch that never returns has no `close` to call, and would otherwise leave its fixture
+      // behind in the temporary directory.
+      removeRoot()
+      throw error
+    }
+    const { app, window } = opened
+    let quit = false
+    const quitApp = async (): Promise<void> => {
+      if (quit) return
+      quit = true
+      // Quitting is what disposes the ptys, so it happens even if an assertion blew up.
+      await app.close()
+    }
+    return {
+      app,
+      window,
+      workspaces,
+      probePath,
+      stewardConfigDir,
+      configDir,
+      stewardConfigSnapshot,
+      quitApp,
+      close: async () => {
+        try {
+          await quitApp()
+        } finally {
+          removeRoot()
+        }
+      },
+      relaunch: async () => {
         await quitApp()
-      } finally {
-        rmSync(root, { recursive: true, force: true })
-      }
-    },
+        return await launched()
+      },
+    }
   }
+  return await launched()
 }
 
 /** The row for a fixture workspace, found by the name it renders. */
