@@ -1861,6 +1861,10 @@ describe('FileViewerView Browser and Pull Request views', () => {
     return view.el.querySelector(`.special-tab[data-special="${kind}"]`)
   }
 
+  function pickers(paneEl: HTMLElement): (string | null)[] {
+    return [...paneEl.querySelectorAll('.browser-pane__menu')].map((el) => el.getAttribute('aria-label'))
+  }
+
   function shownPane(view: FileViewerView): HTMLElement | null {
     return view.el.querySelector('.browser-pane:not([hidden])')
   }
@@ -1977,6 +1981,14 @@ describe('FileViewerView Browser and Pull Request views', () => {
     h.view.show(workspace())
     h.view.showSpecial('pullRequest')
     expect(h.view.specialTab).toBeNull()
+  })
+
+  it('gives the browser pane the device pickers and the PR pane none', () => {
+    const { h } = withBrowser({ pullRequests: pullRequestFeed({ w1: PR1 }) })
+    h.view.show(workspace())
+    const session = h.view.browserSession('w1')
+    expect(pickers(session.browser.el)).toEqual(['User Agent', 'Responsive viewport'])
+    expect(pickers(session.pullRequest.el)).toEqual([])
   })
 
   it('seeds the PR view before its first load, navigates after it, and ignores an unchanged push', async () => {

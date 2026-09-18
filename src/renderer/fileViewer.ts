@@ -186,7 +186,7 @@ export interface FileViewerOptions {
  */
 export type SpecialTab = 'browser' | 'pullRequest'
 
-/** One workspace's two browser views, kept for the app's lifetime so page, history, UA and viewport survive a switch. */
+/** One workspace's two browser views, kept for the app's lifetime so page and history survive a switch. */
 interface BrowserSession {
   readonly browser: BrowserPaneView
   readonly pullRequest: BrowserPaneView
@@ -632,7 +632,8 @@ export class FileViewerView implements View {
     const createGuest = this.options.createGuest ?? ((events: GuestEvents) => new WebviewGuest(events))
     const session = {
       browser: new BrowserPaneView(new BrowserController(createGuest)),
-      pullRequest: new BrowserPaneView(new BrowserController(createGuest)),
+      // A pull request page is not a responsive-design target, so it gets no user agent or viewport pickers.
+      pullRequest: new BrowserPaneView(new BrowserController(createGuest), false),
     }
     this.browserHostEl.append(session.browser.el, session.pullRequest.el)
     this.browserSessions.set(workspaceID, session)

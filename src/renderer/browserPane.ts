@@ -158,7 +158,10 @@ export class BrowserPaneView implements View {
   private readonly unsubscribe: () => void
   private shown = false
 
-  constructor(readonly controller: BrowserController) {
+  constructor(
+    readonly controller: BrowserController,
+    private readonly deviceControls = true,
+  ) {
     this.backButton = iconButton('arrow-left', 'Back', () => controller.goBack())
     this.forwardButton = iconButton('arrow-right', 'Forward', () => controller.goForward())
     this.reloadButton = iconButton('refresh', 'Reload', () => controller.reloadOrStop())
@@ -187,7 +190,7 @@ export class BrowserPaneView implements View {
       event.preventDefault()
       controller.submitAddress()
     })
-    this.bindResize()
+    if (deviceControls) this.bindResize()
 
     this.stageEl.append(this.frameEl)
     this.el.append(
@@ -198,8 +201,7 @@ export class BrowserPaneView implements View {
         this.forwardButton,
         this.reloadButton,
         this.addressInput,
-        this.userAgentButton,
-        this.viewportButton,
+        ...(deviceControls ? [this.userAgentButton, this.viewportButton] : []),
       ),
       this.stageEl,
       this.overlayEl,
@@ -252,10 +254,12 @@ export class BrowserPaneView implements View {
     this.reloadButton.title = stopLabel
     this.reloadButton.setAttribute('aria-label', stopLabel)
 
-    menuLabel(this.userAgentButton, 'device-mobile', userAgentMenuValue(c.userAgentName))
-    this.userAgentButton.title = `User Agent — ${c.userAgentName}`
-    menuLabel(this.viewportButton, 'screen-normal', viewportMenuValue(c.viewport))
-    this.viewportButton.title = `Responsive viewport — ${viewportLabel(c.viewport)}`
+    if (this.deviceControls) {
+      menuLabel(this.userAgentButton, 'device-mobile', userAgentMenuValue(c.userAgentName))
+      this.userAgentButton.title = `User Agent — ${c.userAgentName}`
+      menuLabel(this.viewportButton, 'screen-normal', viewportMenuValue(c.viewport))
+      this.viewportButton.title = `Responsive viewport — ${viewportLabel(c.viewport)}`
+    }
 
     const size = c.viewport
     this.stageEl.classList.toggle('browser-pane__stage--device', size !== null)
