@@ -22,6 +22,7 @@ import { MARKDOWN_SCHEME } from '../shared/markdownResourceURL.ts'
 import { allowsRequest, markdownResourceHandler } from './markdownResources.ts'
 import { showMessageBoxIn } from './dialog.ts'
 import { confirmUnsaved, QuitGuard, registerQuitHandlers, RendererRequests, unsavedIn } from './quitGuard.ts'
+import { watchBundles } from './devReload.ts'
 
 // This file is bundled to CJS, where __dirname is native. esbuild.mjs defines only
 // `import.meta.url`, so the ESM spellings of this are not available to substitute.
@@ -184,6 +185,17 @@ void app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+
+  // `watch.sh` only: never in a normal `run.sh` launch, and never packaged. Last, and guarded:
+  // `fs.watch` throws `ENOENT` on a half-cleaned `out/`, and the env var is settable by hand, so
+  // an unguarded call here would cost the window and the dock icon with nothing printed.
+  if (isDev && process.env.STEWARDX_WATCH === '1') {
+    try {
+      watchBundles(join(here, '..'), { windows: () => BrowserWindow.getAllWindows(), restart: () => quitGuard.restart() })
+    } catch (error) {
+      console.warn('STEWARDX_WATCH: bundle watch not started', error)
+    }
+  }
 
   // The Activity pane's foreground-return refresh now fires from `ipc.ts`'s `RefreshOnActivation`
   // (`foregroundRefresh`), merged with the worktree branch cache's identical instance — the two

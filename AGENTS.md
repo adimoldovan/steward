@@ -8,7 +8,9 @@ This repo holds two apps while the rewrite runs (see
 - **Steward** — the frozen SwiftUI app at the repo root. Build with `./build-and-run.sh`,
   test with `xcodebuild test -scheme Steward -destination 'platform=macOS' -skipPackagePluginValidation`.
   Change it only to fix something that blocks daily use.
-- **StewardX** — the Electron rewrite in `stewardx/`. Build and run with `./stewardx/run.sh`,
+- **StewardX** — the Electron rewrite in `stewardx/`. Build and run with `./stewardx/run.sh`
+  (or `./stewardx/watch.sh` for UI work, which rebuilds and reloads on every edit — a reload
+  throws the terminals' scrollback away, so use `run.sh` for anything else),
   test with `cd stewardx && npm test`. New work goes here. It reads Steward's
   `~/.config/steward/` read-only and never writes there — Phase 5 forks its own copy under
   `~/.config/stewardx/`. Its Claude hook env var is `STEWARDX_SPACE_ID`, never `STEWARD_SPACE_ID`.

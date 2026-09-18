@@ -13,6 +13,10 @@ const builds = [
   // Minified: this is the bundle Monaco is in, and it is more than half again as large unminified.
   { ...common, entryPoints: ['src/renderer/main.ts'], outfile: 'out/renderer/main.js', platform: 'browser', format: 'esm', minify: true, loader: { '.ttf': 'file' }, assetNames: '[name]' },
   { ...common, entryPoints: ['monaco-editor/editor/editor.worker.js'], outfile: 'out/renderer/editor.worker.js', platform: 'browser', format: 'esm' },
+  // A build rather than a one-off copy, so `--watch` picks up an edit to the page. Copied outright
+  // before the loop as well: `watch.sh` waits on the bundles, not on this, and Electron needs the
+  // page to exist by the time the window opens.
+  { ...common, entryPoints: ['src/renderer/index.html'], outfile: 'out/renderer/index.html', loader: { '.html': 'copy' } },
 ]
 
 mkdirSync('out/renderer', { recursive: true })

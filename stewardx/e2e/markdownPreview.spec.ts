@@ -1123,7 +1123,12 @@ async function saveClipboard(app: ElectronApplication): Promise<void> {
         return entries
       }),
     )
-    ;(globalThis as Record<string, unknown>)[key] = saved
+    // An item can come back with no types at all — a pasteboard entry Electron reports but cannot
+    // read. `new ClipboardItem({})` throws "at least one MIME type is required", which failed the
+    // test in `restoreClipboard` for a clipboard the test had not touched. Dropping those here
+    // leaves the existing empty-clipboard branch to clear, which is the closest an unreadable item
+    // can be put back.
+    ;(globalThis as Record<string, unknown>)[key] = saved.filter((entries) => Object.keys(entries).length > 0)
   }, SAVED_CLIPBOARD)
 }
 
