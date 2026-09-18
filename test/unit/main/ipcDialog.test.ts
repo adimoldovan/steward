@@ -40,8 +40,7 @@ beforeEach(async () => {
   originalHome = process.env.HOME
   home = await mkdtemp(join(tmpdir(), 'stewardx-ipc-dialog-'))
   process.env.HOME = home
-  process.env.STEWARDX_STEWARD_CONFIG_DIR = join(home, 'steward-config')
-  process.env.STEWARDX_CONFIG_DIR = join(home, 'stewardx-config')
+  process.env.STEWARDX_CONFIG_DIR = join(home, 'config')
   handlers.clear()
   openDialog.canceled = false
   openDialog.filePaths = []
@@ -51,7 +50,6 @@ beforeEach(async () => {
 afterEach(async () => {
   if (originalHome === undefined) delete process.env.HOME
   else process.env.HOME = originalHome
-  delete process.env.STEWARDX_STEWARD_CONFIG_DIR
   delete process.env.STEWARDX_CONFIG_DIR
   await rm(home, { recursive: true, force: true })
 })

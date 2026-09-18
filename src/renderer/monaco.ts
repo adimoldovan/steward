@@ -1,4 +1,5 @@
 import * as monaco from 'monaco-editor/editor/editor.api.js'
+import { themeValue } from './dom.ts'
 // The API entry point carries no editor contributions; `editor.main.js` carries all of them plus
 // every bundled language, which is several megabytes Steward has no use for. These two are imported
 // by hand because they are what Steward had to give up: folding, and the matching-bracket highlight
@@ -16,6 +17,47 @@ import 'monaco-editor/basic-languages/monaco.contribution.js'
 // The URL is relative to this bundle, which esbuild puts beside `editor.worker.js` in out/renderer.
 globalThis.MonacoEnvironment = {
   getWorker: () => new Worker(new URL('./editor.worker.js', import.meta.url), { type: 'module' }),
+}
+
+/** The name `editorOptions` and `diffEditor.ts` both ask for. */
+export const EDITOR_THEME = 'stewardx-dark'
+
+/**
+ * `vs-dark` over the app's own surfaces: its editor is a lighter grey than anything else in the
+ * window, and the seam shows against the panes either side of it. Only the chrome is restated —
+ * the syntax colours are Monaco's, which read well enough on a warm ground and are not worth a
+ * token apiece.
+ *
+ * Deferred rather than run at import: `themeValue` reads the stylesheet, which is bundled
+ * separately and need not have been applied when this module first evaluates.
+ */
+const EDITOR_COLORS: ReadonlyArray<readonly [string, string]> = [
+  ['editor.background', '--bg'],
+  ['editor.foreground', '--fg'],
+  ['editor.selectionBackground', '--selection'],
+  ['editor.lineHighlightBackground', '--bg-sidebar'],
+  ['editorLineNumber.foreground', '--fg-muted'],
+  ['editorLineNumber.activeForeground', '--fg'],
+  ['editorCursor.foreground', '--accent'],
+  ['editorWidget.background', '--bg-elevated'],
+  ['editorWidget.border', '--border'],
+  ['editorGutter.background', '--bg'],
+  ['diffEditor.insertedTextBackground', '--diff-inserted'],
+  ['diffEditor.removedTextBackground', '--diff-removed'],
+]
+
+let defined = false
+export function ensureEditorTheme(): void {
+  if (defined) return
+  defined = true
+  const colors: Record<string, string> = {}
+  for (const [key, name] of EDITOR_COLORS) {
+    // A token nothing defines is left out rather than passed on: Monaco rejects anything that is
+    // not a literal colour, and `vs-dark`'s own value for the key is a better answer than a throw.
+    const value = themeValue(name)
+    if (value !== undefined) colors[key] = value
+  }
+  monaco.editor.defineTheme(EDITOR_THEME, { base: 'vs-dark', inherit: true, rules: [], colors })
 }
 
 export { monaco }

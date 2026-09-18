@@ -1,4 +1,4 @@
-import { monaco } from './monaco.ts'
+import { EDITOR_THEME, ensureEditorTheme, monaco } from './monaco.ts'
 import { h, themeValue, type View } from './dom.ts'
 import type { CreateBuffer, DocumentBuffer, FileDocument } from './documents.ts'
 import { isMarkdown } from '../shared/markdownHTML.ts'
@@ -13,10 +13,13 @@ import { linkPasteReplacement } from '../shared/markdownLinkPaste.ts'
  * that need an editor contribution are imported in `monaco.ts`; `verify:monaco` checks all three.
  */
 export function editorOptions(wordWrap: boolean): monaco.editor.IStandaloneEditorConstructionOptions {
+  // Here rather than at either call site: `diffEditor.ts` spreads this same object, so both
+  // editors get the theme defined before they ask Monaco for it.
+  ensureEditorTheme()
   return {
-    theme: 'vs-dark',
+    theme: EDITOR_THEME,
     // Steward's `.monospacedSystemFont(ofSize: 12)`, which the theme already spells out.
-    fontFamily: themeValue('--vscode-editor-font-family'),
+    fontFamily: themeValue('--font-mono'),
     fontSize: 12,
     // Below 8, Monaco reads this as a multiple of the font size — Steward's `lineHeightMultiple`.
     lineHeight: 1.2,

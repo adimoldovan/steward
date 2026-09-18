@@ -5,17 +5,26 @@
   height: 100%;
 }
 
+/* Collapsed leaves a rail, not a gap — the sidebar is still there, reduced to one glyph a row. The
+   resizer's grab track goes to zero: there is nothing left to resize, and a 6px handle against the
+   rail is a trap for a click meant for a row. Neither column may be `display: none` — the grid
+   auto-places its children, so dropping one would slide the panes into the rail's track. */
+.app-layout--sidebar-collapsed {
+  grid-template-columns: 44px 0 minmax(0, 1fr);
+}
+
 /* The window's only drag handle, and the gutter that keeps the traffic lights off the first
    sidebar row. The same padding on both sides so the title stays centred on the window. */
 .titlebar {
+  position: relative;
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
   justify-content: center;
   height: 38px;
-  padding: 0 78px;
-  background: var(--vscode-titleBar-activeBackground);
-  border-bottom: 1px solid var(--vscode-panel-border);
+  padding: 0 96px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border);
   -webkit-app-region: drag;
 }
 
@@ -23,15 +32,40 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--vscode-descriptionForeground);
-  font-size: 12px;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+/* Just inside the traffic-light gutter, which is what the title bar's left padding measures out.
+   Absolute rather than a flex item so it cannot pull the title off the window's centre. */
+.titlebar__sidebar-toggle {
+  position: absolute;
+  left: 96px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--fg-muted);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.titlebar__sidebar-toggle:hover {
+  color: var(--fg);
+  background: var(--fill-hover);
 }
 
 /* Drawn exactly like `.splitter__divider` (`panes.css`): a 6px grab track with a 1px line down
    the middle of it, so every divider in the window looks and behaves the same. */
 .sidebar-resizer {
   background-color: transparent;
-  background-image: linear-gradient(var(--vscode-sideBar-border), var(--vscode-sideBar-border));
+  background-image: linear-gradient(var(--border), var(--border));
   background-position: center;
   background-repeat: no-repeat;
   background-size: 1px 100%;
@@ -39,50 +73,97 @@
 }
 
 .sidebar-resizer:hover {
-  background-image: linear-gradient(var(--vscode-focusBorder), var(--vscode-focusBorder));
+  background-image: linear-gradient(var(--accent), var(--accent));
 }
 
 .sidebar {
-  background: var(--vscode-sideBar-background);
+  background: var(--bg-sidebar);
   overflow-y: auto;
-  padding: 6px 6px 12px;
-  font-size: 12px;
+  padding: 8px 8px 16px;
+}
+
+/* The rail: every row keeps its click target and its selection fill, and shows one glyph — the
+   worktree's own icon, a workspace's initial, a group's chevron. Everything else is text that
+   cannot fit in 44px. */
+.app-layout--sidebar-collapsed > .sidebar {
+  padding: 8px 4px 16px;
+  overflow-x: hidden;
+}
+
+.app-layout--sidebar-collapsed .sidebar-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  padding: 6px 0;
+}
+
+.app-layout--sidebar-collapsed .sidebar-row--workspace::before {
+  content: attr(data-initial);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.app-layout--sidebar-collapsed .sidebar-row__main {
+  gap: 0;
+}
+
+.app-layout--sidebar-collapsed .sidebar-name,
+.app-layout--sidebar-collapsed .sidebar-path,
+.app-layout--sidebar-collapsed .sidebar-row__label,
+.app-layout--sidebar-collapsed .sidebar-row__secondary,
+.app-layout--sidebar-collapsed .sidebar-row__pr,
+.app-layout--sidebar-collapsed .sidebar-git-badge,
+.app-layout--sidebar-collapsed .sidebar-add-worktree,
+.app-layout--sidebar-collapsed .sidebar-work-status-badge,
+.app-layout--sidebar-collapsed .sidebar-auto-pull-badge,
+.app-layout--sidebar-collapsed .sidebar-approval-badge,
+.app-layout--sidebar-collapsed .sidebar-banner__message,
+.app-layout--sidebar-collapsed .sidebar-banner__hint {
+  display: none;
+}
+
+/* A config error is the one thing the rail must not swallow: the banner keeps its warning glyph,
+   and its `title` keeps the message a hover away. */
+.app-layout--sidebar-collapsed .sidebar-banner {
+  justify-content: center;
+  padding: 8px 0;
 }
 
 .sidebar-list {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .sidebar-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 24px;
-  padding: 2px 8px;
-  border-radius: 6px;
+  gap: 8px;
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: var(--radius-md);
 }
 
 .sidebar-row:hover {
-  background: var(--vscode-list-hoverBackground);
+  background: var(--fill-hover);
 }
 
 .sidebar-row--selected,
 .sidebar-row--selected:hover {
-  background: var(--vscode-list-activeSelectionBackground);
-  color: var(--vscode-list-activeSelectionForeground);
+  background: var(--fill-selected);
+  color: var(--fg);
 }
 
-/* A section title, not a row: upper case and tracked out, the way the workspace groups read in the
-   reference design. It keeps the row's hover and chevron. */
+/* A section title, not a row: small, tracked out and upper case, so a group reads as a heading
+   over its rows rather than as another one of them. It keeps the row's hover and chevron. */
 .sidebar-row--group {
-  margin-top: 8px;
-  font-size: 11px;
+  margin-top: 10px;
+  font-size: var(--text-2xs);
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.075em;
   text-transform: uppercase;
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
 }
 
 .sidebar-row--group:first-child {
@@ -99,26 +180,27 @@
 .sidebar-row--worktree {
   flex-direction: column;
   align-items: stretch;
-  min-height: 32px;
-  padding: 5px 8px;
+  min-height: 36px;
+  padding: 6px 10px;
 }
 
 .sidebar-row--worktree {
-  padding-left: 22px;
+  padding-left: 26px;
 }
 
 .sidebar-row__main {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .sidebar-row__icon {
   flex: none;
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
 }
 
 .sidebar-row__label {
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -126,34 +208,35 @@
 
 .sidebar-name {
   flex: 1;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .name-attention {
-  color: var(--vscode-list-warningForeground);
+  color: var(--warning);
 }
 
 .name-running {
-  color: var(--vscode-foreground);
+  color: var(--fg);
 }
 
 .name-idle {
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
 }
 
 .sidebar-path {
-  font-size: 10px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-2xs);
+  color: var(--fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .sidebar-row__secondary {
-  font-size: 10px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-2xs);
+  color: var(--fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -178,13 +261,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
   opacity: 0.75;
 }
 
 .sidebar-pr-badge {
   flex: none;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   line-height: 1.2;
   padding: 0 5px;
   border: 1px solid currentColor;
@@ -193,11 +276,11 @@
 }
 
 .sidebar-pr-badge--merged {
-  color: var(--vscode-charts-purple, mediumpurple);
+  color: var(--hue-purple);
 }
 
 .sidebar-pr-badge--closed {
-  color: var(--vscode-charts-red, tomato);
+  color: var(--hue-red);
 }
 
 .sidebar-ci-dot {
@@ -206,15 +289,15 @@
 }
 
 .sidebar-ci-dot--passed {
-  color: var(--vscode-charts-green, mediumseagreen);
+  color: var(--hue-green);
 }
 
 .sidebar-ci-dot--running {
-  color: var(--vscode-charts-yellow, gold);
+  color: var(--hue-yellow);
 }
 
 .sidebar-ci-dot--failed {
-  color: var(--vscode-charts-red, tomato);
+  color: var(--hue-red);
 }
 
 /* The author keeps its space and the folder name gives way first on a narrow sidebar. */
@@ -242,12 +325,12 @@
 
 .sidebar-approval-badge--byViewer,
 .sidebar-approval-badge--ofViewersPullRequest {
-  color: var(--vscode-charts-green, mediumseagreen);
+  color: var(--hue-green);
 }
 
 .sidebar-git-badge {
   flex: none;
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
 }
 
 /* The trailing "+" that adds a worktree (task 9b, survey-sheet-and-ui §9): pushed to the row's
@@ -259,14 +342,14 @@
   justify-content: center;
   margin-left: auto;
   padding: 0;
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
   background: transparent;
   border: none;
   cursor: pointer;
 }
 
 .sidebar-add-worktree:hover {
-  color: var(--vscode-foreground);
+  color: var(--fg);
 }
 
 /* Every in-flight ring in the sidebar and its archived modal: the one that replaces a workspace
@@ -280,8 +363,8 @@
   flex: none;
   width: 12px;
   height: 12px;
-  border: 2px solid var(--vscode-panel-border);
-  border-top-color: var(--vscode-focusBorder);
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
   border-radius: 50%;
   animation: viewer-spin 0.8s linear infinite;
 }
@@ -305,7 +388,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.4);
+  background: var(--scrim);
 }
 
 /* Tints port `workStatusTint` (`WorkspaceListView.swift`): orange for the author wait, blue for the
@@ -317,7 +400,7 @@
 }
 
 .sidebar-auto-pull-badge--failed {
-  color: var(--vscode-charts-yellow, gold);
+  color: var(--hue-yellow);
 }
 
 .sidebar-work-status-badge {
@@ -325,15 +408,15 @@
 }
 
 .sidebar-work-status-badge--waitingForAuthorReply {
-  color: var(--vscode-charts-orange, darkorange);
+  color: var(--hue-orange);
 }
 
 .sidebar-work-status-badge--waitingForCI {
-  color: var(--vscode-charts-blue, dodgerblue);
+  color: var(--hue-blue);
 }
 
 .sidebar-work-status-badge--workOnItLater {
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
 }
 
 .sidebar-banner {
@@ -342,14 +425,14 @@
   align-items: center;
   gap: 6px;
   padding: 8px;
-  color: var(--vscode-errorForeground);
-  background: var(--vscode-inputValidation-errorBackground);
-  border-bottom: 1px solid var(--vscode-inputValidation-errorBorder);
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-bottom: 1px solid var(--danger-border);
 }
 
 .sidebar-banner__hint {
   flex-basis: 100%;
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
 }
 
 .name-prompt {
@@ -357,25 +440,25 @@
   z-index: 1000;
   width: 220px;
   padding: 4px;
-  background: var(--vscode-sideBar-background);
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 4px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover);
 }
 
 .name-prompt__field {
   width: 100%;
-  padding: 4px 6px;
-  color: var(--vscode-input-foreground);
-  background: var(--vscode-input-background);
-  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
-  border-radius: 2px;
+  padding: 5px 10px;
+  color: var(--fg);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
 }
 
 .name-prompt__error {
   margin-top: 4px;
-  color: var(--vscode-errorForeground);
-  font-size: 11px;
+  color: var(--danger);
+  font-size: var(--text-xs);
 }
 
 .settings-prompt {
@@ -385,10 +468,10 @@
   display: flex;
   flex-direction: column;
   max-height: 80vh;
-  background: var(--vscode-sideBar-background);
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 6px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover);
   overflow: hidden;
 }
 
@@ -398,17 +481,17 @@
 }
 
 .settings-prompt__label {
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
 }
 
 .settings-prompt__field {
   width: 100%;
-  padding: 4px 6px;
-  color: var(--vscode-input-foreground);
-  background: var(--vscode-input-background);
-  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
-  border-radius: 2px;
+  padding: 5px 10px;
+  color: var(--fg);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
 }
 
 .settings-prompt__checkbox {
@@ -430,14 +513,14 @@
 }
 
 .settings-prompt__checkbox-footer {
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
 }
 
 .settings-prompt__commands-empty {
   padding: 4px 0;
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
 }
 
 .settings-prompt__command-row {
@@ -462,16 +545,16 @@
 
 .settings-prompt__command-command {
   overflow: hidden;
-  font-size: 11px;
+  font-size: var(--text-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
 }
 
 .settings-prompt__command-shortcut {
   flex-shrink: 0;
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
 }
 
 .settings-prompt__command-edit,
@@ -480,12 +563,13 @@
 .settings-prompt__command-save,
 .settings-prompt__command-cancel {
   flex-shrink: 0;
-  padding: 2px 6px;
-  font-size: 11px;
-  color: var(--vscode-foreground);
-  background: transparent;
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 2px;
+  padding: 3px 8px;
+  font-size: var(--text-xs);
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
 }
 
 .settings-prompt__add-command {
@@ -507,8 +591,8 @@
 
 .settings-prompt__browser-warning,
 .settings-prompt__command-error {
-  font-size: 11px;
-  color: var(--vscode-list-warningForeground);
+  font-size: var(--text-xs);
+  color: var(--warning);
 }
 
 .settings-prompt__command-error:empty {
@@ -522,7 +606,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.4);
+  background: var(--scrim);
 }
 
 .archived-modal__panel {
@@ -530,28 +614,28 @@
   flex-direction: column;
   width: 460px;
   max-height: 70vh;
-  color: var(--vscode-foreground);
-  background: var(--vscode-sideBar-background);
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  color: var(--fg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-modal);
   /* So the header's square top corners clip to the panel's radius. */
   overflow: hidden;
 }
 
 .archived-row__action {
-  padding: 4px 10px;
-  color: var(--vscode-button-foreground);
-  background: var(--vscode-button-background);
-  border: none;
-  border-radius: 4px;
+  padding: 4px 12px;
+  font-weight: 500;
+  color: var(--accent-fg);
+  background: var(--accent);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
 .archived-row__action--secondary {
-  color: var(--vscode-foreground);
-  background: transparent;
-  border: 1px solid var(--vscode-panel-border);
+  color: var(--fg);
+  background: var(--surface);
 }
 
 .archived-list {
@@ -564,8 +648,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 4px;
-  border-bottom: 1px solid var(--vscode-panel-border);
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--border);
 }
 
 .archived-row__main {
@@ -577,8 +661,8 @@
 
 .archived-row__parent,
 .archived-row__retention {
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
 }
 
 .archived-failure {
@@ -586,7 +670,7 @@
   align-items: flex-start;
   gap: 6px;
   padding: 16px 0;
-  color: var(--vscode-errorForeground);
+  color: var(--danger);
 }
 
 .archived-empty {
@@ -595,15 +679,15 @@
 }
 
 .archived-empty__detail {
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
 }
 
 /* The insertion line for a row drag: one edge, drawn inside the row so nothing reflows mid-drag. */
 .sidebar-row--drop-above {
-  box-shadow: inset 0 2px 0 0 var(--vscode-focusBorder);
+  box-shadow: inset 0 2px 0 0 var(--accent);
 }
 
 .sidebar-row--drop-below {
-  box-shadow: inset 0 -2px 0 0 var(--vscode-focusBorder);
+  box-shadow: inset 0 -2px 0 0 var(--accent);
 }

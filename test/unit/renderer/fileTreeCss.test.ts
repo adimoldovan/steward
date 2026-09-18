@@ -18,12 +18,12 @@ function ruleFor(selector: string): string {
 // only in this file — nothing in fileTree.ts holds them, so only this test would notice either
 // one drifting.
 describe('fileTree.css row metrics', () => {
-  it('sets the row height to 22px', () => {
-    expect(ruleFor('.file-row')).toContain('height: 22px')
+  it('sets the row height to 24px', () => {
+    expect(ruleFor('.file-row')).toContain('height: 24px')
   })
 
-  it('sets the row name to 11px', () => {
-    expect(ruleFor('.file-row__name')).toContain('font-size: 11px')
+  it('sets the row name to the dense-list body step', () => {
+    expect(ruleFor('.file-row__name')).toContain('font-size: var(--text-sm)')
   })
 })
 

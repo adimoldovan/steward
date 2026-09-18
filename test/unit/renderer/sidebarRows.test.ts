@@ -597,3 +597,30 @@ describe('worktreeRow — the pull request', () => {
     expect(row({ rechecking: true, busy: true }).querySelectorAll('.sidebar-row-spinner')).toHaveLength(1)
   })
 })
+
+// The collapsed rail has room for one glyph a row, and it is CSS that picks it: a worktree's own
+// codicon, or `data-initial` through a `::before`. Without the attribute every workspace row in the
+// rail is blank, and nothing else in the suite would notice.
+describe('the collapsed rail glyph', () => {
+  it('carries the workspace initial, upper-cased', () => {
+    const item: SidebarItem = { kind: 'workspace', workspace: workspace({ name: 'steward' }), id: 'a' }
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null })
+    expect(row.el.getAttribute('data-initial')).toBe('S')
+    expect(row.el.getAttribute('title')).toBe('steward')
+  })
+
+  it('takes the first letter of a name that leads with a space, and falls back to a mark for a blank one', () => {
+    const spaced: SidebarItem = { kind: 'workspace', workspace: workspace({ name: '  later' }), id: 'a' }
+    const blank: SidebarItem = { kind: 'workspace', workspace: workspace({ name: '   ' }), id: 'b' }
+    const options = { draggable: false, selected: false, isGitRepo: false, style: 'idle' as const, onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null }
+
+    expect(workspaceRow(spaced, options).el.getAttribute('data-initial')).toBe('L')
+    expect(workspaceRow(blank, options).el.getAttribute('data-initial')).toBe('•')
+  })
+
+  it('names a group row, which is otherwise a bare chevron in the rail', () => {
+    const item: SidebarItem = { kind: 'group', name: 'Work', count: 3, needsAttention: false, firstRootID: 'a', id: 'steward.group:Work' }
+    const row = groupHeaderRow(item, { collapsed: false, needsAttention: false, onToggle: vi.fn() })
+    expect(row.el.getAttribute('title')).toBe('Work (3)')
+  })
+})

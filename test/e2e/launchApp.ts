@@ -1,6 +1,6 @@
 import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { type ChildProcess, execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -150,7 +150,6 @@ interface OpenedApp {
 /** One launch, killed rather than left behind if no window arrives inside `timeout`. */
 async function launchOnce(
   root: string,
-  stewardConfigDir: string,
   configDir: string,
   timeout: number,
   extraEnv: Readonly<Record<string, string>>,
@@ -164,7 +163,6 @@ async function launchOnce(
     args: [`--user-data-dir=${join(root, 'chromium')}`, '.', '-ApplePersistenceIgnoreState', 'YES'],
     env: {
       ...process.env,
-      STEWARDX_STEWARD_CONFIG_DIR: stewardConfigDir,
       STEWARDX_CONFIG_DIR: configDir,
       STEWARDX_HIDE_WINDOW: '1',
       ...extraEnv,
@@ -197,43 +195,14 @@ async function launchOnce(
  */
 async function openApp(
   root: string,
-  stewardConfigDir: string,
   configDir: string,
   extraEnv: Readonly<Record<string, string>>,
 ): Promise<OpenedApp> {
   try {
-    return await launchOnce(root, stewardConfigDir, configDir, 45_000, extraEnv)
+    return await launchOnce(root, configDir, 45_000, extraEnv)
   } catch (error) {
     console.warn('The StewardX window never opened; relaunching once.', error)
-    return await launchOnce(root, stewardConfigDir, configDir, 30_000, extraEnv)
-  }
-}
-
-/** Every file under `dir`, keyed by its path relative to `dir`, holding its exact bytes. */
-export function snapshotDirectory(dir: string): ReadonlyMap<string, Buffer> {
-  const snapshot = new Map<string, Buffer>()
-  const walk = (current: string, prefix: string): void => {
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
-      const relative = prefix === '' ? entry.name : `${prefix}/${entry.name}`
-      if (entry.isDirectory()) walk(join(current, entry.name), relative)
-      else snapshot.set(relative, readFileSync(join(current, entry.name)))
-    }
-  }
-  walk(dir, '')
-  return snapshot
-}
-
-/**
- * Asserts `dir` still holds exactly the files `before` does, byte for byte. Per-file rather than
- * one combined check, so a failure names the file that changed instead of just the directory.
- */
-export function expectDirectoryUnchanged(dir: string, before: ReadonlyMap<string, Buffer>, when: string): void {
-  const after = snapshotDirectory(dir)
-  expect(Array.from(after.keys()).sort(), `${when}: ${dir} gained or lost a file`).toEqual(
-    Array.from(before.keys()).sort(),
-  )
-  for (const [path, bytes] of before) {
-    expect(after.get(path)?.equals(bytes) ?? false, `${when}: ${dir}/${path} changed`).toBe(true)
+    return await launchOnce(root, configDir, 30_000, extraEnv)
   }
 }
 
@@ -244,12 +213,8 @@ export interface LaunchedApp {
   workspaces: readonly FixtureWorkspace[]
   /** Absolute path of the mouse probe, inside the fixture root. */
   probePath: string
-  /** Steward's config directory — pre-populated, and never written by StewardX. */
-  stewardConfigDir: string
-  /** StewardX's own config directory — empty at launch. */
+  /** The app's config directory, holding the fixture's `workspaces.json`. */
   configDir: string
-  /** Steward's config directory, as it stood right before the app was launched. */
-  stewardConfigSnapshot: ReadonlyMap<string, Buffer>
   /**
    * Quits the app without removing the fixture, so a spec can read the fixture's files after
    * shutdown. Idempotent: `close()` calls it, so every other spec's `finally { await close() }`
@@ -297,17 +262,14 @@ export interface LaunchAppOptions {
 
 /**
  * Launches StewardX against a fixture built for this run: a temporary directory per workspace,
- * a `workspaces.json` pointing at them, and its own StewardX config directory — so a spec only
- * ever spawns a shell somewhere it created, and the real `~/.config/{steward,stewardx}` are
- * untouched.
+ * a `workspaces.json` pointing at them, and its own config directory — so a spec only ever spawns a
+ * shell somewhere it created, and the real `~/.config/steward` is untouched.
  */
 export async function launchApp(options: LaunchAppOptions = {}): Promise<LaunchedApp> {
   // Resolved through /private, so a shell's `pwd -P` matches what the test expects.
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'stewardx-e2e-')))
-  const configDir = join(root, 'stewardx-config')
-  const stewardConfigDir = join(root, 'steward-config')
+  const configDir = join(root, 'config')
   mkdirSync(configDir)
-  mkdirSync(stewardConfigDir)
 
   let extraEnv: Record<string, string> = {}
   if (options.claudeShim === true) {
@@ -362,8 +324,7 @@ export async function launchApp(options: LaunchAppOptions = {}): Promise<Launche
       ...extra.settings,
     })
   }
-  writeFileSync(join(stewardConfigDir, 'workspaces.json'), JSON.stringify(file, null, 2), 'utf8')
-  const stewardConfigSnapshot = snapshotDirectory(stewardConfigDir)
+  writeFileSync(join(configDir, 'workspaces.json'), JSON.stringify(file, null, 2), 'utf8')
 
   const probePath = join(root, 'mouse-probe.cjs')
   copyFileSync(join(here, 'mouseProbe.cjs'), probePath)
@@ -378,7 +339,7 @@ export async function launchApp(options: LaunchAppOptions = {}): Promise<Launche
   const launched = async (): Promise<LaunchedApp> => {
     let opened: OpenedApp
     try {
-      opened = await openApp(root, stewardConfigDir, configDir, extraEnv)
+      opened = await openApp(root, configDir, extraEnv)
     } catch (error) {
       // A launch that never returns has no `close` to call, and would otherwise leave its fixture
       // behind in the temporary directory.
@@ -404,9 +365,7 @@ export async function launchApp(options: LaunchAppOptions = {}): Promise<Launche
       window,
       workspaces,
       probePath,
-      stewardConfigDir,
       configDir,
-      stewardConfigSnapshot,
       quitApp,
       close: async () => {
         try {
@@ -616,4 +575,21 @@ export async function narrowViewerToMinimum(window: Page): Promise<void> {
   // itself, so a target past the edge lands on the minimum — as the Monaco slider drag does.
   await window.mouse.move(grip.x + 2000, y, { steps: 8 })
   await window.mouse.up()
+}
+
+/**
+ * What a theme token resolves to in the running window, as a computed `rgb(...)`. Specs compare
+ * against this rather than a hex code of their own: the palette lives in `theme.css`, and a retint
+ * should not be a test edit. It still catches a stylesheet that never loaded — the token then
+ * resolves to nothing and the probe reads back the initial colour instead.
+ */
+export async function tokenColor(window: Page, token: string): Promise<string> {
+  return await window.evaluate((name) => {
+    const probe = document.createElement('span')
+    probe.style.color = `var(${name})`
+    document.body.append(probe)
+    const color = getComputedStyle(probe).color
+    probe.remove()
+    return color
+  }, token)
 }

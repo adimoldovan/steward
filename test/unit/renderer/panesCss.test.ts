@@ -16,7 +16,7 @@ describe('panes.css focus ring', () => {
     const index = css.indexOf('.terminal-pane:focus-within')
     expect(index).toBeGreaterThan(-1)
     const block = css.slice(index, css.indexOf('}', index) + 1)
-    expect(block).toContain('var(--vscode-focusBorder)')
+    expect(block).toContain('var(--accent)')
     expect(block).toContain('outline-offset: -2px')
   })
 })

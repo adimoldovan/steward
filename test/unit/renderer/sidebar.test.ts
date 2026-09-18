@@ -195,6 +195,8 @@ function stubApi(overrides: {
       wordWrap: () => Promise.resolve(false),
       setWordWrap: () => Promise.resolve(),
       fileTreeVisible: () => Promise.resolve(true),
+      sidebarVisible: () => Promise.resolve(true),
+      setSidebarVisible: () => Promise.resolve(),
       columnRatios: () => Promise.resolve(null),
       setColumnRatios: () => {},
       openFiles: () => Promise.resolve(null),
@@ -375,6 +377,8 @@ describe('SidebarView', () => {
           wordWrap: () => Promise.resolve(false),
           setWordWrap: () => Promise.resolve(),
       fileTreeVisible: () => Promise.resolve(true),
+      sidebarVisible: () => Promise.resolve(true),
+      setSidebarVisible: () => Promise.resolve(),
       columnRatios: () => Promise.resolve(null),
       setColumnRatios: () => {},
       openFiles: () => Promise.resolve(null),
@@ -419,8 +423,13 @@ describe('SidebarView', () => {
 
     expect(sidebar.el.querySelector('.sidebar-banner')?.textContent).toContain('boom')
     expect(sidebar.el.querySelector('.sidebar-banner__hint')?.textContent).toContain(
-      'File ▸ Re-import from Steward',
+      '~/.config/steward/workspaces.json',
     )
+    // The collapsed rail hides both text spans, so the title is the only way the message survives
+    // there — and the rail is a setting that persists across launches.
+    const title = sidebar.el.querySelector('.sidebar-banner')?.getAttribute('title')
+    expect(title).toContain('boom')
+    expect(title).toContain('~/.config/steward/workspaces.json')
     expect(sidebar.el.textContent).toContain('steward')
   })
 

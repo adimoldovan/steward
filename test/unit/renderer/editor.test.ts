@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { bufferURI, createMonacoBuffer, editorOptions, pasteLink, type PasteLinkEditor } from '../../../src/renderer/editor.ts'
-import { monaco } from '../../../src/renderer/monaco.ts'
+import { EDITOR_THEME, monaco } from '../../../src/renderer/monaco.ts'
 
 // Resolved from this file, not from `process.cwd()`, as the other CSS-reading tests are.
 const here = dirname(fileURLToPath(import.meta.url))
@@ -18,8 +18,8 @@ function themeToken(name: string): string {
 
 // happy-dom loads no stylesheet, so the token is set here rather than by `theme.css` itself — the
 // value is the file's own, so a renamed or deleted token fails this rather than silently falling back.
-const editorFont = themeToken('--vscode-editor-font-family')
-document.documentElement.style.setProperty('--vscode-editor-font-family', editorFont)
+const editorFont = themeToken('--font-mono')
+document.documentElement.style.setProperty('--font-mono', editorFont)
 
 afterEach(() => {
   for (const model of monaco.editor.getModels()) model.dispose()
@@ -31,7 +31,7 @@ afterEach(() => {
 describe('editorOptions', () => {
   it('sets Steward’s choices and nothing else', () => {
     expect(editorOptions(false)).toEqual({
-      theme: 'vs-dark',
+      theme: EDITOR_THEME,
       fontFamily: editorFont,
       fontSize: 12,
       lineHeight: 1.2,

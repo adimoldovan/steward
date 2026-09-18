@@ -84,17 +84,17 @@ describe('bindCommandShortcuts', () => {
   })
 
   // MUTATION: dropping the `event.shiftKey === shortcut.modifiers.shift` term from `matches()`
-  // leaves this red — ⌘B is a legal shortcut (`b` is not in `BARE_COMMAND_RESERVED_KEYS`), so a
-  // loose comparison would let ⇧⌘B fire it too, the same family of bug as the ⇧⌘K collision.
+  // leaves this red — ⌘D is a legal shortcut (`d` is not in `BARE_COMMAND_RESERVED_KEYS`), so a
+  // loose comparison would let ⇧⌘D fire it too, the same family of bug as the ⇧⌘K collision.
   it('does not run a bare-⌘ shortcut when Shift is also held', () => {
     stubTerminalsWrite()
-    const ws = workspace([command('build', 'make build', 'cmd+b')])
+    const ws = workspace([command('build', 'make build', 'cmd+d')])
     bind(() => ws)
 
-    dispatch(keydown({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true }))
+    dispatch(keydown({ key: 'D', code: 'KeyD', metaKey: true, shiftKey: true }))
     expect(writes).toEqual([])
 
-    dispatch(keydown({ key: 'b', code: 'KeyB', metaKey: true }))
+    dispatch(keydown({ key: 'd', code: 'KeyD', metaKey: true }))
     expect(writes).toHaveLength(1)
   })
 

@@ -3,7 +3,7 @@
   display: flex;
   min-width: 0;
   min-height: 0;
-  border-top: 1px solid var(--vscode-panel-border);
+  border-top: 1px solid var(--border);
 }
 
 .remote-list {
@@ -12,7 +12,7 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
-  background: var(--vscode-editor-background);
+  background: var(--bg);
 }
 
 .remote-list__header {
@@ -20,23 +20,23 @@
   align-items: center;
   gap: 8px;
   flex: none;
-  padding: 5px 10px;
-  border-bottom: 1px solid var(--vscode-panel-border);
-  background: var(--vscode-sideBar-background);
+  height: 30px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sidebar);
 }
 
 .remote-list__icon {
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
 }
 
 .remote-list__title {
-  font-size: 12px;
   font-weight: 600;
 }
 
 .remote-list__count {
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
 }
 
 .remote-list__spacer {
@@ -82,7 +82,7 @@
 
 .remote-list__message-icon {
   font-size: 28px;
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
 }
 
 .remote-list__message-title {
@@ -90,45 +90,45 @@
 }
 
 .remote-list__message-body {
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
   user-select: text;
 }
 
 .remote-list-row {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  padding: 4px 10px;
+  gap: 8px;
+  padding: 6px 10px;
   cursor: pointer;
 }
 
 .remote-list-row:hover {
-  background: var(--vscode-list-hoverBackground);
+  background: var(--fill-hover);
 }
 
 .remote-list-row__state {
   flex: none;
   padding-top: 2px;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .remote-list-row__state--open {
-  color: var(--vscode-charts-green, mediumseagreen);
+  color: var(--hue-green);
 }
 
 .remote-list-row__state--closed {
-  color: var(--vscode-charts-purple, mediumpurple);
+  color: var(--hue-purple);
 }
 
 .remote-list-row__state--draft {
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
 }
 
 .remote-list-row__author {
   flex: none;
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
   white-space: nowrap;
 }
 
@@ -158,15 +158,15 @@
   padding: 1px 5px;
   border: 1px solid transparent;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 
 .remote-list-chip--neutral {
-  background: color-mix(in srgb, var(--vscode-descriptionForeground) 22%, transparent);
-  border-color: color-mix(in srgb, var(--vscode-descriptionForeground) 50%, transparent);
+  background: color-mix(in srgb, var(--fg-muted) 22%, transparent);
+  border-color: color-mix(in srgb, var(--fg-muted) 50%, transparent);
 }
 
 .remote-list-chip--review {
-  background: color-mix(in srgb, var(--vscode-charts-orange, orange) 22%, transparent);
-  border-color: color-mix(in srgb, var(--vscode-charts-orange, orange) 50%, transparent);
+  background: color-mix(in srgb, var(--hue-orange) 22%, transparent);
+  border-color: color-mix(in srgb, var(--hue-orange) 50%, transparent);
 }

@@ -66,7 +66,24 @@ const columns = new WorkspaceColumnsView({
 // The window has no native title bar (`titleBarStyle: 'hiddenInset'`), so this row is the only
 // place the window can be dragged from. Its CSS carries `-webkit-app-region: drag`.
 const windowTitle = h('span', { class: 'titlebar__title' }, 'StewardX')
-const titleBar = h('div', { class: 'titlebar' }, windowTitle)
+let sidebarVisible = true
+const sidebarToggleIcon = h('span', { class: 'codicon codicon-layout-sidebar-left' })
+const sidebarToggle = h(
+  'button',
+  {
+    class: 'titlebar__sidebar-toggle',
+    type: 'button',
+    title: 'Toggle Sidebar (⌘B)',
+    'aria-label': 'Toggle Sidebar',
+    onClick: () => {
+      // Main owns the answer — it also ticks the View-menu checkbox — and sends it back on
+      // `menu:toggleSidebar`, which is where it is applied. Nothing is changed optimistically here.
+      void window.stewardx.uiState.setSidebarVisible(!sidebarVisible).catch(() => {})
+    },
+  },
+  sidebarToggleIcon,
+)
+const titleBar = h('div', { class: 'titlebar' }, sidebarToggle, windowTitle)
 
 let selectedWorkspace: Workspace | null = null
 const sidebar = new SidebarView((workspace) => {
@@ -119,6 +136,23 @@ const resizer = sidebarResizer(layout, (px) => {
 void window.stewardx.uiState
   .sidebarWidth()
   .then((px) => resizer.setWidth(px))
+  .catch(() => {})
+
+// The one place a collapse is applied, whichever of View ▸ Show Sidebar, ⌘B or the title bar's
+// button asked for it: all three arrive on this channel, from main.
+const applySidebarVisible = (visible: boolean): void => {
+  sidebarVisible = visible
+  layout.classList.toggle('app-layout--sidebar-collapsed', !visible)
+  sidebarToggle.setAttribute('aria-expanded', String(visible))
+  // The glyph reads as the sidebar's state, not as the action: the same pair VS Code uses.
+  sidebarToggleIcon.className = visible
+    ? 'codicon codicon-layout-sidebar-left'
+    : 'codicon codicon-layout-sidebar-left-off'
+}
+window.stewardx.menu.on('menu:toggleSidebar', applySidebarVisible)
+void window.stewardx.uiState
+  .sidebarVisible()
+  .then(applySidebarVisible)
   .catch(() => {})
 layout.append(titleBar, sidebar.el, resizer.el, columns.el)
 document.getElementById('root')!.append(layout)

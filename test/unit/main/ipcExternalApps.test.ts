@@ -49,7 +49,7 @@ vi.mock('../../../src/main/externalApps.ts', async (importOriginal) => {
 const { registerHandlers } = await import('../../../src/main/ipc.ts')
 
 let home: string
-let stewardxDir: string
+let configDir: string
 let originalHome: string | undefined
 
 const launchers = { openInVSCode: vi.fn(), openInITerm: vi.fn() }
@@ -57,12 +57,10 @@ const launchers = { openInVSCode: vi.fn(), openInITerm: vi.fn() }
 beforeEach(async () => {
   originalHome = process.env.HOME
   home = await mkdtemp(join(tmpdir(), 'stewardx-ipc-external-home-'))
-  stewardxDir = join(home, 'stewardx-config')
-  await mkdir(join(home, 'steward-config'), { recursive: true })
-  await mkdir(stewardxDir, { recursive: true })
+  configDir = join(home, 'config')
+  await mkdir(configDir, { recursive: true })
   process.env.HOME = home
-  process.env.STEWARDX_STEWARD_CONFIG_DIR = join(home, 'steward-config')
-  process.env.STEWARDX_CONFIG_DIR = stewardxDir
+  process.env.STEWARDX_CONFIG_DIR = configDir
   handlers.clear()
   windows.length = 0
   dialog.showMessageBox.mockClear()
@@ -77,13 +75,12 @@ beforeEach(async () => {
 afterEach(async () => {
   if (originalHome === undefined) delete process.env.HOME
   else process.env.HOME = originalHome
-  delete process.env.STEWARDX_STEWARD_CONFIG_DIR
   delete process.env.STEWARDX_CONFIG_DIR
   await rm(home, { recursive: true, force: true })
 })
 
 async function writeWorkspaces(workspaces: Array<{ id: string; name: string; path: string }>): Promise<void> {
-  await writeFile(join(stewardxDir, 'workspaces.json'), JSON.stringify({ workspaces }))
+  await writeFile(join(configDir, 'workspaces.json'), JSON.stringify({ workspaces }))
 }
 
 /**

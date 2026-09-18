@@ -49,3 +49,58 @@ describe('the renderer stylesheets', () => {
     expect([...new Set(undefinedUses)].sort()).toEqual([])
   })
 })
+
+/**
+ * The palette is one file. Before it was, a green checkmark and a blue "behind" badge were hex
+ * codes buried three stylesheets apart, so retinting the app meant finding them — and two of them
+ * carried a comment saying no token existed, which was true only because nobody had added one.
+ */
+describe('the renderer palette', () => {
+  it('writes no literal colour outside theme.css', () => {
+    // Hex and `rgb()`, plus a bare word where a colour goes — `color: rebeccapurple` is as much a
+    // literal as `#663399`, and a keyword the cascade needs (`inherit`, `currentColor`) is not.
+    const keywords = /^(inherit|currentcolor|transparent|none|unset|initial|revert|auto)$/i
+    const literal =
+      /#[0-9a-fA-F]{3,8}\b|\brgba?\(|(?:^|[;{])\s*(?:color|background|background-color|border-color|fill|stroke)\s*:\s*([a-zA-Z]+)\s*[;}]/g
+    const offenders = readdirSync(rendererDir)
+      .filter((name) => name.endsWith('.css') && name !== 'theme.css')
+      .flatMap((name) => {
+        const css = readFileSync(join(rendererDir, name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+        return [...css.matchAll(literal)]
+          .filter((match) => match[1] === undefined || !keywords.test(match[1]))
+          .map((match) => `${name}: ${match[0].trim()}`)
+      })
+
+    expect([...new Set(offenders)].sort()).toEqual([])
+  })
+})
+
+/**
+ * The three consumers that cannot use `var()` — xterm, Monaco and the markdown preview's frame —
+ * name their tokens as string literals and read them back through `themeValue`, which answers
+ * `undefined` for a name nothing defines. Each one then falls back to its own default: xterm to its
+ * built-in palette, Monaco to `vs-dark`. A typo therefore costs a colour and reports nothing.
+ */
+describe('the tokens read back from TypeScript', () => {
+  /** Set on an element at runtime by `sidebarResizer.ts`, so `theme.css` never declares it. */
+  const setAtRuntime = new Set(['--sidebar-width'])
+
+  it('are all defined in theme.css', () => {
+    const theme = readFileSync(join(rendererDir, 'theme.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    const defined = new Set([...theme.matchAll(/^\s*(--[\w-]+):/gm)].map((match) => match[1]!))
+
+    const used = readdirSync(rendererDir)
+      .filter((name) => name.endsWith('.ts'))
+      .flatMap((name) => {
+        const source = readFileSync(join(rendererDir, name), 'utf8')
+        return [...source.matchAll(/'(--[\w-]+)'/g)].map((match) => `${name}: ${match[1]!}`)
+      })
+
+    expect(used.length).toBeGreaterThan(20)
+    const undefinedTokens = used.filter((entry) => {
+      const token = entry.slice(entry.indexOf('--'))
+      return !defined.has(token) && !setAtRuntime.has(token)
+    })
+    expect([...new Set(undefinedTokens)].sort()).toEqual([])
+  })
+})

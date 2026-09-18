@@ -12,6 +12,37 @@ Built with Electron, TypeScript, [Monaco](https://microsoft.github.io/monaco-edi
 It replaced a SwiftUI app of the same purpose, which is frozen at tag `steward-native-final` on
 branch `steward-native`. Comments in the source cite `Steward/…swift` paths; they resolve there.
 
+## The look: one palette, one file
+
+The window is warm dark neutrals with a single ember accent. **Every colour, font, radius, shadow
+and body type size in the renderer is a custom property in `src/renderer/theme.css`**, and no other
+stylesheet writes a colour — so a retint is that one file. The standing exception is a glyph size on
+an icon, which is sized to the box it sits in rather than to the type scale. The tokens are named for what they are
+for (`--bg`, `--bg-sidebar`, `--bg-elevated`, `--fg`, `--fg-muted`, `--border`, `--accent`,
+`--fill-hover`, `--fill-selected`) rather than for a control, so a new component has a token to
+reach for instead of a hex code to invent.
+
+The accent is spent on one meaning only: focus, selection, or work in flight. It marks the focus
+ring, the active tab's top rule, the drag divider under the pointer, the insertion line of a row
+drag, the terminal cursor, and every spinner. Nothing decorative uses it.
+
+Three things outside CSS read those tokens back through `themeValue`, because each parses colour
+itself and understands only a literal: the terminal (all sixteen ANSI slots, `terminalPane.ts`), the
+editor (`ensureEditorTheme` in `monaco.ts`, over `vs-dark`), and the markdown preview, whose frame
+is its own document and so gets the tokens copied into a `:root` of its own.
+
+Sizes come from three scales: type (`--text-md` 15px for reading, `--font-size` 13px for the UI,
+then 12, 11 and 10 for captions), radius (`--radius-sm` for fields and chips, `--radius-md` for rows and buttons,
+`--radius-lg` for anything that floats), and two shadows. A collapsible section reads the same
+wherever it appears — the sidebar's workspace groups, the changed-files sections and the activity
+pane all wear the same small tracked-out heading.
+
+The sidebar collapses, from the title bar's button, from View ▸ Show Sidebar, or with ⌘B. All three
+are one setting with one owner: main writes `sidebar-visible.json`, ticks its own menu checkbox, and
+echoes the new value to the renderer, which is the only place the collapse is applied — so the
+button and the menu can never disagree. The width is remembered separately, so a sidebar that comes
+back comes back the size it was. Proved end to end in `test/e2e/sidebarCollapse.spec.ts`.
+
 ## Plain worktrees (non-git workspaces)
 
 A **worktree** here is just a `Workspace` with a `parentID`, rooted at a path; because every
@@ -67,15 +98,16 @@ changing the cwd, each pane is pinned to its **own** session id (`main/claudeSpa
 
 The hook is a single **inline `/bin/sh` pipeline** embedded directly in the settings file (Claude runs
 hook commands through a shell, so `$HOME`/`$STEWARDX_SPACE_ID`/pipes expand) — so the settings content is
-a fixed, path-free constant (`shared/claudeHook.ts`) with no generated script. Proved end to end in
+built in one place (`shared/claudeHook.ts`) with no generated script — the sidecar directory is the
+only thing interpolated into it, which is why the file is rewritten whenever it no longer matches. Proved end to end in
 `test/e2e/claudeSessions.spec.ts`.
 
 ### Files it writes
 
-All under `~/.config/stewardx/claude-sessions/` (alongside `workspaces.json`):
+All under `~/.config/steward/claude-sessions/` (alongside `workspaces.json`):
 
-- `hook-settings.json` — the `--settings` file passed to `claude`. A fixed constant, written idempotently
-  (only when the on-disk copy differs). Its inline hook reads the payload on stdin, pulls `session_id`,
+- `hook-settings.json` — the `--settings` file passed to `claude`. Written idempotently, only when the
+  on-disk copy differs — which is what repoints it after the config directory moves. Its inline hook reads the payload on stdin, pulls `session_id`,
   and writes it to the sidecar keyed by `$STEWARDX_SPACE_ID` (a no-op when that env var is unset, e.g.
   running `claude` by hand in the free shell pane).
 - `<workspace-id>/live-session` — the per-space sidecar holding that space's current session id. Seeded
@@ -98,14 +130,14 @@ Grouping places a group where its *first* member sits and gathers every later me
 grouping never rewrites the hand-ordered config, and worktrees stay under their parent inside the group.
 The header is an ordinary row with a chevron rather than a nested list, which keeps the sidebar on the
 single render pass that makes drag-reorder and delete well-defined. Which groups are folded shut is
-remembered in `sidebar-state.json` under `~/.config/stewardx/`, not in the config — a broken or missing
+remembered in `sidebar-state.json` under `~/.config/steward/`, not in the config — a broken or missing
 one reads as "nothing collapsed" and never stops the app from starting.
 
 ## Restoring active workspaces
 
 A workspace is **active** when at least one of its panes is running — the same state that colors its
 sidebar row and, together with the attention bell and the current selection, drives the active-only
-filter. That set is remembered in `active-workspaces.json` under `~/.config/stewardx/`, rewritten
+filter. That set is remembered in `active-workspaces.json` under `~/.config/steward/`, rewritten
 whenever it changes so a crash doesn't lose it, and re-spawned at the next launch, so you come back to
 what you were working in instead of hunting for it in a long list of cold rows. The restore walks the
 config order and spawns one workspace per second, once the first window has loaded: each session starts

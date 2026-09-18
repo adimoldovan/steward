@@ -10,8 +10,7 @@ import { defineConfig } from 'vitest/config'
  * Tests that touch config set `STEWARDX_CONFIG_DIR` themselves, but `configDir()` falls back to
  * `homedir()` when it is unset — and a write that outlives its own test's `afterEach` finds it
  * unset. One did: an archive-purge chain nobody awaited flushed an `ipc.test.ts` fixture over a
- * real `~/.config/stewardx/workspaces.json`, replacing the user's workspace list with a temp path.
- * `stewardConfigDir()` has the same fallback, into a directory StewardX must never write to at all.
+ * real `~/.config/steward/workspaces.json`, replacing the user's workspace list with a temp path.
  *
  * Pointing `HOME` at a sink makes that fallback harmless wherever it is reached, now or later,
  * instead of guarding the one chain that reached it. Reused rather than `mkdtemp`'d so runs don't

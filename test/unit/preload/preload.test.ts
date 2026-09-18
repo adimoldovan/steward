@@ -98,6 +98,8 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['uiState.wordWrap', 'uiState:wordWrap', () => api.uiState.wordWrap()],
   ['uiState.setWordWrap', 'uiState:setWordWrap', () => api.uiState.setWordWrap(true)],
   ['uiState.fileTreeVisible', 'uiState:fileTreeVisible', () => api.uiState.fileTreeVisible()],
+  ['uiState.sidebarVisible', 'uiState:sidebarVisible', () => api.uiState.sidebarVisible()],
+  ['uiState.setSidebarVisible', 'uiState:setSidebarVisible', () => api.uiState.setSidebarVisible(true)],
   ['uiState.columnRatios', 'uiState:columnRatios', () => api.uiState.columnRatios('w')],
   ['uiState.openFiles', 'uiState:openFiles', () => api.uiState.openFiles('w')],
   ['terminals.open', 'terminals:open', () => api.terminals.open('w')],

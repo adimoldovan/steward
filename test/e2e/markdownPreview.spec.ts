@@ -458,7 +458,9 @@ async function clickInFrame(window: Page, text: string, button: 'left' | 'right'
         const range = Document.prototype.createRange.call(doc)
         range.setStart(node, index)
         range.setEnd(node, index + wanted.length)
-        const inner = range.getBoundingClientRect()
+        // The first line box, not the bounding box: text that wraps has a bounding box spanning
+        // both lines, whose centre falls in the gap between them and clicks nothing.
+        const inner = range.getClientRects()[0] ?? range.getBoundingClientRect()
         const outer = frame.getBoundingClientRect()
         const y = inner.top + inner.height / 2
         if (inner.width === 0 || y < 0 || y > outer.height) return `${wanted} is not on screen in the frame: ${JSON.stringify(inner)} in a ${outer.height}px frame`
@@ -1002,9 +1004,17 @@ test('the split drags from either edge of the divider, resets on a double-click,
     expect(resetRatio, 'the reset was not persisted').toBe(0.5)
     expect(JSON.parse(readFileSync(join(configDir, 'markdown-preview-ratio.json'), 'utf8'))).toBe(0.5)
 
-    // Each side takes its own clicks.
-    await window.locator('.editor-pane .view-lines').click()
-    await expect(window.locator('.editor-pane .monaco-editor.focused'), 'a click in the editor beside the preview did not focus it').toHaveCount(1)
+    // Each side takes its own clicks. The click is retried rather than made once: `automaticLayout`
+    // re-lays the editor out from a ResizeObserver, so for a moment after the reset above Monaco's
+    // geometry is still the pre-reset one and it discards a click in the part that just moved. A
+    // reader cannot click inside that window; a test arriving straight off a `dblclick` can.
+    await expect(async () => {
+      await window.locator('.editor-pane .view-lines').click()
+      await expect(
+        window.locator('.editor-pane .monaco-editor.focused'),
+        'a click in the editor beside the preview did not focus it',
+      ).toHaveCount(1, { timeout: 1_000 })
+    }).toPass({ timeout: 10_000 })
 
     await window.locator(TOGGLE).click()
     await expect(split, 'turning the preview off left the split').toHaveCount(0)

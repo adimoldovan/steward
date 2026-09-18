@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   FRAME_CSP,
+  FRAME_TOKENS,
   inertRewrite,
   MarkdownPreviewView,
   markdownPreviewShell,
@@ -71,18 +75,19 @@ describe('the shell', () => {
 
   it('takes its colours and fonts from the theme', () => {
     const root = document.documentElement.style
-    root.setProperty('--vscode-editor-background', '#102030')
-    root.setProperty('--vscode-editor-foreground', '#a0b0c0')
-    root.setProperty('--vscode-editor-font-family', 'Test Mono')
+    root.setProperty('--bg', '#102030')
+    root.setProperty('--fg', '#a0b0c0')
+    root.setProperty('--font-mono', 'Test Mono')
     try {
       const style = parse(markdownPreviewShell()).head.querySelector('style')!.textContent
-      expect(style).toContain('background: #102030;')
-      expect(style).toContain('color: #a0b0c0;')
-      expect(style).toContain('font-family: Test Mono;')
+      // Copied into the frame's own `:root`, which the sheet below then reads through `var()`.
+      expect(style).toContain('--bg: #102030;')
+      expect(style).toContain('--fg: #a0b0c0;')
+      expect(style).toContain('--font-mono: Test Mono;')
     } finally {
-      root.removeProperty('--vscode-editor-background')
-      root.removeProperty('--vscode-editor-foreground')
-      root.removeProperty('--vscode-editor-font-family')
+      root.removeProperty('--bg')
+      root.removeProperty('--fg')
+      root.removeProperty('--font-mono')
     }
   })
 })
@@ -885,5 +890,29 @@ describe('MarkdownPreviewView: the context menu', () => {
     expect(items()[0]).toEqual({ label: 'Copy', disabled: false })
     pick('Copy')
     expect(commands.map(({ name }) => name)).toEqual(['copy'])
+  })
+})
+
+// The frame is its own document, so each token it uses is copied across with a fallback for the
+// moment before the app's stylesheet applies. Two spellings of one value drift apart silently: the
+// fallback is what a retint would leave behind.
+describe('the frame’s token fallbacks', () => {
+  it('match what theme.css sets, token for token', () => {
+    // Comments stripped first: a brace inside one would end `:root` early and read as a missing
+    // token, and whitespace is collapsed so wrapping a long font stack is not a failure.
+    const theme = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'src', 'renderer', 'theme.css'),
+      'utf8',
+    ).replace(/\/\*[\s\S]*?\*\//g, '')
+    const root = theme.slice(theme.indexOf(':root {'), theme.indexOf('}', theme.indexOf(':root {')))
+    const spaces = (value: string): string => value.replace(/\s+/g, ' ').trim()
+    const defined = new Map(
+      [...root.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name!, spaces(value!)]),
+    )
+
+    expect(FRAME_TOKENS.length).toBeGreaterThan(0)
+    for (const [name, fallback] of FRAME_TOKENS) {
+      expect(defined.get(name), `theme.css defines no ${name}`).toBe(spaces(fallback))
+    }
   })
 })

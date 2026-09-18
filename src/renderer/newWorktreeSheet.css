@@ -5,7 +5,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.4);
+  background: var(--scrim);
 }
 
 .new-worktree-sheet__panel {
@@ -14,18 +14,18 @@
   width: 600px;
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 64px);
-  color: var(--vscode-foreground);
-  background: var(--vscode-sideBar-background);
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  color: var(--fg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-modal);
   /* So the header's square top corners clip to the panel's radius. */
   overflow: hidden;
 }
 
 .new-worktree-sheet__label {
-  font-size: 12px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
 }
 
 .new-worktree-sheet__folder-row {
@@ -33,7 +33,7 @@
   flex-direction: column;
   gap: 4px;
   padding-bottom: 6px;
-  border-bottom: 1px solid var(--vscode-panel-border);
+  border-bottom: 1px solid var(--border);
 }
 
 .new-worktree-sheet__field-row {
@@ -44,42 +44,60 @@
 .new-worktree-sheet__field {
   flex: 1;
   min-width: 0;
-  padding: 4px 6px;
-  color: var(--vscode-input-foreground);
-  background: var(--vscode-input-background);
-  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
-  border-radius: 4px;
+  padding: 5px 10px;
+  color: var(--fg);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
 }
 
 .new-worktree-sheet__choose,
 .new-worktree-sheet__suggest,
 .new-worktree-sheet__retry {
-  padding: 4px 10px;
-  color: var(--vscode-foreground);
-  background: var(--vscode-button-secondaryBackground);
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 4px;
+  padding: 5px 12px;
+  font-weight: 500;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   cursor: pointer;
+}
+
+.new-worktree-sheet__choose:hover,
+.new-worktree-sheet__suggest:hover,
+.new-worktree-sheet__retry:hover {
+  background: color-mix(in oklab, var(--fg) 16%, transparent);
 }
 
 .new-worktree-sheet__tabs {
   display: flex;
-  gap: 4px;
+  gap: 2px;
+  padding: 2px;
+  background: var(--input-bg);
+  border-radius: var(--radius-md);
 }
 
 .new-worktree-sheet__tab {
   flex: 1;
   padding: 4px 0;
-  color: var(--vscode-foreground);
+  font-weight: 500;
+  color: var(--fg-muted);
   text-align: center;
   cursor: pointer;
-  background: var(--vscode-button-secondaryBackground);
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 4px;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
 }
 
-.new-worktree-sheet__tab--active {
-  background: var(--vscode-list-activeSelectionBackground);
+.new-worktree-sheet__tab:hover {
+  color: var(--fg);
+  background: var(--fill-hover);
+}
+
+.new-worktree-sheet__tab--active,
+.new-worktree-sheet__tab--active:hover {
+  color: var(--fg);
+  background: var(--surface);
 }
 
 /* The body is the scroller now; this only has to fill it, so an empty tab centres its message. */
@@ -101,23 +119,23 @@
 }
 
 .new-worktree-sheet__hint {
-  font-size: 12px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
 }
 
 .new-worktree-sheet__error {
-  font-size: 12px;
-  color: var(--vscode-errorForeground, #e06c75);
+  font-size: var(--text-sm);
+  color: var(--danger);
 }
 
 .new-worktree-sheet__textarea {
   min-height: 120px;
   padding: 6px;
-  font-family: var(--vscode-editor-font-family, monospace);
-  color: var(--vscode-input-foreground);
-  background: var(--vscode-input-background);
-  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
-  border-radius: 4px;
+  font-family: var(--font-mono);
+  color: var(--fg);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   resize: vertical;
 }
 
@@ -137,13 +155,13 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
-  padding: 6px 8px;
+  padding: 6px 10px;
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .new-worktree-sheet__existing-row--selected {
-  background: var(--vscode-list-activeSelectionBackground);
+  background: var(--fill-selected);
 }
 
 .new-worktree-sheet__existing-branch {
@@ -152,8 +170,8 @@
 
 .new-worktree-sheet__existing-path {
   overflow: hidden;
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
   direction: rtl;
@@ -163,14 +181,15 @@
 .new-worktree-sheet__search-row {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 6px;
-  background: var(--vscode-input-background);
-  border-radius: 6px;
+  gap: 6px;
+  padding: 0 10px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
 }
 
 .new-worktree-sheet__search-row .codicon {
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
 }
 
 .new-worktree-sheet__search-row .new-worktree-sheet__field {
@@ -183,8 +202,8 @@
   flex-direction: column;
   gap: 1px;
   min-height: 160px;
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   overflow-y: auto;
 }
 
@@ -192,22 +211,22 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
+  padding: 5px 10px;
   cursor: pointer;
 }
 
 .new-worktree-sheet__list-row--selected {
-  background: var(--vscode-list-activeSelectionBackground);
+  background: var(--fill-selected);
 }
 
 .new-worktree-sheet__row-icon--open {
-  font-size: 12px;
-  color: var(--vscode-charts-green, #3fb950);
+  font-size: var(--text-sm);
+  color: var(--hue-green);
 }
 
 .new-worktree-sheet__row-icon--draft {
-  font-size: 12px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
 }
 
 .new-worktree-sheet__row-number {
@@ -216,7 +235,7 @@
 
 .new-worktree-sheet__row-title {
   overflow: hidden;
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -232,8 +251,8 @@
 }
 
 .new-worktree-sheet__warning {
-  font-size: 12px;
-  color: var(--vscode-editorWarning-foreground, #cca700);
+  font-size: var(--text-sm);
+  color: var(--warning);
 }
 
 .new-worktree-sheet__linear-actions {
@@ -256,8 +275,8 @@
 .new-worktree-sheet__link {
   align-self: flex-start;
   padding: 0;
-  font-size: 12px;
-  color: var(--vscode-textLink-foreground);
+  font-size: var(--text-sm);
+  color: var(--link);
   background: none;
   border: none;
   cursor: pointer;

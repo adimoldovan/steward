@@ -26,12 +26,15 @@ type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 // let a second `app.on('browser-window-focus', …)` overwrite the first, so the whole suite stayed
 // green with the merge P6-R39 made undone (fix round 1, MIN-2). `fireApp` below refuses to fire an
 // event that has more than one.
-const { handlers, appHandlers, sentEvents, fakeWindow, messageBox } = vi.hoisted(() => {
+const { handlers, appHandlers, sentEvents, fakeWindow, messageBox, menuItem, errorBoxes } = vi.hoisted(() => {
   const sentEvents: Array<{ channel: string; args: unknown[] }> = []
   return {
     handlers: new Map<string, IpcHandler>(),
     appHandlers: new Map<string, Array<() => void>>(),
     sentEvents,
+    /** Stands in for the View-menu checkbox main ticks; `checked` is what the handler must set. */
+    menuItem: { checked: true },
+    errorBoxes: [] as Array<{ title: string; body: string }>,
     /** Cancel unless a test says otherwise, so no prompt in this file decides anything by accident. */
     messageBox: { response: 1 },
     fakeWindow: {
@@ -52,8 +55,15 @@ vi.mock('electron', () => ({
     on: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),
   },
   BrowserWindow: { getAllWindows: () => [fakeWindow] },
+  // Answers only to the real id, so a lookup by the wrong one reads as no such item.
+  Menu: {
+    getApplicationMenu: () => ({ getMenuItemById: (id: string) => (id === 'view-show-sidebar' ? menuItem : null) }),
+  },
   shell: { showItemInFolder: () => {} },
-  dialog: { showMessageBox: () => Promise.resolve({ response: messageBox.response }) },
+  dialog: {
+    showMessageBox: () => Promise.resolve({ response: messageBox.response }),
+    showErrorBox: (title: string, body: string) => errorBoxes.push({ title, body }),
+  },
 }))
 
 // The PR detector's triggers that `ipc.ts` itself calls are recorded here and never passed through, so
@@ -126,8 +136,7 @@ function fireApp(event: string): void {
 }
 
 let home: string
-let stewardDir: string
-let stewardxDir: string
+let configDir: string
 let originalHome: string | undefined
 
 // The two per-workspace stores coalesce their writes on a timer. Nothing here leaves one pending
@@ -139,13 +148,10 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   originalHome = process.env.HOME
   home = await mkdtemp(join(tmpdir(), 'stewardx-ipc-home-'))
-  stewardDir = join(home, 'steward-config')
-  stewardxDir = join(home, 'stewardx-config')
-  await mkdir(stewardDir, { recursive: true })
-  await mkdir(stewardxDir, { recursive: true })
+  configDir = join(home, 'config')
+  await mkdir(configDir, { recursive: true })
   process.env.HOME = home
-  process.env.STEWARDX_STEWARD_CONFIG_DIR = stewardDir
-  process.env.STEWARDX_CONFIG_DIR = stewardxDir
+  process.env.STEWARDX_CONFIG_DIR = configDir
   handlers.clear()
   appHandlers.clear()
   sentEvents.length = 0
@@ -161,7 +167,6 @@ afterEach(async () => {
   vi.useRealTimers()
   if (originalHome === undefined) delete process.env.HOME
   else process.env.HOME = originalHome
-  delete process.env.STEWARDX_STEWARD_CONFIG_DIR
   delete process.env.STEWARDX_CONFIG_DIR
   await rm(home, { recursive: true, force: true })
 })
@@ -169,7 +174,7 @@ afterEach(async () => {
 async function writeWorkspaces(
   workspaces: Array<{ id: string; name: string; path: string; parentID?: string; archivedAt?: number; plainWorktree?: boolean }>,
 ): Promise<void> {
-  await writeFile(join(stewardxDir, 'workspaces.json'), JSON.stringify({ workspaces }))
+  await writeFile(join(configDir, 'workspaces.json'), JSON.stringify({ workspaces }))
 }
 
 describe('the New Worktree sheet channels', () => {
@@ -1106,7 +1111,7 @@ describe('the archive auto-purge', () => {
   const referenceNow = (): number => Date.now() / 1000 - 978_307_200
 
   async function storedIDs(): Promise<string[]> {
-    const raw = JSON.parse(await readFile(join(stewardxDir, 'workspaces.json'), 'utf8')) as {
+    const raw = JSON.parse(await readFile(join(configDir, 'workspaces.json'), 'utf8')) as {
       workspaces: Array<{ id: string }>
     }
     return raw.workspaces.map((entry) => entry.id)
@@ -1186,7 +1191,7 @@ describe('the pull-request detector triggers', () => {
 
   it('hands a ghCommand-only settings change the target', async () => {
     await writeFile(
-      join(stewardxDir, 'workspaces.json'),
+      join(configDir, 'workspaces.json'),
       JSON.stringify({ workspaces: [{ id: 'a', name: 'Alpha', path: join(home, 'a') }] }),
     )
 
@@ -1201,7 +1206,7 @@ describe('the pull-request detector triggers', () => {
 
   it('hands a settings change its changed ids', async () => {
     await writeFile(
-      join(stewardxDir, 'workspaces.json'),
+      join(configDir, 'workspaces.json'),
       JSON.stringify({
         workspaces: [
           { id: 'a', name: 'Alpha', path: join(home, 'a'), remoteCommand: 'orb -m old' },
@@ -1244,5 +1249,40 @@ describe('the CI poll wiring', () => {
   it('answers the poll map and the login map, empty before anything was read', async () => {
     expect(await handlers.get('workspaces:ciPolls')!({})).toEqual({})
     expect(await handlers.get('workspaces:viewerLogins')!({})).toEqual({})
+  })
+})
+
+// One setting, three surfaces: the file, the menu checkbox and every window. The renderer applies
+// only what main echoes back, so a handler that wrote the file and stopped would leave the title
+// bar's button looking dead while the menu item still worked.
+describe('uiState:setSidebarVisible', () => {
+  it('writes the file, ticks the menu item, and echoes the new value to every window', async () => {
+    const read = handlers.get('uiState:sidebarVisible')!
+    const write = handlers.get('uiState:setSidebarVisible')!
+    menuItem.checked = true
+    sentEvents.length = 0
+
+    expect(await read({})).toBe(true)
+
+    await write({}, false)
+    expect(await read({})).toBe(false)
+    expect(menuItem.checked).toBe(false)
+    expect(sentEvents.filter((sent) => sent.channel === 'menu:toggleSidebar')).toEqual([
+      { channel: 'menu:toggleSidebar', args: [false] },
+    ])
+  })
+
+  it('ignores a value that is not a boolean, touching neither the menu nor the windows', async () => {
+    const read = handlers.get('uiState:sidebarVisible')!
+    const write = handlers.get('uiState:setSidebarVisible')!
+    await write({}, false)
+    menuItem.checked = false
+    sentEvents.length = 0
+
+    await write({}, 'hidden')
+
+    expect(await read({})).toBe(false)
+    expect(menuItem.checked).toBe(false)
+    expect(sentEvents).toEqual([])
   })
 })

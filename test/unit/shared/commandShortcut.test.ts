@@ -13,8 +13,8 @@ const MENU_COMBO_KEYS = ['[', ']']
 
 describe('parse / parseShortcut', () => {
   it('parses command plus a letter', () => {
-    const shortcut = parseShortcut('cmd+b')
-    expect(shortcut?.character).toBe('b')
+    const shortcut = parseShortcut('cmd+d')
+    expect(shortcut?.character).toBe('d')
     expect(shortcut?.modifiers).toEqual({ control: false, option: false, shift: false, command: true })
   })
 
@@ -31,7 +31,7 @@ describe('parse / parseShortcut', () => {
   })
 
   it('accepts modifier aliases', () => {
-    expect(parseShortcut('command+b')?.modifiers).toEqual({
+    expect(parseShortcut('command+d')?.modifiers).toEqual({
       control: false,
       option: false,
       shift: false,
@@ -65,7 +65,7 @@ describe('parse / parseShortcut', () => {
 
   it('is case-insensitive and lowercases the key', () => {
     expect(parseShortcut('CMD+SHIFT+B')?.character).toBe('b')
-    expect(parseShortcut('Cmd+B')?.character).toBe('b')
+    expect(parseShortcut('Cmd+D')?.character).toBe('d')
   })
 
   it('ignores surrounding whitespace', () => {
@@ -98,7 +98,7 @@ describe('parse / parseShortcut', () => {
   })
 
   it('rejects the other bare-command system shortcuts', () => {
-    for (const key of ['a', 'c', 'f', 'h', 'm', 'n', 'o', 'p', 'q', 's', 't', 'v', 'w', 'x', 'z', ',']) {
+    for (const key of ['a', 'b', 'c', 'f', 'h', 'm', 'n', 'o', 'p', 'q', 's', 't', 'v', 'w', 'x', 'z', ',']) {
       expect(parseShortcut(`cmd+${key}`), `cmd+${key} should be reserved`).toBeNull()
     }
   })
@@ -110,7 +110,7 @@ describe('parse / parseShortcut', () => {
   })
 
   it('allows an unreserved bare-command letter', () => {
-    expect(parseShortcut('cmd+b')?.character).toBe('b')
+    expect(parseShortcut('cmd+d')?.character).toBe('d')
     expect(parseShortcut('cmd+g')?.character).toBe('g')
   })
 
@@ -165,7 +165,7 @@ describe('parse / parseShortcut', () => {
 
   it('reports reservedKey for every bare-command reserved key', () => {
     const keys = [
-      'a', 'c', 'f', 'h', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 's', 't', 'v', 'w', 'x', 'z', ',', '1', '2', '3',
+      'a', 'b', 'c', 'f', 'h', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 's', 't', 'v', 'w', 'x', 'z', ',', '0', '-', '1', '2', '3',
     ]
     for (const key of keys) {
       expect(parse(`cmd+${key}`), `cmd+${key} should report reservedKey`).toEqual({
@@ -222,19 +222,19 @@ describe('parse / parseShortcut', () => {
 
 describe('display', () => {
   it('orders modifiers ⌃⌥⇧⌘', () => {
-    expect(display(parseShortcut('cmd+b')!)).toBe('⌘B')
+    expect(display(parseShortcut('cmd+d')!)).toBe('⌘D')
     expect(display(parseShortcut('cmd+shift+b')!)).toBe('⇧⌘B')
     expect(display(parseShortcut('ctrl+opt+shift+cmd+b')!)).toBe('⌃⌥⇧⌘B')
   })
 
   it('uppercases the key regardless of input case', () => {
-    expect(display(parseShortcut('cmd+B')!)).toBe('⌘B')
+    expect(display(parseShortcut('cmd+D')!)).toBe('⌘D')
   })
 })
 
 describe('character normalization', () => {
   it('lowercases the character; shift stays in modifiers', () => {
-    expect(parseShortcut('cmd+B')?.character).toBe('b')
+    expect(parseShortcut('cmd+D')?.character).toBe('d')
     expect(parseShortcut('cmd+shift+g')?.character).toBe('g')
   })
 })
@@ -247,36 +247,36 @@ describe('parsedShortcut / shortcutDisplays', () => {
   })
 
   it('resolves parsedShortcut on a WorkspaceCommand', () => {
-    expect(parsedShortcut(command('build', 'cmd+b'))?.character).toBe('b')
+    expect(parsedShortcut(command('build', 'cmd+d'))?.character).toBe('d')
     expect(parsedShortcut(command('build', null))).toBeNull()
     expect(parsedShortcut(command('build', 'nonsense'))).toBeNull()
   })
 
   it('keeps every shortcut when excluding is nil', () => {
     const commands = [
-      command('build', 'cmd+b'),
+      command('build', 'cmd+d'),
       command('test', 'cmd+shift+t'),
       command('run', null),
       command('lint', 'nonsense'),
     ]
-    expect(shortcutDisplays(commands)).toEqual(new Set(['⌘B', '⇧⌘T']))
-    expect(shortcutDisplays(commands, null)).toEqual(new Set(['⌘B', '⇧⌘T']))
+    expect(shortcutDisplays(commands)).toEqual(new Set(['⌘D', '⇧⌘T']))
+    expect(shortcutDisplays(commands, null)).toEqual(new Set(['⌘D', '⇧⌘T']))
   })
 
   it('excludes the edited command', () => {
-    const commands = [command('build', 'cmd+b'), command('test', 'cmd+shift+t')]
+    const commands = [command('build', 'cmd+d'), command('test', 'cmd+shift+t')]
     expect(shortcutDisplays(commands, 0)).toEqual(new Set(['⇧⌘T']))
-    expect(shortcutDisplays(commands, 1)).toEqual(new Set(['⌘B']))
+    expect(shortcutDisplays(commands, 1)).toEqual(new Set(['⌘D']))
   })
 
   it('collapses equivalent shortcuts to one canonical display', () => {
-    const commands = [command('a', 'cmd+b'), command('b', 'CMD+B')]
-    expect(shortcutDisplays(commands)).toEqual(new Set(['⌘B']))
+    const commands = [command('a', 'cmd+d'), command('b', 'CMD+D')]
+    expect(shortcutDisplays(commands)).toEqual(new Set(['⌘D']))
   })
 
   it('excludes nothing for an out-of-range index', () => {
-    const commands = [command('build', 'cmd+b')]
-    expect(shortcutDisplays(commands, 5)).toEqual(new Set(['⌘B']))
-    expect(shortcutDisplays(commands, -1)).toEqual(new Set(['⌘B']))
+    const commands = [command('build', 'cmd+d')]
+    expect(shortcutDisplays(commands, 5)).toEqual(new Set(['⌘D']))
+    expect(shortcutDisplays(commands, -1)).toEqual(new Set(['⌘D']))
   })
 })

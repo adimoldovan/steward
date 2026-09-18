@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { launchApp } from './launchApp.ts'
+import { launchApp, tokenColor } from './launchApp.ts'
 
 test('the app launches and renders the shell', async () => {
   const { window, close } = await launchApp()
@@ -10,7 +10,7 @@ test('the app launches and renders the shell', async () => {
     expect(await window.title()).toBe('StewardX')
 
     const bodyBackground = await window.evaluate(() => getComputedStyle(document.body).backgroundColor)
-    expect(bodyBackground).toBe('rgb(31, 31, 31)')
+    expect(bodyBackground).toBe(await tokenColor(window, '--bg'))
   } finally {
     await close()
   }

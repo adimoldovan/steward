@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
 import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename } from 'node:path'
@@ -10,6 +10,7 @@ import type { SessionKey } from '../shared/session.ts'
 import { applyMutationDetailed, validateMutation } from '../shared/workspaceMutate.ts'
 import { idsToRemove } from '../shared/workspaceMutations.ts'
 import { confirmRemoveWorkspace } from './confirmRemoveWorkspace.ts'
+import { SIDEBAR_MENU_ITEM_ID } from './menu.ts'
 import type { MutateOutcome } from '../shared/workspaceMutate.ts'
 import { expandTilde, type Workspace } from '../shared/workspace.ts'
 import {
@@ -19,6 +20,7 @@ import {
   readCollapsedGroups,
   readColumnRatios,
   readFileTreeVisible,
+  readSidebarVisible,
   readGitRepoIDs,
   readIdleEviction,
   readOpenFiles,
@@ -28,6 +30,7 @@ import {
   readWordWrap,
   readWorkspaces,
   writeCollapsedGroups,
+  writeSidebarVisible,
   writeColumnRatios,
   writeOpenFiles,
   writeMarkdownPreviewRatio,
@@ -474,6 +477,25 @@ export function registerHandlers(
     if (typeof wrap === 'boolean') return writeWordWrap(wrap)
   })
   ipcMain.handle('uiState:fileTreeVisible', () => readFileTreeVisible())
+  ipcMain.handle('uiState:sidebarVisible', () => readSidebarVisible())
+  // The title bar's toggle button, routed through main so the View-menu checkbox, the file on disk
+  // and every window agree on one value — the menu item is the only one of the three that cannot be
+  // read back from the renderer. Main echoes the change on the same channel the menu item sends, so
+  // the renderer applies a click of either in exactly one place.
+  ipcMain.handle('uiState:setSidebarVisible', async (_event, visible: unknown) => {
+    if (typeof visible !== 'boolean') return
+    // The toggle applies whether or not the write lands: a read-only config directory should cost
+    // the setting at the next launch, not the ability to collapse the sidebar in this one.
+    const written = writeSidebarVisible(visible)
+    const item = Menu.getApplicationMenu()?.getMenuItemById(SIDEBAR_MENU_ITEM_ID)
+    if (item !== null && item !== undefined) item.checked = visible
+    for (const window of BrowserWindow.getAllWindows()) window.webContents.send('menu:toggleSidebar', visible)
+    // Reported here rather than left to the renderer, which cannot tell a failed write from an
+    // `invoke` that arrived before main registered the handler and so swallows both.
+    await written.catch((error: unknown) => {
+      dialog.showErrorBox('Update failed', error instanceof Error ? error.message : String(error))
+    })
+  })
   // Both of the per-workspace stores below validate their own payload, so a renderer that sends
   // nonsense writes nothing rather than putting nonsense in the file for the next launch to read.
   ipcMain.handle('uiState:columnRatios', (_event, workspaceID: unknown) =>

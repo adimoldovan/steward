@@ -34,7 +34,9 @@ describe('sidebar.css archived modal actions', () => {
     const secondary = css.indexOf('.archived-row__action--secondary {')
     expect(base).toBeGreaterThan(-1)
     expect(secondary).toBeGreaterThan(base)
-    expect(css.slice(secondary, css.indexOf('}', secondary) + 1)).toContain('background: transparent')
+    const block = css.slice(secondary, css.indexOf('}', secondary) + 1)
+    expect(block).toContain('background: var(--surface)')
+    expect(block).not.toContain('var(--accent)')
   })
 })
 
@@ -125,18 +127,68 @@ describe('sidebar.css worktree creation classes', () => {
 // the markup sets no inline colour, so a class missing here renders an untinted mark.
 describe('sidebar.css pull request marks', () => {
   it.each([
-    ['.sidebar-pr-badge--merged', '--vscode-charts-purple'],
-    ['.sidebar-pr-badge--closed', '--vscode-charts-red'],
-    ['.sidebar-ci-dot--passed', '--vscode-charts-green'],
-    ['.sidebar-ci-dot--running', '--vscode-charts-yellow'],
-    ['.sidebar-ci-dot--failed', '--vscode-charts-red'],
-    ['.sidebar-approval-badge--byViewer', '--vscode-charts-green'],
-    ['.sidebar-approval-badge--ofViewersPullRequest', '--vscode-charts-green'],
+    ['.sidebar-pr-badge--merged', '--hue-purple'],
+    ['.sidebar-pr-badge--closed', '--hue-red'],
+    ['.sidebar-ci-dot--passed', '--hue-green'],
+    ['.sidebar-ci-dot--running', '--hue-yellow'],
+    ['.sidebar-ci-dot--failed', '--hue-red'],
+    ['.sidebar-approval-badge--byViewer', '--hue-green'],
+    ['.sidebar-approval-badge--ofViewersPullRequest', '--hue-green'],
   ])('%s is coloured from %s', (selector, token) => {
     expect(ruleBlock(selector)).toContain(`color: var(${token}`)
   })
 
   it('keeps the PR number readable on a selected row', () => {
     expect(ruleBlock('.sidebar-row--selected .sidebar-pr-number')).toContain('color: inherit')
+  })
+})
+
+// The grid auto-places its four children, so a `display: none` on the sidebar or its resizer moves
+// every later child up a track — which put the panes in the sidebar's own column and emptied the
+// window. A collapse must therefore narrow the tracks and leave the boxes in place.
+describe('sidebar.css collapsed layout', () => {
+  const start = css.indexOf('.app-layout--sidebar-collapsed {')
+  const block = css.slice(start, css.indexOf('}', start) + 1)
+
+  /** Every collapsed-rail selector the file hides, however the rule that hides it is spelled: a
+      lookup for one spelling passes while a comma-joined or separate rule hides the same box. */
+  const hiddenInRail = (): string[] =>
+    [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]*)\{([^}]*)\}/g)]
+      .filter(([, , body]) => /display:\s*none/.test(body!))
+      .flatMap(([, selectors]) => selectors!.split(','))
+      .map((one) => one.trim())
+      .filter((one) => one.includes('--sidebar-collapsed'))
+
+  it('keeps three tracks, with a rail in the first', () => {
+    expect(start).toBeGreaterThan(-1)
+    expect(block).toMatch(/grid-template-columns:\s*\d+px 0 minmax\(0, 1fr\)/)
+  })
+
+  // Against the whole file, not a selector spelled one way: the regression arrives as whatever
+  // selector someone reaches for, and a lookup for one spelling passes while another hides the box.
+  it('takes neither the sidebar nor the resizer out of the grid, however the rule is spelled', () => {
+    const hidden = hiddenInRail().filter((one) => /\.sidebar(-resizer)?$/.test(one))
+
+    expect(hidden).toEqual([])
+  })
+
+  it('shows a workspace initial and hides the text the rail has no room for', () => {
+    const before = css.indexOf('.app-layout--sidebar-collapsed .sidebar-row--workspace::before')
+    expect(before).toBeGreaterThan(-1)
+    expect(css.slice(before, css.indexOf('}', before) + 1)).toContain('content: attr(data-initial)')
+
+    const hides = css.indexOf('.app-layout--sidebar-collapsed .sidebar-name')
+    expect(hides).toBeGreaterThan(-1)
+    expect(css.slice(hides, css.indexOf('}', hides) + 1)).toContain('display: none')
+  })
+
+  // The banner is the only surface a broken `workspaces.json` ever reaches, so a rail that hides it
+  // leaves the app looking like it lost every workspace.
+  it('keeps the config-error banner visible in the rail', () => {
+    const hidesText = hiddenInRail().some((one) => one.endsWith('.sidebar-banner__message'))
+    const hidesBanner = hiddenInRail().some((one) => one.endsWith('.sidebar-banner'))
+
+    expect(hidesText).toBe(true)
+    expect(hidesBanner).toBe(false)
   })
 })

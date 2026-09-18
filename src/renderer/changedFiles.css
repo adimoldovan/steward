@@ -14,10 +14,10 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
-  padding: 0 8px;
-  font-size: 11px;
-  border-bottom: 1px solid var(--vscode-panel-border);
+  height: 30px;
+  padding: 0 10px;
+  font-size: var(--text-sm);
+  border-bottom: 1px solid var(--border);
 }
 
 .changed-files-branch__icon {
@@ -42,15 +42,15 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 
 .changed-files-branch__badge--ahead {
-  color: #89d185;
+  color: var(--hue-green);
 }
 
 .changed-files-branch__badge--behind {
-  color: #4fc1ff;
+  color: var(--hue-blue);
 }
 
 .changed-files-branch__spinner {
@@ -67,24 +67,28 @@
 
 .changed-files-message {
   padding: 12px;
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
   text-align: center;
 }
 
+/* The same heading the sidebar gives a workspace group, so a collapsible section reads the same
+   wherever it appears. */
 .changed-files-section__header {
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
-  padding: 0 8px;
-  font-size: 11px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: var(--text-2xs);
   font-weight: 600;
-  color: var(--vscode-descriptionForeground);
+  letter-spacing: 0.075em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
   cursor: pointer;
 }
 
 .changed-files-section__header:hover {
-  background: var(--vscode-list-hoverBackground);
+  background: var(--fill-hover);
 }
 
 .changed-files-section__chevron {
@@ -98,14 +102,14 @@
 .changed-file-row {
   display: flex;
   align-items: center;
-  height: 22px;
+  height: 24px;
   gap: 6px;
-  padding: 0 8px 0 24px;
+  padding: 0 10px 0 26px;
   cursor: pointer;
 }
 
 .changed-file-row:hover {
-  background: var(--vscode-list-hoverBackground);
+  background: var(--fill-hover);
 }
 
 .changed-file-row--dim {
@@ -117,31 +121,30 @@
   flex: none;
   width: 14px;
   text-align: center;
-  font-family: var(--vscode-editor-font-family);
-  font-size: 11px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
   font-weight: 700;
 }
 
-/* GitFileStatus badge colors (ChangedFileRow.swift): orange/green/red/blue/secondary. Green and blue
-   have no theme token, same reasoning as fileTree.css's copy-done checkmark. */
+/* GitFileStatus badge colors (ChangedFileRow.swift): orange/green/red/blue/secondary. */
 .changed-file-row__badge--modified {
-  color: var(--vscode-list-warningForeground);
+  color: var(--warning);
 }
 
 .changed-file-row__badge--added {
-  color: #89d185;
+  color: var(--hue-green);
 }
 
 .changed-file-row__badge--deleted {
-  color: var(--vscode-errorForeground);
+  color: var(--danger);
 }
 
 .changed-file-row__badge--renamed {
-  color: #4fc1ff;
+  color: var(--hue-blue);
 }
 
 .changed-file-row__badge--untracked {
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
 }
 
 .changed-file-row__main {
@@ -153,15 +156,15 @@
 }
 
 .changed-file-row__name {
-  font-size: 11px;
+  font-size: var(--text-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .changed-file-row__secondary {
-  font-size: 10px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-2xs);
+  color: var(--fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

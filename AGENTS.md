@@ -54,8 +54,15 @@ runs it before every push. Git does not version the hook *path*, so each clone n
 
 ## Rules that do not bend
 
-- **`~/.config/steward/` is read-only.** It is the Swift app's config and the fallback. StewardX
-  writes only under `~/.config/stewardx/`, or `STEWARDX_CONFIG_DIR`.
+- **No literal colour outside `src/renderer/theme.css`**, and no radius, shadow or body type size
+  either. Every one is a token there, and a stylesheet that needs a new shade adds a token rather
+  than a hex code. The three consumers that cannot use `var()` — xterm, Monaco and the markdown
+  preview's frame — read the same tokens back through `themeValue`. `cssBundle.test.ts` enforces the
+  colour rule in both directions: a `var()` on a token nothing defines, and a literal colour in any
+  stylesheet but that one. The rest is convention, and the one standing exception is a glyph size on
+  an icon — a CI dot or a resize grip is sized to the box it sits in, not to the type scale.
+- **All config lives in `~/.config/steward/`, or `STEWARDX_CONFIG_DIR`.** One directory, one
+  `workspaces.json`. There is no second copy and no import step.
 - The Claude hook env var is `STEWARDX_SPACE_ID`, never `STEWARD_SPACE_ID`.
 - `contextIsolation: true`, `nodeIntegration: false`, a typed preload bridge. Not optional: this app
   renders markdown from repositories you clone. No `node:*` import may reach the renderer.

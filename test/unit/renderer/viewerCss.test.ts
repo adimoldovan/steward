@@ -18,8 +18,8 @@ function ruleFor(selector: string): string {
 // they mean. A test asserting the class alone would pass with the rule deleted.
 describe('viewer.css tab strip', () => {
   // FileViewerView.swift:143 — the strip is a fixed 30pt, drawn even with no tabs.
-  it('sets the tab strip height to 30px', () => {
-    expect(ruleFor('.tab-bar')).toContain('height: 30px')
+  it('sets the tab strip height to 34px', () => {
+    expect(ruleFor('.tab-bar')).toContain('height: 34px')
   })
 
   it('draws a preview tab in italic', () => {

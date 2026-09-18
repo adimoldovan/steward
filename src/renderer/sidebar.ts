@@ -52,7 +52,7 @@ import {
   type Workspace,
 } from '../shared/workspace.ts'
 import type { Mutation } from '../shared/workspaceMutate.ts'
-import { REIMPORT_HINT } from '../shared/configFile.ts'
+import { CONFIG_ERROR_HINT } from '../shared/configFile.ts'
 
 /** The sheet builds its own rows from an issue source; the pane's row actions are never reached. */
 const NO_ROW_ACTIONS: IssueRowActions = { openURL: () => {}, copy: () => {}, openInWorktree: () => {} }
@@ -287,12 +287,14 @@ export class SidebarView implements View {
       this.bannerEl = null
     }
     if (message === null) return
+    // The title carries the whole message because the collapsed rail has room for the warning
+    // glyph alone, and this banner is the only surface a config error ever reaches.
     this.bannerEl = h(
       'div',
-      { class: 'sidebar-banner' },
+      { class: 'sidebar-banner', title: hint ? `${message}\n\n${CONFIG_ERROR_HINT}` : message },
       h('i', { class: 'codicon codicon-warning' }),
-      h('span', {}, message),
-      hint ? h('span', { class: 'sidebar-banner__hint' }, REIMPORT_HINT) : null,
+      h('span', { class: 'sidebar-banner__message' }, message),
+      hint ? h('span', { class: 'sidebar-banner__hint' }, CONFIG_ERROR_HINT) : null,
     )
     this.el.insertBefore(this.bannerEl, this.listEl)
   }

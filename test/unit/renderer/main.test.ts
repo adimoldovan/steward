@@ -114,6 +114,8 @@ function stubApi(ws: Workspace): StewardXApi {
       wordWrap: () => new Promise<boolean>(() => {}),
       setWordWrap: () => Promise.resolve(),
       fileTreeVisible: () => Promise.resolve(false),
+      sidebarVisible: () => Promise.resolve(true),
+      setSidebarVisible: () => Promise.resolve(),
       columnRatios: () => Promise.resolve(null),
       setColumnRatios: () => {},
       openFiles: () => Promise.resolve(null),

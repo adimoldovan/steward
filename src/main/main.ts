@@ -4,18 +4,18 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { ActiveSetRecorder, readActiveSet, restoreAtLaunch, saveActiveSet } from './activeWorkspaces.ts'
 import {
-  ensureStewardXConfig,
   readFileTreeVisible,
+  readSidebarVisible,
   readWordWrap,
   readWorkspaces,
   writeFileTreeVisible,
+  writeSidebarVisible,
   writeWordWrap,
 } from './configStore.ts'
 import { configDir } from './paths.ts'
 import { registerHandlers, workspaceRoot } from './ipc.ts'
 import { menuTemplate } from './menu.ts'
 import { addWorkspace } from './addWorkspace.ts'
-import { reimportFromSteward } from './reimportFromSteward.ts'
 import { guardBrowserSession, guardEmbedder } from './browserGuard.ts'
 import { BROWSER_PARTITION } from '../shared/browserAddress.ts'
 import { MARKDOWN_SCHEME } from '../shared/markdownResourceURL.ts'
@@ -30,8 +30,8 @@ const here = __dirname
 const isDev = !app.isPackaged
 
 /**
- * Every startup-time async action fired from the menu (the two persisted toggles, re-import,
- * add workspace) floats otherwise — an unhandled rejection in the main process with nothing to
+ * Every startup-time async action fired from the menu (the three persisted toggles, add
+ * workspace) floats otherwise — an unhandled rejection in the main process with nothing to
  * show for it. One `.catch` handler shared by all of them, rather than one repeated at each site.
  */
 function reportStartupFailure(dialog: Pick<Dialog, 'showErrorBox'>, label: string): (error: unknown) => void {
@@ -127,7 +127,6 @@ function restoreActiveWorkspaces(): void {
 protocol.registerSchemesAsPrivileged([{ scheme: MARKDOWN_SCHEME, privileges: { standard: true, secure: true } }])
 
 void app.whenReady().then(async () => {
-  await ensureStewardXConfig()
   // A packaged app takes its icon from the bundle; an unpackaged one shows Electron's own, so the
   // Dock is told about `assets/icon.png` (`out/main` → `stewardx`). Phase 11 ships `icon.icns`.
   if (isDev) app.dock?.setIcon(join(here, '..', '..', 'assets', 'icon.png'))
@@ -139,7 +138,11 @@ void app.whenReady().then(async () => {
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
     callback({ cancel: !allowsRequest(details.resourceType, details.url) })
   })
-  const [fileTreeVisible, wordWrap] = await Promise.all([readFileTreeVisible(), readWordWrap()])
+  const [sidebarVisible, fileTreeVisible, wordWrap] = await Promise.all([
+    readSidebarVisible(),
+    readFileTreeVisible(),
+    readWordWrap(),
+  ])
   // The window the item was clicked in, or any window there is. `getFocusedWindow()` alone is
   // null while the window is minimised — its menu bar still fires ⌃⌘] and ⌘2 — so the shortcuts
   // did nothing at all until the window was restored.
@@ -147,8 +150,11 @@ void app.whenReady().then(async () => {
     Menu.buildFromTemplate(
       menuTemplate(
         (channel, clickedIn, checked) => {
-          // The two toggles are persisted here rather than in the renderer: the menu item is the
+          // The toggles are persisted here rather than in the renderer: the menu item is the
           // one that already knows the new value, and a renderer round trip could only lose it.
+          if (channel === 'menu:toggleSidebar') {
+            void writeSidebarVisible(checked).catch(reportStartupFailure(dialog, 'Update failed'))
+          }
           if (channel === 'menu:toggleFileTree') {
             void writeFileTreeVisible(checked).catch(reportStartupFailure(dialog, 'Update failed'))
           }
@@ -157,13 +163,6 @@ void app.whenReady().then(async () => {
           }
           const target = clickedIn instanceof BrowserWindow ? clickedIn : BrowserWindow.getAllWindows()[0]
           // Handled entirely here: unlike the toggles above, the renderer has nothing to apply.
-          // `reimportFromSteward` reports every failure it recognizes with its own dialog; the
-          // catch here is only for `showMessageBox` itself rejecting, or an unexpected throw —
-          // otherwise the failure would be a silent unhandled rejection in the main process.
-          if (channel === 'menu:reimportFromSteward') {
-            void reimportFromSteward(dialog, target).catch(reportStartupFailure(dialog, 'Re-import failed'))
-            return
-          }
           if (channel === 'menu:restart') {
             quitGuard.restart()
             return
@@ -176,7 +175,7 @@ void app.whenReady().then(async () => {
           }
           if (target !== undefined && !target.isDestroyed()) target.webContents.send(channel, checked)
         },
-        { fileTreeVisible, wordWrap },
+        { sidebarVisible, fileTreeVisible, wordWrap },
       ),
     ),
   )

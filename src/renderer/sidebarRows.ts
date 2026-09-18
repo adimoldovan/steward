@@ -68,6 +68,7 @@ export function groupHeaderRow(
     'div',
     {
       class: 'sidebar-row sidebar-row--group',
+      title: `${item.name} (${item.count})`,
       role: 'button',
       tabindex: 0,
       'aria-expanded': String(!options.collapsed),
@@ -133,6 +134,9 @@ export function workspaceRow(
     'div',
     {
       class: `sidebar-row sidebar-row--workspace${options.selected ? ' sidebar-row--selected' : ''}`,
+      // What the collapsed rail shows in place of the name; a worktree shows its icon instead.
+      'data-initial': [...item.workspace.name.trim()].at(0)?.toUpperCase() ?? '•',
+      title: item.workspace.name,
       draggable: options.draggable,
       role: 'button',
       tabindex: 0,
@@ -263,6 +267,7 @@ export function worktreeRow(
     'div',
     {
       class: `sidebar-row sidebar-row--worktree${options.selected ? ' sidebar-row--selected' : ''}`,
+      title: labels.primary,
       role: 'button',
       tabindex: 0,
       onClick: options.onSelect,

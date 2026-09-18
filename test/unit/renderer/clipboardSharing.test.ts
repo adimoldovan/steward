@@ -99,6 +99,8 @@ function baseApi(): StewardXApi {
       wordWrap: () => Promise.resolve(false),
       setWordWrap: () => Promise.resolve(),
       fileTreeVisible: () => Promise.resolve(true),
+      sidebarVisible: () => Promise.resolve(true),
+      setSidebarVisible: () => Promise.resolve(),
       columnRatios: () => Promise.resolve(null),
       setColumnRatios: () => {},
       openFiles: () => Promise.resolve(null),

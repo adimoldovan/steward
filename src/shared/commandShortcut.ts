@@ -42,7 +42,7 @@ const MODIFIER_TOKENS = new Map<string, keyof Modifiers>([
 // `CommandShortcut.swift:124-125` — checked only when the modifier set is command and nothing
 // else (R33).
 const BARE_COMMAND_RESERVED_KEYS = new Set([
-  'a', 'c', 'f', 'h', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 's', 't', 'v', 'w', 'x', 'z', ',', '1', '2', '3',
+  'a', 'b', 'c', 'f', 'h', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 's', 't', 'v', 'w', 'x', 'z', ',', '0', '-', '1', '2', '3',
 ])
 
 // Previous / Next Workspace (⌃⌘[ / ⌃⌘], survey §4 fact 15) — the menu combos from

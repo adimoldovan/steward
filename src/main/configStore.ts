@@ -11,7 +11,7 @@ import { clampSidebarWidth, SIDEBAR_DEFAULT_PX } from '../shared/sidebarWidth.ts
 import type { MutateOutcome, MutationResult } from '../shared/workspaceMutate.ts'
 import type { Workspace } from '../shared/workspace.ts'
 import { expandTilde, isArchived } from '../shared/workspace.ts'
-import { configDir, stewardConfigDir } from './paths.ts'
+import { configDir } from './paths.ts'
 import { SerialQueue } from './serialQueue.ts'
 
 const WORKSPACES_FILE = 'workspaces.json'
@@ -24,6 +24,7 @@ const WORD_WRAP_FILE = 'word-wrap.json'
 /** `@AppStorage("editorWrapLines")`, whose default is `false` (survey-viewer §2). */
 const DEFAULT_WORD_WRAP = false
 const FILE_TREE_VISIBLE_FILE = 'file-tree-visible.json'
+const SIDEBAR_VISIBLE_FILE = 'sidebar-visible.json'
 const LAYOUT_FILE = 'layout.json'
 const OPEN_FILES_FILE = 'open-files.json'
 
@@ -36,7 +37,7 @@ async function isGitRepo(expandedPath: string): Promise<boolean> {
   }
 }
 
-/** Reads StewardX's own `workspaces.json`, forked from Steward's copy by `ensureStewardXConfig`. */
+/** Reads `workspaces.json` out of the config directory (`paths.ts`). */
 export async function readWorkspaces(): Promise<ReadResult> {
   const path = join(configDir(), WORKSPACES_FILE)
   let text: string
@@ -65,43 +66,12 @@ export async function readIdleEviction(): Promise<IdleEvictionConfig> {
   }
 }
 
-export type EnsureStewardXConfigResult = 'copied' | 'kept' | 'no-source' | { error: string }
-
-/** Rejects on anything but ENOENT, so an unreadable source is never reported as "never ran Steward". */
-async function pathExists(path: string): Promise<boolean> {
-  try {
-    await stat(path)
-    return true
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
-    throw error
-  }
-}
-
-/** Forks Steward's `workspaces.json` into StewardX's own config dir on first launch. */
 /**
  * Every write of `workspaces.json` runs here, one at a time. Two mutations that overlap would each
  * read the same list and the second write would discard the first — a lost update with nothing to
  * report it. `gitQueue` exists for the same reason one level over, at `.git/index.lock`.
  */
 const configQueue = new SerialQueue()
-
-export async function ensureStewardXConfig(options?: { overwrite?: boolean }): Promise<EnsureStewardXConfigResult> {
-  const sourcePath = join(stewardConfigDir(), WORKSPACES_FILE)
-  let bytes: Buffer
-  try {
-    if (!options?.overwrite && (await pathExists(join(configDir(), WORKSPACES_FILE)))) return 'kept'
-    if (!(await pathExists(sourcePath))) return 'no-source'
-    bytes = await readFile(sourcePath)
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) }
-  }
-
-  // Through the atomic write, so a crash mid-copy cannot leave a truncated file that the next
-  // launch reads as "already forked" and then refuses to parse.
-  const written = await configQueue.run(() => atomicWriteWorkspacesFile(bytes))
-  return written.ok ? 'copied' : { error: written.error }
-}
 
 const changeListeners = new Set<() => void>()
 
@@ -126,9 +96,9 @@ function notifyConfigChanged(): void {
  * (survey-store §3): the temp file lives beside the target so the rename stays on one
  * filesystem. A failed write leaves the target untouched and cleans up its own temp file.
  *
- * The one real writer of `workspaces.json` (`writeWorkspacesUnqueued` and `ensureStewardXConfig`'s
- * copy both land here), so the change notification lives on its success path rather than at either
- * caller — the same argument P5-R6 makes for the IPC broadcast living at the writer.
+ * Every write of `workspaces.json` lands here, so the change notification lives on its success path
+ * rather than at the caller — the same argument P5-R6 makes for the IPC broadcast living at the
+ * writer.
  */
 async function atomicWriteWorkspacesFile(
   contents: string | Buffer,
@@ -303,39 +273,40 @@ export async function writeSidebarWidth(px: number): Promise<void> {
 export const readMarkdownPreviewRatio = (): Promise<number> => readRatio(MARKDOWN_PREVIEW_RATIO_FILE)
 export const writeMarkdownPreviewRatio = (ratio: number): Promise<void> => writeRatio(MARKDOWN_PREVIEW_RATIO_FILE, ratio)
 
-/** App-wide, like Steward's: one setting for the editor, not one per workspace or per file. */
-export async function readWordWrap(): Promise<boolean> {
+/** Every View-menu checkbox is one boolean in one file, and a broken file reads as the default. */
+async function readFlag(file: string, fallback: boolean): Promise<boolean> {
   try {
-    const text = await readFile(join(configDir(), WORD_WRAP_FILE), 'utf8')
-    const parsed: unknown = JSON.parse(text)
-    return typeof parsed === 'boolean' ? parsed : DEFAULT_WORD_WRAP
+    const parsed: unknown = JSON.parse(await readFile(join(configDir(), file), 'utf8'))
+    return typeof parsed === 'boolean' ? parsed : fallback
   } catch {
-    return DEFAULT_WORD_WRAP
+    return fallback
   }
 }
 
-export async function writeWordWrap(wrap: boolean): Promise<void> {
-  const dir = configDir()
-  await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, WORD_WRAP_FILE), JSON.stringify(wrap), 'utf8')
+/** Serialized for the same reason `writeRatio` is: the sidebar flag has two writers — the menu item
+    and the title bar's button — and two overlapping `writeFile`s on one file can interleave. */
+const flagQueue = new SerialQueue()
+
+async function writeFlag(file: string, value: boolean): Promise<void> {
+  await flagQueue.run(async () => {
+    const dir = configDir()
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, file), JSON.stringify(value), 'utf8')
+  })
 }
+
+/** App-wide, like Steward's: one setting for the editor, not one per workspace or per file. */
+export const readWordWrap = (): Promise<boolean> => readFlag(WORD_WRAP_FILE, DEFAULT_WORD_WRAP)
+export const writeWordWrap = (wrap: boolean): Promise<void> => writeFlag(WORD_WRAP_FILE, wrap)
 
 /** The left column's visibility: app-wide, not per workspace, and shown until it is hidden. */
-export async function readFileTreeVisible(): Promise<boolean> {
-  try {
-    const text = await readFile(join(configDir(), FILE_TREE_VISIBLE_FILE), 'utf8')
-    const parsed: unknown = JSON.parse(text)
-    return typeof parsed === 'boolean' ? parsed : true
-  } catch {
-    return true
-  }
-}
+export const readFileTreeVisible = (): Promise<boolean> => readFlag(FILE_TREE_VISIBLE_FILE, true)
+export const writeFileTreeVisible = (visible: boolean): Promise<void> => writeFlag(FILE_TREE_VISIBLE_FILE, visible)
 
-export async function writeFileTreeVisible(visible: boolean): Promise<void> {
-  const dir = configDir()
-  await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, FILE_TREE_VISIBLE_FILE), JSON.stringify(visible), 'utf8')
-}
+/** The workspace list's visibility, on the same terms. Its width is remembered separately, so a
+    sidebar that comes back comes back the size it was. */
+export const readSidebarVisible = (): Promise<boolean> => readFlag(SIDEBAR_VISIBLE_FILE, true)
+export const writeSidebarVisible = (visible: boolean): Promise<void> => writeFlag(SIDEBAR_VISIBLE_FILE, visible)
 
 /**
  * A record keyed by workspace id. Steward kept both of these in `UserDefaults`, whose flush timing

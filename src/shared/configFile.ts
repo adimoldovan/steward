@@ -10,7 +10,7 @@ import type { Workspace } from './workspace.ts'
  * is defined once: two copies of one sentence drift, and the user is meant to recognize the second
  * showing from the first.
  */
-export const REIMPORT_HINT = 'Fix ~/.config/stewardx/workspaces.json, or use File ▸ Re-import from Steward.'
+export const CONFIG_ERROR_HINT = 'Fix ~/.config/steward/workspaces.json — the app will pick it up.'
 
 /**
  * `WorkStatus`'s Codable raw values (`Steward/Models/Workspace.swift:493-496`) — Steward's own

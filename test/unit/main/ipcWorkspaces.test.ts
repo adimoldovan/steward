@@ -61,21 +61,17 @@ function fakeSpawn(): SpawnPty {
 }
 
 let home: string
-let stewardDir: string
-let stewardxDir: string
+let configDir: string
 let originalHome: string | undefined
 
 beforeEach(async () => {
   vi.resetModules()
   originalHome = process.env.HOME
   home = await mkdtemp(join(tmpdir(), 'stewardx-ipc-workspaces-home-'))
-  stewardDir = join(home, 'steward-config')
-  stewardxDir = join(home, 'stewardx-config')
-  await mkdir(stewardDir, { recursive: true })
-  await mkdir(stewardxDir, { recursive: true })
+  configDir = join(home, 'config')
+  await mkdir(configDir, { recursive: true })
   process.env.HOME = home
-  process.env.STEWARDX_STEWARD_CONFIG_DIR = stewardDir
-  process.env.STEWARDX_CONFIG_DIR = stewardxDir
+  process.env.STEWARDX_CONFIG_DIR = configDir
   handlers.clear()
   windows.length = 0
   dialog.showMessageBox.mockReset()
@@ -91,13 +87,12 @@ afterEach(async () => {
   vi.restoreAllMocks()
   if (originalHome === undefined) delete process.env.HOME
   else process.env.HOME = originalHome
-  delete process.env.STEWARDX_STEWARD_CONFIG_DIR
   delete process.env.STEWARDX_CONFIG_DIR
   await rm(home, { recursive: true, force: true })
 })
 
 function workspacesFile(): string {
-  return join(stewardxDir, 'workspaces.json')
+  return join(configDir, 'workspaces.json')
 }
 
 async function writeWorkspacesFile(workspaces: unknown[]): Promise<void> {
@@ -348,13 +343,13 @@ describe('session eviction after setWorkspaceSettings', () => {
     // A read-only config dir: the initial read (inside `mutateWorkspacesDetailed`) still succeeds,
     // but `atomicWriteWorkspacesFile`'s temp file can't be created — a `written.ok === false`, not
     // the earlier `current.ok === false` the malformed-file tests above already cover.
-    await chmod(stewardxDir, 0o555)
+    await chmod(configDir, 0o555)
     const outcome = await mutate({
       op: 'setWorkspaceSettings',
       id: 'a',
       settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
     })
-    await chmod(stewardxDir, 0o755)
+    await chmod(configDir, 0o755)
 
     expect(outcome.outcome).toBe('failed')
     expect(recordedPtys.every((pty) => !pty.killed)).toBe(true)
@@ -470,25 +465,19 @@ describe('config:changed broadcast', () => {
     expect(open.webContents.send).toHaveBeenCalledTimes(2)
   })
 
-  // P5-R6: the broadcast belongs to the writer, not to the mutate handler. Task 7 adds three more
-  // writers, and a broadcast wired at a call site leaves every one of them silently stale. Nothing
-  // above catches that: move the broadcast into the handler and every other case here stays green.
-  it('broadcasts for a write that did not come through the mutate handler', async () => {
-    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
-    await writeFile(
-      join(stewardDir, 'workspaces.json'),
-      JSON.stringify({ workspaces: [{ id: 'a', name: 'Alpha (Steward)', path: '/a' }] }, null, 2),
-    )
-    const open = fakeWindow()
-    windows.push(open)
-
-    // `ensureStewardXConfig` re-forking over an existing file (`overwrite: true`) is a real writer
-    // distinct from the mutate handler — it goes straight through `atomicWriteWorkspacesFile`, with
-    // no `mutateWorkspacesDetailed` in between.
-    const { ensureStewardXConfig } = await import('../../../src/main/configStore.ts')
-    expect(await ensureStewardXConfig({ overwrite: true })).toBe('copied')
-
-    expect(open.webContents.send).toHaveBeenCalledWith('config:changed')
+  // P5-R6: the broadcast belongs to the writer, not to the mutate handler — a broadcast wired at a
+  // call site leaves every future writer silently stale. Every writer now reaches the file through
+  // the mutate handler, so no runtime case can tell the two placements apart; this reads the source
+  // instead, and reddens the moment the notification moves out to a caller.
+  it('notifies from the writer itself, not from a call site', async () => {
+    const source = await readFile(join(import.meta.dirname, '..', '..', '..', 'src', 'main', 'configStore.ts'), 'utf8')
+    const writer = source.slice(source.indexOf('async function atomicWriteWorkspacesFile('))
+    const body = writer.slice(0, writer.indexOf('\n}\n'))
+    // A statement of its own, not the substring: commenting the call out or burying it in the
+    // `catch` would leave the text in place and the notification dead.
+    expect(body).toMatch(/^\s*(await\s+)?notifyConfigChanged\(\)/m)
+    // And on the success path: the failure path returns before it.
+    expect(body.indexOf('notifyConfigChanged()')).toBeGreaterThan(body.indexOf('return { ok: false'))
   })
 })
 
@@ -606,7 +595,7 @@ describe('removal', () => {
   }
 
   async function seedSidecar(id: string): Promise<string> {
-    const dir = join(stewardxDir, 'claude-sessions', id)
+    const dir = join(configDir, 'claude-sessions', id)
     await mkdir(dir, { recursive: true })
     await writeFile(join(dir, 'live-session'), 'session-id')
     return dir
@@ -646,9 +635,9 @@ describe('removal', () => {
     const space = await seedSidecar('a')
 
     dialog.showMessageBox.mockResolvedValue({ response: 0 })
-    await chmod(stewardxDir, 0o555)
+    await chmod(configDir, 0o555)
     const outcome = await removeWorkspace('a')
-    await chmod(stewardxDir, 0o755)
+    await chmod(configDir, 0o755)
 
     expect(outcome.outcome).toBe('failed')
     expect(recordedPtys.every((pty) => !pty.killed)).toBe(true)

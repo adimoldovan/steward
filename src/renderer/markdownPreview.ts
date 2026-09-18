@@ -18,36 +18,55 @@ export const FRAME_CSP =
   `default-src 'none'; script-src 'none'; img-src https: ${MARKDOWN_SCHEME}:; style-src 'unsafe-inline'; ` +
   `base-uri 'none'; form-action 'none'`
 
+/**
+ * The frame is its own document, so it inherits nothing from the app's stylesheet: every token the
+ * preview uses is copied across at build time and the sheet below then reads them like any other.
+ * The fallbacks are what the app's own theme sets, for a shell built before the stylesheet applies.
+ */
+export const FRAME_TOKENS: ReadonlyArray<readonly [string, string]> = [
+  ['--bg', '#151110'],
+  ['--fg', '#eae8e6'],
+  ['--fg-muted', '#a8a5a3'],
+  ['--bg-elevated', '#201e1c'],
+  ['--surface', '#2a2827'],
+  ['--border', '#2a2827'],
+  ['--link', '#61afef'],
+  ['--radius-sm', '6px'],
+  ['--text-md', '15px'],
+  ['--font-ui', 'ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", sans-serif'],
+  ['--font-mono', '"SF Mono", ui-monospace, Menlo, Monaco, "Courier New", monospace'],
+]
+
 /** The frame's document: the policy first, so it governs everything after it, then the stylesheet, and no body content. */
 export function markdownPreviewShell(): string {
-  const background = themeValue('--vscode-editor-background') ?? '#1f1f1f'
-  const foreground = themeValue('--vscode-editor-foreground') ?? '#cccccc'
-  const font = themeValue('--vscode-font-family') ?? '-apple-system, BlinkMacSystemFont, sans-serif'
-  const mono = themeValue('--vscode-editor-font-family') ?? 'ui-monospace, Menlo, monospace'
+  const tokens = FRAME_TOKENS.map(([name, fallback]) => `  ${name}: ${themeValue(name) ?? fallback};`).join('\n')
   return `<!DOCTYPE html>
 <html>
 <head>
 <meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}">
 <style>
-:root { color-scheme: dark; }
+:root {
+  color-scheme: dark;
+${tokens}
+}
 body {
   margin: 0;
-  padding: 16px;
-  background: ${background};
-  color: ${foreground};
-  font: 16px/1.55 ${font};
+  padding: 24px;
+  background: var(--bg);
+  color: var(--fg);
+  font: var(--text-md)/1.6 var(--font-ui);
   user-select: text;
   overflow-wrap: break-word;
 }
-a { color: #4493f8; text-decoration: none; }
+a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; }
-h1, h2, h3, h4, h5, h6 { margin: 24px 0 16px; font-weight: 600; line-height: 1.25; }
-h1 { font-size: 2em; padding-bottom: .3em; border-bottom: 1px solid #3d444d; }
-h2 { font-size: 1.5em; padding-bottom: .3em; border-bottom: 1px solid #3d444d; }
-h3 { font-size: 1.25em; }
+h1, h2, h3, h4, h5, h6 { margin: 28px 0 14px; font-weight: 600; line-height: 1.25; }
+h1 { font-size: 1.9em; padding-bottom: .3em; border-bottom: 1px solid var(--border); }
+h2 { font-size: 1.45em; padding-bottom: .3em; border-bottom: 1px solid var(--border); }
+h3 { font-size: 1.2em; }
 h4 { font-size: 1em; }
 h5 { font-size: .875em; }
-h6 { font-size: .85em; color: #9198a1; }
+h6 { font-size: .85em; color: var(--fg-muted); }
 :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
 p, blockquote, ul, ol, dl, table, pre, details { margin: 0 0 16px; }
 ul, ol { padding-left: 2em; }
@@ -55,38 +74,38 @@ li + li { margin-top: .25em; }
 li > ul, li > ol { margin: .25em 0 0; }
 .task-list-item { list-style: none; }
 .task-list-item-checkbox { margin: 0 .4em .25em -1.4em; }
-blockquote { padding: 0 1em; color: #9198a1; border-left: .25em solid #3d444d; }
-hr { height: .25em; margin: 24px 0; background: #3d444d; border: 0; }
+blockquote { padding: 0 1em; color: var(--fg-muted); border-left: .25em solid var(--border); }
+hr { height: 1px; margin: 28px 0; background: var(--border); border: 0; }
 hr.footnotes-sep { display: none; }
 code, tt {
   padding: .2em .4em;
   margin: 0;
   font-size: 85%;
-  background: #656c7633;
-  border-radius: 6px;
-  font-family: ${mono};
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
 }
 pre {
   padding: 16px;
   overflow: auto;
   font-size: 85%;
   line-height: 1.45;
-  background: #151b23;
-  border: 1px solid #3d444d;
-  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
 }
 pre > code { padding: 0; margin: 0; font-size: 100%; background: transparent; border-radius: 0; }
 table { border-spacing: 0; border-collapse: collapse; display: block; width: max-content; max-width: 100%; overflow: auto; }
-th, td { padding: 6px 13px; border: 1px solid #3d444d; }
+th, td { padding: 6px 13px; border: 1px solid var(--border); }
 th { font-weight: 600; }
-tr:nth-child(2n) { background: #151b23; }
+tr:nth-child(2n) { background: var(--bg-elevated); }
 img { max-width: 100%; box-sizing: border-box; background: transparent; }
 summary { cursor: default; font-weight: 600; }
 kbd {
   display: inline-block; padding: 3px 5px; font-size: 11px; line-height: 10px;
-  color: #f0f6fc; background: #212830; border: 1px solid #3d444d; border-radius: 6px;
+  color: var(--fg); background: var(--bg-elevated); border: 1px solid var(--surface); border-radius: var(--radius-sm);
 }
-.footnotes { font-size: .85em; color: #9198a1; border-top: 1px solid #3d444d; padding-top: 16px; }
+.footnotes { font-size: .85em; color: var(--fg-muted); border-top: 1px solid var(--border); padding-top: 16px; }
 </style>
 </head>
 <body></body></html>`

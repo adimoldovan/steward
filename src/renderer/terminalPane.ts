@@ -5,6 +5,33 @@ import { copyToClipboard as defaultCopyToClipboard } from './clipboard.ts'
 import { h, themeValue, type View } from './dom.ts'
 import type { SessionKey } from '../shared/session.ts'
 
+/** xterm's palette, read back out of the theme — all sixteen slots, none left to chance. */
+function terminalTheme(): NonNullable<ConstructorParameters<typeof Terminal>[0]>['theme'] {
+  return {
+    background: themeValue('--bg'),
+    foreground: themeValue('--fg'),
+    cursor: themeValue('--accent'),
+    cursorAccent: themeValue('--bg'),
+    selectionBackground: themeValue('--selection'),
+    black: themeValue('--term-black'),
+    red: themeValue('--term-red'),
+    green: themeValue('--term-green'),
+    yellow: themeValue('--term-yellow'),
+    blue: themeValue('--term-blue'),
+    magenta: themeValue('--term-magenta'),
+    cyan: themeValue('--term-cyan'),
+    white: themeValue('--term-white'),
+    brightBlack: themeValue('--term-bright-black'),
+    brightRed: themeValue('--term-bright-red'),
+    brightGreen: themeValue('--term-bright-green'),
+    brightYellow: themeValue('--term-bright-yellow'),
+    brightBlue: themeValue('--term-bright-blue'),
+    brightMagenta: themeValue('--term-bright-magenta'),
+    brightCyan: themeValue('--term-bright-cyan'),
+    brightWhite: themeValue('--term-bright-white'),
+  }
+}
+
 const EXIT_NOTICE = '\r\n[process exited — press ⏎ to restart]\r\n'
 /** ESC then CR. */
 const SHIFT_RETURN = '\x1b\r'
@@ -35,14 +62,10 @@ export class TerminalPaneView implements View {
       // refusing mouse reporting outright (`allowMouseReporting = false`, README); this keeps
       // mouse reporting and gives the reader ⌥-drag as the way past it.
       macOptionClickForcesSelection: true,
-      fontFamily: themeValue('--vscode-editor-font-family'),
+      fontFamily: themeValue('--font-mono'),
       // xterm's own default is 15px. This matches the Monaco editor beside it.
       fontSize: 12,
-      theme: {
-        background: themeValue('--vscode-terminal-background'),
-        foreground: themeValue('--vscode-terminal-foreground'),
-        cursor: themeValue('--vscode-terminal-foreground'),
-      },
+      theme: terminalTheme(),
     })
     this.term.loadAddon(this.fit)
     this.term.onData(this.onInput)

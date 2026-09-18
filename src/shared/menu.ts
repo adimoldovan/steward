@@ -10,11 +10,11 @@ export type MenuChannel =
   | 'menu:focusShell'
   | 'menu:save'
   | 'menu:closeTab'
+  | 'menu:toggleSidebar'
   | 'menu:toggleFileTree'
   | 'menu:toggleWordWrap'
   | 'menu:addWorkspace'
   | 'menu:openSettings'
-  | 'menu:reimportFromSteward'
   | 'menu:showArchived'
   | 'menu:restart'
   /** Not a menu item: main forwards ⌘L from a browser guest, which would otherwise swallow it. */

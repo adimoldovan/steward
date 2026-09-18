@@ -25,7 +25,7 @@
   flex: 1;
   align-items: center;
   justify-content: center;
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
 }
 
 .splitter {
@@ -45,7 +45,7 @@
    middle of it — the same thin look as `.sidebar-resizer`, which hides its whole grab area. */
 .splitter__divider {
   background-color: transparent;
-  background-image: linear-gradient(var(--vscode-panel-border), var(--vscode-panel-border));
+  background-image: linear-gradient(var(--border), var(--border));
   background-position: center;
   background-repeat: no-repeat;
   background-size: 100% 1px;
@@ -53,7 +53,7 @@
 }
 
 .splitter__divider:hover {
-  background-image: linear-gradient(var(--vscode-focusBorder), var(--vscode-focusBorder));
+  background-image: linear-gradient(var(--accent), var(--accent));
 }
 
 /* The only difference between the two axes: which way the divider is dragged, and which way its
@@ -65,13 +65,13 @@
 }
 
 .terminal-pane {
-  background: var(--vscode-terminal-background);
-  padding: 4px 0 0 6px;
+  background: var(--bg);
+  padding: 6px 0 0 10px;
 }
 
 /* Inset, so the ring does not resize the pane it draws around and force xterm to re-fit. */
 .terminal-pane:focus-within {
-  outline: 2px solid var(--vscode-focusBorder);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
@@ -95,10 +95,10 @@
   flex: 0 0 auto;
   align-items: center;
   gap: 8px;
-  height: 32px;
-  padding: 0 8px;
-  border-bottom: 1px solid var(--vscode-panel-border);
-  background: var(--vscode-sideBar-background);
+  height: 34px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sidebar);
 }
 
 .command-bar__scroll {
@@ -116,44 +116,34 @@
 }
 
 .command-bar__empty {
-  font-size: 12px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
   white-space: nowrap;
 }
 
-.command-bar__command {
-  flex-shrink: 0;
-  padding: 3px 8px;
-  font-size: 12px;
-  white-space: nowrap;
-  color: var(--vscode-foreground);
-  background: transparent;
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 3px;
-  cursor: pointer;
-}
-
-.command-bar__command:hover {
-  background: var(--vscode-list-hoverBackground);
-}
-
+/* Two buttons with one look: a workspace's own commands, and the "+" that adds another. */
+.command-bar__command,
 .command-bar__add {
   flex-shrink: 0;
-  padding: 3px 8px;
-  font-size: 12px;
-  color: var(--vscode-foreground);
-  background: transparent;
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 3px;
+  padding: 3px 10px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
+.command-bar__command:hover,
 .command-bar__add:hover {
-  background: var(--vscode-list-hoverBackground);
+  background: color-mix(in oklab, var(--fg) 16%, transparent);
 }
 
-.command-bar__add:disabled {
+.command-bar__add:disabled,
+.command-bar__add:disabled:hover {
   opacity: 0.4;
   cursor: default;
-  background: transparent;
+  background: var(--surface);
 }

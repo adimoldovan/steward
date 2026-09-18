@@ -57,8 +57,7 @@ vi.mock('../../../src/main/gitNetwork.ts', () => ({
 const { registerHandlers } = await import('../../../src/main/ipc.ts')
 
 let home: string
-let stewardDir: string
-let stewardxDir: string
+let configDir: string
 let originalHome: string | undefined
 
 function git(args: string[], cwd: string): void {
@@ -76,19 +75,16 @@ async function makeRepo(dir: string): Promise<void> {
 }
 
 async function writeWorkspaces(workspaces: Array<{ id: string; name: string; path: string }>): Promise<void> {
-  await writeFile(join(stewardxDir, 'workspaces.json'), JSON.stringify({ workspaces }))
+  await writeFile(join(configDir, 'workspaces.json'), JSON.stringify({ workspaces }))
 }
 
 beforeEach(async () => {
   originalHome = process.env.HOME
   home = await mkdtemp(join(tmpdir(), 'stewardx-ipc-queue-home-'))
-  stewardDir = join(home, 'steward-config')
-  stewardxDir = join(home, 'stewardx-config')
-  await mkdir(stewardDir, { recursive: true })
-  await mkdir(stewardxDir, { recursive: true })
+  configDir = join(home, 'config')
+  await mkdir(configDir, { recursive: true })
   process.env.HOME = home
-  process.env.STEWARDX_STEWARD_CONFIG_DIR = stewardDir
-  process.env.STEWARDX_CONFIG_DIR = stewardxDir
+  process.env.STEWARDX_CONFIG_DIR = configDir
   handlers.clear()
   tracking.active = 0
   tracking.maxActive = 0
@@ -99,7 +95,6 @@ beforeEach(async () => {
 afterEach(async () => {
   if (originalHome === undefined) delete process.env.HOME
   else process.env.HOME = originalHome
-  delete process.env.STEWARDX_STEWARD_CONFIG_DIR
   delete process.env.STEWARDX_CONFIG_DIR
   await rm(home, { recursive: true, force: true })
 })

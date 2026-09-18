@@ -1,20 +1,26 @@
 import { test, expect } from '@playwright/test'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { clickMenuItem, expectDirectoryUnchanged, launchApp, workspaceRow } from './launchApp.ts'
+import { clickMenuItem, launchApp, workspaceRow } from './launchApp.ts'
 
-interface StewardXFile {
+interface ConfigFile {
   workspaces: readonly { name: string; path: string }[]
 }
 
-test('Add Workspace writes only StewardX’s own file, never Steward’s directory', async () => {
-  const { app, window, stewardConfigDir, configDir, stewardConfigSnapshot, quitApp, close } = await launchApp()
+function configDirEntries(dir: string): string[] {
+  return readdirSync(dir).sort()
+}
+
+/** The auxiliary file the atomic write renames away; anything left matching this is a failed write. */
+const isTempFile = (name: string): boolean => name.startsWith('.workspaces.json.')
+
+test('Add Workspace writes the new workspace to workspaces.json, leaving no temp file behind', async () => {
+  const { app, window, configDir, quitApp, close } = await launchApp()
   try {
     const configFile = join(configDir, 'workspaces.json')
 
-    // Both config dirs sit directly under the fixture root; not one of the eight fixture folders.
-    const root = dirname(stewardConfigDir)
-    const newFolder = join(root, 'workspaces', 'new-project')
+    // The new folder sits directly under the fixture root; not one of the eight fixture folders.
+    const newFolder = join(dirname(configDir), 'workspaces', 'new-project')
     mkdirSync(newFolder, { recursive: true })
 
     await app.evaluate(({ dialog }, path) => {
@@ -24,24 +30,27 @@ test('Add Workspace writes only StewardX’s own file, never Steward’s directo
     await clickMenuItem(app, ['File', 'Add Workspace…'])
     await expect(workspaceRow(window, 'new-project')).toBeVisible()
 
-    expectDirectoryUnchanged(stewardConfigDir, stewardConfigSnapshot, 'after Add Workspace')
-
-    const stewardxDoc = JSON.parse(readFileSync(configFile, 'utf8')) as StewardXFile
-    expect(stewardxDoc.workspaces).toHaveLength(9)
-    const added = stewardxDoc.workspaces.at(-1)
+    const doc = JSON.parse(readFileSync(configFile, 'utf8')) as ConfigFile
+    expect(doc.workspaces).toHaveLength(9)
+    const added = doc.workspaces.at(-1)
     expect(added?.name).toBe('new-project')
     expect(added?.path).toBe(newFolder)
 
-    // Steward's directory has to stay untouched through shutdown too, not just through the click.
+    // The write is auxiliary-file-then-rename; a rename that never happened leaves the temp file.
+    // Only the temp files: selecting the new workspace spawns its sessions, and that writes
+    // `active-workspaces.json` into this same directory.
+    expect(configDirEntries(configDir).filter(isTempFile)).toEqual([])
+
+    // And still nothing stray once the app has drained its own writes on the way out.
     await quitApp()
-    expectDirectoryUnchanged(stewardConfigDir, stewardConfigSnapshot, 'after quitting')
+    expect(configDirEntries(configDir).filter(isTempFile)).toEqual([])
   } finally {
     await close()
   }
 })
 
-test('Rename through the sidebar writes only StewardX’s own file, never Steward’s directory', async () => {
-  const { window, stewardConfigDir, stewardConfigSnapshot, quitApp, close } = await launchApp()
+test('Rename through the sidebar writes the new name to workspaces.json', async () => {
+  const { window, configDir, quitApp, close } = await launchApp()
   try {
     // No fixture row is named this, so the wait below cannot pass against the wrong row.
     const newName = 'renamed-via-e2e'
@@ -55,10 +64,10 @@ test('Rename through the sidebar writes only StewardX’s own file, never Stewar
 
     await expect(workspaceRow(window, newName)).toBeVisible()
 
-    expectDirectoryUnchanged(stewardConfigDir, stewardConfigSnapshot, 'after Rename')
-
     await quitApp()
-    expectDirectoryUnchanged(stewardConfigDir, stewardConfigSnapshot, 'after quitting')
+    const doc = JSON.parse(readFileSync(join(configDir, 'workspaces.json'), 'utf8')) as ConfigFile
+    expect(doc.workspaces.map((workspace) => workspace.name)).toContain(newName)
+    expect(doc.workspaces.map((workspace) => workspace.name)).not.toContain('billing-worker')
   } finally {
     await close()
   }

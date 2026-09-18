@@ -14,13 +14,13 @@
 /* The root drop zone — lit on dragover anywhere in the tree that a row's own drop target didn't
    already claim (a row stops propagation before this is reached). */
 .file-tree--drop-target {
-  outline: 2px solid var(--vscode-focusBorder);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
 .file-tree-message {
   padding: 12px;
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
   text-align: center;
 }
 
@@ -30,23 +30,24 @@
   overflow-wrap: break-word;
 }
 
-/* FileBrowserView.swift:422 — defaultMinListRowHeight. */
+/* FileBrowserView.swift:422 — defaultMinListRowHeight, given the breathing room the rest of the
+   window has. Every dense list in the app is on this height. */
 .file-row {
   display: flex;
   align-items: center;
-  height: 22px;
-  gap: 4px;
-  padding-right: 8px;
+  height: 24px;
+  gap: 6px;
+  padding-right: 10px;
 }
 
 .file-row:hover {
-  background: var(--vscode-list-hoverBackground);
+  background: var(--fill-hover);
 }
 
 /* FileBrowserView.swift's `.strokeBorder(Color.accentColor, lineWidth: 2)` — an outline rather
    than a border so lighting a row doesn't shift its 22px height. */
 .file-row--drop-target {
-  outline: 2px solid var(--vscode-focusBorder);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
@@ -57,7 +58,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
   cursor: pointer;
 }
 
@@ -75,12 +76,12 @@
 
 .file-row__icon {
   flex: none;
-  color: var(--vscode-descriptionForeground);
+  color: var(--fg-muted);
 }
 
 /* FileBrowserView.swift:914. */
 .file-row__name {
-  font-size: 11px;
+  font-size: var(--text-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -96,7 +97,7 @@
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--vscode-foreground);
+  color: var(--fg);
   opacity: 0;
   cursor: pointer;
 }
@@ -107,30 +108,31 @@
   opacity: 1;
 }
 
-/* FileBrowserView.swift:928 — Color.green for the copied state; no theme token for it. */
+/* FileBrowserView.swift:928 — Color.green for the copied state. */
 .file-row__copy--done {
-  color: #89d185;
+  color: var(--hue-green);
 }
 
 .file-tree-menu {
   position: fixed;
   z-index: 1000;
   min-width: 180px;
-  padding: 4px 0;
-  background: var(--vscode-sideBar-background);
-  border: 1px solid var(--vscode-panel-border);
-  border-radius: 4px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover);
 }
 
 .file-tree-menu__item {
-  padding: 4px 12px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
 .file-tree-menu__item:hover,
 .file-tree-menu__item:focus-visible {
-  background: var(--vscode-list-hoverBackground);
+  background: var(--fill-hover);
 }
 
 .file-tree-menu__item--disabled {
@@ -142,7 +144,7 @@
 .file-tree-menu__separator {
   height: 1px;
   margin: 4px 0;
-  background: var(--vscode-panel-border);
+  background: var(--border);
 }
 
 .file-tree-menu__check {

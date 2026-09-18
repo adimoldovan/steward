@@ -1,7 +1,8 @@
 import type { BaseWindow, MenuItemConstructorOptions } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
-import { menuTemplate } from '../../../src/main/menu.ts'
+import { menuTemplate, SIDEBAR_MENU_ITEM_ID } from '../../../src/main/menu.ts'
 import type { MenuChannel } from '../../../src/shared/menu.ts'
+import { parse } from '../../../src/shared/commandShortcut.ts'
 
 function submenuOf(template: MenuItemConstructorOptions[], label: string): MenuItemConstructorOptions[] {
   const submenu = template.find((item) => item.label === label)?.submenu
@@ -38,10 +39,74 @@ describe('menuTemplate', () => {
       'Ctrl+Cmd+]': 'menu:selectNext',
       'Cmd+2': 'menu:focusClaude',
       'Cmd+3': 'menu:focusShell',
+      'Cmd+B': 'menu:toggleSidebar',
       'Cmd+N': 'menu:addWorkspace',
       'Cmd+S': 'menu:save',
       'Cmd+W': 'menu:closeTab',
     })
+  })
+
+  // A native key equivalent is consumed by the menu before the keystroke reaches the renderer, so a
+  // workspace command bound to the same combo would be accepted by the settings sheet and then
+  // never fire. ⌘B was added to the menu without being reserved, which is what this catches next time.
+  //
+  // A role carries its accelerator implicitly, so the template never spells it out. These are the
+  // bare-⌘ ones, read out of the shipped framework binary. `zoomIn` is ⌘+, which no shortcut string
+  // can express (`cmd++` parses as malformed), so nothing can be bound to it.
+  const ROLE_KEYS: Readonly<Record<string, readonly string[]>> = {
+    quit: ['q'],
+    hide: ['h'],
+    undo: ['z'],
+    cut: ['x'],
+    copy: ['c'],
+    paste: ['v'],
+    selectAll: ['a'],
+    close: ['w'],
+    resetZoom: ['0'],
+    zoomOut: ['-'],
+    // Electron fills this one itself, so `flatten` never sees its items: Minimize is ⌘M.
+    windowMenu: ['m'],
+  }
+
+  /** The rest, listed rather than left out, so a role added later cannot go quietly uncovered. */
+  const NO_BARE_COMMAND = new Set([
+    'about', 'services', 'hideOthers', 'unhide', 'redo', 'toggleDevTools', 'togglefullscreen', 'zoomIn',
+  ])
+
+  it('reserves every bare-⌘ accelerator it takes, spelled out or carried by a role', () => {
+    const items = flatten(menuTemplate(vi.fn()))
+    const roles: string[] = [...new Set(items.map((item) => item.role as string | undefined))].filter(
+      (role): role is string => role !== undefined,
+    )
+
+    // Every role is accounted for one way or the other, so the table cannot quietly fall behind the
+    // template — which is how ⌘H stayed uncovered while this test claimed to cover everything.
+    expect(roles.filter((role) => ROLE_KEYS[role] === undefined && !NO_BARE_COMMAND.has(role))).toEqual([])
+
+    // Every spelling Electron takes for the same key equivalent, not just the one this file happens
+    // to use: `CmdOrCtrl+D` is as native a ⌘D as `Cmd+D` is.
+    // Electron lower-cases each token and trims the spaces around it, so this does too. A key of
+    // more than one character (`F1`, `Tab`, `Plus`) is skipped on purpose: `parse` takes a single
+    // code point, so no workspace command can be bound to one and there is no collision to guard.
+    const bareCommand = /^(?:Cmd|Command|CmdOrCtrl|CommandOrControl|Super|Meta)\+(.)$/i
+    const spelled = items.flatMap((item) => {
+      const match = bareCommand.exec((item.accelerator ?? '').replace(/\s+/g, ''))
+      return match === null ? [] : [match[1]!.toLowerCase()]
+    })
+    const byRole = items.flatMap((item) => {
+      // An explicit accelerator replaces the role's own, and is covered above.
+      if (item.role === undefined || item.accelerator !== undefined) return []
+      return ROLE_KEYS[item.role] ?? []
+    })
+
+    expect(spelled.length).toBeGreaterThan(0)
+    expect(byRole.length).toBeGreaterThan(0)
+    for (const key of [...spelled, ...byRole]) {
+      expect(parse(`cmd+${key}`), `cmd+${key} is a menu accelerator and must be reserved`).toEqual({
+        ok: false,
+        reason: 'reservedKey',
+      })
+    }
   })
 
   // Electron hands the handler the window the item was clicked in, and hands it `undefined` when
@@ -119,50 +184,39 @@ describe('menuTemplate', () => {
   // Both toggles are checkboxes, so the menu shows what the app is currently doing. Electron flips
   // `checked` before the handler runs, which is why the new value can be read off the item rather
   // than tracked beside it.
-  it('starts the two View toggles at the persisted settings and reports the flipped value', () => {
+  it('starts the View toggles at the persisted settings and reports the flipped value', () => {
     const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined, checked: boolean) => void>()
-    const view = submenuOf(menuTemplate(send, { fileTreeVisible: false, wordWrap: true }), 'View')
+    const view = submenuOf(menuTemplate(send, { sidebarVisible: true, fileTreeVisible: false, wordWrap: true }), 'View')
 
+    const sidebar = view.find((item) => item.label === 'Show Sidebar')
     const tree = view.find((item) => item.label === 'Show File Tree')
     const wrap = view.find((item) => item.label === 'Word Wrap')
+    // The id is how `ipc.ts` finds this item to tick when the title bar's button is the one clicked.
+    expect(sidebar?.id).toBe(SIDEBAR_MENU_ITEM_ID)
+    expect(sidebar?.type).toBe('checkbox')
+    expect(sidebar?.checked).toBe(true)
     expect(tree?.type).toBe('checkbox')
     expect(tree?.checked).toBe(false)
     expect(wrap?.type).toBe('checkbox')
     expect(wrap?.checked).toBe(true)
 
+    invoke(sidebar!, undefined, false)
+    expect(send).toHaveBeenLastCalledWith('menu:toggleSidebar', undefined, false)
     invoke(tree!, undefined, true)
     expect(send).toHaveBeenLastCalledWith('menu:toggleFileTree', undefined, true)
     invoke(wrap!, undefined, false)
     expect(send).toHaveBeenLastCalledWith('menu:toggleWordWrap', undefined, false)
   })
 
-  // No accelerator: a rare, destructive command should not be one keystroke away.
-  it('offers Re-import from Steward…, unbound to any key, that sends its channel', () => {
-    const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
-    const file = submenuOf(menuTemplate(send), 'File')
-    const item = file.find((entry) => entry.label === 'Re-import from Steward…')
-
-    expect(item).toBeDefined()
-    expect(item?.accelerator).toBeUndefined()
-    // Between Save and Close Tab, each behind its own separator — not appended at the end, where a
-    // destructive command would sit next to Close Window.
+  it('orders the File menu so Save sits behind its own separator, above Close Tab', () => {
+    const file = submenuOf(menuTemplate(vi.fn()), 'File')
     const labels = file.map((entry) => entry.label ?? entry.type ?? entry.role)
-    expect(labels.slice(0, 7)).toEqual([
-      'Add Workspace…',
-      'separator',
-      'Save',
-      'separator',
-      'Re-import from Steward…',
-      'separator',
-      'Close Tab',
-    ])
 
-    invoke(item!)
-    expect(send).toHaveBeenCalledWith('menu:reimportFromSteward', undefined, false)
+    expect(labels.slice(0, 5)).toEqual(['Add Workspace…', 'separator', 'Save', 'separator', 'Close Tab'])
   })
 
-  // A renderer command, unlike File ▸ Re-import: without the forward in `main.ts` the modal would
-  // have no way to open at all.
+  // A renderer command, unlike the File-menu items: without the forward in `main.ts` the modal
+  // would have no way to open at all.
   it('offers View ▸ Show Archived Worktrees, unbound to any key, that sends its channel', () => {
     const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
     const item = submenuOf(menuTemplate(send), 'View').find((entry) => entry.label === 'Show Archived Worktrees')
@@ -186,8 +240,9 @@ describe('menuTemplate', () => {
     expect(send).toHaveBeenCalledWith('menu:openSettings', undefined, false)
   })
 
-  it('shows the left column and wraps nothing when nothing has been persisted yet', () => {
+  it('shows the sidebar and the left column, and wraps nothing, when nothing has been persisted yet', () => {
     const view = submenuOf(menuTemplate(vi.fn()), 'View')
+    expect(view.find((item) => item.label === 'Show Sidebar')?.checked).toBe(true)
     expect(view.find((item) => item.label === 'Show File Tree')?.checked).toBe(true)
     expect(view.find((item) => item.label === 'Word Wrap')?.checked).toBe(false)
   })

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { expectPaneText, expectPaneTextUnwrapped, expectPaneVisible, focusPane, launchApp, paneText, runInPane, workspaceRow } from './launchApp.ts'
+import { expectPaneText, expectPaneTextUnwrapped, expectPaneVisible, focusPane, launchApp, paneText, runInPane, tokenColor, workspaceRow } from './launchApp.ts'
 
 // `echo MARK''ER` prints `MARKER` while the line the shell echoes back keeps the quotes, so a
 // match on the marker is a match on the command's *output*, never on the keystrokes.
@@ -26,15 +26,15 @@ test('both panes run in the workspace directory, and a live workspace reads runn
     // The temp path is long enough to wrap in a narrow pane.
     await expectPaneTextUnwrapped(window, 'shell', `PWD-${frontend.path}`)
 
-    // Off the selection, so the running colour is the row's own rather than the selection's white.
+    // Off the selection, so the running colour is the row's own rather than the selection's.
     await workspaceRow(window, 'docs-site').click()
     const frontendName = workspaceRow(window, 'frontend').locator('.sidebar-name')
     await expect(frontendName).toHaveClass(/name-running/)
-    await expect(frontendName).toHaveCSS('color', 'rgb(204, 204, 204)')
+    await expect(frontendName).toHaveCSS('color', await tokenColor(window, '--fg'))
 
     const idleName = workspaceRow(window, 'billing-api').locator('.sidebar-name')
     await expect(idleName).toHaveClass(/name-idle/)
-    await expect(idleName).toHaveCSS('color', 'rgb(157, 157, 157)')
+    await expect(idleName).toHaveCSS('color', await tokenColor(window, '--fg-muted'))
   } finally {
     await close()
   }

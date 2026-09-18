@@ -61,7 +61,7 @@ export function forFolder(path: string, home: string): Workspace {
 }
 
 /**
- * `File ▸ Add Workspace…`, whole. Main-process only, like `reimportFromSteward`; `select` is how
+ * `File ▸ Add Workspace…`, whole. Main-process only; `select` is how
  * the chosen row reaches the renderer, which owns the selection.
  *
  * No existence check on the picked path: `openDirectory` makes a missing path and a plain file

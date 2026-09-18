@@ -1,12 +1,16 @@
 import type { BaseWindow, MenuItemConstructorOptions } from 'electron'
 import type { MenuChannel } from '../shared/menu.ts'
 
+/** How `main.ts` finds View ▸ Show Sidebar again to tick it. */
+export const SIDEBAR_MENU_ITEM_ID = 'view-show-sidebar'
+
 /**
- * What the two View-menu checkboxes start out showing. They are the persisted settings, read before
+ * What the View-menu checkboxes start out showing. They are the persisted settings, read before
  * the menu is built: a checkbox that always started ticked would lie for the whole first session
  * after the column was hidden.
  */
 export interface MenuChecks {
+  readonly sidebarVisible: boolean
   readonly fileTreeVisible: boolean
   readonly wordWrap: boolean
 }
@@ -24,7 +28,7 @@ export interface MenuChecks {
  */
 export function menuTemplate(
   send: (channel: MenuChannel, clickedIn: BaseWindow | undefined, checked: boolean) => void,
-  checks: MenuChecks = { fileTreeVisible: true, wordWrap: false },
+  checks: MenuChecks = { sidebarVisible: true, fileTreeVisible: true, wordWrap: false },
 ): MenuItemConstructorOptions[] {
   const sends =
     (channel: MenuChannel) =>
@@ -55,14 +59,10 @@ export function menuTemplate(
     {
       label: 'File',
       submenu: [
-        // Handled entirely in the main process, like Re-import below — see `main.ts`.
+        // Handled entirely in the main process — see `main.ts`.
         { label: 'Add Workspace…', accelerator: 'Cmd+N', click: sends('menu:addWorkspace') },
         { type: 'separator' },
         { label: 'Save', accelerator: 'Cmd+S', click: sends('menu:save') },
-        { type: 'separator' },
-        // No accelerator: rare and destructive, and the trailing ellipsis says it asks before it
-        // acts. Handled entirely in the main process — see `main.ts`.
-        { label: 'Re-import from Steward…', click: sends('menu:reimportFromSteward') },
         { type: 'separator' },
         // ⌘W closes the active file tab and, with nothing left to close, closes the window — the
         // fall-through Steward gets from disabling its own ⌘W button so File ▸ Close catches the
@@ -96,6 +96,16 @@ export function menuTemplate(
         // Checkboxes rather than a pair of items, because Electron toggles `checked` itself before
         // the click handler runs — so the item's own state is the new value, and nothing has to be
         // pushed back into the menu when the renderer applies it.
+        // `id` so the title bar's own toggle can tick this box back: the button and the menu item
+        // drive the same setting, and a checkbox that disagrees with the window is worse than none.
+        {
+          id: SIDEBAR_MENU_ITEM_ID,
+          label: 'Show Sidebar',
+          type: 'checkbox',
+          accelerator: 'Cmd+B',
+          checked: checks.sidebarVisible,
+          click: sends('menu:toggleSidebar'),
+        },
         {
           label: 'Show File Tree',
           type: 'checkbox',
@@ -104,7 +114,7 @@ export function menuTemplate(
         },
         { label: 'Word Wrap', type: 'checkbox', checked: checks.wordWrap, click: sends('menu:toggleWordWrap') },
         { type: 'separator' },
-        // A renderer command, unlike File ▸ Re-import: the modal is drawn by the renderer.
+        // A renderer command, unlike the File-menu items above: the modal is drawn by the renderer.
         { label: 'Show Archived Worktrees', click: sends('menu:showArchived') },
         { type: 'separator' },
         { label: 'Focus Claude', accelerator: 'Cmd+2', click: sends('menu:focusClaude') },

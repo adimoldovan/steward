@@ -96,7 +96,7 @@ beforeEach(async () => {
   originalConfigDir = process.env.STEWARDX_CONFIG_DIR
   home = await mkdtemp(join(tmpdir(), 'stewardx-worktrees-'))
   process.env.HOME = home
-  process.env.STEWARDX_CONFIG_DIR = join(home, 'stewardx-config')
+  process.env.STEWARDX_CONFIG_DIR = join(home, 'config')
   await mkdir(process.env.STEWARDX_CONFIG_DIR, { recursive: true })
 })
 

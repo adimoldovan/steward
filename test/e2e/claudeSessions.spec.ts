@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import {
   CLAUDE_SHIM_MARKER,
   GIT_WORKSPACE_ID,
-  expectDirectoryUnchanged,
   expectPaneTextUnwrapped,
   launchApp,
   unwrappedPaneText,
@@ -28,7 +27,6 @@ interface WorkspaceRecord {
   parentID: string | null
 }
 
-/** StewardX's own workspaces.json under `configDir` — never Steward's directory. */
 function readWorkspaces(configDir: string): readonly WorkspaceRecord[] {
   const text = readFileSync(join(configDir, 'workspaces.json'), 'utf8')
   return (JSON.parse(text) as { workspaces: WorkspaceRecord[] }).workspaces
@@ -101,7 +99,7 @@ async function waitForPaneReady(window: Page, needle: string, requireSessionID: 
 }
 
 test('creating a plain worktree launches its Claude pane with a session id different from its parent’s', async () => {
-  const { window, configDir, stewardConfigDir, stewardConfigSnapshot, close } = await launchApp({ claudeShim: true })
+  const { window, configDir, close } = await launchApp({ claudeShim: true })
   try {
     const knownIDs = new Set(readWorkspaces(configDir).map((record) => record.id))
 
@@ -196,8 +194,6 @@ test('creating a plain worktree launches its Claude pane with a session id diffe
     expect(childSessionAtCreation, "the child's sidecar holds the same session id as the parent's").not.toBe(
       parentSessionAtCreation,
     )
-
-    expectDirectoryUnchanged(stewardConfigDir, stewardConfigSnapshot, 'after creating both worktrees')
   } finally {
     await close()
   }

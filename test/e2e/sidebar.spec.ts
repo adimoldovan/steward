@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { launchApp, workspaceRow } from './launchApp.ts'
+import { launchApp, tokenColor, workspaceRow } from './launchApp.ts'
 
 test('the sidebar renders fixture order and nesting, hides archived rows, and responds to clicks and the Next Workspace menu item', async () => {
   const { app, window, workspaces, close } = await launchApp()
@@ -53,7 +53,7 @@ test('the sidebar renders fixture order and nesting, hides archived rows, and re
     const selectedColor = await frontendRow
       .locator('.sidebar-name')
       .evaluate((element) => getComputedStyle(element).color)
-    expect(selectedColor).toBe('rgb(255, 255, 255)')
+    expect(selectedColor).toBe(await tokenColor(window, '--fg'))
 
     // ⌘M, then ⌃⌘]. A minimised window keeps the app's menu bar, so the accelerator still fires,
     // and Electron hands the handler no window because none is focused. That is the case

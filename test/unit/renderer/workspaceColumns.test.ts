@@ -200,6 +200,8 @@ function stubApi(stubs: Stubs): StewardXApi {
           stubs.releaseTreeVisible = release
         }).then(() => answer)
       },
+      sidebarVisible: () => Promise.resolve(true),
+      setSidebarVisible: () => Promise.resolve(),
       columnRatios: (id) => {
         const answer = stubs.ratios.get(id) ?? null
         return held(stubs.holdRatios, (release) => {
