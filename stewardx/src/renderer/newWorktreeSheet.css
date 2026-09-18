@@ -11,25 +11,16 @@
 .new-worktree-sheet__panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
   width: 600px;
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 64px);
-  padding: 16px;
   color: var(--vscode-foreground);
   background: var(--vscode-sideBar-background);
   border: 1px solid var(--vscode-panel-border);
   border-radius: 6px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-}
-
-.new-worktree-sheet__title {
-  font-weight: 600;
-}
-
-.new-worktree-sheet__subtitle {
-  font-size: 12px;
-  color: var(--vscode-descriptionForeground);
+  /* So the header's square top corners clip to the panel's radius. */
+  overflow: hidden;
 }
 
 .new-worktree-sheet__label {
@@ -91,9 +82,11 @@
   background: var(--vscode-list-activeSelectionBackground);
 }
 
+/* The body is the scroller now; this only has to fill it, so an empty tab centres its message. */
 .new-worktree-sheet__content {
+  display: flex;
   flex: 1;
-  overflow-y: auto;
+  flex-direction: column;
   min-height: 220px;
 }
 
@@ -270,34 +263,3 @@
   cursor: pointer;
 }
 
-.new-worktree-sheet__footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--vscode-panel-border);
-}
-
-.new-worktree-sheet__cancel,
-.new-worktree-sheet__confirm {
-  padding: 5px 14px;
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.new-worktree-sheet__cancel {
-  color: var(--vscode-foreground);
-  background: var(--vscode-button-secondaryBackground);
-  border: 1px solid var(--vscode-panel-border);
-}
-
-.new-worktree-sheet__confirm {
-  color: var(--vscode-button-foreground);
-  background: var(--vscode-button-background);
-  border: none;
-}
-
-.new-worktree-sheet__confirm:disabled {
-  opacity: 0.5;
-  cursor: default;
-}

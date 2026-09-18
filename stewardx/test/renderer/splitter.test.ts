@@ -200,6 +200,31 @@ describe('SplitterView', () => {
     expect(onCommit.mock.calls).toEqual([[topFraction(splitter)]])
   })
 
+  // The divider binds `pointercancel` to the same handler, and a system gesture can take the
+  // pointer mid-drag. By then the UA has released the capture, so `releasePointerCapture` would
+  // throw `NotFoundError` — the stub below throws exactly that, which is what makes this a guard
+  // against re-adding the call rather than a restatement of the code. Without it, the dragged
+  // ratio would be on screen but never written, and the next workspace switch would snap it back.
+  it('commits the ratio when the drag is cancelled rather than released', () => {
+    const onCommit = vi.fn()
+    const splitter = mount(0.5, onCommit)
+    const el = splitter.el.querySelector('.splitter__divider')!
+    el.releasePointerCapture = vi.fn(() => {
+      throw new DOMException('no such pointer', 'NotFoundError')
+    })
+
+    el.dispatchEvent(new PointerEvent('pointerdown', { clientY: 300, pointerId: 1, bubbles: true }))
+    el.dispatchEvent(new PointerEvent('pointermove', { clientY: 240, pointerId: 1, bubbles: true }))
+    el.dispatchEvent(new PointerEvent('pointercancel', { clientY: 240, pointerId: 1, bubbles: true }))
+
+    expect(onCommit.mock.calls).toEqual([[topFraction(splitter)]])
+
+    // The cancel ended the drag, so a bare move must not still be resizing.
+    const settled = topFraction(splitter)
+    el.dispatchEvent(new PointerEvent('pointermove', { clientY: 100, pointerId: 1, bubbles: true }))
+    expect(topFraction(splitter)).toBe(settled)
+  })
+
   it('commits nothing for a press that moves nothing, so a double-click writes only its reset', () => {
     const onCommit = vi.fn()
     const splitter = mount(0.3, onCommit, HEIGHT, { resetRatio: 0.5 })

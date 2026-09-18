@@ -23,7 +23,10 @@
   --vscode-terminal-foreground: #cccccc;
 
   --vscode-input-background: #3c3c3c;
+  --vscode-input-foreground: #cccccc;
+  --vscode-textLink-foreground: #4daafc;
   --vscode-button-background: #0e639c;
+  --vscode-button-secondaryBackground: #313131;
   --vscode-button-foreground: #ffffff;
 
   --vscode-list-warningForeground: #ff9500;
@@ -46,3 +49,73 @@ body {
   user-select: none;
   cursor: default;
 }
+
+/* The chrome every sheet, modal and prompt wears, after Steward's own settings sheet: a title bar
+   that is also the drag handle (`dragPanel.ts`), a body that scrolls between, and a footer holding
+   the actions. The panel root supplies only its size — the padding belongs to these three. */
+.panel-drag-header {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  cursor: grab;
+}
+
+.panel-drag-header:active {
+  cursor: grabbing;
+}
+
+.panel-drag-header__title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.panel-drag-header__subtitle {
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.panel-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px 24px;
+  overflow-y: auto;
+}
+
+.panel-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--vscode-panel-border);
+}
+
+/* The look of a footer button. Each panel keeps its own class on the element as well, which is
+   what identifies it — to a reader, and to the tests. */
+.panel-button {
+  padding: 5px 14px;
+  color: var(--vscode-foreground);
+  background: var(--vscode-button-secondaryBackground);
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.panel-button--primary {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border-color: transparent;
+}
+
+.panel-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+

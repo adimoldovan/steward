@@ -10,9 +10,15 @@ import type { TabsSnapshot } from '../shared/fileTabs.ts'
 import type { Workspace } from '../shared/workspace.ts'
 
 /**
- * Steward's three columns right of the sidebar (`WorkspaceView.swift:472-491`), as minimum widths
- * and weights: tree 180/1, viewer 240/2, terminals 360/2. The weights become the two ratios of
- * `split(tree, split(viewer, terminals))` — 1/(1+2+2) for the tree, then 2/(2+2) for the viewer.
+ * The three columns right of the sidebar, as minimum widths and weights: terminals 360/2,
+ * viewer 240/2, tree 180/1. Steward's own order (`WorkspaceView.swift:472-491`) is the mirror of
+ * this one — tree, viewer, terminals — and the weights are its: 1/(1+2+2) for the tree, then
+ * 2/(2+2) for the viewer.
+ *
+ * Both stored ratios still mean what they say — the tree's share of the window, the viewer's share
+ * of what is left — but both columns now sit on the *end* side of their splitter, whose own ratio
+ * is always the first child's share. So the stored value and the splitter's own meet as `1 - ratio`: where each splitter is
+ * built, where it commits a drag, and in `setRatios`.
  */
 export const MIN_TREE_PX = 180
 export const MIN_VIEWER_PX = 240
@@ -37,8 +43,8 @@ export const MIN_VIEWER_ROW_PX = 160
 export const MIN_REMOTE_LISTS_PX = 120
 export const DEFAULT_REMOTE_LISTS_RATIO = 2 / 3
 
-/** What the outer split's right-hand side has to hold: the inner split at both its minimums. */
-const MIN_RIGHT_PX = MIN_VIEWER_PX + DIVIDER_PX + MIN_TERMINALS_PX
+/** What the outer split's left-hand side has to hold: the inner split at both its minimums. */
+const MIN_TERMINALS_AND_VIEWER_PX = MIN_TERMINALS_PX + DIVIDER_PX + MIN_VIEWER_PX
 
 /** The terminals column, which this view only mounts and switches. Phase 2's `WorkspacePanesView`. */
 export interface TerminalsColumn extends View {
@@ -124,11 +130,11 @@ export class WorkspaceColumnsView implements View {
     this.remoteLists = new RemoteListsRowView(options.onWorktreeRefusal)
     this.viewerColumn = h('div', { class: 'workspace-columns__viewer-column' }, this.viewer.el, this.activity.el)
     this.inner = new SplitterView(
-      this.viewerColumn,
       this.terminals.el,
-      this.viewerRatio,
-      (ratio) => this.commitRatios({ viewer: ratio }),
-      { axis: 'columns', minStart: MIN_VIEWER_PX, minEnd: MIN_TERMINALS_PX },
+      this.viewerColumn,
+      1 - this.viewerRatio,
+      (ratio) => this.commitRatios({ viewer: 1 - ratio }),
+      { axis: 'columns', minStart: MIN_TERMINALS_PX, minEnd: MIN_VIEWER_PX },
     )
     this.mountColumns()
     this.disposers.push(
@@ -281,7 +287,7 @@ export class WorkspaceColumnsView implements View {
     this.tree = tree
     tree.show(this.workspace)
 
-    let leftEl: HTMLElement = tree.el
+    let treeEl: HTMLElement = tree.el
     if (isRepo) {
       const changedFiles = new ChangedFilesView({
         onOpenDiff: (path, staged) => this.viewer.openDiff(path, staged),
@@ -296,15 +302,15 @@ export class WorkspaceColumnsView implements View {
         (ratio) => this.commitRatios({ changes: ratio }),
         { axis: 'rows', minStart: MIN_CHANGES_TREE_PX, minEnd: MIN_CHANGES_PX },
       )
-      leftEl = this.treeInner.el
+      treeEl = this.treeInner.el
     }
 
     this.outer = new SplitterView(
-      leftEl,
       this.inner.el,
-      this.treeRatio,
-      (ratio) => this.commitRatios({ tree: ratio }),
-      { axis: 'columns', minStart: MIN_TREE_PX, minEnd: MIN_RIGHT_PX },
+      treeEl,
+      1 - this.treeRatio,
+      (ratio) => this.commitRatios({ tree: 1 - ratio }),
+      { axis: 'columns', minStart: MIN_TERMINALS_AND_VIEWER_PX, minEnd: MIN_TREE_PX },
     )
     this.el.append(this.outer.el)
   }
@@ -342,8 +348,8 @@ export class WorkspaceColumnsView implements View {
     this.treeRatio = tree
     this.viewerRatio = viewer
     this.changesRatio = changes
-    this.outer?.setRatio(tree)
-    this.inner.setRatio(viewer)
+    this.outer?.setRatio(1 - tree)
+    this.inner.setRatio(1 - viewer)
     this.treeInner?.setRatio(changes)
   }
 

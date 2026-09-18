@@ -1,4 +1,5 @@
 import { h } from './dom.ts'
+import { dragPanelByHeader } from './dragPanel.ts'
 import { mountOverlay } from './overlay.ts'
 import { canUseWorktreeName, worktreeNameLabel } from '../shared/newWorktreeSheet.ts'
 
@@ -62,29 +63,31 @@ export function openRenameBranchSheet(options: RenameBranchSheetOptions): () => 
 
   const cancelButton = h(
     'button',
-    { class: 'rename-branch-sheet__cancel', type: 'button', onClick: () => close() },
+    { class: 'panel-button rename-branch-sheet__cancel', type: 'button', onClick: () => close() },
     'Cancel',
   )
   const confirmButton = h(
     'button',
-    { class: 'rename-branch-sheet__confirm', type: 'button', onClick: commit },
+    { class: 'panel-button panel-button--primary rename-branch-sheet__confirm', type: 'button', onClick: commit },
     'Rename',
   )
 
+  const headerEl = h(
+    'div',
+    { class: 'panel-drag-header' },
+    h('div', { class: 'panel-drag-header__title' }, 'Rename Branch'),
+    h('div', { class: 'panel-drag-header__subtitle' }, 'The worktree folder is unchanged.'),
+  )
   const panelEl = h(
     'div',
     { class: 'rename-branch-sheet__panel', role: 'dialog', 'aria-label': 'Rename Branch' },
-    h(
-      'div',
-      { class: 'rename-branch-sheet__header' },
-      h('div', { class: 'rename-branch-sheet__title' }, 'Rename Branch'),
-      h('div', { class: 'rename-branch-sheet__subtitle' }, 'The worktree folder is unchanged.'),
-    ),
-    nameInput,
-    labelEl,
-    h('div', { class: 'rename-branch-sheet__footer' }, cancelButton, confirmButton),
+    headerEl,
+    h('div', { class: 'panel-body' }, nameInput, labelEl),
+    h('div', { class: 'panel-footer' }, cancelButton, confirmButton),
   )
   const el = h('div', { class: 'rename-branch-sheet' }, panelEl)
+  // No disposer kept: the listeners live on the header, which goes with the sheet when it closes.
+  dragPanelByHeader(panelEl, headerEl)
   const close = mountOverlay(el, { boundary: panelEl })
 
   refresh()

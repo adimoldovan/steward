@@ -1,4 +1,5 @@
 import { h } from './dom.ts'
+import { dragPanelByHeader } from './dragPanel.ts'
 import type { IssuesSource } from './issuesPane.ts'
 import { mountOverlay } from './overlay.ts'
 import { remoteListMessage } from './remoteListPane.ts'
@@ -929,32 +930,33 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
 
   const confirmButton = h(
     'button',
-    { class: 'new-worktree-sheet__confirm', type: 'button', onClick: confirm },
+    { class: 'panel-button panel-button--primary new-worktree-sheet__confirm', type: 'button', onClick: confirm },
     'Create',
   )
   function refreshFooter(): void {
     confirmButton.textContent = tab === 'existing' ? 'Add' : 'Create'
     confirmButton.disabled = !canCreate()
   }
-  const cancelButton = h('button', { class: 'new-worktree-sheet__cancel', type: 'button', onClick: () => close() }, 'Cancel')
+  const cancelButton = h('button', { class: 'panel-button new-worktree-sheet__cancel', type: 'button', onClick: () => close() }, 'Cancel')
 
   // ---- Shell ----
 
+  const headerEl = h(
+    'div',
+    { class: 'panel-drag-header' },
+    h('div', { class: 'panel-drag-header__title' }, 'New Worktree'),
+    h('div', { class: 'panel-drag-header__subtitle' }, `in ${options.parentName}`),
+  )
   const panelEl = h(
     'div',
     { class: 'new-worktree-sheet__panel', role: 'dialog', 'aria-label': 'New Worktree' },
-    h(
-      'div',
-      { class: 'new-worktree-sheet__header' },
-      h('div', { class: 'new-worktree-sheet__title' }, 'New Worktree'),
-      h('div', { class: 'new-worktree-sheet__subtitle' }, `in ${options.parentName}`),
-    ),
-    options.isPlainWorktree ? folderRowEl : null,
-    tabsRowEl,
-    contentEl,
-    h('div', { class: 'new-worktree-sheet__footer' }, cancelButton, confirmButton),
+    headerEl,
+    h('div', { class: 'panel-body' }, options.isPlainWorktree ? folderRowEl : null, tabsRowEl, contentEl),
+    h('div', { class: 'panel-footer' }, cancelButton, confirmButton),
   )
   const el = h('div', { class: 'new-worktree-sheet' }, panelEl)
+  // No disposer kept: the listeners live on the header, which goes with the sheet when it closes.
+  dragPanelByHeader(panelEl, headerEl)
   // A backdrop click still closes for Blank and Existing, but not while the Prompt tab holds
   // typed or file-loaded text a stray click shouldn't throw away — Escape and Cancel still do.
   const close = mountOverlay(el, {

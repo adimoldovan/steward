@@ -113,10 +113,12 @@ export class SplitterView implements View {
     this.apply()
   }
 
-  private readonly onPointerUp = (event: PointerEvent): void => {
+  private readonly onPointerUp = (): void => {
     if (!this.dragging) return
     this.dragging = false
-    this.divider.releasePointerCapture(event.pointerId)
+    // Nothing releases the capture: `pointerup` and `pointercancel` — both bound above — release it
+    // implicitly, and `releasePointerCapture` on a pointer the UA has already dropped throws
+    // `NotFoundError`, which here would cost a cancelled drag the commit on the next line.
     if (this.ratio !== this.dragStartRatio) this.onCommit(this.ratio)
   }
 

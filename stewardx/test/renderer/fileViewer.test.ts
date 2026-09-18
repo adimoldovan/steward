@@ -221,6 +221,8 @@ function open(options: Options = {}): Harness {
       collapsedGroups: () => Promise.resolve([]),
       setCollapsedGroups: () => Promise.resolve(),
       splitRatio: () => Promise.resolve(0.5),
+      sidebarWidth: () => Promise.resolve(260),
+      setSidebarWidth: () => Promise.resolve(),
       markdownPreviewRatio: () => options.previewRatio?.() ?? Promise.resolve(0.5),
       setMarkdownPreviewRatio: (ratio) => {
         previewRatioWrites.push(ratio)

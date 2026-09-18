@@ -7,6 +7,7 @@ import { parseConfig, serializeConfig, type ConfigDocument } from '../shared/con
 import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
 import type { Tab, TabsSnapshot } from '../shared/fileTabs.ts'
 import { decodeIdleEviction, DISABLED, type IdleEvictionConfig } from '../shared/idleEviction.ts'
+import { clampSidebarWidth, SIDEBAR_DEFAULT_PX } from '../shared/sidebarWidth.ts'
 import type { MutateOutcome, MutationResult } from '../shared/workspaceMutate.ts'
 import type { Workspace } from '../shared/workspace.ts'
 import { expandTilde, isArchived } from '../shared/workspace.ts'
@@ -17,6 +18,7 @@ const WORKSPACES_FILE = 'workspaces.json'
 const SIDEBAR_STATE_FILE = 'sidebar-state.json'
 const SPLIT_RATIO_FILE = 'split-ratio.json'
 const MARKDOWN_PREVIEW_RATIO_FILE = 'markdown-preview-ratio.json'
+const SIDEBAR_WIDTH_FILE = 'sidebar-width.json'
 const EVEN_SPLIT = 0.5
 const WORD_WRAP_FILE = 'word-wrap.json'
 /** `@AppStorage("editorWrapLines")`, whose default is `false` (survey-viewer §2). */
@@ -277,6 +279,25 @@ async function writeRatio(file: string, ratio: number): Promise<void> {
 /** One global number, not one per workspace: two terminal panes only ever want one remembered ratio. */
 export const readSplitRatio = (): Promise<number> => readRatio(SPLIT_RATIO_FILE)
 export const writeSplitRatio = (ratio: number): Promise<void> => writeRatio(SPLIT_RATIO_FILE, ratio)
+
+/** The sidebar's width in px, clamped on the way in as `readRatio` validates its own file. */
+export async function readSidebarWidth(): Promise<number> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(join(configDir(), SIDEBAR_WIDTH_FILE), 'utf8'))
+    return clampSidebarWidth(parsed)
+  } catch {
+    return SIDEBAR_DEFAULT_PX
+  }
+}
+
+/** Shares `ratioQueue`: the same one-writer-at-a-time rule applies. */
+export async function writeSidebarWidth(px: number): Promise<void> {
+  await ratioQueue.run(async () => {
+    const dir = configDir()
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, SIDEBAR_WIDTH_FILE), JSON.stringify(clampSidebarWidth(px)), 'utf8')
+  })
+}
 
 /** The editor's share beside the markdown preview: app-wide, like Steward's. */
 export const readMarkdownPreviewRatio = (): Promise<number> => readRatio(MARKDOWN_PREVIEW_RATIO_FILE)

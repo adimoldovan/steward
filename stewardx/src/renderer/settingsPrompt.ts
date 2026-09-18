@@ -1,4 +1,5 @@
 import { h } from './dom.ts'
+import { dragPanelByHeader } from './dragPanel.ts'
 import { clampToViewport, mountOverlay, onDocumentEscape } from './overlay.ts'
 import {
   display as displayShortcut,
@@ -12,7 +13,7 @@ import type { IssueSource, WorkspaceCommand } from '../shared/workspace.ts'
 import { DEFAULT_URL_WARNING, isValidDefaultURLSetting } from '../shared/browserAddress.ts'
 
 /** Matches `sidebar.css`'s `.settings-prompt` rule, for the same reason `namePrompt.ts` holds its own. */
-const PROMPT_WIDTH_PX = 280
+const PROMPT_WIDTH_PX = 320
 /** A guess, used only to place the prompt before it exists to measure.
  * The Commands section (task 10a) can make the real box run to several times this — `max-height:
  * 80vh; overflow-y: auto` in `sidebar.css` bounds how *tall* the box may grow, it does not move
@@ -455,9 +456,9 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
 
   renderCommandsSection()
 
-  const el = h(
+  const bodyEl = h(
     'div',
-    { class: 'settings-prompt', style: `left: ${left}px; top: ${top}px` },
+    { class: 'panel-body settings-prompt__body' },
     h('label', { class: 'settings-prompt__label' }, 'Claude Command'),
     claudeInput,
     options.showRemoteCommand ? h('label', { class: 'settings-prompt__label' }, 'Remote Command') : null,
@@ -508,6 +509,26 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     h('label', { class: 'settings-prompt__label' }, 'Commands'),
     commandsSectionEl,
   )
+  // The header sits outside the scrolling body: inside it, the handle would scroll out of reach.
+  const headerEl = h(
+    'div',
+    { class: 'panel-drag-header' },
+    h('div', { class: 'panel-drag-header__title' }, 'Workspace Settings'),
+  )
+  const footerEl = h(
+    'div',
+    { class: 'panel-footer' },
+    h('button', { class: 'panel-button settings-prompt__cancel', type: 'button', onClick: () => close() }, 'Cancel'),
+    h('button', { class: 'panel-button panel-button--primary settings-prompt__done', type: 'button', onClick: commit }, 'Done'),
+  )
+  const el = h(
+    'div',
+    { class: 'settings-prompt', style: `left: ${left}px; top: ${top}px` },
+    headerEl,
+    bodyEl,
+    footerEl,
+  )
+  dragPanelByHeader(el, headerEl)
   // `mountOverlay`'s own Escape stays gated off (`shouldCloseOnEscape: () => false`) — this handler
   // owns Escape instead, so it always does something: cancel the open edit, or close the prompt.
   const unbindEditorEscape = onDocumentEscape(() => {

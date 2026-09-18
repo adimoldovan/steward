@@ -594,20 +594,26 @@ export async function clickMenuItem(app: ElectronApplication, labels: readonly s
 }
 
 /**
- * Drags the viewer/terminals divider as far left as it goes, leaving the viewer column at its
+ * Drags the viewer/terminals divider as far right as it goes, leaving the viewer column at its
  * `MIN_VIEWER_PX` minimum and the terminals column as wide as the window allows. Two specs want
  * opposite ends of the same gesture: one measures the alert at the narrowest the viewer gets, the
  * other needs a terminal wide enough to click past column 95.
+ *
+ * Right, not left: the inner splitter is `terminals | divider | viewerColumn`, so the divider sits
+ * on the viewer's leading edge and dragging it away from the terminals is what shrinks the viewer.
  */
 export async function narrowViewerToMinimum(window: Page): Promise<void> {
   // Named by the column it moves rather than by position: the outer divider, which splits the file
   // tree off, is not there at all when the tree is hidden.
-  const divider = window.locator('.workspace-columns__viewer-column + .splitter__divider')
+  const divider = window.locator('.splitter__divider:has(+ .workspace-columns__viewer-column)')
   const grip = await divider.boundingBox()
   if (grip === null) throw new Error('The viewer/terminals divider has no box')
   const y = grip.y + grip.height / 2
   await window.mouse.move(grip.x + grip.width / 2, y)
   await window.mouse.down()
-  await window.mouse.move(0, y, { steps: 8 })
+  // Overshoot rather than ask for the window's width: `electron.launch()` builds its context with
+  // `noDefaultViewport`, so `viewportSize()` is always null here. The splitter clamps the ratio
+  // itself, so a target past the edge lands on the minimum — as the Monaco slider drag does.
+  await window.mouse.move(grip.x + 2000, y, { steps: 8 })
   await window.mouse.up()
 }

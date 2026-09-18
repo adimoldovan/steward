@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6FB6C2"/>
+      <stop offset="0.45" stop-color="#47848F"/>
+      <stop offset="1" stop-color="#1E3038"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hub" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.45" stop-color="#8FD3F4"/>
+      <stop offset="1" stop-color="#47848F"/>
+    </radialGradient>
+    <clipPath id="square">
+      <rect x="100" y="100" width="824" height="824" rx="185" ry="185"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#square)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#body)"/>
+    <circle cx="430" cy="380" r="470" fill="url(#glow)"/>
+  </g>
+  <rect x="100" y="100" width="824" height="824" rx="185" ry="185" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="6"/>
+
+  <g stroke="#ffffff" stroke-opacity="0.35" fill="none">
+    <circle cx="512" cy="512" r="300" stroke-width="5"/>
+    <g stroke-width="10" stroke-linecap="round">
+      <path d="M512 182 V 252"/>
+      <path d="M512 772 V 842"/>
+      <path d="M182 512 H 252"/>
+      <path d="M772 512 H 842"/>
+    </g>
+    <g stroke-width="7" stroke-linecap="round" stroke-opacity="0.28">
+      <path d="M745 279 L 700 324"/>
+      <path d="M279 745 L 324 700"/>
+      <path d="M279 279 L 324 324"/>
+      <path d="M745 745 L 700 700"/>
+    </g>
+  </g>
+
+  <path d="M512 232 L 584 440 L 792 512 L 584 584 L 512 792 L 440 584 L 232 512 L 440 440 Z" fill="#EAF6FF"/>
+  <path d="M512 232 L 584 440 L 512 512 L 440 440 Z" fill="#8FD3F4"/>
+  <path d="M512 232 L 512 512 L 440 440 Z" fill="#B9E4F8"/>
+  <circle cx="512" cy="512" r="54" fill="url(#hub)"/>
+
+  <g transform="translate(731 731) rotate(45)">
+    <g fill="#12242B" fill-opacity="0.45" transform="translate(0 10)">
+      <rect x="-104" y="-30" width="208" height="60" rx="30"/>
+      <rect x="-30" y="-104" width="60" height="208" rx="30"/>
+    </g>
+    <g fill="#ffffff">
+      <rect x="-104" y="-30" width="208" height="60" rx="30"/>
+      <rect x="-30" y="-104" width="60" height="208" rx="30"/>
+    </g>
+  </g>
+</svg>

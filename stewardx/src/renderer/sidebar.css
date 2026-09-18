@@ -1,26 +1,67 @@
 .app-layout {
   display: grid;
-  grid-template-columns: 260px 1fr;
+  grid-template-columns: var(--sidebar-width, 260px) 6px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   height: 100%;
+}
+
+/* The window's only drag handle, and the gutter that keeps the traffic lights off the first
+   sidebar row. The same padding on both sides so the title stays centred on the window. */
+.titlebar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  padding: 0 78px;
+  background: var(--vscode-titleBar-activeBackground);
+  border-bottom: 1px solid var(--vscode-panel-border);
+  -webkit-app-region: drag;
+}
+
+.titlebar__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+}
+
+/* Drawn exactly like `.splitter__divider` (`panes.css`): a 6px grab track with a 1px line down
+   the middle of it, so every divider in the window looks and behaves the same. */
+.sidebar-resizer {
+  background-color: transparent;
+  background-image: linear-gradient(var(--vscode-sideBar-border), var(--vscode-sideBar-border));
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 1px 100%;
+  cursor: col-resize;
+}
+
+.sidebar-resizer:hover {
+  background-image: linear-gradient(var(--vscode-focusBorder), var(--vscode-focusBorder));
 }
 
 .sidebar {
   background: var(--vscode-sideBar-background);
-  border-right: 1px solid var(--vscode-sideBar-border);
   overflow-y: auto;
+  padding: 6px 6px 12px;
+  font-size: 12px;
 }
 
 .sidebar-list {
   display: flex;
   flex-direction: column;
+  gap: 1px;
 }
 
 .sidebar-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 22px;
-  padding: 0 8px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 6px;
 }
 
 .sidebar-row:hover {
@@ -33,6 +74,21 @@
   color: var(--vscode-list-activeSelectionForeground);
 }
 
+/* A section title, not a row: upper case and tracked out, the way the workspace groups read in the
+   reference design. It keeps the row's hover and chevron. */
+.sidebar-row--group {
+  margin-top: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--vscode-descriptionForeground);
+}
+
+.sidebar-row--group:first-child {
+  margin-top: 0;
+}
+
 .sidebar-row--selected .sidebar-name,
 .sidebar-row--selected .sidebar-pr-number,
 .sidebar-row--selected .sidebar-row__label {
@@ -43,12 +99,12 @@
 .sidebar-row--worktree {
   flex-direction: column;
   align-items: stretch;
-  min-height: 34px;
-  padding: 4px 8px;
+  min-height: 32px;
+  padding: 5px 8px;
 }
 
 .sidebar-row--worktree {
-  padding-left: 24px;
+  padding-left: 22px;
 }
 
 .sidebar-row__main {
@@ -88,7 +144,7 @@
 }
 
 .sidebar-path {
-  font-size: 11px;
+  font-size: 10px;
   color: var(--vscode-descriptionForeground);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -96,7 +152,7 @@
 }
 
 .sidebar-row__secondary {
-  font-size: 11px;
+  font-size: 10px;
   color: var(--vscode-descriptionForeground);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -325,17 +381,20 @@
 .settings-prompt {
   position: fixed;
   z-index: 1000;
-  width: 280px;
+  width: 320px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px;
   max-height: 80vh;
-  overflow-y: auto;
   background: var(--vscode-sideBar-background);
   border: 1px solid var(--vscode-panel-border);
-  border-radius: 4px;
+  border-radius: 6px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+}
+
+/* Tighter than the shared body: these are label-and-field pairs, not independent blocks. */
+.settings-prompt__body {
+  gap: 6px;
 }
 
 .settings-prompt__label {
@@ -469,31 +528,36 @@
 .archived-modal__panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
   width: 460px;
   max-height: 70vh;
-  padding: 16px;
   color: var(--vscode-foreground);
   background: var(--vscode-sideBar-background);
   border: 1px solid var(--vscode-panel-border);
   border-radius: 6px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  /* So the header's square top corners clip to the panel's radius. */
+  overflow: hidden;
 }
 
-.archived-modal__title {
-  font-weight: 600;
+.archived-row__action {
+  padding: 4px 10px;
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
 }
 
-.archived-modal__footer {
-  display: flex;
-  justify-content: flex-end;
+.archived-row__action--secondary {
+  color: var(--vscode-foreground);
+  background: transparent;
+  border: 1px solid var(--vscode-panel-border);
 }
 
 .archived-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  overflow-y: auto;
 }
 
 .archived-row {
@@ -523,22 +587,6 @@
   gap: 6px;
   padding: 16px 0;
   color: var(--vscode-errorForeground);
-}
-
-.archived-row__action,
-.archived-modal__done {
-  padding: 4px 10px;
-  color: var(--vscode-button-foreground);
-  background: var(--vscode-button-background);
-  border: none;
-  border-radius: 2px;
-  cursor: pointer;
-}
-
-.archived-row__action--secondary {
-  color: var(--vscode-foreground);
-  background: transparent;
-  border: 1px solid var(--vscode-panel-border);
 }
 
 .archived-empty {

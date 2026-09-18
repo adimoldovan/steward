@@ -8,6 +8,7 @@ import { GitRepoIDStore } from './gitRepoIDs.ts'
 import { isOverlayOpen } from './overlay.ts'
 import { pullRequestStore } from './pullRequestMaps.ts'
 import { SidebarView } from './sidebar.ts'
+import { sidebarResizer } from './sidebarResizer.ts'
 import { WorkspaceColumnsView } from './workspaceColumns.ts'
 import { WorkspacePanesView } from './workspacePanes.ts'
 import type { Workspace } from '../shared/workspace.ts'
@@ -62,9 +63,15 @@ const columns = new WorkspaceColumnsView({
   onWorktreeRefusal: (message) => sidebar.showWorktreeRefusal(message),
 })
 
+// The window has no native title bar (`titleBarStyle: 'hiddenInset'`), so this row is the only
+// place the window can be dragged from. Its CSS carries `-webkit-app-region: drag`.
+const windowTitle = h('span', { class: 'titlebar__title' }, 'StewardX')
+const titleBar = h('div', { class: 'titlebar' }, windowTitle)
+
 let selectedWorkspace: Workspace | null = null
 const sidebar = new SidebarView((workspace) => {
   selectedWorkspace = workspace
+  windowTitle.textContent = workspace?.name ?? 'StewardX'
   columns.show(workspace)
   // Selecting a workspace makes it active: auto-pull's selection trigger (f-103). Main keeps the id
   // as the last activated one, so its foreground trigger has something to replay.
@@ -103,7 +110,18 @@ window.stewardx.menu.on('menu:toggleWordWrap', (wrap) => {
   diffEditor?.setWordWrap(wrap)
 })
 
-document.getElementById('root')!.append(h('div', { class: 'app-layout' }, sidebar.el, columns.el))
+const layout = h('div', { class: 'app-layout' })
+const resizer = sidebarResizer(layout, (px) => {
+  void window.stewardx.uiState.setSidebarWidth(px)
+})
+// `.catch` because `invoke` rejects when no handler is registered yet — the renderer can reload
+// ahead of main under `watch.sh`. `setWidth` itself ignores an answer that lost a race to a drag.
+void window.stewardx.uiState
+  .sidebarWidth()
+  .then((px) => resizer.setWidth(px))
+  .catch(() => {})
+layout.append(titleBar, sidebar.el, resizer.el, columns.el)
+document.getElementById('root')!.append(layout)
 
 // ⌘K toggles the command palette — closed when open, otherwise opened for the selected workspace
 // (#87). Capture phase, like `archivedList.ts`'s own Escape listener, so it reaches this before a

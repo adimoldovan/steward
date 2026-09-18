@@ -66,6 +66,8 @@ function stubApi(): StewardXApi {
     },
     uiState: {
       splitRatio: () => Promise.resolve(0.5),
+      sidebarWidth: () => Promise.resolve(260),
+      setSidebarWidth: () => Promise.resolve(),
       setSplitRatio: () => Promise.resolve(),
     },
   } as unknown as StewardXApi

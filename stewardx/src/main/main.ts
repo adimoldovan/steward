@@ -51,10 +51,19 @@ function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
     width: 1600,
     height: 1000,
+    // The sidebar is a fixed px track (`SIDEBAR_MIN_PX` 180) and the panes are `minmax(0, 1fr)`, so
+    // a narrower window shrinks the panes to nothing while the sidebar keeps its width. 180 + 6 +
+    // `MIN_TERMINALS_PX` 360 + 6 + `MIN_VIEWER_PX` 240 is the narrowest that still shows a column,
+    // with the sidebar at its minimum and the file tree hidden. Wider sidebar or tree open, the
+    // splitter falls back to an even split — `clampRatio`'s documented behaviour, not a collapse.
+    minWidth: 800,
+    minHeight: 480,
     show: !offScreen,
     x: offScreen ? -20_000 : undefined,
     y: offScreen ? -20_000 : undefined,
     titleBarStyle: 'hiddenInset',
+    // Centred in the renderer's own 38px `.titlebar`, which replaces the native one.
+    trafficLightPosition: { x: 19, y: 12 },
     backgroundColor: '#1f1f1f',
     webPreferences: {
       preload: join(here, '..', 'preload', 'preload.cjs'),
@@ -118,6 +127,9 @@ protocol.registerSchemesAsPrivileged([{ scheme: MARKDOWN_SCHEME, privileges: { s
 
 void app.whenReady().then(async () => {
   await ensureStewardXConfig()
+  // A packaged app takes its icon from the bundle; an unpackaged one shows Electron's own, so the
+  // Dock is told about `assets/icon.png` (`out/main` → `stewardx`). Phase 11 ships `icon.icns`.
+  if (isDev) app.dock?.setIcon(join(here, '..', '..', 'assets', 'icon.png'))
   guardBrowserSession(session.fromPartition(BROWSER_PARTITION) as unknown as Parameters<typeof guardBrowserSession>[0])
   // The default session only: the browser partition must never reach a workspace file.
   session.defaultSession.protocol.handle(MARKDOWN_SCHEME, markdownResourceHandler(workspaceRoot))

@@ -105,6 +105,8 @@ function stubApi(ws: Workspace): StewardXApi {
       collapsedGroups: () => Promise.resolve([]),
       setCollapsedGroups: () => Promise.resolve(),
       splitRatio: () => Promise.resolve(0.5),
+      sidebarWidth: () => Promise.resolve(260),
+      setSidebarWidth: () => Promise.resolve(),
       markdownPreviewRatio: () => Promise.resolve(0.5),
       setMarkdownPreviewRatio: () => Promise.resolve(),
       setSplitRatio: () => Promise.resolve(),

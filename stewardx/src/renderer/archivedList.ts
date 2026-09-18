@@ -1,4 +1,5 @@
 import { h, type View } from './dom.ts'
+import { dragPanelByHeader } from './dragPanel.ts'
 import { onDocumentEscape, registerOverlay } from './overlay.ts'
 import { ARCHIVE_RETENTION, isArchived, isPurgeableArchive, type Workspace } from '../shared/workspace.ts'
 import type { Mutation } from '../shared/workspaceMutate.ts'
@@ -84,21 +85,28 @@ export class ArchivedWorktreesView implements View {
 
   constructor(private readonly onClose: () => void) {
     this.listEl = h('div', { class: 'archived-list' })
-    this.el = h(
+    const headerEl = h(
       'div',
-      { class: 'archived-modal', role: 'dialog', 'aria-label': 'Archived Worktrees' },
+      { class: 'panel-drag-header' },
+      h('div', { class: 'panel-drag-header__title' }, 'Archived Worktrees'),
+    )
+    const panelEl = h(
+      'div',
+      { class: 'archived-modal__panel' },
+      headerEl,
+      h('div', { class: 'panel-body' }, this.listEl),
       h(
         'div',
-        { class: 'archived-modal__panel' },
-        h('div', { class: 'archived-modal__title' }, 'Archived Worktrees'),
-        this.listEl,
+        { class: 'panel-footer' },
         h(
-          'div',
-          { class: 'archived-modal__footer' },
-          h('button', { class: 'archived-modal__done', type: 'button', onClick: () => this.close() }, 'Done'),
+          'button',
+          { class: 'panel-button panel-button--primary archived-modal__done', type: 'button', onClick: () => this.close() },
+          'Done',
         ),
       ),
     )
+    this.el = h('div', { class: 'archived-modal', role: 'dialog', 'aria-label': 'Archived Worktrees' }, panelEl)
+    this.disposers.push(dragPanelByHeader(panelEl, headerEl))
     this.disposers.push(window.stewardx.workspaces.onChanged(() => void this.load()))
     // Disposed on the same path as the rest (§4.4): a delete started here pushes its in-flight set
     // through this channel, and the rows have to follow it.

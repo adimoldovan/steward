@@ -23,6 +23,7 @@ import {
   readIdleEviction,
   readOpenFiles,
   readMarkdownPreviewRatio,
+  readSidebarWidth,
   readSplitRatio,
   readWordWrap,
   readWorkspaces,
@@ -30,6 +31,7 @@ import {
   writeColumnRatios,
   writeOpenFiles,
   writeMarkdownPreviewRatio,
+  writeSidebarWidth,
   writeSplitRatio,
   writeWordWrap,
 } from './configStore.ts'
@@ -458,6 +460,10 @@ export function registerHandlers(
   ipcMain.handle('uiState:splitRatio', () => readSplitRatio())
   ipcMain.handle('uiState:setSplitRatio', (_event, ratio: unknown) => {
     if (typeof ratio === 'number') return writeSplitRatio(ratio)
+  })
+  ipcMain.handle('uiState:sidebarWidth', () => readSidebarWidth())
+  ipcMain.handle('uiState:setSidebarWidth', (_event, px: unknown) => {
+    if (typeof px === 'number') return writeSidebarWidth(px)
   })
   ipcMain.handle('uiState:markdownPreviewRatio', () => readMarkdownPreviewRatio())
   ipcMain.handle('uiState:setMarkdownPreviewRatio', (_event, ratio: unknown) => {

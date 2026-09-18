@@ -30,7 +30,7 @@ describe('sidebar.css selection cascade', () => {
 // coming later in the file.
 describe('sidebar.css archived modal actions', () => {
   it('gives Remove a quieter style than Unarchive, in a rule that follows the base one', () => {
-    const base = css.indexOf('.archived-row__action,')
+    const base = css.indexOf('.archived-row__action {')
     const secondary = css.indexOf('.archived-row__action--secondary {')
     expect(base).toBeGreaterThan(-1)
     expect(secondary).toBeGreaterThan(base)

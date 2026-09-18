@@ -183,6 +183,8 @@ function stubApi(stubs: Stubs): StewardXApi {
       collapsedGroups: () => Promise.resolve([]),
       setCollapsedGroups: () => Promise.resolve(),
       splitRatio: () => Promise.resolve(0.5),
+      sidebarWidth: () => Promise.resolve(260),
+      setSidebarWidth: () => Promise.resolve(),
       markdownPreviewRatio: () => Promise.resolve(0.5),
       setMarkdownPreviewRatio: () => Promise.resolve(),
       setSplitRatio: () => Promise.resolve(),
@@ -373,7 +375,7 @@ function fireMenu(stubs: Stubs, channel: MenuChannel, checked: boolean): void {
 }
 
 function dragDivider(splitter: HTMLElement, from: number, to: number): void {
-  const divider = splitter.querySelector('.splitter__divider')
+  const divider = splitter.querySelector(':scope > .splitter__divider')
   if (!(divider instanceof HTMLElement)) throw new Error('no divider')
   divider.setPointerCapture = vi.fn()
   divider.releasePointerCapture = vi.fn()
@@ -384,6 +386,16 @@ function dragDivider(splitter: HTMLElement, from: number, to: number): void {
 
 function splitters(view: WorkspaceColumnsView): HTMLElement[] {
   return [...view.el.querySelectorAll('.splitter')].filter((el): el is HTMLElement => el instanceof HTMLElement)
+}
+
+/**
+ * The tree and the viewer both sit on the *end* side of their splitter (terminals | viewer | tree),
+ * so the share each one remembers is the second track, not the first.
+ */
+function endShare(el: HTMLElement): number {
+  const fractions = fractionsOf(el)
+  if (fractions.length !== 2) throw new Error('not a two-track splitter')
+  return fractions[1]!
 }
 
 function fractionsOf(el: HTMLElement): number[] {
@@ -421,7 +433,7 @@ afterEach(() => {
 })
 
 describe('the three columns', () => {
-  it('nests the tree outside a viewer-over-terminals split rather than making one splitter of three', async () => {
+  it('nests the tree outside a terminals-over-viewer split rather than making one splitter of three', async () => {
     const stubs = makeStubs()
     vi.stubGlobal('stewardx', stubApi(stubs))
     const view = mount(stubs)
@@ -429,14 +441,14 @@ describe('the three columns', () => {
 
     const [outer, inner] = splitters(view)
     expect(outer!.parentElement).toBe(view.el)
-    expect(outer!.children[0]?.className).toContain('file-tree')
-    expect(outer!.children[2]).toBe(inner)
+    expect(outer!.children[0]).toBe(inner)
+    expect(outer!.children[2]?.className).toContain('file-tree')
+    expect(inner!.children[0]?.className).toContain('workspace-panes')
     // The middle column's own vertical stack (task 11): the file viewer above the Activity pane.
-    const viewerColumn = inner!.children[0] as HTMLElement
+    const viewerColumn = inner!.children[2] as HTMLElement
     expect(viewerColumn.className).toContain('workspace-columns__viewer-column')
     expect(viewerColumn.children[0]?.className).toContain('file-viewer')
     expect(viewerColumn.children[1]?.className).toContain('activity-pane')
-    expect(inner!.children[2]?.className).toContain('workspace-panes')
     // Column dividers, not the row divider Phase 2's terminals use.
     expect(outer!.className).toContain('splitter--columns')
     expect(inner!.className).toContain('splitter--columns')
@@ -451,8 +463,10 @@ describe('the three columns', () => {
     await tick()
 
     const [outer, inner] = splitters(view)
-    expect(fractionsOf(outer!)).toEqual([DEFAULT_TREE_RATIO, 1 - DEFAULT_TREE_RATIO])
-    expect(fractionsOf(inner!)).toEqual([DEFAULT_VIEWER_RATIO, 1 - DEFAULT_VIEWER_RATIO])
+    expect(fractionsOf(outer!)[0]).toBeCloseTo(1 - DEFAULT_TREE_RATIO, 10)
+    expect(endShare(outer!)).toBeCloseTo(DEFAULT_TREE_RATIO, 10)
+    expect(fractionsOf(inner!)[0]).toBeCloseTo(1 - DEFAULT_VIEWER_RATIO, 10)
+    expect(endShare(inner!)).toBeCloseTo(DEFAULT_VIEWER_RATIO, 10)
 
     view.dispose()
   })
@@ -464,15 +478,16 @@ describe('the three columns', () => {
     view.show(workspace('a', '/a'))
     await tick()
 
+    // Terminals are the first column now, so the divider is dragged *left* to squeeze them.
     const inner = splitters(view)[1]!
-    const divider = inner.querySelector('.splitter__divider') as HTMLElement
+    const divider = inner.querySelector(':scope > .splitter__divider') as HTMLElement
     divider.setPointerCapture = vi.fn()
     divider.releasePointerCapture = vi.fn()
     divider.dispatchEvent(new PointerEvent('pointerdown', { clientX: 800, pointerId: 1, bubbles: true }))
-    divider.dispatchEvent(new PointerEvent('pointermove', { clientX: 1590, pointerId: 1, bubbles: true }))
-    divider.dispatchEvent(new PointerEvent('pointerup', { clientX: 1590, pointerId: 1, bubbles: true }))
+    divider.dispatchEvent(new PointerEvent('pointermove', { clientX: 10, pointerId: 1, bubbles: true }))
+    divider.dispatchEvent(new PointerEvent('pointerup', { clientX: 10, pointerId: 1, bubbles: true }))
 
-    const [viewerShare, terminalShare] = fractionsOf(inner)
+    const [terminalShare, viewerShare] = fractionsOf(inner)
     expect(terminalShare! * (WIDTH - 6)).toBeCloseTo(360, 6)
     expect(viewerShare! * (WIDTH - 6)).toBeCloseTo(WIDTH - 6 - 360, 6)
 
@@ -488,13 +503,14 @@ describe('what the columns remember', () => {
     view.show(workspace('a', '/a'))
     await tick()
 
+    // The tree is the last column now: its divider sits 397px from the *right* edge.
     const outer = splitters(view)[0]!
-    const divider = outer.querySelector('.splitter__divider') as HTMLElement
+    const divider = outer.querySelector(':scope > .splitter__divider') as HTMLElement
     divider.setPointerCapture = vi.fn()
     divider.releasePointerCapture = vi.fn()
-    divider.dispatchEvent(new PointerEvent('pointerdown', { clientX: 320, pointerId: 1, bubbles: true }))
-    divider.dispatchEvent(new PointerEvent('pointermove', { clientX: 400, pointerId: 1, bubbles: true }))
-    divider.dispatchEvent(new PointerEvent('pointerup', { clientX: 400, pointerId: 1, bubbles: true }))
+    divider.dispatchEvent(new PointerEvent('pointerdown', { clientX: 1120, pointerId: 1, bubbles: true }))
+    divider.dispatchEvent(new PointerEvent('pointermove', { clientX: 1200, pointerId: 1, bubbles: true }))
+    divider.dispatchEvent(new PointerEvent('pointerup', { clientX: 1200, pointerId: 1, bubbles: true }))
 
     expect(stubs.ratioWrites).toHaveLength(1)
     const [id, ratios] = stubs.ratioWrites[0]!
@@ -514,18 +530,18 @@ describe('what the columns remember', () => {
 
     view.show(workspace('a', '/a'))
     await tick()
-    expect(fractionsOf(splitters(view)[0]!)[0]).toBe(0.3)
-    expect(fractionsOf(splitters(view)[1]!)[0]).toBe(0.4)
+    expect(endShare(splitters(view)[0]!)).toBeCloseTo(0.3, 10)
+    expect(endShare(splitters(view)[1]!)).toBeCloseTo(0.4, 10)
 
     view.show(workspace('b', '/b'))
     await tick()
-    expect(fractionsOf(splitters(view)[0]!)[0]).toBe(DEFAULT_TREE_RATIO)
-    expect(fractionsOf(splitters(view)[1]!)[0]).toBe(DEFAULT_VIEWER_RATIO)
+    expect(endShare(splitters(view)[0]!)).toBeCloseTo(DEFAULT_TREE_RATIO, 10)
+    expect(endShare(splitters(view)[1]!)).toBeCloseTo(DEFAULT_VIEWER_RATIO, 10)
 
     view.show(workspace('a', '/a'))
     await tick()
-    expect(fractionsOf(splitters(view)[0]!)[0]).toBe(0.3)
-    expect(fractionsOf(splitters(view)[1]!)[0]).toBe(0.4)
+    expect(endShare(splitters(view)[0]!)).toBeCloseTo(0.3, 10)
+    expect(endShare(splitters(view)[1]!)).toBeCloseTo(0.4, 10)
 
     view.dispose()
   })
@@ -539,8 +555,8 @@ describe('what the columns remember', () => {
     relaunched.show(workspace('a', '/a'))
     await tick()
 
-    expect(fractionsOf(splitters(relaunched)[0]!)[0]).toBe(0.3)
-    expect(fractionsOf(splitters(relaunched)[1]!)[0]).toBe(0.4)
+    expect(endShare(splitters(relaunched)[0]!)).toBeCloseTo(0.3, 10)
+    expect(endShare(splitters(relaunched)[1]!)).toBeCloseTo(0.4, 10)
 
     relaunched.dispose()
   })
@@ -699,15 +715,15 @@ describe('a read that lands after the reader has already acted', () => {
     view.show(workspace('a', '/a'))
     await tick()
 
-    dragDivider(splitters(view)[0]!, 320, 400)
-    const dragged = fractionsOf(splitters(view)[0]!)[0]!
+    dragDivider(splitters(view)[0]!, 1120, 1200)
+    const dragged = endShare(splitters(view)[0]!)
     expect(stubs.ratioWrites).toHaveLength(1)
 
     stubs.releaseRatios!()
     await tick()
 
-    expect(fractionsOf(splitters(view)[0]!)[0]).toBe(dragged)
-    expect(fractionsOf(splitters(view)[0]!)[0]).not.toBe(0.3)
+    expect(endShare(splitters(view)[0]!)).toBeCloseTo(dragged, 10)
+    expect(endShare(splitters(view)[0]!)).not.toBeCloseTo(0.3, 10)
     // And the next switch reads back what the drag wrote, not the value the stale read carried.
     expect(stubs.ratios.get('a')?.tree).toBe(dragged)
 
@@ -888,8 +904,8 @@ describe('hiding the left column', () => {
     await tick()
 
     expect(tabPaths(view)).toEqual(['/a/one.txt'])
-    expect(fractionsOf(splitters(view)[0]!)[0]).toBe(0.3)
-    expect(fractionsOf(splitters(view)[1]!)[0]).toBe(0.4)
+    expect(endShare(splitters(view)[0]!)).toBeCloseTo(0.3, 10)
+    expect(endShare(splitters(view)[1]!)).toBeCloseTo(0.4, 10)
 
     view.dispose()
   })
@@ -904,10 +920,10 @@ describe('the changed-files pane', () => {
     view.show({ ...workspace('a', '/a'), issuesEnabled: false, pullRequestsFilter: 'noPullRequests' })
     await tick()
 
-    const [outer, treeInner, inner] = splitters(view)
+    const [outer, inner, treeInner] = splitters(view)
     expect(splitters(view)).toHaveLength(3)
-    expect(outer!.children[0]).toBe(treeInner)
-    expect(outer!.children[2]).toBe(inner)
+    expect(outer!.children[0]).toBe(inner)
+    expect(outer!.children[2]).toBe(treeInner)
     // Rows, not columns: no `splitter--columns` on the tree/changes divider.
     expect(treeInner!.className).not.toContain('splitter--columns')
     expect(treeInner!.children[0]?.className).toContain('file-tree')
@@ -925,7 +941,7 @@ describe('the changed-files pane', () => {
     await tick()
 
     expect(splitters(view)).toHaveLength(2)
-    expect(splitters(view)[0]!.children[0]?.className).toContain('file-tree')
+    expect(splitters(view)[0]!.children[2]?.className).toContain('file-tree')
     expect(view.el.querySelector('.changed-files')).toBeNull()
 
     view.dispose()

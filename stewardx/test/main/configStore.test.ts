@@ -11,11 +11,13 @@ import {
   readGitRepoIDs,
   readIdleEviction,
   readMarkdownPreviewRatio,
+  readSidebarWidth,
   readSplitRatio,
   readWordWrap,
   readWorkspaces,
   writeCollapsedGroups,
   writeMarkdownPreviewRatio,
+  writeSidebarWidth,
   writeSplitRatio,
   writeWordWrap,
 } from '../../src/main/configStore.ts'
@@ -618,6 +620,43 @@ describe('the split ratio', () => {
     await writeSplitRatio(0.4)
 
     expect(JSON.parse(await readFile(join(stewardxDir, 'split-ratio.json'), 'utf8'))).toBe(0.4)
+    expect(await readdir(stewardDir)).toEqual(before)
+  })
+})
+
+describe('the sidebar width', () => {
+  it('defaults to 260px when nothing is stored', async () => {
+    expect(await readSidebarWidth()).toBe(260)
+  })
+
+  it('round-trips a write through a read', async () => {
+    await writeSidebarWidth(340)
+    expect(await readSidebarWidth()).toBe(340)
+  })
+
+  it('stores a width inside the bounds, whatever it was handed', async () => {
+    await writeSidebarWidth(10)
+    expect(await readSidebarWidth()).toBe(180)
+
+    await writeSidebarWidth(4000)
+    expect(await readSidebarWidth()).toBe(600)
+
+    await writeSidebarWidth(Number.NaN)
+    expect(await readSidebarWidth()).toBe(260)
+  })
+
+  it('falls back to the default when the stored value is corrupt', async () => {
+    await mkdir(stewardxDir, { recursive: true })
+    await writeFile(join(stewardxDir, 'sidebar-width.json'), '"wide"')
+
+    expect(await readSidebarWidth()).toBe(260)
+  })
+
+  it('writes only under configDir(), never under the steward config dir', async () => {
+    const before = await readdir(stewardDir)
+    await writeSidebarWidth(300)
+
+    expect(JSON.parse(await readFile(join(stewardxDir, 'sidebar-width.json'), 'utf8'))).toBe(300)
     expect(await readdir(stewardDir)).toEqual(before)
   })
 })

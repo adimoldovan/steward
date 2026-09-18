@@ -1,4 +1,4 @@
-/* The three columns right of the sidebar: tree | viewer | terminals, as two nested splitters. */
+/* The three columns right of the sidebar: terminals | viewer | tree, as two nested splitters. */
 .workspace-columns {
   display: flex;
   min-width: 0;
@@ -41,14 +41,26 @@
   overflow: hidden;
 }
 
+/* The track is DIVIDER_PX wide so it is easy to grab, but only a 1px line is drawn down the
+   middle of it — the same thin look as `.sidebar-resizer`, which hides its whole grab area. */
 .splitter__divider {
-  background: var(--vscode-panel-border);
+  background-color: transparent;
+  background-image: linear-gradient(var(--vscode-panel-border), var(--vscode-panel-border));
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 100% 1px;
   cursor: row-resize;
 }
 
-/* The only difference between the two axes: which way the divider is dragged. The track template
-   itself is identical, and the view writes it to grid-template-columns instead. */
+.splitter__divider:hover {
+  background-image: linear-gradient(var(--vscode-focusBorder), var(--vscode-focusBorder));
+}
+
+/* The only difference between the two axes: which way the divider is dragged, and which way its
+   line runs. The track template itself is identical, and the view writes it to
+   grid-template-columns instead. */
 .splitter--columns > .splitter__divider {
+  background-size: 1px 100%;
   cursor: col-resize;
 }
 

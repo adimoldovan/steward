@@ -35,12 +35,9 @@ export class TerminalPaneView implements View {
       // refusing mouse reporting outright (`allowMouseReporting = false`, README); this keeps
       // mouse reporting and gives the reader ⌥-drag as the way past it.
       macOptionClickForcesSelection: true,
-      // Without this, xterm's `shouldForceSelection` has no macOS branch that can fire, so any
-      // program that turns mouse tracking on (vim with `set mouse=a`, tmux, htop, less, Claude
-      // Code) takes the drag and the text cannot be selected at all. Steward avoided that by
-      // refusing mouse reporting outright (`allowMouseReporting = false`, README); this keeps
-      // mouse reporting and gives the reader ⌥-drag as the way past it.
       fontFamily: themeValue('--vscode-editor-font-family'),
+      // xterm's own default is 15px. This matches the Monaco editor beside it.
+      fontSize: 12,
       theme: {
         background: themeValue('--vscode-terminal-background'),
         foreground: themeValue('--vscode-terminal-foreground'),
