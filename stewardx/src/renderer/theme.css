@@ -29,6 +29,15 @@
   --vscode-button-secondaryBackground: #313131;
   --vscode-button-foreground: #ffffff;
 
+  /* VS Code Dark+'s chart palette. Used by the file icons, the CI dots, and the PR badges — all
+     of which named these tokens already and fell back to a CSS colour name for want of them. */
+  --vscode-charts-red: #f14c4c;
+  --vscode-charts-blue: #3794ff;
+  --vscode-charts-yellow: #d7ba7d;
+  --vscode-charts-orange: #d18616;
+  --vscode-charts-green: #89d185;
+  --vscode-charts-purple: #b180d7;
+
   --vscode-list-warningForeground: #ff9500;
   --vscode-errorForeground: #f48771;
   --vscode-inputValidation-errorBackground: #5a1d1d;
@@ -119,3 +128,39 @@ body {
   cursor: default;
 }
 
+/* One colour per `FileCategory` (`shared/fileTree.ts`), the way VS Code's file icon themes tint
+   theirs. `iconClasses` puts one of these on every file and directory icon, in the tree and in the
+   command palette alike. Categories share a colour where VS Code's do; `config` and `generic` have
+   no rule, so an unrecognised file keeps the muted default rather than picking a colour at random.
+
+   Qualified with `.codicon`, which every one of these icons carries, so the pair outranks the
+   single-class block rules (`.file-row__icon`, `.command-palette__row-icon`) that set the muted
+   default. Those are bundled after this file and would otherwise win on order alone. */
+.codicon.file-icon--directory,
+.codicon.file-icon--stylesheet,
+.codicon.file-icon--text {
+  color: var(--vscode-charts-blue);
+}
+
+.codicon.file-icon--code,
+.codicon.file-icon--data {
+  color: var(--vscode-charts-yellow);
+}
+
+.codicon.file-icon--swift,
+.codicon.file-icon--markup {
+  color: var(--vscode-charts-orange);
+}
+
+.codicon.file-icon--shell {
+  color: var(--vscode-charts-green);
+}
+
+.codicon.file-icon--image,
+.codicon.file-icon--archive {
+  color: var(--vscode-charts-purple);
+}
+
+.codicon.file-icon--document {
+  color: var(--vscode-charts-red);
+}

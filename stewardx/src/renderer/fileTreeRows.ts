@@ -1,5 +1,5 @@
 import { h, onlyMouse, type View } from './dom.ts'
-import { iconFor } from '../shared/fileTree.ts'
+import { iconClasses } from '../shared/fileTree.ts'
 import { copyText, parentOf } from '../shared/filePath.ts'
 
 /** `FileBrowserView.swift:953` — the copy button's checkmark reset delay. */
@@ -61,9 +61,7 @@ export function fileRow(entry: FlatEntry, options: FileRowOptions): View {
       })
     : h('span', { class: 'file-row__twisty file-row__twisty--empty' })
 
-  const iconEl = h('i', {
-    class: `codicon codicon-${entry.isDirectory ? 'folder' : iconFor(entry.name)} file-row__icon`,
-  })
+  const iconEl = h('i', { class: iconClasses(entry.name, entry.isDirectory, 'file-row__icon') })
   const nameEl = h('span', { class: 'file-row__name', title: entry.name }, entry.name)
   const mainEl = h(
     'div',

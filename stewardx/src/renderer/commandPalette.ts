@@ -1,6 +1,6 @@
 import { display as shortcutDisplay, parsedShortcut } from '../shared/commandShortcut.ts'
 import { fileName, results as paletteResults, type PaletteFileMatch, type PaletteResults } from '../shared/commandPalette.ts'
-import { iconFor } from '../shared/fileTree.ts'
+import { iconClasses } from '../shared/fileTree.ts'
 import { commandList, type Workspace, type WorkspaceCommand } from '../shared/workspace.ts'
 import { h } from './dom.ts'
 import { mountOverlay } from './overlay.ts'
@@ -110,7 +110,7 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
         onMouseenter: () => selectRow(index),
         onClick: () => activate(row),
       },
-      h('i', { class: `codicon codicon-${iconFor(row.file.relativePath)} command-palette__row-icon` }),
+      h('i', { class: iconClasses(row.file.relativePath, false, 'command-palette__row-icon') }),
       h(
         'div',
         { class: 'command-palette__row-text' },

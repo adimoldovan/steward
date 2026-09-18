@@ -65,19 +65,27 @@ export function ancestorsToReveal(target: string, root: string): string[] {
 }
 
 /** Ported from `FileIcon`'s categories (survey §4). Directories aren't a case — rows draw those themselves. */
-export type FileCategory =
-  | 'swift'
-  | 'code'
-  | 'markup'
-  | 'stylesheet'
-  | 'data'
-  | 'text'
-  | 'document'
-  | 'image'
-  | 'archive'
-  | 'shell'
-  | 'config'
-  | 'generic'
+/**
+ * A list rather than a bare union, so a test can walk the categories: each one needs a colour rule
+ * in `theme.css`, and a category added here without one renders on the muted default — which is how
+ * these icons shipped uncoloured the first time.
+ */
+export const FILE_CATEGORIES = [
+  'swift',
+  'code',
+  'markup',
+  'stylesheet',
+  'data',
+  'text',
+  'document',
+  'image',
+  'archive',
+  'shell',
+  'config',
+  'generic',
+] as const
+
+export type FileCategory = (typeof FILE_CATEGORIES)[number]
 
 function extensionsOf(category: FileCategory, extensions: string): Record<string, FileCategory> {
   const table: Record<string, FileCategory> = {}
@@ -161,6 +169,18 @@ export function categoryFor(pathOrName: string): FileCategory {
 /** The codicon name for `pathOrName`'s category. */
 export function iconFor(pathOrName: string): string {
   return CATEGORY_ICONS[categoryFor(pathOrName)]
+}
+
+/**
+ * The whole class attribute for a file or directory icon: the codicon, the block's own icon class
+ * for its layout, and `file-icon--<category>`, which carries the colour. The colour class is the
+ * same wherever an icon is drawn, so the palette and the tree tint alike from one set of rules
+ * (`theme.css`). A directory is its own category — it has no name to read an extension off.
+ */
+export function iconClasses(pathOrName: string, isDirectory: boolean, block: string): string {
+  if (isDirectory) return `codicon codicon-folder ${block} file-icon--directory`
+  const category = categoryFor(pathOrName)
+  return `codicon codicon-${iconFor(pathOrName)} ${block} file-icon--${category}`
 }
 
 /**
