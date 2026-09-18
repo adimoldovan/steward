@@ -1,17 +1,14 @@
 {
   "permissions": {
     "allow": [
-      "Bash(xcodebuild build *)",
-      "Bash(xcodebuild test *)",
-      "Bash(xcodebuild -scheme Steward *)",
-      "Bash(xcodebuild -project Steward.xcodeproj *)",
-      "Bash(xcodegen generate*)",
-      "Bash(xcodegen)",
-      "Bash(swift *)",
-      "Bash(swiftlint *)",
-      "Bash(./package.sh *)",
-      "Bash(defaults read *)",
-      "Read(//Applications/Steward.app/**)"
+      "Bash(npm test)",
+      "Bash(npm run typecheck)",
+      "Bash(npm run build)",
+      "Bash(npm run package)",
+      "Bash(npx electron-rebuild *)",
+      "Bash(codesign -dv *)",
+      "Bash(codesign --verify *)",
+      "Read(//Applications/StewardX.app/**)"
     ]
   }
 }

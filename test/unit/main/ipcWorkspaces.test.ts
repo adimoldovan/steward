@@ -1,0 +1,681 @@
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { toReferenceDate } from '../../../src/shared/configFile.ts'
+import type { MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
+import type { PtyLike, SpawnPty } from '../../../src/main/pty.ts'
+
+/**
+ * `workspaces:mutate` and the `config:changed` broadcast, split out of `ipc.test.ts` (as
+ * `ipcGitQueue.test.ts` split out the git-queue cases) because each test here needs its own fresh
+ * `configStore.ts` module: that module keeps `onConfigChanged`'s listeners in a module-level `Set`,
+ * and `registerHandlers()` subscribes to it once per call — so tests sharing one module instance
+ * across `beforeEach` calls would accumulate listeners and over-count broadcasts.
+ */
+
+type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
+interface FakeWindow {
+  isDestroyed: () => boolean
+  webContents: { send: ReturnType<typeof vi.fn> }
+}
+
+const { handlers, windows, dialog } = vi.hoisted(() => ({
+  handlers: new Map<string, IpcHandler>(),
+  windows: [] as FakeWindow[],
+  dialog: { showMessageBox: vi.fn() },
+}))
+
+vi.mock('electron', () => ({
+  app: { on: () => {} },
+  ipcMain: {
+    handle: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),
+    on: (channel: string, fn: IpcHandler) => handlers.set(channel, fn),
+  },
+  BrowserWindow: { getAllWindows: () => windows },
+  shell: { showItemInFolder: () => {} },
+  dialog,
+}))
+
+/** A no-op fake, same shape as `sessions.test.ts`'s: eviction tests only need `kill()` observed. */
+class FakePty implements PtyLike {
+  killed = false
+  constructor(readonly pid: number) {}
+  onData(): void {}
+  onExit(): void {}
+  write(): void {}
+  writeBinary(): void {}
+  resize(): void {}
+  kill(): void {
+    this.killed = true
+  }
+}
+
+let recordedPtys: FakePty[]
+function fakeSpawn(): SpawnPty {
+  return () => {
+    const pty = new FakePty(1000 + recordedPtys.length)
+    recordedPtys.push(pty)
+    return pty
+  }
+}
+
+let home: string
+let stewardDir: string
+let stewardxDir: string
+let originalHome: string | undefined
+
+beforeEach(async () => {
+  vi.resetModules()
+  originalHome = process.env.HOME
+  home = await mkdtemp(join(tmpdir(), 'stewardx-ipc-workspaces-home-'))
+  stewardDir = join(home, 'steward-config')
+  stewardxDir = join(home, 'stewardx-config')
+  await mkdir(stewardDir, { recursive: true })
+  await mkdir(stewardxDir, { recursive: true })
+  process.env.HOME = home
+  process.env.STEWARDX_STEWARD_CONFIG_DIR = stewardDir
+  process.env.STEWARDX_CONFIG_DIR = stewardxDir
+  handlers.clear()
+  windows.length = 0
+  dialog.showMessageBox.mockReset()
+  dialog.showMessageBox.mockResolvedValue({ response: 1 })
+  recordedPtys = []
+  const { registerHandlers } = await import('../../../src/main/ipc.ts')
+  // A fake spawn throughout this file, not just the eviction describe block: `defaultSpawn` would
+  // otherwise spawn a real pty the moment any test opened a terminal.
+  registerHandlers(fakeSpawn())
+})
+
+afterEach(async () => {
+  vi.restoreAllMocks()
+  if (originalHome === undefined) delete process.env.HOME
+  else process.env.HOME = originalHome
+  delete process.env.STEWARDX_STEWARD_CONFIG_DIR
+  delete process.env.STEWARDX_CONFIG_DIR
+  await rm(home, { recursive: true, force: true })
+})
+
+function workspacesFile(): string {
+  return join(stewardxDir, 'workspaces.json')
+}
+
+async function writeWorkspacesFile(workspaces: unknown[]): Promise<void> {
+  await writeFile(workspacesFile(), JSON.stringify({ workspaces }, null, 2))
+}
+
+function readWorkspacesFile(): Promise<string> {
+  return readFile(workspacesFile(), 'utf8')
+}
+
+function mutate(payload: unknown): Promise<MutateOutcome> {
+  return handlers.get('workspaces:mutate')!({}, payload) as Promise<MutateOutcome>
+}
+
+function removeWorkspace(id: unknown): Promise<MutateOutcome> {
+  return handlers.get('workspaces:remove')!({}, id) as Promise<MutateOutcome>
+}
+
+function openWorkspace(id: string): Promise<void> {
+  return handlers.get('terminals:open')!({}, id) as Promise<void>
+}
+
+function fakeWindow(): FakeWindow {
+  return { isDestroyed: () => false, webContents: { send: vi.fn() } }
+}
+
+describe('workspaces:mutate', () => {
+  it('applies the mutation and writes the result to disk', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+
+    const outcome = await mutate({ op: 'rename', id: 'a', name: 'Renamed' })
+
+    expect(outcome).toEqual({ outcome: 'written' })
+    const onDisk = JSON.parse(await readWorkspacesFile()) as { workspaces: unknown[] }
+    expect(onDisk.workspaces).toEqual([{ id: 'a', name: 'Renamed', path: '/a' }])
+  })
+
+  it('writes nothing at all for a mutation that returns null (a refusal)', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+    const before = await readWorkspacesFile()
+
+    const outcome = await mutate({ op: 'rename', id: 'missing-id', name: 'x' })
+
+    expect(outcome).toEqual({ outcome: 'refused' })
+    expect(await readWorkspacesFile()).toBe(before)
+  })
+
+  it('fails with the parse error on a malformed file, leaving the bytes unchanged', async () => {
+    await writeFile(workspacesFile(), '{ not json')
+    const before = await readWorkspacesFile()
+
+    const outcome = await mutate({ op: 'rename', id: 'a', name: 'x' })
+
+    expect(outcome.outcome).toBe('failed')
+    expect(outcome.outcome === 'failed' && outcome.error).toContain('Could not parse')
+    expect(await readWorkspacesFile()).toBe(before)
+  })
+
+  // Both mutations read before either writes, so an unserialised handler writes the first result
+  // and then overwrites it with the second, losing one rename with nothing to report it.
+  it('does not lose an update when two mutations overlap', async () => {
+    await writeWorkspacesFile([
+      { id: 'a', name: 'Alpha', path: '/a' },
+      { id: 'b', name: 'Beta', path: '/b' },
+    ])
+
+    await Promise.all([mutate({ op: 'rename', id: 'a', name: 'A2' }), mutate({ op: 'rename', id: 'b', name: 'B2' })])
+
+    const onDisk = JSON.parse(await readWorkspacesFile()) as { workspaces: Array<{ name: string }> }
+    expect(onDisk.workspaces.map((w) => w.name)).toEqual(['A2', 'B2'])
+  })
+
+  it('fails on an op outside the union, rather than throwing into the IPC layer', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+
+    const outcome = await mutate({ op: 'obliterate', id: 'a' })
+
+    expect(outcome.outcome).toBe('failed')
+  })
+
+  it('fails on a payload missing a required field, rather than throwing', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+
+    const outcome = await mutate({ op: 'rename', id: 'a' })
+
+    expect(outcome.outcome).toBe('failed')
+  })
+
+  it('stores archivedAt as a reference-date number, matching toReferenceDate exactly', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+    const fixedMillis = Date.parse('2024-06-01T12:00:00.000Z')
+    vi.spyOn(Date, 'now').mockReturnValue(fixedMillis)
+
+    const outcome = await mutate({ op: 'archive', id: 'a' })
+
+    expect(outcome).toEqual({ outcome: 'written' })
+    const onDisk = JSON.parse(await readWorkspacesFile()) as { workspaces: Array<{ archivedAt: number }> }
+    expect(onDisk.workspaces[0]?.archivedAt).toBe(toReferenceDate(fixedMillis))
+  })
+})
+
+// Task 7b brief §2, f-243: a `setWorkspaceSettings` write must not leave a session running under
+// the command line its old `remoteCommand`/`claudeCommand` resolved to.
+describe('session eviction after setWorkspaceSettings', () => {
+  // MUTATION 1: evicting only `mutation.id` (dropping the loop over `changedIDs`) leaves the
+  // child's ptys alive here, so its second open stays a no-op and this stays at 4.
+  it('evicts every changed id, not only the mutation\'s own id', async () => {
+    const parentPath = join(home, 'a')
+    const childPath = join(home, 'a', 'a1')
+    await mkdir(childPath, { recursive: true })
+    await writeWorkspacesFile([
+      { id: 'a', name: 'Alpha', path: parentPath, remoteCommand: 'orb -m old' },
+      { id: 'a1', name: 'Child', path: childPath, parentID: 'a', remoteCommand: null },
+    ])
+    await openWorkspace('a')
+    await openWorkspace('a1')
+    expect(recordedPtys).toHaveLength(4)
+
+    const outcome = await mutate({
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: null, remoteCommand: 'orb -m new', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+    })
+    expect(outcome).toEqual({ outcome: 'written' })
+    expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
+
+    // Both evicted sessions rebuild fresh, so both spawn again — a stale one would stay a no-op.
+    await openWorkspace('a')
+    await openWorkspace('a1')
+    expect(recordedPtys).toHaveLength(8)
+  })
+
+  // MUTATION 2: making the eviction call a no-op entirely (writing the config but never calling
+  // `sessions.evictWorkspace`) leaves the old ptys alive and unkilled, so the reopen below is a
+  // no-op too and this stays at 2.
+  it('evicts the changed session itself, so a reopen rebuilds it rather than resuming the old one', async () => {
+    const path = join(home, 'a')
+    await mkdir(path, { recursive: true })
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path, remoteCommand: null }])
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(2)
+
+    const outcome = await mutate({
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+    })
+    expect(outcome).toEqual({ outcome: 'written' })
+    expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
+
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(4)
+  })
+
+  // BUG 1 (controller ruling B): `changedIDs` lists the target when `claudeCommand` alone changes,
+  // even though the resolved remote command does not — through the full IPC path, not only the
+  // shared-mutation unit tests (`test/shared/workspaceMutations.test.ts`).
+  it('evicts the session for a claudeCommand-only change, with the remote command untouched', async () => {
+    const path = join(home, 'a')
+    await mkdir(path, { recursive: true })
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path, remoteCommand: null }])
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(2)
+
+    const outcome = await mutate({
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: 'claude --model opus', remoteCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+    })
+    expect(outcome).toEqual({ outcome: 'written' })
+    expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
+
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(4)
+  })
+
+  it('evicts nothing for a mutation that never sets changedIDs', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: join(home, 'a') }])
+    await mkdir(join(home, 'a'), { recursive: true })
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(2)
+
+    await mutate({ op: 'rename', id: 'a', name: 'Renamed' })
+
+    expect(recordedPtys.every((pty) => !pty.killed)).toBe(true)
+    // Still open: a second open is a no-op, so no new ptys are spawned.
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(2)
+  })
+
+  // IMPORTANT 3 (task 7b review, re-ranked first for fix): evicting the *foreground* workspace with
+  // nobody reopening it leaves both visible panes blank and mute (`killPane`'s generation bump
+  // suppresses `terminals:exit`, and the dropped `Session` record makes `restart()` return false) —
+  // until the reader clicks away and back. Reopening it immediately is the fix chosen: it drives the
+  // same `sessions.open()` the ordinary open-on-select path already uses and already proves live.
+  it('reopens the foreground workspace immediately, rather than leaving it dead until a click away and back', async () => {
+    const path = join(home, 'a')
+    await mkdir(path, { recursive: true })
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path, remoteCommand: null }])
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(2)
+    handlers.get('terminals:setForeground')!({}, 'a')
+
+    const outcome = await mutate({
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+    })
+
+    expect(outcome).toEqual({ outcome: 'written' })
+    // The old pair died in the eviction; a fresh pair spawned right away, with no second
+    // `openWorkspace('a')` call from this test — that is the "immediately" this test is about.
+    expect(recordedPtys).toHaveLength(4)
+    expect(recordedPtys.slice(0, 2).every((pty) => pty.killed)).toBe(true)
+    expect(recordedPtys.slice(2).every((pty) => pty.killed)).toBe(false)
+  })
+
+  it('does not reopen a background workspace it evicted — only the foreground one', async () => {
+    const path = join(home, 'a')
+    await mkdir(path, { recursive: true })
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path, remoteCommand: null }])
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(2)
+    handlers.get('terminals:setForeground')!({}, 'somewhere-else')
+
+    await mutate({
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+    })
+
+    expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
+    // No third/fourth pty: nobody reopened it on the evicted workspace's behalf.
+    expect(recordedPtys).toHaveLength(2)
+  })
+
+  // IMPORTANT 2: `changedIDs` must not survive onto the `failed` branch (`configStore.ts`'s
+  // `mutateWorkspacesDetailed`) — a write that never reached disk must evict no session. The
+  // reviewer's own mutation (carrying `changedIDs` through on `written.ok === false`) left the full
+  // 1320-test suite green, so this is the test that has to catch it.
+  it('evicts nothing when the write itself fails, even though the mutation would have changed ids', async () => {
+    const path = join(home, 'a')
+    await mkdir(path, { recursive: true })
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path, remoteCommand: null }])
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(2)
+
+    // A read-only config dir: the initial read (inside `mutateWorkspacesDetailed`) still succeeds,
+    // but `atomicWriteWorkspacesFile`'s temp file can't be created — a `written.ok === false`, not
+    // the earlier `current.ok === false` the malformed-file tests above already cover.
+    await chmod(stewardxDir, 0o555)
+    const outcome = await mutate({
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+    })
+    await chmod(stewardxDir, 0o755)
+
+    expect(outcome.outcome).toBe('failed')
+    expect(recordedPtys.every((pty) => !pty.killed)).toBe(true)
+  })
+})
+
+describe('terminals:state', () => {
+  it('answers with the running set a workspace open put there', async () => {
+    await mkdir(join(home, 'a'))
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: join(home, 'a') }])
+    await openWorkspace('a')
+
+    expect(await handlers.get('terminals:state')!({})).toEqual({ running: ['a'], attention: [] })
+  })
+})
+
+describe('Set to Idle and the idle sweep', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function writeTwoWorkspaces(extra: Record<string, unknown> = {}): Promise<void> {
+    await mkdir(join(home, 'a'))
+    await mkdir(join(home, 'b'))
+    await writeFile(
+      workspacesFile(),
+      JSON.stringify({
+        ...extra,
+        workspaces: [
+          { id: 'a', name: 'Alpha', path: join(home, 'a') },
+          { id: 'b', name: 'Beta', path: join(home, 'b') },
+        ],
+      }),
+    )
+  }
+
+  it('terminals:stop kills both panes, and the next terminals:open respawns them', async () => {
+    await writeTwoWorkspaces()
+    await openWorkspace('a')
+
+    handlers.get('terminals:stop')!({}, 'a')
+    expect(recordedPtys.map((pty) => pty.killed)).toEqual([true, true])
+    expect(await handlers.get('terminals:state')!({})).toEqual({ running: [], attention: [] })
+
+    await openWorkspace('a')
+    expect(recordedPtys.map((pty) => pty.killed)).toEqual([true, true, false, false])
+    await openWorkspace('a')
+    expect(recordedPtys).toHaveLength(4)
+  })
+
+  it('sweeps a background workspace once a config change enables the policy, and spares the foreground one', async () => {
+    await writeTwoWorkspaces({ idleEviction: { enabled: true, foregroundIdleMinutes: 0, outputQuietMinutes: 0 } })
+    await openWorkspace('a')
+    await openWorkspace('b')
+    handlers.get('terminals:setForeground')!({}, 'b')
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+
+    // Registration read the config before the file existed; this write is what re-reads it.
+    expect((await mutate({ op: 'rename', id: 'b', name: 'Beta 2' })).outcome).toBe('written')
+    for (let attempt = 0; attempt < 100 && !recordedPtys[0]!.killed; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      vi.advanceTimersByTime(30_000)
+    }
+
+    expect(recordedPtys.map((pty) => pty.killed)).toEqual([true, true, false, false])
+  })
+})
+
+describe('config:changed broadcast', () => {
+  it('sends config:changed to every open, non-destroyed window after a successful mutation', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+    const open = fakeWindow()
+    const destroyed: FakeWindow = { isDestroyed: () => true, webContents: { send: vi.fn() } }
+    windows.push(open, destroyed)
+
+    await mutate({ op: 'rename', id: 'a', name: 'Renamed' })
+
+    expect(open.webContents.send).toHaveBeenCalledWith('config:changed')
+    expect(destroyed.webContents.send).not.toHaveBeenCalled()
+  })
+
+  it('does not broadcast after a refused mutation', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+    const open = fakeWindow()
+    windows.push(open)
+
+    await mutate({ op: 'rename', id: 'missing-id', name: 'x' })
+
+    expect(open.webContents.send).not.toHaveBeenCalled()
+  })
+
+  it('does not broadcast after a failed mutation', async () => {
+    await writeFile(workspacesFile(), '{ not json')
+    const open = fakeWindow()
+    windows.push(open)
+
+    await mutate({ op: 'rename', id: 'a', name: 'x' })
+
+    expect(open.webContents.send).not.toHaveBeenCalled()
+  })
+
+  it('subscribes to onConfigChanged exactly once: two mutations do not produce four broadcasts', async () => {
+    await writeWorkspacesFile([
+      { id: 'a', name: 'Alpha', path: '/a' },
+      { id: 'b', name: 'Beta', path: '/b' },
+    ])
+    const open = fakeWindow()
+    windows.push(open)
+
+    await mutate({ op: 'rename', id: 'a', name: 'A2' })
+    await mutate({ op: 'rename', id: 'b', name: 'B2' })
+
+    expect(open.webContents.send).toHaveBeenCalledTimes(2)
+  })
+
+  // P5-R6: the broadcast belongs to the writer, not to the mutate handler. Task 7 adds three more
+  // writers, and a broadcast wired at a call site leaves every one of them silently stale. Nothing
+  // above catches that: move the broadcast into the handler and every other case here stays green.
+  it('broadcasts for a write that did not come through the mutate handler', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+    await writeFile(
+      join(stewardDir, 'workspaces.json'),
+      JSON.stringify({ workspaces: [{ id: 'a', name: 'Alpha (Steward)', path: '/a' }] }, null, 2),
+    )
+    const open = fakeWindow()
+    windows.push(open)
+
+    // `ensureStewardXConfig` re-forking over an existing file (`overwrite: true`) is a real writer
+    // distinct from the mutate handler — it goes straight through `atomicWriteWorkspacesFile`, with
+    // no `mutateWorkspacesDetailed` in between.
+    const { ensureStewardXConfig } = await import('../../../src/main/configStore.ts')
+    expect(await ensureStewardXConfig({ overwrite: true })).toBe('copied')
+
+    expect(open.webContents.send).toHaveBeenCalledWith('config:changed')
+  })
+})
+
+// P9-R12: one channel confirms and removes, so the list is read once and the cascade cannot grow
+// between the prompt and the write.
+describe('workspaces:remove', () => {
+  async function writeFamily(): Promise<void> {
+    for (const dir of ['a', 'a1', 'b']) await mkdir(join(home, dir), { recursive: true })
+    await writeWorkspacesFile([
+      { id: 'a', name: 'Alpha', path: join(home, 'a') },
+      { id: 'a1', name: 'fix', path: join(home, 'a1'), parentID: 'a' },
+      { id: 'b', name: 'Beta', path: join(home, 'b') },
+    ])
+  }
+
+  async function remainingIDs(): Promise<string[]> {
+    const written = JSON.parse(await readWorkspacesFile()) as { workspaces: Array<{ id: string }> }
+    return written.workspaces.map((workspace) => workspace.id)
+  }
+
+  it('shows the box built from the list on disk, and removes nothing on Cancel', async () => {
+    await writeFamily()
+
+    await expect(removeWorkspace('a')).resolves.toEqual({ outcome: 'refused' })
+
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
+    const call = dialog.showMessageBox.mock.calls[0]!
+    const options = call[call.length - 1] as { message: string; buttons: string[] }
+    expect(options.message).toBe('Remove workspace “Alpha” and its worktree from StewardX?')
+    expect(options.buttons).toEqual(['Remove', 'Cancel'])
+    expect(await remainingIDs()).toEqual(['a', 'a1', 'b'])
+  })
+
+  it('removes the whole cascade on Remove, and tells the renderer to drop its buffers', async () => {
+    await writeFamily()
+    const open = fakeWindow()
+    windows.push(open)
+    dialog.showMessageBox.mockResolvedValue({ response: 0 })
+
+    await expect(removeWorkspace('a')).resolves.toEqual({ outcome: 'written' })
+
+    expect(await remainingIDs()).toEqual(['b'])
+    expect(open.webContents.send.mock.calls.filter(([channel]) => channel === 'workspaces:evicted')).toEqual([
+      ['workspaces:evicted', 'a'],
+      ['workspaces:evicted', 'a1'],
+    ])
+  })
+
+  // The failure the two-channel version had: a worktree created while the prompt was open joined the
+  // cascade unasked, with its buffers never checked and its name never in the sentence.
+  it('refuses to write when a worktree joined the cascade while the prompt was open', async () => {
+    await writeFamily()
+    await mkdir(join(home, 'a2'), { recursive: true })
+    dialog.showMessageBox.mockImplementation(async () => {
+      await writeWorkspacesFile([
+        { id: 'a', name: 'Alpha', path: join(home, 'a') },
+        { id: 'a1', name: 'fix', path: join(home, 'a1'), parentID: 'a' },
+        { id: 'a2', name: 'late', path: join(home, 'a2'), parentID: 'a' },
+        { id: 'b', name: 'Beta', path: join(home, 'b') },
+      ])
+      return { response: 0 }
+    })
+
+    const outcome = await removeWorkspace('a')
+
+    expect(outcome.outcome).toBe('failed')
+    expect(outcome).toHaveProperty('error', expect.stringContaining('changed while the confirmation was open'))
+    expect(await remainingIDs()).toEqual(['a', 'a1', 'a2', 'b'])
+  })
+
+  it('answers refused without asking when the id is not a string, or is not in the list', async () => {
+    await writeFamily()
+    dialog.showMessageBox.mockResolvedValue({ response: 0 })
+
+    await expect(removeWorkspace(42)).resolves.toEqual({ outcome: 'refused' })
+    await expect(removeWorkspace('gone')).resolves.toEqual({ outcome: 'refused' })
+
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+    expect(await remainingIDs()).toEqual(['a', 'a1', 'b'])
+  })
+
+  it('fails without asking when the config cannot be read', async () => {
+    await writeFile(workspacesFile(), '{ not json')
+    dialog.showMessageBox.mockResolvedValue({ response: 0 })
+
+    expect((await removeWorkspace('a')).outcome).toBe('failed')
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+  })
+
+  // Review finding 2: two prompts about the same buffers must never stand open together.
+  it('answers refused, and asks nothing, while another removal prompt is open', async () => {
+    await writeFamily()
+    let answer: (value: { response: number }) => void = () => {}
+    dialog.showMessageBox.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+
+    const first = removeWorkspace('a')
+    await vi.waitFor(() => expect(dialog.showMessageBox).toHaveBeenCalledTimes(1))
+    await expect(removeWorkspace('b')).resolves.toEqual({ outcome: 'refused' })
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
+
+    answer({ response: 1 })
+    await expect(first).resolves.toEqual({ outcome: 'refused' })
+  })
+})
+
+// P9-R12: a removed workspace, and every worktree the removal cascaded to, leaves nothing running.
+describe('removal', () => {
+  async function writeFamily(): Promise<void> {
+    for (const dir of ['a', 'a1', 'b']) await mkdir(join(home, dir))
+    await writeWorkspacesFile([
+      { id: 'a', name: 'Alpha', path: join(home, 'a') },
+      { id: 'a1', name: 'fix', path: join(home, 'a1'), parentID: 'a' },
+      { id: 'b', name: 'Beta', path: join(home, 'b') },
+    ])
+  }
+
+  async function seedSidecar(id: string): Promise<string> {
+    const dir = join(stewardxDir, 'claude-sessions', id)
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'live-session'), 'session-id')
+    return dir
+  }
+
+  async function exists(path: string): Promise<boolean> {
+    return readFile(join(path, 'live-session')).then(
+      () => true,
+      () => false,
+    )
+  }
+
+  it('stops and evicts the workspace and its worktree, drops their layout and Claude spaces, and spares the rest', async () => {
+    await writeFamily()
+    for (const id of ['a', 'a1', 'b']) await openWorkspace(id)
+    const [spaceA, spaceA1, spaceB] = [await seedSidecar('a'), await seedSidecar('a1'), await seedSidecar('b')]
+    handlers.get('uiState:setColumnRatios')!({}, 'a1', { tree: 0.3, viewer: 0.5 })
+    handlers.get('uiState:setColumnRatios')!({}, 'b', { tree: 0.3, viewer: 0.5 })
+    dialog.showMessageBox.mockResolvedValue({ response: 0 })
+
+    expect(await removeWorkspace('a')).toEqual({ outcome: 'written' })
+
+    expect(recordedPtys.map((pty) => pty.killed)).toEqual([true, true, true, true, false, false])
+    expect(await handlers.get('terminals:state')!({})).toEqual({ running: ['b'], attention: [] })
+    expect([await exists(spaceA), await exists(spaceA1), await exists(spaceB)]).toEqual([false, false, true])
+    expect(await handlers.get('uiState:columnRatios')!({}, 'a1')).toBeNull()
+    expect(await handlers.get('uiState:columnRatios')!({}, 'b')).not.toBeNull()
+    // Evicted, not stopped: a stopped record would restart its pane.
+    const { sessionKey } = await import('../../../src/shared/session.ts')
+    expect(await handlers.get('terminals:restart')!({}, sessionKey('a1', 'shell'))).toBe(false)
+    expect(recordedPtys).toHaveLength(6)
+  })
+
+  it('evicts nothing when the write fails', async () => {
+    await writeFamily()
+    await openWorkspace('a')
+    const space = await seedSidecar('a')
+
+    dialog.showMessageBox.mockResolvedValue({ response: 0 })
+    await chmod(stewardxDir, 0o555)
+    const outcome = await removeWorkspace('a')
+    await chmod(stewardxDir, 0o755)
+
+    expect(outcome.outcome).toBe('failed')
+    expect(recordedPtys.every((pty) => !pty.killed)).toBe(true)
+    expect(await exists(space)).toBe(true)
+  })
+
+  it('asks the ready renderer for the buffers of exactly the cascaded ids, and shows the unsaved prompt', async () => {
+    await writeFamily()
+    const asked: unknown[] = []
+    const contents = {
+      isDestroyed: () => false,
+      once: () => {},
+      removeListener: () => {},
+      send: vi.fn((channel: string, id: string, arg: unknown) => {
+        if (channel !== 'lifecycle:dirtyDocuments') return
+        asked.push(arg)
+        handlers.get('lifecycle:reply')!({ sender: contents }, id, [{ path: join(home, 'a1', 'x.md'), name: 'x.md', workspaceID: 'a1' }])
+      }),
+    }
+    windows.push({ isDestroyed: () => false, webContents: contents })
+    handlers.get('lifecycle:ready')!({ sender: contents })
+    dialog.showMessageBox.mockResolvedValue({ response: 1 })
+
+    await expect(removeWorkspace('a')).resolves.toEqual({ outcome: 'refused' })
+
+    expect(asked).toEqual([['a', 'a1']])
+    const call = dialog.showMessageBox.mock.calls[0]!
+    expect((call[call.length - 1] as { message: string }).message).toBe('Do you want to save the changes you made to x.md?')
+  })
+})
