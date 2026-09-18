@@ -881,6 +881,10 @@ no red test will say so.
 
 ## Phase 11: Cutover
 
+**Detailed plan:** `docs/superpowers/plans/2026-09-18-stewardx-phase-11-cutover.md`. It settles the two questions
+this section left open: `stewardx/` moves to the repo root, and the packaging and the deletion happen in one phase,
+with the packaged app installed and used before the deletion lands (P11-R3).
+
 **Adds:** `electron-builder`, for packaging only. It never ships in the app.
 
 **Scope:**
