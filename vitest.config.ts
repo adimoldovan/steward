@@ -24,17 +24,19 @@ mkdirSync(HOME_SINK, { recursive: true })
 /**
  * Hides this checkout from git. A git call that loses its `cwd` runs in Vitest's own directory, and
  * there a discard test's `git clean -f -d` or `git restore` would act on the developer's real work
- * tree. Under the ceiling, git finds no repository there and fails; temp repositories are unaffected.
+ * tree. `test/chdirToHomeSink.ts` puts that directory in the sink, above which git finds no
+ * repository; the ceiling covers a worker that chdirs back. Temp repositories are unaffected.
  */
-const GIT_CEILING = dirname(dirname(fileURLToPath(import.meta.url)))
+const GIT_CEILING = dirname(fileURLToPath(import.meta.url))
 const ENV = { HOME: HOME_SINK, GIT_CEILING_DIRECTORIES: GIT_CEILING }
+const SETUP = ['./test/chdirToHomeSink.ts']
 
 export default defineConfig({
   test: {
     globals: true,
     projects: [
-      { test: { name: 'main', environment: 'node', include: ['test/**/*.test.ts'], exclude: ['test/renderer/**'], env: ENV } },
-      { test: { name: 'renderer', environment: 'happy-dom', include: ['test/renderer/**/*.test.ts'], env: ENV } },
+      { test: { name: 'main', environment: 'node', include: ['test/**/*.test.ts'], exclude: ['test/renderer/**'], env: ENV, setupFiles: SETUP } },
+      { test: { name: 'renderer', environment: 'happy-dom', include: ['test/renderer/**/*.test.ts'], env: ENV, setupFiles: SETUP } },
     ],
   },
 })

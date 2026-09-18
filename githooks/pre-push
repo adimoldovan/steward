@@ -9,6 +9,6 @@ if [ -n "$SKIP_CI" ]; then
   exit 0
 fi
 
-cd "$(git rev-parse --show-toplevel)/stewardx"
+cd "$(git rev-parse --show-toplevel)"
 echo "pre-push: npm run ci"
 exec npm run ci
