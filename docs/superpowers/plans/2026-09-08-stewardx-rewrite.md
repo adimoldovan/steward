@@ -1,6 +1,17 @@
-# StewardX Rewrite Implementation Plan
+# StewardX Rewrite Implementation Plan — DONE
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **This is a record, not a plan.** Every phase is closed. It is kept for one reason: it says what
+> each phase closed *on*, and two of those entries are why AGENTS.md makes you run the e2e suite —
+> Phase 4 closed on a criterion that was false for two phases, and Phase 10 closed on a manual check
+> with no test behind it. Delete that history and the rule reads as superstition.
+>
+> **Paths here are as they were written.** The TypeScript tree moved from `stewardx/` to the repo
+> root at Phase 11, and the Swift tree it sat beside is gone — tagged `steward-native-final`.
+>
+> The eleven phase plans and the design doc were deleted at the close (Phase 11, P11-R4). They were
+> execution scripts for work that is done; `git log` keeps them. The rules that outlived them — the
+> seven-dependency budget, the rejections behind it, the renderer's isolation, the testing rule —
+> moved into AGENTS.md, which is where a reader will now look.
 
 **Goal:** Rewrite Steward as StewardX on VS Code's stack — Electron, TypeScript, Monaco, xterm.js, hand-written DOM — one phase at a time, with both apps installable and usable side by side until the last phase.
 
@@ -8,11 +19,9 @@
 
 **Tech Stack:** Electron · TypeScript (strict) · esbuild · hand-written DOM + VS Code design tokens + `@vscode/codicons` · `monaco-editor` · `@xterm/xterm` + `node-pty` · Vitest + happy-dom · Playwright
 
-**Spec:** `docs/superpowers/specs/2026-09-08-stewardx-rewrite-design.md`
-
 ## Global Constraints
 
-- **Two dependency budgets** (see the spec). **Shipped: seven** — `monaco-editor`, `@xterm/xterm`, `@xterm/addon-fit`, `node-pty`, `@vscode/codicons`, plus `markdown-it` and `markdown-it-footnote` in Phase 8 (P8-R4). An eighth needs an argument in the phase plan that wants it. **Build and test: not rationed** — `electron`, `typescript`, `esbuild`, `vitest`, `happy-dom`, `@playwright/test`, plus `@electron/rebuild` in Phase 2 and `electron-builder` in Phase 11.
+- **Two dependency budgets** (now in AGENTS.md). **Shipped: seven** — `monaco-editor`, `@xterm/xterm`, `@xterm/addon-fit`, `node-pty`, `@vscode/codicons`, plus `markdown-it` and `markdown-it-footnote` in Phase 8 (P8-R4). An eighth needs an argument in the phase plan that wants it. **Build and test: not rationed** — `electron`, `typescript`, `esbuild`, `vitest`, `happy-dom`, `@playwright/test`, plus `@electron/rebuild` in Phase 2 and `electron-builder` in Phase 11.
 - **No UI framework.** Hand-written DOM through the 25-line `h()` helper in `src/renderer/dom.ts`. No React, no virtual DOM, no component library. This is a *shipped* rejection; it says nothing about test tooling.
 - **Every phase merges with its unit tests.** A phase whose acceptance criterion is a behaviour, not a value, also owes a Playwright test for that behaviour.
 - **`npm test` is Vitest and must stay safe to run unattended.** `npm run test:e2e` launches the real app window — agents do not run it unprompted, for the reason `StewardUITests` is a separate scheme.
@@ -693,7 +702,7 @@ Steward's three editor workarounds is proven gone. And the renderer never expand
 once where workspaces cross the bridge, with `displayPath` carrying the stored spelling for the one
 label that shows a path.
 
-**Detailed plan:** `docs/superpowers/plans/2026-09-10-stewardx-phase-3-files.md`. It makes four scope
+**Detailed plan** (deleted at the close; in `git log`): `docs/superpowers/plans/2026-09-10-stewardx-phase-3-files.md`. It makes four scope
 rulings against the "Replaces" list below, because that list names files this section's own Scope and
 Acceptance never mention:
 
@@ -786,7 +795,7 @@ One scope ruling against the "Replaces" list below:
 
 **Replaces:** `GitWorktreeService`, `WorktreeCoordinator`, `WorktreeBranchDetector`, `WorktreeBranchWatcher`, `AutoPullCoordinator`, `GitPullService`, `Steward/Models/WorktreeName.swift`, `WorktreeNameGenerator.swift`, `NewWorktreeSource.swift`, `Steward/Views/NewWorktreeSheet.swift`, `ArchivedWorktreesView.swift`. **Also carries `Steward/Views/RenameBranchSheet.swift`**, deferred from Phase 4 (ruling P4-R3): it renames a worktree's branch, so it needs the worktree row and `WorktreeBranchDetector` this phase owns.
 
-**Detailed plan:** `docs/superpowers/plans/2026-09-14-stewardx-phase-6-worktrees.md`.
+**Detailed plan** (deleted at the close; in `git log`): `docs/superpowers/plans/2026-09-14-stewardx-phase-6-worktrees.md`.
 
 **Scope:** git worktrees and plain worktrees, the New Worktree sheet, the folder row for non-git workspaces, ⇧-click quick create, archive with its dirty check and the one-week purge, auto-pull, Rename Branch. Read the README's plain-worktree section as the specification; it is precise and current.
 
@@ -803,7 +812,7 @@ in-column web browser and the pinned Pull Request tab: an Electron `<webview>` o
 the address normalisation rules, the User Agent and viewport presets, and the two kinds of load
 failure. Phase 7 already owns the pull-request detection the second tab is seeded from.
 
-**Detailed plan:** `docs/superpowers/plans/2026-09-16-stewardx-phase-7-integrations.md`.
+**Detailed plan** (deleted at the close; in `git log`): `docs/superpowers/plans/2026-09-16-stewardx-phase-7-integrations.md`.
 
 **Replaces:** `Steward/GitHub/`, `Steward/Fizzy/`, `Steward/Linear/`, `Steward/Issues/`, `Steward/Views/RemoteListPane.swift`, `Steward/Services/LoginShellCLI.swift`, `ProcessRunner.swift`, `ShellQuoting.swift`.
 
@@ -820,7 +829,7 @@ card, so it failed on the id rather than on the pane, and the Fizzy reader uses 
 
 ## Phase 8: Markdown preview — COMPLETE
 
-**Detailed plan:** `docs/superpowers/plans/2026-09-17-stewardx-phase-8-markdown-preview.md`.
+**Detailed plan** (deleted at the close; in `git log`): `docs/superpowers/plans/2026-09-17-stewardx-phase-8-markdown-preview.md`.
 
 **Replaces:** `MarkdownHTML.swift`, `MarkdownPreviewPane.swift`, `MarkdownPreviewResources.swift`, `MarkdownPreviewContextMenu.swift`, `MarkdownLinkPaste.swift`, `MarkdownHighlightProvider.swift`, `MarkdownCompositeHighlightProvider.swift`, and the `cmark-gfm` dependency.
 
@@ -839,7 +848,7 @@ card, so it failed on the id rather than on the pane, and the Fizzy reader uses 
 
 ## Phase 9: Lifecycle — COMPLETE
 
-**Detailed plan:** `docs/superpowers/plans/2026-09-17-stewardx-phase-9-lifecycle.md`.
+**Detailed plan** (deleted at the close; in `git log`): `docs/superpowers/plans/2026-09-17-stewardx-phase-9-lifecycle.md`.
 
 **Replaces:** `ActiveWorkspaceRestore.swift`, `WorkspaceEvictor.swift`, `IdleEvictionConfig.swift`, `AppQuitGuard.swift`, `AppRelauncher.swift`, `WorkspaceDeletionGuard.swift`, `Steward/Services/AsyncSemaphore.swift`, `Diag.swift`. `AsyncSemaphore` was already ported in Phase 7 (`semaphore.ts`). Two of these are dropped rather than ported: `AppRelauncher`'s `/bin/sh` wait loop, which `app.relaunch()` replaces (P9-R8), and `Diag.swift`, which measures a main-thread stall that cannot drop terminal frames in StewardX because xterm renders in the renderer (P9-R9).
 
@@ -879,9 +888,9 @@ no red test will say so.
 
 ---
 
-## Phase 11: Cutover
+## Phase 11: Cutover — COMPLETE
 
-**Detailed plan:** `docs/superpowers/plans/2026-09-18-stewardx-phase-11-cutover.md`. It settles the two questions
+**Detailed plan** (deleted at the close; in `git log`): `docs/superpowers/plans/2026-09-18-stewardx-phase-11-cutover.md`. It settles the two questions
 this section left open: `stewardx/` moves to the repo root, and the packaging and the deletion happen in one phase,
 with the packaged app installed and used before the deletion lands (P11-R3).
 
@@ -896,6 +905,28 @@ with the packaged app installed and used before the deletion lands (P11-R3).
 - Tag the last Swift commit on `steward-native`.
 
 **Acceptance:** `main` builds one app. `git log` on `steward-native` still builds the Swift one.
+
+**What it did.** `electron-builder` makes a `.app` and no disk image, signed with the Swift app's own
+self-signed `Steward Local Signing` certificate — macOS keys its TCC grants to the signature, so an
+ad-hoc one would re-prompt on every build. Three settings the build fails without: `node-pty` leaves
+the asar archive, because `dlopen` cannot read a `.node` out of one; the hardened runtime gets
+entitlements for V8's executable memory and `disable-library-validation` for that same `.node`; and
+`timestamp: none`, because a trusted timestamp needs Apple's server and only earns its keep on a
+signature that must outlive its certificate.
+
+Then the tag, then the deletion of 386 files, then the move to the root, then the two documents. The
+tag went on first so the snapshot does not depend on a branch nobody protects. The packaged app was
+installed and used before the deletion landed (P11-R3).
+
+**One thing the move broke, and it was a real one.** The unit suite hid this checkout from git by
+setting `GIT_CEILING_DIRECTORIES` to the directory above Vitest's own, so a git call that lost its
+`cwd` found no repository and failed instead of running `git clean -f -d` on the developer's work
+tree. Vitest's directory became the repo root, where a ceiling cannot help — git reads the current
+directory before it walks up. `test/unit/chdirToHomeSink.ts` stands every worker in the `HOME` sink
+instead. Removing it turns the guard test red.
+
+**The tests were regrouped** in the same phase: `test/unit/` and `test/e2e/`, where two top-level
+directories used to sit, one named for its kind and one for its tool.
 
 ---
 

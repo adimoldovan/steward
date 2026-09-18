@@ -2,34 +2,73 @@ Always work in the main branch when on the primary worktree, or in the current b
 
 @README.md
 
-This repo holds two apps while the rewrite runs (see
-`docs/superpowers/specs/2026-09-08-stewardx-rewrite-design.md`):
+StewardX is an Electron + TypeScript app, and this repo holds nothing else. Build and run it with
+`./run.sh`, or `./watch.sh` for UI work — that one rebuilds and reloads on every edit, and a reload
+throws the terminals' scrollback away, so use `run.sh` for anything else. `npm run install:app`
+builds a signed bundle and installs it to `/Applications`.
 
-- **Steward** — the frozen SwiftUI app at the repo root. Build with `./build-and-run.sh`,
-  test with `xcodebuild test -scheme Steward -destination 'platform=macOS' -skipPackagePluginValidation`.
-  Change it only to fix something that blocks daily use.
-- **StewardX** — the Electron rewrite in `stewardx/`. Build and run with `./stewardx/run.sh`
-  (or `./stewardx/watch.sh` for UI work, which rebuilds and reloads on every edit — a reload
-  throws the terminals' scrollback away, so use `run.sh` for anything else),
-  test with `cd stewardx && npm test`. New work goes here. It reads Steward's
-  `~/.config/steward/` read-only and never writes there — Phase 5 forks its own copy under
-  `~/.config/stewardx/`. Its Claude hook env var is `STEWARDX_SPACE_ID`, never `STEWARD_SPACE_ID`.
+The Swift app this replaced is tagged `steward-native-final`, on branch `steward-native`. Comments
+in the source cite `Steward/…swift` paths; they resolve there.
 
-StewardX keeps a hard budget on **shipped** dependencies — seven, listed in the design doc —
-and no UI framework. Build and test tooling is not rationed. Do not add a shipped
-dependency without changing that doc first.
+## The shipped dependency budget: seven, and it stays seven
 
-`npm test` (Vitest) is safe to run any time. `npm run test:e2e` (Playwright) launches the
-real app window, so treat it like `StewardUITests`: only when asked — with one standing
-exception. **Run the full e2e suite after every task of the rewrite, and again before a phase
-is closed**, then fix what it catches. A spec nobody has watched run is not evidence. Phase 4
-closed on an acceptance criterion that was false for two phases, because its test had never run
-and the production method its commit message described was never committed (`c4dfc25`). The
-per-task run then caught Phase 5's own acceptance test proving something narrower than its name
-(`f92d31e`), before it went into the record as proven.
+| Package | Why nothing else will do |
+|---|---|
+| `monaco-editor` | The editor. One of the two reasons the rewrite happened |
+| `@xterm/xterm` | The terminal. The other reason |
+| `@xterm/addon-fit` | 2 KB. Measures the cell box for `cols`/`rows`. Hand-rolling it is twenty lines that are wrong on fractional pixels |
+| `node-pty` | The pty. There is no other option on npm |
+| `@vscode/codicons` | A font and a stylesheet, no code. It **is** the VS Code icon set |
+| `markdown-it` | The parser VS Code uses. A hand-rolled CommonMark and GFM parser is a security surface for untrusted READMEs |
+| `markdown-it-footnote` | Footnotes need block and inline rules plus a tail pass. Task lists and heading ids were small enough to write in-tree; this was not |
 
-`cd stewardx && npm run ci` runs the whole check suite — install, typecheck, build, unit tests, e2e.
-`githooks/pre-push` runs it before every push. Git does not version the hook *path*, so each clone
-needs `git config core.hooksPath githooks` once. Skip a run with `git push --no-verify` or `SKIP_CI=1`.
+**A shipped dependency must earn its place against the standard library, the platform, and thirty
+lines of our own code — in that order.** What that rule has already refused, and what stands in
+each one's place: a UI framework (hand-written DOM and a `View` interface, `src/renderer/dom.ts`);
+a widget or CSS library (VS Code's CSS tokens and codicons); a file watcher (`fs.watch` with
+`recursive: true` — on macOS that **is** FSEvents — plus our own debounce); a settings store
+(`writeFile` to a temp file, then `rename`); a database (`workspaces.json`: we store a list of
+folders); `pdf.js` (Chromium has a viewer); `@octokit/rest` and `@linear/sdk` (shell out to `gh`
+and `fizzy` through one runner).
 
-Avoid running the UI tests (the `StewardUITests` scheme) — XCUITest launches the app GUI and can disturb me or other agents sharing this machine.
+**Build and test tooling is not rationed.** `electron`, `typescript`, `esbuild`, `vitest`,
+`happy-dom`, `@playwright/test`, `@electron/rebuild`, `electron-builder`. A test tool that saves an
+hour of writing a test has paid for itself.
+
+## Tests
+
+`npm test` (Vitest, `test/unit/`) is safe to run any time. `npm run test:e2e` (Playwright,
+`test/e2e/`) launches the real app window, so run it only when asked — with one standing exception.
+**Run the full e2e suite after every task, and again before anything is called done**, then fix what
+it catches.
+
+A spec nobody has watched run is not evidence. Phase 4 of the rewrite closed on an acceptance
+criterion that was false for two phases, because its test had never run and the production method
+its commit message described was never committed (`c4dfc25`). The per-task run then caught Phase 5's
+own acceptance test proving something narrower than its name (`f92d31e`), before it went into the
+record as proven. A passing test is not evidence either until a mutation reddens it.
+
+`npm run ci` runs the whole suite — install, typecheck, build, unit tests, e2e. `githooks/pre-push`
+runs it before every push. Git does not version the hook *path*, so each clone needs
+`git config core.hooksPath githooks` once. Skip a run with `git push --no-verify` or `SKIP_CI=1`.
+
+## Rules that do not bend
+
+- **`~/.config/steward/` is read-only.** It is the Swift app's config and the fallback. StewardX
+  writes only under `~/.config/stewardx/`, or `STEWARDX_CONFIG_DIR`.
+- The Claude hook env var is `STEWARDX_SPACE_ID`, never `STEWARD_SPACE_ID`.
+- `contextIsolation: true`, `nodeIntegration: false`, a typed preload bridge. Not optional: this app
+  renders markdown from repositories you clone. No `node:*` import may reach the renderer.
+- No framework means no imposed structure. A component owns its element and disposes what it made.
+  That rule and the `View` interface are what stand between the renderer and a mess.
+- No destructive command text anywhere, in any payload, comment or example.
+  `test/unit/noDestructivePayloads.test.ts` enforces it: a mutation once broke the quoting on a
+  test's `rm -rf ~` payload and a real shell ran it.
+
+## Two things that will bite again
+
+- **`node-pty` needs rebuilding against Electron's ABI** on every Electron upgrade. It is wired into
+  `postinstall`, and `electron-builder` runs it again at package time. It also compiles at install
+  time and needs the Xcode command line tools.
+- **Monaco claims many key combinations.** The app's own shortcuts — ⌘1..9, the command palette —
+  must win where they conflict.
