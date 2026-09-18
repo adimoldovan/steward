@@ -1,0 +1,37 @@
+<!-- Artwork for the 16-point icns slots (icp4, and ic11 for retina). The ring, spokes and ticks
+     of icon.svg fall below a pixel at that size and smear across the star, so they are dropped
+     here and the star is scaled 1.15x about the centre. Everything else must stay in step with
+     icon.svg on a retint; iconSources.test.ts checks that the two have not drifted. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b2523"/>
+      <stop offset="0.45" stop-color="#1a1716"/>
+      <stop offset="1" stop-color="#100d0c"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#e07850" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#e07850" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hub" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffd9c6"/>
+      <stop offset="0.45" stop-color="#e07850"/>
+      <stop offset="1" stop-color="#8a3f26"/>
+    </radialGradient>
+    <clipPath id="square">
+      <rect x="100" y="100" width="824" height="824" rx="185" ry="185"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#square)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#body)"/>
+    <circle cx="430" cy="380" r="470" fill="url(#glow)"/>
+
+    <path d="M512 190 L 595 429 L 834 512 L 595 595 L 512 834 L 429 595 L 190 512 L 429 429 Z" fill="#eae8e6"/>
+    <path d="M512 190 L 595 429 L 512 512 L 429 429 Z" fill="#e07850"/>
+    <path d="M512 190 L 512 512 L 429 429 Z" fill="#f0a383"/>
+    <circle cx="512" cy="512" r="62" fill="url(#hub)"/>
+
+    <rect x="103" y="103" width="818" height="818" rx="182" ry="182" fill="none" stroke="#eae8e6" stroke-opacity="0.10" stroke-width="6"/>
+  </g>
+</svg>

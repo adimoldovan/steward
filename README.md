@@ -31,6 +31,32 @@ itself and understands only a literal: the terminal (all sixteen ANSI slots, `te
 editor (`ensureEditorTheme` in `monaco.ts`, over `vs-dark`), and the markdown preview, whose frame
 is its own document and so gets the tokens copied into a `:root` of its own.
 
+The app icon is a fourth, and the one that cannot read the tokens at all: it is a build asset, so it
+copies `--bg-sidebar`, `--accent` and `--fg` as hex literals. `cssBundle.test.ts` does not reach it,
+so `test/unit/iconSources.test.ts` stands in its place and fails when a retint of `theme.css` leaves
+the icon behind.
+
+## The app icon
+
+`assets/icon.svg` is the drawing: a dark tile, a compass star, and the accent on the north point.
+`assets/icon-small.svg` is the same icon with the ring, spokes and ticks removed and the star scaled
+up by 1.15. At the smallest sizes those thin strokes stop reading as lines and smear into a grey
+haze across the star, so the two **16-point** slots of the `.icns` (`icp4`, and `ic11` for retina)
+take the simplified drawing and the other eight take the full one. `icp5` is 32 points at 1x — the
+same 32 pixels as `ic11` — and takes the full drawing, because the split is by point size, not by
+pixel size.
+
+`npm run build:icons` renders both files and writes `icon.png`, `icon.icns` and `icons.lock`. It
+needs `rsvg-convert` (`brew install librsvg`) and so is not part of `build`, `package` or `ci`, which
+must run on a machine that lacks it. `icons.lock` holds a hash of all four files, and the unit test
+compares every one, so neither an SVG edited without a rebuild nor a binary reverted on its own can
+pass the suite.
+
+Two rules keep the tile honest. Every shape is drawn inside the clip path, so nothing can reach past
+the silhouette. And the border hairline is inset by half its stroke width, because SVG centres a
+stroke: drawn on the tile's own edge, half of it falls outside, which is how the icon once rendered
+830 pixels wide with a white fringe the Dock does not mask.
+
 Sizes come from three scales: type (`--text-md` 15px for reading, `--font-size` 13px for the UI,
 then 12, 11 and 10 for captions), radius (`--radius-sm` for fields and chips, `--radius-md` for rows and buttons,
 `--radius-lg` for anything that floats), and two shadows. A collapsible section reads the same

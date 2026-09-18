@@ -79,3 +79,19 @@ runs it before every push. Git does not version the hook *path*, so each clone n
   time and needs the Xcode command line tools.
 - **Monaco claims many key combinations.** The app's own shortcuts — ⌘1..9, the command palette —
   must win where they conflict.
+
+## The icon is built by hand
+
+`assets/icon.png` and `assets/icon.icns` are checked in, and `npm run build:icons` regenerates both
+from `assets/icon.svg` and `assets/icon-small.svg`. It needs `rsvg-convert` (`brew install librsvg`),
+which is why it is not in `build`, `package` or `ci`. It writes the `.icns` container itself rather
+than calling `iconutil`, because `iconutil -c icns` and every `sips` write fail under the agent
+sandbox. `sips` names the real `/var/folders` temp directory in its error; `iconutil` only reports
+"Failed to generate ICNS", so the shared cause is a guess. `iconutil -c iconset` does run, and
+round-tripping the result is the check worth making after touching that script — as is
+`iconSources.test.ts`, which parses the container the same way.
+
+Which slot takes which drawing, why the border is inset, and what `icons.lock` is for are in the
+README. `test/unit/iconSources.test.ts` holds the source rules — the inset, the clip, the palette and
+the 1.15 scale — and `icons.lock` ties the binaries to the SVGs, since no test can render a PNG
+without an image library the dependency budget will not buy.

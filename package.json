@@ -6,6 +6,7 @@
   "main": "out/main/main.cjs",
   "scripts": {
     "build": "node esbuild.mjs",
+    "build:icons": "node scripts/build-icons.mjs",
     "package": "npm run build && electron-builder --mac --dir",
     "install:app": "npm run package && rm -rf /Applications/StewardX.app && cp -R dist/mac-arm64/StewardX.app /Applications/ && open -a /Applications/StewardX.app",
     "dev": "node esbuild.mjs --watch",
