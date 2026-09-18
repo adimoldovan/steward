@@ -1,0 +1,30 @@
+appId: com.adimoldovan.StewardX
+productName: StewardX
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**
+  - assets/icon.png
+  - package.json
+# `dlopen` cannot read a `.node` out of an asar archive, and node-pty is the one native module.
+asarUnpack:
+  - node_modules/node-pty/**
+mac:
+  category: public.app-category.developer-tools
+  icon: assets/icon.icns
+  target:
+    - dir
+  # The same self-signed certificate the Swift app used. macOS keys its TCC grants to the code
+  # signature, and an ad-hoc one changes hash on every build, so each build reads as a new app.
+  # Recreate it with Keychain Access ▸ Certificate Assistant ▸ Create a Certificate (Code Signing,
+  # self-signed), named exactly as below.
+  identity: Steward Local Signing
+  # No trusted timestamp. It needs Apple's timestamp server, and it is only worth having so a
+  # signature outlives its certificate's expiry — which matters for a distributed, notarized app.
+  # This one is neither, and the certificate runs to 2046.
+  timestamp: none
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  gatekeeperAssess: false

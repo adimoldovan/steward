@@ -4,8 +4,8 @@
 # Xcode build output
 xcuserdata/
 DerivedData/
-build/
-.build/
+/build/
+/.build/
 
 # Standalone Xcode workspaces (XcodeGen embeds one inside the .xcodeproj instead)
 /*.xcworkspace/

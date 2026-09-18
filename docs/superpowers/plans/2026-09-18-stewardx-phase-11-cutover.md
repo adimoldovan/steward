@@ -120,11 +120,18 @@ mac:
   target:
     - dir
   identity: Steward Local Signing
+  timestamp: none
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   gatekeeperAssess: false
 ```
+
+`timestamp: none` is not optional. `@electron/osx-sign` passes `--timestamp` on every file unless the option
+holds a value, and `codesign` then fails each one with "A timestamp was expected but was not found", because a
+trusted timestamp needs Apple's timestamp server. `none` is `codesign`'s own word for "do not timestamp". The
+signature loses nothing that matters here: a timestamp exists so a signature outlives its certificate's expiry,
+and this certificate runs to 2046 on an app that is never distributed.
 
 `target: dir` produces `dist/mac-arm64/StewardX.app` and no DMG. This app is never distributed, so a disk image
 is a minute of build time for nothing.

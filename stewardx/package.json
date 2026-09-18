@@ -6,6 +6,8 @@
   "main": "out/main/main.cjs",
   "scripts": {
     "build": "node esbuild.mjs",
+    "package": "npm run build && electron-builder --mac --dir",
+    "install:app": "npm run package && rm -rf /Applications/StewardX.app && cp -R dist/mac-arm64/StewardX.app /Applications/ && open -a /Applications/StewardX.app",
     "dev": "node esbuild.mjs --watch",
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit",
@@ -21,6 +23,7 @@
     "@electron/rebuild": "4.2.0",
     "@playwright/test": "1.63.0",
     "electron": "44.3.0",
+    "electron-builder": "26.15.3",
     "esbuild": "0.28.2",
     "happy-dom": "20.14.0",
     "typescript": "7.0.2",
