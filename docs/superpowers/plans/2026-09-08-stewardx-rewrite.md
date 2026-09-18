@@ -906,6 +906,10 @@ with the packaged app installed and used before the deletion lands (P11-R3).
 
 **Acceptance:** `main` builds one app. `git log` on `steward-native` still builds the Swift one.
 
+**Met.** `npm run ci` from the repo root — install, typecheck, build, unit tests, pty check, the full
+Playwright suite — ran green, and a worktree of `steward-native-final` still holds `project.yml` and
+`Steward/`. Unlike Phase 10, this one closes on a suite CI repeats.
+
 **What it did.** `electron-builder` makes a `.app` and no disk image, signed with the Swift app's own
 self-signed `Steward Local Signing` certificate — macOS keys its TCC grants to the signature, so an
 ad-hoc one would re-prompt on every build. Three settings the build fails without: `node-pty` leaves
