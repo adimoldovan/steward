@@ -159,9 +159,12 @@ workspace for every later launch, and nothing reports it.
 A workspace with a **remote command** set (per-workspace settings, e.g. `orb -m dev-vm`) runs
 everything that *executes* inside an OrbStack Linux VM, while the file-based panes stay local:
 the workspace path is the OrbStack bridge (`~/OrbStack/<machine>/…`), which the file browser,
-editor, diff, and FSEvents watcher treat as an ordinary folder. The claude pane prepends the
-prefix to its command (so `claude` runs in the VM, against the VM's own `~/.claude` — separate
-account, history, and memory) and the shell pane auto-types the prefix to drop into a VM shell.
+editor, diff, and FSEvents watcher treat as an ordinary folder. Both terminal panes start the
+same way a local workspace's do — a Mac-side login shell at the workspace path, with a line typed
+in on its first output — and only the typed line differs: the claude pane gets the prefixed
+`claude`, so `claude` runs in the VM against the VM's own `~/.claude` (separate account, history,
+and memory), and the shell pane gets the prefix with the VM's own login shell, which leaves an
+interactive VM shell at the project.
 
 The **external CLIs run there too** (f-243): every `gh` and `fizzy` call Steward makes on the
 workspace's behalf — the issues pane, the cards pane, the PRs pane, CI status, per-worktree PR
@@ -180,6 +183,11 @@ even when that cwd is the bridge path into the same VM. So both panes launch as
 `<prefix> sh -c 'cd <vm-path> && exec …'` rather than bare (`RemoteShell` builds that line, shared
 by the panes and the CLI runner), and command buttons and `gh` `cd` the same way.
 Built for keeping two Claude/GitHub identities fully apart (work Mac, personal VM).
+
+**StewardX keeps the same one place**: `shared/remoteShell.ts`, whose `vmCommand` is the port of
+`RemoteShell.command` and is called by the claude pane, the workspace command runner, and the CLI
+reader. The shell pane is the one caller that does not use it — its non-bridge fallback has to stay
+the prefix alone, or `${SHELL}` would expand on the Mac.
 
 ### Worktrees need one symlink inside the VM
 
@@ -214,8 +222,17 @@ Deliberate limits: auto-pull is disabled for remote workspaces (it would run Mac
 Mac's credentials, against the VM's repo over the bridge), the branch menu's Fetch/Pull/Push still run
 Mac-side git (push/pull from the VM shell instead), plain worktrees (the non-git "+", above) stay off —
 they share their parent's folder and depend on Claude session pinning, which a prefixed command drops,
-so two panes would cross-load each other's conversation — and there is no auto-resume, since Claude's
-session store lives in the VM: use `/resume` in-pane.
+so each spawn would open a fresh conversation with no way back to the last one — and there is no
+auto-resume, since Claude's session store lives in the VM: use `/resume` in-pane.
+
+**StewardX enforces the plain-worktree limit in the config reader**, because a hand-written
+`workspaces.json` can pair the two in either direction and neither pairing fails visibly. A workspace
+that is both `plainWorktree` and remote silently drops its pin, as above. A plain worktree *of* a
+remote parent is worse: the child holds no prefix of its own, so its panes run unprefixed, in the
+parent's bridge folder, under the Mac's Claude and `gh` identities against the VM's project — the
+exact account mixing this whole section exists to prevent. `parseConfig` refuses both, naming the
+workspace. Git worktrees of a remote parent are unaffected (f-244, above): they have a folder of
+their own and need no pin.
 
 ## Tests
 

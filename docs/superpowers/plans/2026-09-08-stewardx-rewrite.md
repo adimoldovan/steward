@@ -849,13 +849,33 @@ card, so it failed on the id rather than on the pane, and the Fizzy reader uses 
 
 ---
 
-## Phase 10: Remote workspaces (OrbStack)
+## Phase 10: Remote workspaces (OrbStack) — COMPLETE
 
 **Replaces:** `Steward/Services/RemoteShell.swift` and the remote paths through the CLI runner.
 
 **Scope:** the remote-command prefix, path translation from the bridge path to the VM path, `<prefix> sh -c 'cd <vm-path> && exec …'` for panes, buttons, and every CLI call. The worktree symlink probe and its refusal message. The deliberate limits stay: no auto-pull, no plain worktrees, no auto-resume.
 
 **Acceptance:** a remote workspace's `gh` calls hit the VM's account, not the Mac's.
+
+**No phase plan was written, because there was nothing left to plan.** Phases 2 and 7 had already
+built the scope above: `shared/remoteShell.ts` ported `RemoteShell` in Phase 2, and Phase 7's
+one-runner rule carried the prefix to every `gh` and `fizzy` call. This phase was therefore a review
+and a close, not a port. What it changed (`990758c`):
+
+- `vmCommand` — the port of `RemoteShell.command`, "the one place that rule lives". Both the claude
+  pane and the workspace command runner had grown their own copy of the bridge-path branch.
+- The no-auto-resume rule moved into `claudeCommandLine`, instead of resting on
+  `resolveClaudeCommand` declining a line whose first token is `orb` rather than `claude`. Same
+  result, one home, and no sidecar written for a session nothing will read.
+- `parseConfig` now refuses two configs that used to load and fail silently: a workspace that is both
+  `plainWorktree` and remote, and a plain worktree whose parent is remote. The second is the one that
+  mixes accounts — see the README section.
+
+**Evidence, and its limit.** The unit tests cover the command lines and both refusals, and each was
+checked by mutation. The acceptance criterion itself — a real `gh` call landing on the VM's account —
+was verified by hand, in the running app, at the user's decision; there is no e2e spec for it. So this
+phase closes on a human observation, not on a test that CI repeats. If remote workspaces break later,
+no red test will say so.
 
 ---
 
