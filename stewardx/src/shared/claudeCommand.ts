@@ -27,6 +27,11 @@ const RESUME_FLAGS = new Set(['--continue', '-c', '--resume', '-r', '--session-i
  * `Steward/Terminal/ClaudeSessionStore.swift:114-141` (survey §3). Only ever augments a bare
  * `claude` invocation: the first token must be exactly `claude` and it must not already carry a
  * session/resume flag, so a user's own wrapper or pinned command is returned verbatim.
+ *
+ * A remote workspace's line would also be declined here, since it opens with the prefix rather than
+ * `claude` — but do not read that as the rule. `claudeCommandLine` returns before this call for a
+ * remote workspace, because the reason there is its own (`sessions.ts`), and this guard is about
+ * wrappers.
  */
 export function resolveClaudeCommand(base: string, space: Space | null, resolution: Resolution): string {
   const tokens = base.split(' ').filter((token) => token.length > 0)

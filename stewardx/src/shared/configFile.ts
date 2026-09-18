@@ -123,6 +123,15 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
   }
   const remoteCommand = resolveCommand(typeof rawRemoteCommand === 'string' ? rawRemoteCommand : null)
 
+  // A plain worktree shares its parent's folder, so it depends on Claude session pinning, and a
+  // prefixed command drops the pin: the env var would be set on the Mac side of `orb`, and the
+  // session store it names lives in the VM. No creation path can make this pair — `forPlainWorktree`
+  // takes no `remoteCommand` — so it reaches here only by hand or by import, and refusing it says so
+  // rather than starting a fresh conversation on every spawn and reporting nothing.
+  if (plainWorktree && remoteCommand !== null) {
+    return fail(`"${id}" is a plain worktree with a "remoteCommand"`)
+  }
+
   if (rawGhCommand !== undefined && rawGhCommand !== null && typeof rawGhCommand !== 'string') {
     return fail(`"${id}" has a non-string "ghCommand"`)
   }
@@ -267,6 +276,23 @@ export function parseConfig(text: string, path: string): ParseResult {
     }
     seenIDs.add(decoded.id)
     workspaces.push(decoded)
+  }
+
+  // The same limit as `decodeWorkspace`'s refusal, at the width the README states it: no plain
+  // worktrees for a remote workspace. The child carries no `remoteCommand` of its own, so it cannot
+  // be caught one entry at a time — and it is the more harmful half of the pair. The child shares
+  // its parent's folder, which for a remote workspace is the OrbStack bridge, and an unprefixed
+  // pane runs there under the *Mac's* Claude account, against the VM's project. Keeping those two
+  // identities apart is the whole point of a remote workspace.
+  const byID = new Map(workspaces.map((workspace) => [workspace.id, workspace]))
+  for (const workspace of workspaces) {
+    if (!workspace.plainWorktree || workspace.parentID === null) continue
+    const parent = byID.get(workspace.parentID)
+    if (parent === undefined || parent.remoteCommand === null) continue
+    return {
+      ok: false,
+      error: `Could not parse ${path}: "${workspace.id}" is a plain worktree of remote workspace "${parent.id}"`,
+    }
   }
 
   return { ok: true, document: { raw, workspaces } }

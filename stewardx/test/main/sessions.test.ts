@@ -278,6 +278,19 @@ describe('command lines', () => {
     expect(claudeCommandLine(workspace({ remoteCommand: 'orb -m dev-vm' }), temp, false)).toBe('orb -m dev-vm claude')
   })
 
+  // The cwd holds a transcript here, which is what makes this case worth asserting: a local pane
+  // on the same cwd takes `--continue` (see "continues an existing conversation" above). Claude's
+  // session store for a remote workspace lives in the VM, so the Mac-side transcript says nothing
+  // about it, and `/resume` in the pane is the way back to a conversation (README).
+  it('never resumes a remote pane, although the cwd has a transcript', () => {
+    transcript(bridge, SESSION_ID)
+
+    expect(claudeCommandLine(workspace({ remoteCommand: 'orb -m dev-vm', path: bridge }), bridge, false)).toBe(
+      "orb -m dev-vm sh -c 'cd '\\''/home/x/proj'\\'' && exec claude'",
+    )
+  })
+
+
   it('resolves the VM login shell inside the VM, not on the Mac', () => {
     expect(shellCommandLine(workspace({ remoteCommand: 'orb -m dev-vm', path: bridge }), bridge)).toBe(
       'orb -m dev-vm sh -c \'cd \'\\\'\'/home/x/proj\'\\\'\' && exec "${SHELL:-/bin/sh}" -l\'',

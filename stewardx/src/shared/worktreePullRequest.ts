@@ -1,7 +1,7 @@
 import { decodeListLenient, parseJsonArrayLenient } from './githubCliResult.ts'
 import type { DecodedList, GhCliOutcome } from './githubCliResult.ts'
 import { isLiveGitWorktree, type Workspace } from './workspace.ts'
-import { rooted, vmWorkspaceRoot } from './remoteShell.ts'
+import { vmCommand } from './remoteShell.ts'
 import { singleQuoted } from './shellQuoting.ts'
 
 /**
@@ -55,8 +55,7 @@ export function worktreePullRequestListCommand(branch: string, gh = 'gh'): strin
  */
 export function workspaceCommandLine(command: string, remoteCommand: string | null, expandedPath: string): string {
   if (remoteCommand === null) return command
-  const vmRoot = vmWorkspaceRoot(expandedPath)
-  return vmRoot === null ? `${remoteCommand} ${command}` : rooted(command, remoteCommand, vmRoot)
+  return vmCommand(command, remoteCommand, expandedPath)
 }
 
 const STATES: ReadonlySet<string> = new Set(['OPEN', 'MERGED', 'CLOSED'])

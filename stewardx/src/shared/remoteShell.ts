@@ -48,3 +48,23 @@ export function script(body: string, remote: string): string {
 export function rooted(command: string, remote: string, vmRoot: string): string {
   return script(`cd ${singleQuoted(vmRoot)} && exec ${command}`, remote)
 }
+
+/**
+ * The line that runs `body` for the workspace at `workspaceRoot` — a Mac-side, already expanded
+ * path — on the far side of `remote`. Swift's `RemoteShell.command`, "the one place that rule
+ * lives" (`RemoteShell.swift:26-31`).
+ *
+ * The `cd` has to happen inside the VM, because `orb` ignores the caller's working directory: it
+ * lands in the VM user's home whatever the Mac-side cwd is, even when that cwd is the bridge path
+ * into the same VM.
+ *
+ * A path that is not a bridge path has no VM-side counterpart to `cd` to, so the prefix goes on
+ * bare and the command lands in the VM user's home. A pane fails visibly that way — the prompt is
+ * plainly in the wrong place — and `gh` finds no repo, so its pane reads as unavailable. Both are
+ * better than the alternative, which is running on the Mac under the identity a remote workspace
+ * exists to keep apart.
+ */
+export function vmCommand(body: string, remote: string, workspaceRoot: string): string {
+  const vmRoot = vmWorkspaceRoot(workspaceRoot)
+  return vmRoot === null ? `${remote} ${body}` : rooted(body, remote, vmRoot)
+}

@@ -330,6 +330,68 @@ describe('parseConfig', () => {
     expect(result.document.workspaces[0]?.plainWorktree).toBe(true)
   })
 
+  // The two are refused together because a plain worktree shares its parent's folder and needs the
+  // Claude session pin, which a prefixed command drops. No creation path makes this pair, so a
+  // config holding it was hand-written or imported, and it used to load and start a fresh
+  // conversation on every spawn with nothing reported.
+  it('fails the whole parse when a plain worktree carries a remoteCommand', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "plainWorktree": true, "remoteCommand": "orb -m dev-vm" } ] }',
+      path,
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('"a" is a plain worktree with a "remoteCommand"')
+  })
+
+  // The child holds no `remoteCommand` of its own — the pair only shows once the parent id
+  // resolves — and it is the worse half: an unprefixed pane in the parent's bridge folder runs
+  // under the Mac's Claude account against the VM's project.
+  it('fails the whole parse when a plain worktree hangs off a remote parent', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "p", "name": "P", "path": "~/OrbStack/dev-vm/srv/app", "remoteCommand": "orb -m dev-vm" }, { "id": "c", "name": "C", "path": "~/OrbStack/dev-vm/srv/app", "parentID": "p", "plainWorktree": true } ] }',
+      path,
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toContain('"c" is a plain worktree of remote workspace "p"')
+  })
+
+  // MUTATION: dropping `plainWorktree` from that check would refuse this one too. Git worktrees of
+  // a remote workspace are supported (README, f-244) — they get their own directory, so they need
+  // no session pin, and the VM reaches them through the one symlink.
+  it('accepts a git worktree of a remote parent', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "p", "name": "P", "path": "~/OrbStack/dev-vm/srv/app", "remoteCommand": "orb -m dev-vm" }, { "id": "c", "name": "C", "path": "~/OrbStack/dev-vm/srv/app-wt", "parentID": "p" } ] }',
+      path,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces).toHaveLength(2)
+  })
+
+  // MUTATION: refusing on the parent link alone would take every ordinary plain worktree with it.
+  it('accepts a plain worktree whose parent is not remote', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "p", "name": "P", "path": "~/a" }, { "id": "c", "name": "C", "path": "~/a", "parentID": "p", "plainWorktree": true } ] }',
+      path,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces).toHaveLength(2)
+  })
+
+  // MUTATION: refusing on `plainWorktree` alone would take every ordinary plain worktree with it.
+  it('accepts a remoteCommand on a workspace that is not a plain worktree', () => {
+    const result = parseConfig(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "remoteCommand": "orb -m dev-vm" } ] }',
+      path,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.document.workspaces[0]?.remoteCommand).toBe('orb -m dev-vm')
+  })
+
   it('fails the whole parse naming the workspace id when plainWorktree is present with the wrong type', () => {
     const result = parseConfig(
       '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "plainWorktree": "yes" } ] }',

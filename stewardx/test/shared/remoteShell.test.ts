@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bridgeRoot, rooted, script, vmWorkspaceRoot } from '../../src/shared/remoteShell.ts'
+import { bridgeRoot, rooted, script, vmCommand, vmWorkspaceRoot } from '../../src/shared/remoteShell.ts'
 
 // survey §7
 describe('vmWorkspaceRoot', () => {
@@ -51,5 +51,19 @@ describe('rooted', () => {
     expect(rooted('"${SHELL:-/bin/sh}" -l', 'orb -m dev-vm', '/home/x/proj')).toBe(
       "orb -m dev-vm sh -c 'cd '\\''/home/x/proj'\\'' && exec \"${SHELL:-/bin/sh}\" -l'",
     )
+  })
+})
+
+describe('vmCommand', () => {
+  it('roots the command at the translated path for a bridge path', () => {
+    expect(vmCommand('gh pr list', 'orb -m dev-vm', '/Users/x/OrbStack/dev-vm/srv/app')).toBe(
+      "orb -m dev-vm sh -c 'cd '\\''/srv/app'\\'' && exec gh pr list'",
+    )
+  })
+
+  // MUTATION: rooting a non-bridge path would `cd` to the Mac-side path, which does not exist in
+  // the VM, so the command would fail instead of landing visibly in the VM user's home.
+  it('puts the prefix on bare for a path that is not a bridge path', () => {
+    expect(vmCommand('gh pr list', 'orb -m dev-vm', '/Users/x/code/thing')).toBe('orb -m dev-vm gh pr list')
   })
 })
