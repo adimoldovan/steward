@@ -86,6 +86,9 @@ function dirtyArchiveMessage(name: string): string {
 export class SidebarView implements View {
   readonly el: HTMLElement
   private readonly listEl: HTMLElement
+  private readonly filterButton: HTMLButtonElement
+  /** Mounted only while the filter is on and has hidden every row. */
+  private filterEmptyEl: HTMLElement | null = null
   private bannerEl: HTMLElement | null = null
   private workspaces: Workspace[] = []
   private gitRepoIDs: ReadonlySet<string> = EMPTY_SET
@@ -158,7 +161,22 @@ export class SidebarView implements View {
       },
       onDragleave: (event: Event) => this.onDragLeave(event),
     })
-    this.el = h('div', { class: 'sidebar' }, this.listEl)
+    this.filterButton = h(
+      'button',
+      {
+        type: 'button',
+        class: 'sidebar-filter',
+        // The name stays put and `aria-pressed` carries the state, as on the preview toggle
+        // (`fileViewer.ts`). The glyph is generated content, so without a label the accessible
+        // name resolves to a private-use codepoint.
+        'aria-label': 'Show only active workspaces',
+        'aria-pressed': 'false',
+        title: 'Show only active workspaces',
+        onClick: () => this.setShowActiveOnly(!this.showActiveOnly),
+      },
+      h('i', { class: 'codicon codicon-list-filter' }),
+    )
+    this.el = h('div', { class: 'sidebar' }, h('div', { class: 'sidebar-toolbar' }, this.filterButton), this.listEl)
     this.gitRepoIDs = gitRepos.ids
     this.disposers.push(
       window.stewardx.menu.on('menu:selectPrevious', () => this.step('previous')),
@@ -620,15 +638,48 @@ export class SidebarView implements View {
       (item) => this.rowKey(item),
       (item) => this.buildRow(item),
     )
+    this.renderFilterEmpty()
   }
 
   /**
-   * The active-only filter, which nothing toggles yet — Steward's own button is a later task. It
-   * lives here rather than as a `rebuild()` constant because reordering has to be refused while it
-   * is on (P5-R24).
+   * Why the sidebar is blank, when the filter is the reason (`WorkspaceListView.swift:1038-1049`).
+   * A sibling of the list rather than a row in it: `rowAt` indexes `listEl.children` straight into
+   * `items`, and a row that is not an item would misname every drop.
+   *
+   * It stays out of the rail, which has no room for a sentence — there the lit chip is the whole
+   * of the explanation, as it is whenever the filter merely shortens the list.
+   */
+  private renderFilterEmpty(): void {
+    if (!this.showActiveOnly || this.items.length > 0) {
+      this.filterEmptyEl?.remove()
+      this.filterEmptyEl = null
+      return
+    }
+    if (this.filterEmptyEl !== null) return
+    this.filterEmptyEl = h(
+      'div',
+      { class: 'sidebar-empty' },
+      h('div', { class: 'sidebar-empty__detail' }, 'No workspace is running or needs attention.'),
+      // The way out, where the user is looking — rather than sending them back to a 24px glyph.
+      h(
+        'button',
+        { type: 'button', class: 'panel-button', onClick: () => this.setShowActiveOnly(false) },
+        'Show All Workspaces',
+      ),
+    )
+    this.el.append(this.filterEmptyEl)
+  }
+
+  /**
+   * The active-only filter (f-102), toggled by the sidebar's filter button. It lives here rather
+   * than as a `rebuild()` constant because reordering has to be refused while it is on (P5-R24).
    */
   setShowActiveOnly(on: boolean): void {
     this.showActiveOnly = on
+    // `aria-pressed` is the whole of the state: the stylesheet keys the lit chip off it too, so
+    // there is no second copy to fall out of step with it.
+    this.filterButton.setAttribute('aria-pressed', String(on))
+    this.filterButton.title = on ? 'Showing only active workspaces' : 'Show only active workspaces'
     this.rebuild()
   }
 

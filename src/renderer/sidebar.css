@@ -76,17 +76,25 @@
   background-image: linear-gradient(var(--accent), var(--accent));
 }
 
+/* No top padding: the sticky toolbar carries it instead, so it can sit flush against the
+   scrollport and rows pass under its background rather than beside it. */
 .sidebar {
   background: var(--bg-sidebar);
   overflow-y: auto;
-  padding: 8px 8px 16px;
+  padding: 0 8px 16px;
+  /* The sticky toolbar's height, set once and read by both. `scrollIntoView({ block: 'nearest' })`
+     scrolls to the scrollport edge, which a sticky overlay does not move — without this, ⌘↑ parks
+     the newly selected row underneath the toolbar and the selection disappears while it is still
+     moving. A hand-copied second number here would drift the moment the toolbar grew. */
+  --sidebar-toolbar-height: 36px;
+  scroll-padding-top: var(--sidebar-toolbar-height);
 }
 
 /* The rail: every row keeps its click target and its selection fill, and shows one glyph — the
    worktree's own icon, a workspace's initial, a group's chevron. Everything else is text that
    cannot fit in 44px. */
 .app-layout--sidebar-collapsed > .sidebar {
-  padding: 8px 4px 16px;
+  padding: 0 4px 16px;
   overflow-x: hidden;
 }
 
@@ -128,6 +136,56 @@
 .app-layout--sidebar-collapsed .sidebar-banner {
   justify-content: center;
   padding: 8px 0;
+}
+
+/* Sticky, because the filter exists for a list long enough to scroll and the button is the only
+   way back off it — scrolled out of reach it would strand the user in a list it has emptied. It
+   also carries the sidebar's top padding, so nothing shows above it. */
+.sidebar-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: var(--sidebar-toolbar-height);
+  background: var(--bg-sidebar);
+}
+
+/* The active-only filter (f-102), drawn like the title bar's toggle. It stays in the rail: while
+   it is on it is the only thing that says why rows are missing. */
+.sidebar-filter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--fg-muted);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.sidebar-filter:hover {
+  color: var(--fg);
+  background: var(--fill-hover);
+}
+
+/* On is a filled chip, not just a tint: the accent alone leaves a viewer who cannot separate it
+   from `--fg-muted` with nothing on screen to say why the list is short. Keyed off `aria-pressed`
+   rather than a class of its own, so the state is written once. The parent is in the selector to
+   outrank `:hover` on specificity rather than on source order: tied, a later hover rule would drop
+   the fill under the pointer, at the moment the user is reading the button to decide whether to
+   click it. */
+.sidebar-toolbar .sidebar-filter[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--fill-selected);
+}
+
+.app-layout--sidebar-collapsed .sidebar-filter {
+  margin-inline: auto;
 }
 
 .sidebar-list {
@@ -671,6 +729,27 @@
   gap: 6px;
   padding: 16px 0;
   color: var(--danger);
+}
+
+/* Shown only when the active-only filter has emptied the list, so the sidebar is never blank with
+   nothing to say why. Drawn like `.archived-empty`, with a way back out under it. */
+.sidebar-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 24px 8px;
+  text-align: center;
+}
+
+.sidebar-empty__detail {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
+/* The rail has room for a glyph, not a sentence — there the lit filter chip says it instead. */
+.app-layout--sidebar-collapsed .sidebar-empty {
+  display: none;
 }
 
 .archived-empty {

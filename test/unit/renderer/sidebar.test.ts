@@ -918,6 +918,84 @@ async function sidebarWith(
   return sidebar
 }
 
+describe('SidebarView active-only filter button', () => {
+  it('filters the list on, and restores it off', async () => {
+    const sidebar = await sidebarWith(
+      [workspace({ id: 'a', name: 'a', path: '~/a' }), workspace({ id: 'b', name: 'b', path: '~/b' })],
+      [],
+    )
+    pushState({ running: ['a'], attention: [] })
+    const button = sidebar.el.querySelector('.sidebar-filter') as HTMLElement
+
+    expect(button.getAttribute('aria-pressed')).toBe('false')
+
+    // `aria-pressed` is asserted both ways because the stylesheet's lit chip hangs off it too.
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(rowLabels(sidebar)).toEqual(['a'])
+    expect(button.getAttribute('aria-pressed')).toBe('true')
+    expect(button.title).toBe('Showing only active workspaces')
+
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(rowLabels(sidebar)).toEqual(['a', 'b'])
+    expect(button.getAttribute('aria-pressed')).toBe('false')
+    expect(button.title).toBe('Show only active workspaces')
+    sidebar.dispose()
+  })
+
+  it('says why the sidebar is blank when the filter hides every row, and offers the way out', async () => {
+    const sidebar = await sidebarWith(
+      [workspace({ id: 'a', name: 'a', path: '~/a' }), workspace({ id: 'b', name: 'b', path: '~/b' })],
+      [],
+    )
+    pushState({ running: [], attention: [] })
+    const button = sidebar.el.querySelector('.sidebar-filter') as HTMLElement
+    expect(sidebar.el.querySelector('.sidebar-empty')).toBeNull()
+
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(rowLabels(sidebar)).toEqual([])
+    const empty = sidebar.el.querySelector('.sidebar-empty')
+    expect(empty).not.toBeNull()
+
+    // The panel's own button is the way back, so the rows return without touching the chip.
+    const showAll = empty!.querySelector('button') as HTMLElement
+    showAll.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(rowLabels(sidebar)).toEqual(['a', 'b'])
+    expect(sidebar.el.querySelector('.sidebar-empty')).toBeNull()
+    expect(button.getAttribute('aria-pressed')).toBe('false')
+    sidebar.dispose()
+  })
+
+  it('leaves the panel out while the filter is on but some row survives it', async () => {
+    const sidebar = await sidebarWith(
+      [workspace({ id: 'a', name: 'a', path: '~/a' }), workspace({ id: 'b', name: 'b', path: '~/b' })],
+      [],
+    )
+    pushState({ running: ['a'], attention: [] })
+    ;(sidebar.el.querySelector('.sidebar-filter') as HTMLElement).dispatchEvent(
+      new MouseEvent('click', { bubbles: true }),
+    )
+
+    expect(rowLabels(sidebar)).toEqual(['a'])
+    expect(sidebar.el.querySelector('.sidebar-empty')).toBeNull()
+
+    // The last running workspace exits: the panel appears without the filter being touched.
+    pushState({ running: [], attention: [] })
+    expect(sidebar.el.querySelector('.sidebar-empty')).not.toBeNull()
+    sidebar.dispose()
+  })
+
+  it('names itself for a screen reader, since the glyph is generated content', async () => {
+    const sidebar = await sidebarWith([workspace({ id: 'a', name: 'a', path: '~/a' })], [])
+    const button = sidebar.el.querySelector('.sidebar-filter') as HTMLElement
+
+    expect(button.getAttribute('aria-label')).toBe('Show only active workspaces')
+    // The name stays put across the toggle — `aria-pressed` is what carries the state.
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(button.getAttribute('aria-label')).toBe('Show only active workspaces')
+    sidebar.dispose()
+  })
+})
+
 describe('SidebarView reordering', () => {
   const three = [
     workspace({ id: 'a', name: 'a', path: '~/a' }),
