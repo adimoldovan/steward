@@ -2,8 +2,9 @@
 #
 # run.sh — build and launch StewardX Dev.
 #
-# The counterpart of the repo's ./build-and-run.sh, which builds the frozen Swift app.
-# Both apps can run at once: different bundle ids, names, and config directories.
+# Runs unpackaged, so it is "StewardX Dev": its own name and dock icon, and a different
+# bundle id from the installed /Applications/StewardX.app, which `npm run install:app` builds.
+# Both can run at once.
 set -euo pipefail
 cd "$(dirname "$0")"
 [[ -d node_modules ]] || npm ci
