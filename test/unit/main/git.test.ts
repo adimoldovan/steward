@@ -168,7 +168,7 @@ describe('gitFailureMessage', () => {
   })
 })
 
-// P5-R60: `runGit` is the one recording chokepoint. These pin the wiring itself (not
+// `runGit` is the one recording chokepoint. These pin the wiring itself (not
 // `recordGitRun`'s own mapping rules, which `activityLog.test.ts` owns) — that every real launch
 // actually reaches the log, filed under the right key.
 describe('runGit records into the Activity log', () => {

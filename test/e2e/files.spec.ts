@@ -64,8 +64,7 @@ interface TailMeasurement {
  * The screen rect of the final character of the line holding `needle`, beside the rect of the
  * editor's clipping frame. Monaco puts a whole line in the DOM whatever the scroll position, and
  * `.overflow-guard` is the element that hides the part hanging past the right edge — so a character
- * whose rect is outside that frame is a character the reader cannot see. This is the issue #69
- * measurement: in Steward the text view never grows past the viewport, so this rect never moves.
+ * whose rect is outside that frame is a character the reader cannot see.
  */
 async function measureTail(window: Page, needle: string): Promise<TailMeasurement> {
   const measured = await window.evaluate((text) => {
@@ -108,9 +107,8 @@ async function openFile(window: Page, path: string): Promise<void> {
 }
 
 /**
- * The fault this rewrite exists to fix in the viewer (issue #69). Steward cannot scroll to the end
- * of a long line at all: CodeEditTextView 0.12.1 never grows its text view past the viewport, so
- * the tail of this line would stay where it starts however far the reader scrolls.
+ * A long line has to scroll sideways to its last character: the tail must move as the reader
+ * scrolls, not stay where it starts.
  */
 test('a 500-character line scrolls sideways to its last character with word wrap off', async () => {
   const { window, workspaces, close } = await launchApp()
@@ -201,10 +199,9 @@ test('View ▸ Word Wrap wraps the open line where it stands, and unwraps it aga
 })
 
 /**
- * Steward's other two editor workarounds, both of them pixels a hidden window cannot show:
- * bracket-pair emphasis and folding are off there to stop CodeEditSourceEditor crashing, and
- * `verify:monaco` cannot see the decoration at all because Monaco skips the recomputation unless
- * the editor holds widget focus.
+ * Bracket-pair emphasis and folding, both of them pixels a hidden window cannot show:
+ * `verify:monaco` cannot see the decoration at all, because Monaco skips the recomputation
+ * unless the editor holds widget focus.
  */
 test('the caret beside a brace highlights its match, and the block folds its lines away', async () => {
   const { window, workspaces, close } = await launchApp()

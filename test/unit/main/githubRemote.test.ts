@@ -32,9 +32,9 @@ describe('parseRemote', () => {
     expect(parseRemote('git@github.example.com:a8c/steward.git')).toBe('https://github.example.com/a8c/steward')
   })
 
-  // F2/F9: a leading slash or a trailing slash alone is masked by the empty-component filter
-  // below (`https://github.com//a8c/steward/` parses the same with or without either strip), so
-  // neither pins anything on its own — both are kept for parity with the Swift. The trailing-slash
+  // A leading slash or a trailing slash alone is masked by the empty-component filter below
+  // (`https://github.com//a8c/steward/` parses the same with or without either strip), so neither
+  // pins anything on its own. The trailing-slash
   // strip *is* load-bearing when a `.git` suffix sits behind it: only the strip lets the following
   // `.endsWith('.git')` check see the suffix at all.
   it('strips a leading and a trailing slash where neither changes the result (parity, not a pinned rule)', () => {
@@ -47,13 +47,13 @@ describe('parseRemote', () => {
     expect(parseRemote('git@github.com:a8c/steward.git/')).toBe('https://github.com/a8c/steward')
   })
 
-  // P7-R20: a truncated owner/repo names a different repository, so the browse link refuses it.
+  // A truncated owner/repo names a different repository, so the browse link refuses it.
   it('refuses a path with more than two components rather than truncating it', () => {
     expect(parseRemote('https://github.com/a8c/steward/extra/nesting')).toBeNull()
     expect(parseRemote('git@gitlab.com:group/subgroup/repo.git')).toBeNull()
   })
 
-  // P7-R31: refused, not cleaned — a sanitised name would still be a guess at the repository.
+  // Refused, not cleaned — a sanitised name would still be a guess at the repository.
   it('refuses a host, owner or repo holding whitespace or a control character', () => {
     expect(parseRemote('git@github.com:a8c/ste ward.git')).toBeNull()
     expect(parseRemote('git@github.com:a\tc/steward.git')).toBeNull()

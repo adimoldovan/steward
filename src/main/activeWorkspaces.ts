@@ -8,7 +8,7 @@ import { SerialQueue } from './serialQueue.ts'
 const ACTIVE_WORKSPACES_FILE = 'active-workspaces.json'
 
 /**
- * P9-R1: the set of workspace ids running when the app last quit or crashed, under `dir`
+ * The set of workspace ids running when the app last quit or crashed, under `dir`
  * (`configDir()` — the caller's concern, not this module's). A missing or corrupt file reads as an
  * empty set, and the read never rewrites the file — a bad file is left for a human to look at
  * rather than silently replaced.
@@ -56,11 +56,10 @@ export function restorableIDs(saved: readonly string[], workspaces: readonly Wor
 }
 
 /**
- * P9-R4: the process-wide claim and the two save rules, ported from `ActiveWorkspaceRestore`'s
- * static flags. `onRunningChanged` is the "save on every transition" hook; `endRestore` is the
- * unconditional write at the end of a restore (Swift's `record`). `suspendSaving` is quit's half of
- * the same rule: once called, no later `onRunningChanged` may overwrite the set with whatever is
- * left mid-teardown.
+ * The process-wide claim and the two save rules. `onRunningChanged` saves on every transition;
+ * `endRestore` writes unconditionally at the end of a restore; `suspendSaving` is quit's half —
+ * once called, no later `onRunningChanged` may overwrite the set with whatever is left
+ * mid-teardown.
  */
 export class ActiveSetRecorder {
   private restoring = false
@@ -111,7 +110,7 @@ export interface RestoreDeps {
 }
 
 /**
- * P9-R3: spawns `ids` in order, pacing *spawns* rather than iterations — no wait before the first
+ * Spawns `ids` in order, pacing *spawns* rather than iterations — no wait before the first
  * spawn, a skipped id costs no slot. Each workspace is looked up again at its own turn (not
  * captured once up front), so a mid-restore delete or settings edit is picked up, and a missing or
  * archived workspace is skipped.
@@ -158,7 +157,7 @@ export async function restoreAtLaunch(deps: LaunchRestoreDeps): Promise<void> {
         return list.find((workspace) => workspace.id === id)
       },
       spawn: (workspace) => {
-        // One workspace that throws costs only its own id, as a failed spawn does (P9-R2).
+        // One workspace that throws costs only its own id, as a failed spawn does.
         try {
           deps.open(workspace, latest)
           opened.add(workspace.id)

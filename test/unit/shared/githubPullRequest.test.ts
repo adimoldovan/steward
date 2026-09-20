@@ -12,7 +12,7 @@ import {
 } from '../../../src/shared/githubPullRequest.ts'
 import type { GhCliOutcome } from '../../../src/shared/githubCliResult.ts'
 
-/** Port of `GitHubPullRequestsParserTests` and `GitHubPullRequestTests` (survey §2, §3, §6, §7, §8). */
+/** Port of `GitHubPullRequestsParserTests` and `GitHubPullRequestTests`. */
 
 function outcome(overrides: Partial<GhCliOutcome> = {}): GhCliOutcome {
   return { status: 0, stdout: '', stderr: '', timedOut: false, ...overrides }
@@ -150,9 +150,9 @@ describe('decodeGitHubPullRequestsResult', () => {
     })
   })
 
-  // P7-R9: unlike issues, an array where every element fails to decode is `unavailable`, never an
+  // Unlike issues, an array where every element fails to decode is `unavailable`, never an
   // empty list — an all-bad payload must not read as "this repo has no open pull requests".
-  it('P7-R9: reports unavailable, not an empty list, when every element is poisoned', () => {
+  it('reports unavailable, not an empty list, when every element is poisoned', () => {
     const stdout = JSON.stringify([{ number: 1, title: 'T', url: '', author: null, isDraft: false, updatedAt: 'x' }])
     expect(decodeGitHubPullRequestsResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({
       status: 'unavailable',
@@ -236,7 +236,7 @@ describe('mergePullRequests', () => {
     expect(mergePullRequests([one, two, three], []).map((p) => p.number)).toEqual([3, 2, 1])
   })
 
-  // F1: 1/2/3 can't tell numeric from string order apart — string-descending happens to agree with
+  // 1/2/3 can't tell numeric from string order apart — string-descending happens to agree with
   // numeric-descending there. 9/10/100 disagree: numeric descending is [100, 10, 9], but a string
   // compare (`"10"` sorts before `"100"`, which sorts before `"9"`) gives [10, 100, 9]. A fixture
   // that can't distinguish the two proves nothing about which one the code does.

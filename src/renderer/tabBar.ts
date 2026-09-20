@@ -25,9 +25,8 @@ interface TabElement {
 }
 
 /**
- * The strip above the viewer. Always rendered, even with no tabs (survey-viewer §1.2) — Steward
- * keeps it for the pinned Browser chip, and this keeps it because a strip that appears and
- * disappears reflows the column under the reader's cursor.
+ * The strip above the viewer. Always rendered, even with no tabs: one that appears and disappears
+ * reflows the column under the reader's cursor.
  *
  * Every tab's element is created once and mutated in place, never rebuilt: a render fires from the
  * activation the *first* click of a double-click causes, and replacing the element between the two
@@ -105,8 +104,8 @@ export class TabBarView implements View {
       {
         class: 'tab',
         role: 'tab',
-        // Steward's tooltip is the full path (survey-viewer §8), which is also what disambiguates
-        // two tabs whose titles were shortened to the same thing.
+        // The full path, which is what disambiguates two tabs whose titles were shortened to the
+        // same thing.
         title: url,
         'data-path': url,
         // Single click activates, double click pins — the same "open then promote" sequence the
@@ -125,7 +124,7 @@ export class TabBarView implements View {
     return element
   }
 
-  /** Survey-viewer §8's order. Copy Path is the absolute path there, so there is no relative twin. */
+  /** Steward's order. Copy Path is the absolute path there, so there is no relative twin. */
   private showContextMenu(event: MouseEvent, url: string): void {
     this.closeContextMenu()
     const openURLs = this.openURLs

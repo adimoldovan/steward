@@ -54,7 +54,7 @@ describe('failureMessage', () => {
     expect(failureMessage('open iTerm2', '', 2)).toBe("Couldn't open iTerm2: exit code 2")
   })
 
-  // Ruling P5-R73: ExternalApps.swift uses a straight ASCII apostrophe, unlike FileOperations.swift.
+  // ExternalApps.swift uses a straight ASCII apostrophe, unlike FileOperations.swift.
   it('uses a straight ASCII apostrophe, not a typographic one', () => {
     expect(failureMessage('open VS Code', '', 1)).toContain("Couldn't")
     expect(failureMessage('open VS Code', '', 1)).not.toContain('Couldn’t')
@@ -98,7 +98,7 @@ describe('openInVSCode / openInITerm', () => {
     await expect(result).resolves.toBeNull()
   })
 
-  // F5: `stdio` isn't cosmetic — under `'inherit'` the child's `stderr` would be `null`, so every
+  // `stdio` isn't cosmetic — under `'inherit'` the child's `stderr` would be `null`, so every
   // failure message would silently degrade to the exit-code fallback regardless of what the
   // process actually printed.
   it('spawns with stdin null, stdout discarded, and stderr captured', () => {
@@ -136,7 +136,7 @@ describe('openInVSCode / openInITerm', () => {
     expect(child.kill).toHaveBeenCalledWith('SIGTERM')
   })
 
-  // F10: `close` hands a `null` code when the child died on a signal rather than exiting — must
+  // `close` hands a `null` code when the child died on a signal rather than exiting — must
   // never fall back to `exitCode ?? 0`, which would read as "exit code 0" (a false success).
   it('reports a distinct message, not "exit code 0", when the process dies on a signal', async () => {
     const { spawn, child } = fakeSpawn()
@@ -169,7 +169,7 @@ describe('openInVSCode / openInITerm', () => {
     }
   })
 
-  // F3: the previous version of this test only ever set $SHELL, so the `?? '/bin/zsh'` half of
+  // The previous version of this test only ever set $SHELL, so the `?? '/bin/zsh'` half of
   // the default was never exercised. MUTATION: changing the fallback to `/bin/bash` left the
   // whole suite green until this case was added.
   it('falls back to /bin/zsh when $SHELL is unset', async () => {
@@ -194,11 +194,10 @@ describe('isOpenableWebURL', () => {
     expect(isOpenableWebURL('https://example.com')).toBe(true)
   })
 
-  // F8: does NOT pin the explicit `.toLowerCase()` call in `isOpenableWebURL` — WHATWG `URL`
+  // Does NOT pin the explicit `.toLowerCase()` call in `isOpenableWebURL` — WHATWG `URL`
   // already lowercases `protocol` (`new URL('HTTPS://x').protocol === 'https:'`), so this passes
-  // whether or not that call is there. It's kept as a regression guard and for parity with the
-  // Swift (`url.scheme?.lowercased()`, needed there because Foundation preserves case), not as
-  // evidence that the explicit lowercasing in this file does anything.
+  // whether or not that call is there. It's kept as a regression guard, not as evidence that the
+  // explicit lowercasing in this file does anything.
   it('is not tripped up by an uppercase scheme (the platform lowercases it, not this file)', () => {
     expect(isOpenableWebURL('HTTPS://example.com')).toBe(true)
   })
@@ -231,7 +230,7 @@ describe('openWebURL', () => {
     expect(openExternal).not.toHaveBeenCalled()
   })
 
-  // F11: `openExternal` returns a promise that can reject (no registered handler for the URL) —
+  // `openExternal` returns a promise that can reject (no registered handler for the URL) —
   // must not be left as an unhandled rejection, the same as `copyToClipboard`'s handling.
   it('logs a warning rather than leaving an openExternal rejection unhandled', async () => {
     const openExternal = vi.fn(() => Promise.reject(new Error('denied')))

@@ -16,8 +16,8 @@ export interface DocumentBuffer {
 
 /**
  * Builds one document's buffer. `scope` is the workspace id, and it is not decoration: two
- * workspaces can share a folder — Steward's plain worktrees do so by design, and nested project
- * paths do it by accident — so an absolute path is not unique across them. Monaco keys its models
+ * workspaces can share a folder — plain worktrees do so by design, and nested project paths do
+ * it by accident — so an absolute path is not unique across them. Monaco keys its models
  * by URI and refuses a second on the same one, so the scope has to reach the buffer's identity.
  */
 export type CreateBuffer = (path: string, text: string, scope: string) => DocumentBuffer
@@ -54,7 +54,7 @@ export type SaveOutcome = WriteResult | { readonly outcome: 'noop' }
 /**
  * One open file's buffer: the live text, the disk baseline it is compared against, and the caret
  * and scroll of the tab it belongs to. Identity is the path, which never changes — a rename closes
- * the tab (survey §1).
+ * the tab.
  */
 export class FileDocument {
   private currentState: DocumentState = { kind: 'loading' }
@@ -93,7 +93,7 @@ export class FileDocument {
   }
 
   /**
-   * A whole-string compare, no hash and no mtime (survey §1). Never dirty while loading, and never
+   * A whole-string compare, no hash and no mtime. Never dirty while loading, and never
    * for a file that is not text.
    */
   get isDirty(): boolean {
@@ -112,9 +112,8 @@ export class FileDocument {
   }
 
   /**
-   * Replaces the whole buffer in one call. Never a partial mutation: Steward's fold calculator
-   * trapped on a document that grew under it mid-walk (survey-viewer §6.1/§6.6), and the lesson that
-   * outlives that library is that a renderer must never see a half-rewritten document.
+   * Replaces the whole buffer in one call. Never a partial mutation: a renderer must never see a
+   * half-rewritten document.
    *
    * The baseline advances first, so the change this fires already reports a clean document.
    */
@@ -127,7 +126,7 @@ export class FileDocument {
 
   /**
    * Advances the baseline to the text that was *written*, not to the buffer as it stands now — an
-   * edit typed while the write was in flight stays dirty (survey §1).
+   * edit typed while the write was in flight stays dirty.
    */
   noteSaved(written: string): void {
     this.savedText = written
@@ -157,7 +156,7 @@ export class FileDocument {
  *
  * Neither does it start or stop the watcher. `WorkspaceColumnsView` owns that lifetime, above every
  * consumer of the signal — the store and the viewer's stat refresh both outlive the file tree, which
- * can be hidden from the View menu. (That supersedes ruling T3-R7, made when the tree was the only
+ * can be hidden from the View menu. (The file tree used to be the only
  * consumer.)
  */
 export class DocumentStore {
@@ -202,7 +201,7 @@ export class DocumentStore {
     return [...this.documents.values()].filter((document) => document.isDirty).map((document) => document.path)
   }
 
-  /** Drops the buffer and its unsaved edits — the tab's dirty dot was the warning (survey §1). */
+  /** Drops the buffer and its unsaved edits — the tab's dirty dot was the warning. */
   forget(path: string): void {
     const document = this.documents.get(path)
     if (document === undefined) return
@@ -219,7 +218,7 @@ export class DocumentStore {
 
   /**
    * ⌘S. A clean document is refused outright, so a file nobody edited cannot raise a conflict alert
-   * (survey §4) — a clean buffer already takes external edits through the watcher. `force` is the
+   * — a clean buffer already takes external edits through the watcher. `force` is the
    * conflict alert's Overwrite and skips that guard, exactly as `ActiveFileSaver.overwrite` does.
    */
   async save(path: string, options: { readonly force?: boolean } = {}): Promise<SaveOutcome> {
@@ -228,7 +227,7 @@ export class DocumentStore {
     const force = options.force === true
     if (!force && !document.isDirty) return { outcome: 'noop' }
 
-    // Both read before the await, as Steward does (survey §1): a baseline read after the write
+    // Both read before the await
     // returns is no longer the one the conflict check was asked to judge.
     const pending = document.text
     const baseline = document.baseline

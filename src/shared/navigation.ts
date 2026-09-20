@@ -1,4 +1,4 @@
-/** ⌃⌘[ / ⌃⌘] — "Previous Workspace" / "Next Workspace" (survey §5). */
+/** ⌃⌘[ / ⌃⌘] — "Previous Workspace" / "Next Workspace". */
 export type Direction = 'previous' | 'next'
 
 /**

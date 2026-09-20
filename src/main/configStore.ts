@@ -21,7 +21,7 @@ const MARKDOWN_PREVIEW_RATIO_FILE = 'markdown-preview-ratio.json'
 const SIDEBAR_WIDTH_FILE = 'sidebar-width.json'
 const EVEN_SPLIT = 0.5
 const WORD_WRAP_FILE = 'word-wrap.json'
-/** `@AppStorage("editorWrapLines")`, whose default is `false` (survey-viewer §2). */
+/** `@AppStorage("editorWrapLines")`, whose default is `false`. */
 const DEFAULT_WORD_WRAP = false
 const FILE_TREE_VISIBLE_FILE = 'file-tree-visible.json'
 const SIDEBAR_VISIBLE_FILE = 'sidebar-visible.json'
@@ -75,7 +75,7 @@ const configQueue = new SerialQueue()
 
 const changeListeners = new Set<() => void>()
 
-/** Task 4 (`ipc.ts`) forwards this to the renderer as `config:changed`. Returns its own disposer. */
+/** `ipc.ts` forwards this to the renderer as `config:changed`. Returns its own disposer. */
 export function onConfigChanged(listener: () => void): () => void {
   changeListeners.add(listener)
   return () => changeListeners.delete(listener)
@@ -93,12 +93,11 @@ function notifyConfigChanged(): void {
 
 /**
  * Auxiliary-file-then-rename, matching Foundation's `Data.write(options: .atomic)`
- * (survey-store §3): the temp file lives beside the target so the rename stays on one
+ * — the temp file lives beside the target so the rename stays on one
  * filesystem. A failed write leaves the target untouched and cleans up its own temp file.
  *
  * Every write of `workspaces.json` lands here, so the change notification lives on its success path
- * rather than at the caller — the same argument P5-R6 makes for the IPC broadcast living at the
- * writer.
+ * rather than at the caller, which is where the IPC broadcast lives too.
  */
 async function atomicWriteWorkspacesFile(
   contents: string | Buffer,
@@ -143,7 +142,7 @@ export function mutateWorkspaces(
  * mutated `list` and `changedIDs` through, so `ipc.ts`'s `workspaces:mutate` handler can evict the
  * sessions of a `setWorkspaceSettings` mutation's changed ids (`sessions.ts`'s `evictWorkspace`) and
  * — for whichever of those ids is the foreground workspace — reopen it from the same in-memory list,
- * without a second disk read or a second read-mutate-write path (P5-R18). Neither field is part of
+ * without a second disk read or a second read-mutate-write path. Neither field is part of
  * the `workspaces:mutate` reply the renderer sees; `ipc.ts` reads them and replies with plain
  * `MutateOutcome`.
  */
@@ -169,8 +168,8 @@ export function mutateWorkspacesDetailed(
 }
 
 /**
- * P5-R10: no cached document, no `loadError` field — every write re-reads and re-parses, and
- * that parse is `canMutate`. P5-R3: a parse failure writes nothing and reports the error.
+ * No cached document, no `loadError` field — every write re-reads and re-parses, and
+ * that parse is `canMutate`. A parse failure writes nothing and reports the error.
  */
 async function writeWorkspacesUnqueued(
   workspaces: readonly Workspace[],
@@ -309,13 +308,12 @@ export const readSidebarVisible = (): Promise<boolean> => readFlag(SIDEBAR_VISIB
 export const writeSidebarVisible = (visible: boolean): Promise<void> => writeFlag(SIDEBAR_VISIBLE_FILE, visible)
 
 /**
- * A record keyed by workspace id. Steward kept both of these in `UserDefaults`, whose flush timing
- * the survey marks UNVERIFIED (survey-documents §6); this is the explicit answer to it.
+ * A record keyed by workspace id.
  *
  * The debounce leads rather than trails: the first change of a burst is written straight away and
  * anything arriving in the next 250 ms is coalesced into one more write when the window closes. A
- * purely trailing debounce would need a flush at quit, and Phase 2 measured that the app must
- * register no quit handler at all (`test/main/quit.test.ts`) — so the last drag before a ⌘Q is kept
+ * purely trailing debounce would need a flush at quit, and the app must register no quit handler
+ * at all (`test/main/quit.test.ts`) — so the last drag before a ⌘Q is kept
  * safe by writing early instead of by writing late.
  *
  * Each write re-reads the file first, so a workspace this process never touched keeps its entry.
@@ -378,7 +376,7 @@ class DebouncedRecordFile<T> {
       writeFileSync(join(dir, this.name), JSON.stringify(merged), 'utf8')
     } catch {
       // Losing one write means the next change re-saves it; it never blocks the UI
-      // (`WorkspaceFilesManager.persist`, survey-documents §6).
+      // (`WorkspaceFilesManager.persist`).
     }
   }
 }
@@ -466,7 +464,7 @@ async function exists(path: string): Promise<boolean> {
  * The workspace's tabs as they were left, minus any whose file has since gone. `null` — restore
  * nothing — for a missing or corrupt file, and also when nothing survives the existence check, so a
  * workspace whose files all moved is left exactly as it was rather than opened empty
- * (`WorkspaceFilesSession.restore`, survey-documents §6).
+ * (`WorkspaceFilesSession.restore`).
  */
 export async function readOpenFiles(workspaceID: string): Promise<TabsSnapshot | null> {
   const decoded = decodeTabs(openFilesFile.entry(workspaceID))

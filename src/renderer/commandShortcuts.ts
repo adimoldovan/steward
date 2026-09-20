@@ -30,7 +30,7 @@ function matches(shortcut: CommandShortcut, event: KeyboardEvent): boolean {
 
 /** Whether `event` is exactly ⌘ plus `key` and nothing else — the ⌘K palette toggle's own check
  * (`main.ts`), scoped to the same bare-command modifier set `BARE_COMMAND_RESERVED_KEYS` reserves
- * `k` under (R33), so ⇧⌘K no longer collides with a command bound to it. */
+ * `k` under, so ⇧⌘K no longer collides with a command bound to it. */
 export function isBareCommandKeydown(event: KeyboardEvent, key: string): boolean {
   return (
     isBareCommand({ command: event.metaKey, control: event.ctrlKey, option: event.altKey, shift: event.shiftKey }) &&
@@ -39,11 +39,12 @@ export function isBareCommandKeydown(event: KeyboardEvent, key: string): boolean
 }
 
 /**
- * Binds every workspace command's keyboard shortcut (task 8's parser) to running it — one
+ * Binds every workspace command's keyboard shortcut to running it — one
  * `document.addEventListener('keydown', …, true)` for the whole list, capture phase like ⌘K
- * (`main.ts`), not one hidden control per command (P5-R59, Steward has no such need). Only a
+ * (`main.ts`), not one hidden control per command. Only a
  * command whose shortcut parses is bound; two sharing one shortcut resolve first-match-by-position,
- * deterministically (10a's duplicate check keeps that to a hand-edited config only). Returns an
+ * deterministically (the settings prompt's duplicate check keeps that to a hand-edited config
+ * only). Returns an
  * unbinder that `main.ts` discards on purpose: it is bound once at init and lives for the app's
  * lifetime, with no per-workspace-switch teardown to get wrong — kept for
  * symmetry with the `disposers` pattern elsewhere, not because anything calls it.

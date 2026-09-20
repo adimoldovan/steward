@@ -128,7 +128,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
   })
 
   // MUTATION: skipping the numstat binary check entirely (going straight to reading both sides)
-  // stays green under any outcome test that never feeds it binary content. Review finding 7: the
+  // stays green under any outcome test that never feeds it binary content. The
   // original version of this test only proved the git side (the original, an index blob) was
   // skipped — the modified side here is a *filesystem* read (the worktree), so the fs assertions are
   // what prove "neither side is read", not just "neither git call happened".
@@ -176,7 +176,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
     expect(result.kind === 'error' && result.message).toContain('fatal: ambiguous argument')
   })
 
-  // Review finding 2: the only prior failure tests fail on the *numstat* call, which returns before
+  // The only prior failure tests fail on the *numstat* call, which returns before
   // either side is read — `if (side.kind === 'error') return {kind:'error', ...}` had no test of its
   // own, and mutating it to `return {kind:'empty'}` stayed green across all 909 tests. A `git show`
   // that fails for a reason other than 128 (a corrupt object, an unreadable `.git`, ...) must surface
@@ -197,18 +197,18 @@ describe('gitDiff argv (whole-array assertions)', () => {
     expect(result.kind === 'error' && result.message).toContain('fatal: unable to read blob object')
   })
 
-  // Review finding 6: mutation E (deleting `if (info.size > MAX_EDITABLE_BYTES)`) stayed green
+  // Mutation E (deleting `if (info.size > MAX_EDITABLE_BYTES)`) stayed green
   // because the post-`readFile` check next to it catches the same case — so the pre-check's whole
   // point, "an oversized file is never fully read into memory", went unobserved. Asserted here by
   // proving `readFile` is never called, which the outcome alone can't show.
-  it('a worktree side over MAX_EDITABLE_BYTES is never fully read (the stat pre-check, review finding 6)', async () => {
+  it('a worktree side over MAX_EDITABLE_BYTES is never fully read (the stat pre-check)', async () => {
     statMock.mockResolvedValueOnce({ size: MAX_EDITABLE_BYTES + 1 })
     const result = await buildDiff(fileStatus({ kind: 'modified' }), false, '/repo')
     expect(result).toEqual({ kind: 'tooLarge' })
     expect(readFileMock).not.toHaveBeenCalled()
   })
 
-  // Review finding 11: the git-blob side of "over MAX_EDITABLE_BYTES" moves here from a real
+  // The git-blob side of "over MAX_EDITABLE_BYTES" moves here from a real
   // committed 100+ MiB blob (slow) to a mocked `stdout` (an instant `Buffer.alloc`, same outcome).
   it('a git-blob side over MAX_EDITABLE_BYTES reports kind "tooLarge"', async () => {
     runGitMock.mockImplementation(async (args: readonly string[], cwd: string) => {
@@ -222,7 +222,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
     expect(result).toEqual({ kind: 'tooLarge' })
   })
 
-  // Review finding 10: a numstat 128 (the rename row, when the recorded `originalPath` doesn't
+  // A numstat 128 (the rename row, when the recorded `originalPath` doesn't
   // resolve in HEAD) must fall through to reading both sides rather than short-circuit to `error` —
   // the same rule a missing `git show` side already follows. Pinned here at the argv level: both
   // `show` calls must still happen.
@@ -243,7 +243,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
     expect(result.kind).not.toBe('error')
   })
 
-  // Review finding 1: the plan gap `gitDiff.test.ts` pins with a real merge conflict; here just the
+  // `gitDiff.test.ts` pins this with a real merge conflict; here just the
   // argv, since an unmerged path has no stage-0 entry (`git show :./<path>` would always exit 128).
   it('conflicted: numstat and show both against stage 2 ("ours"), worktree side is not a git call', async () => {
     await buildDiff(fileStatus({ kind: 'conflicted' }), false, '/repo')
@@ -260,7 +260,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
     expect(runGitCalls).toEqual([{ args: ['diff', '--no-index', '--numstat', '--', '/dev/null', '-dash.txt'], cwd: '/repo' }])
   })
 
-  // Pins the exact literal strings only — review finding 4: `rev:./path` is already safe with a
+  // Pins the exact literal strings only: `rev:./path` is already safe with a
   // dash-leading path with or without `./` (the `HEAD:`/`:` prefix means the argument is never
   // re-parsed as an option), so this isn't proving dash-safety the way the `--no-index` test above
   // is. What it does prove is that the path passes through the argv array unmangled.

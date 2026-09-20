@@ -4,11 +4,10 @@ import { resolvedGroup, rootWorkspaces, type WorkStatus, type Workspace } from '
 import type { MenuEntry } from './fileTreeMenu.ts'
 
 /**
- * The two row menus and the Group submenu, as values. Steward builds a structurally different menu
- * for a workspace row and for a worktree row rather than one menu with items hidden (survey §1a,
- * §1b), and so do these.
+ * The two row menus and the Group submenu, as values. A workspace row and a worktree row get
+ * structurally different menus rather than one menu with items hidden.
  *
- * `canMutate` is the sidebar's *last read*, not a stored flag (P5-R10/P5-R19): while the config is
+ * `canMutate` is the sidebar's *last read*, not a stored flag: while the config is
  * unparseable every mutating item is absent, not disabled, leaving only the two read-only ones.
  */
 export interface RowMenuActions {
@@ -36,10 +35,9 @@ export interface WorktreePullRequestMenu {
 }
 
 /**
- * The three toolbar-pill actions Steward has and StewardX doesn't — joining the row menu beside
- * Reveal in Finder instead (ruling P5-R70). All three are read-only, so they show regardless of
- * `canMutate`; `Open on GitHub` alone is further gated on the row being a git repo, the way
- * Steward gates it (`onOpenOnGitHub != nil`).
+ * The three "jump out to another app" actions, beside Reveal in Finder. All read-only, so they
+ * show regardless of `canMutate`; `Open on GitHub` alone is further gated on the row being a git
+ * repo.
  */
 function externalAppEntries(actions: RowMenuActions, isGitRepo: boolean): MenuEntry[] {
   const openOnGitHub: MenuEntry[] = isGitRepo ? [{ label: 'Open on GitHub', run: actions.openOnGitHub }] : []
@@ -52,7 +50,7 @@ function externalAppEntries(actions: RowMenuActions, isGitRepo: boolean): MenuEn
 }
 
 /**
- * First in both menus, as in Steward (f-72). It writes no config, so `canMutate` does not gate it;
+ * First in both menus. It writes no config, so `canMutate` does not gate it;
  * a workspace that is not running has nothing to stop, so the item is disabled there.
  */
 function setToIdleEntries(actions: RowMenuActions, isRunning: boolean): MenuEntry[] {
@@ -90,7 +88,7 @@ export function workspaceMenuEntries(
 /**
  * No Group (worktrees are not grouped) and no Remove — a worktree's only way out is Archive. The PR
  * items are read-only, so `canMutate` does not gate them: the two link items sit ahead of Open on
- * GitHub, and Check PR State in a section of its own after the external apps (survey-worktree-pr-ci §6.5).
+ * GitHub, and Check PR State in a section of its own after the external apps.
  */
 export function worktreeMenuEntries(
   actions: RowMenuActions,
@@ -116,8 +114,8 @@ export function worktreeMenuEntries(
         { label: 'Work Status ▸', run: actions.openWorkStatusMenu },
         { label: 'Settings…', run: actions.openSettings },
         'separator',
-        // Plain, not destructive: archiving is reversible and must not read as dangerous
-        // (survey §1b item 11). Only a git worktree with uncommitted changes asks first.
+        // Plain, not destructive: archiving is reversible and must not read as dangerous.
+        // Only a git worktree with uncommitted changes asks first.
         { label: 'Archive', run: actions.archive },
       ]
     : []
@@ -157,7 +155,7 @@ export function groupMenuEntries(
 
 /**
  * The three statuses plus `None`, the current one checked — the same checked-list shape as
- * `groupMenuEntries`. `pick(null)` clears the status, matching Steward's "Clear Status" (f-199).
+ * `groupMenuEntries`. `pick(null)` clears the status.
  */
 export function workStatusMenuEntries(workspace: Workspace, pick: (status: WorkStatus | null) => void): MenuEntry[] {
   return [

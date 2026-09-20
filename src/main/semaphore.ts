@@ -2,7 +2,7 @@
  * A fair, counting async semaphore: at most `slots` tasks run at once, and a task that has to wait
  * resumes in arrival order (port of `AsyncSemaphore.swift`). `SerialQueue` is the degenerate
  * concurrency-1 case and is deliberately *not* what the CLI runner uses — serializing every `gh`
- * call behind one slot would make a sidebar full of worktrees crawl (survey §3.3).
+ * call behind one slot would make a sidebar full of worktrees crawl.
  *
  * Fairness comes from handing a released slot straight to the head of the queue rather than
  * returning it to the pool: an arriving caller can never overtake one already waiting, so a

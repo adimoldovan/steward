@@ -1,6 +1,6 @@
 /**
  * Shared plumbing for the `gh` and `fizzy` readers, ported from `LoginShellCLI`'s two-stage JSON parse
- * and each reader's `read`/`fetch` error branching (survey §7, §9.2): the lenient JSON parse, the
+ * and each reader's `read`/`fetch` error branching: the lenient JSON parse, the
  * per-element list decode, `firstNonEmptyLine`, and `ghCallFailureMessage`. Only the issues and pull
  * requests readers use that last one; Fizzy reports failure inside its envelope, and the viewer, PR
  * discovery and CI poll readers collapse every failure to one value.
@@ -34,8 +34,8 @@ export function firstNonEmptyLine(text: string): string | null {
 }
 
 /**
- * `null` once the call exited 0 and `stdout` is ready to parse; otherwise the exact message survey
- * §7 pins for that failure. Branch order — timeout, launch failure, non-zero exit — relies on one
+ * `null` once the call exited 0 and `stdout` is ready to parse; otherwise the exact message
+ * pinned for that failure. Branch order — timeout, launch failure, non-zero exit — relies on one
  * guarantee of `runCli`'s: `timedOut` is true only when the run never produced a real exit code
  * (`status` stays `null`), so a real `status` always means `timedOut` is false and the three branches
  * never overlap. That guarantee is `cli.ts`'s to keep, not this function's — two places it once broke
@@ -64,7 +64,7 @@ function tryParseArray(text: string): unknown[] | null {
   }
 }
 
-/** Raw stdout first, then a `[`…`]` slice fallback for rc-chatter-polluted stdout (survey §9.2). */
+/** Raw stdout first, then a `[`…`]` slice fallback for rc-chatter-polluted stdout. */
 export function parseJsonArrayLenient(stdout: string): unknown[] | null {
   return tryParseArray(stdout) ?? tryParseArray(sliceBetween(stdout, '[', ']') ?? '')
 }
@@ -78,14 +78,14 @@ function tryParseObject(text: string): Record<string, unknown> | null {
   }
 }
 
-/** Raw stdout first, then a `{`…`}` slice fallback — the object counterpart used by the object-shaped readers (survey §4/§9.2). */
+/** Raw stdout first, then a `{`…`}` slice fallback — the object counterpart used by the object-shaped readers. */
 export function parseJsonObjectLenient(stdout: string): Record<string, unknown> | null {
   return tryParseObject(stdout) ?? tryParseObject(sliceBetween(stdout, '{', '}') ?? '')
 }
 
 export interface DecodedList<T> {
   readonly values: readonly T[]
-  /** The array's own length before decoding — callers compare it against `values.length` to tell a genuinely empty `[]` apart from an array where every element failed (P7-R9, P7-R34). */
+  /** The array's own length before decoding — callers compare it against `values.length` to tell a genuinely empty `[]` apart from an array where every element failed. */
   readonly total: number
 }
 

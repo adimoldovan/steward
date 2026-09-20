@@ -2,11 +2,10 @@
  * The in-column browser's address rules (`BrowserController.normalizedURL`, `BrowserPane.swift:248-288`),
  * shared by the load path and the settings validator so a Default URL that validates always loads.
  *
- * Narrower than the Swift on purpose: only `http:`, `https:` and `about:blank` are loadable. `file:` in any
- * form is refused (P7-R17), and Chromium has no WebKit `about:` pages to offer beyond `about:blank`.
+ * Only `http:`, `https:` and `about:blank` are loadable. `file:` in any form is refused.
  */
 
-/** Named once: the Browser and Pull Request views of every workspace share it, and nothing else may (P7-R16). */
+/** Named once: the Browser and Pull Request views of every workspace share it, and nothing else may. */
 export const BROWSER_PARTITION = 'persist:stewardx-browser'
 
 export const BLANK_URL = 'about:blank'

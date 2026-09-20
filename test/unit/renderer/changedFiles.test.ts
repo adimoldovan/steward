@@ -364,10 +364,10 @@ describe('the two sections', () => {
 })
 
 describe('row content', () => {
-  // survey-status.md §7's badge table, pinned one kind at a time: M/A/D/R/C/T/?/!, and the five
+  // The badge table, pinned one kind at a time: M/A/D/R/C/T/?/!, and the five
   // colour groups (orange, green, red, blue, secondary) — copied/renamed share blue and
-  // modified/typeChanged share orange and deleted/conflicted share red, exactly as Swift's
-  // `ChangedFileRow` does, so each expectation below is independent of the others in the same group.
+  // modified/typeChanged share orange and deleted/conflicted share red, so each expectation below
+  // is independent of the others in the same group.
   const badges: ReadonlyArray<{ kind: GitFileKind; letter: string; colorClass: string }> = [
     { kind: 'modified', letter: 'M', colorClass: 'changed-file-row__badge--modified' },
     { kind: 'added', letter: 'A', colorClass: 'changed-file-row__badge--added' },
@@ -605,9 +605,9 @@ describe('context menu', () => {
     view.dispose()
   })
 
-  // Survey order: Open Source, then Stage/Unstage, then Discard Changes… — pinned as a whole array
+  // Order: Open Source, then Stage/Unstage, then Discard Changes… — pinned as a whole array
   // so reversing `items` (or any other reorder) fails, not merely "contains the same three labels".
-  it('lists items in the survey order: Open Source, Stage/Unstage, Discard Changes…', async () => {
+  it('lists items in order: Open Source, Stage/Unstage, Discard Changes…', async () => {
     const stubs = makeStubs(() =>
       Promise.resolve(
         status({ staged: [file({ path: 'staged.txt' })], unstaged: [file({ path: 'unstaged.txt' })] }),
@@ -675,7 +675,7 @@ describe('stage, unstage, discard', () => {
     await tick()
 
     expect(stubs.writes).toEqual([{ kind: 'stage', workspaceID: 'a', path: 'a.txt' }])
-    // The explicit refresh (survey §6) landed: the row is now in the Staged section.
+    // The explicit refresh landed: the row is now in the Staged section.
     expect(view.el.querySelector('.changed-file-row[data-path="a.txt"][data-staged="true"]')).not.toBeNull()
     expect(view.el.querySelector('.viewer-alert')).toBeNull()
 

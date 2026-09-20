@@ -76,7 +76,7 @@ export function hardenWebviewAttach(
 }
 
 /**
- * Popups never open a window; an http(s) one loads in place, as the Swift's `createWebViewWith` did. ⌘L is
+ * Popups never open a window; an http(s) one loads in place. ⌘L is
  * forwarded to the embedder: a focused guest takes every keystroke, and a menu accelerator would take ⌘L from
  * Monaco and the terminals too.
  */

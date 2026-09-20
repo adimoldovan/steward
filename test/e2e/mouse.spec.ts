@@ -66,9 +66,8 @@ async function dragRow(
 }
 
 /**
- * The fault the rewrite exists to fix: Steward disables program mouse reporting outright, so a
- * click inside a full-screen program does nothing. Here a mouse-tracking probe has to receive the
- * click *at the cell it was clicked in* — a report that merely arrived would prove nothing.
+ * A mouse-tracking probe has to receive the click *at the cell it was clicked in* — a report
+ * that merely arrived would prove nothing.
  *
  * Both encodings are exercised. X10 carries the column as a raw `32 + col` byte, so a click past
  * column 95 is a byte above 127: the renderer→pty route that was once a UTF-8 string, which
@@ -79,7 +78,7 @@ test('a mouse-tracking program receives a click at the cell it was clicked in, i
 
   try {
     await workspaceRow(window, 'frontend').click()
-    // The three columns Task 8 mounted leave the terminals about 54 columns of the 1600px window —
+    // The three columns leave the terminals about 54 columns of the 1600px window —
     // narrower than the column 95 the X10 high byte needs. Hiding the file tree and giving the
     // viewer its minimum width hands the rest to the terminals, which is what a reader driving a
     // full-screen program would do too.

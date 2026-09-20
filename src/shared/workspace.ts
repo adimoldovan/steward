@@ -10,17 +10,16 @@ export type WorkStatus = 'waitingForAuthorReply' | 'waitingForCI' | 'workOnItLat
 /** `IssueSource` (`Workspace.swift:441-453`). The on-disk tokens are these same strings. */
 export type IssueSource = 'github' | 'fizzy'
 
-/** Ported from `Steward/Models/Workspace.swift:417-431`. No id: identity is positional (survey-settings §6 item 8). */
+/** Ported from `Steward/Models/Workspace.swift:417-431`. No id: identity is positional. */
 export interface WorkspaceCommand {
   name: string
   command: string
-  // Absent reads as null. A hand-editable token like "cmd+shift+b" (#90) — Steward parses it into
-  // a key equivalent + modifiers separately (Task 8) and ignores one that doesn't parse rather
-  // than erroring, so any string is accepted here verbatim, valid token or not.
+  // Absent reads as null. A hand-editable token like "cmd+shift+b", accepted verbatim: one that
+  // doesn't parse is ignored at use time rather than erroring here.
   shortcut: string | null
 }
 
-/** Ported from `Steward/Models/Workspace.swift`. See the phase-1 survey, section 1. */
+/** Ported from `Steward/Models/Workspace.swift`. */
 export interface Workspace {
   id: string
   name: string
@@ -28,15 +27,15 @@ export interface Workspace {
   parentID: string | null
   group: string | null
   // A Swift `Date?` encoded by the default `JSONEncoder` (`.deferredToDate`) is a bare number
-  // of reference-date seconds, never an ISO string. P5-R9: refused at parse if it is anything
-  // else, so this field is narrower than the on-disk JSON type it comes from.
+  // of reference-date seconds, never an ISO string. Refused at parse if it is anything else, so
+  // this field is narrower than the on-disk JSON type it comes from.
   archivedAt: number | null
   // `Bool?`, absent reads as false (Steward/Models/Workspace.swift:123).
   plainWorktree: boolean
   // Absent reads as null (Steward/Models/Workspace.swift).
   claudeCommand: string | null
   // Absent reads as null; trimmed at decode time, with a whitespace-only value collapsing to
-  // null, so a blank edit doesn't change behaviour (survey §7, Workspace.swift:291-294).
+  // null, so a blank edit doesn't change behaviour (Workspace.swift:291-294).
   remoteCommand: string | null
   // Absent reads as null. The CLI run in place of `gh` (e.g. `ghe`), stored as typed — read
   // `resolvedGhCommand`, which trims and falls back to `gh`.
@@ -51,8 +50,8 @@ export interface Workspace {
   commands: WorkspaceCommand[] | null
   // Absent reads as null, which means on (`Workspace.swift:228`) — read `autoPullsOnActivate`
   // rather than this field directly. The tri-state (absent/false/true) has to survive a
-  // round-trip through `configFile.ts` unchanged: Steward and StewardX read each other's
-  // `workspaces.json`, so a write that turned an absent key into `true` would be invisible.
+  // round-trip through `configFile.ts` unchanged: a write that turned an absent key into `true`
+  // would be invisible.
   autoPullOnActivate: boolean | null
   // Absent reads as null, which means on — read `showsIssues`.
   issuesEnabled: boolean | null
@@ -64,9 +63,9 @@ export interface Workspace {
   pullRequestsEnabled: boolean | null
   // Absent reads as null — read `resolvedPullRequestsFilter`. On disk `noPullRequests` is `"none"`.
   pullRequestsFilter: PullRequestFilter | null
-  // Not part of the on-disk shape or the Swift model: the main-process bridge stamps this with
-  // the stored spelling of `path` (e.g. `~/code/steward`) before expanding `path` itself, so the
-  // sidebar can show what Steward shows without doing path arithmetic in the renderer.
+  // Not part of the on-disk shape: the main-process bridge stamps this with the stored spelling
+  // of `path` (e.g. `~/code/steward`) before expanding `path` itself, so the sidebar needs no
+  // path arithmetic in the renderer.
   displayPath?: string
 }
 
@@ -87,12 +86,12 @@ export const ARCHIVE_RETENTION = 7 * 24 * 60 * 60
 
 /**
  * Whether the archive auto-purge may ever take this row: an archived **worktree**, never an archived
- * root. P6-R41 — Steward's own `archivedWorktrees` (`WorkspaceStore.swift:205`) filters on
- * `isArchived` alone, and this deliberately diverges from it. Archive is offered only on a
- * worktree's row menu (`sidebarMenus.ts`: "a worktree's only way out is Archive"), so a root can be
- * archived only by hand-editing the config — and the purge's licence to force comes from P6-R3,
- * which grants it because the archived modal states the deadline per row. Nobody was ever shown that
- * deadline for a root, so the purge has no licence over one.
+ * root. Steward's own `archivedWorktrees` (`WorkspaceStore.swift:205`) filters on `isArchived`
+ * alone, and this deliberately diverges from it. Archive is offered only on a worktree's row menu
+ * (`sidebarMenus.ts`: "a worktree's only way out is Archive"), so a root can be archived only by
+ * hand-editing the config — and the purge's licence to force rests on the archived modal stating
+ * the deadline per row. Nobody was ever shown that deadline for a root, so the purge has no
+ * licence over one.
  *
  * Read by the purge and by the archived modal's caption both, so a row that promises a deletion date
  * and a row the purge will actually take are decided by one rule.
@@ -104,7 +103,7 @@ export function isPurgeableArchive(workspace: Workspace): boolean {
 /**
  * Ids of archived worktrees whose retention window has elapsed by `now` — the set the auto-purge
  * force-deletes. Port of `WorkspaceStore.expiredArchivedIDs` (`WorkspaceStore.swift:245-261`), with
- * P6-R41's narrowing: an archived worktree expires once `now` is **at least** `retention` past its
+ * narrowed: an archived worktree expires once `now` is **at least** `retention` past its
  * `archivedAt`.
  *
  * `now` is in the same reference-date seconds as `archivedAt`, and is a parameter rather than a
@@ -298,9 +297,8 @@ export function forPlainWorktree(
 }
 
 /**
- * Survey §3: trimmed, interior newlines flattened to spaces, blank collapses to null. Splits on
- * everything Swift's `Character.isNewline` does (Unicode line/paragraph separators included),
- * not just `\r\n`/`\r`/`\n`. Port of `Workspace.normalizedGroup`.
+ * Trimmed, interior newlines flattened to spaces, blank collapses to null. Splits on
+ * every Unicode newline, line and paragraph separator included, not just `\r\n`/`\r`/`\n`.
  */
 export function normalizedGroup(name: string | null): string | null {
   if (name === null) return null
@@ -368,8 +366,8 @@ export function worktreesOf(list: readonly Workspace[], rootID: string): Workspa
 }
 
 /**
- * Every worktree nested under `rootID`, archived ones included (`WorkspaceStore.allWorktrees(of:)`,
- * survey-store §2 line 174) — what a cascading top-level delete and the settings-sheet remote-command
+ * Every worktree nested under `rootID`, archived ones included
+ * (`WorkspaceStore.allWorktrees(of:)`) — what a cascading top-level delete and the settings-sheet remote-command
  * cascade both need, since neither may skip an archived child. Same top-level guard as `worktreesOf`,
  * so a worktree's own id (never a genuine top-level root) yields nothing — cascades only ever go down.
  */
@@ -379,12 +377,10 @@ export function allWorktreesOf(list: readonly Workspace[], rootID: string): Work
 }
 
 /**
- * Whether any plain worktree of `workspace` shares its exact folder. That is the case Steward
- * adopts the non-git parent as a Claude space for, before the sharing starts
- * (`Steward/Git/WorktreeCoordinator.swift:419-423`, survey §8.22): once a child runs `claude` in
- * the same cwd, the parent's `--continue` would resume the child's conversation instead of its
- * own. A plain worktree rooted at a sub-folder has a cwd of its own and does not count — the
- * `subpath.isEmpty` half of Steward's condition.
+ * Whether any plain worktree of `workspace` shares its exact folder — the case the non-git parent
+ * must be adopted as a Claude space for: once a child runs `claude` in the same cwd, the parent's
+ * `--continue` would resume the child's conversation instead of its own. A plain worktree rooted
+ * at a sub-folder has a cwd of its own and does not count.
  */
 export function hasFolderSharingChild(list: readonly Workspace[], workspace: Workspace, home: string): boolean {
   const path = expandTilde(workspace.path, home)

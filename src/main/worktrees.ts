@@ -57,11 +57,11 @@ import { ensureSpace, mostRecentSessionID, removeSpace, seedSpace } from './clau
 import type { SessionManager } from './sessions.ts'
 
 /**
- * `WorktreeFlows`'s main-process half (Task 9): every effect the shared, pure flows module takes as
+ * `WorktreeFlows`'s main-process half: every effect the shared, pure flows module takes as
  * an injected seam, bound to a real config store, real git, real Claude sidecars and real dialogs —
  * plus the IPC channels and the one push that put it on the bus. Ships no UI: the "+" button, the
- * rename sheet, the row spinner (Task 9b) and the archive/delete surfaces (Task 10) all consume
- * exactly these channels. Task 10 added the archive, the permanent delete and the auto-purge.
+ * rename sheet, the row spinner and the archive/delete surfaces all consume
+ * exactly these channels.
  */
 
 async function hasDotGit(path: string): Promise<boolean> {
@@ -255,7 +255,7 @@ export function pushPayload(flows: {
 /**
  * One pass of the archive auto-purge: every archived worktree past its retention window is
  * permanently deleted, forced and silent (`WorktreeFlows.purgeExpiredArchives`). Called once at
- * registration and again on every foreground return (P6-R39).
+ * registration and again on every foreground return.
  *
  * `now` is in **reference-date seconds**, the unit `archivedAt` is stamped in — a `Date.now()`
  * reading here would put every archive some 31 years past its deadline and force-delete the lot.
@@ -306,11 +306,11 @@ export function registerWorktreeHandlers(
     evictPersistedState: (id) => {
       evictWorktreeState(id)
       // The renderer's own half of the eviction: the deleted worktree's buffers, its name and its
-      // browser guests. Here rather than at the call site, so both delete routes get it (P9-R12).
+      // browser guests. Here rather than at the call site, so both delete routes get it.
       broadcast('workspaces:evicted', id)
     },
     seedClaudeInput: (workspace, contents) => sessions.write(sessionKey(workspace.id, 'claude'), contents),
-    // The fourth guard on the one gate (P9-R12): this prompt asks about the same buffers the quit
+    // The fourth guard on the one gate: this prompt asks about the same buffers the quit
     // guard does, so the two must never stand open together. A held gate answers `false`, which the
     // flow reads as a decline and deletes nothing. The forced purge never gets here.
     confirmPermanentDelete: (id) => guardGate.run(() => confirmPermanentDelete(id, unsaved()), false),

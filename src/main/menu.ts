@@ -17,7 +17,7 @@ export interface MenuChecks {
 
 /**
  * ⌘ rather than ⌃ throughout: xterm's textarea takes every keystroke, and a terminal program never
- * receives a ⌘ key (survey §5). ⌘1 is Steward's Focus Editor and stays unregistered until there is
+ * receives a ⌘ key. ⌘1 stays unregistered until there is
  * an editor to focus.
  *
  * `send` is injected rather than resolved here so the template stays a pure value — an Electron
@@ -64,15 +64,14 @@ export function menuTemplate(
         { type: 'separator' },
         { label: 'Save', accelerator: 'Cmd+S', click: sends('menu:save') },
         { type: 'separator' },
-        // ⌘W closes the active file tab and, with nothing left to close, closes the window — the
-        // fall-through Steward gets from disabling its own ⌘W button so File ▸ Close catches the
-        // key (survey-viewer §8). A menu accelerator here is unconditional, so the renderer makes
-        // that decision instead. Close Window keeps the item and takes ⇧⌘W, because two items
+        // ⌘W closes the active file tab and, with nothing left to close, closes the window. A
+        // menu accelerator is unconditional, so the renderer makes that decision. Close Window
+        // keeps the item and takes ⇧⌘W, because two items
         // sharing ⌘W would show the key twice and let the menu, not the tab set, pick the winner.
         { label: 'Close Tab', accelerator: 'Cmd+W', click: sends('menu:closeTab') },
         { role: 'close', accelerator: 'Shift+Cmd+W' },
         { type: 'separator' },
-        // No accelerator, like the settings prompt it opens (survey §5): reachable from the
+        // No accelerator, like the settings prompt it opens: reachable from the
         // sidebar's right-click, so not worth a key equivalent captured app-wide.
         { label: 'Workspace Settings…', click: sends('menu:openSettings') },
       ],

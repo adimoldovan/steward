@@ -50,8 +50,8 @@ describe('openContextMenu', () => {
     expect(b?.getAttribute('tabindex')).toBe('0')
   })
 
-  // The sidebar's menus group their items the way Steward's `Divider()` does, and the Group
-  // submenu marks the workspace's current group.
+  // The sidebar's menus group their items with separators, and the Group submenu marks the
+  // workspace's current group.
   it('renders a separator that is not an item, and a radio mark for a checked item', () => {
     openContextMenu(contextMenuEvent(), [
       { label: 'Work', checked: true, run: () => {} },

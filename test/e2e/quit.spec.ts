@@ -14,7 +14,7 @@ import {
 } from './launchApp.ts'
 
 /**
- * The quit guard (P9-R6, P9-R7). Every quit here is asked for in main with `app.quit()`, not through
+ * The quit guard. Every quit here is asked for in main with `app.quit()`, not through
  * `quitApp`, which answers Don’t Save for the specs that do not care.
  */
 

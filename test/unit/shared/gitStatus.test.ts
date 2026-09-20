@@ -270,7 +270,7 @@ describe('parseGitStatus — ahead/behind counts', () => {
   })
 })
 
-describe('parseGitStatus — upstream split (fix round 1, review finding 1)', () => {
+describe('parseGitStatus — upstream split', () => {
   // A real branch name can never contain "...": git forbids consecutive dots in a single ref.
   // So proving "split at the first ... " over "split at the last ..." needs a second "..." on
   // the *upstream* side of the header — synthetic, not something real git would emit, but it's
@@ -280,7 +280,7 @@ describe('parseGitStatus — upstream split (fix round 1, review finding 1)', ()
   })
 })
 
-describe('parseGitStatus — unknown status code fallback (fix round 1, review finding 2)', () => {
+describe('parseGitStatus — unknown status code fallback', () => {
   // Git does not currently emit "S", but the parser's own comment says an unrecognized code must
   // still show up as modified rather than being dropped or silently mis-typed.
   it('an unrecognized staged code falls back to modified', () => {

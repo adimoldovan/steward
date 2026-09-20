@@ -1,7 +1,7 @@
 /**
- * The result of building the two full texts Monaco's diff editor gets handed (Task 7 consumes this
- * — never a parsed unified-diff patch, per Ruling P4-R1). Lives here rather than in `src/main/`
- * (Ruling P4-R6): the renderer imports this type directly and cannot import from `src/main/`, which
+ * The result of building the two full texts Monaco's diff editor gets handed — never a parsed
+ * unified-diff patch. Lives here rather than in `src/main/` because the renderer imports this type
+ * directly and cannot import from `src/main/`, which
  * pulls in `node:child_process` through `git.ts`.
  */
 export interface GitDiffText {

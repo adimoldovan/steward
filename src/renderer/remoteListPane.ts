@@ -2,7 +2,7 @@ import { h, type View } from './dom.ts'
 import { openContextMenu } from './fileTreeMenu.ts'
 import type { RemoteListRead } from '../shared/remoteList.ts'
 
-/** How long a loaded list is served from the cache (`remoteListFreshnessSeconds`, survey-panes §5). */
+/** How long a loaded list is served from the cache (`remoteListFreshnessSeconds`). */
 export const REMOTE_LIST_FRESHNESS_MS = 300_000
 /** How long a resolved browse link is served from the cache — "which repo is this" changes far less than the list. */
 export const BROWSE_URL_FRESHNESS_MS = 3_600_000
@@ -14,7 +14,7 @@ export interface RemoteListMessage {
   readonly message: string
 }
 
-/** Everything that varies per pane but the fetch, the browse link and the row (`Presentation`, survey-panes §1). */
+/** Everything that varies per pane but the fetch, the browse link and the row (`Presentation`). */
 export interface RemoteListPresentation {
   readonly icon: string
   readonly title: string
@@ -39,7 +39,7 @@ export interface RemoteListSource<T> {
 }
 
 /**
- * `RemoteListCache` (survey-panes §5): per process, keyed by identity, with an absolute age. A failed
+ * `RemoteListCache`: per process, keyed by identity, with an absolute age. A failed
  * read is never stored and evicts what was stored, so a transient failure is retried on the next visit
  * rather than hidden behind an older success.
  */
@@ -79,7 +79,7 @@ export class RemoteListCache {
 export const remoteListCache = new RemoteListCache()
 
 /**
- * The shared list-pane shell (`RemoteListPane`, survey-panes §1, §9 trap 9): header, content states,
+ * The shared list-pane shell (`RemoteListPane`): header, content states,
  * cache, and every refresh trigger. The pane only supplies a source. Constructed once; `show` swaps the
  * source, and a new identity resets everything rather than re-running a fetch into old state.
  */
@@ -252,7 +252,7 @@ export class RemoteListPaneView<T> implements View {
   }
 }
 
-/** A row's parts. Everything else — the click, the menu, the layout — is the same for every list (survey-panes §4). */
+/** A row's parts. Everything else — the click, the menu, the layout — is the same for every list. */
 export interface RemoteListRowParts {
   readonly testID: string
   readonly tooltip: string

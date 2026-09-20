@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 /**
- * Proves the five call sites the brief names (`fileTree.ts`, `fileViewer.ts`, `terminalPane.ts`,
+ * Proves the five call sites (`fileTree.ts`, `fileViewer.ts`, `terminalPane.ts`,
  * `sidebar.ts`, `commandBar.ts`) all fall back, with no override supplied, to the *same* shared
  * `copyToClipboard` — not five independent re-implementations that merely look alike. Achieved by
  * mocking the shared module itself: a call site that reverted to its own inline

@@ -33,7 +33,7 @@ describe('results', () => {
 
   it('ranks a name match above a body-only match', () => {
     // A late name-tier hit (offset 4) against an offset-0 body-tier hit: only the body penalty,
-    // not raw offset order, can put the name match first (F1).
+    // not raw offset order, can put the name match first.
     const runBuild = command('run-build', 'x') // name hit at offset 4
     const deployBody = command('deploy', 'build-and-ship.sh') // body hit at offset 0
     const r = results('build', [deployBody, runBuild], [])
@@ -62,7 +62,7 @@ describe('results', () => {
     expect(r.files.map((f) => f.relativePath)).toEqual(['dir/file1.txt', 'dir/file2.txt', 'dir/file10.txt'])
   })
 
-  // The `ranks` tie-break is shared by commands and files, but only the file side had a test (F6).
+  // The `ranks` tie-break is shared by commands and files, but only the file side had a test.
   it('breaks equal-score command ties in natural, numeric-aware order', () => {
     const build10 = command('build10', 'x')
     const build2 = command('build2', 'x')
@@ -71,15 +71,15 @@ describe('results', () => {
     expect(r.commands).toEqual([build1, build2, build10])
   })
 
-  // R32 chose `sensitivity: 'accent'` specifically so accents stay significant; nothing pinned
-  // that choice (F5). Under `'base'` these two compare equal and a stable sort would leave them in
+  // `sensitivity: 'accent'` was chosen specifically so accents stay significant; nothing pinned
+  // that choice. Under `'base'` these two compare equal and a stable sort would leave them in
   // input order — reversed from the correct, accent-aware order asserted here.
   it('does not fold accents in the natural tie-break', () => {
     const r = results('file', [], [file('file-é.txt'), file('file-e.txt')])
     expect(r.files.map((f) => f.relativePath)).toEqual(['file-e.txt', 'file-é.txt'])
   })
 
-  // `fileName`'s last-segment extraction was untested past one directory level (F2): every other
+  // `fileName`'s last-segment extraction was untested past one directory level: every other
   // fixture in this suite is at most one directory deep, so `indexOf`/`lastIndexOf` agree on it.
   it('extracts the filename from a path more than one directory deep', () => {
     const r = results('sources', [], [file('a/sources/notes.txt'), file('x/sources.txt')])
@@ -97,9 +97,8 @@ describe('results', () => {
     expect(r.files.length).toBe(3)
   })
 
-  // Not in the Swift suite (its literal `fileLimit` test only checks `.count`, which can't tell
-  // sort-then-truncate from truncate-then-sort since its fixture is already rank-ordered). All
-  // five files here are top-level, so all are name-tier (F11 — this is not a tier distinction);
+  // A `.count` check alone cannot tell sort-then-truncate from truncate-then-sort. All five files
+  // here are top-level, so all are name-tier;
   // what separates them is match offset (0 vs 4), and input order is deliberately not rank order,
   // so keeping the wrong 3 is observable.
   it('keeps the best-ranked files, not an arbitrary prefix, when capped', () => {
@@ -117,7 +116,7 @@ describe('results', () => {
     expect(isEmpty(r)).toBe(true)
   })
 
-  // The one existing isEmpty call had both arrays empty, so `&&` vs `||` never mattered (F3). An
+  // The one existing isEmpty call had both arrays empty, so `&&` vs `||` never mattered. An
   // empty-query palette always has commands and no files — the single most common state this
   // predicate is asked about — so both mixed cases need to read as non-empty.
   it('is not empty when only one side has matches', () => {

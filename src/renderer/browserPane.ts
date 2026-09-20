@@ -31,7 +31,7 @@ interface WebviewElement extends HTMLElement {
 
 /**
  * The production guest: a `<webview>` on the browser partition. Main forces the hardened preferences
- * whatever these attributes say, and refuses the attach outright for any other partition (P7-R16).
+ * whatever these attributes say, and refuses the attach outright for any other partition.
  * Before `dom-ready` a load is an attribute write, which is also what the attach reads.
  */
 export class WebviewGuest implements BrowserGuest {

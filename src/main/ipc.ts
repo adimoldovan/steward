@@ -161,12 +161,11 @@ function resolveIncomingPath(path: string): string {
 }
 
 /**
- * Workspaces cross the bridge with their paths already expanded. The stored spelling is Steward's
- * (`~/code/project` for every workspace on a real machine) and the renderer, having no `homedir()`,
- * cannot compare it against the absolute paths every other file channel hands back — Copy Relative
- * Path silently returned an absolute path for all of them. Expanding here fixes the whole class at
- * once rather than one consumer at a time. `displayPath` keeps the stored spelling alongside it, so
- * the sidebar label can show what Steward shows without the renderer doing path arithmetic of its own.
+ * Workspaces cross the bridge with their paths already expanded. The stored spelling is
+ * tilde-abbreviated (`~/code/project`), and the renderer, having no `homedir()`, cannot compare
+ * it against the absolute paths every other file channel hands back — Copy Relative Path
+ * silently returned an absolute path for all of them. `displayPath` keeps the stored spelling
+ * alongside it, so the sidebar label needs no path arithmetic in the renderer.
  */
 async function readWorkspacesForRenderer(): Promise<ReadResult> {
   const result = await readWorkspaces()
@@ -203,8 +202,7 @@ function sameIDs(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
  * Returns the session manager, which `main.ts` restores the active workspaces through. `requests` is the one
  * `main.ts` asks the renderer through for the quit guard. `spawn` and `trashItem` are
  * overridable only for tests — `trashItem` defaults to Electron's real `shell.trashItem` so a test
- * can prove that is the call `files:trash` makes, without moving anything to the real Trash
- * (ruling P5-R68).
+ * can prove that is the call `files:trash` makes, without moving anything to the real Trash.
  */
 export function registerHandlers(
   spawn: SpawnPty = defaultSpawn,
@@ -263,7 +261,7 @@ export function registerHandlers(
     },
   )
 
-  // The worktree branch cache (survey-detectors-autopull.md §1-4): refreshed only at
+  // The worktree branch cache: refreshed only at
   // explicit points, never inline per render. The watcher reads the list itself as each run starts,
   // so every trigger below can fire it with no state of its own to carry.
   const branchWatcher = new WorktreeBranchWatcher(async () => {
@@ -321,7 +319,7 @@ export function registerHandlers(
   // `-blur` fire per window; `RefreshOnActivation` turns that into one whole-app inactive→active
   // edge, and this is the one instance the branch cache, the Activity pane and the archive purge
   // all nudge off of. A third subscription to `browser-window-focus` would undo that merge, and the
-  // 60s throttle is irrelevant against a 7-day retention (P6-R39).
+  // 60s throttle is irrelevant against a 7-day retention.
   const foregroundRefresh = new RefreshOnActivation(60_000, () => {
     void refreshBranches()
     void pullRequests.refresh().catch(() => undefined)
@@ -380,8 +378,8 @@ export function registerHandlers(
       applyMutationDetailed(list, mutation, toReferenceDate(Date.now())),
     )
     // Only `setWorkspaceSettings` ever sets `changedIDs` — the target when either resolved setting
-    // changed, plus any cascaded worktree children whose resolved remote command changed (task 7b
-    // brief §2, f-243): a session already running under the old `claudeCommandLine`/
+    // changed, plus any cascaded worktree children whose resolved remote command changed
+    // (f-243): a session already running under the old `claudeCommandLine`/
     // `shellCommandLine` is torn down so the next open rebuilds it. The PR detector gets a wider list:
     // those ids plus a target whose resolved `gh` command changed, which needs no session torn down.
     void pullRequests.settingsChanged(result.pullRequestIDs ?? [])
@@ -399,7 +397,7 @@ export function registerHandlers(
     return result.outcome === 'failed' ? { outcome: 'failed', error: result.error } : { outcome: result.outcome }
   })
   /**
-   * P9-R12: everything a removed id leaves behind, in main's hands — the session, the persisted
+   * Everything a removed id leaves behind, in main's hands — the session, the persisted
    * layout and tabs, the Claude sidecar, and the renderer's own buffers, names and browser guests
    * (the push). Only ever called after a written outcome.
    */
@@ -413,7 +411,7 @@ export function registerHandlers(
   }
 
   /**
-   * `Remove from StewardX…`, confirmation and write in one call (P9-R12). Two channels
+   * `Remove from StewardX…`, confirmation and write in one call. Two channels
    * read the list twice, and a worktree created while the prompt was open joined the cascade
    * unasked: its buffers were never checked and its name was never in the sentence. So the cascade
    * is computed once, and the write refuses if the list no longer gives the same set. The prompt is
@@ -442,10 +440,10 @@ export function registerHandlers(
         return result.outcome === 'failed' ? { outcome: 'failed', error: result.error } : { outcome: result.outcome }
       }, { outcome: 'refused' }),
   )
-  // P5-R6: one broadcaster, wired at the write itself. A handler that forgets to broadcast is a
+  // One broadcaster, wired at the write itself. A handler that forgets to broadcast is a
   // silent staleness bug, so this cannot live at each mutate call site.
   onConfigChanged(() => broadcast('config:changed'))
-  // The list loading or changing is one of the branch cache's three refresh points (survey §1): a
+  // The list loading or changing is one of the branch cache's three refresh points: a
   // worktree added or removed changes what `scanTargets` scans, and its own row's branch has to be
   // there the first time it renders, not after the next unrelated tick.
   onConfigChanged(() => void refreshBranches())
@@ -518,7 +516,7 @@ export function registerHandlers(
     if (typeof workspaceID !== 'string') return
     // Every workspace click lands here and most of them are already warm, so the config read —
     // 35 KB, a parse and a full decode on a real config — is left to the one call that needs it. A
-    // stopped session needs it too: `open` respawns it (P9-R10).
+    // stopped session needs it too: `open` respawns it.
     if (sessions.isRunning(workspaceID)) return
     const result = await readWorkspaces()
     if (!result.ok) return
@@ -526,7 +524,7 @@ export function registerHandlers(
     if (workspace === undefined) return
     sessions.open(workspace, result.workspaces)
   })
-  // P9-R11: a state published before the renderer subscribed is otherwise lost.
+  // A state published before the renderer subscribed is otherwise lost.
   ipcMain.handle('terminals:state', () => sessions.state())
   ipcMain.handle('terminals:attach', (_event, key: unknown) =>
     validKey(key) ? sessions.attach(key) : { buffered: '', alive: false },
@@ -587,7 +585,7 @@ export function registerHandlers(
   )
   // The viewer re-runs this on every selection change and every change batch, never caching it: a
   // file deleted while it is open has to fall to the empty state rather than keep drawing a preview
-  // of what used to be there (survey-viewer §1.4).
+  // of what used to be there.
   ipcMain.handle(
     'files:pathKind',
     async (_event, workspaceID: unknown, filePath: unknown): Promise<PathKind> => {
@@ -614,7 +612,7 @@ export function registerHandlers(
       return writeFileContents(root, resolveIncomingPath(filePath), text, writeOptions(options))
     },
   )
-  // Create/rename/trash/move. Never recorded in the Activity log (ruling P5-R67): these run through
+  // Create/rename/trash/move. Never recorded in the Activity log: these run through
   // `node:fs`/`shell.trashItem`, not `runGit`, so there is nothing to attribute.
   ipcMain.handle(
     'files:create',
@@ -668,13 +666,12 @@ export function registerHandlers(
       if (root !== null && (await isContained(root, path))) shell.showItemInFolder(path)
     })()
   })
-  // The three sidebar-row "jump out to another app" actions Steward puts in its toolbar and
-  // StewardX puts in the row menu instead (no toolbar): fire-and-forget, a failure reported from
-  // main via `dialog.showMessageBox` (ruling P5-R71). VS Code and iTerm2 spawn directly with
+  // The three sidebar-row "jump out to another app" actions: fire-and-forget, a failure reported
+  // from main via `dialog.showMessageBox`. VS Code and iTerm2 spawn directly with
   // `node:child_process.spawn` (`externalApps.ts`) and never reach `runGit` at all, so they never
   // reach the Activity pane. Open on GitHub is the opposite: `repoURL` runs `git remote get-url
   // origin` through `runGit` with no override, so it attributes to its own `cwd` and *is* logged,
-  // on purpose (ruling P5-R72).
+  // on purpose.
   const launchChannels = [
     ['external:openInVSCode', launchers.openInVSCode],
     ['external:openInITerm', launchers.openInITerm],
@@ -705,7 +702,7 @@ export function registerHandlers(
       openWebURL(url, (target) => shell.openExternal(target))
     })()
   })
-  // Feeds the command palette's file search (Task 9b). The renderer caches the result for one
+  // Feeds the command palette's file search. The renderer caches the result for one
   // palette opening; this always does the full tiered scan.
   ipcMain.handle('files:enumerate', async (_event, workspaceID: unknown): Promise<PaletteFileMatch[]> => {
     const root = await workspaceRoot(workspaceID)
@@ -734,7 +731,7 @@ export function registerHandlers(
   })
 
   /**
-   * Writes run in the **repository** root, not the workspace root (survey §1 "Working directory") —
+   * Writes run in the **repository** root, not the workspace root —
    * the deliberate asymmetry from the read side. Unlike `git:status`, this never trusts `gitRoots` as
    * the write's own cwd: `readGitStatus` only uses a cached root as a *label* and always runs the
    * actual read in the workspace root, re-discovering on failure — but a write has no such fallback,

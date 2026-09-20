@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Semaphore } from '../../../src/main/semaphore.ts'
 
 /**
- * The fair FIFO limiter behind `runCli` (survey §3.3). Every rule here is one a cheaper semaphore
+ * The fair FIFO limiter behind `runCli`. Every rule here is one a cheaper semaphore
  * gets wrong: an unfair one lets an arriving caller overtake a waiter, and one that releases only on
  * success leaks a slot per throwing task until nothing runs at all.
  */

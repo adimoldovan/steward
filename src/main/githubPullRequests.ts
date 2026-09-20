@@ -12,17 +12,16 @@ import { CLI_TIMEOUT_MS, runCli } from './cli.ts'
 import type { RunCliOptions } from './cli.ts'
 
 /**
- * The thin reader half of `GitHubPullRequestsReader` (survey §2, §6, §7) — the command builders,
+ * The thin reader half of `GitHubPullRequestsReader` — the command builders,
  * per-query parse, and `mergePullRequests` do the real work in `src/shared/githubPullRequest.ts`;
  * this runs the primary query (chosen by `filter`) and the `review-requested:@me` query concurrently
  * ("a caller firing two queries runs them concurrently rather than accepting 60s", `cli.ts`), then
- * merges them. `cwd` is required (P7-R35) for the same reason as the other readers.
+ * merges them. `cwd` is required for the same reason as the other readers.
  *
- * P7-R33: only the primary query's failure reaches the caller. A failed review-requested query
+ * Only the primary query's failure reaches the caller. A failed review-requested query
  * swallows to `[]` and surfaces no message — the pane shows correct rows with zero review badges,
- * not an error. This is deliberate (ported verbatim from the Swift), not a P7-R11 violation: P7-R11
- * is about a worktree's PR *state* ("none" vs "couldn't find out"), and this is a badge on rows that
- * are themselves already correct.
+ * not an error. The "none" vs "couldn't find out" rule is about a worktree's PR *state*, and
+ * this is only a badge on rows that are themselves already correct.
  *
  * A remote workspace's prefix runs both queries in its VM, rooted at `cwd`'s VM path.
  */
@@ -50,7 +49,7 @@ export async function readGitHubPullRequests(
 
 /**
  * `GitHubPullRequestsReader.search`: the New Worktree sheet's free-text search across all authors. The
- * query is user input and reaches `gh` only through `searchCommand`'s `singleQuoted` (P7-R21). One
+ * query is user input and reaches `gh` only through `searchCommand`'s `singleQuoted`. One
  * query, merged against nothing — the sheet's rows carry no review badge.
  */
 export async function searchGitHubPullRequests(

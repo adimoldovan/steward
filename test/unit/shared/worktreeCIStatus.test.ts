@@ -95,11 +95,11 @@ describe('reduceCIStatus — precedence', () => {
     }
   })
 
-  it('passes an unrecognised conclusion on a completed run (P7-R12)', () => {
+  it('passes an unrecognised conclusion on a completed run', () => {
     expect(reduce([run({ conclusion: 'SOMETHING_NEW' })])).toBe('passed')
   })
 
-  it('reads an unrecognised or missing status as running (P7-R12)', () => {
+  it('reads an unrecognised or missing status as running', () => {
     expect(reduce([run({ status: 'SOMETHING_NEW', conclusion: 'FAILURE' })])).toBe('running')
     expect(reduce([run({ status: null, conclusion: 'SUCCESS' })])).toBe('running')
     const { status: _status, ...noStatus } = run()
@@ -218,7 +218,7 @@ describe('parseCIPoll', () => {
     })
   })
 
-  it("reads Go's zero time as an attempt that has not started (P7-R12)", () => {
+  it("reads Go's zero time as an attempt that has not started", () => {
     expect(startTimestamp(decodeCIStatusCheck(run({ startedAt: ZERO_TIME }))!)).toBeNull()
     expect(startTimestamp(decodeCIStatusCheck(run({ startedAt: '' }))!)).toBeNull()
     const { startedAt: _startedAt, ...noStart } = run()

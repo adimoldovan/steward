@@ -11,16 +11,11 @@ import type { Spawn } from './externalApps.ts'
 import { gitFailureMessage, runGit } from './git.ts'
 
 /**
- * The git layer for worktrees (#55), ported from `Steward/Git/GitWorktreeService.swift`. Decides no
- * policy: it runs the commands, reports what happened, and parses `worktree list --porcelain`. The
- * creation ladder, the gates and the rollbacks belong to whatever wires this module up.
- */
-
-/**
- * `addWorktree`/`removeWorktree`/`renameBranch` mutate the repo, so a caller running two of them (or
- * one of these against a `gitWrite.ts` call) at once needs `git.ts`'s `gitQueue` the same way
- * `ipc.ts` already serializes stage/unstage/discard/fetch/pull/push — this module just runs the
- * command it's asked for.
+ * The git layer for worktrees. Decides no policy: it runs the commands, reports what happened,
+ * and parses `worktree list --porcelain`.
+ *
+ * `addWorktree`/`removeWorktree`/`renameBranch` mutate the repo, so callers must serialize them on
+ * `git.ts`'s `gitQueue`; this module just runs the command it is asked for.
  */
 
 /** Remove the container directory (`<repo>-worktrees/`) if it's empty, else leave it alone. */
@@ -36,8 +31,8 @@ async function removeContainerIfEmpty(container: string): Promise<void> {
 /**
  * Create a worktree at `worktreePath` on `branch`, from the repo at `repo`. `newBranch` (default
  * true) runs `git worktree add -b <branch> <path>` — `branch` must not already exist. `false` runs
- * `git worktree add <path> <branch>`, attaching to a branch that already exists (the #80 case: a
- * branch that outlived the worktree it was created for). The sibling container directory is made
+ * `git worktree add <path> <branch>`, attaching to a branch that already exists — one that
+ * outlived the worktree it was created for. The sibling container directory is made
  * first, with its intermediate directories, since git makes the leaf but not necessarily a missing
  * parent.
  *
@@ -75,7 +70,7 @@ export function pullRequestCheckoutCommand(number: number, gh = 'gh'): string {
   return `${gh} pr checkout ${number}`
 }
 
-/** The message for a failed `gh pr checkout`, or `null` when it succeeded. Verbatim from `GitWorktreeService.swift:224-235`. */
+/** The message for a failed `gh pr checkout`, or `null` when it succeeded. */
 export function pullRequestCheckoutFailure(number: number, result: GhCliOutcome): string | null {
   if (result.timedOut) return `Could not check out PR #${number}: gh timed out.`
   if (result.status === null) return `Could not check out PR #${number}: could not launch gh.`
@@ -232,11 +227,9 @@ function valueAfter(line: string, prefix: string): string | null {
 /**
  * Parse `git worktree list --porcelain` output into the worktrees that aren't `resolvedRepoPath`
  * itself. Pure — no filesystem, no git — so it's tested with fixture text alone. `resolvedRepoPath`
- * is taken pre-resolved rather than resolved in here: git already reports each worktree's path
- * symlink-resolved, so the only path that needs resolving before comparison is the repo path the
- * caller hands in (which, unlike git's, may only be tilde-expanded). Doing that one `realpath` in
- * the caller keeps this function free of I/O and keeps the fixture tests independent of what exists
- * on disk.
+ * is taken pre-resolved: git already reports each worktree's path symlink-resolved, so the only
+ * path needing a `realpath` before comparison is the repo path the caller hands in, which may
+ * only be tilde-expanded.
  *
  * Records are blank-line separated. In order:
  *
@@ -368,9 +361,8 @@ export function bridgeProbeResult(run: BridgeProbeRun): BridgeProbe {
  * the same login shell, the same 30s timeout — generous, since it only trips on a genuinely stuck
  * machine, not a merely slow one — and the same concurrency slot.
  *
- * It builds its own remote line with `script(...)` rather than `rooted(...)`: the probe runs a shell
- * *script*, and `rooted`'s `exec` before an `if` is a syntax error. Under P7-R2 that is an ordinary
- * choice, not an exception — the runner has no automatic wrapping to opt out of.
+ * It builds its own remote line with `script(...)` rather than `rooted(...)`: the probe runs a
+ * shell *script*, and `rooted`'s `exec` before an `if` is a syntax error.
  *
  * It runs with **no `cwd`**, alone among the runner's callers. OrbStack unmounts
  * `~/OrbStack/<machine>/…` while the machine is stopped — one of the two states this probe exists

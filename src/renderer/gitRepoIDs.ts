@@ -1,13 +1,12 @@
 /**
- * The one `workspaces:gitRepos()` read the app makes (ruling P4-R7), shared by the sidebar's git
+ * The one `workspaces:gitRepos()` read the app makes, shared by the sidebar's git
  * badge (`SidebarView`) and the changed-files pane's mount decision (`WorkspaceColumnsView`) — one
- * cached answer, not two independent reads that can disagree. Matches Steward's own
- * `GitRepositoryDetector`: one detector, refreshed at explicit points rather than polled.
+ * cached answer, not two independent reads that can disagree. Refreshed at explicit points, never
+ * polled.
  *
- * Refreshed once at construction, again on every window `focus` — Steward's own second trigger,
- * "a folder may have been `git init`-ed … while the user was away" (survey-status.md §2A) — and
- * again on `config:changed`, so a newly added workspace gets its badge without waiting for a focus
- * event.
+ * Once at construction, again on every window `focus` — a folder may have been `git init`-ed
+ * while the user was away — and again on `config:changed`, so a newly added workspace gets its
+ * badge without waiting for a focus event.
  *
  * Off the critical path by construction: nothing here is awaited by the constructor, so a workspace
  * path on a dead mount (`readGitRepoIDs` stats every one) never blocks the first paint — only

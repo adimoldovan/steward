@@ -61,7 +61,7 @@ describe('worktreeNameLabel', () => {
   })
 
   // MUTATION: comparing against `currentName` before trimming, or dropping the branch, leaves this
-  // red — this state only exists for the rename sheet (Task 9); the New Worktree sheet never
+  // red — this state only exists for the rename sheet; the New Worktree sheet never
   // passes `currentName`, so a plain create never hits it.
   it('equal to currentName reads "Enter a new name." — rename sheet only', () => {
     expect(worktreeNameLabel('main', null, 'main')).toBe('Enter a new name.')
@@ -95,7 +95,7 @@ describe('canUseWorktreeName', () => {
     expect(canUseWorktreeName('main', new Set(), 'main')).toBe(false)
   })
 
-  // MUTATION: this is the case §3 calls out — refusing every name while the taken-name set is still
+  // MUTATION: refusing every name while the taken-name set is still
   // loading (treating `null` as "everything is taken", or as an empty set is fine but only by
   // accident). A valid, arbitrary name must be creatable before the set has loaded.
   it('not-yet-loaded (null): format validity alone is enough', () => {

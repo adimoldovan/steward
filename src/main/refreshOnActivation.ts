@@ -4,7 +4,7 @@
  * transition of `controlActiveState`.
  *
  * Electron has no single event for "the app became active" — `app.on('activate')` is only the
- * dock-click/no-windows case, not a foreground return (survey §3). This synthesizes the whole-app
+ * dock-click/no-windows case, not a foreground return. This synthesizes the whole-app
  * inactive→active edge from `browser-window-focus`/`browser-window-blur`, which fire per window:
  * tracking how many windows are currently focused turns that into one app-wide signal, so moving
  * between two StewardX windows (focus count 1 → 1, via a blur then a focus) never counts as a

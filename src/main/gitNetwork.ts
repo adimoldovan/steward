@@ -3,10 +3,10 @@ import type { GitNetworkOutcome } from '../shared/gitNetwork.ts'
 
 /**
  * Fetch, pull, push — the changed-files pane's branch header menu (`GitSyncService.swift`/
- * `GitPullService.swift`, survey-branch.md §1). Every network call carries `http.lowSpeed*` (a
+ * `GitPullService.swift`). Every network call carries `http.lowSpeed*` (a
  * *stalled* transfer errors out; a merely slow one doesn't), a non-interactive environment (a
- * credential prompt fails immediately instead of hanging), and a two-minute process timeout Steward
- * never had — `http.lowSpeed*` alone doesn't bound a slow-but-alive transfer, and a hung write blocks
+ * credential prompt fails immediately instead of hanging), and a two-minute process timeout —
+ * `http.lowSpeed*` alone doesn't bound a slow-but-alive transfer, and a hung write blocks
  * every other write queued behind it on `gitQueue`.
  */
 
@@ -50,7 +50,7 @@ export async function pullBranch(repo: string, workspaceRoot: string = repo): Pr
     attributedToOptions(repo, workspaceRoot),
   )
   if (preflight.status !== 0) {
-    // `skipped` is set here and nowhere else (P6-R47): the auto-pull reads it as "nothing to show".
+    // `skipped` is set here and nowhere else: the auto-pull reads it as "nothing to show".
     return { ok: false, skipped: true, message: 'Nothing to pull: the current branch has no upstream configured.' }
   }
   return runNetwork([...LOW_SPEED_ARGS, 'pull', '--ff-only'], 'Could not pull', repo, workspaceRoot)

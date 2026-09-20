@@ -181,7 +181,7 @@ describe('spawning', () => {
     }
   })
 
-  // The one variable no other test could see: every runner the phase has — Vitest, Playwright,
+  // The one variable no other test could see: every runner — Vitest, Playwright,
   // `npm start` — inherits a developer shell's LANG, while a Finder launch inherits none.
   it('pins LANG when the app has none, and keeps the user\'s own when it has one', () => {
     const previous = process.env.LANG
@@ -328,7 +328,7 @@ describe('command lines', () => {
 })
 
 /**
- * Survey §3 and §8.22: a plain worktree rooted at its parent's own folder shares one cwd with it,
+ * A plain worktree rooted at its parent's own folder shares one cwd with it,
  * so the parent has to become a space too. Left alone, its `--continue` means "the most recent
  * session in this cwd" — which, once the worktree has run, is the worktree's.
  */
@@ -661,7 +661,7 @@ describe('attach, write, resize and teardown', () => {
   })
 
   /**
-   * Quit leaves the ptys alone (survey §1, §8.32), so `restart` is the only thing in the manager
+   * Quit leaves the ptys alone, so `restart` is the only thing in the manager
    * that kills one. The bulk teardown this replaces is what aborted the app on quit — see
    * `quit.test.ts` for the measurement.
    */

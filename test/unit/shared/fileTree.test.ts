@@ -61,7 +61,7 @@ describe('compareEntries', () => {
 })
 
 describe('ancestorsToReveal', () => {
-  // Also stands in for the survey's `…ReturnsNodeURLs` and `…DescendsThroughSymlink` cases:
+  // Also stands in for the `…ReturnsNodeURLs` and `…DescendsThroughSymlink` cases:
   // both are this same two-ancestor shape with different literal names, and the assertion
   // below already pins full paths (not bare names) — a symlink is not a thing this pure,
   // fs-free function can tell apart from an ordinary directory segment.

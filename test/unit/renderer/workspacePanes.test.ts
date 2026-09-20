@@ -6,8 +6,7 @@ import type { Workspace } from '../../../src/shared/workspace.ts'
 /**
  * Constructs a real `WorkspacePanesView` — no existing test in this suite does, but it needs no
  * more than a `StewardXApi` stub: xterm's `Terminal.open`/`ResizeObserver` both work under
- * happy-dom with nothing special stubbed (task 10b fix round 1, finding 3 — the implementer's
- * report claimed otherwise, and that claim was wrong).
+ * happy-dom with nothing special stubbed.
  */
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
@@ -85,9 +84,9 @@ afterEach(() => {
 
 describe('WorkspacePanesView', () => {
   // MUTATION: omitting the bar from `.workspace-panes__shell-side` (mounting only the shell
-  // terminal) leaves this red — P5-R58's whole claim is that the bar sits above the shell inside
+  // terminal) leaves this red — the whole claim is that the bar sits above the shell inside
   // the splitter's existing second child, not as a third pane.
-  it('mounts the command bar above the shell terminal, inside the splitter\'s shell side (P5-R58)', () => {
+  it('mounts the command bar above the shell terminal, inside the splitter\'s shell side', () => {
     vi.stubGlobal('stewardx', stubApi())
     const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true })
     document.body.append(panes.el)
@@ -99,8 +98,8 @@ describe('WorkspacePanesView', () => {
   })
 
   // MUTATION: `onOpenSettings: this.options.canMutate() ? (event) => … : null` collapsed to
-  // always take the enabled branch leaves this red — the brief names the disabled "+" as a rule,
-  // and until this test existed nothing pinned the ternary that joins the two already-tested
+  // always take the enabled branch leaves this red — the disabled "+" is a rule, and nothing else
+  // pins the ternary that joins the two already-tested
   // halves (`CommandBarView` honouring a null callback, `canMutate` tracking the parse).
   it('disables the bar\'s "+" exactly when canMutate() says the config cannot be mutated', () => {
     vi.stubGlobal('stewardx', stubApi())
@@ -118,7 +117,7 @@ describe('WorkspacePanesView', () => {
     frozen.dispose()
   })
 
-  // task 10b fix round 1, finding 2: a re-select of the workspace already showing (same id, fresh
+  // A re-select of the workspace already showing (same id, fresh
   // data — the shape `sidebar.ts`'s `load()` now produces after an in-app command edit) refreshes
   // the bar's buttons without rebuilding the terminals or the splitter.
   it('refreshes the bar in place on a same-id re-show, rebuilding neither terminal', () => {

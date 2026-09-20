@@ -45,7 +45,7 @@ describe('scanTargets', () => {
     expect(scanTargets([plain])).toEqual([])
   })
 
-  it('drops an archived worktree — it draws no row, and scanning it would keep Phase 7’s gh chain alive', () => {
+  it('drops an archived worktree — it draws no row, and scanning it would keep the gh chain alive', () => {
     const archived = workspace({ id: 'w1', parentID: 'repo', archivedAt: 1000 })
     expect(scanTargets([archived])).toEqual([])
   })
@@ -181,7 +181,7 @@ describe('isBranchRelevantGitPath', () => {
   })
 
   // Plausibly-under-.git paths, not an unrelated string — FETCH_HEAD and an object path are the
-  // two the survey names as the churn this filter exists to drop.
+  // two named as the churn this filter exists to drop.
   it('rejects FETCH_HEAD', () => {
     expect(isBranchRelevantGitPath('FETCH_HEAD')).toBe(false)
   })

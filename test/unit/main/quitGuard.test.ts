@@ -96,7 +96,7 @@ describe('QuitGuard, quit', () => {
   })
 })
 
-// Review finding 2: the quit guard, the window close and the removal share one gate, so two prompts
+// The quit guard, the window close and the removal share one gate, so two prompts
 // about the same buffers never stand open together.
 describe('the shared guard gate', () => {
   it('holds the quit while another guard has the gate, and asks once it is free', async () => {
@@ -152,7 +152,7 @@ describe('QuitGuard, during the drain', () => {
   })
 })
 
-describe('QuitGuard, restart (P9-R8)', () => {
+describe('QuitGuard, restart', () => {
   it('relaunches only once the quit is approved, before quitting', async () => {
     const g = guard([true])
     g.guard.restart()
@@ -206,7 +206,7 @@ describe('QuitGuard, restart (P9-R8)', () => {
   })
 })
 
-describe('QuitGuard, isQuitting (P9-R3)', () => {
+describe('QuitGuard, isQuitting', () => {
   it('says so from the moment the check approves, which is before the drain', async () => {
     const log: string[] = []
     let finishDrain: () => void = () => {}

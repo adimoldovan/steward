@@ -79,9 +79,9 @@ describe('parseConfig', () => {
     expect(result.error).toContain('index 1')
   })
 
-  // P5-R9: a Date is a bare number on the wire; a string (even a well-formed ISO date) is
+  // A Date is a bare number on the wire; a string (even a well-formed ISO date) is
   // exactly the naive mistake a hand-edit or an earlier buggy tool makes, and tolerating it
-  // would let `serializeConfig` silently un-archive the workspace (finding 4/5).
+  // would let `serializeConfig` silently un-archive the workspace.
   it('fails the whole parse when archivedAt is a string', () => {
     const text = '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "archivedAt": "2026-01-01T00:00:00Z" } ] }'
     expect(parseConfig(text, path).ok).toBe(false)
@@ -107,7 +107,7 @@ describe('parseConfig', () => {
     expect(result.document.workspaces[0]).toEqual(workspace({ id: 'a', name: 'A', path: '~/a' }))
   })
 
-  // finding 10: guards that were correct by hand but held in place by nothing.
+  // Guards that were correct by hand but held in place by nothing.
   it('fails when "workspaces" is present but not an array', () => {
     expect(parseConfig('{ "workspaces": "nope" }', path).ok).toBe(false)
   })
@@ -244,7 +244,7 @@ describe('parseConfig', () => {
     expect(wrongType.ok).toBe(false)
   })
 
-  // Ported from decodeConfig.test.ts (Task 13, item 2): decodeConfig.ts's decodeWorkspace duplicated
+  // Ported from decodeConfig.test.ts (item 2): decodeConfig.ts's decodeWorkspace duplicated
   // this exact field-by-field contract, and this file's own decodeWorkspace is now the only live
   // copy of it — these assertions moved here rather than being deleted with the dead function.
 
@@ -275,9 +275,8 @@ describe('parseConfig', () => {
     expect(result.document.workspaces[0]?.group).toBe('Work')
   })
 
-  // Deliberate divergence from Swift (ruling P6): single-quoted strings and unquoted keys are
-  // NOT supported by `jsonPrepass`, so this hand-editable JSON5 surface fails to load rather
-  // than decoding, unlike `.json5Allowed` on the Swift side.
+  // Single-quoted strings and unquoted keys are NOT supported by `jsonPrepass`, so this JSON5
+  // surface fails to load rather than decoding.
   it('fails to load single-quoted strings and unquoted keys', () => {
     const text = `
     {
@@ -303,9 +302,8 @@ describe('parseConfig', () => {
     expect(result.error).toContain('non-string "group"')
   })
 
-  // Review finding 1 (decodeConfig.test.ts): the real on-disk shape. `Workspace.archivedAt` is a
-  // Swift `Date?` and `WorkspaceStore` uses the default `JSONEncoder`/`JSONDecoder`
-  // (`.deferredToDate`), so a Date is written as a bare number, never an ISO string.
+  // The real on-disk shape: `archivedAt` is written as a bare number of reference-date seconds,
+  // never an ISO string.
   it('decodes a numeric archivedAt (the real on-disk shape) and keeps the value', () => {
     const result = parseConfig(
       '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "archivedAt": 810644285.038697 } ] }',
@@ -467,7 +465,7 @@ describe('parseConfig', () => {
     expect(cleared.workspaces[0]).not.toHaveProperty('browserURL')
   })
 
-  // survey §7, Workspace.swift:291-294
+  // Workspace.swift:291-294
   it('trims remoteCommand', () => {
     const result = parseConfig(
       '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "remoteCommand": "  orb -m dev-vm  " } ] }',
@@ -530,7 +528,7 @@ describe('parseConfig', () => {
   })
 })
 
-describe('serializeConfig — merge by id (P5-R1, the point of the task)', () => {
+describe('serializeConfig — merge by id (the point of the task)', () => {
   it('preserves an unmodeled top-level block and an unmodeled workspace field across a real edit', () => {
     const document = parseOrThrow(`{
       "idleEviction": { "enabled": true, "foregroundIdleMinutes": 30, "outputQuietMinutes": 2 },
@@ -552,7 +550,7 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
     expect(outputWorkspaces[0]?.name).toBe('New Name')
   })
 
-  // finding 2: the only route that distinguishes a by-id merge from a by-index merge is two
+  // The only route that distinguishes a by-id merge from a by-index merge is two
   // workspaces that each carry their OWN unmodeled field, reordered.
   it('merges each workspace onto its own raw entry by id, not by position, when reordered', () => {
     const document = parseOrThrow(`{ "workspaces": [
@@ -588,7 +586,7 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
     expect(output.workspaces).toEqual([{ id: 'new', name: 'new', path: '~/new' }])
   })
 
-  // finding 3: displayPath is never on the typed-field write path, so the only way to prove
+  // DisplayPath is never on the typed-field write path, so the only way to prove
   // this line does anything is a stale one already sitting in the raw entry.
   it('never writes displayPath, including a stale one already in the raw entry', () => {
     const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a" } ] }')
@@ -600,7 +598,7 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
     expect(output.workspaces[0]).not.toHaveProperty('displayPath')
   })
 
-  // finding 7: no fixture anywhere else has a nested object or an object-in-array with
+  // No fixture anywhere else has a nested object or an object-in-array with
   // out-of-order keys, so sorting that skips recursion into plain objects (only arrays) was
   // undetected. `commands` is unmodeled (not part of `Workspace`), so it survives the merge
   // untouched and still passes through the final sort.
@@ -627,7 +625,7 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
     expect(Object.keys(command)).toEqual(['command', 'name', 'shortcut'])
   })
 
-  // finding 10: a raw entry the parser would never itself produce (a hand-built document), so
+  // A raw entry the parser would never itself produce (a hand-built document), so
   // the `typeof id === 'string'` guard must be what keeps it from being matched.
   it('does not match a raw entry whose id is not a string', () => {
     const document: ConfigDocument = {
@@ -653,8 +651,8 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
     expect(output.idleEviction).toEqual({ enabled: false, foregroundIdleMinutes: 30, outputQuietMinutes: 2 })
   })
 
-  // finding 8: inherent to merge-by-id, not fixed here. Ids can be hand-written slugs (survey
-  // §5), so deleting and re-adding "steward" in the same save picks up the dead row's unmodeled
+  // Inherent to merge-by-id, not fixed here. Ids can be hand-written slugs, so deleting and
+  // re-adding "steward" in the same save picks up the dead row's unmodeled
   // fields. Acceptable because within a single save an id that is present is the same
   // workspace — there is no way to tell "recreated" from "renamed in place" from the id alone.
   it('an added id that collides with a deleted one inherits the dead entry unmodeled fields', () => {
@@ -674,12 +672,12 @@ describe('serializeConfig — merge by id (P5-R1, the point of the task)', () =>
   })
 })
 
-describe('serializeConfig — merge by difference, not by overwrite (P5-R8)', () => {
+describe('serializeConfig — merge by difference, not by overwrite', () => {
   // The fixture must carry at least one optional field explicitly present AT its default
   // (rather than simply absent) — only then do overwrite and merge-by-difference diverge:
   // overwrite deletes an explicit default same as an absent one, merge-by-difference leaves an
   // untouched key exactly as written. A three-field, all-absent fixture can't tell them apart.
-  // This is also the realistic shape: Steward's own 80-workspace file writes explicit defaults.
+  // This is also the realistic shape: a real config writes explicit defaults.
   it('serializes an unchanged workspace byte-identical to its raw entry, adding no default fields', () => {
     const canonicalText = `{
   "workspaces": [
@@ -699,7 +697,7 @@ describe('serializeConfig — merge by difference, not by overwrite (P5-R8)', ()
 
   // Trimming happens at decode time, not at write time: an unchanged field must not be
   // rewritten even when its decoded (semantic) value differs from its raw spelling.
-  it('does not rewrite remoteCommand whitespace for an unchanged workspace (finding 12)', () => {
+  it('does not rewrite remoteCommand whitespace for an unchanged workspace', () => {
     const document = parseOrThrow(
       '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "remoteCommand": "  orb -m dev  " } ] }',
     )
@@ -720,7 +718,7 @@ describe('serializeConfig — merge by difference, not by overwrite (P5-R8)', ()
     expect(Object.hasOwn(cleared.workspaces[0]!, 'ghCommand')).toBe(false)
   })
 
-  // P5-R1: the tri-state must not collapse in either direction on an unchanged save — an absent
+  // The tri-state must not collapse in either direction on an unchanged save — an absent
   // key turning into an explicit "true" would be invisible until someone hand-edited the file,
   // since Steward and StewardX read each other's workspaces.json.
   it('round-trips autoPullOnActivate unchanged: absent stays absent', () => {
@@ -761,7 +759,7 @@ describe('serializeConfig — merge by difference, not by overwrite (P5-R8)', ()
     expect(output.workspaces[0]).not.toHaveProperty('plainWorktree')
   })
 
-  // P5-R9: archivedAt round-trips as a plain number, and adding it to a raw entry that never
+  // ArchivedAt round-trips as a plain number, and adding it to a raw entry that never
   // carried the key leaves every other field (here, an unrelated "group") untouched.
   it('adds an archivedAt key without touching the rest of an otherwise-unchanged raw entry', () => {
     const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "group": "Work" } ] }')
@@ -790,9 +788,9 @@ describe('serializeConfig — merge by difference, not by overwrite (P5-R8)', ()
   // of the same raw array (the workspace's own value, and mergeWorkspace's freshly-decoded
   // baseline) are `!==` by reference, so a reference-equality merge would treat this as changed
   // and rewrite the key — this must stay byte-identical. `shortcut` is now fully modeled
-  // (round-trips losslessly, see BUG-1's fix), so it can no longer witness a rewrite; one entry
-  // instead carries a genuinely unmodeled extra key ("note" — not part of Steward's
-  // `WorkspaceCommand`), which only raw-entry preservation — not a fresh re-encode — keeps.
+  // (it round-trips losslessly), so it can no longer witness a rewrite; one entry
+  // instead carries a genuinely unmodeled extra key ("note"), which only raw-entry preservation
+  // — not a fresh re-encode — keeps.
   it('serializes an unchanged workspace with a commands array byte-identical to its raw entry', () => {
     const canonicalText = `{
   "workspaces": [
@@ -820,9 +818,9 @@ describe('serializeConfig — merge by difference, not by overwrite (P5-R8)', ()
     expect(serializeConfig(document, document.workspaces)).toBe(canonicalText)
   })
 
-  // IMPORTANT-1: the complementary direction — a genuine edit (same array length, so a
+  // The complementary direction — a genuine edit (same array length, so a
   // length-only comparison would miss it) must reach disk, and a sibling entry's shortcut must
-  // survive the rewrite (this is BUG-1's regression test: editing one command must not lose
+  // survive the rewrite (editing one command must not lose
   // every entry's shortcut, including ones the edit never touched).
   it('serializes a changed commands entry, and an untouched sibling keeps its shortcut', () => {
     const document = parseOrThrow(`{
@@ -861,8 +859,8 @@ describe('serializeConfig — merge by difference, not by overwrite (P5-R8)', ()
     expect(serializeConfig(document, document.workspaces)).toBe(canonicalText)
   })
 
-  // A real edit to workStatus is written back using Steward's own kebab-case wire token, not
-  // the TS union's camelCase spelling.
+  // A real edit to workStatus is written back using the kebab-case wire token, not the TS
+  // union's camelCase spelling.
   it('encodes a changed workStatus using the kebab-case wire token', () => {
     const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a" } ] }')
     const changed = document.workspaces.map((w) => ({ ...w, workStatus: 'waitingForCI' as const }))
@@ -871,7 +869,7 @@ describe('serializeConfig — merge by difference, not by overwrite (P5-R8)', ()
   })
 })
 
-describe('the reference-date codec (P5-R2)', () => {
+describe('the reference-date codec', () => {
   it('exports the exact Unix-to-reference offset', () => {
     expect(UNIX_EPOCH_TO_REFERENCE_DATE).toBe(978_307_200)
   })

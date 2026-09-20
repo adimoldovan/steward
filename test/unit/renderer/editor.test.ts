@@ -46,10 +46,9 @@ describe('editorOptions', () => {
     })
   })
 
-  // Folding, the folding ribbon and bracket-pair emphasis are all off in Steward, and every one of
-  // them is a workaround for a CodeEditSourceEditor crash (survey-viewer §6.1, §6.2). Monaco has
-  // them on by default, and turning any of them off here would import a bug we do not have.
-  it('leaves the three settings Steward had to give up alone', () => {
+  // Folding, the folding ribbon and bracket-pair emphasis are all on by default in Monaco and
+  // stay on.
+  it('leaves folding, the folding ribbon and bracket-pair emphasis alone', () => {
     const options = editorOptions(false)
     expect(options.folding).toBeUndefined()
     expect(options.foldingHighlight).toBeUndefined()

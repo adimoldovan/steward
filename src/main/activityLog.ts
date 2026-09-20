@@ -9,7 +9,7 @@ import type { ActivityEntry, ActivityOutcome } from '../shared/activityLog.ts'
  * `ActivityLog.swift`, f-242). Nothing is persisted — the log starts empty each launch, and there
  * is no file path, no format, no rotation.
  *
- * Caps, verbatim from the Swift original:
+ * Caps:
  */
 /** Ring size per directory; oldest entries fall off the back. */
 export const MAX_ENTRIES_PER_DIRECTORY = 200
@@ -26,7 +26,7 @@ export const MAX_DIRECTORIES = 32
  * physical path `git rev-parse --show-toplevel` reports. Falls back to the raw path when the
  * directory can't be statted (gone since the launch being recorded, or a throwaway test path).
  *
- * Async, over `realpath` rather than `realpathSync` (P6-R54): this runs on every git command and
+ * Async, over `realpath` rather than `realpathSync`: this runs on every git command and
  * every Activity pane read, against a workspace path that can sit on a dead mount and hang or stat
  * slowly (`configStore.ts`'s "must not gate the sidebar") — a sync call would freeze the main
  * thread for however long that takes. Only a successful resolution is cached; a raw-path fallback
@@ -73,7 +73,7 @@ export class ActivityLog {
   record(entry: ActivityEntry, key: string): void {
     const ring = this.entriesByDirectory.get(key) ?? []
 
-    // Coalesce a repeated clean command (P6-R55) — a watcher-driven `git status` re-running every
+    // Coalesce a repeated clean command — a watcher-driven `git status` re-running every
     // 150-200ms would otherwise flood the ring with identical rows and evict what the reader opened
     // the pane to see. A failure never coalesces in either direction, so a transient red stays its
     // own row instead of being swallowed by the green runs around it.
@@ -203,28 +203,26 @@ export interface CliRunRecord extends RunRecord {
 }
 
 /**
- * The recording chokepoint for `runGit` (P5-R60) — the one place any git launch becomes an
+ * The recording chokepoint for `runGit` — the one place any git launch becomes an
  * `ActivityEntry`; no caller records for itself and there is no second runner.
  *
- * `key` arrives already resolved (P6-R54) — the caller starts `activityKey` concurrently with the
+ * `key` arrives already resolved — the caller starts `activityKey` concurrently with the
  * spawn rather than this function calling it synchronously on the way in.
  *
- * No cancellation skip here (P5-R61): Steward skips a cancelled run so a superseded `git status`
- * doesn't file as a red failure. StewardX has no cancellation or superseding anywhere — `git.ts`
- * and `gitStatus.ts` carry no such mechanism — so the condition that skip guards against can't
- * arise. Add the skip here, gated on whatever supersedes a run, the day one is ported.
+ * No cancellation skip: nothing here cancels or supersedes a run. Add one, gated on whatever
+ * supersedes a run, the day that changes.
  */
 export function recordGitRun(record: GitRunRecord, key: string): void {
   recordRun(commandText(record.args), record, key)
 }
 
 /**
- * The same chokepoint for `runCli` (P7-R1/P7-R4). `runGit` and `runCli` are siblings, so the log
+ * The same chokepoint for `runCli`. `runGit` and `runCli` are siblings, so the log
  * gains a second entry point rather than a generalized runner: what differs is only how the
  * displayed command reads, since `runCli` is handed a whole command line where `runGit` is handed
  * argv and has to spell `git` in front of it.
  *
- * The line is recorded **in full** (P7-R5, verified rather than assumed): neither `gh` nor `fizzy`
+ * The line is recorded **in full** (verified rather than assumed): neither `gh` nor `fizzy`
  * ever receives a credential in its argv or environment — both authenticate from their own stores —
  * so there is nothing here for `redact` to catch that a repository URL wouldn't also carry.
  */

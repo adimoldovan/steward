@@ -1,12 +1,9 @@
 /**
- * Every mutation of the workspace array, ported from `Steward/Stores/WorkspaceStore.swift`'s
- * mutators (survey-store §2). Pure: no disk, no Electron, no IPC. The caller
- * (`mutateWorkspacesDetailed`, `src/main/configStore.ts`) writes the returned array through; it is
- * not imported here.
+ * Every mutation of the workspace array. Pure: no disk, no Electron, no IPC. The caller
+ * (`mutateWorkspacesDetailed`, `src/main/configStore.ts`) writes the returned array through.
  *
- * Refusal convention: a mutation Steward would no-op on returns `null`, never the input array
- * unchanged — a caller writing `null` writes nothing at all, which is the only way to reproduce
- * Steward's "no-op means no save" for e.g. `remove` of unknown ids.
+ * Refusal convention: a no-op returns `null`, never the input array unchanged. A caller writing
+ * `null` writes nothing at all, so a no-op means no save.
  */
 import type { PullRequestFilter } from './githubPullRequest.ts'
 import { displayOrder } from './grouping.ts'
@@ -24,9 +21,8 @@ import {
 } from './workspace.ts'
 
 /**
- * P5-R17: refuses an id already in the list, which Steward's own `add` does not. Steward rejects
- * duplicates at load instead, so an accidental double-add there writes a file the next launch
- * refuses and no in-app action can repair — the same trade P5-R14 made for `moveRoots`.
+ * Refuses an id already in the list. Rejecting duplicates only at load would let a double-add
+ * write a file the next launch refuses and no in-app action can repair.
  */
 export function add(list: readonly Workspace[], workspace: Workspace): Workspace[] | null {
   if (list.some((w) => w.id === workspace.id)) return null
@@ -34,9 +30,8 @@ export function add(list: readonly Workspace[], workspace: Workspace): Workspace
 }
 
 /**
- * Index just past the parent and any worktrees already grouped under it (Steward's
- * `insertionIndexForChild`, `WorkspaceStore.swift:282`) — where a new child is inserted to keep
- * the parent's block contiguous. Archived children still count: they are still in the list, and
+ * Index just past the parent and any worktrees already grouped under it — where a new child is
+ * inserted to keep the parent's block contiguous. Archived children still count: they are still in the list, and
  * skipping them would insert the new worktree into the middle of the parent's block.
  */
 function insertionIndexForChild(list: readonly Workspace[], parentIndex: number, parentID: string): number {
@@ -46,12 +41,12 @@ function insertionIndexForChild(list: readonly Workspace[], parentIndex: number,
 }
 
 /**
- * Insert a worktree just past its parent's existing block (Steward's `addWorktree`,
- * `WorkspaceStore.swift:268`), so the flat stored array stays grouped and the JSON reads
+ * Insert a worktree just past its parent's existing block, so the flat stored array stays
+ * grouped and the JSON reads
  * top-down — unlike plain `add`, which is right for a top-level workspace but would leave a
  * worktree tacked onto the end of the file, away from its parent. Refuses (returns `null`) when
  * `parentID` is missing or names no workspace in the list, or when `workspace.id` is already
- * present (P5-R17, same convention as `add`).
+ * present (same convention as `add`).
  */
 export function addWorktree(list: readonly Workspace[], workspace: Workspace): Workspace[] | null {
   const parentID = workspace.parentID
@@ -92,9 +87,8 @@ export function moveRoots(
   group: string | null,
 ): Workspace[] | null {
   const rootIDs = new Set(rootWorkspaces(list).map((w) => w.id))
-  // P5-R14: dedupe, unlike Steward's `ids.filter(rootIDs.contains)` — a repeated id would
-  // otherwise be spliced and emitted twice, producing the duplicate-id config the next `load()`
-  // rejects. Deliberate divergence; no caller passes a duplicate today.
+  // Deduped: a repeated id would otherwise be spliced and emitted twice, producing the
+  // duplicate-id config the next `load()` rejects.
   const movedIDs = [...new Set(ids.filter((id) => rootIDs.has(id)))]
   if (movedIDs.length === 0) return null
   const moved = new Set(movedIDs)
@@ -129,7 +123,7 @@ export function setGroup(list: readonly Workspace[], id: string, group: string |
   return list.map((w, i) => (i === index ? { ...w, group: normalized } : w))
 }
 
-/** `at` is reference-date seconds (P5-R2), from `toReferenceDate` in `configFile.ts` — not Unix milliseconds. */
+/** `at` is reference-date seconds, from `toReferenceDate` in `configFile.ts` — not Unix milliseconds. */
 export function archive(list: readonly Workspace[], id: string, at: number): Workspace[] | null {
   const target = list.find((w) => w.id === id)
   if (!target || isArchived(target)) return null
@@ -142,7 +136,7 @@ export function unarchive(list: readonly Workspace[], id: string): Workspace[] |
   return list.map((w) => (w.id === id ? { ...w, archivedAt: null } : w))
 }
 
-/** No Steward counterpart (survey-store §2: "No dedicated rename method") — invented for Task 5's row context menu. */
+/** No Steward counterpart — invented for the row context menu. */
 export function rename(list: readonly Workspace[], id: string, name: string): Workspace[] | null {
   const trimmed = name.trim()
   const index = list.findIndex((w) => w.id === id)
@@ -151,9 +145,9 @@ export function rename(list: readonly Workspace[], id: string, name: string): Wo
 }
 
 /**
- * Survey-store §2 line 99 (`WorkspaceStore.swift:236-240`): precondition is only that `id`
- * exists — unlike most setters here, re-saving the same status is harmless in Steward, so this
- * does not refuse a no-op write.
+ * `WorkspaceStore.swift:236-240`: precondition is only that `id`
+ * exists — unlike most setters here, re-saving the same status is harmless, so a no-op write is
+ * not refused.
  */
 export function setWorkStatus(list: readonly Workspace[], id: string, status: WorkStatus | null): Workspace[] | null {
   const index = list.findIndex((w) => w.id === id)
@@ -162,7 +156,7 @@ export function setWorkStatus(list: readonly Workspace[], id: string, status: Wo
 }
 
 /**
- * Survey-store §2 line 100 (`WorkspaceStore.swift:382-386`): storing `[]` keeps the key
+ * `WorkspaceStore.swift:382-386`: storing `[]` keeps the key
  * present-but-empty rather than clearing it to `null` — the two are distinct on disk.
  */
 export function setCommands(
@@ -182,8 +176,8 @@ export interface WorkspaceSettingsPatch {
   ghCommand: string | null
   /** Resolved (trimmed, blank→null) before it is written; a non-blank value must pass `isValidDefaultURLSetting`. */
   browserURL: string | null
-  /** Always an explicit boolean: the settings sheet never leaves the tri-state (survey §1's
-   * absent-means-on) after a save (`WorkspaceSettingsView.swift:77,148,212`). */
+  /** Always an explicit boolean: the settings sheet never leaves the tri-state (absent means on)
+   * after a save (`WorkspaceSettingsView.swift:77,148,212`). */
   autoPullOnActivate: boolean
   /** Explicit after a save, like `autoPullOnActivate`. */
   issuesEnabled: boolean
@@ -198,9 +192,9 @@ export interface SettingsOutcome {
   list: Workspace[]
   /**
    * The target's own id when either resolved setting changed, plus any cascaded worktree children
-   * whose resolved remote command changed. Task 7b evicts these. The cascade stays remote-only — a
-   * `claudeCommand`-only edit never touches a child — because it exists for fact 7 specifically, the
-   * remote prefix, not for `claudeCommand` in general.
+   * whose resolved remote command changed; main evicts these. The cascade stays remote-only — a
+   * `claudeCommand`-only edit never touches a child — because it exists for the remote prefix
+   * specifically, not for `claudeCommand` in general.
    */
   changedIDs: string[]
   /**
@@ -219,12 +213,12 @@ export function resolveCommand(value: string | null): string | null {
 }
 
 /**
- * Survey-store §2 line 101, fact 7 (`WorkspaceStore.swift:412-459`). P5-R25 narrows Steward's
+ * `WorkspaceStore.swift:412-459`, narrowed from Steward's
  * seven-field settings sheet to the two fields StewardX honours; `claudeCommand` and
  * `remoteCommand` are each resolved (trimmed, blank→null) before being written, matching how
  * `remoteCommand` is already resolved at decode time.
  *
- * The remote-command cascade — fact 7 — ships as one unit, not field-by-field: it cascades to
+ * The remote-command cascade ships as one unit, not field-by-field: it cascades to
  * worktree children only when the *resolved* remote value actually changed, skips plain
  * worktrees on a *set* (non-null) but still reaches them on a *clear* (null), and compares
  * resolved values throughout so a stray-whitespace edit can't spuriously evict a session.

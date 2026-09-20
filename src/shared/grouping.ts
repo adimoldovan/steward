@@ -1,6 +1,6 @@
 import { resolvedGroup, type Workspace } from './workspace.ts'
 
-/** A named group's members, or — when `name` is null — a single ungrouped root. Survey §3. */
+/** A named group's members, or — when `name` is null — a single ungrouped root. */
 export interface Section {
   name: string | null
   roots: Workspace[]

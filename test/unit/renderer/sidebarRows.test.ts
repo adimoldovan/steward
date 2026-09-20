@@ -151,7 +151,7 @@ describe('workspaceRow', () => {
     expect(onSelect).toHaveBeenCalledTimes(2)
   })
 
-  // P5-R19 applied to the sidebar "+" (§2a): a `null` handler renders no button at all — not a
+  // The sidebar "+": a `null` handler renders no button at all — not a
   // disabled one — so a workspace that can't host a worktree shows no affordance for it.
   it('renders no "+" at all when onAddWorktree is null', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a' }
@@ -209,7 +209,7 @@ describe('workspaceRow', () => {
     )
   })
 
-  // §4.3/§4.5: shiftKey is read off the click event, and the click never reaches the row's own
+  // ShiftKey is read off the click event, and the click never reaches the row's own
   // onSelect — without stopPropagation the click would both add a worktree and select the row.
   it('reads shiftKey off the click and does not select the row', () => {
     const onAddWorktree = vi.fn()

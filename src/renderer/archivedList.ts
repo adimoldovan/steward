@@ -6,11 +6,10 @@ import type { Mutation } from '../shared/workspaceMutate.ts'
 import { toReferenceDate } from '../shared/configFile.ts'
 
 /**
- * `View ▸ Show Archived Worktrees` — a modal over the sidebar, as Steward's is (survey §4), not an
- * inline section. Unarchive is a plain config mutation; `Delete…` is not — it runs
+ * `View ▸ Show Archived Worktrees` — a modal over the sidebar, not an inline section. Unarchive is a plain config mutation; `Delete…` is not — it runs
  * `WorktreeFlows.permanentlyDeleteWorktree` through `worktrees:delete`, which confirms and then
- * takes the worktree off disk with a non-force `git worktree remove` (task 10, restoring what
- * P5-R20 deferred). Each row carries the retention caption that says when the auto-purge will do
+ * takes the worktree off disk with a non-force `git worktree remove`. Each row carries the
+ * retention caption that says when the auto-purge will do
  * the same thing unasked.
  */
 
@@ -19,7 +18,7 @@ import { toReferenceDate } from '../shared/configFile.ts'
  * here is in reference-date **seconds**, and both halves are differences on that one clock, so
  * nothing has to be converted to a `Date` at all — `Intl.RelativeTimeFormat` takes the delta.
  *
- * P6-R40: built into the runtime, not a date library; the shipped-dependency budget is five and
+ * Built into the runtime, not a date library; the shipped-dependency budget is five and
  * full. The wording can drift a little from `RelativeDateTimeFormatter`'s and that is accepted.
  */
 const RELATIVE_UNITS: ReadonlyArray<readonly [Intl.RelativeTimeFormatUnit, number]> = [
@@ -51,7 +50,7 @@ function relative(seconds: number): string {
 }
 
 /**
- * `purgeable` is `isPurgeableArchive`'s answer for the same row (P6-R41). A row the purge will never
+ * `purgeable` is `isPurgeableArchive`'s answer for the same row. A row the purge will never
  * take gets the age and no deadline: a caption must not promise a deletion that will not happen.
  */
 export function retentionCaption(
@@ -108,7 +107,7 @@ export class ArchivedWorktreesView implements View {
     this.el = h('div', { class: 'archived-modal', role: 'dialog', 'aria-label': 'Archived Worktrees' }, panelEl)
     this.disposers.push(dragPanelByHeader(panelEl, headerEl))
     this.disposers.push(window.stewardx.workspaces.onChanged(() => void this.load()))
-    // Disposed on the same path as the rest (§4.4): a delete started here pushes its in-flight set
+    // Disposed on the same path as the rest: a delete started here pushes its in-flight set
     // through this channel, and the rows have to follow it.
     this.disposers.push(
       window.stewardx.worktrees.onStateChanged((state) => {
@@ -204,9 +203,7 @@ export class ArchivedWorktreesView implements View {
                 type: 'button',
                 onClick: () => void this.delete(worktree),
               },
-              // P6-R37: this replaces `Remove from StewardX…` rather than sitting beside it — the
-              // flow already routes a plain worktree and an orphan straight to dropping the entry,
-              // which is all the old button ever did. The ellipsis stays: it always confirms first.
+              // The ellipsis stays: it always confirms first.
               'Delete…',
             ),
           ]),

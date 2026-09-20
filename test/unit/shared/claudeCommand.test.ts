@@ -10,7 +10,7 @@ function resolution(overrides: Partial<Resolution> = {}): Resolution {
   }
 }
 
-// survey §2, StewardTests/ClaudeSessionStoreTests.swift:142,158,173,189, STEWARD_ -> STEWARDX_
+// StewardTests/ClaudeSessionStoreTests.swift:142,158,173,189, STEWARD_ -> STEWARDX_
 describe('resolveClaudeCommand', () => {
   it('returns bare claude when there is no stored session and no space', () => {
     expect(resolveClaudeCommand('claude', null, resolution({ hasStoredSession: false }))).toBe('claude')

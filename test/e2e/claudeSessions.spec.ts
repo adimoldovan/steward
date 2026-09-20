@@ -146,7 +146,7 @@ test('creating a plain worktree launches its Claude pane with a session id diffe
     // before billing-worker's row is ever clicked — its "+" button's stopPropagation keeps the click
     // above from selecting it — so these two reads are proof of what creation wrote, not of what a
     // later spawn might separately register. The pass/fail judgement on them waits until after the
-    // pane checks below: reading through the panes proves the acceptance criterion using values the
+    // pane checks below: reading through the panes proves the claim using values the
     // panes actually resolved to, independent of these sidecar reads, so a defect in *where* a
     // sidecar lives cannot suppress evidence of a defect in *what session id a pane launches with*.
 
@@ -162,7 +162,7 @@ test('creating a plain worktree launches its Claude pane with a session id diffe
     const parentSessionAtCreation = readSidecar(configDir, PARENT_ID)
     const childSessionAtCreation = readSidecar(configDir, plainChild.id)
 
-    // The acceptance criterion: each pane launches carrying its own STEWARDX_SPACE_ID and its own
+    // Each pane launches carrying its own STEWARDX_SPACE_ID and its own
     // session id, and the two session ids differ.
 
     // `addPlainWorktree` already selected the child as part of creating it.

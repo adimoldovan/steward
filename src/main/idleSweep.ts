@@ -27,8 +27,8 @@ const systemClock: SweepClock = {
 }
 
 /**
- * P9-R10: the idle sweep from Steward's `TerminalSessionManager`. Every 30 s while the policy is
- * enabled, it stops each running workspace that is idle. It stops and does not evict, so the
+ * The idle sweep. Every 30 s while the policy is enabled, it stops each running workspace that is
+ * idle. It stops and does not evict, so the
  * session and its scrollback stay for the next select.
  */
 export class IdleSweep {

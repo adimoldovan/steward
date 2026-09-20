@@ -49,11 +49,11 @@ import { MarkdownPreviewView } from './markdownPreview.ts'
 import { SplitterView } from './splitter.ts'
 import { saveAll, type ConflictChoice, type DirtyDocument, type SaveDocumentsResult } from '../shared/unsavedChanges.ts'
 
-/** `DelayedProgressView.swift:11` — nothing at all for this long, then a spinner (survey-viewer §1.5). */
+/** `DelayedProgressView.swift:11` — nothing at all for this long, then a spinner. */
 export const SPINNER_DELAY_MS = 400
-/** P4-R16: matches `changedFiles.ts`'s `DEBOUNCE_MS` for the same `files:changed` burst. */
+/** Matches `changedFiles.ts`'s `DEBOUNCE_MS` for the same `files:changed` burst. */
 export const DIFF_RELOAD_DEBOUNCE_MS = 150
-/** Steward's: a burst of typing renders once, this long after the last keystroke. */
+/** A burst of typing renders once, this long after the last keystroke. */
 export const MARKDOWN_PREVIEW_DEBOUNCE_MS = 200
 const MARKDOWN_PREVIEW_MIN_PX = 200
 const EVEN_SPLIT = 0.5
@@ -72,8 +72,7 @@ export type Route =
   | { readonly kind: 'diff'; readonly url: string; readonly result: GitDiffResult | null }
 
 /**
- * Steward's routing order, hoisted out of the view so the whole table is testable without a DOM —
- * the same reason `FilePreviewPresentation` is a free function there (survey-viewer §1.5).
+ * The routing table, hoisted out of the view so it is testable without a DOM.
  *
  * The order is load-bearing. The live stat is consulted *before* the document, so a file deleted
  * while it is open falls to the empty state instead of drawing a preview of what used to be there,
@@ -90,8 +89,7 @@ export function route(
 ): Route {
   if (activePath === null) return { kind: 'empty' }
   // Ahead of both lookups below, because neither can answer for a diff: its url is not a path on
-  // disk, so the stat would report `missing` and the store would hold nothing. Steward branches on
-  // the tab kind alone here too (`FileViewerView.swift:293-308`).
+  // disk, so the stat would report `missing` and the store would hold nothing.
   if (isDiffTab(activePath)) return { kind: 'diff', url: activePath, result: diffResult }
   if (pathKind === 'missing') return { kind: 'empty' }
   if (pathKind === 'directory') return { kind: 'folder', path: activePath }
@@ -120,9 +118,8 @@ export function route(
 }
 
 /**
- * `ByteCountFormatter`'s `.file` style, which is decimal on macOS: 100 MiB reads as "104.9 MB".
- * Faithful rather than tidy — the notice quotes both the file's size and the limit, and the two
- * have to be comparable.
+ * Decimal, as macOS is: 100 MiB reads as "104.9 MB". The notice quotes both the file's size and
+ * the limit, so the two have to be comparable.
  */
 export function formatBytes(byteCount: number): string {
   const units = ['bytes', 'KB', 'MB', 'GB', 'TB']
@@ -136,9 +133,8 @@ export function formatBytes(byteCount: number): string {
 }
 
 /**
- * The slice of the Monaco editor the viewer uses. Injected rather than imported so the routing and
- * the tab strip stay testable: happy-dom does no layout, and Monaco's first render reaches for a
- * canvas it does not have there. `verify:monaco` is where a real editor is driven.
+ * The slice of the Monaco editor the viewer uses. Injected so routing and the tab strip stay
+ * testable: Monaco's first render reaches for a canvas happy-dom does not have.
  */
 export interface ViewerEditor extends View {
   show(document: FileDocument | null): void
@@ -150,7 +146,7 @@ export interface ViewerDiffEditor extends View {
 }
 
 export interface FileViewerOptions {
-  /** Called once, with the persisted app-wide word-wrap setting. Never called again — one editor per column (ruling T3-R8). */
+  /** Called once, with the persisted app-wide word-wrap setting. Never called again — one editor per column. */
   readonly createEditor: (wordWrap: boolean) => ViewerEditor
   /** Built alongside the editor, from the same one read of the setting, and just as long-lived. */
   readonly createDiffEditor: (wordWrap: boolean) => ViewerDiffEditor
@@ -181,7 +177,7 @@ export interface FileViewerOptions {
 }
 
 /**
- * The two views pinned at the strip's trailing edge (P7-R15). A mode beside the tab set, not a tab in it:
+ * The two views pinned at the strip's trailing edge. A mode beside the tab set, not a tab in it:
  * never closable, reorderable or persisted, and a workspace always starts on its files.
  */
 export type SpecialTab = 'browser' | 'pullRequest'
@@ -193,10 +189,9 @@ interface BrowserSession {
 }
 
 /**
- * `ShortcutFocusGate.notATerminal` (survey-viewer §8), read off the DOM rather than off a pane-focus
- * model StewardX does not have yet. It admits neutral focus for free, which is the subtle half of
- * the rule: after a close, `activeElement` is `body` or null, neither of which is inside a terminal,
- * so the next press is taken by the *next* tab rather than by the window.
+ * ⌘W's focus gate, read off the DOM. It admits neutral focus for free, which is the subtle half
+ * of the rule: after a close, `activeElement` is `body` or null, neither of which is inside a
+ * terminal, so the next press is taken by the *next* tab rather than by the window.
  */
 function terminalHasFocus(): boolean {
   return document.activeElement?.closest('.terminal-pane') != null
@@ -256,10 +251,9 @@ export class FileViewerView implements View {
 
   private workspace: Workspace | null = null
   /**
-   * One store per workspace, kept for the life of this view rather than rebuilt on every switch.
-   * That is what `WorkspaceFilesManager` holds its sessions outside the view tree for: a store
-   * disposed on the way out takes every unsaved edit with it, and the tab's dirty dot — the only
-   * warning there is — goes with the tab.
+   * One store per workspace, kept for the life of this view rather than rebuilt on every switch: a
+   * store disposed on the way out takes every unsaved edit with it, and the tab's dirty dot — the
+   * only warning there is — goes with the tab.
    */
   private readonly stores = new Map<string, DocumentStore>()
   private store: DocumentStore | null = null
@@ -281,16 +275,15 @@ export class FileViewerView implements View {
   private diffResult: GitDiffResult | null = null
   private diffSource: string | null = null
   private diffGeneration = 0
-  /** P4-R16: git rewrites `.git/` on every operation, so an open diff can see a `files:changed`
+  /** Git rewrites `.git/` on every operation, so an open diff can see a `files:changed`
    * burst — a rebase, say — spend one to three git calls per batch. Trailing-debounced the same
    * 150ms `ChangedFilesView` uses; a direct `openDiff`/tab-activation reload stays immediate. */
   private diffReloadTimer: ReturnType<typeof setTimeout> | null = null
 
   /**
    * The current selection's stat, and only the current selection's — one answer, replaced, never a
-   * map keyed by tab. Steward has no cache here at all (`changeToken` exists to force the stat to
-   * run again, survey-viewer §1.4); this keeps the last answer for the path being shown purely so a
-   * change signal doesn't blink the pane back to a spinner while the fresh stat is in flight.
+   * map keyed by tab. It keeps the last answer for the path being shown purely so a change signal
+   * doesn't blink the pane back to a spinner while the fresh stat is in flight.
    */
   private activeStat: { readonly path: string; readonly kind: PathKind } | null = null
   private statGeneration = 0
@@ -431,9 +424,8 @@ export class FileViewerView implements View {
   }
 
   /**
-   * A click in the changed-files pane. The diff takes the one preview slot exactly as a file does —
-   * Steward's `FileTabs.openDiff` calls the same `replacePreview` (survey-diff §8) — but nothing
-   * here opens a document: a diff tab never reaches the store, so it can never be dirty.
+   * A click in the changed-files pane. The diff takes the one preview slot exactly as a file does,
+   * but nothing here opens a document: a diff tab never reaches the store, so it can never be dirty.
    */
   openDiff(path: string, staged: boolean): void {
     const store = this.store
@@ -485,10 +477,9 @@ export class FileViewerView implements View {
   }
 
   /**
-   * The file tree's rename gate (`hasUnsavedEdits(under:)`, `WorkspaceView.swift:751-753`): whether
-   * any open tab at or under `path` is dirty. A file tab matches only itself; a diff tab is never
-   * dirty (`DocumentStore` never opens a document for one), so only file tabs can ever answer true —
-   * matching Steward, where a diff pane holds no buffer either.
+   * The file tree's rename gate: whether any open tab at or under `path` is dirty. A file tab
+   * matches only itself; a diff tab is never dirty (`DocumentStore` never opens a document for
+   * one), so only file tabs can ever answer true.
    */
   hasUnsavedEditsUnder(path: string): boolean {
     const store = this.store
@@ -518,13 +509,10 @@ export class FileViewerView implements View {
 
   /**
    * A file tab's url is already absolute; a diff tab's (`DiffTabRef.path`) is repo-relative and is
-   * joined onto the *workspace* root here rather than a tracked repository root — `FileViewerView`
-   * holds no `GitStatusResult`, and threading one through just for this comparison is out of
-   * proportion to what it buys. Exact whenever the workspace root is the repository root, which is
-   * the ordinary case. The gap: a workspace nested inside a larger repository resolves to the wrong
-   * absolute path here, so a diff tab there can survive a rename or a trash of its file as a stale
-   * tab that should have closed. No data loss and no wrong write follow from that — just a tab left
-   * open pointing at a path the file no longer has.
+   * joined onto the *workspace* root, not the repository root. Exact whenever the two are the same,
+   * which is the ordinary case. Known gap: in a workspace nested inside a larger repository this
+   * resolves wrong, so a diff tab there can survive a rename or trash of its file as a stale tab.
+   * No data loss follows — just a tab pointing at a path the file no longer has.
    */
   private absolutePathFor(url: string): string | null {
     const ref = parseDiffTab(url)
@@ -533,7 +521,7 @@ export class FileViewerView implements View {
     return root === undefined ? null : `/${[...standardize(root), ...standardize(ref.path)].join('/')}`
   }
 
-  /** P9-R7: the unsaved buffers in the stores of `ids`, or in every store when `null`. */
+  /** The unsaved buffers in the stores of `ids`, or in every store when `null`. */
   dirtyDocuments(ids: readonly string[] | null): DirtyDocument[] {
     const documents: DirtyDocument[] = []
     for (const [workspaceID, store] of this.stores) {
@@ -543,7 +531,7 @@ export class FileViewerView implements View {
     return documents
   }
 
-  /** P9-R7: each through its own store's save, a conflict through the same alert ⌘S raises. */
+  /** Each through its own store's save, a conflict through the same alert ⌘S raises. */
   saveDocuments(documents: readonly DirtyDocument[]): Promise<SaveDocumentsResult> {
     return saveAll(
       documents,
@@ -583,9 +571,9 @@ export class FileViewerView implements View {
   }
 
   /**
-   * A workspace that left the list: its buffers, its name and its browser guests go with it (Swift's
-   * `files.evict`, P9-R12). Main drives it after the write, so nothing unsaved is dropped for a
-   * removal that never landed. On-screen, the view first switches to nothing.
+   * A workspace that left the list: its buffers, its name and its browser guests go with it. Main
+   * drives it after the write, so nothing unsaved is dropped for a removal that never landed.
+   * On-screen, the view first switches to nothing.
    */
   evict(workspaceID: string): void {
     if (workspaceID === this.workspace?.id) this.show(null)
@@ -698,12 +686,10 @@ export class FileViewerView implements View {
 
   /**
    * ⌘W. It closes the active tab, and closes the window instead when there is nothing to close or
-   * when a terminal holds focus — the fall-through Steward gets by disabling its own ⌘W so File ▸
-   * Close catches the key (survey-viewer §8). Both halves matter: without the terminal gate, a ⌘W
-   * typed in the claude pane closes a file tab in a column the reader is not even looking at; and
-   * the gate has to admit *neutral* focus, or the press right after a close takes the window with a
-   * tab still open. Doing nothing in the terminal case would be a third behaviour matching neither
-   * Steward nor macOS, since Electron's accelerator is already spent on this item.
+   * when a terminal holds focus. Both halves matter: without the terminal gate, a ⌘W typed in the
+   * claude pane closes a file tab in a column the reader is not even looking at; and the gate has
+   * to admit *neutral* focus, or the press right after a close takes the window with a tab still
+   * open.
    */
   private closeActiveTabOrWindow(): void {
     // An alert is modal — its backdrop covers the column — and a menu accelerator is the one way
@@ -842,7 +828,7 @@ export class FileViewerView implements View {
 
   /**
    * Re-runs the selection's stat and renders. Called on every selection change and on every change
-   * batch — never memoised per tab, which is the whole point of Steward's `changeToken`.
+   * batch — never memoised per tab.
    */
   private refreshStat(): void {
     const path = this.tabs.active
@@ -871,8 +857,8 @@ export class FileViewerView implements View {
 
   /**
    * Drops the diff on screen and the source it belongs to, so the next diff tab — a re-entered one
-   * included — starts from the loading state rather than from a diff that may be minutes old
-   * (Steward's `.id(source)` rebuild), and its texts are not held for a column showing a file.
+   * included — starts from the loading state rather than from a diff that may be minutes old, and
+   * its texts are not held for a column showing a file.
    */
   private resetDiff(): void {
     this.diffSource = null
@@ -881,9 +867,9 @@ export class FileViewerView implements View {
 
   /**
    * Starts the read for the active diff tab. A **change of source** — a different file, or the other
-   * side of the index — resets to the loading state, the way Steward's `.id(source)` rebuilds the
-   * pane. The **same** source again does not: `files:changed` fires constantly because git rewrites
-   * `.git/` on every operation, and blanking the pane on each one would flash it (`DiffPane.swift:91-94`).
+   * side of the index — resets to the loading state. The **same** source again does not:
+   * `files:changed` fires constantly because git rewrites `.git/` on every operation, and blanking
+   * the pane on each one would flash it.
    */
   private syncDiff(url: string, workspaceID: string | null): void {
     const generation = ++this.diffGeneration
@@ -901,7 +887,7 @@ export class FileViewerView implements View {
   }
 
   /**
-   * Ruling P4-R14: the tab carries a path and a side, never a `GitFileStatus`, so the *current*
+   * The tab carries a path and a side, never a `GitFileStatus`, so the *current*
    * entry is looked up on every load. A remembered one would go stale the moment the reader stages
    * or unstages, and a stale `originalPath` reads the wrong blob.
    */
@@ -911,7 +897,7 @@ export class FileViewerView implements View {
     const status = await window.stewardx.git.status(workspaceID).catch(() => null)
     if (this.disposed || generation !== this.diffGeneration) return
     // A failed read is not a clean tree: both report empty groups, and only checking this first
-    // tells them apart (survey-status §7).
+    // tells them apart.
     if (status === null || status.statusUnreadable) {
       this.setDiffResult({ kind: 'error', message: 'Could not read diff: git status failed.' })
       return
@@ -1040,7 +1026,7 @@ export class FileViewerView implements View {
         if (active !== null && workspace !== null && this.store?.get(active)?.showsMarkdownPreview === true) {
           return this.markdownPane(editor, active, workspace)
         }
-        // Detached, never disposed: this instance outlives every routing change (ruling T3-R8).
+        // Detached, never disposed: this instance outlives every routing change.
         return { el: editor.el, dispose: () => editor.el.remove() }
       }
       case 'tooLarge':
@@ -1184,7 +1170,7 @@ export class FileViewerView implements View {
     }
   }
 
-  /** The file is never decoded and no preview is offered instead — QuickLook would itself be heavy (survey-viewer §1.8). */
+  /** The file is never decoded and no preview is offered instead — QuickLook would itself be heavy. */
   private tooLargePane(path: string, byteCount: number): HTMLElement {
     const el = messagePane(
       'File Too Large',

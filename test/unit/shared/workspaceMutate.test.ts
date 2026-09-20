@@ -32,7 +32,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
 }
 
 describe('validateMutation — remove', () => {
-  // P9-R12: `workspaces:remove` holds the gate, checks the cascade's buffers and asks. A remove
+  // `workspaces:remove` holds the gate, checks the cascade's buffers and asks. A remove
   // that arrived over `workspaces:mutate` would take all three away, so the payload is refused.
   it('refuses a remove op, whatever its ids', () => {
     expect(validateMutation({ op: 'remove', ids: ['a'] })).toBeNull()
@@ -258,7 +258,7 @@ describe('applyMutationDetailed — the widened dispatch that carries changedIDs
     expect(result?.changedIDs).toBeUndefined()
   })
 
-  // P9-R12: the handler stops and evicts exactly what the removal took, archived children included.
+  // The handler stops and evicts exactly what the removal took, archived children included.
   it('reports every cascaded id for a remove, and no removedIDs for any other op', () => {
     const list = [
       workspace({ id: 'a' }),

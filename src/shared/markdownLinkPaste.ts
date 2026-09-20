@@ -10,7 +10,7 @@ const LINK = /!?\[[^\]\n]*\]\([^)\n]*\)|<[a-z][a-z0-9+.-]*:[^<>\s]*>/gi
 /**
  * The clipboard as a link destination, or `null` when it is not exactly one URL. A scheme URL keeps its text when the
  * scheme is allowed; a bare `www.` host becomes `https://`, since a relative destination would not render as a web
- * link. `\s` stands in for Swift's `isWhitespace`; the two differ only in rare code points.
+ * link.
  */
 export function linkURL(clipboard: string): string | null {
   const trimmed = clipboard.trim()

@@ -97,7 +97,7 @@ describe('dialog:chooseTextFile', () => {
     expect(await handler('dialog:chooseTextFile')({})).toBe('unreadable')
   })
 
-  // Both sides of the size cap (finding 6): a file at the limit still reads, one byte over it
+  // Both sides of the size cap: a file at the limit still reads, one byte over it
   // reads as 'unreadable' — same as a decode failure, so the Prompt tab needs no new state.
   it('reads a file exactly at the cap', async () => {
     const path = join(home, 'at-cap.md')

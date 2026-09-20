@@ -150,7 +150,7 @@ describe('buildSidebarItems', () => {
     expect(items[0]?.id).toBe('steward.group:Personal')
   })
 
-  // Review finding 6: an archived worktree (the real on-disk numeric archivedAt shape) must
+  // An archived worktree (the real on-disk numeric archivedAt shape) must
   // emit no row — worktreesOf, which buildSidebarItems routes through, drops it.
   it('excludes an archived worktree from the built rows', () => {
     const items = build({

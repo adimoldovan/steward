@@ -1,6 +1,6 @@
 /**
- * Port of `LinearIssue` and `LinearIssueParser` (survey §8). Unlike Fizzy's card array
- * (`src/shared/fizzyCard.ts`), leniency runs the other way (§12 trap 3): Linear has exactly one
+ * Port of `LinearIssue` and `LinearIssueParser`. Unlike Fizzy's card array
+ * (`src/shared/fizzyCard.ts`), leniency runs the other way: Linear has exactly one
  * issue, and any bad required field sinks the whole response to malformed — never a half-built
  * issue, never "not found". Parsed with plain `JSON.parse`, not `parseJsonObjectLenient` — an HTTP
  * body has no shell noise in front of it to strip.
@@ -50,7 +50,7 @@ function decodeState(raw: unknown): { readonly type: string | null } | null {
 /**
  * One issue object. Required: `identifier`, `title` (strings), `number` (a finite JSON number,
  * rounded — Linear's schema types this `Float!`, so `7.0`/`7.4` must decode as `7`; a value that
- * overflows to `Infinity`, e.g. `1e400`, is rejected, matching the Swift `Double` decode), `url`
+ * overflows to `Infinity`, e.g. `1e400`, is rejected), `url`
  * (a non-empty string).
  * `branchName`: absent/null → `null`; present with a wrong type → malformed. Any required field
  * missing or wrong-typed fails the whole object, not just that field.
@@ -84,8 +84,8 @@ export function decodeLinearIssue(raw: unknown): LinearIssue | null {
 
 /**
  * `errors` absent or JSON `null` is "no errors" (`[]`). Present but not an array, or an entry whose
- * `message` is present but not a string, is malformed — the Swift decodes `[GraphQLError]?` with no
- * `Lenient` wrapper, so a bad shape anywhere in the array fails the whole decode.
+ * `message` is present but not a string, is malformed: a bad shape anywhere in the array fails
+ * the whole decode.
  */
 function decodeErrors(raw: unknown): ReadonlyArray<{ readonly message: string | null }> | null {
   if (raw === undefined || raw === null) return []
@@ -106,7 +106,7 @@ function decodeErrors(raw: unknown): ReadonlyArray<{ readonly message: string | 
 }
 
 /**
- * Parse order (§8), exact:
+ * Parse order, exact:
  * 1. Not a JSON object → malformed (`null`).
  * 2. `errors` non-empty → apiError, checked *before* `data` — even when `data.issue` is also a
  *    valid issue.
@@ -123,10 +123,9 @@ export function parseLinearIssueResponse(body: string): LinearIssueOutcome | nul
   }
   if (!isPlainObject(parsed)) return null
 
-  // P7-R39: non-empty `errors` wins even when `data`/`data.issue` is itself malformed, a deliberate
-  // divergence from the Swift (which decodes the whole response first, so a malformed `data` there
-  // sinks to malformed regardless of `errors`). Linear's own message is more useful than the generic
-  // "couldn't read the response" fallback, and a GraphQL error riding beside partial data is normal.
+  // Non-empty `errors` wins even when `data`/`data.issue` is itself malformed: Linear's own
+  // message is more useful than the generic "couldn't read the response" fallback, and a GraphQL
+  // error riding beside partial data is normal.
   const errors = decodeErrors(parsed.errors)
   if (errors === null) return null
   if (errors.length > 0) {

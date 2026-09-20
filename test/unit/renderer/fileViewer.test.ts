@@ -114,7 +114,7 @@ const cleanStatus: WorkspaceGitStatus = {
 
 interface Options {
   readonly reads?: Record<string, FileContents>
-  /** Answers `git:status`; called again on every diff load, which is the whole of ruling P4-R14. */
+  /** Answers `git:status`; called again on every diff load. */
   readonly status?: () => Promise<WorkspaceGitStatus>
   readonly diff?: (status: GitFileStatus, staged: boolean) => Promise<GitDiffResult>
   /** Full control of the read, for the tests that need one that never resolves. */
@@ -388,7 +388,7 @@ function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
 }
 
-/** Real time past a `files:changed`-triggered diff reload's trailing debounce (P4-R16). */
+/** Real time past a `files:changed`-triggered diff reload's trailing debounce. */
 function tickPastDiffDebounce(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, DIFF_RELOAD_DEBOUNCE_MS + 50))
 }
@@ -737,7 +737,7 @@ describe('FileViewerView live stat', () => {
     h.fireChanged('w1', { paths: ['/root/a.ts'], treeChanged: true })
     await tick()
     expect(textOf(h.view, '.viewer-message__title')).toBe('No File Selected')
-    // The tab is still open — it is the preview that fell away, as Steward's does.
+    // The tab is still open — it is the preview that fell away.
     expect(titles(h.view)).toEqual(['a.ts'])
   })
 
@@ -932,8 +932,8 @@ describe('FileViewerView ⌘W', () => {
     expect(titles(h.view)).toEqual(['a.ts'])
     expect(h.closeWindowCalls.count).toBe(0)
 
-    // The press right after a close is the one Steward's focus gate had to admit explicitly: it
-    // lands on neutral focus, and refusing it there would close the window with a tab still open.
+    // The press right after a close lands on neutral focus; refusing it there would close the
+    // window with a tab still open.
     h.fire('menu:closeTab')
     await tick()
     expect(titles(h.view)).toEqual([])
@@ -952,9 +952,8 @@ describe('FileViewerView ⌘W', () => {
     expect(h.closeWindowCalls.count).toBe(1)
   })
 
-  // `ShortcutFocusGate.notATerminal`: a ⌘W typed in the claude pane must not close a file tab in a
-  // column the reader is not even looking at. Steward's gate falls through to File ▸ Close, which
-  // closes the window, and this matches it rather than inventing a third, inert behaviour.
+  // A ⌘W typed in the claude pane must not close a file tab in a column the reader is not even
+  // looking at; it falls through to closing the window rather than doing nothing.
   it('closes the window instead of a tab while a terminal holds focus', async () => {
     let inTerminal = true
     const h = open({
@@ -1274,8 +1273,8 @@ describe('FileViewerView saving', () => {
     expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
   })
 
-  // The close path's own conflict: Steward routes it to a second alert rather than to the failure
-  // one, and one Cancel there stops the whole close.
+  // The close path's own conflict goes to a second alert, not the failure one, and one Cancel
+  // there stops the whole close.
   it('raises the conflict alert from a dirty close, and Escape cancels it', async () => {
     const h = open({
       reads: { '/root/a.ts': { kind: 'text', text: 'one' } },
@@ -1307,7 +1306,7 @@ describe('FileViewerView word wrap', () => {
     h.view.open('/root/a.ts')
     await tick()
     expect(h.wordWraps).toEqual([true])
-    // The diff pane reads the same app-wide setting, not a constant (survey-diff §7).
+    // The diff pane reads the same app-wide setting, not a constant.
     expect(h.diffWordWraps).toEqual([true])
   })
 
@@ -1369,7 +1368,7 @@ describe('FileViewerView diff tabs', () => {
     expect(h.saves).toEqual([])
   })
 
-  // Phase 4 follow-up (P4-R16 area): Copy Path on a diff tab used to put the tab's raw
+  // Copy Path on a diff tab used to put the tab's raw
   // `stewardx-diff:` key on the clipboard — silently wrong rather than inert, since it looks like a
   // path. It must resolve to the real file path, the same way `absolutePathFor` already does for a
   // renamed-tab close.
@@ -1431,7 +1430,7 @@ describe('FileViewerView diff tabs', () => {
     expect(h.diffEditors[0]?.shown?.original.text).toBe('older')
   })
 
-  // P4-R16: git rewrites `.git/` on every operation, so a burst of `files:changed` — a rebase,
+  // Git rewrites `.git/` on every operation, so a burst of `files:changed` — a rebase,
   // say — must not spend a `git status` (and a `git diff`) per signal on an open diff.
   it('coalesces a files:changed burst on an open diff into one reload', async () => {
     const h = open({ status: oneUnstaged, diff: () => Promise.resolve(loadedDiff) })
@@ -1448,7 +1447,7 @@ describe('FileViewerView diff tabs', () => {
     expect(h.statusCalls).toEqual(['w1', 'w1'])
   })
 
-  // F5: the comment on DIFF_RELOAD_DEBOUNCE_MS claims it matches changedFiles.ts's DEBOUNCE_MS —
+  // The comment on DIFF_RELOAD_DEBOUNCE_MS claims it matches changedFiles.ts's DEBOUNCE_MS —
   // a genuine cross-module pin, not the constant compared to itself.
   it('matches changedFiles.ts\'s own debounce constant', () => {
     expect(DIFF_RELOAD_DEBOUNCE_MS).toBe(DEBOUNCE_MS)
@@ -1504,7 +1503,7 @@ describe('FileViewerView diff tabs', () => {
   })
 
   /**
-   * Ruling P4-R14. The tab carries only a path and a side, so the entry handed to `git:diff` comes
+   * The tab carries only a path and a side, so the entry handed to `git:diff` comes
    * from a fresh status read every time — a remembered one would still say "modified" after the file
    * was renamed, and its stale `originalPath` would read the wrong blob.
    */
@@ -1763,7 +1762,7 @@ describe('FileViewerView diff reads that land too late', () => {
   })
 })
 
-describe('FileViewerView file-tree operations (task 12a)', () => {
+describe('FileViewerView file-tree operations', () => {
   it('hasUnsavedEditsUnder is false with nothing open, true for a dirty file itself, and true for a dirty descendant under a folder path', async () => {
     const h = open({ reads: { '/root/src/a.ts': { kind: 'text', text: 'one' } } })
     h.view.show(workspace())
@@ -2166,7 +2165,7 @@ describe('FileViewerView markdown preview', () => {
     expect(chip.getAttribute('aria-pressed')).toBe('false')
     expect(chip.title).toBe('Show the rendered markdown preview')
     expect(chip.getAttribute('aria-label')).toBe('Preview Markdown')
-    // Before the Browser chip, as Steward places it before the pinned tabs.
+    // Before the Browser chip.
     expect(chip.nextElementSibling?.getAttribute('data-special')).toBe('browser')
 
     h.view.openPinned(CODE)
@@ -2332,7 +2331,7 @@ describe('FileViewerView markdown preview', () => {
   })
 })
 
-describe('the unsaved buffers main asks about (P9-R7)', () => {
+describe('the unsaved buffers main asks about', () => {
   const reads: Record<string, FileContents> = {
     '/root/a.ts': { kind: 'text', text: 'one' },
     '/root/b.ts': { kind: 'text', text: 'two' },
@@ -2424,7 +2423,7 @@ describe('the unsaved buffers main asks about (P9-R7)', () => {
     expect(h.saves.every((save) => !save.force)).toBe(true)
   })
 
-  // P9-R12: a removed workspace must not keep the app asking to save its files at the next quit.
+  // A removed workspace must not keep the app asking to save its files at the next quit.
   it('evict drops a removed workspace’s buffers, leaving the others alone', async () => {
     const h = await twoDirtyStores()
 

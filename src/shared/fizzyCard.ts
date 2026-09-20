@@ -2,10 +2,10 @@ import { decodeListLenient, firstNonEmptyLine, parseJsonObjectLenient } from './
 import { singleQuoted } from './shellQuoting.ts'
 
 /**
- * Port of `FizzyCardsReader`/`FizzyCardsParser`/`FizzyEnvelope` (survey §1, §2). Fizzy's failure
+ * Port of `FizzyCardsReader`/`FizzyCardsParser`/`FizzyEnvelope`. Fizzy's failure
  * model is not `gh`'s: a handled failure is `{"success": false, "error": {...}}` at **exit 0**, so
  * `ghCallFailureMessage`'s "non-zero exit means failure" premise does not transfer — the JSON is
- * always attempted first and branched on `success`, independent of exit status (§12 trap 1).
+ * always attempted first and branched on `success`, independent of exit status.
  *
  * Structurally typed against `CliResult`, same rule as `GhCliOutcome` — nothing here may import from
  * `src/main/` or `node:*`.
@@ -17,7 +17,7 @@ export interface FizzyCliOutcome {
   readonly timedOut: boolean
 }
 
-/** Port of `FizzyCard` (survey §2). Fizzy's response carries many more per-card keys; they're ignored. */
+/** Port of `FizzyCard`. Fizzy's response carries many more per-card keys; they're ignored. */
 export interface FizzyCard {
   readonly number: number
   readonly title: string
@@ -30,7 +30,7 @@ export type FizzyReadResult =
   | { readonly status: 'apiError'; readonly message: string }
   | { readonly status: 'unavailable'; readonly message: string }
 
-/** `fizzy card list --board <id>` (survey §1). Default `card list` returns the board's open cards only. */
+/** `fizzy card list --board <id>`. Default `card list` returns the board's open cards only. */
 export function fizzyCardListCommand(boardId: string, fizzy = 'fizzy'): string {
   return `${fizzy} card list --board ${singleQuoted(boardId)}`
 }
@@ -56,7 +56,7 @@ function decodeFizzyCard(raw: unknown): FizzyCard | null {
 type EnvelopeOutcome = { readonly kind: 'cards'; readonly cards: readonly FizzyCard[] } | { readonly kind: 'apiError'; readonly message: string } | null
 
 /**
- * Port of `FizzyCardsParser.parse` (survey §2). Leniency is per element, never for the container:
+ * Port of `FizzyCardsParser.parse`. Leniency is per element, never for the container:
  * one bad card is dropped and the rest survive; `data` that isn't an array at all fails the whole
  * envelope. `success` missing or wrong-typed is the one thing that means "never a Fizzy envelope"
  * at all — that's `null`, distinct from an `apiError`.
@@ -71,20 +71,18 @@ function decodeFizzyEnvelope(stdout: string): EnvelopeOutcome {
     if (rawData === undefined || rawData === null) return { kind: 'cards', cards: [] }
     if (!Array.isArray(rawData)) return null
     const decoded = decodeListLenient(rawData, decodeFizzyCard)
-    // P7-R36: a non-empty raw array where every element failed to decode is a broken contract,
+    // A non-empty raw array where every element failed to decode is a broken contract,
     // not an empty board — report malformed output, not `.cards([])`. Applied at the decode step
     // only; the `openCards` backstop's post-filter empty result must never trip this.
     if (decoded.total > 0 && decoded.values.length === 0) return null
     return { kind: 'cards', cards: decoded.values }
   }
 
-  // §12 trap 4: `success: false` is trustworthy even when `error` beside it isn't — a malformed
+  // `success: false` is trustworthy even when `error` beside it isn't — a malformed
   // `error` shape falls back to the generic message, it never collapses this branch to `null`.
   //
-  // P7-R37: this branch never reads `data`, even if it's present and malformed. The Swift decodes
-  // `data` unconditionally and a bad shape there fails the whole envelope regardless of `success` —
-  // this port deliberately does not replicate that: `success` is the JSON's own authoritative verdict
-  // (§12 trap 1), and Fizzy's own error message is more useful to the user than a generic "couldn't
+  // This branch never reads `data`, even if it's present and malformed: `success` is the JSON's
+  // own authoritative verdict, and Fizzy's error message is more useful than a generic "couldn't
   // read the cards" would be, even when whatever else rode along in the envelope is garbage.
   const error = envelope.error
   const message =
@@ -95,7 +93,7 @@ function decodeFizzyEnvelope(stdout: string): EnvelopeOutcome {
 }
 
 /**
- * Port of `FizzyCardsReader.read` (survey §1, §10). Launch failure and timeout are reader-level
+ * Port of `FizzyCardsReader.read`. Launch failure and timeout are reader-level
  * (before any parse is attempted); Fizzy's own error message and the generic fallback belong to the
  * parser above. A stdout that isn't a decodable envelope at all uses stderr's first non-blank line
  * when there is one, else the generic unparseable message.
@@ -113,7 +111,7 @@ export function decodeFizzyCardsResult(result: FizzyCliOutcome, timeoutMs: numbe
 }
 
 /**
- * `FizzyCardsReader.openCards` (survey §2) — a defensive backstop against `card list`'s default
+ * `FizzyCardsReader.openCards` — a defensive backstop against `card list`'s default
  * ever stopping to be open-cards-only, applied after a parser that is faithful and returns closed
  * cards too when Fizzy sends them. Kept separate from the parser so both are independently testable.
  */

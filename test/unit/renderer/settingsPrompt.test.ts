@@ -4,7 +4,7 @@ import type { PullRequestFilter } from '../../../src/shared/githubPullRequest.ts
 import type { IssueSource, WorkspaceCommand } from '../../../src/shared/workspace.ts'
 
 /**
- * Task 10a: the settings prompt's Commands section, driven through `openSettingsPrompt` directly —
+ * The settings prompt's Commands section, driven through `openSettingsPrompt` directly —
  * the same style `fileTreeMenu.test.ts` uses for `openContextMenu` — rather than through the whole
  * sidebar, since nothing here needs a workspace row.
  */
@@ -192,8 +192,7 @@ describe('settings prompt Commands section', () => {
     expect(document.querySelectorAll('.settings-prompt__command-delete')).toHaveLength(2)
   })
 
-  // P5-R55 (F7): Swift names each row in its accessibility label (`"Edit \(command.name)"`); the
-  // HTML `title` doubles as StewardX's tooltip and accessible name, so it carries the row's name.
+  // The HTML `title` doubles as the tooltip and the accessible name, so it carries the row's name.
   it('names its row in the Edit and Delete titles, not a static label', () => {
     open([
       { name: 'build', command: 'make build', shortcut: null },
@@ -206,7 +205,7 @@ describe('settings prompt Commands section', () => {
     expect(deleteTitles).toEqual(['Delete build', 'Delete test'])
   })
 
-  // Survey §3's quoted doc: an unparseable stored shortcut is ignored, not an error, on the read
+  // An unparseable stored shortcut is ignored, not an error, on the read
   // path. Only the editor's own validation rejects.
   it('ignores an unparseable stored shortcut on the read path instead of erroring', () => {
     open([{ name: 'build', command: 'make build', shortcut: 'not a shortcut!!' }])
@@ -417,8 +416,8 @@ describe('settings prompt Commands section', () => {
     ])
   })
 
-  // Fix round 1, F2. Swift's `canCommit` has the same guard, doc'd "a blank name or command is
-  // never a useful button". MUTATION: dropping the guard from `canCommitCommand` leaves this red
+  // A blank name or command is never a useful button. MUTATION: dropping the guard from
+  // `canCommitCommand` leaves this red
   // from the moment the editor opens — with an empty shortcut field, the state is already `empty`.
   it('keeps Save disabled until both name and command have real content', () => {
     open([])

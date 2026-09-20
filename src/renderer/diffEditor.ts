@@ -3,7 +3,7 @@ import { h, type View } from './dom.ts'
 import { bufferURI, editorOptions } from './editor.ts'
 import type { GitDiffText } from '../shared/gitDiff.ts'
 
-/** One diff on screen: which file, which side of the index, and the two full texts (Ruling P4-R1). */
+/** One diff on screen: which file, which side of the index, and the two full texts. */
 export interface DiffDisplay {
   readonly workspaceID: string
   /** Repo-root-relative, as the tab url carries it. Names the models, so it also picks the language. */
@@ -19,7 +19,7 @@ export interface DiffModels {
 }
 
 /**
- * The model key. `bufferURI` is Phase 3's per-workspace key verbatim — the query is the one part of
+ * The model key. `bufferURI` is the editor's per-workspace key verbatim — the query is the one part of
  * a `file:` URI that changes the key while leaving the file name (and so the language) intact — with
  * the side and the staged flag folded into the same query, so a file's two diffs and its editor
  * buffer are three different models rather than one Monaco refuses to create twice.
@@ -42,9 +42,9 @@ export class DiffModelStore {
   private key: string | null = null
 
   /**
-   * The models already on screen, with `diff`'s texts replaced in place — Steward's in-place
-   * `replaceCharacters` (`DiffPane.swift:219-220`), which is what keeps the scroll position across
-   * a reload. `null` when `diff` names a different file or side, which needs new models.
+   * The models already on screen, with `diff`'s texts replaced in place, which is what keeps the
+   * scroll position across a reload. `null` when `diff` names a different file or side, which
+   * needs new models.
    */
   reuse(diff: DiffDisplay): DiffModels | null {
     const models = this.models
@@ -90,9 +90,8 @@ export class DiffModelStore {
 }
 
 /**
- * The file editor's options plus the three this pane decides for itself. Folding is **on**, which
- * Steward could never enable (`NoLineFoldProvider`, README) — the crash it routed around is
- * CodeEditSourceEditor's, not Monaco's. `wordWrap` is the app-wide setting, not a per-diff one.
+ * The file editor's options plus the three this pane decides for itself. `wordWrap` is the
+ * app-wide setting, not a per-diff one.
  */
 export function diffEditorOptions(wordWrap: boolean): monaco.editor.IStandaloneDiffEditorConstructionOptions {
   return {
@@ -105,9 +104,8 @@ export function diffEditorOptions(wordWrap: boolean): monaco.editor.IStandaloneD
 }
 
 /**
- * The whole of what Steward spent `WordDiff`, `DiffHighlightProvider`, `DiffLineNumbers` and
- * `DiffGutterView` on: Monaco is handed the before and after texts and computes the diff, the
- * per-line numbering and the intra-line highlight itself. Nothing here parses a patch.
+ * Monaco is handed the before and after texts and computes the diff, the per-line numbering and
+ * the intra-line highlight itself. Nothing here parses a patch.
  */
 export class DiffEditorView implements View {
   readonly el: HTMLElement
@@ -137,7 +135,7 @@ export class DiffEditorView implements View {
     this.store.apply(diff, (models) => this.editor.setModel(models))
   }
 
-  /** View ▸ Word Wrap is app-wide and reaches the diff pane too (survey-diff §7). */
+  /** View ▸ Word Wrap is app-wide and reaches the diff pane too. */
   setWordWrap(wrap: boolean): void {
     this.editor.updateOptions({ wordWrap: wrap ? 'on' : 'off' })
     this.enableFolding()

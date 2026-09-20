@@ -15,7 +15,7 @@ import { DEFAULT_URL_WARNING, isValidDefaultURLSetting } from '../shared/browser
 /** Matches `sidebar.css`'s `.settings-prompt` rule, for the same reason `namePrompt.ts` holds its own. */
 const PROMPT_WIDTH_PX = 320
 /** A guess, used only to place the prompt before it exists to measure.
- * The Commands section (task 10a) can make the real box run to several times this — `max-height:
+ * The Commands section can make the real box run to several times this — `max-height:
  * 80vh; overflow-y: auto` in `sidebar.css` bounds how *tall* the box may grow, it does not move
  * it — so `openSettingsPrompt` re-clamps `top` against the element's real height once it is in the
  * DOM and this guess no longer matters. */
@@ -32,7 +32,7 @@ export interface SettingsPromptValues {
    * a config the sheet hasn't saved. */
   readonly autoPullOnActivate: boolean
   /** In display order. Trimmed and validated already — the editor is the only path that produces
-   * an entry, and it refuses to commit an invalid one (task 10a). */
+   * an entry, and it refuses to commit an invalid one. */
   readonly commands: readonly WorkspaceCommand[]
   readonly issuesEnabled: boolean
   readonly issueSource: IssueSource
@@ -70,8 +70,8 @@ export interface SettingsPromptOptions {
    */
   readonly showRemoteCommand: boolean
   /** The raw field text for both fields, plus the finished command list. Trimming and collapsing
-   * blank to null are the caller's, same division of labor as `namePrompt.ts` (survey-settings §6
-   * item 6). When the remote field is hidden, `remoteCommand` is `initial.remoteCommand` unchanged —
+   * blank to null are the caller's, same division of labor as `namePrompt.ts`. When the remote
+   * field is hidden, `remoteCommand` is `initial.remoteCommand` unchanged —
    * there is nothing to commit. */
   readonly onCommit: (values: SettingsPromptValues) => void
 }
@@ -129,7 +129,7 @@ function buildCommand(name: string, command: string, shortcut: string): Workspac
   return { name: name.trim(), command: command.trim(), shortcut: trimmedShortcut === '' ? null : trimmedShortcut }
 }
 
-/** Commands are keyed by position, not by id (task 10a): `target` is the index being replaced, or
+/** Commands are keyed by position, not by id: `target` is the index being replaced, or
  * `'add'` to append. Every other position keeps its slot. */
 function commitCommand(
   commands: readonly WorkspaceCommand[],

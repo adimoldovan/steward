@@ -311,9 +311,8 @@ describe('the document model', () => {
     store.dispose()
   })
 
-  // Steward could not hang its dirty flag off its editor's delegate: a formatter handling the
-  // mutation itself swallowed the callback, and a bare newline then never flipped the dot
-  // (survey-viewer §5). This is that exact keystroke, through the real Monaco model.
+  // A bare newline is the keystroke a delegate-based dirty flag misses, so it is checked through
+  // the real Monaco model.
   it('goes dirty when a bare newline is typed into the real Monaco model', async () => {
     const store = new DocumentStore('w1', createMonacoBuffer)
     const document = store.open('/root/a.txt')
@@ -439,7 +438,7 @@ describe('save', () => {
     store.dispose()
   })
 
-  // `FileDocument.isConflict` (survey §1) in all four shapes, driven end to end: the store chooses
+  // `FileDocument.isConflict` in all four shapes, driven end to end: the store chooses
   // what to send, the real rule decides, and the store applies the answer.
   describe('the conflict truth table', () => {
     it('writes when the disk still holds the baseline', async () => {
@@ -499,7 +498,7 @@ describe('save', () => {
     store.dispose()
   })
 
-  // Survey §1: `savedText = snapshot`, not `= text`. Advancing to the buffer as it stands after the
+  // `savedText = snapshot`, not `= text`. Advancing to the buffer as it stands after the
   // write would silently drop the edits typed while it was in flight.
   it('advances the baseline to the text that was written, so an edit typed during the save stays dirty', async () => {
     const store = await loaded()

@@ -44,8 +44,8 @@ interface FixtureShape {
 }
 
 /**
- * The sidebar cases Phase 1 covered — groups, nesting, an archived worktree, an ungrouped
- * workspace — with real directories underneath, because Phase 2 spawns a login shell in each.
+ * The sidebar cases — groups, nesting, an archived worktree, an ungrouped workspace — with real
+ * directories underneath, because each spawns a login shell.
  */
 const FIXTURE: readonly FixtureShape[] = [
   {
@@ -66,8 +66,8 @@ const FIXTURE: readonly FixtureShape[] = [
     group: 'Beta',
     archivedAt: null,
     plainWorktree: false,
-    // task 10b's own fixture commands: one on a plain shortcut, and one on ⇧⌘K, which used to also
-    // open the command palette (the task 9b defect the shortcut dispatcher's ⌘K fix closes).
+    // Fixture commands: one on a plain shortcut, and one on ⇧⌘K, which used to also open the
+    // command palette.
     commands: [
       { name: 'Print Shortcut Marker', command: 'echo SHORTCUT-MARKER', shortcut: 'cmd+shift+9' },
       { name: 'Print ShiftCmdK Marker', command: 'echo SHIFTCMDK-MARKER', shortcut: 'cmd+shift+k' },
@@ -243,7 +243,7 @@ export interface LaunchAppOptions {
    * needed by any spec that has to see `resolveClaudeCommand` actually augment the command line
    * (`claudeCommand.ts:32-34` only touches a base whose first token is exactly `claude`).
    *
-   * Ruling P6-R49: the stand-in is a zsh function, not a `PATH` entry. The panes spawn
+   * The stand-in is a zsh function, not a `PATH` entry. The panes spawn
    * `$SHELL -l -i`, and macOS's `/etc/zprofile` runs `path_helper`, which rebuilds `PATH` with
    * `/etc/paths` entries first and appends the inherited ones after — so a `claude` shim dropped
    * in `/usr/local/bin` or a Homebrew prefix would lose to a real `claude` already on one of those
@@ -399,7 +399,7 @@ export function hasExited(app: ElectronApplication): boolean {
 }
 
 /**
- * P9-R5: the process ended with code 0 and no signal. A node-pty exit that lands during teardown
+ * The process ended with code 0 and no signal. A node-pty exit that lands during teardown
  * ends it with SIGABRT, which `hasExited` alone would take for a quit.
  */
 export async function expectCleanExit(app: ElectronApplication): Promise<void> {

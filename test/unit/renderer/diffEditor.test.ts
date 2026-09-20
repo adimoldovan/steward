@@ -39,7 +39,7 @@ describe('the diff editor’s models', () => {
     expect(new Set(keys).size).toBe(keys.length)
   })
 
-  // Phase 3's rule: the workspace rides in the query, so two workspaces can hold the same path.
+  // The workspace rides in the query, so two workspaces can hold the same path.
   it('keys the same diff in two workspaces apart', () => {
     const here = diffModelURI(display(), 'original').toString()
     const there = diffModelURI(display({ workspaceID: 'w2' }), 'original').toString()
@@ -66,8 +66,8 @@ describe('the diff editor’s models', () => {
   })
 
   /**
-   * A reload of the diff already showing replaces the texts in the models it already has — Steward's
-   * in-place `replaceCharacters` — rather than building a second pair.
+   * A reload of the diff already showing replaces the texts in the models it already has, rather
+   * than building a second pair.
    */
   it('reuses the same two models when the source has not changed', () => {
     const store = new DiffModelStore()
@@ -177,7 +177,6 @@ describe('diffEditorOptions', () => {
     expect(diffEditorOptions(false).originalEditable).toBe(false)
   })
 
-  // The one thing Steward's diff pane had to give up and this one does not.
   it('turns folding on', () => {
     expect(diffEditorOptions(false).folding).toBe(true)
   })

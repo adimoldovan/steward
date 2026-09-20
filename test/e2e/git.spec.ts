@@ -88,7 +88,7 @@ test('the pane lists the staged, unstaged and untracked changes under the right 
       '  M fold.js',
       '  ? fresh.txt',
     ])
-    // The header the whole of Task 8 is for, on the repository the rows above came from.
+    // The branch header, on the repository the rows above came from.
     await expect(app.window.locator('.changed-files-branch__name')).toHaveText('main')
   } finally {
     await app.close()
@@ -96,7 +96,7 @@ test('the pane lists the staged, unstaged and untracked changes under the right 
 })
 
 /**
- * Ruling P4-R2: a diff is a tab keyed by a url, not a second mode of the file tab. The file is
+ * A diff is a tab keyed by a url, not a second mode of the file tab. The file is
  * pinned open first so the diff cannot merely have taken over the preview slot — both tabs have to
  * be on screen at once, under two different keys.
  */
@@ -120,7 +120,7 @@ test('clicking a changed row opens a diff tab beside, not instead of, the file�
 })
 
 /**
- * Two texts, not a patch (ruling P4-R1) — the thing that makes folding possible at all. Each side
+ * Two texts, not a patch — the thing that makes folding possible at all. Each side
  * carries markers the other has not got, so a diff drawn from one text twice cannot pass.
  */
 test('the diff editor shows the committed text on the left and the working tree on the right', async () => {
@@ -145,10 +145,8 @@ test('the diff editor shows the committed text on the left and the working tree 
 })
 
 /**
- * Phase 4's acceptance criterion. Steward disabled folding outright — stock CodeEditSourceEditor's
- * fold calculator crashes when the document grows mid-walk, so both its panes install
- * `NoLineFoldProvider` and hide the ribbon (README, "Known issues"). Monaco's own control, in the
- * gutter of a real window, is the only thing that can settle whether the rewrite gets it back.
+ * The fold control in the gutter of a real window — the only place folding in the diff pane can
+ * actually be settled.
  */
 test('the fold control appears in the diff gutter and collapses the function body', async () => {
   const app = await launchApp()

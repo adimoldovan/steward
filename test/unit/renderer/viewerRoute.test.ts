@@ -18,8 +18,8 @@ describe('route', () => {
     expect(route(null, 'file', text)).toEqual<Route>({ kind: 'empty' })
   })
 
-  // The whole reason Steward carries a `changeToken`: the stat runs again and its answer beats
-  // whatever the buffer still holds, so a deleted file cannot keep drawing its old contents.
+  // The stat runs again and its answer beats whatever the buffer still holds, so a deleted file
+  // cannot keep drawing its old contents.
   it('falls to empty when the live stat says the file is gone, whatever the document holds', () => {
     expect(route('/root/a.ts', 'missing', text)).toEqual<Route>({ kind: 'empty' })
     expect(route('/root/a.ts', 'missing', nonText('png'))).toEqual<Route>({ kind: 'empty' })

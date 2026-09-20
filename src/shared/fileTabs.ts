@@ -3,7 +3,7 @@ import { displayName, standardize } from './filePath.ts'
 
 /**
  * One open tab: a file path and whether it occupies the single reusable preview slot. Ported
- * from `FileTabs.Tab` (survey §2) with the diff and `specialTab` variants dropped. The Browser and
+ * from `FileTabs.Tab` with the diff and `specialTab` variants dropped. The Browser and
  * Pull Request views are never a `Tab`: they are a mode beside the tab set (`SpecialTab` in
  * `src/renderer/fileViewer.ts`).
  */
@@ -117,9 +117,8 @@ export function close(state: TabsState, url: string): TabsState {
  * shares the same base name — one level only, and never when the parent is the root or empty.
  */
 export function displayTitle(url: string, openURLs: readonly string[]): string {
-  // `DiffSource.title` (survey-diff §8): the file name plus which side, so a file's two diffs read
-  // as different tabs. The side is spelled the way the pane's own groups and Steward's empty-state
-  // message spell it. A diff never takes part in the parent-directory disambiguation below — the
+  // The file name plus which side, so a file's two diffs read as different tabs, spelled the way
+  // the pane's own groups spell it. A diff never takes part in the disambiguation below — the
   // suffix already tells it apart from the file tab for the same path.
   const ref = parseDiffTab(url)
   if (ref !== null) return `${displayName(ref.path)} (${ref.staged ? 'staged' : 'unstaged'})`

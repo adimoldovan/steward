@@ -2,12 +2,12 @@ import { decodeListLenient, ghCallFailureMessage, parseJsonArrayLenient } from '
 import type { GhCliOutcome, GithubReadResult } from './githubCliResult.ts'
 import { singleQuoted } from './shellQuoting.ts'
 
-/** `null` decodes cleanly (a ghost/deleted GitHub user emits `author: null`) — it is not a decode failure (survey §3, §9.6). */
+/** `null` decodes cleanly (a ghost/deleted GitHub user emits `author: null`) — it is not a decode failure. */
 export interface PullRequestAuthor {
   readonly login: string
 }
 
-/** Port of `GitHubPullRequest` (survey §3). `updatedAt` stays the raw ISO-8601 Zulu string — never parsed to a `Date` (survey §9.5). */
+/** Port of `GitHubPullRequest`. `updatedAt` stays the raw ISO-8601 Zulu string — never parsed to a `Date`. */
 export interface GitHubPullRequest {
   readonly number: number
   readonly title: string
@@ -30,9 +30,8 @@ function prListCommand(gh: string, search: string | null): string {
 }
 
 /**
- * Both fixed `@me` search terms go through `singleQuoted` like every other interpolated value
- * (P7-R21 overrides the Swift, which double-quoted them as trusted literals — for these two strings
- * both quotings reach `gh` as the same word).
+ * Both fixed `@me` search terms go through `singleQuoted` like every other interpolated value,
+ * so there is one quoting rule, not two.
  */
 export function involvedCommand(gh = 'gh'): string {
   return prListCommand(gh, singleQuoted('involves:@me'))
@@ -51,12 +50,12 @@ export function searchCommand(query: string, gh = 'gh'): string {
   return prListCommand(gh, singleQuoted(query))
 }
 
-/** `.all` → `allCommand`; `.mine` and the defensive `.noPullRequests` fallback → `involvedCommand` (survey §2). */
+/** `.all` → `allCommand`; `.mine` and the defensive `.noPullRequests` fallback → `involvedCommand`. */
 export function primaryCommand(filter: PullRequestFilter, gh = 'gh'): string {
   return filter === 'all' ? allCommand(gh) : involvedCommand(gh)
 }
 
-/** One array element. A present-but-malformed `author` fails the whole element — only the top-level object carries leniency (survey §3). */
+/** One array element. A present-but-malformed `author` fails the whole element — only the top-level object carries leniency. */
 export function decodeGitHubPullRequest(raw: unknown): GitHubPullRequest | null {
   if (typeof raw !== 'object' || raw === null) return null
   const value = raw as Record<string, unknown>
@@ -82,11 +81,11 @@ const PR_SILENT_STDERR_MESSAGE = 'No pull requests available for this workspace.
 const PR_UNPARSEABLE_MESSAGE = "Couldn't read the pull requests gh returned."
 
 /**
- * Port of `GitHubPullRequestsReader.fetch`'s single-query error branching (survey §7), with P7-R9's
- * divergence: when the array is non-empty but *every* element fails to decode, this reports
- * `unavailable` rather than an empty list. The Swift's plain leniency would make a GitHub schema
- * change look exactly like every PR having closed — the "no pull requests" vs "gh couldn't answer"
- * confusion P7-R11 exists to prevent. P7-R34 extends this same rule to the issues reader below.
+ * Port of `GitHubPullRequestsReader.fetch`'s single-query error branching, with one divergence:
+ * when the array is non-empty but *every* element fails to decode, this reports `unavailable`
+ * rather than an empty list. Plain leniency would make a GitHub schema change look exactly like
+ * every PR having closed — the "no pull requests" vs "gh couldn't answer" confusion
+ * this exists to prevent. The issues reader below follows the same rule.
  */
 export function decodeGitHubPullRequestsResult(result: GhCliOutcome, timeoutMs: number): GithubReadResult<readonly GitHubPullRequest[]> {
   const failure = ghCallFailureMessage(result, timeoutMs, PR_SILENT_STDERR_MESSAGE)
@@ -101,11 +100,11 @@ export function decodeGitHubPullRequestsResult(result: GhCliOutcome, timeoutMs: 
 }
 
 /**
- * Port of `GitHubPullRequestsReader.merge` (survey §6, P7-R25). Dedup keyed by `url`, first
+ * Port of `GitHubPullRequestsReader.merge`. Dedup keyed by `url`, first
  * occurrence wins — `primary` is concatenated first, so a PR in both lists keeps `primary`'s copy of
  * every field except `reviewRequested`, recomputed from the review set regardless of which copy won.
  * Sorted by `updatedAt` descending as a plain string compare (`gh` always emits the same fixed-width
- * Zulu ISO-8601 shape, so lexicographic order equals chronological order — survey §9.5), tie-broken
+ * Zulu ISO-8601 shape, so lexicographic order equals chronological order), tie-broken
  * by `number` descending, compared numerically (a batch edit can collide two PRs at the same second).
  */
 export function mergePullRequests(

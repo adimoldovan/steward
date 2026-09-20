@@ -1,14 +1,10 @@
 /**
- * The worktree mutation flows, ported from `Steward/Git/WorktreeCoordinator.swift`: creation (blank
- * / prompt / issue / PR / existing / plain), branch rename, the dirty-archive state machine,
- * permanent delete and the purge routing — together with the in-flight gates that guard them and the
- * error list they report through.
+ * The worktree mutation flows: creation (blank / prompt / issue / PR / existing / plain), branch
+ * rename, the dirty-archive state machine, permanent delete and the purge routing — with the
+ * in-flight gates that guard them and the error list they report through.
  *
- * Steward extracted this out of `WorkspaceListView` precisely because the flows were untestable
- * behind the view. This module keeps that split: it imports no DOM, no git, no Electron and no
- * `node:` module. Every effect — the git commands, the filesystem, the Claude sidecars, the session
- * teardown, the delete confirmation — arrives as an injected callback, so each gate, ladder and
- * error path is exercised without a browser and without git.
+ * Imports no DOM, no git, no Electron and no `node:` module. Every effect arrives as an injected
+ * callback.
  *
  * Two contracts the wiring has to hold:
  *
@@ -76,9 +72,9 @@ export type StoreOutcome = 'written' | 'refused' | 'failed'
 
 export interface WorktreeStore {
   /**
-   * The current list, or `null` when the config can't be read or parsed — Steward's `canMutate`,
-   * re-checked at action time rather than only when the sheet opened, so a config that went
-   * unparseable in the meantime is a quiet no-op instead of a spurious "couldn't add".
+   * The current list, or `null` when the config can't be read or parsed. Re-checked at action
+   * time, not only when the sheet opened, so a config that went unparseable in the meantime is a
+   * quiet no-op instead of a spurious "couldn't add".
    */
   read(): Promise<readonly Workspace[] | null>
   /**
@@ -120,10 +116,8 @@ export interface WorktreeFlowDeps {
   newID(): string
 
   /**
-   * Whether `path` holds a `.git`. Two callers, one question: the live repo stat that routes
-   * creation (never the cached detector, or the pre-detection window would let a plain worktree be
-   * created inside a real repo's folder), and the Existing tab's re-check that the directory is
-   * still a worktree rather than merely a folder.
+   * Whether `path` holds a `.git`. A live stat, never the cached detector: the pre-detection
+   * window would let a plain worktree be created inside a real repo's folder.
    */
   hasDotGit(path: string): Promise<boolean>
   /** Create `path` and its intermediate directories. Returns a message on failure, `null` on success. */
@@ -138,10 +132,8 @@ export interface WorktreeFlowDeps {
   resolvePath(path: string): string
 
   /**
-   * Whether a remote parent's worktrees can be created: `null` to proceed, otherwise the refusal to
-   * show. Composed by the wiring from `bridgeRoot` and `gitWorktree.ts`'s probe and messages — the
-   * classification and its wording are theirs; what lives here is that the check runs once per
-   * creation, before the body, and only for a remote parent.
+   * Whether a remote parent's worktrees can be created: `null` to proceed, otherwise the refusal
+   * to show. Runs once per creation, before the body, and only for a remote parent.
    */
   remoteBridgeRefusal(parentName: string, expandedPath: string, remote: string): Promise<string | null>
 
@@ -151,7 +143,7 @@ export interface WorktreeFlowDeps {
   evictPersistedState(id: string): void
   /** Pre-type the prompt, unsubmitted, into the worktree's Claude pane. */
   seedClaudeInput(workspace: Workspace, contents: string): void
-  /** The interactive permanent delete's confirmation, unsaved buffers included (P9-R12). The purge never calls it. */
+  /** The interactive permanent delete's confirmation, unsaved buffers included. The purge never calls it. */
   confirmPermanentDelete(id: string): Promise<boolean>
 
   /** One-time seed: never clobbers a live id the SessionStart hook recorded. */
@@ -462,14 +454,12 @@ export class WorktreeFlows {
   }
 
   /**
-   * Adopt a worktree that already exists on disk (the sheet's Existing tab): one made in a terminal,
-   * or one whose sidebar row was deleted while the worktree stayed. Nothing is created, so this is
-   * only the tail the other flows share — but it runs under the same gate, for the remote bridge
-   * check that lives there: a VM missing the symlink leaves an adopted worktree just as dead in its
-   * panes as a freshly created one.
+   * Adopt a worktree that already exists on disk (the sheet's Existing tab). Nothing is created,
+   * but it runs under the same gate for the remote bridge check: a VM missing the symlink leaves
+   * an adopted worktree just as dead in its panes as a freshly created one.
    *
-   * Two staleness checks nothing else needs, since the sheet can sit open for minutes over a list
-   * that was true when it loaded:
+   * Two staleness checks, since the sheet can sit open for minutes over a list that was true when
+   * it loaded:
    *
    * 1. A row already on that directory is **selected, not duplicated** — unarchived if it was
    *    archived, refused with a message if it belongs to some other parent. The lookup covers
@@ -479,14 +469,13 @@ export class WorktreeFlows {
    *    what it adds; this one takes it on trust, and a `git worktree remove` run in a terminal
    *    meanwhile would otherwise leave a row whose every pane is rooted at nothing.
    *
-   * **What makes check 1 more than check-then-act is that nothing between the lookup and the write
-   * awaits.** The in-flight gate cannot stand in for it: each window has its own flows object over
-   * one shared store. So the lookup and the insert live inside `mutate`'s synchronous `apply`, where
-   * no `await` is expressible, the `.git` stat is hoisted above it (its answer is about a fixed
-   * directory, so hoisting costs one stat on the already-has-a-row path and nothing else), and the
-   * path resolver is synchronous for the same reason. Put an `await` back in that gap and two
-   * windows get the same directory and two rows on it — two Claude panes cross-loading one cwd, and
-   * either row's purge `git worktree remove --force`-ing the other's folder.
+   * Check 1 is more than check-then-act only because nothing between the lookup and the write
+   * awaits; the in-flight gate cannot stand in for it, since each window has its own flows object
+   * over one shared store. The lookup and the insert therefore live inside `mutate`'s synchronous
+   * `apply`, the `.git` stat is hoisted above it, and the path resolver is synchronous. Put an
+   * `await` back in that gap and two windows get the same directory and two rows on it — two
+   * Claude panes cross-loading one cwd, and either row's purge `git worktree remove --force`-ing
+   * the other's folder.
    */
   async openExistingWorktree(worktree: ExistingWorktreeChoice, parent: Workspace): Promise<void> {
     const list = await this.deps.store.read()
@@ -561,10 +550,9 @@ export class WorktreeFlows {
   }
 
   /**
-   * Quick-create a plain worktree of a non-git workspace — the ⇧-click "+", mirroring the blank fast
-   * path a repo's "+" offers. A plain worktree touches nothing on disk, so a distinct sidebar label
-   * is the only collision to avoid; archived children count, so a fresh label cannot collide with
-   * one sitting in the archive and reappear once it is unarchived.
+   * Quick-create a plain worktree of a non-git workspace — the ⇧-click "+". Nothing is touched on
+   * disk, so a distinct sidebar label is the only collision to avoid; archived children count, so
+   * a fresh label cannot collide with one that reappears when it is unarchived.
    */
   async quickCreatePlainWorktree(parent: Workspace): Promise<void> {
     const list = await this.deps.store.read()
@@ -868,11 +856,6 @@ export class WorktreeFlows {
   /**
    * Dismiss the current dirty-archive confirmation and present the next queued one. Idempotent, so
    * both the button action and the dismissal may call it.
-   *
-   * Steward promotes the next item on the following runloop tick, because presenting a fresh SwiftUI
-   * alert inside the same dismissal transaction can be silently dropped. That is a SwiftUI
-   * workaround and does not port: an overlay unmounts and the next mounts in the same turn with no
-   * transaction to be dropped by, and deferring would only make the promotion harder to test.
    */
   advanceDirtyArchiveQueue(): void {
     this.confirming = null
@@ -894,10 +877,9 @@ export class WorktreeFlows {
    */
   async permanentlyDeleteWorktree(worktree: Workspace, force: boolean, suppressError = false): Promise<void> {
     if (this.removing.has(worktree.id)) return
-    // The gate is taken **before** the confirmation, where Steward takes it after: Steward's
-    // confirmation blocks the main thread, so its whole prologue is one uninterruptible turn, while
-    // an asynchronous dialog would otherwise let a second click open a second prompt for the same
-    // worktree. It costs the plain and orphan routes a spinner they don't need.
+    // Taken **before** the confirmation: the dialog is asynchronous, so a second click would
+    // otherwise open a second prompt for the same worktree. It costs the plain and orphan routes
+    // a spinner they don't need.
     this.removing.add(worktree.id)
     this.notify()
     try {
@@ -944,7 +926,7 @@ export class WorktreeFlows {
    * permanent delete and of the "already gone from disk" cleanup. The sidecar removal is a no-op for
    * a git-backed worktree, which has none; the shared transcript store is never touched.
    *
-   * The store write leads (Steward reclaims first): a sidecar dropped for an entry that then failed
+   * The store write leads: a sidecar dropped for an entry that then failed
    * to leave the config would bring the worktree back on a fresh conversation.
    */
   private async dropArchivedEntry(worktree: Workspace): Promise<void> {

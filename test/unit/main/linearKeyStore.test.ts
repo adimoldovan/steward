@@ -127,7 +127,7 @@ describe('linearKeyStore', () => {
     expect(await readLinearKey({ encryption, directory })).toEqual({ kind: 'notConfigured' })
   })
 
-  // P7-R40: a key saved by one build fails to decrypt in another, and must not look like "no key set".
+  // A key saved by one build fails to decrypt in another, and must not look like "no key set".
   it('reads denied when the key was encrypted by a different build', async () => {
     await saveLinearKey('lin_api_dev_build', { encryption: fakeSafeStorage('dev-build:'), directory })
     expect(await readLinearKey({ encryption: fakeSafeStorage('packaged-build:'), directory })).toEqual({ kind: 'denied' })

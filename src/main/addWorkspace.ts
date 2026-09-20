@@ -65,7 +65,7 @@ export function forFolder(path: string, home: string): Workspace {
  * the chosen row reaches the renderer, which owns the selection.
  *
  * No existence check on the picked path: `openDirectory` makes a missing path and a plain file
- * unpickable, which is why Steward's `addWorkspace()` has none either.
+ * unpickable.
  */
 export async function addWorkspace(
   dialog: Picker,
@@ -90,7 +90,7 @@ export async function addWorkspace(
   const paths = await Promise.all(current.workspaces.map((w) => resolved(expandTilde(w.path, home))))
   const matches = current.workspaces.filter((_w, index) => paths[index] === target)
 
-  // P5-R22: a folder that is already a workspace is never an error — the existing row is brought
+  // A folder that is already a workspace is never an error — the existing row is brought
   // back and selected instead, preferring a visible top-level one.
   const existing =
     matches.find((w) => !isArchived(w) && w.parentID === null) ?? matches.find((w) => !isArchived(w)) ?? matches[0]

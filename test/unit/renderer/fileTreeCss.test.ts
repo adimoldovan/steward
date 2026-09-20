@@ -14,7 +14,7 @@ function ruleFor(selector: string): string {
   return css.slice(index, css.indexOf('}', index) + 1)
 }
 
-// The brief's two exact, ported constants (survey `FileBrowserView.swift:422` and `:914`) live
+// The two exact, ported constants (`FileBrowserView.swift:422` and `:914`) live
 // only in this file — nothing in fileTree.ts holds them, so only this test would notice either
 // one drifting.
 describe('fileTree.css row metrics', () => {

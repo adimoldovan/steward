@@ -8,7 +8,7 @@ import { worktreeLabels } from '../shared/worktreeLabels.ts'
 import { pullRequestBadgeLabel, type WorktreePullRequest } from '../shared/worktreePullRequest.ts'
 
 /**
- * The row's work-status marker (survey §3, f-199): a small tinted glyph, not a name color — a third
+ * The row's work-status marker (f-199): a small tinted glyph, not a name color — a third
  * name color would collide with the running/attention channel `nameStyle` already owns. `null` for
  * no status, so `h`'s child filter drops it outright rather than rendering an empty node.
  */
@@ -81,9 +81,8 @@ export function groupHeaderRow(
   return basicView(el)
 }
 
-/** Port of `WorkspaceListView.swift:588-607`/`addWorktreeButton` (`:1902-1922`), survey-sheet-and-ui
- *  §9. `null` — not a disabled button — while the row can't host one (P5-R19): a disabled "+" would
- *  show an affordance Steward never shows. */
+/** `null` — not a disabled button — while the row can't host a worktree, so no affordance is
+ *  shown for one. */
 function addWorktreeControl(isGitRepo: boolean, onAddWorktree: ((shiftHeld: boolean) => void) | null, isCreating: boolean): HTMLElement | null {
   if (onAddWorktree === null) return null
   if (isCreating) return h('span', { class: 'sidebar-add-worktree-spinner', 'aria-hidden': 'true' })
@@ -97,9 +96,8 @@ function addWorktreeControl(isGitRepo: boolean, onAddWorktree: ((shiftHeld: bool
       type: 'button',
       'aria-label': 'Add worktree',
       title,
-      // Steward uses `.borderless` so the click hits only the button, not the enclosing selectable
-      // row; here that's `stopPropagation` (§4.5) — without it the click both adds a worktree and
-      // selects the row, reordering panes underneath the user.
+      // Without `stopPropagation` the click both adds a worktree and selects the row, reordering
+      // panes underneath the user.
       onClick: (event: Event) => {
         event.stopPropagation()
         onAddWorktree((event as MouseEvent).shiftKey)
@@ -111,13 +109,13 @@ function addWorktreeControl(isGitRepo: boolean, onAddWorktree: ((shiftHeld: bool
 
 export interface WorkspaceRowOptions {
   selected: boolean
-  /** Off entirely when reordering is refused (P5-R24); the handlers live on the list, not the row. */
+  /** Off entirely when reordering is refused; the handlers live on the list, not the row. */
   draggable: boolean
   isGitRepo: boolean
   style: NameStyle
   onSelect: () => void
   onContextMenu: (event: MouseEvent) => void
-  /** `shiftHeld` read from the click event, not stored (§4.3). `null` hides the button outright. */
+  /** `shiftHeld` read from the click event, not stored. `null` hides the button outright. */
   onAddWorktree: ((shiftHeld: boolean) => void) | null
   /** While true, a spinner takes the button's place — Steward swaps in a `ProgressView`, not a
    *  disabled button. */
@@ -165,7 +163,7 @@ export interface WorktreeRowOptions {
    *  lands, or when the cache holds no answer for this id (a plain worktree, one git couldn't read). */
   branch: string | null
   /** A flow is in flight for this worktree — its archive's dirty check, or a permanent delete.
-   *  A trailing spinner, matching the "+"'s: Steward swaps in a `ProgressView` the same way. */
+   *  A trailing spinner, matching the "+"'s. */
   busy: boolean
   /** This worktree's auto-pull state, or `null` for nothing to show. */
   autoPullStatus: AutoPullStatus | null
@@ -193,7 +191,7 @@ const APPROVAL_LABEL: Readonly<Record<PullRequestApproval, string>> = {
   ofViewersPullRequest: 'Your pull request is approved',
 }
 
-/** Badge XOR dot (survey-worktree-pr-ci §6.2): a settled PR's badge is the terminal fact about it. */
+/** Badge XOR dot: a settled PR's badge is the terminal fact about it. */
 function pullRequestIndicator(pullRequest: WorktreePullRequest, ciStatus: WorktreeCIStatus | null): HTMLElement | null {
   const badge = pullRequestBadgeLabel(pullRequest.state)
   if (badge !== null) {

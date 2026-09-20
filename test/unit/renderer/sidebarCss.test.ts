@@ -40,7 +40,7 @@ describe('sidebar.css archived modal actions', () => {
   })
 })
 
-// Task 9b: the sidebar row's "+" and its in-flight spinner (`sidebarRows.ts`), and the worktree
+// The sidebar row's "+" and its in-flight spinner (`sidebarRows.ts`), and the worktree
 // error alert's window-wide backdrop (`sidebar.ts`) — new classes that would otherwise exist only
 // in the markup, with nothing in the stylesheet actually rendering them.
 /**
@@ -84,7 +84,7 @@ describe('sidebar.css worktree creation classes', () => {
     },
   )
 
-  // MIN-3: the dedup moved `margin-left: auto` out of the shared ring rule, and deleting the rule it
+  // The dedup moved `margin-left: auto` out of the shared ring rule, and deleting the rule it
   // moved into left the suite green — the `it.each` above asserts the animation and nothing else, so
   // both sidebar spinners would jump off the trailing edge unnoticed. The two that replace a control
   // at the row's trailing edge keep it; the archived row's, whose own flex layout places it, must
@@ -114,7 +114,7 @@ describe('sidebar.css worktree creation classes', () => {
     expect(block).toContain('inset: 0')
   })
 
-  // MIN-9: 1300 is above every other overlay in the app (menus/prompts 1000, the archived modal
+  // 1300 is above every other overlay in the app (menus/prompts 1000, the archived modal
   // 1100, both sheets 1200) — a window-wide modal must not paint under one that's already open.
   it('stacks the worktree-error alert above every other overlay', () => {
     const idx = css.indexOf('.sidebar-alert-backdrop {')

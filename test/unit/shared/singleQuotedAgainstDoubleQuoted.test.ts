@@ -6,13 +6,11 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { singleQuoted } from '../../../src/shared/shellQuoting.ts'
 
 /**
- * P7-R21: `singleQuoted` is the one quoting rule the port uses everywhere, replacing the Swift's
- * two — `singleQuoted` for user text, plain double-quoting (`GitHubPullRequestsReader
- * .involvedCommand` / `.reviewRequestedCommand`) for its two fixed `--search` literals. Proves,
- * by differential comparison against a real `/bin/sh`, that the two rules mostly agree (which is
- * why the double-quoted one reads as safe in the Swift) but diverge on a real, named set of
- * inputs (which is why the port drops it). `test/` is outside the one-spawn-site check that
- * guards `src/`; this never touches `gh`, `fizzy`, or `src/main/cli.ts`.
+ * `singleQuoted` is the one quoting rule used everywhere, rather than single-quoting user text
+ * and double-quoting fixed literals. Proves, by differential comparison against a real
+ * `/bin/sh`, that the two rules mostly agree but diverge on a real, named set of inputs — which
+ * is why there is only one. `test/` is outside the one-spawn-site check that guards `src/`; this
+ * never touches `gh`, `fizzy`, or `src/main/cli.ts`.
  */
 
 const METACHARACTERS = [

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { decodeFizzyCardsResult, fizzyCardListCommand, openCards, type FizzyCard, type FizzyCliOutcome } from '../../../src/shared/fizzyCard.ts'
 
-/** Port of `FizzyCardsParserTests` and the command-building half of `FizzyCardsReaderTests` (survey §1, §2, §11, §12). */
+/** Port of `FizzyCardsParserTests` and the command-building half of `FizzyCardsReaderTests`. */
 
 function outcome(overrides: Partial<FizzyCliOutcome> = {}): FizzyCliOutcome {
   return { status: 0, stdout: '', stderr: '', timedOut: false, ...overrides }
@@ -67,7 +67,7 @@ describe('decodeFizzyCardsResult', () => {
     expect(decodeFizzyCardsResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({ status: 'apiError', message: 'Fizzy returned an error.' })
   })
 
-  it('§12 trap 4: a malformed error shape on success:false still yields apiError with the generic fallback, not malformed output', () => {
+  it('a malformed error shape on success:false still yields apiError with the generic fallback, not malformed output', () => {
     const stdout = JSON.stringify({ success: false, error: 'boom' })
     expect(decodeFizzyCardsResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({ status: 'apiError', message: 'Fizzy returned an error.' })
   })
@@ -100,7 +100,7 @@ describe('decodeFizzyCardsResult', () => {
     })
   })
 
-  it('P7-R36: a non-empty card array where every element fails to decode is malformed output, not an empty list', () => {
+  it('a non-empty card array where every element fails to decode is malformed output, not an empty list', () => {
     const stdout = envelope([{ number: 5, title: 'No url', closed: false }])
     expect(decodeFizzyCardsResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({
       status: 'unavailable',
@@ -134,12 +134,12 @@ describe('decodeFizzyCardsResult', () => {
     })
   })
 
-  it('§12 trap 1: a non-zero exit code with a good success:true envelope still decodes the cards', () => {
+  it('a non-zero exit code with a good success:true envelope still decodes the cards', () => {
     const stdout = envelope([GOOD_CARD])
     expect(decodeFizzyCardsResult(outcome({ status: 1, stdout }), TIMEOUT_MS)).toEqual({ status: 'ok', cards: [GOOD_CARD] })
   })
 
-  it('§12 trap 1: a non-zero exit code with a success:false envelope still reports the apiError, not a generic exit-code failure', () => {
+  it('a non-zero exit code with a success:false envelope still reports the apiError, not a generic exit-code failure', () => {
     const stdout = JSON.stringify({ success: false, error: { message: 'not authenticated' } })
     expect(decodeFizzyCardsResult(outcome({ status: 1, stdout }), TIMEOUT_MS)).toEqual({ status: 'apiError', message: 'not authenticated' })
   })
@@ -159,7 +159,7 @@ describe('decodeFizzyCardsResult', () => {
     })
   })
 
-  it("P7-R37: success:false never reads data — Fizzy's own message wins even when data alongside it is malformed", () => {
+  it("success:false never reads data — Fizzy's own message wins even when data alongside it is malformed", () => {
     const stdout = JSON.stringify({ success: false, error: { message: 'nope' }, data: { not: 'an array' } })
     expect(decodeFizzyCardsResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({ status: 'apiError', message: 'nope' })
   })
@@ -168,7 +168,7 @@ describe('decodeFizzyCardsResult', () => {
 describe('decodeFizzyCard — every field guard is pinned individually, not just by a missing url', () => {
   // Each row breaks exactly one field of an otherwise-valid card. A row sits next to a good card in
   // the same envelope so the bad one being dropped is what's asserted — a row alone in its own
-  // envelope would trip P7-R36 (all-elements-failed) instead of pinning the field guard.
+  // envelope would trip the all-elements-failed rule instead of pinning the field guard.
   const rows: ReadonlyArray<[string, Record<string, unknown>]> = [
     ['number missing', { ...GOOD_CARD, number: undefined }],
     ['number wrong-typed', { ...GOOD_CARD, number: 'thirty-seven' }],
@@ -192,7 +192,7 @@ describe('openCards', () => {
     expect(openCards([GOOD_CARD as FizzyCard, CLOSED_CARD as FizzyCard])).toEqual([GOOD_CARD])
   })
 
-  it('an all-closed list filters to empty — a real "no open cards" result, distinct from P7-R36\'s all-decode-failed case', () => {
+  it('an all-closed list filters to empty — a real "no open cards" result, distinct from the all-decode-failed case', () => {
     expect(openCards([CLOSED_CARD as FizzyCard])).toEqual([])
   })
 })

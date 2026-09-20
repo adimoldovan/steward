@@ -21,9 +21,9 @@ import type { Workspace } from '../shared/workspace.ts'
 export const DEBOUNCE_MS = 150
 
 export interface ChangedFilesOptions {
-  /** The renderer names a path and a side; Task 7 wires the main process's diff opener to this. */
+  /** The renderer names a path and a side; the main process's diff opener is wired to this. */
   readonly onOpenDiff: (path: string, staged: boolean) => void
-  /** "Open Source" — not a git call, opens the row's own file in the viewer (survey §5). */
+  /** "Open Source" — not a git call, opens the row's own file in the viewer. */
   readonly onOpenSource: (path: string) => void
 }
 
@@ -91,7 +91,7 @@ function branchTooltip(name: string, ahead: number, behind: number): string {
 }
 
 /**
- * `ChangedFilesView.swift`'s `discardMessage(for:)`, verbatim (survey §5) — the one that warns a
+ * `ChangedFilesView.swift`'s `discardMessage(for:)`, verbatim — the one that warns a
  * staged discard also drops any separate unstaged half is load-bearing: `restore --source=HEAD
  * --staged --worktree` reverts the whole file, not just the staged half.
  */
@@ -125,14 +125,14 @@ function discardConfirmAlert(
 }
 
 /**
- * The changed-files pane below the file tree (survey-status.md §4, §6, §7): a Staged and an Unstaged
+ * The changed-files pane below the file tree: a Staged and an Unstaged
  * section, each shown only when non-empty and independently collapsible with the count in the header
  * text, refreshed on `files:changed` — debounced 150ms after the first, undebounced read for a
- * workspace. Leaves an empty slot at the top for Task 8's branch header.
+ * workspace. Leaves an empty slot at the top for the branch header.
  *
- * Also the write side (#64, survey §5): stage/unstage run on click, discard confirms first. Every
+ * Also the write side: stage/unstage run on click, discard confirms first. Every
  * write is serialised on the main process's single `gitQueue`; this view's own job after a write
- * lands is only to re-read status explicitly (survey §6) — the watcher usually fires too, but not
+ * lands is only to re-read status explicitly — the watcher usually fires too, but not
  * when the repository root sits above the watched workspace root.
  */
 export class ChangedFilesView implements View {
@@ -287,7 +287,7 @@ export class ChangedFilesView implements View {
   }
 
   /**
-   * The branch header above the changed-files list (survey-branch.md §2a). Absent entirely for
+   * The branch header above the changed-files list. Absent entirely for
    * `.unknown` — including whenever the status read itself failed, since a failed read always
    * carries `.unknown` too, checked here explicitly so a failure can never draw as a branch. The
    * right-click menu attaches only for a named branch, never a detached HEAD. The ahead/behind
@@ -435,7 +435,7 @@ export class ChangedFilesView implements View {
         'data-staged': String(staged),
         title: status.originalPath !== null ? `${status.originalPath} → ${status.path}` : status.path,
         onClick: dim ? null : () => this.callbacks.onOpenDiff(status.path, staged),
-        // The whole menu is attached only for a valid UTF-8 path (survey §5) — not merely disabled,
+        // The whole menu is attached only for a valid UTF-8 path — not merely disabled,
         // absent — even for an otherwise-dim untracked-directory row (stage/discard still apply to it).
         onContextmenu: status.pathIsValid ? onlyMouse((event) => this.showContextMenu(event, status, staged)) : null,
       },
@@ -525,7 +525,7 @@ export class ChangedFilesView implements View {
       this.render()
       return
     }
-    // Explicit refresh (survey §6): don't rely solely on the watcher, which can't see the write
+    // Explicit refresh: don't rely solely on the watcher, which can't see the write
     // when the repository root sits above the watched workspace root.
     if (id === this.workspaceID) this.startRead(id)
   }

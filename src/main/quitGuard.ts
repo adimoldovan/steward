@@ -11,7 +11,7 @@ import {
   type UnsavedAction,
 } from './unsavedPrompt.ts'
 
-/** P9-R7: how long main waits for the renderer to list its unsaved buffers. */
+/** How long main waits for the renderer to list its unsaved buffers. */
 export const RENDERER_ANSWER_MS = 5_000
 
 export const REPLY_CHANNEL = 'lifecycle:reply'
@@ -53,7 +53,7 @@ export interface UnsavedDeps {
   ask: Ask
 }
 
-/** P9-R6/R7: unsaved buffers only. A renderer that cannot answer gets an anyway prompt, Cancel the default. */
+/** Unsaved buffers only. A renderer that cannot answer gets an anyway prompt, Cancel the default. */
 export async function confirmUnsaved(deps: UnsavedDeps, purpose: GuardPurpose): Promise<boolean> {
   const dirty = await deps.dirtyDocuments()
   if (dirty === null) {
@@ -118,7 +118,7 @@ export class QuitGuard {
 
   constructor(private readonly deps: QuitGuardDeps) {}
 
-  /** P9-R3: the quit is going ahead, from the approval onwards. The launch restore stops on it. */
+  /** The quit is going ahead, from the approval onwards. The launch restore stops on it. */
   get isQuitting(): boolean {
     return this.quitting
   }
@@ -137,14 +137,14 @@ export class QuitGuard {
     })
   }
 
-  /** P9-R8. `app.relaunch()` cannot be taken back, so it is called only once the quit is approved. */
+  /** `app.relaunch()` cannot be taken back, so it is called only once the quit is approved. */
   restart(): void {
     if (guardGate.isBusy) return
     this.relaunchPending = true
     this.deps.quit()
   }
 
-  /** On macOS a closed window drops the renderer and its buffers while the app runs on (P9-R6). */
+  /** On macOS a closed window drops the renderer and its buffers while the app runs on. */
   onWindowClose(event: Preventable, window: { close(): void }): void {
     if (this.quitApproved || this.closeApproved.has(window)) return
     event.preventDefault()
@@ -157,7 +157,7 @@ export class QuitGuard {
   private check(purpose: GuardPurpose, window: object | undefined, approved: () => Promise<void>): Promise<void> {
     if (guardGate.isBusy) {
       // This quit is refused outright, and Electron raises `before-quit` a turn after `restart()`
-      // asks for it — so a Restart that lands in a busy gap must not wait for the next quit (P9-R8).
+      // asks for it — so a Restart that lands in a busy gap must not wait for the next quit.
       if (purpose === 'quit') this.relaunchPending = false
       return Promise.resolve()
     }
@@ -183,7 +183,7 @@ interface QuitEvents {
 }
 
 /**
- * P9-R5: the drain belongs to `before-quit`. A pty killed in `will-quit` can deliver its exit while
+ * The drain belongs to `before-quit`. A pty killed in `will-quit` can deliver its exit while
  * Node tears down, which aborts the app — so no `will-quit` handler is registered at all, and this
  * function is the only place either event name appears.
  */
@@ -206,7 +206,7 @@ interface RendererContents {
 }
 
 /**
- * Main asks, the renderer answers (P9-R7). Electron has no invoke from main to a renderer, so a
+ * Main asks, the renderer answers. Electron has no invoke from main to a renderer, so a
  * request is a send with an id, and the answer comes back on `lifecycle:reply` from the same
  * `webContents`.
  */

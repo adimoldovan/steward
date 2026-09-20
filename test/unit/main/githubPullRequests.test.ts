@@ -43,7 +43,7 @@ const NEW = { number: 2, title: 'new', url: 'https://x/2', author: null, isDraft
 /**
  * The thin reader half of `GitHubPullRequestsReader`. Per-query command/parse/merge logic is pinned
  * in `test/shared/githubPullRequest.test.ts`; this checks the reader's own job — firing both queries
- * concurrently, picking the primary command by filter, and P7-R33's silent swallow of a
+ * concurrently, picking the primary command by filter, and the silent swallow of a
  * review-requested failure.
  */
 describe('readGitHubPullRequests', () => {
@@ -92,9 +92,9 @@ describe('readGitHubPullRequests', () => {
     await result
   })
 
-  // P7-R33: a failed review-requested query is swallowed to [] — the primary's PRs still come back,
+  // A failed review-requested query is swallowed to [] — the primary's PRs still come back,
   // correct and untagged, with no error surfaced for the second query's own failure.
-  it('P7-R33: swallows a review-requested-query failure, still returning the primary PRs untagged', async () => {
+  it('swallows a review-requested-query failure, still returning the primary PRs untagged', async () => {
     const { spawn, children } = fakeSpawn()
     const result = readGitHubPullRequests(CWD, 'all', 'gh', { spawn })
     await settle()
@@ -106,7 +106,7 @@ describe('readGitHubPullRequests', () => {
     expect(await result).toEqual({ status: 'ok', value: [{ ...OLD, reviewRequested: false }] })
   })
 
-  // P7-R11 / P7-R9: only the primary query's failure reaches the caller as `unavailable` — never
+  // Only the primary query's failure reaches the caller as `unavailable` — never
   // renderable as "no open pull requests".
   it('reports unavailable when the primary query itself fails, regardless of the review-requested query', async () => {
     const { spawn, children } = fakeSpawn()
@@ -148,7 +148,7 @@ describe('searchGitHubPullRequests', () => {
     return calls[0]!.args[3]!
   }
 
-  it('P7-R21: hands gh a hostile query as exactly one --search argument', async () => {
+  it('hands gh a hostile query as exactly one --search argument', async () => {
     const argv = argvOf(await commandLine(CWD, null))
     expect(argv).toEqual(['pr', 'list', '--state', 'open', '--search', HOSTILE, '--json', 'number,title,url,author,isDraft,updatedAt', '--limit', '100'])
   })

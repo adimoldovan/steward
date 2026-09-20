@@ -20,9 +20,9 @@ async function exists(path: string): Promise<boolean> {
 }
 
 /**
- * `FileOperations.swift:80-99`. Refuses a `directory` the workspace `root` doesn't contain
- * (ruling P5-R66), then an explicit existence pre-check for a friendlier message, then the write
- * itself — which also refuses to clobber. A folder is created **non-recursively** (survey §8.6): a
+ * `FileOperations.swift:80-99`. Refuses a `directory` the workspace `root` doesn't contain, then
+ * an explicit existence pre-check for a friendlier message, then the write
+ * itself — which also refuses to clobber. A folder is created **non-recursively**: a
  * `directory` that doesn't exist yet fails rather than having its missing parents silently created.
  */
 export async function createEntry(root: string, directory: string, kind: CreateKind, name: string): Promise<CreateOutcome> {
@@ -82,9 +82,9 @@ export async function renameEntry(root: string, path: string, newName: string): 
 
 /**
  * `FileOperations.swift:143-164`. A move only ever changes the parent, so there is no name to
- * validate — the guards here are about *where* it lands. Checked in Swift's order: a drop back onto
+ * validate — the guards here are about *where* it lands. In order: a drop back onto
  * the entry's own current folder is `unchanged` before anything else is checked (so it never reads
- * as a self-drop error); then containment (P5-R66), then the self-or-descendant guard
+ * as a self-drop error); then containment, then the self-or-descendant guard
  * (`isWithin(directory, source)` — is the destination inside the thing being moved), then a name
  * collision at the destination.
  */

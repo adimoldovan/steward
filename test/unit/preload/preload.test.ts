@@ -3,7 +3,7 @@ import type { StewardXApi } from '../../../src/preload/preload.ts'
 import type { GitFileStatus } from '../../../src/shared/gitStatus.ts'
 
 /**
- * MINOR-10 (task 5b): `test/` had `main/`, `renderer/` and `shared/` but no `preload/`, so every
+ * MINOR-10: `test/` had `main/`, `renderer/` and `shared/` but no `preload/`, so every
  * IPC channel name in `src/preload/preload.ts` was unpinned — renaming one ships a dead bridge
  * that nothing notices until someone clicks it. This never touches a real Electron runtime:
  * `contextBridge`/`ipcRenderer` are stand-ins, the same shape `ipc.test.ts` uses for `ipcMain`.
@@ -214,7 +214,7 @@ it.each(sendCases)('%s sends %s', (_name, channel, call) => {
 })
 
 /**
- * Every `ipcRenderer.on` registration in `preload.ts`. Two were missing until fix round 2, and
+ * Every `ipcRenderer.on` registration in `preload.ts`. Two were once missing, and
  * `worktrees.onStateChanged` was the expensive one: breaking both halves of `'worktrees:state'` left
  * the whole suite green while the renderer received no worktree-flow push at all — no row spinner,
  * no dirty-archive confirmation, no flow error, no archived-modal `removingIDs`. Main pins its half
@@ -252,7 +252,7 @@ it.each(onCases)('%s subscribes on %s and unsubscribes the same listener from th
 })
 
 /**
- * P6-R43's guard for this file: a bridge member that is in no table is untested, and this is how the
+ * The guard for this file: a bridge member that is in no table is untested, and this is how the
  * `worktrees.*` surface got shipped unpinned twice — once for `invoke`/`send`, once for `on`. Rather
  * than trusting the next reader to notice, the tables are checked against the live bridge.
  *
@@ -305,7 +305,7 @@ it("menu.on forwards its caller's channel and coerces a missing checked payload 
   expect(removed).toEqual([{ channel: 'menu:toggleWordWrap', listener }])
 })
 
-describe('lifecycle (P9-R7)', () => {
+describe('lifecycle', () => {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
   it('answers a dirty-documents request on lifecycle:reply, with the request id', async () => {

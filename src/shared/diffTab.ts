@@ -1,10 +1,8 @@
 /**
- * A diff tab's url. `FileTabs` keys every tab by a string, and Steward's `FileTabs.Content` made a
- * diff a second case of that key so a file's staged diff, its unstaged diff, and the file itself
- * are three distinct tabs (survey-diff §8). StewardX has no enum in the key, so the two fields ride
- * in the string instead.
+ * A diff tab's url. `FileTabs` keys every tab by a string, so the path and the side ride in the
+ * string: a file's staged diff, its unstaged diff, and the file itself are three distinct tabs.
  *
- * Ruling P4-R14: only the path and the side. A serialized `GitFileStatus` would go stale the moment
+ * Only the path and the side. A serialized `GitFileStatus` would go stale the moment
  * the reader stages or unstages, and a stale `originalPath` reads the wrong blob — so the status is
  * looked up again from a fresh `git status` on every load.
  */

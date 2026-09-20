@@ -17,7 +17,7 @@ export interface BuildSidebarItemsInput {
 }
 
 /**
- * Ported from `WorkspaceListView.sidebarItems` (survey §4): the active filter runs first,
+ * Ported from `WorkspaceListView.sidebarItems`: the active filter runs first,
  * grouping runs on the filtered roots, and a collapsed group still shows the row holding the
  * selection.
  */

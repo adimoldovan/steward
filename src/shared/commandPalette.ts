@@ -2,9 +2,8 @@ import { NATURAL_SORT } from './naturalSort.ts'
 import type { WorkspaceCommand } from './workspace.ts'
 
 /**
- * Port of `PaletteFileMatch` (`CommandPaletteMatcher.swift:6-9`). No `URL` type in StewardX — the
- * only thing Swift reads off `url` is `lastPathComponent`, derived here from `relativePath`'s
- * last `/` segment. `path` is the absolute path the palette row opens.
+ * One palette file row. `name` is `relativePath`'s last `/` segment; `path` is the absolute path
+ * the row opens.
  */
 export interface PaletteFileMatch {
   path: string

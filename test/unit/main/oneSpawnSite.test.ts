@@ -3,11 +3,11 @@ import { join, relative, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
- * P7-R1 — the one-spawn-site check. `gh` and `fizzy` run from exactly one module, `src/main/cli.ts`,
+ * The one-spawn-site check. `gh` and `fizzy` run from exactly one module, `src/main/cli.ts`,
  * because that is where the remote-workspace decision is made. An unprefixed `gh` call from a remote
  * workspace queries the *personal* repo's API with the *work* token, which is the account mixing
- * remote workspaces exist to prevent — so the rule is held by construction rather than by every one
- * of sixteen later tasks remembering it.
+ * remote workspaces exist to prevent — so the rule is held by construction rather than by every
+ * later change remembering it.
  *
  * It is enforced in three halves, because each alone has a hole the next one covers:
  *
@@ -18,23 +18,20 @@ import { describe, expect, it } from 'vitest'
  * 3. Only the modules named below may **hold a `Spawn`-typed value**. A module handed an injected
  *    spawn function imports nothing and so passes both other rules while calling `gh` directly —
  *    and `remoteBridgeProbe` has exactly that signature today, benign only because it forwards to
- *    `runCli`. It is the signature sixteen later tasks will copy.
+ *    `runCli`.
  *
- * The *command builders* later tasks write (`gh pr list --json …` and the like) are pure functions
- * that name both tools freely. That is the point: naming a tool is not spawning it, and the check
- * distinguishes the two by looking only at modules that can spawn.
+ * The *command builders* (`gh pr list --json …` and the like) are pure functions that name both
+ * tools freely: naming a tool is not spawning it, and the check distinguishes the two by looking
+ * only at modules that can spawn.
  *
- * Proven by violation, once per rule: a throwaway `src/main/violator.ts` importing
- * `node:child_process` reddened rule 1, the bare `child_process` spelling reddened it again after
- * the regex was widened, allowlisting that same file reddened rule 2, and a module taking a
- * `spawnFn: Spawn` parameter reddened rule 3. All were removed.
+ * Each rule has been proven by violation: introduced, seen red, then removed.
  */
 
 const SOURCE_ROOT = join(import.meta.dirname, '..', '..', '..', 'src')
 
 /** Each module allowed to reach `child_process`, with the reason it is allowed to. */
 const ALLOWED_SPAWNERS = new Map([
-  ['main/cli.ts', 'the one `gh`/`fizzy` spawn site (P7-R1)'],
+  ['main/cli.ts', 'the one `gh`/`fizzy` spawn site'],
   ['main/git.ts', '`runGit` — `/usr/bin/git` as plain argv, never a shell'],
   ['main/externalApps.ts', 'the GUI bridges: VS Code and iTerm'],
   ['main/fileEnumerator.ts', "the palette's `rg`/`git ls-files` scanners"],
@@ -97,7 +94,7 @@ async function shippedSources(): Promise<Array<{ module: string; text: string }>
   )
 }
 
-describe('one spawn site for gh and fizzy (P7-R1)', () => {
+describe('one spawn site for gh and fizzy', () => {
   it('finds the source tree it is meant to be guarding', async () => {
     const sources = await shippedSources()
     expect(sources.length).toBeGreaterThan(40)

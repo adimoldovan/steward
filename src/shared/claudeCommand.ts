@@ -24,7 +24,7 @@ const RESUME_FLAGS = new Set(['--continue', '-c', '--resume', '-r', '--session-i
 
 /**
  * The command the claude pane should launch. Ported from
- * `Steward/Terminal/ClaudeSessionStore.swift:114-141` (survey §3). Only ever augments a bare
+ * `Steward/Terminal/ClaudeSessionStore.swift:114-141`. Only ever augments a bare
  * `claude` invocation: the first token must be exactly `claude` and it must not already carry a
  * session/resume flag, so a user's own wrapper or pinned command is returned verbatim.
  *

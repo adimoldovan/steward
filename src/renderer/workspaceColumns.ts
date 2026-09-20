@@ -11,9 +11,7 @@ import type { Workspace } from '../shared/workspace.ts'
 
 /**
  * The three columns right of the sidebar, as minimum widths and weights: terminals 360/2,
- * viewer 240/2, tree 180/1. Steward's own order (`WorkspaceView.swift:472-491`) is the mirror of
- * this one — tree, viewer, terminals — and the weights are its: 1/(1+2+2) for the tree, then
- * 2/(2+2) for the viewer.
+ * viewer 240/2, tree 180/1 — 1/(1+2+2) for the tree, then 2/(2+2) for the viewer.
  *
  * Both stored ratios still mean what they say — the tree's share of the window, the viewer's share
  * of what is left — but both columns now sit on the *end* side of their splitter, whose own ratio
@@ -46,7 +44,7 @@ export const DEFAULT_REMOTE_LISTS_RATIO = 2 / 3
 /** What the outer split's left-hand side has to hold: the inner split at both its minimums. */
 const MIN_TERMINALS_AND_VIEWER_PX = MIN_TERMINALS_PX + DIVIDER_PX + MIN_VIEWER_PX
 
-/** The terminals column, which this view only mounts and switches. Phase 2's `WorkspacePanesView`. */
+/** The terminals column, which this view only mounts and switches (`WorkspacePanesView`). */
 export interface TerminalsColumn extends View {
   show(workspace: Workspace | null): void
 }
@@ -55,7 +53,7 @@ export interface WorkspaceColumnsOptions {
   readonly terminals: TerminalsColumn
   /** Passed straight to the viewer, minus `onTabsChanged`, which this view supplies to persist tabs. */
   readonly viewer: Omit<FileViewerOptions, 'onTabsChanged'>
-  /** Shared with the sidebar's own git badge (ruling P4-R7) — one `workspaces:gitRepos()` read, not two. */
+  /** Shared with the sidebar's own git badge — one `workspaces:gitRepos()` read, not two. */
   readonly gitRepos: GitRepoIDStore
   /** A refusal from a remote-list pane's Open in New Worktree — the sidebar's own alert shows it. */
   readonly onWorktreeRefusal?: (message: string) => void
@@ -63,13 +61,13 @@ export interface WorkspaceColumnsOptions {
 
 /**
  * The three columns, and the two things they remember per workspace: the divider ratios and the
- * open tabs. `SplitterView` takes two children, so they are nested rather than generalised — Phase
- * 4 and Phase 7 add vertical splits *inside* a column, not more columns.
+ * open tabs. `SplitterView` takes two children, so they are nested rather than generalised — the
+ * vertical splits go *inside* a column, not into more columns.
  */
 export class WorkspaceColumnsView implements View {
   readonly el = h('div', { class: 'workspace-columns' })
   readonly viewer: FileViewerView
-  /** Bottom of the middle column, on every workspace (survey §2) — the file viewer above it. */
+  /** Bottom of the middle column, on every workspace — the file viewer above it. */
   private readonly activity = new ActivityPaneView()
   /** Under the viewer, for a main git workspace only — see `updateRemoteLists`. */
   private readonly remoteLists: RemoteListsRowView
@@ -108,10 +106,9 @@ export class WorkspaceColumnsView implements View {
    */
   private treeVisibilityKnown = false
   /**
-   * The last tab snapshot the viewer reported, and the last one believed to be on disk. Together
-   * they are Steward's `removeDuplicates` and `dropFirst` (survey-documents §6): the first stops a
-   * re-render that changed no tab from writing, and the second stops the empty set a workspace
-   * shows before its restore lands from overwriting what is stored for it.
+   * The last tab snapshot the viewer reported, and the last one believed to be on disk. The first
+   * stops a re-render that changed no tab from writing; the second stops the empty set a
+   * workspace shows before its restore lands from overwriting what is stored for it.
    */
   private lastSeen = ''
   private persisted: string | null = null

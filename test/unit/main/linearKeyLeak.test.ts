@@ -9,7 +9,7 @@ import { lookUpLinearIssue } from '../../../src/main/linearLookup.ts'
 import { fakeSafeStorage } from '../helpers/fakeSafeStorage.ts'
 
 /**
- * P7-R6, gate 2 — drives a real store and a real lookup with a known key, and asserts the key shows up
+ * Gate 2 — drives a real store and a real lookup with a known key, and asserts the key shows up
  * in no console or stdout/stderr call, no activity log entry, no returned result, no thrown error and
  * no file on disk.
  *
@@ -129,7 +129,7 @@ const outcomes: Array<[string, () => Promise<Response>, string]> = [
   ],
 ]
 
-describe('the Linear key does not leak (P7-R6)', () => {
+describe('the Linear key does not leak', () => {
   it.each(outcomes)('keeps the key out of every record when the lookup gets %s', async (_label, respond, status) => {
     const encryption = fakeSafeStorage()
     const fetchFn = vi.fn((_input: string | URL | Request, _init?: RequestInit) => respond())

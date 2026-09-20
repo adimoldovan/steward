@@ -51,8 +51,7 @@ export function rooted(command: string, remote: string, vmRoot: string): string 
 
 /**
  * The line that runs `body` for the workspace at `workspaceRoot` — a Mac-side, already expanded
- * path — on the far side of `remote`. Swift's `RemoteShell.command`, "the one place that rule
- * lives" (`RemoteShell.swift:26-31`).
+ * path — on the far side of `remote`. The one place that rule lives.
  *
  * The `cd` has to happen inside the VM, because `orb` ignores the caller's working directory: it
  * lands in the VM user's home whatever the Mac-side cwd is, even when that cwd is the bridge path

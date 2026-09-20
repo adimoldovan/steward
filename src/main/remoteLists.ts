@@ -111,7 +111,7 @@ export function wireRemoteLists(wiring: RemoteListsWiring): void {
     }
   })
 
-  // The sheet's own fetch, never the pane's cache (P7-R19). The query is the only free text a renderer sends.
+  // The sheet's own fetch, never the pane's cache. The query is the only free text a renderer sends.
   wiring.handle(
     'remoteLists:searchPullRequests',
     async (id, query): Promise<RemoteListRead<GitHubPullRequest>> => {

@@ -122,8 +122,7 @@ describe('CommandBarView', () => {
     bar.dispose()
   })
 
-  // MUTATION: copying `command.name` instead of `command.command` leaves this red — the exact
-  // invariant the Swift doc calls out as worth a test (`WorkspaceCommandsView.writeCommand`).
+  // MUTATION: copying `command.name` instead of `command.command` leaves this red.
   it('right-click Copy command copies the shell command, not the button label', () => {
     const bar = new CommandBarView([command('Build the app', 'make build')], {
       onRun: () => {},
@@ -141,9 +140,9 @@ describe('CommandBarView', () => {
     bar.dispose()
   })
 
-  // Task 10b, parked: `update()`'s two branches (empty state vs. buttons) are each proven only at
-  // construction time above, never at a same-instance transition between them — the 0↔1 boundary
-  // a workspace switch or a settings edit actually exercises via `WorkspacePanesView.show()`.
+  // The two branches above (empty state vs. buttons) are each proven only at construction time,
+  // never at a same-instance transition — the 0↔1 boundary a workspace switch or a settings edit
+  // actually exercises via `WorkspacePanesView.show()`.
   it('update() from zero commands to one replaces the empty state with a button', () => {
     const bar = new CommandBarView([], { onRun: () => {}, onOpenSettings: () => {} })
     document.body.append(bar.el)

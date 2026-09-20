@@ -2,13 +2,13 @@ import { displayName, relativeTo, standardize } from './filePath.ts'
 import { NATURAL_SORT } from './naturalSort.ts'
 
 /**
- * `FileDocument.maxEditableByteCount` (survey §1). Shared rather than main-process-private because
+ * `FileDocument.maxEditableByteCount`. Shared rather than main-process-private because
  * the viewer's "File Too Large" notice quotes the same limit back to the reader, and two spellings
  * of it would drift into a notice naming a cap the classifier does not use.
  */
 export const MAX_EDITABLE_BYTES = 100 * 1024 * 1024
 
-/** Verbatim from `FileNode.defaultIgnoredNames` (survey §1). A custom set replaces this one. */
+/** Verbatim from `FileNode.defaultIgnoredNames`. A custom set replaces this one. */
 export const DEFAULT_IGNORED_NAMES: readonly string[] = [
   '.git',
   '.svn',
@@ -44,7 +44,7 @@ export function compareEntries(a: SortableEntry, b: SortableEntry): number {
 /**
  * Full paths of the directories between `root` and `target`, outermost first, excluding both
  * ends. `[]` when `target` is a direct child of `root` or isn't under `root` at all. Ported from
- * `directoriesToReveal` (survey §1); the pure version has no tree to walk, so a path segment
+ * `directoriesToReveal`; the pure version has no tree to walk, so a path segment
  * counts as an ancestor whether or not it happens to be a symlink on disk.
  */
 export function ancestorsToReveal(target: string, root: string): string[] {
@@ -64,7 +64,7 @@ export function ancestorsToReveal(target: string, root: string): string[] {
   return result
 }
 
-/** Ported from `FileIcon`'s categories (survey §4). Directories aren't a case — rows draw those themselves. */
+/** Ported from `FileIcon`'s categories. Directories aren't a case — rows draw those themselves. */
 /**
  * A list rather than a bare union, so a test can walk the categories: each one needs a colour rule
  * in `theme.css`, and a category added here without one renders on the muted default — which is how
@@ -184,11 +184,9 @@ export function iconClasses(pathOrName: string, isDirectory: boolean, block: str
 }
 
 /**
- * The extensions the preview draws itself, and the type each blob is labelled with. Steward routed
- * every one of these to QuickLook by the NUL-byte test alone and never looked at an extension
- * (survey-viewer §1.1); with no QuickLook to hand off to, an extension is all that is left to tell
- * a PNG from a tarball. Formats Chromium cannot decode are deliberately absent: an `<img>` that
- * silently draws nothing is worse than the "can't preview this" pane.
+ * The extensions the preview draws itself, and the type each blob is labelled with. The extension
+ * is all there is to tell a PNG from a tarball. Formats Chromium cannot decode are deliberately
+ * absent: an `<img>` that silently draws nothing is worse than the "can't preview this" pane.
  */
 const IMAGE_TYPES: Readonly<Record<string, string>> = {
   png: 'image/png',

@@ -24,31 +24,27 @@ const BEL = '\u0007'
 
 /**
  * A background-spawned session is never resized until someone looks at it, so a degenerate size
- * would leave `claude` wrapping at two columns for as long as the pane stays unwatched (survey §8.2).
+ * would leave `claude` wrapping at two columns for as long as the pane stays unwatched.
  */
 const INITIAL_COLS = 120
 const INITIAL_ROWS = 30
 
-/** P9-R5: how long a quit waits for the killed ptys' exits before it goes on without them. */
+/** How long a quit waits for the killed ptys' exits before it goes on without them. */
 export const DRAIN_TIMEOUT_MS = 3_000
 
 /**
  * The claude pane's command line, resolved fresh on every spawn — that is what lets a session
- * started on the first run resume on the next one (survey §8.4).
+ * started on the first run resume on the next one.
  *
- * `sharesFolder` says a plain worktree of this workspace sits in the same cwd, which is the third
- * of Steward's three sidecar creators (survey §3): the non-git parent is adopted as a space too,
- * or its `--continue` resolves to whichever child ran most recently. Steward adopts it at worktree
- * creation, which Phase 2 has no analogue of, so the adoption happens here instead — `ensureSpace`
- * seeds only once, so a later spawn cannot clobber the id the hook has since recorded (§8.21).
+ * `sharesFolder` says a plain worktree of this workspace sits in the same cwd, so the non-git
+ * parent has to be adopted as a space too, or its `--continue` resolves to whichever child ran
+ * most recently. `ensureSpace` seeds only once, so a later spawn cannot clobber the id the hook
+ * has since recorded.
  *
- * Known limit of adopting at spawn rather than at creation: Steward freezes the parent's id before
- * the child exists, while `mostRecentSessionID` here reads a cwd the child may already have written
- * to. Open the child first, with neither holding a sidecar, and the parent adopts the child's
- * conversation. It takes a hand-written config or a deleted sidecar to reach — a worktree Steward
- * created left the parent one — and no filter closes it, because a transcript names a cwd and not a
- * workspace: which ones predate the child is knowable only at creation time. It goes away when
- * StewardX gains worktree creation and this adoption moves there.
+ * Known limit of adopting at spawn rather than at creation: `mostRecentSessionID` reads a cwd the
+ * child may already have written to, so opening the child first, with neither holding a sidecar,
+ * makes the parent adopt the child's conversation. It takes a hand-written config or a deleted
+ * sidecar to reach, and no filter closes it — a transcript names a cwd, not a workspace.
  */
 export function claudeCommandLine(workspace: Workspace, cwd: string, sharesFolder: boolean): string {
   const claudeBase = workspace.claudeCommand ?? 'claude'
@@ -76,7 +72,7 @@ export function claudeCommandLine(workspace: Workspace, cwd: string, sharesFolde
 
 /**
  * What the shell pane types into its local login shell, or null when nothing is typed. Not
- * `RemoteShell.command`'s bare fallback: that would let `${SHELL}` expand on the Mac (survey §8.24).
+ * `RemoteShell.command`'s bare fallback: that would let `${SHELL}` expand on the Mac.
  */
 export function shellCommandLine(workspace: Workspace, cwd: string): string | null {
   const remote = workspace.remoteCommand
@@ -119,7 +115,7 @@ function isDimension(value: number): boolean {
 
 /**
  * Owns every pty. Keyed by workspace id, never by path: two workspaces may share a path (plain
- * worktrees) and must still get independent sessions (survey §1).
+ * worktrees) and must still get independent sessions.
  */
 export class SessionManager {
   private readonly sessions = new Map<string, Session>()
@@ -189,7 +185,7 @@ export class SessionManager {
 
   /**
    * The first call spawns both panes. A later call is a no-op while either pane runs, and respawns
-   * both into their kept buffers when neither does — after a `stop`, or after both exited (P9-R10).
+   * both into their kept buffers when neither does — after a `stop`, or after both exited.
    * `all` is the whole workspace list, which is what says whether a plain worktree shares this
    * workspace's cwd.
    */
@@ -261,8 +257,8 @@ export class SessionManager {
   /**
    * Kills both panes and drops the `Session` record entirely, so the next `open()` rebuilds it from
    * a fresh `Workspace` — how a `setWorkspaceSettings` mutation makes a changed `remoteCommand` or
-   * `claudeCommand` take effect on a session that is already running (survey-settings §6 item 3,
-   * f-243): `open()` respawns into a record that still exists rather than rebuilding it, and
+   * `claudeCommand` take effect on a session that is already running (f-243): `open()` respawns
+   * into a record that still exists rather than rebuilding it, and
    * `claudeCommandLine`/`shellCommandLine` are only ever resolved from the cached `Workspace`. A
    * no-op for an id with no open session.
    *
@@ -284,7 +280,7 @@ export class SessionManager {
   }
 
   /**
-   * P9-R10: kills both panes and keeps the record and its buffers, so the next `open` respawns into
+   * Kills both panes and keeps the record and its buffers, so the next `open` respawns into
    * the same scrollback. The kill hides each pty's own exit, so the exit is reported here instead: a
    * pane on screen shows its notice rather than going silently dead. A no-op with no session.
    */
@@ -312,7 +308,7 @@ export class SessionManager {
   }
 
   /**
-   * P9-R5: kills every pty and resolves once each exit has reached JavaScript, or after `timeoutMs`.
+   * Kills every pty and resolves once each exit has reached JavaScript, or after `timeoutMs`.
    * A pty exit that lands while Node tears down aborts the app, so after this nothing spawns again.
    * One-way: nothing undoes it, so a quit cancelled after the drain leaves every terminal dead.
    */
@@ -388,7 +384,7 @@ export class SessionManager {
       if (kind === 'claude' && data.includes(BEL)) this.flagAttention(session.workspace.id)
       if (pane.sawOutput) return
       // No "process launched" callback exists, so first output stands in for "the shell can take
-      // input"; writing earlier races shell startup (survey §8.3).
+      // input"; writing earlier races shell startup.
       pane.sawOutput = true
       if (command !== null) pty.write(`${command}\n`)
     })
@@ -451,7 +447,7 @@ const APP_ONLY = ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS']
 
 /**
  * The pane's environment: everything the app inherited, minus what is the app's own business, plus
- * the three constants Steward's panes get (survey §2, `TERM`/`COLORTERM`/`LANG`).
+ * three constants (`TERM`/`COLORTERM`/`LANG`).
  *
  * `LANG` is the one that matters and the one no test could see. It is set only when absent, so a
  * user's own locale still wins; the default is there because `launchctl getenv LANG` on this
@@ -459,9 +455,9 @@ const APP_ONLY = ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS']
  * panes would run in the C locale. Every tested path — Vitest, Playwright, `npm start` — inherits a
  * developer shell's `LANG` and hides that.
  *
- * `PATH` is inherited, which is a departure from Steward: it passes none and lets the login shell
- * build one. `STEWARDX_SPACE_ID` is deliberately absent — like Steward it is a shell assignment
- * typed into the pty as part of the claude command line (survey §8.5).
+ * `PATH` is inherited rather than left to the login shell to build. `STEWARDX_SPACE_ID` is
+ * deliberately absent here — it is a shell assignment typed into the pty as part of the claude
+ * command line.
  */
 function paneEnvironment(): Record<string, string> {
   const env: Record<string, string> = {}

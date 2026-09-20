@@ -30,14 +30,12 @@ function rows(results: PaletteResults): Row[] {
 }
 
 /**
- * ⌘K's command palette (#87 port): the workspace's custom commands (#29), and — once the query is
- * non-empty — its files, matched and ranked by `results()` (Task 8). A centered modal (P5-R46)
- * rather than Steward's toolbar popover: there is no `.popover` focus fight to dodge in the DOM, so
- * the query field can live in the modal itself and stay focused throughout.
+ * ⌘K's command palette: the workspace's custom commands, and — once the query is
+ * non-empty — its files, matched and ranked by `results()`.
  *
- * Follows `namePrompt.ts`/`fileTreeMenu.ts`'s overlay shape — a function that mounts one element and
- * returns an idempotent closer, rather than a `View` — since, like them, nothing owns this past one
- * opening: it is built fresh by the ⌘K toggle in `main.ts` and thrown away on close.
+ * Follows `namePrompt.ts`/`fileTreeMenu.ts`'s overlay shape: a function that mounts one element
+ * and returns an idempotent closer, not a `View`. Nothing owns it past one opening — it is built
+ * fresh by the ⌘K toggle in `main.ts` and thrown away on close.
  */
 export function openCommandPalette(workspace: Workspace, options: CommandPaletteOptions): () => void {
   let closed = false

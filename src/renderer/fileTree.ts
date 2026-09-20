@@ -19,14 +19,14 @@ export interface FileTreeCallbacks {
   /** Defaults to the system clipboard; overridable so tests don't need a real one. */
   readonly copyToClipboard?: (text: string) => void
   /**
-   * Whether any open tab at or under `path` has unsaved edits — the rename gate (survey §6b,
-   * `hasUnsavedEdits(under:)`). Optional, defaulting to "never dirty", so a caller that doesn't wire
+   * Whether any open tab at or under `path` has unsaved edits — the rename gate
+   * (`hasUnsavedEdits(under:)`). Optional, defaulting to "never dirty", so a caller that doesn't wire
    * it up gets an always-allowed rename rather than one that can never proceed.
    */
   readonly hasUnsavedEditsUnder?: (path: string) => boolean
   /**
    * Closes every open tab at or under `path` — both file and diff tabs — after a rename or a trash
-   * (survey §6b/§6d, `closeTabs(under:)`). A renamed file is deliberately not reopened at its new
+   * (`closeTabs(under:)`). A renamed file is deliberately not reopened at its new
    * path.
    */
   readonly closeTabsUnder?: (path: string) => void
@@ -43,7 +43,7 @@ interface Message {
  * The workspace's file tree: a flat list of 22px rows, one per depth-indented entry, rebuilt from
  * `cache` on every render rather than patched — matching `FileBrowserView.onChange(of: changeToken)`,
  * which throws its whole tree away on any create/delete/rename rather than trying to patch nodes
- * (survey §2, `FileBrowserView.swift:205-211`).
+ * (`FileBrowserView.swift:205-211`).
  */
 export class FileTreeView implements View {
   readonly el: HTMLElement
@@ -63,10 +63,9 @@ export class FileTreeView implements View {
    */
   private generation = 0
   /**
-   * One expansion set per workspace, retained for the life of this view — like Steward's
-   * `BrowserExpansion`, which is never persisted to disk and never pruned (survey §3). Keyed by the
-   * exact path a listing produced, never a reconstructed one, so a trailing slash can't silently
-   * toggle a folder nothing is watching.
+   * One expansion set per workspace, retained for the life of this view, never persisted and
+   * never pruned. Keyed by the exact path a listing produced, never a reconstructed one, so a
+   * trailing slash can't silently toggle a folder nothing is watching.
    */
   private readonly expandedByWorkspace = new Map<string, Set<string>>()
   private rows = new Map<string, RowEntry>()
@@ -88,7 +87,7 @@ export class FileTreeView implements View {
     this.listEl = h('div', { class: 'file-tree-list' })
     this.el = h('div', { class: 'file-tree' }, this.listEl)
     this.el.addEventListener('contextmenu', this.onBackgroundContextMenu)
-    // The root drop zone (P6-R57): a row's own dragover/drop stop propagation before reaching here
+    // The root drop zone: a row's own dragover/drop stop propagation before reaching here
     // (`FileBrowserView.swift:424-426`), so this fires for a drop anywhere in the tree that a row
     // didn't already claim — the one way to move an entry back up to the workspace root when no row
     // is under the cursor (`FileBrowserView.swift:427`). On `this.el`, not `this.listEl`: the list is
@@ -146,7 +145,7 @@ export class FileTreeView implements View {
    * Switches to `workspace` (or to nothing). It does **not** own the watch: the document store and
    * the viewer's stat refresh listen to the same signals, and this view can be torn down while both
    * are still on screen (View ▸ Show File Tree). `WorkspaceColumnsView`, which outlives it, starts
-   * and stops the watch instead — the ruling T3-R7 made when the tree was the only consumer.
+   * and stops the watch instead.
    */
   show(workspace: Workspace | null): void {
     const id = workspace?.id ?? null
@@ -230,9 +229,9 @@ export class FileTreeView implements View {
 
   /**
    * The whole visible row set, root-first. A directory earns a twisty only once its own listing is
-   * known to hold something (survey §2, `FileBrowserView.swift:600`) — so every directory reached by
-   * this walk is eagerly peeked one level ahead, exactly as `FileNode` does (survey §1,
-   * `FileNode.swift:16-21`), whether or not it is itself expanded. An unpeeked directory renders as
+   * known to hold something (`FileBrowserView.swift:600`) — so every directory reached by
+   * this walk is eagerly peeked one level ahead, exactly as `FileNode` does
+   * (`FileNode.swift:16-21`), whether or not it is itself expanded. An unpeeked directory renders as
    * a leaf until its peek resolves and a fresh render reveals the twisty. `unavailable` (a directory
    * that vanished between listings) renders the same as empty — only the root gets a distinct message.
    */
@@ -381,7 +380,7 @@ export class FileTreeView implements View {
     this.closeMenu = null
   }
 
-  /** Ruling P5-R65: create and rename share `openNamePrompt`, seeded empty for create. */
+  /** Create and rename share `openNamePrompt`, seeded empty for create. */
   private beginCreate(kind: CreateKind, directory: string, event: MouseEvent): void {
     this.closePrompt?.()
     this.closePrompt = openNamePrompt(event, {
@@ -460,7 +459,7 @@ export class FileTreeView implements View {
   }
 
   /**
-   * Move `source` into `directory` — a drop (P6-R56/P6-R57). Modeled on `commitRename`, including
+   * Move `source` into `directory` — a drop. Modeled on `commitRename`, including
    * its "deliberately not guarded on `this.generation`" reasoning: a stray watcher rebuild landing
    * mid-round-trip must not drop the outcome of the reader's own gesture on the floor.
    */
@@ -528,7 +527,7 @@ export class FileTreeView implements View {
     }
   }
 
-  /** Ruling P5-R69: the confirm/failure alerts belong to the tree's own host element, not the viewer's. */
+  /** The confirm/failure alerts belong to the tree's own host element, not the viewer's. */
   private showAlert(spec: AlertSpec): void {
     this.alert = spec
     this.renderAlert()

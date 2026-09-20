@@ -6,7 +6,7 @@ import { hookSettings } from '../shared/claudeHook.ts'
 import { configDir } from './paths.ts'
 
 /**
- * The filesystem half of Claude session pinning (survey §3). Sidecars live under StewardX's own
+ * The filesystem half of Claude session pinning. Sidecars live under StewardX's own
  * config directory; Claude Code's transcript store under `~/.claude/projects/` is read, never
  * written.
  */
@@ -40,7 +40,7 @@ function projectDir(cwd: string): string {
   return join(homedir(), '.claude', 'projects', encodeProjectPath(cwd))
 }
 
-/** Whether `id` is a registered space. Sidecar existence is the whole predicate (survey §3). */
+/** Whether `id` is a registered space. Sidecar existence is the whole predicate. */
 export function hasSpace(id: string): boolean {
   try {
     return existsSync(sidecarFile(id))
@@ -86,7 +86,7 @@ export function removeSpace(id: string): void {
   }
 }
 
-/** Seed only when the sidecar is absent, so a live id the hook recorded is never clobbered (survey §8.21). */
+/** Seed only when the sidecar is absent, so a live id the hook recorded is never clobbered. */
 export function ensureSpace(id: string, sessionID: string): void {
   if (hasSpace(id)) return
   seedSpace(id, sessionID)
@@ -123,7 +123,7 @@ export function hasTranscript(cwd: string, sessionID: string): boolean {
  * The session id of the most recently modified transcript under `cwd` — the conversation
  * `claude --continue` would resume there — or null when there is none. Only a `*.jsonl` whose stem
  * is a UUID counts, because the id has to be one `--resume`/`--session-id` accepts. Ported from
- * `ClaudeSessionStore.mostRecentSessionID` (survey §8.22): adopting the current conversation is
+ * `ClaudeSessionStore.mostRecentSessionID`: adopting the current conversation is
  * what stops pinning a newly shared parent from abandoning the chat it was already resuming.
  */
 export function mostRecentSessionID(cwd: string): string | null {

@@ -58,7 +58,7 @@ import { CONFIG_ERROR_HINT } from '../shared/configFile.ts'
 const NO_ROW_ACTIONS: IssueRowActions = { openURL: () => {}, copy: () => {}, openInWorktree: () => {} }
 
 /** Trim, blank→null — the settings prompt's own resolve, ahead of `setWorkspaceSettings`'s
- * identical one (survey-settings §6 item 6; not a divergence, P5-R28's ledger note on task 7). */
+ * identical one. */
 function resolvedField(value: string): string | null {
   const trimmed = value.trim()
   return trimmed === '' ? null : trimmed
@@ -110,7 +110,7 @@ export class SidebarView implements View {
   private rows = new Map<string, RowEntry>()
   private readonly disposers: Array<() => void> = []
   private disposed = false
-  /** Whether the last read parsed. Every mutating menu item is absent while it did not (P5-R19). */
+  /** Whether the last read parsed. Every mutating menu item is absent while it did not. */
   private canMutate = true
   private showActiveOnly = false
   /** The workspace being dragged. An id, not an index: `config:changed` can rebuild `items`
@@ -118,7 +118,7 @@ export class SidebarView implements View {
   private dragID: string | null = null
   private dropLineEl: HTMLElement | null = null
   /** Only the newest `load()` may render: two `config:changed` events in a row start two, and the
-   * first can resolve last (Task 4 review). */
+   * first can resolve last. */
   private loadGeneration = 0
   private closeOverlay: (() => void) | null = null
   /** Auto-pull's per-workspace status (f-171), pushed whole by `workspaces.onAutoPullChanged`. */
@@ -134,10 +134,10 @@ export class SidebarView implements View {
   private renderedDirtyArchiveID: string | null = null
   private dirtyArchiveAlertEl: HTMLElement | null = null
   private disposeDirtyArchiveOverlay: (() => void) | null = null
-  /** Mirrors `WorktreeFlowsState.errors` — only `[0]` is ever shown (P6-R27). */
+  /** Mirrors `WorktreeFlowsState.errors` — only `[0]` is ever shown. */
   private worktreeFlowErrors: readonly string[] = []
-  /** The newest refusal from `create`/`quickCreate`/`rename` — not part of the flow queue above
-   *  (P6-R28); the renderer holds only the latest one itself. */
+  /** The newest refusal from `create`/`quickCreate`/`rename` — not part of the flow queue above;
+   *  the renderer holds only the latest one itself. */
   private worktreeRefusal: string | null = null
   private renderedWorktreeAlertMessage: string | null = null
   private worktreeAlertEl: HTMLElement | null = null
@@ -213,7 +213,7 @@ export class SidebarView implements View {
     // A launch restore can publish before this window subscribes. The answer carries the set as it
     // was when main read it, so a push that arrived meanwhile is newer and the answer is dropped:
     // `publishIfChanged` sends nothing for a set that has not changed, so a row this answer took
-    // back would stay cold until some other change (P9-R11).
+    // back would stay cold until some other change.
     window.stewardx.terminals
       .state()
       .then((state) => {
@@ -353,11 +353,11 @@ export class SidebarView implements View {
       // The auto-pull glyph, message included: a failure whose message changed is a different
       // tooltip, and a key that stopped at the kind would keep showing the stale one.
       this.autoPullStatuses[item.id] ?? null,
-      // The "+"'s presence and the spinner (§4.2): miss either and a state push the key can't see
+      // The "+"'s presence and the spinner: miss either and a state push the key can't see
       // never re-renders the row.
       item.kind === 'workspace' && this.canMutate && this.canAddWorktree(item.workspace),
       this.creatingWorktreeParentIDs.has(item.id),
-      // A worktree row's own spinner (task 10 §4.3). Same rule as the two above: a flag `buildRow`
+      // A worktree row's own spinner. Same rule as the two above: a flag `buildRow`
       // reads and the key does not sees a reused row and never appears.
       this.isWorktreeBusy(item.id),
       // The work-status glyph: an approval auto-clear, or a Work Status ▸ pick, changes only this.
@@ -395,8 +395,8 @@ export class SidebarView implements View {
     }
   }
 
-  /** Whether `workspace` can host a new worktree — the gate behind the row's "+" (survey-sheet-and-ui
-   *  §9, `:1108-1110`). A remote workspace can host a *git* worktree but not a *plain* one: a
+  /** Whether `workspace` can host a new worktree — the gate behind the row's "+"
+   *  (`:1108-1110`). A remote workspace can host a *git* worktree but not a *plain* one: a
    *  prefixed command drops the Claude session pinning two panes would otherwise depend on. */
   private canAddWorktree(workspace: Workspace): boolean {
     return workspace.remoteCommand === null || this.gitRepoIDs.has(workspace.id)
@@ -449,9 +449,9 @@ export class SidebarView implements View {
         })
   }
 
-  /** The sidebar row's "+" (§2a). `quickCreate` does the whole repo-vs-plain decision and the name
+  /** The sidebar row's "+". `quickCreate` does the whole repo-vs-plain decision and the name
    *  generation in main — the renderer only decides sheet-or-not. `shiftHeld` is read at click time,
-   *  never stored (§4.3). */
+   *  never stored. */
   private onAddWorktreeClick(workspace: Workspace, shiftHeld: boolean): void {
     if (shiftHeld) {
       void window.stewardx.worktrees.quickCreate(workspace.id).then((refusal) => this.showWorktreeRefusal(refusal))
@@ -461,10 +461,9 @@ export class SidebarView implements View {
   }
 
   /**
-   * P6-R29: the prefill is computed synchronously from the children already in `this.workspaces` —
-   * Steward opens the sheet immediately rather than waiting on a git round trip, and the sheet's own
-   * async `loadUsedNames` corrects the validation label a moment later if the suggestion collides
-   * (a rare, accepted degrade — Steward's own prefill misses local branches the same way, `:1523-1532`).
+   * The prefill is computed synchronously from the children already in `this.workspaces`, so the
+   * sheet opens without a git round trip. The sheet's own async `loadUsedNames` corrects the
+   * validation label a moment later if the suggestion collides.
    */
   private openNewWorktreeSheetFor(workspace: Workspace): void {
     this.closeCurrentOverlay()
@@ -476,7 +475,7 @@ export class SidebarView implements View {
       parentPath: expandTilde(workspace.path, window.stewardx.home),
       isPlainWorktree,
       suggestedName: nextSuggestedWorktreeName(new Set(childNames), ''),
-      // P6-R32: `null` ("could not tell") passes straight through — `UsedNames` already carries
+      // `null` ("could not tell") passes straight through — `UsedNames` already carries
       // that state, so there is no need to hide it behind a promise that never settles.
       loadUsedNames: () =>
         window.stewardx.worktrees.usedNames(workspace.id).then((names) => (names === null ? null : new Set(names))),
@@ -507,12 +506,12 @@ export class SidebarView implements View {
   }
 
   /**
-   * Derived from state, never toggled (§4.4): the shown message is the local refusal slot when one
+   * Derived from state, never toggled: the shown message is the local refusal slot when one
    * is set — the direct feedback for whatever the user just clicked — else the oldest queued flow
-   * error (P6-R27). A second source arriving while one is shown leaves it alone; dismissing reveals
+   * error. A second source arriving while one is shown leaves it alone; dismissing reveals
    * whichever is left.
    *
-   * P6-R42 extends that one-surface rule past the three error sources to the dirty-archive
+   * That one-surface rule extends past the three error sources to the dirty-archive
    * confirmation: both are `.sidebar-alert-backdrop` at the same z-index, so showing both at once
    * would stack two indistinguishable backdrops with only the top one answerable. The confirmation
    * is the one the user is answering, so it wins; the message is kept, not dropped, and this
@@ -529,7 +528,7 @@ export class SidebarView implements View {
     this.worktreeAlertEl = null
     if (message === null) return
 
-    // Routes to the source actually showing (§2d): a flow error drops the oldest queued one; a
+    // Routes to the source actually showing: a flow error drops the oldest queued one; a
     // local refusal just clears the slot. Both OK and Escape call this — never a bare unmount.
     const dismiss = (): void => {
       if (this.worktreeRefusal !== null) {
@@ -549,7 +548,7 @@ export class SidebarView implements View {
     }
     this.worktreeAlertEl = alertElement(spec, 'sidebar-alert-backdrop')
     const unregister = registerOverlay()
-    // No outside-click close — a SwiftUI alert is modal. Escape routes through the same `dismiss`
+    // No outside-click close: this alert is modal. Escape routes through the same `dismiss`
     // an OK click uses.
     const unbindEscape = onDocumentEscape(dismiss)
     this.disposeWorktreeAlertOverlay = () => {
@@ -599,8 +598,7 @@ export class SidebarView implements View {
       ],
     }
     const el = alertElement(spec, 'sidebar-alert-backdrop')
-    // Unlike the worktree-error alert, which is modal: Steward's `.alert(isPresented:)` writes
-    // `false` through its binding on any dismissal, and that binding advances the queue.
+    // Unlike the worktree-error alert, which is modal: any dismissal advances the queue.
     el.addEventListener('click', (event: Event) => {
       if (event.target === el) advance()
     })
@@ -672,7 +670,7 @@ export class SidebarView implements View {
 
   /**
    * The active-only filter (f-102), toggled by the sidebar's filter button. It lives here rather
-   * than as a `rebuild()` constant because reordering has to be refused while it is on (P5-R24).
+   * than as a `rebuild()` constant because reordering has to be refused while it is on.
    */
   setShowActiveOnly(on: boolean): void {
     this.showActiveOnly = on
@@ -684,9 +682,9 @@ export class SidebarView implements View {
   }
 
   /**
-   * P5-R24: a drop resolved against a filtered list anchors to rows that are not all rendered, and
-   * a list that would not parse cannot be written at all. Steward refuses the gesture outright in
-   * both cases rather than trying to correct the result.
+   * A drop resolved against a filtered list anchors to rows that are not all rendered, and
+   * a list that would not parse cannot be written at all. The gesture is refused outright in both
+   * cases rather than corrected.
    */
   private canDrag(): boolean {
     return this.canMutate && !this.showActiveOnly
@@ -804,7 +802,7 @@ export class SidebarView implements View {
     const isGitRepo = this.gitRepoIDs.has(id)
     const isRunning = this.runningWorkspaceIDs.has(id)
     const actions = this.rowActions(workspace)
-    // P6-R30: a worktree row's own "Rename…" routes to the branch-rename sheet or the plain
+    // A worktree row's own "Rename…" routes to the branch-rename sheet or the plain
     // workspace-name prompt depending on what's known about it — a root row always gets the latter.
     const entries = isRoot
       ? workspaceMenuEntries(actions, this.canMutate, isGitRepo, isRunning)
@@ -822,9 +820,9 @@ export class SidebarView implements View {
   }
 
   /**
-   * P6-R30: routes by whether a branch is known. Steward gates the menu item itself on
-   * `store.canMutate && branch != nil` (`WorkspaceListView.swift:664`); StewardX adds an explicit
-   * `plainWorktree` guard on top of that, because a plain worktree shares its parent's folder and
+   * Routes by whether a branch is known. The menu item is gated on `canMutate` and a known
+   * branch, plus an explicit `plainWorktree` guard, because a plain worktree shares its parent's
+   * folder and
    * `flows.renameBranch` resolves the branch by running `currentBranch` **on that shared folder** —
    * so a hand-edited `plainWorktree: true` row under a git parent would rename the parent's branch,
    * not its own. Two guards at a destructive boundary.
@@ -836,7 +834,7 @@ export class SidebarView implements View {
       return
     }
     this.closeCurrentOverlay()
-    // The branch cache (§2c) — cheap, no git call, best effort; git still catches what the cache
+    // The branch cache — cheap, no git call, best effort; git still catches what the cache
     // does not track. No self-exclusion: `classifyWorktreeName` returns 'unchanged' for the
     // current branch before it ever reaches the taken-name check, so including this worktree's
     // own entry here can never make its own name read as taken.
@@ -931,15 +929,15 @@ export class SidebarView implements View {
     this.openSettingsForWorkspace(workspace, new MouseEvent('contextmenu', center))
   }
 
-  /** The command bar's "+" (task 10b): the same settings prompt a row's own Settings… menu item
+  /** The command bar's "+": the same settings prompt a row's own Settings… menu item
    * and File ▸ Workspace Settings… open, positioned at `event` instead of a row's click or the
    * window center. */
   openSettingsForWorkspace(workspace: Workspace, event: MouseEvent): void {
     this.openSettings(workspace, event)
   }
 
-  /** The command bar's "+" is disabled while this is false (task 10b) — the same read `canMutate`
-   * already answers for every mutating sidebar affordance (P5-R10/P5-R19). */
+  /** The command bar's "+" is disabled while this is false — the same read `canMutate`
+   * already answers for every mutating sidebar affordance. */
   get canMutateNow(): boolean {
     return this.canMutate
   }
@@ -979,7 +977,7 @@ export class SidebarView implements View {
             pullRequestsFilter: values.pullRequestsFilter,
           },
         })
-        // Task 10a: the settings save path also carries the command list — no new mutation or IPC
+        // The settings save path also carries the command list — no new mutation or IPC
         // channel, just the existing `setCommands` fired alongside `setWorkspaceSettings` so one
         // Done commits both. `configQueue` (`configStore.ts`) serializes the two writes.
         this.mutate({ op: 'setCommands', id: workspace.id, commands: [...values.commands] })

@@ -9,10 +9,10 @@ const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-
  *
  * `root` is the sidecar root the caller reads from, baked in here rather than rebuilt from `$HOME`:
  * StewardX's config directory has an env override, and a hook writing somewhere else than the
- * launcher reads would pin a session id nobody ever sees again (survey §8.6).
+ * launcher reads would pin a session id nobody ever sees again.
  *
  * The `tr ',{}' '\n\n\n'` split is load-bearing: without it, `grep -oE` would match the UUID
- * inside `transcript_path` and pin the wrong conversation (survey §8.7).
+ * inside `transcript_path` and pin the wrong conversation.
  */
 export function hookSettings(root: string): string {
   const command = [

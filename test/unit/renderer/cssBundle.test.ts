@@ -10,7 +10,7 @@ const rendererDir = join(here, '..', '..', '..', 'src', 'renderer')
 /**
  * Every other CSS test in this suite reads its stylesheet off disk, so all of them stay green for a
  * stylesheet nothing imports — and esbuild bundles only what the entry point reaches. That is how
- * `fileTree.css` and `viewer.css` were written in Phase 3 and shipped by nothing: the file tree and
+ * `fileTree.css` and `viewer.css` were once written and shipped by nothing: the file tree and
  * the viewer would have rendered completely unstyled with 626 tests passing.
  */
 describe('the renderer entry point', () => {

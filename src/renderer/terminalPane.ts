@@ -58,9 +58,8 @@ export class TerminalPaneView implements View {
       scrollback: 5000,
       // Without this, xterm's `shouldForceSelection` has no macOS branch that can fire, so any
       // program that turns mouse tracking on (vim with `set mouse=a`, tmux, htop, less, Claude
-      // Code) takes the drag and the text cannot be selected at all. Steward avoided that by
-      // refusing mouse reporting outright (`allowMouseReporting = false`, README); this keeps
-      // mouse reporting and gives the reader ⌥-drag as the way past it.
+      // Code) takes the drag and the text cannot be selected at all. Mouse reporting stays on;
+      // ⌥-drag is the reader's way past it.
       macOptionClickForcesSelection: true,
       fontFamily: themeValue('--font-mono'),
       // xterm's own default is 15px. This matches the Monaco editor beside it.

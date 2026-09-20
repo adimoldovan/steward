@@ -4,12 +4,12 @@ import type { LinearIssue } from '../shared/linearIssue.ts'
 import { buildLinearIssueRequest, LINEAR_REQUEST_TIMEOUT_MS } from '../shared/linearIssueRequest.ts'
 
 /**
- * The thin reader half of `LinearIssueReader` (survey §5, §10). `buildLinearIssueRequest`/
+ * The thin reader half of `LinearIssueReader`. `buildLinearIssueRequest`/
  * `parseLinearIssueResponse` do the real work in `src/shared/`; this just sends the request over
  * Node's global `fetch` and maps the four outcomes to the reader's exact strings.
  *
  * Does not import `src/main/cli.ts` — the key only ever goes out over `fetch`, never through a
- * spawned process (§12 trap 8), and a structural check elsewhere enforces that this stays true.
+ * spawned process, and a structural check elsewhere enforces that this stays true.
  */
 
 export type LinearIssueReadResult =

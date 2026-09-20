@@ -39,7 +39,6 @@ function header(name: string, count: number, first: string): SidebarItem {
   return { kind: 'group', name, count, needsAttention: false, firstRootID: first, id: `steward.group:${name}` }
 }
 
-// The ten cases of Steward's `SidebarDropTests`, ported one for one.
 describe('resolveDrop', () => {
   it('moves a row to the top', () => {
     expect(resolveDrop([root('a'), root('b'), root('c')], [2], 0)).toEqual({

@@ -42,8 +42,7 @@ export interface ConfigDocument {
 export type ParseResult = { ok: true; document: ConfigDocument } | { ok: false; error: string }
 
 /**
- * Swift's `.deferredToDate` reference date, 2001-01-01T00:00:00Z, in Unix seconds
- * (survey-store §1, §7.1).
+ * Swift's `.deferredToDate` reference date, 2001-01-01T00:00:00Z, in Unix seconds.
  */
 export const UNIX_EPOCH_TO_REFERENCE_DATE = 978_307_200
 
@@ -52,11 +51,8 @@ export function toReferenceDate(unixMilliseconds: number): number {
 }
 
 /**
- * Field-by-field decode (Task 13 retired the Phase 1 `decodeConfig.ts` copy this was kept in
- * sync with). Unlike that copy, an entry this cannot decode is a load error (a string), not
- * `null` — P5-R7: a dropped row here would delete the workspace from the user's file on the
- * next save, which was safe for Phase 1's read-only use and is not safe once `configFile.ts`
- * writes.
+ * Field-by-field decode. An entry this cannot decode is a load error (a string), not `null`: a
+ * dropped row here would delete the workspace from the user's file on the next save.
  */
 function decodeWorkspace(raw: unknown, index: number, path: string): Workspace | string {
   const fail = (detail: string): string => `Could not parse ${path}: workspace at index ${index} ${detail}`
@@ -101,7 +97,7 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
   }
   const group = typeof rawGroup === 'string' ? rawGroup : null
 
-  // P5-R9: a Swift `Date?` (`.deferredToDate`) is a bare number, never a string — even a
+  // A Swift `Date?` (`.deferredToDate`) is a bare number, never a string — even a
   // well-formed ISO date fails the whole decode, same as every other wrong-typed field.
   if (rawArchivedAt !== undefined && rawArchivedAt !== null && typeof rawArchivedAt !== 'number') {
     return fail(`"${id}" has a non-number "archivedAt"`)
@@ -240,7 +236,7 @@ function decodeWorkspaceOrNull(raw: unknown): Workspace | null {
 }
 
 /**
- * Ported from `WorkspaceStore.load()` (survey-store §4): an empty or whitespace-only file is
+ * Ported from `WorkspaceStore.load()`: an empty or whitespace-only file is
  * "freshly created, not yet written", not a parse failure.
  */
 export function parseConfig(text: string, path: string): ParseResult {
@@ -355,7 +351,7 @@ const OPTIONAL_FIELDS = Object.keys(OPTIONAL_FIELD_DEFAULTS) as OptionalField[]
  * (or null), where `===` is exactly "unchanged". `commands` is an array: two structurally-equal
  * but distinct arrays from independent decodes (the workspace's own value vs. its raw baseline)
  * are `!==` by reference, so without this an untouched `commands` key would be rewritten on every
- * save — the regression the brief calls out (§2).
+ * save.
  */
 function optionalFieldUnchanged(key: OptionalField, a: unknown, b: unknown): boolean {
   if (key !== 'commands') return a === b
@@ -399,12 +395,11 @@ function encodeWorkspaceFields(workspace: Workspace): Record<string, unknown> {
 }
 
 /**
- * P5-R8: merge by difference, not by overwrite. The raw entry is decoded back to a `Workspace`
+ * Merge by difference, not by overwrite. The raw entry is decoded back to a `Workspace`
  * and compared field by field against the new one; a field that didn't change is left exactly
  * as the raw entry had it (present or absent, trimmed or not), and a field that changed to its
- * default has its key deleted rather than written as `null`/`false` — matching what
- * `encodeIfPresent` does on the Swift side. A workspace nobody touched serializes byte-identical
- * to its raw entry.
+ * default has its key deleted rather than written as `null`/`false`. A workspace nobody touched
+ * serializes byte-identical to its raw entry.
  */
 function mergeWorkspace(rawEntry: Record<string, unknown> | undefined, workspace: Workspace): Record<string, unknown> {
   if (rawEntry === undefined) return encodeWorkspaceFields(workspace)
@@ -428,14 +423,12 @@ function mergeWorkspace(rawEntry: Record<string, unknown> | undefined, workspace
 }
 
 /**
- * P5-R1: never delete a field StewardX does not model. Each workspace is merged by id onto a
+ * Never delete a field StewardX does not model. Each workspace is merged by id onto a
  * copy of its raw entry (index alignment breaks on reorder/delete/add), and every other
  * top-level key of `document.raw` — e.g. `idleEviction` — survives untouched. A raw entry whose
  * id is absent from the new list is simply never visited, which is what a delete is.
  *
- * Formatting matches Steward's `[.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]`
- * (survey-store §1): keys sorted alphabetically at every level, two-space indent.
- * `JSON.stringify` never escapes slashes, so that part needs no extra work.
+ * Formatting: keys sorted alphabetically at every level, two-space indent, slashes unescaped.
  */
 export function serializeConfig(document: ConfigDocument, workspaces: readonly Workspace[]): string {
   const rawByID = new Map<string, Record<string, unknown>>()

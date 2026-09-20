@@ -8,7 +8,7 @@ export interface CommandBarOptions {
   /** Runs a command — a button click. */
   readonly onRun: (command: WorkspaceCommand) => void
   /**
-   * Opens the workspace settings prompt (task 10a), positioned at the click. Null while the
+   * Opens the workspace settings prompt, positioned at the click. Null while the
    * config is unparseable, disabling the "+" rather than opening a sheet whose edits the store's
    * `canMutate` guard would drop (`WorkspaceCommandsView.swift`).
    */
@@ -23,11 +23,10 @@ function helpText(command: WorkspaceCommand): string {
 }
 
 /**
- * The command bar (#29 port): one button per workspace command, in order, in a horizontally
+ * The command bar: one button per workspace command, in order, in a horizontally
  * scrolling strip so a long list never pushes the trailing "+" out of reach, plus the empty state.
- * Mounted as a fixed-height header inside the shell side of the two-pane splitter (P5-R58) rather
- * than as `WorkspaceCommandsView`'s own middle pane — StewardX's `SplitterView` takes exactly two
- * children.
+ * Mounted as a fixed-height header inside the shell side of the two-pane splitter rather
+ * than as its own pane: `SplitterView` takes exactly two children.
  */
 export class CommandBarView implements View {
   readonly el: HTMLElement

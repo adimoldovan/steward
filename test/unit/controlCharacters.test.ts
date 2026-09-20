@@ -11,7 +11,7 @@ const repoRoot = join(here, '..', '..')
 const SCAN_DIRS = ['src', 'test']
 
 /**
- * A raw NUL byte has reached a committed test file twice in this phase. Git then classifies the
+ * A raw NUL byte has reached a committed test file twice. Git then classifies the
  * file as binary, so no line of it is reviewable as a diff — which is how it survived review both
  * times. This walks every file under `src/` and `test/` and fails, naming the file and byte
  * offset, on any C0 control byte other than tab, LF and CR.

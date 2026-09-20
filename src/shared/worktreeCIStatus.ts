@@ -4,7 +4,7 @@ import { expandTilde, isGitBackedWorktree, isLiveGitWorktree, resolvedGhCommand,
 import { decodeWorktreePullRequest, type PullRequestMap, type WorktreePullRequest } from './worktreePullRequest.ts'
 
 /**
- * The CI poll for worktrees with an open PR (survey-worktree-pr-ci §1.4-1.5, §2.2, §5): the
+ * The CI poll for worktrees with an open PR: the
  * `gh pr view` command and parse, the check-rollup reduction, approval, and the pure parts of the
  * poll detector's state machine. The detector that runs them is `src/main/worktreeCIStatusDetector.ts`.
  */
@@ -99,7 +99,7 @@ export function isGitHubActions(check: CIStatusCheck): boolean {
 
 const FAILING_CONCLUSIONS: ReadonlySet<string> = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED', 'CANCELLED', 'STALE'])
 
-// P7-R12, deliberate: the two unrecognised-value defaults point opposite ways. An unknown
+// Deliberate: the two unrecognised-value defaults point opposite ways. An unknown
 // conclusion on a completed run passes (fail-open: GitHub adding a benign conclusion must not turn
 // every dot red); an unknown or missing status runs (fail-cautious: a run we cannot read as
 // finished must not show green). Do not harmonise them.
@@ -111,7 +111,7 @@ export function isRunning(check: CIStatusCheck): boolean {
   return check.status !== 'COMPLETED'
 }
 
-// P7-R12, deliberate: `gh` marshals an unset start time as Go's zero time `0001-01-01T00:00:00Z`,
+// Deliberate: `gh` marshals an unset start time as Go's zero time `0001-01-01T00:00:00Z`,
 // not null. Read as a real timestamp it is very old, so a queued re-run would lose to the passing
 // attempt it supersedes and the dot would show green while the run waits — indefinitely, for an
 // environment approval.
@@ -150,7 +150,7 @@ export function supersedes(mine: CIStatusCheck, theirs: CIStatusCheck): boolean 
  * The rollup carries every attempt on the head commit, superseded ones included, so reducing it raw
  * pins the dot red on a PR GitHub shows green.
  *
- * P7-R12, deliberate: the key is `(name, workflowName)`, broader than `gh pr checks`' own, which
+ * Deliberate: the key is `(name, workflowName)`, broader than `gh pr checks`' own, which
  * adds the triggering event. `gh pr view` does not export the event, and a second-event pair is the
  * very case this collapses. Accepted cost: two concurrently valid runs on one SHA collapse too.
  *
@@ -306,7 +306,7 @@ export function applyPoll(
 }
 
 /**
- * The poll's per-worktree guard (P7-R10): an entry applies only when its token beats the one last
+ * The poll's per-worktree guard: an entry applies only when its token beats the one last
  * applied to that worktree. Not the discovery detector's wholesale guard — a running-only tick and a
  * full sweep overlap constantly, and a wholesale gate would let the one-item tick discard the sweep.
  */

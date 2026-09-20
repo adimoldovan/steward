@@ -194,7 +194,7 @@ describe('workspaces:mutate', () => {
   })
 })
 
-// Task 7b brief §2, f-243: a `setWorkspaceSettings` write must not leave a session running under
+// f-243: a `setWorkspaceSettings` write must not leave a session running under
 // the command line its old `remoteCommand`/`claudeCommand` resolved to.
 describe('session eviction after setWorkspaceSettings', () => {
   // MUTATION 1: evicting only `mutation.id` (dropping the loop over `changedIDs`) leaves the
@@ -247,7 +247,7 @@ describe('session eviction after setWorkspaceSettings', () => {
     expect(recordedPtys).toHaveLength(4)
   })
 
-  // BUG 1 (controller ruling B): `changedIDs` lists the target when `claudeCommand` alone changes,
+  // `changedIDs` lists the target when `claudeCommand` alone changes,
   // even though the resolved remote command does not — through the full IPC path, not only the
   // shared-mutation unit tests (`test/shared/workspaceMutations.test.ts`).
   it('evicts the session for a claudeCommand-only change, with the remote command untouched', async () => {
@@ -283,7 +283,7 @@ describe('session eviction after setWorkspaceSettings', () => {
     expect(recordedPtys).toHaveLength(2)
   })
 
-  // IMPORTANT 3 (task 7b review, re-ranked first for fix): evicting the *foreground* workspace with
+  // IMPORTANT 3 (re-ranked first for fix): evicting the *foreground* workspace with
   // nobody reopening it leaves both visible panes blank and mute (`killPane`'s generation bump
   // suppresses `terminals:exit`, and the dropped `Session` record makes `restart()` return false) —
   // until the reader clicks away and back. Reopening it immediately is the fix chosen: it drives the
@@ -465,7 +465,7 @@ describe('config:changed broadcast', () => {
     expect(open.webContents.send).toHaveBeenCalledTimes(2)
   })
 
-  // P5-R6: the broadcast belongs to the writer, not to the mutate handler — a broadcast wired at a
+  // The broadcast belongs to the writer, not to the mutate handler — a broadcast wired at a
   // call site leaves every future writer silently stale. Every writer now reaches the file through
   // the mutate handler, so no runtime case can tell the two placements apart; this reads the source
   // instead, and reddens the moment the notification moves out to a caller.
@@ -481,7 +481,7 @@ describe('config:changed broadcast', () => {
   })
 })
 
-// P9-R12: one channel confirms and removes, so the list is read once and the cascade cannot grow
+// One channel confirms and removes, so the list is read once and the cascade cannot grow
 // between the prompt and the write.
 describe('workspaces:remove', () => {
   async function writeFamily(): Promise<void> {
@@ -567,7 +567,7 @@ describe('workspaces:remove', () => {
     expect(dialog.showMessageBox).not.toHaveBeenCalled()
   })
 
-  // Review finding 2: two prompts about the same buffers must never stand open together.
+  // Two prompts about the same buffers must never stand open together.
   it('answers refused, and asks nothing, while another removal prompt is open', async () => {
     await writeFamily()
     let answer: (value: { response: number }) => void = () => {}
@@ -583,7 +583,7 @@ describe('workspaces:remove', () => {
   })
 })
 
-// P9-R12: a removed workspace, and every worktree the removal cascaded to, leaves nothing running.
+// A removed workspace, and every worktree the removal cascaded to, leaves nothing running.
 describe('removal', () => {
   async function writeFamily(): Promise<void> {
     for (const dir of ['a', 'a1', 'b']) await mkdir(join(home, dir))

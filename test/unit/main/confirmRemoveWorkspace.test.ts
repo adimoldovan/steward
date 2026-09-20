@@ -222,7 +222,7 @@ describe('confirmPermanentWorktreeDelete', () => {
     await expect(confirmPermanentWorktreeDelete(deps([1]).unsaved, 'wt', true)).resolves.toBe(false)
   })
 
-  // Review finding 3 (a ruling): a plain worktree shares its parent's folder, and nothing leaves disk.
+  // A plain worktree shares its parent's folder, and nothing leaves disk.
   it('promises git worktree remove for a git worktree, and only the entry for a plain one', async () => {
     const git = deps([1])
     await confirmPermanentWorktreeDelete(git.unsaved, 'wt', true)

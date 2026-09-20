@@ -6,7 +6,7 @@ import {
   LINEAR_REQUEST_TIMEOUT_MS,
 } from '../../../src/shared/linearIssueRequest.ts'
 
-/** Port of `LinearIssueRequestTests` (survey §5, §11). */
+/** Port of `LinearIssueRequestTests`. */
 
 describe('buildLinearIssueRequest', () => {
   it('posts to the Linear GraphQL endpoint', () => {

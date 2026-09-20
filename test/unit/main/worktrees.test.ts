@@ -315,7 +315,7 @@ describe('pushPayload', () => {
     })
   })
 
-  // Task 10 §2b: the confirmation is renderer-side, so the worktree it names has to cross the wire
+  // The confirmation is renderer-side, so the worktree it names has to cross the wire
   // — as a whole `Workspace`, because the renderer's own list can lag this push.
   it('carries the dirty-archive confirmation as a whole workspace, not just an id', () => {
     const worktree = { id: 'w1', name: 'fix-thing' } as unknown as Workspace
@@ -634,7 +634,7 @@ describe('worktrees:existing', () => {
   })
 })
 
-// Task 10 §2c. All three follow the same convention as the five channels above: the refusal
+// All three follow the same convention as the five channels above: the refusal
 // message, or `null` on success, so a click that finds nothing to act on is never silent.
 describe('the archive, delete and dismiss channels', () => {
   // Built per test, not once: `home` is a fresh temp directory each `beforeEach`.
@@ -667,7 +667,7 @@ describe('the archive, delete and dismiss channels', () => {
     expect(evicted).toEqual(['child'])
   })
 
-  // §2f: the confirmation's Archive button asks for the same archive, past the check that stopped
+  // The confirmation's Archive button asks for the same archive, past the check that stopped
   // it. One call has to both commit and advance the queue, or the queued second confirmation never
   // appears — and the renderer cannot make the second call, because the state push that unmounts
   // its own overlay would race it.
@@ -751,7 +751,7 @@ describe('the archive, delete and dismiss channels', () => {
     expect(gitFns.removeWorktree).not.toHaveBeenCalled()
   })
 
-  // P9-R12: an archived worktree keeps its buffers, and a non-force `git worktree remove` would
+  // An archived worktree keeps its buffers, and a non-force `git worktree remove` would
   // still succeed over them, so the prompt names them and offers no Save.
   it('asks Delete Anyway for the worktree’s own unsaved buffers, and deletes on it without saving', async () => {
     await archived(800_000_000)
@@ -810,7 +810,7 @@ describe('the archive, delete and dismiss channels', () => {
     expect(broadcasts.filter(([channel]) => channel === 'workspaces:evicted')).toEqual([['workspaces:evicted', 'child']])
   })
 
-  // P9-R12: one gate for every guard. The permanent delete asks about the same buffers the quit
+  // One gate for every guard. The permanent delete asks about the same buffers the quit
   // guard does, so its prompt and a ⌘Q prompt must never stand open together.
   it('deletes nothing, and asks nothing, while another guard holds the gate', async () => {
     await archived(800_000_000)
@@ -913,8 +913,8 @@ describe('the archive, delete and dismiss channels', () => {
   })
 })
 
-// Task 10 §2d. `now` is injected here, so the cutoff is exercised with no clock — but the default
-// is the production one, and hazard 4.1 is entirely about its units.
+// `now` is injected here, so the cutoff is exercised with no clock — but the default is the
+// production one, and its units are the whole risk.
 describe('runArchivePurge', () => {
   const week = 7 * 24 * 60 * 60
   const stamp = 800_000_000

@@ -446,19 +446,19 @@ describe('the three columns', () => {
     expect(outer!.children[0]).toBe(inner)
     expect(outer!.children[2]?.className).toContain('file-tree')
     expect(inner!.children[0]?.className).toContain('workspace-panes')
-    // The middle column's own vertical stack (task 11): the file viewer above the Activity pane.
+    // The middle column's own vertical stack: the file viewer above the Activity pane.
     const viewerColumn = inner!.children[2] as HTMLElement
     expect(viewerColumn.className).toContain('workspace-columns__viewer-column')
     expect(viewerColumn.children[0]?.className).toContain('file-viewer')
     expect(viewerColumn.children[1]?.className).toContain('activity-pane')
-    // Column dividers, not the row divider Phase 2's terminals use.
+    // Column dividers, not the row divider the terminals use.
     expect(outer!.className).toContain('splitter--columns')
     expect(inner!.className).toContain('splitter--columns')
 
     view.dispose()
   })
 
-  it('starts at the plan weights, 1 : 2 : 2', async () => {
+  it('starts at weights 1 : 2 : 2', async () => {
     const stubs = makeStubs()
     vi.stubGlobal('stewardx', stubApi(stubs))
     const view = mount(stubs)
@@ -755,10 +755,8 @@ describe('a read that lands after the reader has already acted', () => {
 })
 
 describe('unsaved edits across a workspace switch', () => {
-  // Steward held its documents in `WorkspaceFilesManager`, keyed by workspace id and outside the
-  // view tree, precisely so open files survived a switch. Rebuilding one store per switch would
-  // drop every unsaved edit on an everyday action, with only the tab's dirty dot as a warning —
-  // and it disappears with the tab.
+  // Rebuilding one store per switch would drop every unsaved edit on an everyday action, with
+  // only the tab's dirty dot as a warning — and it disappears with the tab.
   it('keeps a dirty buffer, its edits and its dot when the reader switches away and back', async () => {
     const stubs = makeStubs()
     vi.stubGlobal('stewardx', stubApi(stubs))

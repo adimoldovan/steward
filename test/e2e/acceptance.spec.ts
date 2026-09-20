@@ -5,7 +5,7 @@ import { ISSUE_LIST_LIMIT, issuesCommand } from '../../src/shared/githubIssue.ts
 import { launchApp, workspaceRow } from './launchApp.ts'
 
 /**
- * The phase's acceptance proof, part 3: a real pane against the real `gh`. Parts 1 and 2 are unit
+ * The live proof, part 3: a real pane against the real `gh`. Parts 1 and 2 are unit
  * tests — the one-spawn-site check and the reader's remote prefix — because neither needs a network.
  * This one does, so it is read-only — a list command only, nothing that creates or edits — and
  * opt-in: it runs only with `STEWARDX_E2E_LIVE=1`, never in the default suite, `ci` or pre-push.

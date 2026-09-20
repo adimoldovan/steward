@@ -33,21 +33,18 @@ function root(id: string, group: string | null = null): Workspace {
 }
 
 describe('sections', () => {
-  // testUngroupedRootsEachFormTheirOwnSection
   it('gives every ungrouped root its own headerless section', () => {
     const result = sections([root('a'), root('b')])
     expect(result.map((s) => s.name)).toEqual([null, null])
     expect(result.map((s) => s.roots.map((w) => w.id))).toEqual([['a'], ['b']])
   })
 
-  // testGroupGathersLaterMembersAtItsFirstPosition
   it('gathers a later member into its group at the position of the first', () => {
     const result = sections([root('a', 'Work'), root('b'), root('c', 'Work')])
     expect(result.map((s) => s.name)).toEqual(['Work', null])
     expect(result.map((s) => s.roots.map((w) => w.id))).toEqual([['a', 'c'], ['b']])
   })
 
-  // testMultipleGroupsKeepFirstAppearanceOrder
   it('keeps several groups in first-appearance order', () => {
     const result = sections([
       root('a'),
@@ -59,14 +56,12 @@ describe('sections', () => {
     expect(result.map((s) => s.roots.map((w) => w.id))).toEqual([['a'], ['b', 'd'], ['c']])
   })
 
-  // testBlankNamesAreUngroupedAndNamesMatchTrimmed
   it('treats a blank name as ungrouped and matches names trimmed', () => {
     const result = sections([root('a', '   '), root('b', 'Work'), root('c', ' Work ')])
     expect(result.map((s) => s.name)).toEqual([null, 'Work'])
     expect(result.map((s) => s.roots.map((w) => w.id))).toEqual([['a'], ['b', 'c']])
   })
 
-  // testMultiLineNameIsFlattenedToOneGroup
   it('flattens a multi-line name to one group', () => {
     const result = sections([root('a', 'Work\nStuff'), root('b', 'Work Stuff')])
     expect(result.map((s) => s.name)).toEqual(['Work Stuff'])
@@ -75,7 +70,6 @@ describe('sections', () => {
 })
 
 describe('displayOrder', () => {
-  // testDisplayOrderIsTheFlattenedSections
   it('is the sections flattened', () => {
     const roots = [root('a', 'Work'), root('b'), root('c', 'Work')]
     expect(displayOrder(roots).map((w) => w.id)).toEqual(['a', 'c', 'b'])
@@ -83,7 +77,6 @@ describe('displayOrder', () => {
 })
 
 describe('names', () => {
-  // testNamesListsEachGroupOnceInDisplayOrder
   it('lists each group once, in display order', () => {
     const roots = [root('a'), root('b', 'Work'), root('c', 'Personal'), root('d', 'Work')]
     expect(names(roots)).toEqual(['Work', 'Personal'])
@@ -91,7 +84,6 @@ describe('names', () => {
 })
 
 describe('collapsedNames', () => {
-  // testCollapsedNamesDecodesTheStoredRecord
   it('decodes the stored record, intersected with the existing groups', () => {
     expect(collapsedNames(['Personal', 'Work'], ['Work', 'Personal'])).toEqual(
       new Set(['Work', 'Personal']),
@@ -99,7 +91,6 @@ describe('collapsedNames', () => {
     expect(collapsedNames([], ['Work'])).toEqual(new Set())
   })
 
-  // testCollapsedNamesDropsGroupsThatNoLongerExist
   it('drops a stored name whose group no longer exists', () => {
     expect(collapsedNames(['Gone', 'Work'], ['Work'])).toEqual(new Set(['Work']))
     expect(collapsedNames(['Work'], [])).toEqual(new Set())
@@ -107,7 +98,6 @@ describe('collapsedNames', () => {
 })
 
 describe('togglingCollapse', () => {
-  // testTogglingCollapseFoldsShutThenOpen
   it('folds a group shut, then open again, sorted', () => {
     const existing = ['Work', 'Personal']
     const folded = togglingCollapse('Work', [], existing)
@@ -119,7 +109,6 @@ describe('togglingCollapse', () => {
     expect(togglingCollapse('Work', both, existing)).toEqual(['Personal'])
   })
 
-  // testTogglingCollapsePrunesVanishedGroups
   it('prunes stale names while toggling', () => {
     expect(togglingCollapse('Work', ['Gone'], ['Work'])).toEqual(['Work'])
   })

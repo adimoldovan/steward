@@ -4,7 +4,7 @@ import { readLinearKey } from './linearKeyStore.ts'
 import type { LinearKeyStoreOptions } from './linearKeyStore.ts'
 
 /**
- * The New Worktree sheet's Linear lookup (survey §9, security property 5). The only consumer of the
+ * The New Worktree sheet's Linear lookup (security property 5). The only consumer of the
  * stored key: without a readable key no request is built or sent.
  */
 

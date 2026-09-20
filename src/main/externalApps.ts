@@ -3,10 +3,10 @@ import { singleQuoted } from '../shared/shellQuoting.ts'
 
 /**
  * The "jump out to another app" bridges (Steward's `ExternalApps.swift`), ported onto the sidebar
- * row menu (StewardX has no toolbar). Split the same way: pure command builders below, the
+ * row menu. Split the same way: pure command builders below, the
  * side-effecting launcher at the bottom. Never routed through `runGit`/the activity log — these
  * pass no attribution directory, so a port that logged them would file every VS Code launch under
- * whatever workspace happened to be active (ruling P5-R67/P5-R72).
+ * whatever workspace happened to be active.
  */
 export interface LaunchCommand {
   readonly file: string
@@ -96,8 +96,7 @@ const OPENABLE_SCHEMES = new Set(['http:', 'https:'])
 /**
  * Defense-in-depth against a `file://` or custom scheme arriving from decoded CLI output — the
  * only caller today builds its own `https://` URL, but the check stays anyway. `.toLowerCase()`
- * is redundant with WHATWG `URL`, which already lowercases `protocol` — kept for parity with the
- * Swift (`url.scheme?.lowercased()`), not because it changes behavior here.
+ * is redundant with WHATWG `URL`, which already lowercases `protocol`.
  */
 export function isOpenableWebURL(url: string): boolean {
   try {

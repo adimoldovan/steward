@@ -32,7 +32,7 @@ vi.mock('electron', () => ({
   dialog,
 }))
 
-// F6: proves the GitHub handler goes *through* `openWebURL` (and so its scheme allowlist) rather
+// Proves the GitHub handler goes *through* `openWebURL` (and so its scheme allowlist) rather
 // than calling `shell.openExternal` directly — real behavior is otherwise identical for the
 // always-https URLs `parseRemote` produces, so only a spy on the real function distinguishes them.
 vi.mock('../../../src/main/externalApps.ts', async (importOriginal) => {
@@ -108,9 +108,9 @@ describe('external:openInVSCode / external:openInITerm', () => {
     expect(dialog.showMessageBox).not.toHaveBeenCalled()
   })
 
-  // F1 (the launch half of ruling P5-R67/P5-R72): neither launcher may reach the activity log.
-  // MUTATION: adding `await runGit(['--version'], root)` to the handler — a real defect the brief
-  // names by name — leaves every other assertion in this file green; only this one catches it.
+  // Neither launcher may reach the activity log.
+  // MUTATION: adding `await runGit(['--version'], root)` to the handler leaves every other
+  // assertion in this file green; only this one catches it.
   it('never files an activity-log entry for a VS Code launch', async () => {
     await writeWorkspaces([{ id: 'w1', name: 'project', path: '/code/project' }])
     launchers.openInVSCode.mockResolvedValue(null)
@@ -158,13 +158,13 @@ describe('external:openOnGitHub', () => {
     expect(shell.openExternal).toHaveBeenCalledWith('https://github.com/a8c/steward')
     expect(dialog.showMessageBox).not.toHaveBeenCalled()
 
-    // F6: the IPC handler must go through `openWebURL`'s allowlist, not call
+    // The IPC handler must go through `openWebURL`'s allowlist, not call
     // `shell.openExternal` directly — real behavior is identical for this always-https URL, so
     // only the spy on the real function tells the two apart.
     expect(openWebURLSpy).toHaveBeenCalledWith('https://github.com/a8c/steward', expect.any(Function))
   })
 
-  // F1 (the logged half of ruling P5-R72): unlike the two launches, Open on GitHub runs through
+  // Unlike the two launches, Open on GitHub runs through
   // `runGit` with no `attributedTo` override, so it attributes to its own `cwd` and is logged.
   // MUTATION: rewriting `repoURL` to shell out directly (bypassing `runGit`) leaves every other
   // assertion in this file green; only this one catches it.

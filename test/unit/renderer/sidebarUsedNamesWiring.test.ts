@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 /**
- * MAJ-2 / Ruling P6-R32: the sheet's own `loadUsedNames` type (`NewWorktreeSheetOptions`) is
+ * The sheet's own `loadUsedNames` type (`NewWorktreeSheetOptions`) is
  * `() => Promise<UsedNames>`, so `null` — "could not tell" — has a legal place to go, with no
  * promise that never settles standing in for it. That type is gated by `newWorktreeSheet.test.ts`;
  * what's missing is proof the *production* call site actually hands the sheet that value, rather
@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
  * `openNewWorktreeSheet` itself, capturing the `loadUsedNames` the sidebar passes it, and calling
  * that function directly — the naive `.then((n) => new Set(n ?? []))` adapter this guards against
  * left every other test in the suite green (it round-trips through `classifyWorktreeName`, which
- * cannot tell `null` from an empty `Set` apart — see the report's §7.3).
+ * cannot tell `null` from an empty `Set` apart).
  */
 const { openSpy } = vi.hoisted(() => ({ openSpy: vi.fn((_options: unknown) => () => {}) }))
 vi.mock('../../../src/renderer/newWorktreeSheet.ts', () => ({ openNewWorktreeSheet: openSpy }))

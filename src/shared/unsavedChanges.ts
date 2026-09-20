@@ -1,5 +1,5 @@
 /**
- * P9-R7: what main and the renderer say to each other about unsaved buffers. A document is named by
+ * What main and the renderer say to each other about unsaved buffers. A document is named by
  * its workspace as well as its path, because two workspaces can share a folder and each keep its
  * own buffer of the same file.
  */

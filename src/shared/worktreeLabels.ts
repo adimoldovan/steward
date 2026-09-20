@@ -15,13 +15,13 @@ export interface WorktreeLabels {
   pullRequestAuthor: string | null
 }
 
-/** A trimmed non-empty string, or null. Survey §6. */
+/** A trimmed non-empty string, or null. */
 function cleaned(text: string | null | undefined): string | null {
   const trimmed = text?.trim() ?? ''
   return trimmed === '' ? null : trimmed
 }
 
-/** Ported from `WorktreeLabels` (survey §6). */
+/** Ported from `WorktreeLabels`. */
 export function worktreeLabels(input: WorktreeLabelsInput): WorktreeLabels {
   const pullRequestNumber = input.pullRequestNumber ?? null
   const pullRequest = pullRequestNumber === null ? null : `#${pullRequestNumber}`

@@ -276,7 +276,7 @@ describe('openCommandPalette', () => {
     expect(selectedIndex()).toBe(1)
   })
 
-  // Task 9b, parked: hovering used to call the same full `render()` a keystroke does, rebuilding
+  // Hovering used to call the same full `render()` a keystroke does, rebuilding
   // every row element on each mouse move across the list. Pinning it against DOM node identity,
   // not just `selectedIndex()`, is the point — a regressed hover handler could still move the
   // class to the right row while replacing every element to do it.

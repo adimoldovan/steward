@@ -283,7 +283,7 @@ describe('ArchivedWorktreesView', () => {
     view.dispose()
   })
 
-  // P6-R37: `Delete…` replaces `Remove from StewardX…` rather than joining it — it goes through
+  // `Delete…` replaces `Remove from StewardX…` rather than joining it — it goes through
   // `worktrees:delete`, whose flow confirms in main and then takes the worktree off disk. The
   // config-only `{ op: 'remove' }` this row used to send is gone.
   it('deletes through the worktree flows, and no longer offers a config-only remove', async () => {
@@ -334,7 +334,7 @@ describe('ArchivedWorktreesView', () => {
     view.dispose()
   })
 
-  // Task 10 §2g / hazard 4.1: `archivedAt` is reference-date **seconds**. The caption is two
+  // `archivedAt` is reference-date **seconds**. The caption is two
   // differences on that one clock — age, and time left before the purge takes it.
   it('captions each row with its archived age and its deletion deadline', async () => {
     const now = toReferenceDate(Date.now())
@@ -350,7 +350,7 @@ describe('ArchivedWorktreesView', () => {
     view.dispose()
   })
 
-  // P6-R41 again, through the row rather than the formatter: the caption reads the same predicate
+  // Through the row rather than the formatter: the caption reads the same predicate
   // the purge does, so an archived root — which the purge now skips — is not shown a deadline.
   it('shows an archived root its age and no deadline', async () => {
     const now = toReferenceDate(Date.now())
@@ -388,7 +388,7 @@ describe('ArchivedWorktreesView', () => {
     expect(document.body.querySelector('.archived-modal')).toBeNull()
   })
 
-  // P6-R44 at the entry point it was reported from; the reasoning lives in `overlay.ts`.
+  // The Escape stack at its entry point; the reasoning lives in `overlay.ts`.
   it('leaves Escape to an alert opened over it, and takes it back when that alert closes', async () => {
     vi.stubGlobal('stewardx', stubApi([]))
     const onClose = vi.fn()
@@ -487,7 +487,7 @@ describe('ArchivedWorktreesView and a failed read', () => {
   })
 })
 
-// The same hazard `SidebarView` was given a counter for in this task: the modal listens to the same
+// The same hazard `SidebarView` has a counter for: the modal listens to the same
 // broadcast, so two events in a row start two reads and the first can resolve last.
 describe('ArchivedWorktreesView overlapping loads', () => {
   type Read = Awaited<ReturnType<StewardXApi['workspaces']['read']>>
@@ -510,7 +510,7 @@ describe('ArchivedWorktreesView overlapping loads', () => {
   })
 })
 
-// P6-R40: `Intl.RelativeTimeFormat`, not a date library — the shipped-dependency budget is five and
+// `Intl.RelativeTimeFormat`, not a date library — the shipped-dependency budget is five and
 // full. Every value is in reference-date seconds, and both halves are differences on that one
 // clock, so the caption never converts to a `Date` at all.
 describe('retentionCaption', () => {
@@ -532,7 +532,7 @@ describe('retentionCaption', () => {
     expect(retentionCaption(now - 2 * day + 0.4, now, true)).toBe('Archived 2 days ago · deletes in 5 days')
   })
 
-  // P6-R41: a caption must not promise a deletion that will not happen. A row the purge will never
+  // A caption must not promise a deletion that will not happen. A row the purge will never
   // take — an archived root, reachable only by hand-editing the config — shows its age and no
   // deadline.
   it('drops the deadline for a row the purge will not take', () => {

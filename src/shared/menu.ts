@@ -1,6 +1,6 @@
 /**
  * The renderer's menu-command channels — `src/main/menu.ts`'s counterpart, split out to
- * `src/shared/` (ruling P4-R6) because the renderer imports it directly, through the preload
+ * `src/shared/` because the renderer imports it directly, through the preload
  * bridge.
  */
 export type MenuChannel =

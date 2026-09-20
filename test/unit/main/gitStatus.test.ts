@@ -133,7 +133,7 @@ describe('readGitStatus', () => {
 
     expect(result.repositoryRoot).not.toBeNull()
     expect(result.statusUnreadable).toBe(true)
-    // The trap: both flags read "clean" if a consumer checks isEmpty first. Task 3's contract is
+    // The trap: both flags read "clean" if a consumer checks isEmpty first. The contract is
     // that statusUnreadable is present precisely when a naive isEmpty check would lie.
     expect(result.staged).toEqual([])
     expect(result.unstaged).toEqual([])
@@ -282,7 +282,7 @@ describe('readGitStatus', () => {
   })
 
   // Finding B3: `readGitStatus` must never reach the network on its own — the behind count is only
-  // as fresh as the last explicit fetch (survey §4, "read for free"). The test above always fetches
+  // as fresh as the last explicit fetch ("read for free"). The test above always fetches
   // before reading, so it can't catch a "helpful" `git fetch` added inside `readGitStatus` itself;
   // this one deliberately never fetches.
   it('never fetches on its own — behindCount stays 0 for a remote commit this repo has not fetched', async () => {

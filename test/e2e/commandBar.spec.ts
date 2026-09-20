@@ -1,11 +1,11 @@
 import { test, expect } from '@playwright/test'
 import { expectPaneText, expectPaneTextUnwrapped, launchApp, paneText, workspaceRow, type FixtureWorkspace } from './launchApp.ts'
 
-// task 10b: the command bar between the two terminals, and its commands' keyboard shortcuts.
+// The command bar between the two terminals, and its commands' keyboard shortcuts.
 // `frontend` (alpha1) carries the palette's own fixture command with no shortcut, so it is what
 // proves the bar's click path; `billing-api` (beta1) carries the two shortcut-bound fixture
-// commands, so it is what proves the keyboard path — and the ⇧⌘K one doubles as the task 9b
-// palette-collision fix, closed here.
+// commands, so it is what proves the keyboard path — and the ⇧⌘K one doubles as the
+// palette-collision check.
 
 function fixtureWorkspace(workspaces: readonly FixtureWorkspace[], id: string): FixtureWorkspace {
   const found = workspaces.find((workspace) => workspace.id === id)
@@ -63,7 +63,7 @@ test('a bound shortcut runs its command from the keyboard, with no click at all'
   }
 })
 
-test('⇧⌘K runs its bound command instead of opening the palette (task 9b collision, closed by 10b)', async () => {
+test('⇧⌘K runs its bound command instead of opening the palette', async () => {
   const { window, workspaces, close } = await launchApp()
   const billing = fixtureWorkspace(workspaces, 'beta1')
 

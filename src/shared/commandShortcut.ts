@@ -39,15 +39,14 @@ const MODIFIER_TOKENS = new Map<string, keyof Modifiers>([
   ['⌃', 'control'],
 ])
 
-// `CommandShortcut.swift:124-125` — checked only when the modifier set is command and nothing
-// else (R33).
+// `CommandShortcut.swift:124-125` — checked only when the modifier set is command and nothing else.
 const BARE_COMMAND_RESERVED_KEYS = new Set([
   'a', 'b', 'c', 'f', 'h', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 's', 't', 'v', 'w', 'x', 'z', ',', '0', '-', '1', '2', '3',
 ])
 
-// Previous / Next Workspace (⌃⌘[ / ⌃⌘], survey §4 fact 15) — the menu combos from
-// `WorkspaceSidebarNavigation`, compared structurally rather than by `display` (R33).
-// src/shared/navigation.ts carries no key data of its own (R33), only a doc comment naming the
+// Previous / Next Workspace (⌃⌘[ / ⌃⌘]) — the menu combos from
+// `WorkspaceSidebarNavigation`, compared structurally rather than by `display`.
+// src/shared/navigation.ts carries no key data of its own, only a doc comment naming the
 // same `⌃⌘[` / `⌃⌘]` combos — change both comments together if these keys ever change.
 const RESERVED_COMBOS: readonly CommandShortcut[] = [
   { character: '[', modifiers: { control: true, option: false, shift: false, command: true } },
@@ -72,7 +71,7 @@ function isReserved(shortcut: CommandShortcut): boolean {
 
 /**
  * Port of `CommandShortcut.parse` (`CommandShortcut.swift:79-115`). Never throws: a hand-edited
- * config value can never crash the app (R36).
+ * config value can never crash the app.
  */
 export function parse(raw: string): ParseResult {
   const tokens = raw.split('+').map((token) => token.trim())
@@ -87,10 +86,8 @@ export function parse(raw: string): ParseResult {
       if (modifiers[modifier]) return { ok: false, reason: 'malformed' }
       modifiers[modifier] = true
     } else if ([...token].length === 1) {
-      // R34: code points, not UTF-16 units — a deliberate approximation of Swift's grapheme count,
-      // checked on the original token. Swift then takes `.first` of the *lowercased* form (F9): a
-      // lowercase that expands to more than one code point (`'İ'.toLowerCase()`) must still store
-      // only its first code point, not the whole expansion.
+      // Code points, not UTF-16 units, checked on the original token. A lowercase that expands to
+      // more than one code point (`'İ'.toLowerCase()`) still stores only its first code point.
       if (character !== null) return { ok: false, reason: 'malformed' }
       const lowered = [...token.toLowerCase()]
       character = lowered[0] ?? token.toLowerCase()

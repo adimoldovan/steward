@@ -3,7 +3,7 @@ import { join, relative, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
- * P7-R8 — one `browser-window-focus` listener. `ipc.ts` shares a single `foregroundRefresh` that
+ * One `browser-window-focus` listener. `ipc.ts` shares a single `foregroundRefresh` that
  * every foreground-return refresher hangs off, after two identical subscriptions were merged. A
  * poller that subscribes on its own brings back the duplicate, and its refresh would fire outside
  * the shared 60s throttle.
@@ -37,7 +37,7 @@ async function sourceFiles(directory: string): Promise<string[]> {
   return files.flat()
 }
 
-describe('one browser-window-focus listener (P7-R8)', () => {
+describe('one browser-window-focus listener', () => {
   it('subscribes exactly once across src/, in main/ipc.ts', async () => {
     const subscriptions: string[] = []
     for (const path of await sourceFiles(SOURCE_ROOT)) {

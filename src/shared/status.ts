@@ -3,8 +3,7 @@ import type { WorkStatus } from './workspace.ts'
 export type NameStyle = 'attention' | 'running' | 'idle'
 
 /**
- * Ported from `WorkspaceStatus` (survey §8). Attention overrides running; Phase 1 passes empty
- * id sets everywhere, so every row reads idle until Phase 2 fills them in.
+ * Ported from `WorkspaceStatus`. Attention overrides running.
  */
 export function nameStyle(
   id: string,

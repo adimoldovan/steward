@@ -155,7 +155,7 @@ describe('classifyWorktreePullRequests', () => {
     expect(classifyWorktreePullRequests(ok(JSON.stringify([raw(9), raw(10, 'CLOSED')])))).toEqual({ type: 'found', pullRequest: pr(9) })
   })
 
-  it('reads a non-empty array whose every element fails to decode as failed, not absent (P7-R9)', () => {
+  it('reads a non-empty array whose every element fails to decode as failed, not absent', () => {
     expect(classifyWorktreePullRequests(ok(JSON.stringify([raw(1, 'DRAFTED'), { nope: true }])))).toEqual({ type: 'failed' })
   })
 

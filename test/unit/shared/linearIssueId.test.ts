@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { isValid, normalized } from '../../../src/shared/linearIssueId.ts'
 
-/** Port of `LinearIssueIDTests` (survey §6, §11). */
+/** Port of `LinearIssueIDTests`. */
 
 describe('normalized', () => {
   it('trims surrounding whitespace and upper-cases', () => {

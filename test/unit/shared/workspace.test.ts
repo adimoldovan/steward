@@ -50,7 +50,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
 }
 
 describe('resolvedGroup', () => {
-  // survey §3, testBlankNamesAreUngroupedAndNamesMatchTrimmed
+  // TestBlankNamesAreUngroupedAndNamesMatchTrimmed
   it('trims surrounding whitespace', () => {
     expect(resolvedGroup(workspace({ id: 'a', group: ' Work ' }))).toBe('Work')
   })
@@ -63,12 +63,12 @@ describe('resolvedGroup', () => {
     expect(resolvedGroup(workspace({ id: 'a', group: null }))).toBeNull()
   })
 
-  // survey §3, testMultiLineNameIsFlattenedToOneGroup
+  // TestMultiLineNameIsFlattenedToOneGroup
   it('flattens interior newlines to spaces', () => {
     expect(resolvedGroup(workspace({ id: 'a', group: 'Work\nStuff' }))).toBe('Work Stuff')
   })
 
-  // Review finding 4: match every character Swift's `Character.isNewline` treats as a line
+  // Match every character Unicode treats as a line
   // break (vertical tab, form feed, NEL, line/paragraph separator), not just \r\n/\r/\n.
   it('flattens the wider set of Unicode line breaks Swift treats as newlines', () => {
     const lineBreaks = ['\v', '\f', '\u0085', '\u2028', '\u2029']
@@ -92,7 +92,7 @@ describe('isArchived', () => {
 describe('expandTilde', () => {
   const home = '/Users/adi'
 
-  // survey §9, testTildeExpansion
+  // TestTildeExpansion
   it('expands a ~/... path against the given home directory', () => {
     expect(expandTilde('~/projects/w', home)).toBe('/Users/adi/projects/w')
   })
@@ -150,7 +150,7 @@ describe('rootWorkspaces', () => {
     expect(rootWorkspaces(list).map((w) => w.id)).toEqual(['a', 'b'])
   })
 
-  // Review finding 3: a dangling, self-referencing, or two-deep parentID must surface as a
+  // A dangling, self-referencing, or two-deep parentID must surface as a
   // root rather than vanishing from the sidebar (WorkspaceStore.rootWorkspaces).
   it('surfaces a workspace with a dangling parentID as a root', () => {
     const list = [workspace({ id: 'a' }), workspace({ id: 'orphan', parentID: 'gone' })]
@@ -183,7 +183,7 @@ describe('worktreesOf', () => {
     expect(worktreesOf(list, 'a').map((w) => w.id)).toEqual(['a1', 'a2'])
   })
 
-  // survey §1: "archived worktrees are excluded from the sidebar"
+  // "archived worktrees are excluded from the sidebar"
   it('excludes archived worktrees', () => {
     const list = [
       workspace({ id: 'a' }),
@@ -198,7 +198,7 @@ describe('worktreesOf', () => {
     expect(worktreesOf(list, 'a')).toEqual([])
   })
 
-  // The real on-disk shape (review finding 1): archivedAt is a number, not an ISO string.
+  // The real on-disk shape: archivedAt is a number, not an ISO string.
   it('excludes an archived worktree with a numeric archivedAt', () => {
     const list = [
       workspace({ id: 'a' }),
@@ -208,7 +208,7 @@ describe('worktreesOf', () => {
     expect(worktreesOf(list, 'a').map((w) => w.id)).toEqual(['a1'])
   })
 
-  // Review finding 3: a workspace that only surfaced as a root defensively (its own parentID
+  // A workspace that only surfaced as a root defensively (its own parentID
   // didn't resolve) is not a genuine top-level workspace, so it has no worktrees of its own.
   it('returns nothing for a rootID that only surfaced defensively', () => {
     const list = [
@@ -222,7 +222,7 @@ describe('worktreesOf', () => {
 
 describe('allWorktreesOf', () => {
   // Unlike worktreesOf, an archived child is still included — the settings-sheet remote-command
-  // cascade must reach it too (fact 7).
+  // cascade must reach it too.
   it('includes archived worktrees, unlike worktreesOf', () => {
     const list = [
       workspace({ id: 'a' }),
@@ -260,7 +260,7 @@ describe('commandList', () => {
   })
 })
 
-// survey §8.22: only a child with no subpath of its own shares the parent's cwd.
+// Only a child with no subpath of its own shares the parent's cwd.
 describe('hasFolderSharingChild', () => {
   const parent = workspace({ id: 'p', path: '~/projects' })
   const home = '/Users/x'
@@ -477,7 +477,7 @@ describe('expiredArchivedIDs', () => {
     expect(expiredArchivedIDs(list, stamp + 10, 11)).toEqual([])
   })
 
-  // Hazard 4.1, the most destructive mistake available in this task. `archivedAt` is stamped by
+  // The most destructive mistake available here. `archivedAt` is stamped by
   // `toReferenceDate(Date.now())` — seconds since 2001, not Unix milliseconds. A caller that hands
   // this a `Date.now()` reading puts every archive roughly 31 years past its deadline, and the
   // purge force-deletes the lot on the next launch. Both assertions are the same list: only the
@@ -492,7 +492,7 @@ describe('expiredArchivedIDs', () => {
   })
 })
 
-// P6-R41. Steward's own `archivedWorktrees` (`WorkspaceStore.swift:205`) filters on `isArchived`
+// Steward's own `archivedWorktrees` (`WorkspaceStore.swift:205`) filters on `isArchived`
 // alone; this deliberately diverges. Archive is offered only on a worktree's row menu, so a root can
 // be archived only by hand-editing the config — and the purge forces on the strength of a deadline
 // the archived modal states per row, which nobody was ever shown for a root.

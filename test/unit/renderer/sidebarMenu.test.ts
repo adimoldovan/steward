@@ -448,7 +448,7 @@ describe('the worktree row menu', () => {
     sidebar.dispose()
   })
 
-  // Task 10 §2e: through `worktrees.archive`, never the bare `{ op: 'archive' }` config write. That
+  // Through `worktrees.archive`, never the bare `{ op: 'archive' }` config write. That
   // write skipped the dirty check and its confirmation, and left the session running.
   it('archives the worktree through the flows, which the workspace row cannot do', async () => {
     const sidebar = await sidebarFor(fixture)
@@ -466,7 +466,7 @@ describe('the worktree row menu', () => {
     sidebar.dispose()
   })
 
-  // Brief §2c's refusal convention: a click that finds nothing to act on is never silent. A stale
+  // The refusal convention: a click that finds nothing to act on is never silent. A stale
   // row or an unreadable config archives nothing, and without this the menu item would look like it
   // had worked.
   it('shows the channel’s refusal rather than archiving nothing in silence', async () => {
@@ -484,7 +484,7 @@ describe('the worktree row menu', () => {
   })
 })
 
-// P6-R30: a worktree row's own "Rename…" routes by whether a branch is known — the branch-rename
+// A worktree row's own "Rename…" routes by whether a branch is known — the branch-rename
 // sheet for a git-backed worktree with a known branch, otherwise the plain workspace-name prompt
 // unchanged. The workspace row's own "Rename…" (tested above) never routes to the branch sheet.
 describe('worktree row Rename…', () => {
@@ -522,7 +522,7 @@ describe('worktree row Rename…', () => {
       workspace({ id: 'a1', name: 'scratch', path: '~/code/steward', parentID: 'a', plainWorktree: true }),
     ]
     // A branch entry under `a1` here would only exist by a hand-edited config naming a shared-folder
-    // plain worktree `plainWorktree: true` (§2c's own hazard) — the guard must hold even then.
+    // plain worktree `plainWorktree: true` — the guard must hold even then.
     const sidebar = await sidebarFor(plain, [], { a1: 'fix-thing' })
 
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
@@ -577,7 +577,7 @@ describe('worktree row Rename…', () => {
     sidebar.dispose()
   })
 
-  // Ruling P6-R33: no `<form>` — Return and the button both route through one `commit()`
+  // No `<form>` — Return and the button both route through one `commit()`
   // (`newWorktreeSheet.ts`'s own idiom), which re-checks `canRename()` either way. An invalid or
   // unchanged name must not fire on Enter, the same as the disabled button refuses a click.
   it('Return commits a valid name and does nothing for an invalid or unchanged one', async () => {
@@ -608,8 +608,8 @@ describe('worktree row Rename…', () => {
   })
 })
 
-// P5-R19: the same condition that raises the banner hides every mutating item — absent, not
-// disabled, as Steward omits them while `canMutate` is false. The rows the previous good read left
+// The same condition that raises the banner hides every mutating item — absent, not
+// disabled. The rows the previous good read left
 // behind stay on screen, so both menus are still reachable.
 describe('a failed read', () => {
   async function failNextRead(sidebar: SidebarView): Promise<void> {
@@ -647,7 +647,7 @@ describe('a failed read', () => {
     sidebar.dispose()
   })
 
-  // F4: every fixture above has an empty git-repo set, so `Open on GitHub`'s absence there is
+  // Every fixture above has an empty git-repo set, so `Open on GitHub`'s absence there is
   // explained by "not a git repo" as much as by "not read-only" — nothing tells the two reasons
   // apart. MUTATION: gating `externalAppEntries` on `isGitRepo && canMutate` (instead of
   // `isGitRepo` alone) leaves every fixture above green; only a failed read on a *git* row catches it.
@@ -1101,7 +1101,7 @@ describe('Settings…', () => {
     sidebar.dispose()
   })
 
-  // IMPORTANT 4 (task 7b review): a plain worktree shares its parent's folder and depends on Claude
+  // IMPORTANT 4: a plain worktree shares its parent's folder and depends on Claude
   // session pinning, which a remote prefix breaks — `workspaceMutations.ts`'s cascade already skips
   // plain worktrees on a *set* for the same reason. The sheet must not offer a way around that guard.
   it('hides the remote-command field on a plain worktree row, keeping the claude-command field', async () => {
@@ -1149,7 +1149,7 @@ describe('Settings…', () => {
   })
 })
 
-// task 10b: the command bar's "+" goes through these two — the same settings prompt and the same
+// The command bar's "+" goes through these two — the same settings prompt and the same
 // parse-state read the row's own Settings… item and the sidebar banner already use, so the bar
 // invents no second notion of "unparseable".
 describe('openSettingsForWorkspace and canMutateNow', () => {
@@ -1181,7 +1181,7 @@ describe('openSettingsForWorkspace and canMutateNow', () => {
   })
 })
 
-// P9-R12: one channel — main confirms and removes, so the renderer sends no `remove` mutation of
+// One channel — main confirms and removes, so the renderer sends no `remove` mutation of
 // its own and no worktree can join the cascade between the two calls.
 describe('Remove from StewardX…', () => {
   it('asks main to remove the row, and sends no mutation of its own', async () => {
@@ -1209,7 +1209,7 @@ describe('Remove from StewardX…', () => {
   })
 })
 
-// Brief §5 names three behaviours for the prompt and only Return was held: making Escape or an
+// The prompt has three behaviours and only Return was held: making Escape or an
 // outside click commit the field left the whole suite green, so an abandoned edit wrote a
 // half-typed name.
 describe('cancelling the name prompt', () => {
@@ -1327,7 +1327,7 @@ describe('a failed write', () => {
     spies.outcome = { outcome: 'failed', error: 'Could not write workspaces.json: boom' }
 
     // Any mutating menu item would do; Work Status is the shortest one that writes without first
-    // opening a prompt. (It used to be Archive, which task 10 moved off the mutation path.)
+    // opening a prompt. (It used to be Archive, which moved off the mutation path.)
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
     pick('Work Status ▸')
     pick('Waiting for CI')

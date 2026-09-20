@@ -3,26 +3,16 @@ import { join, relative, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
- * P7-R30 / P7-R35 — `runCli`'s `cwd` is required in practice for `gh`: `gh` discovers the repo from
- * the git remote of that directory, so a call without one asks about whatever repo the app happens
- * to be sitting in — the account-mixing failure this phase exists to prevent.
+ * `runCli`'s `cwd` is required in practice for `gh`: `gh` discovers the repo from the git remote
+ * of that directory, so a call without one asks about whatever repo the app happens to be sitting
+ * in — the account-mixing failure remote workspaces exist to prevent.
  *
- * The rule used to be a text check that walked each `runCli(` call site looking for a literal
- * `undefined` second argument. P7-R35 replaced the mechanism: `cli.ts` now types `cwd` as
- * `string | typeof NO_WORKING_DIRECTORY` (never `string | undefined`), so a caller can no longer omit
- * a directory by forwarding an optional string the type system already knows may be missing — that
- * is now a compile error, not something only a source-scan could catch. What is left for a text check
- * is narrower and exact: only `gitWorktree.ts`'s bridge probe may *name* `NO_WORKING_DIRECTORY` at
- * all, since naming it is the only way to pass it.
+ * The compiler owns most of this: `cli.ts` types `cwd` as `string | typeof NO_WORKING_DIRECTORY`,
+ * never `string | undefined`, so omitting it, passing a literal `undefined`, or forwarding an
+ * optional string are all compile errors.
  *
- * Shapes this check catches:
- * - a disallowed module importing or otherwise spelling `NO_WORKING_DIRECTORY` (proven by violation
- *   below: a throwaway `main/violatorCwd.ts` naming it reddened this check; removed once confirmed).
- *
- * Shapes it no longer needs to catch, now that the compiler owns them:
- * - a literal `undefined` passed as `cwd` — doesn't type-check, `cwd` has no `undefined` in its type.
- * - a `string | undefined` variable forwarded as `cwd` — doesn't type-check, not assignable.
- * - the `cwd` argument omitted entirely — doesn't type-check, `cwd` is a required parameter.
+ * What is left for this check is narrow and exact: only `gitWorktree.ts`'s bridge probe may
+ * *name* `NO_WORKING_DIRECTORY`, since naming it is the only way to pass it.
  */
 
 const SOURCE_ROOT = join(import.meta.dirname, '..', '..', '..', 'src')
@@ -56,7 +46,7 @@ async function shippedSources(): Promise<Array<{ module: string; text: string }>
   )
 }
 
-describe('only gitWorktree.ts may pass NO_WORKING_DIRECTORY to runCli (P7-R30, P7-R35)', () => {
+describe('only gitWorktree.ts may pass NO_WORKING_DIRECTORY to runCli', () => {
   it('finds the source tree it is meant to be guarding', async () => {
     const sources = await shippedSources()
     expect(sources.map((source) => source.module)).toContain('main/gitWorktree.ts')

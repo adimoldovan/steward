@@ -201,7 +201,7 @@ describe('displayTitle', () => {
     expect(displayTitle('/README.md', ['/README.md', '/nested/README.md'])).toBe('README.md')
   })
 
-  // `DiffSource.title` (survey-diff §8): the two sides of one file have to read as two tabs.
+  // `DiffSource.title`: the two sides of one file have to read as two tabs.
   it('names the side a diff tab shows', () => {
     expect(displayTitle(diffTabURL('src/a.txt', true), [])).toBe('a.txt (staged)')
     expect(displayTitle(diffTabURL('src/a.txt', false), [])).toBe('a.txt (unstaged)')

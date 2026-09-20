@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { diffTabURL, isDiffTab, parseDiffTab } from '../../../src/shared/diffTab.ts'
 
 describe('the diff tab url', () => {
-  it('carries the path and the side, and nothing else (ruling P4-R14)', () => {
+  it('carries the path and the side, and nothing else', () => {
     expect(parseDiffTab(diffTabURL('src/a.txt', true))).toEqual({ path: 'src/a.txt', staged: true })
     expect(parseDiffTab(diffTabURL('src/a.txt', false))).toEqual({ path: 'src/a.txt', staged: false })
   })
 
-  // The two sides of one file are two tabs, so the two urls have to differ (survey-diff §8).
+  // The two sides of one file are two tabs, so the two urls have to differ.
   it('gives a file’s two sides two different urls', () => {
     expect(diffTabURL('a.txt', true)).not.toBe(diffTabURL('a.txt', false))
   })

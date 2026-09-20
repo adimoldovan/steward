@@ -94,7 +94,7 @@ describe('renameEntry', () => {
     expect(result).toEqual({ kind: 'unchanged' })
   })
 
-  // F1: the case above can't tell "unchanged wins" from "validation runs first and happens to
+  // The case above can't tell "unchanged wins" from "validation runs first and happens to
   // agree" — 'notes.txt' is a valid name either way. `path.basename('/')` is `''`, so trimming an
   // empty new name against it is `unchanged` only if the unchanged check runs *before*
   // `nameValidationError`; reordered, `nameValidationError('')` fails first with "Enter a name."
@@ -140,7 +140,7 @@ describe('renameEntry', () => {
     expect(await readdir(root)).toEqual(['ideas.txt'])
   })
 
-  // F4: every other rename test renames an entry already sitting at `root`, where
+  // Every other rename test renames an entry already sitting at `root`, where
   // `dirname(path) === root` — indistinguishable from joining onto `root` directly. A nested
   // source is the only input that tells "the sibling path" apart from "the workspace root".
   it('renames to a sibling of the *source*, not to the workspace root, for a nested entry', async () => {
@@ -159,7 +159,7 @@ describe('renameEntry', () => {
     expect(await readdir(outside)).toEqual(['notes.txt'])
   })
 
-  // F3: pins the catch-block message's typographic apostrophe with a genuine `fs.rename` failure —
+  // Pins the catch-block message's typographic apostrophe with a genuine `fs.rename` failure —
   // not the friendlier pre-check message, which is already a literal above.
   it("surfaces a genuine rename failure with a typographic apostrophe, from a directory rename can't write to", async () => {
     const dir = join(root, 'protected')

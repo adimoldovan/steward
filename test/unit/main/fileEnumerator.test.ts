@@ -143,7 +143,7 @@ esac`,
     expect(paths).not.toContain('ignored.txt')
   })
 
-  // P5-R62: the ⌘K palette's file list must not file a `git ls-files` in the user's activity
+  // The ⌘K palette's file list must not file a `git ls-files` in the user's activity
   // every time it opens. `gitMatches` never calls `runGit` at all — it has its own streaming
   // subprocess runner (`nulSeparatedOutput`), needed to resolve the moment `limit` paths arrive
   // rather than waiting for the process to `close` — so the tier already can't reach the
@@ -295,7 +295,7 @@ describe('scan — subprocess tiers do not hang', () => {
   })
 })
 
-describe('nulSeparatedOutput — guards unreachable by real tools (P5-R45)', () => {
+describe('nulSeparatedOutput — guards unreachable by real tools', () => {
   it('drops zero-length entries produced by consecutive NUL separators', async () => {
     const rg = await stub('rg', ['', 'a.txt', '', 'b.txt'])
     const matches = await scan(root, tools({ ripgrep: rg }))

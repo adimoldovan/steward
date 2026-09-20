@@ -6,8 +6,8 @@ import type { GitDiffResult } from '../shared/gitDiff.ts'
 import type { GitFileStatus } from '../shared/gitStatus.ts'
 
 /**
- * Builds the two full texts Task 7's Monaco diff editor is handed for one changed-files row, per the
- * table in Ruling P4-R1. Runs entirely in the repository root, never the workspace root (the same
+ * Builds the two full texts Monaco's diff editor is handed for one changed-files row. Runs
+ * entirely in the repository root, never the workspace root (the same
  * asymmetry `git:stage`/`git:unstage`/`git:discard` already follow) — a caller passing a workspace
  * root here would read the wrong file whenever the workspace is a subdirectory of a larger repo.
  *
@@ -63,7 +63,7 @@ export async function buildDiff(
   }
 }
 
-/** Where one side's content comes from, and the label Task 7's editor shows for it. */
+/** Where one side's content comes from, and the label the editor shows for it. */
 type SideRead =
   | { readonly kind: 'empty'; readonly title: string }
   | { readonly kind: 'blob'; readonly rev: 'HEAD' | 'index' | 'ours'; readonly path: string; readonly title: string }
@@ -76,8 +76,7 @@ interface DiffPlan {
 }
 
 /**
- * One branch per row of Ruling P4-R1's table, plus `conflicted` — a row the table doesn't carry at
- * all: an unmerged path has no stage-0 index entry, so treating it like an ordinary unstaged file
+ * One branch per diff case, plus `conflicted`: an unmerged path has no stage-0 index entry, so treating it like an ordinary unstaged file
  * (`git show :./<path>`) always exits 128 and renders the whole worktree
  * file, conflict markers included, as a fresh addition. Reading stage 2 ("ours", the current branch's
  * content going into the merge) as the original instead gives a real diff against the merge result.
@@ -151,8 +150,8 @@ const BLOB_PREFIX: Record<'HEAD' | 'index' | 'ours', string> = { HEAD: 'HEAD:./'
 /**
  * `rev:./path`: the `./` resolves relative to the process's cwd, where a bare `rev:path` instead
  * resolves from the repository root — the two spellings return identical content only because every
- * call here runs with `cwd` already set to the repository root. `./` is kept because Ruling P4-R1's
- * table specifies it, not for any dash-safety it doesn't provide: a `-`-leading path after `HEAD:`/
+ * call here runs with `cwd` already set to the repository root. `./` is kept for consistency, not
+ * for any dash-safety it doesn't provide: a `-`-leading path after `HEAD:`/
  * `:` is never re-parsed as an option regardless of `./` (verified directly against real git).
  */
 async function readGitBlob(rev: 'HEAD' | 'index' | 'ours', path: string, repo: string, workspaceRoot: string): Promise<SideBytes> {

@@ -1,7 +1,7 @@
 import { h, type View } from './dom.ts'
 
 export const DIVIDER_PX = 6
-/** Steward's `minThickness` for a terminal pane (survey §5). */
+/** Steward's `minThickness` for a terminal pane. */
 const MIN_PANE_PX = 120
 
 /** `rows` stacks its children, `columns` sits them side by side. The template string is the same either way. */
@@ -37,7 +37,7 @@ export function clampRatio(
 
 /**
  * Two children and one draggable divider. The ratio is the first child's share. `rows` stacks them
- * (Phase 2's claude-over-shell); `columns` sits them side by side, which is how the three columns
+ * (claude over shell); `columns` sits them side by side, which is how the three columns
  * right of the sidebar are nested — `split(tree, split(viewer, terminals))`.
  */
 export class SplitterView implements View {

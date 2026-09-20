@@ -6,14 +6,14 @@ import type { GitHubPullRequest } from './githubPullRequest.ts'
 import { isIssueOpen } from './githubIssue.ts'
 
 /**
- * One read of a remote list (`RemoteListResult`, survey-panes §1). `unavailable` and an empty `ok`
- * are different cases, never told apart by the message (§9 trap 3).
+ * One read of a remote list (`RemoteListResult`). `unavailable` and an empty `ok`
+ * are different cases, never told apart by the message.
  */
 export type RemoteListRead<T> =
   | { readonly status: 'ok'; readonly items: readonly T[] }
   | { readonly status: 'unavailable'; readonly message: string }
 
-/** The issue row's shape (`Issue`, survey-panes §3a) — a GitHub issue or a Fizzy card. */
+/** The issue row's shape (`Issue`) — a GitHub issue or a Fizzy card. */
 export interface RemoteIssue {
   readonly number: number
   readonly title: string

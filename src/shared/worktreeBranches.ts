@@ -1,7 +1,7 @@
 import { isLiveGitWorktree, type Workspace } from './workspace.ts'
 
 /**
- * The worktree branch cache (survey-detectors-autopull.md §1-4): the pure fold and the two filters
+ * The worktree branch cache: the pure fold and the two filters
  * that decide what feeds the sidebar's branch label. The `.git` watcher and the `git symbolic-ref`
  * spawns that produce the reads below live in `src/main/worktreeBranchWatcher.ts` — this module owns
  * no I/O, so it runs in `npm test` with no real git and no filesystem.
@@ -24,10 +24,10 @@ export type BranchMap = Readonly<Record<string, string>>
 export const EMPTY_BRANCH_MAP: BranchMap = {}
 
 /**
- * Which workspaces the branch cache scans: live git worktrees only (survey §2). A plain worktree
+ * Which workspaces the branch cache scans: live git worktrees only. A plain worktree
  * shares a non-git folder and has no branch of its own — a `symbolic-ref` there would only fork a
  * process to fail. An archived worktree draws no row; scanning it anyway would keep alive exactly the
- * `gh` chain (Phase 7 — PR discovery, then the CI poll) that excluding it is meant to stop.
+ * `gh` chain — PR discovery, then the CI poll — that excluding it is meant to stop.
  */
 export function scanTargets(workspaces: readonly Workspace[]): readonly Workspace[] {
   return workspaces.filter(isLiveGitWorktree)
@@ -50,11 +50,11 @@ export function inScope(target: Workspace, scope: RefreshScope): boolean {
 }
 
 /**
- * The three-way fold (survey §3). `found` updates the entry; `absent` clears it (git answered "no
+ * The three-way fold. `found` updates the entry; `absent` clears it (git answered "no
  * branch": a detached HEAD, or a directory that's gone); `failed` **keeps the last-known branch**. A
  * `symbolic-ref` that couldn't even be launched this tick is not the same as git saying there is no
  * branch, and this map is the root of the sidebar's whole label chain — blanking an entry for one bad
- * tick would cascade into every field that reads off it (Phase 7's PR match, its CI scope). Stale
+ * tick would cascade into every field that reads off it (the PR match, the CI scope). Stale
  * beats gone.
  *
  * `live` is every id `scanTargets` returns this tick, `reads` only the ones this run was scoped to.
@@ -89,8 +89,8 @@ export function branchMapsEqual(a: BranchMap, b: BranchMap): boolean {
 }
 
 /**
- * Whether a path reported under a repo's `.git` directory can affect a checked-out branch (survey
- * §4): its basename is `HEAD` (the repo's own, or a linked worktree's `worktrees/<name>/HEAD`) or
+ * Whether a path reported under a repo's `.git` directory can affect a checked-out branch: its
+ * basename is `HEAD` (the repo's own, or a linked worktree's `worktrees/<name>/HEAD`) or
  * `packed-refs`, or it names anything under `refs/heads/`. Everything else under `.git` — the index,
  * `FETCH_HEAD`, `objects/` — is ordinary git churn far more frequent than a branch change, and would
  * otherwise fire the watcher on every command.

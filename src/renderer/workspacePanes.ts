@@ -10,7 +10,7 @@ import { runWorkspaceCommand } from './workspaceCommand.ts'
 const DEFAULT_RATIO = 0.5
 
 export interface WorkspacePanesOptions {
-  /** Opens the workspace settings prompt (task 10a) for the command bar's "+" — the same overlay
+  /** Opens the workspace settings prompt for the command bar's "+" — the same overlay
    * a row's own Settings… menu item opens (`SidebarView.openSettingsForWorkspace`). */
   readonly onOpenSettings: (workspace: Workspace, event: MouseEvent) => void
   /** Whether the config currently parses — `SidebarView.canMutateNow`, read fresh on every show()
@@ -23,11 +23,11 @@ export interface WorkspacePanesOptions {
  * are thrown away on every switch and the ptys behind them are not — twelve warm workspaces is
  * twenty-four ptys, which are cheap, and twenty-four xterm instances, which are not.
  *
- * The command bar (#29/#90, task 10b) sits above the shell terminal, inside the splitter's shell
- * side, rather than as a third pane (P5-R58): `SplitterView` takes exactly two children, and the
+ * The command bar sits above the shell terminal, inside the splitter's shell
+ * side, rather than as a third pane: `SplitterView` takes exactly two children, and the
  * bar is a fixed-height header the shell side owns, not a pane the splitter resizes. The saved
  * ratio still divides claude against the shell side as a whole — bar included — same as it did
- * against the bare shell terminal before this task.
+ * against the bare shell terminal before the bar existed.
  */
 export class WorkspacePanesView implements View {
   readonly el = h('div', { class: 'workspace-panes' })

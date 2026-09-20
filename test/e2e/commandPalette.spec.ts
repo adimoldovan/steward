@@ -10,7 +10,7 @@ import {
   type FixtureWorkspace,
 } from './launchApp.ts'
 
-// `frontend` (alpha1) is the one fixture workspace `launchApp.ts` gives a command (#87/#29).
+// `frontend` (alpha1) is the one fixture workspace `launchApp.ts` gives a command.
 const WORKSPACE = { id: 'alpha1', name: 'frontend' }
 
 function fixtureWorkspace(workspaces: readonly FixtureWorkspace[]): FixtureWorkspace {
@@ -42,7 +42,7 @@ test('Cmd+K lists the workspace commands, filters by typing, runs the highlighte
     await field.press('Enter')
 
     await expect(palette).toBeHidden()
-    // The exact composed line (fact 11): a cd-scoped subshell, typed into the pty rather than
+    // The exact composed line: a cd-scoped subshell, typed into the pty rather than
     // spawned — proof the palette wrote what `commandLine.ts` builds, not just something that runs.
     // Unwrapped: the fixture's temp-dir path routinely runs past the pane's column width, and xterm
     // hard-wraps mid-path rather than reflowing, so a plain `expectPaneText` needle can never match.

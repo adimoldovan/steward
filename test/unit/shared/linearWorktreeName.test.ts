@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { isValid as isValidWorktreeName } from '../../../src/shared/worktreeName.ts'
 import { deriveLinearWorktreeName } from '../../../src/shared/linearWorktreeName.ts'
 
-/** Port of `LinearWorktreeNameTests` (survey §7, §11). */
+/** Port of `LinearWorktreeNameTests`. */
 
 describe('deriveLinearWorktreeName', () => {
   it.each([

@@ -1,14 +1,14 @@
 import { normalized } from './linearIssueId.ts'
 
 /**
- * Port of `LinearIssueRequest` (survey §5). Pure builder — no `fetch`, no `node:*` — so a test can
+ * Port of `LinearIssueRequest`. Pure builder — no `fetch`, no `node:*` — so a test can
  * check every byte of the request without a network. The reader (`src/main/linearIssue.ts`) is the
  * thin caller that actually sends it.
  */
 
 export const LINEAR_GRAPHQL_ENDPOINT = 'https://api.linear.app/graphql'
 
-/** Copied character for character from `LinearIssueRequest.query` (survey §5). */
+/** Copied character for character from `LinearIssueRequest.query`. */
 export const LINEAR_ISSUE_QUERY =
   'query IssueByID($id: String!) { issue(id: $id) { identifier number title url branchName state { type } } }'
 
@@ -22,7 +22,7 @@ export interface LinearIssueRequest {
   readonly body: string
 }
 
-/** The id in `variables` is the **normalized** identifier (§6), not whatever the caller typed. */
+/** The id in `variables` is the **normalized** identifier, not whatever the caller typed. */
 export function buildLinearIssueRequest(identifier: string, apiKey: string): LinearIssueRequest {
   return {
     url: LINEAR_GRAPHQL_ENDPOINT,

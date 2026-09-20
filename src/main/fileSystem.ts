@@ -5,11 +5,11 @@ import { basename, dirname, join } from 'node:path'
 import { isWithin, relativeTo } from '../shared/filePath.ts'
 import type { DirectoryEntry, FileContents, PathKind, WatchSignal, WriteResult } from '../shared/fileSystem.ts'
 import { DEFAULT_IGNORED_NAMES, extensionOf, MAX_EDITABLE_BYTES } from '../shared/fileTree.ts'
-/** `data.prefix(8192).contains(0)` (survey §1). */
+/** `data.prefix(8192).contains(0)`. */
 const SNIFF_BYTES = 8192
-/** `FileSystemWatcher.latency` (survey §5). */
+/** `FileSystemWatcher.latency`. */
 const DEBOUNCE_MS = 200
-/** `highChurnGitSubdirs` (survey §5). */
+/** `highChurnGitSubdirs`. */
 const HIGH_CHURN_GIT_SUBDIRS = new Set(['objects', 'subtree-cache'])
 
 const IGNORED_NAMES = new Set(DEFAULT_IGNORED_NAMES)
@@ -51,8 +51,8 @@ export async function isContained(root: string, path: string): Promise<boolean> 
 }
 
 /**
- * `FileViewerView.previewState`'s live stat (survey-viewer §1.4), on this side of the bridge
- * because the renderer has no `node:fs`. Symlinks are followed, as Steward follows them
+ * `FileViewerView.previewState`'s live stat, on this side of the bridge
+ * because the renderer has no `node:fs`. Symlinks are followed
  * deliberately — `.isDirectoryKey` "describes the link itself, not its target" — and the path is
  * never rewritten to its real spelling, so what the caller gets back describes the path it named.
  *
@@ -70,8 +70,8 @@ export async function pathKind(root: string, path: string): Promise<PathKind> {
 /**
  * Whether `path` is a directory that can actually be listed — contained, present, and a directory.
  * `listDirectory` deliberately can't answer this itself: an unreadable directory and a missing one
- * both read as `[]`, on purpose (survey §1 — Steward treats permission-denied as "an empty
- * expandable folder, not an error"), so nothing in its own return value says whether there was ever
+ * both read as `[]`, on purpose — permission-denied is "an empty expandable folder, not an
+ * error" — so nothing in its own return value says whether there was ever
  * a directory there at all. That distinction matters exactly once — telling a workspace root on a
  * dead mount apart from a workspace root that is genuinely empty — which is what this exists for.
  */
@@ -87,11 +87,11 @@ export async function isListableDirectory(root: string, path: string): Promise<b
  * on what may cross the bridge at once: routing only asks for a file `readFileContents` already
  * classified below it.
  *
- * That leaves one known ceiling, kept on purpose: a 99 MB image is copied into the renderer and held
- * in a blob for as long as it is on screen, where Steward paid nothing because it handed the file to
- * QuickLook. A second, smaller preview cap would be a number nobody can justify and would turn files
- * the app can perfectly well draw into a "too large" notice. The editable cap is one number, applied
- * once, and it is the one that bounds the bridge; give the preview its own only when a real file has
+ * One known ceiling, kept on purpose: a 99 MB image is copied into the renderer and held in a blob
+ * for as long as it is on screen. A second, smaller preview cap would be a number nobody can
+ * justify and would turn files the app can perfectly well draw into a "too large" notice. The
+ * editable cap is one number, applied once, and it is the one that bounds the bridge; give the
+ * preview its own only when a real file has
  * actually hurt.
  */
 export async function readFileBytes(root: string, filePath: string): Promise<Uint8Array | null> {
@@ -108,7 +108,7 @@ export async function readFileBytes(root: string, filePath: string): Promise<Uin
 
 /**
  * The real paths of `root`, of `dirPath`, and of every directory between them — the ancestor set a
- * cycle-closing symlink is tested against (survey §1). `FileNode` threads this down the tree as it
+ * cycle-closing symlink is tested against. `FileNode` threads this down the tree as it
  * walks; one listing at a time has no tree to thread it through, so it is rebuilt from the path.
  */
 async function ancestorRealPaths(root: string, dirPath: string): Promise<Set<string>> {
@@ -181,7 +181,7 @@ async function isExpandableDirectory(
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 /**
- * Survey §1's classification order, whose precedence is load-bearing: the size test runs before a
+ * The classification order, whose precedence is load-bearing: the size test runs before a
  * byte is read, so a file of nothing but zero bytes that is over the cap is `tooLarge` and not
  * `nonText`. A failed `stat` deliberately falls through to the read rather than returning early —
  * that is what makes a directory, or a file that cannot be opened, classify as `nonText`.
@@ -215,7 +215,7 @@ export interface WriteOptions {
 }
 
 /**
- * `FileDocument.isConflict` verbatim (survey §1): a conflict only when the disk agrees with neither
+ * `FileDocument.isConflict` verbatim: a conflict only when the disk agrees with neither
  * side. Disk that could not be read as text — deleted, binary, over the cap, permission denied —
  * arrives as `null` and is never a conflict.
  */
@@ -229,14 +229,13 @@ export function isConflict(onDisk: string | null, baseline: string | null, pendi
  * no trimming. Temp file in the same directory then rename, so a reader sees the old file or the new
  * one and never a half-written one.
  *
- * The survey leaves it `UNVERIFIED` whether Foundation's atomic write keeps the replaced file's
- * permissions, so this pins it rather than inheriting the doubt: the temp file is `fchmod`-ed to the
- * original's mode before the rename. A file that did not exist keeps whatever the umask gives it.
+ * Whether Foundation's atomic write keeps the replaced file's permissions was never pinned down,
+ * so this pins it rather than inheriting the doubt: the temp file is `fchmod`-ed to the original's
+ * mode before the rename. A file that did not exist keeps whatever the umask gives it.
  *
  * Known and deliberate: a `filePath` that is a symlink is *replaced* by the rename, not written
- * through. Steward's `Data.write(options: .atomic)` does the same, so this is parity rather than a
- * regression, and the classification and mode above still follow the link — only the final rename
- * does not. Writing through would mean resolving the link and re-running containment on the target,
+ * through. The classification and mode above still follow the link — only the final rename does
+ * not. Writing through would mean resolving the link and re-running containment on the target,
  * which buys nothing the boundary does not already have.
  */
 export async function writeFileContents(
@@ -273,7 +272,7 @@ export async function writeFileContents(
 
 /**
  * True for `.git/objects/…` and `.git/subtree-cache/…` below the root — the churn a single `git
- * status` produces by the hundred. The rule is the survey's: find the *first* `.git` component and
+ * status` produces by the hundred. The rule: find the *first* `.git` component and
  * look at the one after it, so a submodule's `.git/modules/dep/objects/…` is kept while a nested
  * repo's `sub/.git/objects/…` is dropped, matching VS Code's `.git/objects/**` glob.
  */
@@ -288,25 +287,16 @@ export function isHighChurnGitInternal(relativePath: string): boolean {
 /**
  * Whether one reported path could have changed what the browser draws.
  *
- * Two rules are re-derived from FSEvents rather than transliterated, because `fs.watch` hands back
- * a different path shape — a path *relative* to the root, verified on macOS to be nested and
- * `/`-separated (`a/b/c/deep.txt`), never absolute:
+ * `fs.watch` reports a path *relative* to the root — nested and `/`-separated (`a/b/c/deep.txt`),
+ * never absolute. The path is joined onto the root and passed to `relativeTo`, which rejects the
+ * empty, `.` and `..`-escaping spellings in one test, so a batch of pure `.git/` churn cannot
+ * rebuild the tree by naming the root alone (f-207).
  *
- * - "strictly beneath the root" survives, because the root still names itself: node's docs allow a
- *   `null` filename, and the first batch after a watch starts also reports the root under its own
- *   basename. Joining onto the root and asking `relativeTo` rejects the empty, `.` and `..`-escaping
- *   spellings in one test, so a batch of pure `.git/` churn cannot rebuild the tree by naming the
- *   root alone (f-207).
- *   The one spelling it cannot separate is the cold-start report of the root under its own
- *   basename, which is indistinguishable from a real top-level entry of that name. That costs at
- *   most one redundant rebuild on the first batch after a watch starts and none after it: node
- *   reports only the leaf path once the watch is warm. At most, because whether a cold batch names
- *   the root, an ancestor or only the leaf is FSEvents' choice and varies with load — which is why
- *   the ceiling is pinned over `batchSignal` rather than over a live watch.
- * - Stripping a leading `/private` does not survive: Foundation needed it because resolving a
- *   *deleted* leaf leaves the prefix on while a live one has it resolved away. These paths are
- *   relative and are joined onto the root exactly as the caller spelled it, so the two spellings
- *   never meet.
+ * Known ceiling: a cold-start batch may report the root under its own basename, which is
+ * indistinguishable from a real top-level entry of that name. That costs at most one redundant
+ * rebuild on the first batch after a watch starts — node reports only the leaf once the watch is
+ * warm — and whether it happens is FSEvents' choice, which is why the ceiling is pinned over
+ * `batchSignal` rather than over a live watch.
  */
 export function affectsTree(root: string, relativePath: string): boolean {
   const relative = relativeTo(join(root, relativePath), root)
@@ -354,9 +344,9 @@ interface Watch {
 /**
  * One recursive `fs.watch` per workspace, debounced to 200 ms to match FSEvents' coalescing window.
  *
- * `treeChanged` is split out from the emission itself for Steward's reason (survey §5): otherwise
- * every change re-ran a `readdir` per expanded folder to rebuild an identical tree. A batch of
- * nothing but object-store churn reports neither.
+ * `treeChanged` is split out from the emission itself: otherwise every change re-ran a `readdir`
+ * per expanded folder to rebuild an identical tree. A batch of nothing but object-store churn
+ * reports neither.
  *
  * Start and stop only. Whoever opens and closes a workspace decides when to call them.
  */
@@ -371,7 +361,7 @@ export class FileWatchers {
   ) {}
 
   /**
-   * Idempotent. A root that cannot be watched leaves the workspace silently unwatched, as Steward's
+   * Idempotent. A root that cannot be watched leaves the workspace silently unwatched
    * does.
    *
    * `root` may still be resolving, because the caller looks it up from a workspace id. The intent is

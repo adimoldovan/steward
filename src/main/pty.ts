@@ -84,8 +84,7 @@ function replayBoundary(text: string, start: number): number {
 }
 
 /**
- * Bounded replay buffer for a pty's scrollback. Steward keeps a retained NSView instead;
- * StewardX disposes the view, so this is what replaces it.
+ * Bounded replay buffer for a pty's scrollback, since the view is disposed on a workspace switch.
  */
 export class OutputBuffer {
   private buffer = ''

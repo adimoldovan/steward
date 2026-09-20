@@ -1,7 +1,7 @@
 import { h } from './dom.ts'
 import { displayName } from '../shared/filePath.ts'
 
-/** `kind` is the role, not the colour: `cancel` is also what Escape maps to (survey-viewer §8). */
+/** `kind` is the role, not the colour: `cancel` is also what Escape maps to. */
 export interface AlertButton {
   readonly label: string
   readonly kind?: 'destructive' | 'cancel'
@@ -15,16 +15,13 @@ export interface AlertSpec {
 }
 
 /**
- * StewardX's own case: a write the containment boundary refused. Steward has no counterpart, because
- * the boundary is ours, so the wording is ours too.
+ * A write the containment boundary refused.
  */
 export const DENIED_REASON = 'The file is outside this workspace’s folder.'
 
 /**
- * ⌘S and a dirty close both land here (survey-viewer §7), and both offer the same two arms the
- * document store has — so they share one spec rather than two that must be kept in step. Steward
- * labels the second arm "Reload from Disk" on the ⌘S path and "Keep Disk Version" on the close
- * path; one call, one label, and the message says the same thing the button does.
+ * ⌘S and a dirty close both land here with the same two arms, so they share one spec rather than
+ * two that must be kept in step.
  */
 export function saveConflictAlert(
   path: string,
@@ -44,7 +41,7 @@ export function saveConflictAlert(
   }
 }
 
-/** One alert for every failure, fed by ⌘S and by save-on-close alike, so two cannot race (survey-viewer §7). */
+/** One alert for every failure, fed by ⌘S and by save-on-close alike, so two cannot race. */
 export function saveFailureAlert(path: string, reason: string, acknowledge: () => void): AlertSpec {
   return {
     title: `Couldn’t save “${displayName(path)}”`,

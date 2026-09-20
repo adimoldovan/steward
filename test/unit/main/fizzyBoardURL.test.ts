@@ -31,7 +31,7 @@ async function settle(): Promise<void> {
 
 /**
  * The thin reader half of `FizzyBoardURL.read`. Parse branching is pinned in
- * `test/shared/fizzyBoardURL.test.ts`; this checks wiring, plus §12 trap 10's asymmetry — no distinct
+ * `test/shared/fizzyBoardURL.test.ts`; this checks wiring, plus the asymmetry — no distinct
  * message on failure, a bare `null`.
  */
 describe('readFizzyBoardURL', () => {

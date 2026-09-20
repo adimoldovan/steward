@@ -6,7 +6,7 @@ import { LINEAR_GRAPHQL_ENDPOINT } from '../../../src/shared/linearIssueRequest.
  * The thin reader half of `LinearIssueReader`. Request/parse branching are pinned in
  * `test/shared/linearIssueRequest.test.ts` and `test/shared/linearIssue.test.ts`; this checks
  * wiring — the right request, HTTP status ignored, and the three failure classes mapped to their
- * exact strings (survey §10). No test here reaches the network.
+ * exact strings. No test here reaches the network.
  */
 
 function fakeResponse(text: string, status = 200): Response {

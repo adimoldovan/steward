@@ -1,12 +1,9 @@
 /**
- * The headless close/confirm decision for file tabs. Ported from `FileTabCloser` (survey §3):
+ * The headless close/confirm decision for file tabs. Ported from `FileTabCloser`:
  * clean closes now, dirty asks, and a bulk close advances its queue one prompt at a time,
  * re-checking dirtiness on every pop. Actually saving, closing the tab, and forgetting the
  * buffer are the caller's job — this module only decides what should happen and reports which
  * urls to close now.
- *
- * The SwiftUI alert-dismissal workaround (`scheduleAdvanceBulk`) has no counterpart here: nothing
- * defers a turn, an alert dismissal doesn't race a state write outside SwiftUI.
  */
 
 /**

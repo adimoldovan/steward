@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { decodeLinearIssue, isOpen, LINEAR_GENERIC_API_ERROR_MESSAGE, parseLinearIssueResponse } from '../../../src/shared/linearIssue.ts'
 import type { LinearIssue } from '../../../src/shared/linearIssue.ts'
 
-/** Port of `LinearIssueTests` and `LinearIssueParserTests` (survey §8, §11, §12 traps 2, 3, 5). */
+/** Port of `LinearIssueTests` and `LinearIssueParserTests` (3, 5). */
 
 const GOOD_ISSUE_JSON = {
   identifier: 'ENG-123',
@@ -86,7 +86,7 @@ describe('parseLinearIssueResponse', () => {
     expect(outcome).toEqual({ kind: 'apiError', message: 'boom' })
   })
 
-  // P7-R39: errors win over data even when data.issue is itself malformed (missing required
+  // Errors win over data even when data.issue is itself malformed (missing required
   // fields here), not just when it's a valid issue — checking errors before touching data at all
   // means a malformed data.issue never gets a chance to sink the response instead.
   it('errors take precedence even when data.issue is malformed', () => {

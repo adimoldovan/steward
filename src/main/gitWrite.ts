@@ -4,7 +4,7 @@ import type { GitWriteOutcome } from '../shared/gitNetwork.ts'
 
 /**
  * The write side of the changed-files pane: stage, unstage, discard. Ported from
- * `GitStageService.swift`/`GitActionError.swift` (survey-status.md §1, §5). Every command ends with
+ * `GitStageService.swift`/`GitActionError.swift`. Every command ends with
  * a `--` guard so a path beginning with `-` can't be read as an option, and paths reach git as
  * separate argv elements — never a shell string.
  */
@@ -32,7 +32,7 @@ export function unstage(path: string, repo: string, workspaceRoot: string = repo
 
 /**
  * Discard `status`'s changes — destructive and, for some cases, irreversible. The caller confirms
- * first. Behaviour by case (`GitStageService.swift:41-91`, survey §5):
+ * first. Behaviour by case (`GitStageService.swift:41-91`):
  *
  * - Staged, `added`: `git rm -f` — nothing in HEAD to restore to.
  * - Staged, anything else: `git restore --source=HEAD --staged --worktree`, plus `originalPath` for

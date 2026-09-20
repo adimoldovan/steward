@@ -137,7 +137,7 @@ describe('menuTemplate', () => {
     expect(rolesOf(submenuOf(menuTemplate(vi.fn()), 'StewardX'))).toContain('quit')
   })
 
-  // P9-R8: no key equivalent, never disabled, as Steward's; main runs it through the quit guard.
+  // No key equivalent, never disabled; main runs it through the quit guard.
   it('offers Restart StewardX right above Quit, sending menu:restart', () => {
     const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
     const app = submenuOf(menuTemplate(send), 'StewardX')
@@ -176,7 +176,7 @@ describe('menuTemplate', () => {
     expect(rolesOf(flatten(menuTemplate(vi.fn())))).not.toContain('reload')
   })
 
-  // ⌘1 is Steward's Focus Editor and StewardX has no editor until Phase 3.
+  // ⌘1 is Steward's Focus Editor, which StewardX has no equivalent of.
   it('leaves Cmd+1 unregistered', () => {
     const accelerators = flatten(menuTemplate(vi.fn())).map((item) => item.accelerator)
     expect(accelerators).not.toContain('Cmd+1')
@@ -228,7 +228,7 @@ describe('menuTemplate', () => {
     expect(send).toHaveBeenCalledWith('menu:showArchived', undefined, false)
   })
 
-  // Reachable from the sidebar's right-click too (P5-R48), so no accelerator here either.
+  // Reachable from the sidebar's right-click too, so no accelerator here either.
   it('offers File ▸ Workspace Settings…, unbound to any key, that sends its channel', () => {
     const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
     const item = submenuOf(menuTemplate(send), 'File').find((entry) => entry.label === 'Workspace Settings…')

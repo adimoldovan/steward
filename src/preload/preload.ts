@@ -133,7 +133,7 @@ const api = {
     /** Check PR State: re-reads the worktree's PR, then its CI. Resolves when both are done; never rejects. */
     recheckPullRequest: (id: string): Promise<void> => ipcRenderer.invoke('pullRequests:recheck', id),
   },
-  /** The New Worktree sheet, the rename sheet, and the row spinner (Task 9b) — `worktreeFlows.ts`
+  /** The New Worktree sheet, the rename sheet, and the row spinner — `worktreeFlows.ts`
    *  run in the main process, reached only through this surface. */
   worktrees: {
     /** `null` on success, the refusal to show otherwise — an invalid payload, an unreadable
@@ -277,7 +277,7 @@ const api = {
       text: string,
       options: { baseline: string | null; force: boolean },
     ): Promise<WriteResult> => ipcRenderer.invoke('files:write', workspaceID, filePath, text, options),
-    /** Create/rename/trash/move — never recorded in the Activity log (ruling P5-R67). */
+    /** Create/rename/trash/move — never recorded in the Activity log. */
     create: (workspaceID: string, directory: string, kind: 'file' | 'folder', name: string): Promise<CreateOutcome> =>
       ipcRenderer.invoke('files:create', workspaceID, directory, kind, name),
     rename: (workspaceID: string, filePath: string, newName: string): Promise<RenameOutcome> =>
@@ -291,7 +291,7 @@ const api = {
     unwatch: (workspaceID: string): void => ipcRenderer.send('files:unwatch', workspaceID),
     reveal: (workspaceID: string, filePath: string): void =>
       ipcRenderer.send('files:reveal', workspaceID, filePath),
-    /** The command palette's file search (Task 9b) — a fresh tiered scan on every call, per call. */
+    /** The command palette's file search — a fresh tiered scan on every call, per call. */
     enumerate: (workspaceID: string): Promise<PaletteFileMatch[]> => ipcRenderer.invoke('files:enumerate', workspaceID),
     /**
      * One emission per batch, never coalesced: `paths` says which files to re-read (`null` means
@@ -320,7 +320,7 @@ const api = {
       ipcRenderer.invoke('git:discard', workspaceID, status, staged),
     /**
      * The two full texts one row's diff editor is handed — never a patch. `status` is the *current*
-     * entry from a fresh `status` read, not one remembered when the tab was opened (ruling P4-R14):
+     * entry from a fresh `status` read, not one remembered when the tab was opened:
      * only the live entry carries a rename's `originalPath`, which is the one field the path alone
      * cannot rebuild.
      */
@@ -335,8 +335,8 @@ const api = {
     push: (workspaceID: string): Promise<GitNetworkOutcome> => ipcRenderer.invoke('git:push', workspaceID),
   },
   /**
-   * The three sidebar-row "jump out to another app" actions (task 12b). Fire-and-forget — a
-   * failure is reported from main via a dialog, not sent back here (ruling P5-R71).
+   * The three sidebar-row "jump out to another app" actions. Fire-and-forget — a
+   * failure is reported from main via a dialog, not sent back here.
    */
   external: {
     openInVSCode: (workspaceID: string): void => ipcRenderer.send('external:openInVSCode', workspaceID),
@@ -375,7 +375,7 @@ const api = {
     /** `null` when main refused an identifier that is not a Linear issue ID. */
     lookUp: (identifier: string): Promise<LinearLookupResult | null> => ipcRenderer.invoke('linear:lookUp', identifier),
   },
-  /** P9-R7: the quit guard's questions about unsaved buffers. */
+  /** The quit guard's questions about unsaved buffers. */
   lifecycle: {
     onDirtyDocuments: (cb: (ids: string[] | null) => DirtyDocument[]): (() => void) =>
       answering('lifecycle:dirtyDocuments', cb),
@@ -384,10 +384,10 @@ const api = {
     /** After both handlers are registered: until then main counts this renderer as holding nothing unsaved. */
     ready: (): void => ipcRenderer.send('lifecycle:ready'),
   },
-  /** The Activity pane (task 11): a read-only, in-memory log of every git command StewardX ran. */
+  /** The Activity pane: a read-only, in-memory log of every git command StewardX ran. */
   activity: {
     entries: (workspaceID: string): Promise<readonly ActivityEntry[]> => ipcRenderer.invoke('activity:entries', workspaceID),
-    /** The app's return to the foreground (survey §3) — the pane re-fetches when this fires. */
+    /** The app's return to the foreground — the pane re-fetches when this fires. */
     onRefresh: (cb: () => void): (() => void) => {
       const listener = (): void => cb()
       ipcRenderer.on('activity:refresh', listener)

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseViewerLogin, viewerCommand } from '../../../src/shared/githubViewer.ts'
 import type { GhCliOutcome } from '../../../src/shared/githubCliResult.ts'
 
-/** Port of `GitHubViewerReaderTests` (survey §4, §8). */
+/** Port of `GitHubViewerReaderTests`. */
 
 function outcome(overrides: Partial<GhCliOutcome> = {}): GhCliOutcome {
   return { status: 0, stdout: '', stderr: '', timedOut: false, ...overrides }
@@ -46,7 +46,7 @@ describe('parseViewerLogin', () => {
     expect(parseViewerLogin(outcome({ stdout: '' }))).toBeNull()
   })
 
-  // Every failure mode collapses to null with no distinct message (survey §4) — pin all four causes.
+  // Every failure mode collapses to null with no distinct message — pin all four causes.
   it('returns null on a launch failure', () => {
     expect(parseViewerLogin(outcome({ status: null, timedOut: false }))).toBeNull()
   })

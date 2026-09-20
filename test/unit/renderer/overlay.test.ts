@@ -19,7 +19,7 @@ afterEach(() => {
   for (const dispose of unbind.splice(0)) dispose()
 })
 
-// P6-R44. Why the stack exists, and what it does not claim, is in `overlay.ts`'s own comment.
+// Why the stack exists, and what it does not claim, is in `overlay.ts`'s own comment.
 describe('onDocumentEscape', () => {
   it('runs only the last handler registered, not every one of them', () => {
     const under = vi.fn()

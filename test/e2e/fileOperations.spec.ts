@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { launchApp, workspaceRow, type FixtureWorkspace } from './launchApp.ts'
 
 /**
- * Ruling P5-R68: e2e coverage for create, rename and (P6-R56/P6-R57) move. Trash is deliberately
+ * E2e coverage for create, rename and move. Trash is deliberately
  * left to the unit tests (`test/main/fileOperations.test.ts`, `test/renderer/fileTree.test.ts`) —
  * nothing here ever touches the real Trash.
  */

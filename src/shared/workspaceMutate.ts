@@ -1,6 +1,6 @@
 /**
- * The one `workspaces:mutate` payload shape (ruling P5-R13: one channel, not eight) and its
- * dispatch onto Task 3's pure mutations (`workspaceMutations.ts`). Shared because both the
+ * The one `workspaces:mutate` payload shape — one channel, not eight — and its dispatch onto the
+ * pure mutations in `workspaceMutations.ts`. Shared because both the
  * preload bridge and the main handler need the `Mutation` type, and both `validateMutation` and
  * `applyMutation` are pure — no disk, no Electron, no IPC — same as the functions they dispatch to.
  */
@@ -117,7 +117,7 @@ export function validateMutation(payload: unknown): Mutation | null {
   switch (candidate.op) {
     case 'add':
       return isWorkspace(candidate.workspace) ? { op: 'add', workspace: candidate.workspace } : null
-    // P9-R12: removal has one channel, `workspaces:remove`, which holds the gate, checks the whole
+    // Removal has one channel, `workspaces:remove`, which holds the gate, checks the whole
     // cascade's unsaved buffers and asks. Accepting it here would be a second way in with none of
     // the three. The op stays in `Mutation` because that handler calls `applyMutationDetailed`
     // directly, which the renderer cannot reach.
@@ -159,12 +159,12 @@ export function validateMutation(payload: unknown): Mutation | null {
 export interface MutationResult {
   list: Workspace[]
   /** Only set by `setWorkspaceSettings` — the ids whose resolved remote command changed (self
-   * plus any cascaded children). Task 7b's main-process caller reads this to evict sessions;
+   * plus any cascaded children). The main-process caller reads this to evict sessions;
    * the other eight ops leave it `undefined`. */
   changedIDs?: string[]
   /** Only set by `setWorkspaceSettings`: the ids whose pull request answers are stale (`SettingsOutcome.pullRequestIDs`). */
   pullRequestIDs?: string[]
-  /** Only set by `remove`: every id the removal took, cascaded worktree children included (P9-R12). */
+  /** Only set by `remove`: every id the removal took, cascaded worktree children included. */
   removedIDs?: string[]
 }
 

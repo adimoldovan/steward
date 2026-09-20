@@ -24,8 +24,7 @@ type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 //
 // `appHandlers` keeps **every** callback per event, not the newest one: a `Map` of single callbacks
 // let a second `app.on('browser-window-focus', …)` overwrite the first, so the whole suite stayed
-// green with the merge P6-R39 made undone (fix round 1, MIN-2). `fireApp` below refuses to fire an
-// event that has more than one.
+// green with the merge undone. `fireApp` below refuses to fire an event that has more than one.
 const { handlers, appHandlers, sentEvents, fakeWindow, messageBox, menuItem, errorBoxes } = vi.hoisted(() => {
   const sentEvents: Array<{ channel: string; args: unknown[] }> = []
   return {
@@ -739,7 +738,7 @@ describe('git:diff', () => {
     })
   })
 
-  // Review finding 5: every prior case in this describe block passed `false` — the handler's `staged`
+  // Every prior case in this describe block passed `false` — the handler's `staged`
   // argument itself had no test, and hardcoding `false` inside the handler (ignoring the caller's
   // value) stayed green. Staging one change and leaving a *different* one unstaged gives `staged:
   // true` and `staged: false` genuinely different correct answers, so the two can't be confused.
@@ -945,7 +944,7 @@ describe('activity:entries', () => {
 })
 
 describe('the merged RefreshOnActivation (branch cache + Activity pane)', () => {
-  // Hazard 4 of task 11, and P6-R39's merge before it: everything that wants the app's return to
+  // Everything that wants the app's return to
   // the foreground — the branch cache, the Activity pane, the archive purge, auto-pull — rides this
   // one instance. A second subscription would give the newcomer its own unthrottled edge.
   it('subscribes to each app activation event exactly once', () => {
@@ -985,8 +984,8 @@ describe('the merged RefreshOnActivation (branch cache + Activity pane)', () => 
 })
 
 /**
- * Auto-pull's two triggers, both driven through the real wiring (P6-R43: a rule reachable through
- * several entry points is tested at every entry point). The policy itself is `autoPull.test.ts`'s;
+ * Auto-pull's two triggers, both driven through the real wiring — a rule reachable through
+ * several entry points is tested at every entry point. The policy itself is `autoPull.test.ts`'s;
  * what these prove is that each trigger reaches it and that its status map is what goes on the bus.
  *
  * No network and no real repository: a folder with an empty `.git` passes `readGitRepoIDs`'s own
@@ -1039,7 +1038,7 @@ describe('auto-pull triggers', () => {
    * validates anything, so one non-string send would pin the foreground trigger to a garbage id for
    * the rest of the session and the workspace the user actually selected would never pull again.
    * A test that only asserts the bad send pulls nothing passes with no guard at all — `42` names no
-   * workspace either way (fix round 1, MIN-1).
+   * workspace either way.
    */
   it('ignores an activation whose payload is not a string, and keeps the id it remembered', async () => {
     // No config yet, so this activation records `w1` without pulling or stamping the throttle.
@@ -1060,7 +1059,7 @@ describe('auto-pull triggers', () => {
     expect(pushes[0]).toEqual({ w1: { kind: 'inProgress' } })
   })
 
-  // The foreground half rides the merged `RefreshOnActivation` (P6-R39) — no third
+  // The foreground half rides the merged `RefreshOnActivation` — no third
   // `browser-window-focus` subscription. The id is seeded by an activation that found no config, so
   // the pull below is the *foreground* trigger's, not a leftover from the selection one.
   it('replays the last activated workspace on a foreground return, through the merged refresher', async () => {
@@ -1089,7 +1088,7 @@ describe('auto-pull triggers', () => {
     await settleStatuses(1, 10)
     expect(pushedStatuses()).toEqual([])
 
-    // Through the guarded channel: removal has no other one (P9-R12).
+    // Through the guarded channel: removal has no other one.
     messageBox.response = 0
     await handlers.get('workspaces:remove')!({}, 'w1')
     await writeGitWorkspace()
@@ -1099,7 +1098,7 @@ describe('auto-pull triggers', () => {
   })
 })
 
-// P6-R39: the archive auto-purge has two triggers — once at registration, for the launch case, and
+// The archive auto-purge has two triggers — once at registration, for the launch case, and
 // again on every return to the foreground, riding the merged `RefreshOnActivation` above rather
 // than a third `browser-window-focus` subscription of its own.
 //

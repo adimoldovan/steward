@@ -54,8 +54,8 @@ describe('add', () => {
     expect(ids(add([], workspace({ id: 'a' })))).toEqual(['a'])
   })
 
-  // P5-R17. Steward appends regardless and rejects the duplicate at the next load, which leaves a
-  // file no in-app action can repair: every read fails, so every mutation is refused.
+  // Appending regardless and rejecting the duplicate at the next load leaves a file no in-app
+  // action can repair: every read fails, so every mutation is refused.
   it('refuses an id already in the list rather than writing a file the next load will reject', () => {
     const list = [workspace({ id: 'a' })]
     expect(add(list, workspace({ id: 'a', name: 'Second' }))).toBeNull()
@@ -73,7 +73,7 @@ describe('addWorktree', () => {
     expect(addWorktree(list, workspace({ id: 'w', parentID: 'ghost' }))).toBeNull()
   })
 
-  // P5-R17, same convention as `add`.
+  // Same convention as `add`.
   it('refuses a duplicate id', () => {
     const list = [workspace({ id: 'a' }), workspace({ id: 'a1', parentID: 'a' })]
     expect(addWorktree(list, workspace({ id: 'a1', parentID: 'a' }))).toBeNull()
@@ -114,7 +114,6 @@ describe('addWorktree', () => {
 })
 
 describe('idsToRemove', () => {
-  // testRemoveByIdsCascadesParentAndChildren
   it('composes a top-level id with its worktrees, archived ones included', () => {
     const list = [
       workspace({ id: 'repo' }),
@@ -144,7 +143,6 @@ describe('idsToRemove', () => {
 })
 
 describe('remove', () => {
-  // testRemoveByIdsRemovesAndPersists
   it('drops exactly the listed workspaces', () => {
     const list = [workspace({ id: 'repo' }), workspace({ id: 'wt1' }), workspace({ id: 'wt2' })]
     expect(ids(remove(list, new Set(['wt1'])))).toEqual(['repo', 'wt2'])
@@ -172,7 +170,6 @@ describe('remove', () => {
 })
 
 describe('moveRoots', () => {
-  // testMoveRootsKeepsWorktreesGrouped
   it('keeps each root\'s worktrees grouped beneath it', () => {
     const list = [
       workspace({ id: 'a' }),
@@ -183,7 +180,6 @@ describe('moveRoots', () => {
     expect(ids(result)).toEqual(['b', 'a', 'a1'])
   })
 
-  // testMoveRootsPreservesDeeperNesting
   it('never drops a workspace the one-level regroup would not place', () => {
     const list = [
       workspace({ id: 'a' }),
@@ -196,7 +192,6 @@ describe('moveRoots', () => {
     expect(new Set(ids(result))).toEqual(new Set(['a', 'a1', 'deep', 'b']))
   })
 
-  // testMoveRootsWithAnAnchorThatIsMovingFallsBackToTheEnd
   it('a beforeID that is itself among the moved ids falls back to the end', () => {
     const list = [workspace({ id: 'a' }), workspace({ id: 'b' }), workspace({ id: 'c' })]
     const result = moveRoots(list, ['a', 'b'], 'a', null)
@@ -209,9 +204,8 @@ describe('moveRoots', () => {
     expect(ids(moveRoots(list, ['a'], 'ghost', null))).toEqual(['b', 'c', 'a'])
   })
 
-  // testMoveRootsMovesSeveralAsOneBlock. The group is passed unnormalized to prove moveRoots
-  // normalizes it too, the way setGroup does (Steward: "both ways into a group store the name
-  // in the one form the sidebar matches on").
+  // The group is passed unnormalized to prove moveRoots normalizes it too, the way setGroup does:
+  // both ways into a group store the name in the one form the sidebar matches on.
   it('moves several ids as one block, in the order given, into the normalized target group', () => {
     const list = [workspace({ id: 'a' }), workspace({ id: 'b' }), workspace({ id: 'c' })]
     const result = moveRoots(list, ['b', 'c'], 'a', '  Work  ')
@@ -219,7 +213,6 @@ describe('moveRoots', () => {
     expect(result?.filter((w) => w.group === 'Work').map((w) => w.id)).toEqual(['b', 'c'])
   })
 
-  // testMoveRootsIgnoresNonRootIDs
   it('filters out a worktree id; if nothing survives, returns null', () => {
     const list = [
       workspace({ id: 'a' }),
@@ -241,7 +234,6 @@ describe('moveRoots', () => {
     expect(ids(result)).toEqual(['c', 'a', 'a1', 'b'])
   })
 
-  // testMoveRootsAssignsTheDropTargetGroup
   it('assigns the drop target group to the moved workspace', () => {
     const list = [
       workspace({ id: 'a', group: 'Work' }),
@@ -253,7 +245,6 @@ describe('moveRoots', () => {
     expect(result?.find((w) => w.id === 'c')?.group).toBe('Work')
   })
 
-  // testMoveRootsWithNilGroupAndNilAnchorUngroupsAtTheEnd
   it('a null group and null anchor ungroups and drops the workspace last', () => {
     const list = [
       workspace({ id: 'a', group: 'Work' }),
@@ -265,13 +256,10 @@ describe('moveRoots', () => {
     expect(result?.find((w) => w.id === 'a')?.group).toBeNull()
   })
 
-  // testMoveRootsOrdersByWhatTheSidebarShows, strengthened: the Swift fixture (3 roots, moving
-  // the lone ungrouped one) happens to put the anchor at the same index in both the stored and
-  // the display order, so it can't tell the two apart — it stays inert here too if translated
-  // literally. A fourth root separates them: stored order is [a,b,c,d], display order gathers
-  // the "Work" group first as [a,c,b,d], so anchoring on "b" resolves to a different index
-  // depending on which order `indexOf` runs against. Deliberate divergence from the Swift
-  // fixture (see task-3-fix-brief.md finding 3).
+  // Three roots would put the anchor at the same index in both the stored and the display order,
+  // so they could not tell the two apart. A fourth separates them: stored order is [a,b,c,d],
+  // display order gathers the "Work" group first as [a,c,b,d], so anchoring on "b" resolves to a
+  // different index depending on which order `indexOf` runs against.
   it('reorders the display order, not the raw stored order', () => {
     const list = [
       workspace({ id: 'a', group: 'Work' }),
@@ -295,18 +283,17 @@ describe('moveRoots', () => {
     expect(ids(result)).toEqual(['c', 'a', 'a1', 'b'])
   })
 
-  // P5-R14: a deliberate divergence from Steward, which does not dedupe here and would emit
-  // "a" twice — the duplicate-id config the next load() rejects.
+  // Without the dedupe, "a" is emitted twice — the duplicate-id config the next load() rejects.
   it('dedupes a repeated id in ids rather than emitting it twice', () => {
     const list = [workspace({ id: 'a' }), workspace({ id: 'b' }), workspace({ id: 'c' })]
     const result = moveRoots(list, ['a', 'a'], 'c', null)
     expect(ids(result)).toEqual(['b', 'a', 'c'])
   })
 
-  // The behaviour named in the brief: worktreesOf drops archived children from a root's block, so
+  // worktreesOf drops archived children from a root's block, so
   // an archived worktree lands in the leftover pass at the end, not pinned under its parent. The
   // parent must NOT be the last root moved to, or the archived-including "fix" lands the child in
-  // the same slot by coincidence (task-3-fix-brief.md finding 1) — here `a`'s block sits in the
+  // the same slot by coincidence — here `a`'s block sits in the
   // middle of the result, so only the real behaviour puts `a2` after `b`.
   it('puts an archived worktree at the end, not grouped under its moved parent', () => {
     const list = [
@@ -321,7 +308,6 @@ describe('moveRoots', () => {
 })
 
 describe('setGroup', () => {
-  // testSetGroupAssignsAndClearsAndPersists
   it('sets the normalized group', () => {
     const list = [workspace({ id: 'a' })]
     const result = setGroup(list, 'a', '  Work  ')
@@ -358,7 +344,6 @@ describe('setGroup', () => {
 })
 
 describe('archive', () => {
-  // testArchiveHidesFromSidebarAndListsInArchive
   it('stamps archivedAt and keeps the workspace in place', () => {
     const list = [workspace({ id: 'repo' }), workspace({ id: 'wt1' }), workspace({ id: 'wt2' })]
     const result = archive(list, 'wt1', 1000)
@@ -366,7 +351,7 @@ describe('archive', () => {
     expect(result?.find((w) => w.id === 'wt1')?.archivedAt).toBe(1000)
   })
 
-  // testArchiveIsIdempotentAndKeepsOriginalTimestamp, per the brief's refusal convention
+  // testArchiveIsIdempotentAndKeepsOriginalTimestamp, under the refusal convention
   it('returns null for an already-archived workspace', () => {
     const list = [workspace({ id: 'wt', archivedAt: 1000 })]
     expect(archive(list, 'wt', 9999)).toBeNull()
@@ -379,7 +364,6 @@ describe('archive', () => {
 })
 
 describe('unarchive', () => {
-  // testUnarchiveRestoresToSidebar
   it('clears archivedAt', () => {
     const list = [workspace({ id: 'wt', archivedAt: 1000 })]
     const result = unarchive(list, 'wt')
@@ -441,8 +425,8 @@ describe('setWorkStatus', () => {
     expect(setWorkStatus(list, 'ghost', 'waitingForCI')).toBeNull()
   })
 
-  // Survey-store §2 line 99: re-saving the same status is harmless in Steward, so — unlike
-  // most setters in this file — this one does not refuse a no-op write.
+  // Re-saving the same status is harmless, so — unlike most setters in this file — this one does
+  // not refuse a no-op write.
   it('does not refuse re-saving the same status', () => {
     const list = [workspace({ id: 'a', workStatus: 'workOnItLater' })]
     const result = setWorkStatus(list, 'a', 'workOnItLater')
@@ -457,7 +441,7 @@ describe('setCommands', () => {
     expect(result?.[0]?.commands).toEqual([{ name: 'Build', command: 'npm run build', shortcut: 'cmd+shift+b' }])
   })
 
-  // Survey-store §2 line 100: storing `[]` keeps the key present-but-empty, distinct from `null`.
+  // Storing `[]` keeps the key present-but-empty, distinct from `null`.
   it('storing an empty array stores [], not null', () => {
     const list = [workspace({ id: 'a', commands: [{ name: 'Old', command: 'echo old', shortcut: null }] })]
     const result = setCommands(list, 'a', [])
@@ -499,7 +483,7 @@ describe('setWorkspaceSettings', () => {
     expect(result?.list[0]?.remoteCommand).toBeNull()
   })
 
-  // The sheet always writes an explicit boolean (survey §1): a save can turn a previously-absent
+  // The sheet always writes an explicit boolean: a save can turn a previously-absent
   // (tri-state) field into a concrete false, same as it can turn it into true.
   it('writes autoPullOnActivate as given, including turning an absent value into an explicit false', () => {
     const list = [workspace({ id: 'a', autoPullOnActivate: null })]
@@ -539,7 +523,7 @@ describe('setWorkspaceSettings', () => {
     expect(result?.list.find((w) => w.id === 'a1')?.autoPullOnActivate).toBeNull()
   })
 
-  // BUG 1 (controller ruling B, task 7b review): `changedIDs` lists the target when *either*
+  // `changedIDs` lists the target when *either*
   // resolved setting changed, not only the remote command — a `claudeCommand`-only edit still has
   // to evict the running session, or the pane keeps the stale command line with no sign of it.
   it('lists the target when claudeCommand changes, even though the resolved remote command does not', () => {
@@ -570,8 +554,8 @@ describe('setWorkspaceSettings', () => {
     expect(result?.changedIDs).toEqual([])
   })
 
-  // Mutation 3 (drop the changed-only guard) + BUG 1: a claudeCommand-only save lists the target —
-  // its own command line is stale — but the cascade is remote-only (fact 7), so it must not touch a
+  // MUTATION: dropping the changed-only guard makes a claudeCommand-only save list the target —
+  // its own command line is stale — but the cascade is remote-only, so it must not touch a
   // child with its own distinct remote command.
   it('a claudeCommand-only save lists the target, but does not cascade or touch a child with its own remote command', () => {
     const list = [
@@ -583,7 +567,7 @@ describe('setWorkspaceSettings', () => {
     expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('orb -m other')
   })
 
-  // Fact 7: a *set* (new remote non-null) cascades to a non-plain worktree child...
+  // A *set* (new remote non-null) cascades to a non-plain worktree child...
   it('a set cascades the new remote command to a non-plain worktree child', () => {
     const list = [
       workspace({ id: 'a', remoteCommand: null }),
@@ -609,7 +593,7 @@ describe('setWorkspaceSettings', () => {
     expect(result?.changedIDs).toEqual(['a', 'a2'])
   })
 
-  // A *clear* (new remote null) still reaches a plain worktree — the asymmetry fact 7 requires,
+  // A *clear* (new remote null) still reaches a plain worktree — a deliberate asymmetry,
   // and exactly what mutation 2 (inverting the condition) gets backwards.
   it('a clear reaches a plain worktree child too', () => {
     const list = [

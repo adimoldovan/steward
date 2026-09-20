@@ -1,5 +1,5 @@
 /**
- * Pure path arithmetic for the file browser. Ported from `FilePathFormatter` (survey §5).
+ * Pure path arithmetic for the file browser. Ported from `FilePathFormatter`.
  * Paths are plain POSIX strings, not `URL`s, so there is no percent-encoding to decode.
  */
 

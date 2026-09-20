@@ -132,7 +132,7 @@ describe('addWorkspace', () => {
     expect(select).not.toHaveBeenCalled()
   })
 
-  // P5-R22: a folder that is already a workspace is never an error.
+  // A folder that is already a workspace is never an error.
   it('unarchives an archived row at the same path instead of adding a second one', async () => {
     const picked = join(home, 'code', 'steward')
     await mkdir(picked, { recursive: true })

@@ -5,7 +5,7 @@ import { vmCommand } from './remoteShell.ts'
 import { singleQuoted } from './shellQuoting.ts'
 
 /**
- * Pull-request discovery for worktrees (survey-worktree-pr-ci §1.2-1.3, §2.1): which PR, if any,
+ * Pull-request discovery for worktrees: which PR, if any,
  * each live git worktree's branch has. The pure half — command, decode, `best`, the tri-state
  * classify, the freshness test and the fold. The detector that runs it is
  * `src/main/worktreePullRequestDetector.ts`.
@@ -29,7 +29,7 @@ export interface WorktreePullRequest {
 export type PullRequestMap = Readonly<Record<string, WorktreePullRequest>>
 
 /**
- * `found` and `absent` are answers; `failed` is "could not find out" (P7-R11). Collapsing the last
+ * `found` and `absent` are answers; `failed` is "could not find out". Collapsing the last
  * two would blank every PR line on a transient `gh` hiccup and stamp those worktrees fresh.
  */
 export type PullRequestRead =
@@ -113,10 +113,9 @@ export function bestPullRequest(prs: readonly WorktreePullRequest[]): WorktreePu
 /**
  * Launch failure, timeout, a non-zero exit and unparseable output are all `failed`.
  *
- * Divergence from Steward (P7-R9): a non-empty array whose every element fails to decode is
- * `failed` here, where the Swift read it as `absent` and cleared the row. Every element being bad
- * is evidence of a changed schema, not of an empty list, and reading it as `absent` would make a
- * GitHub schema change look like every PR having closed. `[]` is still `absent`.
+ * A non-empty array whose every element fails to decode is `failed`, not `absent`: every element
+ * being bad is evidence of a changed schema, not of an empty list, and reading it as `absent`
+ * would make a GitHub schema change look like every PR having closed. `[]` is still `absent`.
  */
 export function classifyWorktreePullRequests(result: GhCliOutcome): PullRequestRead {
   // A timeout never carries an exit status (`runCli`'s guarantee), so this covers it too.

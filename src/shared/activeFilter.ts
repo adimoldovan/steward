@@ -6,7 +6,7 @@ export interface ActiveEntry {
 }
 
 /**
- * Ported from `ActiveWorkspaceFilter` (survey §7). A root is kept when it or any of its
+ * Ported from `ActiveWorkspaceFilter`. A root is kept when it or any of its
  * worktrees is active; a kept root shows only its active worktrees. Order-preserving.
  */
 export function visible(

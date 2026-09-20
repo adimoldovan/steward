@@ -31,7 +31,7 @@ export function statusLabel(outcome: ActivityOutcome): string {
 }
 
 /**
- * The Activity pane (task 11, port of `ActivityPane.swift`, f-242): a read-only, newest-first list
+ * The Activity pane (port of `ActivityPane.swift`, f-242): a read-only, newest-first list
  * of the git commands `runGit` ran on this workspace's behalf. Sits at the bottom of the middle
  * (file viewer) column on every workspace, collapsed by default — the collapsed header
  * deliberately shows no count, since a badge would mean re-fetching the log for a number nobody is
@@ -40,7 +40,7 @@ export function statusLabel(outcome: ActivityOutcome): string {
  * Unlike `ChangedFilesView`, there's no live push on every recorded command: the in-memory log
  * never goes stale on its own, so the pane re-fetches only when there's a reason to look —
  * switching workspace while expanded, expanding, and the app's return to the foreground
- * (`window.stewardx.activity.onRefresh`, survey §3) — rather than on every command recorded
+ * (`window.stewardx.activity.onRefresh`) — rather than on every command recorded
  * anywhere in the app.
  */
 export class ActivityPaneView implements View {

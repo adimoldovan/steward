@@ -10,9 +10,8 @@ export interface NamePromptOptions {
   readonly placeholder: string
   /**
    * Re-run on every keystroke. A non-null return shows beneath the field and blocks Return from
-   * committing — the inline equivalent of Steward's disabled Create/Rename button
-   * (`FileBrowserView.swift:454-456`): an invalid name never reaches `onCommit` at all, rather than
-   * committing and surfacing a deferred failure alert.
+   * committing: an invalid name never reaches `onCommit` at all, rather than committing and
+   * surfacing a deferred failure alert.
    */
   readonly validate?: (value: string) => string | null
   /** The raw field text. Trimming and refusing are the caller's, which knows what the name is for. */
@@ -21,8 +20,7 @@ export interface NamePromptOptions {
 
 /**
  * A one-field prompt in the same positioned-overlay style as `openContextMenu`: Return commits,
- * Escape and an outside click cancel. The New Workspace sheet is Task 5c's; this is the smallest
- * thing that can take a name.
+ * Escape and an outside click cancel. This is the smallest thing that can take a name.
  */
 export function openNamePrompt(event: MouseEvent, options: NamePromptOptions): () => void {
   event.preventDefault()

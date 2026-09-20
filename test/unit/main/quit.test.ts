@@ -9,9 +9,9 @@ import { DRAIN_TIMEOUT_MS, SessionManager } from '../../../src/main/sessions.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 
 /**
- * P9-R5. node-pty delivers a pty's exit back through an N-API thread-safe function, and one that
+ * node-pty delivers a pty's exit back through an N-API thread-safe function, and one that
  * lands during `node::FreeEnvironment` → `CleanupHandles` makes `ThrowAsJavaScriptException` throw
- * a C++ exception nothing can catch: SIGABRT. Phase 2 measured that a kill in `will-quit` aborted
+ * a C++ exception nothing can catch: SIGABRT. A kill in `will-quit` was measured aborting
  * 5/5 and left the ptys to die with the process; the field then collected 20 crash reports with
  * that stack and no quit handler at all, because a pty that exits on its own during teardown aborts
  * just the same. So an approved quit kills every pty in `before-quit` and waits, bounded, for each
@@ -214,7 +214,7 @@ describe('an approved quit', () => {
 })
 
 describe('a quit during a restore', () => {
-  // P9-R3: the walk's `cancelled()` hook is `quitGuard.isQuitting`, which `main.ts` passes it.
+  // The walk's `cancelled()` hook is `quitGuard.isQuitting`, which `main.ts` passes it.
   // Without it the loop would sleep and open records for the rest of its list, and only the
   // drain's one-way flag would keep those records from making a pty.
   it('stops the walk before it opens the rest of its list', async () => {

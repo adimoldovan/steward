@@ -77,11 +77,11 @@ function notify<T>(listeners: ReadonlySet<(value: T) => void>, value: T): void {
 }
 
 /**
- * The CI poll for every live git worktree whose discovered PR is open (survey-worktree-pr-ci §1.4,
- * §3, §4.3-4.5). Discovery re-scopes it through `refresh`; the app's active state starts and stops
+ * The CI poll for every live git worktree whose discovered PR is open. Discovery re-scopes it
+ * through `refresh`; the app's active state starts and stops
  * its timer; `recheck` is the row's manual re-read.
  *
- * Two guards, not one (P7-R10). Timer and immediate reads apply per worktree, when their token beats
+ * Two guards, not one. Timer and immediate reads apply per worktree, when their token beats
  * the one last applied to that worktree: a running-only tick and a full sweep overlap all the time,
  * and a wholesale gate would let the one-item tick throw away the sweep. `recheck` applies only while
  * its token is still the newest of all, and then stamps the worktree so an older sweep in flight
@@ -339,7 +339,7 @@ export interface CIStatusDetectorWiring {
 }
 
 /**
- * The poll's triggers (survey-worktree-pr-ci §1.4). It re-scopes only through the discovery map —
+ * The poll's triggers. It re-scopes only through the discovery map —
  * never from the branch map, a config change or the `.git` watcher, each of which reaches it, when it
  * matters, by changing that map.
  */

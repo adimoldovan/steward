@@ -193,7 +193,7 @@ describe('WorktreeBranchWatcher.refresh', () => {
     expect(started[0]!.watch.closed).toBe(true)
   })
 
-  // The moved-`.git` rebuild (survey §4): the repo's own path changed underneath its id, so the old
+  // The moved-`.git` rebuild: the repo's own path changed underneath its id, so the old
   // watcher is watching a stale inode and has to be closed, not reused.
   it('rebuilds the watcher when the repo moves, rather than watching the stale path', async () => {
     const w = newWatcher()
@@ -232,7 +232,7 @@ describe('WorktreeBranchWatcher.refresh', () => {
 })
 
 /**
- * Scoping and serialization (P7-R7). Every read is held until the test releases it, so a run can be
+ * Scoping and serialization. Every read is held until the test releases it, so a run can be
  * caught mid-flight and the requests that arrive meanwhile observed joining the pending run.
  */
 describe('WorktreeBranchWatcher scoped, serialized refresh', () => {

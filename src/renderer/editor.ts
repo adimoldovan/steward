@@ -5,12 +5,10 @@ import { isMarkdown } from '../shared/markdownHTML.ts'
 import { linkPasteReplacement } from '../shared/markdownLinkPaste.ts'
 
 /**
- * The editor settings that are real choices; everything else is Monaco's default (survey-viewer §2).
+ * The editor settings that are real choices; everything else is Monaco's default.
  *
- * Three of Steward's settings are missing on purpose. Folding, the folding ribbon and the
- * matching-bracket highlight are all off there to stop CodeEditSourceEditor 0.15.2 crashing
- * (survey-viewer §6.1, §6.2), and turning them off here would import a bug we do not have. The two
- * that need an editor contribution are imported in `monaco.ts`; `verify:monaco` checks all three.
+ * Folding, the folding ribbon and the matching-bracket highlight are all on. The two that need an
+ * editor contribution are imported in `monaco.ts`; `verify:monaco` checks all three.
  */
 export function editorOptions(wordWrap: boolean): monaco.editor.IStandaloneEditorConstructionOptions {
   // Here rather than at either call site: `diffEditor.ts` spreads this same object, so both
@@ -18,10 +16,9 @@ export function editorOptions(wordWrap: boolean): monaco.editor.IStandaloneEdito
   ensureEditorTheme()
   return {
     theme: EDITOR_THEME,
-    // Steward's `.monospacedSystemFont(ofSize: 12)`, which the theme already spells out.
     fontFamily: themeValue('--font-mono'),
     fontSize: 12,
-    // Below 8, Monaco reads this as a multiple of the font size — Steward's `lineHeightMultiple`.
+    // Below 8, Monaco reads this as a multiple of the font size.
     lineHeight: 1.2,
     tabSize: 4,
     insertSpaces: true,
@@ -63,10 +60,9 @@ class ModelBuffer implements DocumentBuffer {
  * that changes `toString()`, which is the model key, while leaving `uri.path` alone: the language
  * is resolved from the file name in that path, so it has to survive intact.
  *
- * Two buffers on one file are the point, not a compromise. Steward's `FileDocumentStore` is per
- * workspace with its own storage per document, so two workspaces sharing a folder had two
- * independent buffers and two independent dirty states; sharing one model would tie them together.
- * Two buffers saving over each other is what the write's baseline comparison already catches.
+ * Two buffers on one file are the point, not a compromise: two workspaces sharing a folder get
+ * independent buffers and independent dirty states. Two buffers saving over each other is what
+ * the write's baseline comparison already catches.
  */
 export function bufferURI(path: string, scope: string): monaco.Uri {
   return monaco.Uri.file(path).with({ query: scope })
@@ -136,7 +132,7 @@ export function pasteLink(editor: PasteLinkEditor, event: ClipboardEvent): void 
 
 /**
  * One editor for the whole viewer column, re-pointed at each document's model rather than rebuilt
- * per file (ruling T3-R8): rebuilding would throw away the caret and scroll this saves. The editor
+ * per file: rebuilding would throw away the caret and scroll this saves. The editor
  * disposes with the view; the models do not — they belong to the documents.
  */
 export class EditorView implements View {

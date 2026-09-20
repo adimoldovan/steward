@@ -1,5 +1,5 @@
 /**
- * Ported from `Steward/Views/SidebarDrop.swift` (P5-R23), and kept pure for the same reason the
+ * Ported from `Steward/Views/SidebarDrop.swift`, and kept pure for the same reason the
  * original is: it resolves against the *rendered* rows — `buildSidebarItems`'s own array — so the
  * anchor it returns is a row the user can actually see.
  */
@@ -22,11 +22,9 @@ function anchorID(item: SidebarItem): string | null {
 }
 
 /**
- * `from` are indexes into `items`, ascending; `to` is SwiftUI's `onMove` insertion index, so `0` is
- * above the first row and `items.length` below the last. `null` refuses the drop outright.
- *
- * The array signature survives StewardX's single-selection sidebar on purpose: this is the ported
- * unit, and the DOM layer only ever passes one index.
+ * `from` are indexes into `items`, ascending; `to` is an insertion index, so `0` is above the
+ * first row and `items.length` below the last. `null` refuses the drop outright. The DOM layer
+ * only ever passes one index.
  */
 export function resolveDrop(
   items: readonly SidebarItem[],

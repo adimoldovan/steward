@@ -8,7 +8,7 @@ import {
 } from '../../../src/shared/commandShortcut.ts'
 import type { WorkspaceCommand } from '../../../src/shared/workspace.ts'
 
-// Previous / Next Workspace menu combo keys (survey §4 fact 15, R33) — `[` and `]`.
+// Previous / Next Workspace menu combo keys — `[` and `]`.
 const MENU_COMBO_KEYS = ['[', ']']
 
 describe('parse / parseShortcut', () => {
@@ -191,7 +191,7 @@ describe('parse / parseShortcut', () => {
     }
   })
 
-  // The reservation compares the whole modifier set (F7) — an extra modifier (⌥, here) on a
+  // The reservation compares the whole modifier set — an extra modifier (⌥, here) on a
   // reserved combo's own keys must still escape it, the same as any other reserved key.
   it('leaves a menu combo key free with a third modifier added', () => {
     const shortcut = parseShortcut('ctrl+opt+cmd+[')
@@ -201,7 +201,7 @@ describe('parse / parseShortcut', () => {
 
   it('rejects unknown tokens inherited from Object.prototype', () => {
     // A plain object literal's lookup would resolve these to Object's own members instead of
-    // `undefined` (F4) — must fail exactly like any other unrecognized token.
+    // `undefined` — must fail exactly like any other unrecognized token.
     expect(parseShortcut('cmd+constructor+b')).toBeNull()
     expect(parseShortcut('cmd+__proto__+b')).toBeNull()
   })

@@ -195,7 +195,7 @@ describe('the source factories', () => {
   })
 })
 
-describe('the count label (P7-R18)', () => {
+describe('the count label', () => {
   it('is exact below the limit and 100+ at or above it', () => {
     expect(issueCountLabel(1)).toBe('1')
     expect(issueCountLabel(99)).toBe('99')

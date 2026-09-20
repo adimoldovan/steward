@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { fizzyBoardShowCommand, parseFizzyBoardURL } from '../../../src/shared/fizzyBoardURL.ts'
 
-/** Port of `FizzyBoardURLTests` — the input/output table of survey §3. */
+/** Port of `FizzyBoardURLTests` — the ported input/output table. */
 
 describe('fizzyBoardShowCommand', () => {
   it('is the exact command line', () => {

@@ -128,7 +128,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: MARKDOWN_SCHEME, privileges: { s
 
 void app.whenReady().then(async () => {
   // A packaged app takes its icon from the bundle; an unpackaged one shows Electron's own, so the
-  // Dock is told about `assets/icon.png` (`out/main` → `stewardx`). Phase 11 ships `icon.icns`.
+  // Dock is told about `assets/icon.png` (`out/main` → `stewardx`).
   if (isDev) app.dock?.setIcon(join(here, '..', '..', 'assets', 'icon.png'))
   guardBrowserSession(session.fromPartition(BROWSER_PARTITION) as unknown as Parameters<typeof guardBrowserSession>[0])
   // The default session only: the browser partition must never reach a workspace file.

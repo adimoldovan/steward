@@ -5,9 +5,9 @@ import type { RunCliOptions } from './cli.ts'
 import { workspaceCommandLine } from '../shared/worktreePullRequest.ts'
 
 /**
- * The thin reader half of `FizzyCardsReader` (survey §1) — `fizzyCardListCommand`/
+ * The thin reader half of `FizzyCardsReader` — `fizzyCardListCommand`/
  * `decodeFizzyCardsResult` do the real work in `src/shared/fizzyCard.ts`; this just spawns
- * `fizzy card list --board <id>` and hands the result to the parser. `cwd` is required (P7-R35):
+ * `fizzy card list --board <id>` and hands the result to the parser. `cwd` is required:
  * a per-project `.fizzy.yaml` account context is honoured from it. A remote workspace's prefix runs
  * the call in its VM, rooted at `cwd`'s VM path.
  */

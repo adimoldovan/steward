@@ -32,7 +32,7 @@ function entry(overrides: Partial<ActivityEntry> = {}): ActivityEntry {
 }
 
 // MUTATION: a test that builds its fixtures from these constants can't catch the constants
-// themselves drifting — pin the port's required numbers as literals (survey §1).
+// themselves drifting — pin the port's required numbers as literals.
 describe('cap values (ported from the Swift originals, verbatim)', () => {
   it('caps entries per directory at 200', () => {
     expect(MAX_ENTRIES_PER_DIRECTORY).toBe(200)
@@ -54,7 +54,7 @@ describe('cap values (ported from the Swift originals, verbatim)', () => {
 describe('ActivityLog ring caps', () => {
   it('keeps at most MAX_ENTRIES_PER_DIRECTORY entries per directory, dropping the oldest', () => {
     const log = new ActivityLog()
-    // Distinct commands: coalescing (P6-R55) would otherwise collapse identical clean commands
+    // Distinct commands: coalescing would otherwise collapse identical clean commands
     // into one row before the cap ever comes into play.
     for (let i = 0; i < MAX_ENTRIES_PER_DIRECTORY + 5; i += 1) {
       log.record(entry({ id: `e${i}`, startedAt: i, command: `git status ${i}` }), 'dir')
@@ -72,7 +72,7 @@ describe('ActivityLog ring caps', () => {
   // start-time order.
   it('inserts by start time, not arrival order', () => {
     const log = new ActivityLog()
-    // Distinct commands, so coalescing (P6-R55) doesn't merge the two into one row.
+    // Distinct commands, so coalescing doesn't merge the two into one row.
     // The later-starting command finishes (arrives) first — a slower earlier command lands second.
     log.record(entry({ id: 'later', startedAt: 2000, command: 'git later' }), 'dir')
     log.record(entry({ id: 'earlier', startedAt: 1000, command: 'git earlier' }), 'dir')
@@ -101,7 +101,7 @@ describe('ActivityLog ring caps', () => {
       log.record(entry({ id: `e${i}` }), `dir${i}`)
     }
     // dir0 is recorded again, making dir1 the new least-recently-recorded. A distinct command
-    // keeps this a second row rather than coalescing (P6-R55) into the first.
+    // keeps this a second row rather than coalescing into the first.
     log.record(entry({ id: 'e0-again', command: 'git status again' }), 'dir0')
     log.record(entry({ id: 'overflow' }), 'dirNew')
 
@@ -118,7 +118,7 @@ describe('ActivityLog ring caps', () => {
   })
 })
 
-// P6-R55: a watcher-driven `git status` re-runs every 150-200ms, and without coalescing the ring
+// A watcher-driven `git status` re-runs every 150-200ms, and without coalescing the ring
 // fills with identical clean rows and evicts everything the reader opened the pane to see.
 describe('ActivityLog coalescing of repeated clean commands', () => {
   it('coalesces three identical clean runs into one row, carrying the latest run\'s fields', () => {
@@ -517,7 +517,7 @@ describe('recordGitRun', () => {
   })
 
   it('files entries under exactly the key it is given, with no resolution of its own', async () => {
-    // recordGitRun no longer resolves the directory itself (P6-R54) — `activityKey` runs
+    // recordGitRun no longer resolves the directory itself — `activityKey` runs
     // concurrently with the spawn, in the caller. This pins that recordGitRun trusts the key it's
     // handed rather than recomputing one from `directory`.
     recordGitRun(
@@ -546,7 +546,7 @@ describe('recordGitRun', () => {
       symlinkSync(real, link)
       expect(link).not.toBe(real)
 
-      // Distinct commands, so the two recordings stay two rows instead of coalescing (P6-R55) —
+      // Distinct commands, so the two recordings stay two rows instead of coalescing —
       // this test is about the shared key, not the coalescing rule.
       recordGitRun(
         {

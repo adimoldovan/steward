@@ -33,13 +33,13 @@ type Tab = NewWorktreeTab
 export const PULL_REQUEST_SEARCH_DEBOUNCE_MS = 300
 
 /**
- * The New Worktree sheet (ported from `Steward/Views/NewWorktreeSheet.swift`, survey-sheet-and-ui.md
- * §1-6): Blank, Existing, Issue, Pull Request, Prompt and Linear. The sheet only *chooses* a source
+ * The New Worktree sheet (ported from `Steward/Views/NewWorktreeSheet.swift`): Blank, Existing,
+ * Issue, Pull Request, Prompt and Linear. The sheet only *chooses* a source
  * and hands it to `onCreate`; its rules are the pure statics in `shared/newWorktreeSheet.ts`. Every
- * read is injected, exactly as Steward's own sheet takes them as closures, so this module has no
+ * read is injected, so this module has no
  * direct dependency on git, `gh`, Fizzy or Linear and stays exercisable with fixtures. The Issue and
  * Pull Request tabs fetch for themselves and cache nothing past the sheet — the panes' cache is a
- * separate mechanism (P7-R19).
+ * separate mechanism.
  */
 export interface NewWorktreeSheetOptions {
   /** The parent workspace's display name, for the subtitle and copy. */
@@ -116,7 +116,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
   let selectedPullRequestURL: string | null = null
 
   // Bumped by every tab switch and every Issue/Pull Request load, so a read landing for a tab the user
-  // left is dropped and fetched again on the next visit, as the Swift's cancelled `.task` is.
+  // left is dropped and fetched again on the next visit.
   let loadGeneration = 0
 
   let linearKeyStatusValue: LinearKeyStatus | null = null
@@ -466,7 +466,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     renderPullRequestTab()
   }
 
-  // Keyed on the trimmed query, as the Swift's `.task(id:)` is: an edit that leaves it unchanged
+  // Keyed on the trimmed query: an edit that leaves it unchanged
   // re-runs nothing, and a newer query drops an older one's pending or in-flight search.
   function pullRequestSearchChanged(): void {
     const query = pullRequestSearch.trim()

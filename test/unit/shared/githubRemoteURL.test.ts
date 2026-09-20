@@ -48,7 +48,7 @@ describe('parse — rejected forms', () => {
     expect(parse(input)).toBeNull()
   })
 
-  it('P7-R20: rejects a 3-segment path (GitLab-style group/subgroup/repo) rather than truncating it', () => {
+  it('rejects a 3-segment path (GitLab-style group/subgroup/repo) rather than truncating it', () => {
     expect(parse('git@github.com:group/subgroup/repo.git')).toBeNull()
   })
 
@@ -61,7 +61,7 @@ describe('parse — rejected forms', () => {
   })
 })
 
-describe('toWebURL — P7-R32', () => {
+describe('toWebURL', () => {
   it('builds https://host/owner/repo from parsed components', () => {
     expect(toWebURL({ host: 'github.com', owner: 'adimoldovan', repo: 'steward' })).toBe('https://github.com/adimoldovan/steward')
   })

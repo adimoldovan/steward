@@ -1,10 +1,10 @@
 /**
- * Port of `LinearKeychain.classify(status:data:)` (survey §9) over what the `safeStorage` store
+ * Port of `LinearKeychain.classify(status:data:)` over what the `safeStorage` store
  * observed instead of a Keychain status. Pure, so every row is testable without a real OS keychain.
  *
  * Only "nothing is stored" and "blank" are `notConfigured`. Every other failure is `denied`: a
  * denied read that looks like "no key set" sends the user to first-run setup for a key they still
- * have (§12 trap 9). A failure shape nobody listed yet falls through to `denied` too.
+ * have. A failure shape nobody listed yet falls through to `denied` too.
  */
 
 export interface LinearKeyObservation {

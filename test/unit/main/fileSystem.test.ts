@@ -576,7 +576,7 @@ describe('FileWatchers lifetime', () => {
   })
 
   it('does not start a watch that was stopped while its root was still resolving', async () => {
-    // Task 5 drives both ends off workspace open and close, so a fast switch away lands exactly
+    // Both ends run off workspace open and close, so a fast switch away lands exactly
     // here. Without the intent check the watch would outlive the workspace with nothing to stop it.
     const pending = watchers.start('w1', Promise.resolve(root))
     watchers.stop('w1')
@@ -759,8 +759,7 @@ describe('pathKind', () => {
     expect(await pathKind(root, join(root, 'gone.txt'))).toBe('missing')
   })
 
-  // Steward resolves the selection before asking, because `.isDirectoryKey` "describes the link
-  // itself, not its target" — so a link to a folder is a folder, exactly as the tree treats it.
+  // A link to a folder is a folder, exactly as the tree treats it.
   it('follows a symlink to its target', async () => {
     await mkdir(join(root, 'real'))
     await writeFile(join(root, 'real', 'a.txt'), 'x')

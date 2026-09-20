@@ -1,15 +1,10 @@
 /**
- * Parses a `git remote get-url origin` line into the host/owner/repo it names. Ported from
- * `Steward/GitHub/GitHubRemoteURL.swift` (survey §1) — same algorithm, one deliberate divergence
- * (P7-R20): a path with more than two segments (a GitLab-style `group/subgroup/repo` remote) is
- * rejected here rather than silently truncated to its first two segments as the Swift does. The
- * Swift's truncation was never pinned by a test either way, and a truncated owner/repo names a
- * different repository, not a lenient reading of the same one.
+ * Parses a `git remote get-url origin` line into the host/owner/repo it names. A path with more
+ * than two segments (a GitLab-style `group/subgroup/repo` remote) is rejected rather than
+ * truncated: a truncated owner/repo names a different repository.
  *
- * The Swift's result was a `URL` — always `https://host/owner/repo`, whatever scheme the remote
- * itself carried (`http://` upgraded, `ssh://`/`git://` converted). This result is components, not
- * a URL, so that guarantee lives nowhere here: a web URL built from `host`/`owner`/`repo` is always
- * `https`, regardless of the remote's own scheme, and `toWebURL` below builds it.
+ * The result is components, not a URL. `toWebURL` below builds one, always `https`, regardless of
+ * the remote's own scheme.
  */
 
 export interface GitHubRemote {
@@ -52,11 +47,11 @@ export function parse(remote: string): GitHubRemote | null {
 
   const segments = path.split('/').filter((segment) => segment !== '')
   if (host === '' || segments.length < 2) return null
-  if (segments.length > 2) return null // P7-R20: reject rather than truncate a nested path
+  if (segments.length > 2) return null // Reject rather than truncate a nested path
 
   const [owner, repo] = segments as [string, string]
 
-  // P7-R31: replaces the Swift's URL(string:) well-formedness check — reject rather than sanitize.
+  // Reject rather than sanitize.
   if (hasWhitespaceOrControl(host) || hasWhitespaceOrControl(owner) || hasWhitespaceOrControl(repo)) {
     return null
   }
@@ -68,11 +63,7 @@ function hasWhitespaceOrControl(value: string): boolean {
   return /[\s\x00-\x1f\x7f]/.test(value)
 }
 
-/**
- * P7-R32: the repo's web base URL — always `https`, whatever scheme the remote itself carried, the
- * guarantee `parse`'s `URL` result used to carry in the Swift (this module's own doc comment, and
- * survey §1).
- */
+/** The repo's web base URL — always `https`, whatever scheme the remote itself carried. */
 export function toWebURL(remote: GitHubRemote): string {
   return `https://${remote.host}/${remote.owner}/${remote.repo}`
 }

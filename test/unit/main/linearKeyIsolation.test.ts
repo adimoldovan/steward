@@ -3,11 +3,11 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 /**
- * P7-R6, gate 1 — Linear's API key cannot reach a spawned process, a log or the disk, and cannot
+ * Gate 1 — Linear's API key cannot reach a spawned process, a log or the disk, and cannot
  * reach a module other than the lookup, by construction.
  *
- * StewardX records every spawned command in `activityLog`, and `cli.ts` feeds it. The Swift key was
- * safe only because it never went near either; this check keeps that an enforced property:
+ * StewardX records every spawned command in `activityLog`, and `cli.ts` feeds it, so the key
+ * staying away from both is an enforced property rather than a convention:
  *
  * 1. No Linear module reaches `main/cli.ts`, `main/activityLog.ts`, `main/pty.ts`, `child_process` or
  *    `node-pty` through its imports, followed **transitively** — a direct-imports check misses a
@@ -27,25 +27,7 @@ import { describe, expect, it, vi } from 'vitest'
  * 7. Every source module named `linear*` is on the list below, and every listed module exists — so a
  *    rename or a new Linear module cannot slip past the check or leave it guarding nothing.
  *
- * Proven by violation, each run red and then removed:
- * - rule 1: `shared/linearKey.ts` importing a throwaway `shared/keyHelper.ts` that imports
- *   `../main/cli.ts`; the same helper importing bare `child_process`; `main/linearLookup.ts` importing a
- *   helper that imports `activityLog.ts`; `main/linearIssue.ts` doing ``import(`./cli.ts`)``; a Linear
- *   module importing a helper that imports `defaultSpawn` from `./pty.ts`.
- * - rule 2: `main/linearIssue.ts` calling `console.log`.
- * - rule 3: `main/linearIssue.ts` importing a helper that appends to a file with `node:fs`.
- * - rule 4: the store exporting `const linearKeyStore = { read: readLinearKey }`, with a throwaway
- *   `main/settingsProbe.ts` calling `linearKeyStore.read()`; the store adding `export default`; the
- *   lookup adding `export const storedKey = readLinearKey`.
- * - rule 5: a throwaway `main/keyPeek.ts` importing `readLinearKey`, then importing it over several
- *   lines as `readLinearKey as peek`; `main/linearLookup.ts` adding
- *   `export { readLinearKey as storedKey } from './linearKeyStore.ts'` with a throwaway module
- *   importing `storedKey`; throwaway modules doing `import * as store`, a dynamic
- *   `import('./linearKeyStore.ts')`, and `export * from './linearKeyStore.ts'`.
- * - rule 4, loaded keys: the store's `LINEAR_KEY_FILE` line gaining a second declarator,
- *   `peekKey = (o) => readLinearKey(o)`, with a throwaway module importing `peekKey`.
- * - rule 6: `shared/linearKey.ts` adding ``import(`${dir}/cli.ts`)``.
- * - rule 7: a throwaway `main/linearShim.ts`, and a list entry naming a module that does not exist.
+ * Each rule has been proven by violation: introduced, seen red, then removed.
  */
 
 vi.mock('electron', () => ({ safeStorage: {} }))
@@ -178,7 +160,7 @@ async function shippedSources(): Promise<Map<string, string>> {
   return new Map(await Promise.all(paths.map(async (path) => [moduleName(path), await readFile(path, 'utf8')] as const)))
 }
 
-describe('Linear key isolation (P7-R6)', () => {
+describe('Linear key isolation', () => {
   it('guards exactly the Linear modules that exist', async () => {
     const sources = await shippedSources()
     for (const module of LINEAR_MODULES) expect(sources.has(module), `${module} is missing`).toBe(true)

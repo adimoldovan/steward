@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { launchApp, workspaceRow } from './launchApp.ts'
 
 /**
- * Task 11: opening a git workspace reaches `runGit` (the `git:status` read), which records into
+ * Opening a git workspace reaches `runGit` (the `git:status` read), which records into
  * the Activity pane's in-memory log through its one chokepoint. This proves the whole chain end to
  * end — main-process recording, the `activity:entries` read, and the pane's render — not just the
  * unit-tested pieces in isolation.

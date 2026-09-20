@@ -5,12 +5,12 @@ import { copyText, parentOf } from '../shared/filePath.ts'
 /** `FileBrowserView.swift:953` — the copy button's checkmark reset delay. */
 export const COPY_RESET_MS = 1200
 /** No ported constant for this: Steward's indent comes from a native `DisclosureGroup`, which has
- * no fixed px value in the survey. Picked to read like a conventional VS Code-style tree. */
+ * no fixed px value. Picked to read like a conventional VS Code-style tree. */
 const INDENT_PX = 16
 const ROW_BASE_PADDING_PX = 4
 
 /**
- * A custom MIME type (P6-R56), not a bare `text/plain`, so `dragover` can tell a StewardX file row
+ * A custom MIME type, not a bare `text/plain`, so `dragover` can tell a StewardX file row
  * apart from an ordinary Finder file drag (which carries `Files`, never this type) without reading
  * the unreadable-during-dragover payload value — the type list alone is enough, and is all the DnD
  * spec allows at that point.
@@ -18,7 +18,7 @@ const ROW_BASE_PADDING_PX = 4
 export const FILE_DRAG_TYPE = 'application/x-stewardx-file-path'
 
 /** A file row's drop target is its parent directory — "matching how VS Code's explorer drops onto
- * a file" (P6-R57); a folder row targets itself. */
+ * a file"; a folder row targets itself. */
 function dropTarget(entry: Pick<FlatEntry, 'path' | 'isDirectory'>): string {
   return entry.isDirectory ? entry.path : parentOf(entry.path)
 }
@@ -31,7 +31,7 @@ export interface FlatEntry {
   readonly isDirectory: boolean
   readonly hasChildren: boolean
   readonly expanded: boolean
-  /** A symlinked directory is `isDirectory`, but trashing it removes only the link (survey §6d). */
+  /** A symlinked directory is `isDirectory`, but trashing it removes only the link. */
   readonly isSymlink: boolean
 }
 
@@ -69,7 +69,7 @@ export function fileRow(entry: FlatEntry, options: FileRowOptions): View {
       class: 'file-row__main',
       // Single click selects and opens a preview tab; double click additionally pins. Both fire —
       // the "open then promote" sequence — via the native click event's own count, not a bug to
-      // suppress (survey §2, `FileBrowserView.swift:828-834`). Directories aren't previewable or
+      // suppress (`FileBrowserView.swift:828-834`). Directories aren't previewable or
       // pinnable at all (`isOpenable`/`!node.isDirectory`), so this click target has no handler for them.
       onClick: entry.isDirectory
         ? null

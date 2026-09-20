@@ -339,7 +339,7 @@ describe('WorktreeCIStatusDetector — the timer', () => {
   })
 })
 
-describe('WorktreeCIStatusDetector — the per-worktree guard (P7-R10)', () => {
+describe('WorktreeCIStatusDetector — the per-worktree guard', () => {
   it('applies a slow sweep to every worktree except the one a faster, newer read covered', async () => {
     const h = harness()
     await polling(h, { w1: poll('running', 'first'), w2: poll('passed', 'first') })

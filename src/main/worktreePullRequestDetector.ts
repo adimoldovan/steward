@@ -36,10 +36,10 @@ export async function readWorktreePullRequest(query: PullRequestQuery, options: 
 }
 
 /**
- * Which PR each live git worktree's branch has (survey-worktree-pr-ci §1.3). No timer: the caller
+ * Which PR each live git worktree's branch has. No timer: the caller
  * refreshes at lifecycle points, and a definitive answer stays fresh for the freshness window.
  *
- * One wholesale generation guard (P7-R10): `refresh`, `recheck` and a `prune` that drops an entry
+ * One wholesale generation guard: `refresh`, `recheck` and a `prune` that drops an entry
  * each take the next generation, and a result applies only if its generation is still the current
  * one — all or nothing. Reads are never cancelled; a superseded one is dropped when it lands. This
  * is deliberately not the CI poll's per-worktree guard: discovery rebuilds from a snapshot of scope,
@@ -163,7 +163,7 @@ export interface PullRequestDetectorWiring {
 }
 
 /**
- * The detector's triggers (survey-worktree-pr-ci §1.3). The branch map changing is the main driver,
+ * The detector's triggers. The branch map changing is the main driver,
  * and a `.git` change reaches it only through that map — a `gh` call per `.git` event is far too
  * heavy. A list change only prunes: the branch map change it causes brings the one refresh.
  *

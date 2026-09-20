@@ -13,7 +13,7 @@ import {
   type LaunchedApp,
 } from './launchApp.ts'
 
-/** The deletion guard (P9-R12). Every workspace here lives in the fixture's temporary root. */
+/** The deletion guard. Every workspace here lives in the fixture's temporary root. */
 
 function worktreeRow(window: Page, label: string): Locator {
   return window.locator('.sidebar-row--worktree').filter({ hasText: label })
@@ -148,7 +148,7 @@ test('removing a workspace with an edited buffer asks to save: Cancel keeps it, 
   }
 })
 
-// P9-R12: the removal takes the buffers with it, so the next quit has nothing left to ask about.
+// The removal takes the buffers with it, so the next quit has nothing left to ask about.
 test('Don’t Save drops the removed workspace’s buffer, and the quit that follows asks nothing', async () => {
   const launched = await launchApp()
   const { app, window } = launched

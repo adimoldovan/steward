@@ -1,6 +1,6 @@
 /**
  * Pure half of the file browser's create/rename/trash actions. Ported from `FileOperations.swift`'s
- * `nameValidationError` and its two outcome enums (survey §6e) — everything here is disk-free so it
+ * `nameValidationError` and its two outcome enums — everything here is disk-free so it
  * can run in either process and in a test with no filesystem at all.
  */
 

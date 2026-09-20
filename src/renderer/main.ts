@@ -32,13 +32,13 @@ const panes = new WorkspacePanesView({
   canMutate: () => sidebar.canMutateNow,
 })
 // One shared answer for the sidebar's git badge and the changed-files pane's mount decision
-// (ruling P4-R7) — never disposed, on par with `panes`/`columns`/`sidebar` below: all live for the
+// — never disposed, on par with `panes`/`columns`/`sidebar` below: all live for the
 // app's lifetime, with no top-level teardown.
 const gitRepoIDs = new GitRepoIDStore()
 
 /**
  * The viewer builds the one editor, once, when the persisted word-wrap setting arrives (ruling
- * T3-R8). It is kept here rather than reached through the viewer because View ▸ Word Wrap is the
+ * column). It is kept here rather than reached through the viewer because View ▸ Word Wrap is the
  * editor's setting and nothing else's.
  */
 let editor: EditorView | null = null
@@ -97,7 +97,7 @@ const sidebar = new SidebarView((workspace) => {
 
 window.stewardx.menu.on('menu:openSettings', () => sidebar.openSettingsForSelected())
 
-// P9-R7: the quit guard in main asks about the buffers only the viewer holds.
+// The quit guard in main asks about the buffers only the viewer holds.
 window.stewardx.workspaces.onEvicted((id) => columns.viewer.evict(id))
 window.stewardx.lifecycle.onDirtyDocuments((ids) => columns.viewer.dirtyDocuments(ids))
 window.stewardx.lifecycle.onSaveDocuments((documents) => columns.viewer.saveDocuments(documents))
@@ -105,12 +105,11 @@ window.stewardx.lifecycle.ready()
 
 let archivedWorktrees: ArchivedWorktreesView | null = null
 window.stewardx.menu.on('menu:showArchived', () => {
-  // P6-R45: refuse rather than mount invisibly. This modal is z-1100, and the sidebar's worktree
+  // Refuse rather than mount invisibly. This modal is z-1100, and the sidebar's worktree
   // alert is a full-screen scrim at z-1300 — opened under one, the modal is unreachable *and*
   // registers its Escape handler last, so it swallows the key the alert was waiting for. The menu
   // item can't be disabled (that needs renderer→main plumbing this app hasn't got), so a click that
-  // does nothing, with the alert still in front of the user, is the lesser silent failure. SwiftUI
-  // declines to present a sheet over an `.alert` for the same reason.
+  // does nothing, with the alert still in front of the user, is the lesser silent failure.
   if (isOverlayOpen()) return
   archivedWorktrees?.dispose()
   archivedWorktrees = new ArchivedWorktreesView(() => {
@@ -121,7 +120,7 @@ window.stewardx.menu.on('menu:showArchived', () => {
 
 window.stewardx.menu.on('menu:focusClaude', () => panes.focusPane('claude'))
 window.stewardx.menu.on('menu:focusShell', () => panes.focusPane('shell'))
-// App-wide, and the diff pane reads the same setting as the file editor (survey-diff §7).
+// App-wide, and the diff pane reads the same setting as the file editor.
 window.stewardx.menu.on('menu:toggleWordWrap', (wrap) => {
   editor?.setWordWrap(wrap)
   diffEditor?.setWordWrap(wrap)
@@ -157,12 +156,12 @@ void window.stewardx.uiState
 layout.append(titleBar, sidebar.el, resizer.el, columns.el)
 document.getElementById('root')!.append(layout)
 
-// ⌘K toggles the command palette — closed when open, otherwise opened for the selected workspace
-// (#87). Capture phase, like `archivedList.ts`'s own Escape listener, so it reaches this before a
-// focused terminal's own keydown handling does. Bare ⌘K only (`isBareCommandKeydown`): a workspace
-// command can never be bound to bare ⌘K itself (`BARE_COMMAND_RESERVED_KEYS` reserves it), but
-// ⇧⌘K is a legal command shortcut, and this used to open the palette on top of running it (task 9b
-// defect, closed here).
+// ⌘K toggles the command palette — closed when open, otherwise opened for the selected
+// workspace. Capture phase, like `archivedList.ts`'s own Escape listener, so it reaches this
+// before a focused terminal's own keydown handling does. Bare ⌘K only (`isBareCommandKeydown`):
+// a workspace command can never be bound to bare ⌘K itself (`BARE_COMMAND_RESERVED_KEYS`
+// reserves it), but ⇧⌘K is a legal command shortcut, and this used to open the palette on top
+// of running it.
 let closePalette: (() => void) | null = null
 document.addEventListener(
   'keydown',
@@ -184,6 +183,6 @@ document.addEventListener(
   true,
 )
 
-// One document-capture listener for every workspace command's keyboard shortcut (task 8/10b),
+// One document-capture listener for every workspace command's keyboard shortcut,
 // bound the same way as ⌘K above.
 bindCommandShortcuts(() => selectedWorkspace)

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { bridgeRoot, rooted, script, vmCommand, vmWorkspaceRoot } from '../../../src/shared/remoteShell.ts'
 
-// survey §7
 describe('vmWorkspaceRoot', () => {
   it('translates a bridge path to its VM-side path', () => {
     expect(vmWorkspaceRoot('/Users/adi/OrbStack/dev-vm/srv/app')).toBe('/srv/app')
@@ -47,7 +46,7 @@ describe('script', () => {
 })
 
 describe('rooted', () => {
-  it('builds the cd + exec script, matching the survey exact case', () => {
+  it('builds the cd + exec script, matching the ported case', () => {
     expect(rooted('"${SHELL:-/bin/sh}" -l', 'orb -m dev-vm', '/home/x/proj')).toBe(
       "orb -m dev-vm sh -c 'cd '\\''/home/x/proj'\\'' && exec \"${SHELL:-/bin/sh}\" -l'",
     )

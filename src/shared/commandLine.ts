@@ -6,7 +6,7 @@ import { singleQuoted } from './shellQuoting.ts'
  * translated bridge `cwd`, else `cwd` itself. A remote workspace whose `cwd` isn't a bridge path
  * (`vmWorkspaceRoot` returns null) falls back to `cwd` too, so it fails visibly in the VM shell
  * rather than silently in the wrong place. Ported from `TerminalController.workspaceRootForCommands`
- * (survey-commands §3, `TerminalController.swift:27-34`).
+ * (`TerminalController.swift:27-34`).
  */
 export function commandRoot(remoteCommand: string | null, cwd: string): string {
   if (remoteCommand === null) return cwd

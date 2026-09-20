@@ -4,10 +4,9 @@ import { mountOverlay } from './overlay.ts'
 import { canUseWorktreeName, worktreeNameLabel } from '../shared/newWorktreeSheet.ts'
 
 /**
- * The branch-rename sheet (ported from `Steward/Views/RenameBranchSheet.swift`): renames a
- * worktree's git branch, leaving its folder untouched. `canUseWorktreeName`/`worktreeNameLabel`
- * (`shared/newWorktreeSheet.ts`) are Swift's `canRename`/`WorktreeNameValidationLabel` verbatim —
- * there is no second gate here to drift from them.
+ * The branch-rename sheet: renames a worktree's git branch, leaving its folder untouched. The
+ * name rules come from `shared/newWorktreeSheet.ts` — there is no second gate here to drift
+ * from them.
  */
 export interface RenameBranchSheetOptions {
   /** The branch the worktree is currently on — seeded into the field and the name a no-op is
@@ -47,7 +46,7 @@ export function openRenameBranchSheet(options: RenameBranchSheetOptions): () => 
       name = (event.target as HTMLInputElement).value
       refresh()
     },
-    // Ruling P6-R33: `newWorktreeSheet.ts`'s own idiom, not a `<form>` — a bare submit with no
+    // `newWorktreeSheet.ts`'s own idiom, not a `<form>` — a bare submit with no
     // `action` navigates the renderer (losing every pane), and `preventDefault()` guarding that
     // has no test coverage of its own in an HTML form. Return and the button both route through
     // `commit()`, which re-checks `canRename()` either way, so submitting is still handled once.

@@ -8,7 +8,7 @@ import {
 } from '../../../src/shared/githubIssue.ts'
 import type { GhCliOutcome } from '../../../src/shared/githubCliResult.ts'
 
-/** Port of `GitHubIssuesParserTests` and `GitHubIssueTests` (survey §2, §3, §7, §8). */
+/** Port of `GitHubIssuesParserTests` and `GitHubIssueTests`. */
 
 function outcome(overrides: Partial<GhCliOutcome> = {}): GhCliOutcome {
   return { status: 0, stdout: '', stderr: '', timedOut: false, ...overrides }
@@ -100,10 +100,10 @@ describe('decodeGitHubIssuesResult', () => {
     expect(decodeGitHubIssuesResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({ status: 'ok', value: [GOOD_ISSUE] })
   })
 
-  // P7-R34: extends P7-R9 to issues — a non-empty array where every element fails to decode reports
+  // Extends the PR reader's rule to issues — a non-empty array where every element fails to decode reports
   // unavailable, not an empty list, so a schema change can't read as "no open issues". Kept as its
   // own test, separate from the genuinely-empty-array case above, so the two can't be confused.
-  it('P7-R34: reports unavailable, not an empty list, when every element is poisoned', () => {
+  it('reports unavailable, not an empty list, when every element is poisoned', () => {
     const stdout = JSON.stringify([{ ...GOOD_ISSUE, url: '' }])
     expect(decodeGitHubIssuesResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({
       status: 'unavailable',

@@ -113,7 +113,7 @@ describe('WorktreePullRequestDetector.refresh — the tri-state', () => {
   })
 })
 
-describe('WorktreePullRequestDetector.refresh — the all-fail floor (P7-R9)', () => {
+describe('WorktreePullRequestDetector.refresh — the all-fail floor', () => {
   it('keeps the PR when every element of a non-empty array fails to decode, and clears it on []', async () => {
     let stdout = JSON.stringify([{ number: 1, title: 't', url: 'u', headRefName: 'b', state: 'OPEN', author: null }])
     const clock = { now: 0 }
@@ -228,7 +228,7 @@ describe('WorktreePullRequestDetector.refresh — stamps', () => {
   })
 })
 
-describe('WorktreePullRequestDetector — the wholesale generation guard (P7-R10)', () => {
+describe('WorktreePullRequestDetector — the wholesale generation guard', () => {
   it('drops an older refresh entirely when a newer one lands first, including worktrees the newer one did not cover', async () => {
     const h = harness()
     const a = h.detector.refresh([w1, w2], { w1: 'b', w2: 'c' })

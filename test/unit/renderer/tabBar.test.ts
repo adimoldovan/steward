@@ -9,7 +9,7 @@ interface Recorder {
   readonly closed: string[]
   readonly closedMany: string[][]
   readonly revealed: string[]
-  /** What `onCopyPath` was called with — distinct from `copied` (F8), so a test can tell the two
+  /** What `onCopyPath` was called with — distinct from `copied`, so a test can tell the two
    * callbacks apart instead of passing whichever one Copy Path happens to be wired to. */
   readonly copiedPaths: string[]
   readonly copied: string[]
@@ -130,7 +130,7 @@ describe('TabBarView', () => {
   })
 
   describe('context menu', () => {
-    it('offers the survey’s items, in its order', () => {
+    it('offers the ported items, in order', () => {
       const r = build()
       r.bar.render(twoPinned(), () => false)
       tabEls(r.bar)[0]?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))

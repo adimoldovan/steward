@@ -6,7 +6,7 @@ import type { Workspace, WorkspaceCommand } from '../../../src/shared/workspace.
 /**
  * Imports the real `main.ts` under a full `StewardXApi` stub and drives it through a real
  * `keydown` on `document` — the only way to prove the two rules that live *only* in that file's
- * own wiring (task 10b fix round 1, finding 6): that its ⌘K listener uses `isBareCommandKeydown`
+ * own wiring: that its ⌘K listener uses `isBareCommandKeydown`
  * (not a bare `event.metaKey` check), and that `bindCommandShortcuts` is actually called, not
  * merely defined. `commandShortcuts.test.ts` proves both functions in isolation; this proves
  * `main.ts` wires them in.
@@ -231,7 +231,7 @@ describe('main.ts wiring', () => {
     expect(harness.writes).toEqual([{ key: sessionKey('ws-1', 'shell'), data: "( cd '/code/steward' && make build )\n" }])
   }, 20_000)
 
-  // Auto-pull's selection trigger (f-103, §2c): nothing else in the renderer's selection path
+  // Auto-pull's selection trigger (f-103): nothing else in the renderer's selection path
   // reaches main, so a click that does not report the id leaves the whole feature with one trigger.
   it('reports the selected workspace to main as activated', async () => {
     await boot(workspace([]))
@@ -239,7 +239,7 @@ describe('main.ts wiring', () => {
     expect(harness.activated).toEqual(['ws-1'])
   }, 20_000)
 
-  // P9-R7: without these two registrations main's quit guard gets no answer and asks "Quit anyway?".
+  // Without these two registrations main's quit guard gets no answer and asks "Quit anyway?".
   it('answers main’s lifecycle questions from the file viewer', async () => {
     await boot(workspace([]))
 
@@ -247,7 +247,7 @@ describe('main.ts wiring', () => {
     expect(await harness.lifecycle.saveDocuments?.([])).toEqual({ cancelled: false, failed: [] })
   }, 20_000)
 
-  // P9-R7: main counts a renderer that has not said ready as holding nothing, so the signal must follow both handlers.
+  // Main counts a renderer that has not said ready as holding nothing, so the signal must follow both handlers.
   it('tells main it is ready once both lifecycle handlers are registered', async () => {
     await boot(workspace([]))
 
@@ -255,8 +255,8 @@ describe('main.ts wiring', () => {
   }, 20_000)
 
   // MUTATION: reverting the ⌘K listener to `!event.metaKey || event.key.toLowerCase() !== 'k'`
-  // (the task 9b bug) leaves this red — ⇧⌘K would open the palette *and* run the bound command.
-  it('⇧⌘K runs its bound command and does not open the palette (task 9b collision)', async () => {
+  // leaves this red — ⇧⌘K would open the palette *and* run the bound command.
+  it('⇧⌘K runs its bound command and does not open the palette', async () => {
     const ws = workspace([{ name: 'shiftcmdk', command: 'echo shiftcmdk', shortcut: 'cmd+shift+k' }])
     await boot(ws)
 
@@ -266,7 +266,7 @@ describe('main.ts wiring', () => {
     expect(document.querySelector('.command-palette')).toBeNull()
   }, 20_000)
 
-  // P6-R45: the archived modal is z-1100 and the sidebar's worktree alert is a full-screen scrim at
+  // The archived modal is z-1100 and the sidebar's worktree alert is a full-screen scrim at
   // z-1300, so opening the modal under one would put it where the user cannot see it *and* register
   // its Escape handler last, swallowing the key the alert was waiting for. The menu item cannot be
   // disabled from here, so the click is refused instead.

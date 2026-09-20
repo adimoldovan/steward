@@ -78,8 +78,8 @@ export function saveFailureMessageText(failures: readonly SaveFailure[]): string
 }
 
 /**
- * Steward leads a multi-file report with the recovery suggestion the failures share. A Node write
- * error has no suggestion, so the shared lead here is a reason every failure has word for word.
+ * A multi-file report leads with what the failures share: a Node write error has no recovery
+ * suggestion, so the lead is a reason every failure carries word for word.
  */
 export function saveFailureInformativeText(failures: readonly SaveFailure[], consequence: string): string {
   const first = failures[0]

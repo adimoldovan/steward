@@ -109,7 +109,7 @@ describe('column ratios', () => {
     await expect(readFile(layoutPath(), 'utf8')).rejects.toThrow()
   })
 
-  it('loads a tree/viewer-only record Phase 3 wrote, with no changes field at all', async () => {
+  it('loads an older tree/viewer-only record, with no changes field at all', async () => {
     await mkdir(configDir, { recursive: true })
     await writeFile(layoutPath(), JSON.stringify({ a: { tree: 0.25, viewer: 0.6 } }), 'utf8')
 

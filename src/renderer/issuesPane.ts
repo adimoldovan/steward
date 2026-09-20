@@ -13,7 +13,7 @@ export interface IssueRowActions {
   openInWorktree(worktreeName: string): void
 }
 
-/** `IssuesView.Source` (survey-panes §2): the shell's source plus the row's own id forms. */
+/** `IssuesView.Source`: the shell's source plus the row's own id forms. */
 export interface IssuesSource extends RemoteListSource<RemoteIssue> {
   readonly accessibilityPrefix: string
   readonly idPrefix: string
@@ -30,7 +30,7 @@ interface SourceArgs {
   readonly actions: IssueRowActions
 }
 
-/** P7-R18: the badge says `100+` once the list holds the fetch limit, so a truncated list is never shown as complete. */
+/** The badge says `100+` once the list holds the fetch limit, so a truncated list is never shown as complete. */
 export function issueCountLabel(count: number): string {
   return count >= ISSUE_LIST_LIMIT ? `${ISSUE_LIST_LIMIT}+` : String(count)
 }

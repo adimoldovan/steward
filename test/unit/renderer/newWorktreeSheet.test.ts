@@ -286,8 +286,8 @@ describe('the Prompt tab', () => {
     )
   })
 
-  // MUTATION: reading the change back off the field instead of resolving it at load time (the bug
-  // §4 calls out) would leave the name stale here, since the loaded text can equal what was already
+  // MUTATION: reading the change back off the field instead of resolving it at load time would
+  // leave the name stale here, since the loaded text can equal what was already
   // in the box and the input handler would never fire.
   it('loading a file names the worktree after the file, even when the text matches what was already there', async () => {
     vi.stubGlobal(
@@ -395,9 +395,9 @@ describe('the Folder row', () => {
   })
 
   // The typed text, as-is, is what reaches `onCreate` — resolving it to a clean relative form is
-  // the creation path's own `subpath` call (worktreeFlows.ts), not this sheet's (per the brief:
-  // "the same function the creation path calls, so the greyed-out Create and the refusal cannot
-  // drift"). This sheet only decides whether to grey out Create, never re-derives the value.
+  // the creation path's own `subpath` call (worktreeFlows.ts), not this sheet's — the same
+  // function the creation path calls, so the greyed-out Create and the refusal cannot drift.
+  // This sheet only decides whether to grey out Create, never re-derives the value.
   it('accepts a folder inside the parent and passes the typed text through untouched', async () => {
     vi.stubGlobal('stewardx', stubApi())
     const onCreate = vi.fn()
@@ -411,8 +411,7 @@ describe('the Folder row', () => {
     expect(onCreate.mock.calls[0]?.[1]).toBe('/Users/test/code/steward/projects/dashboard')
   })
 
-  // Picking via the dialog, unlike typing, normalizes to the parent-relative form — matching
-  // `chooseFolder()`'s Swift precedent, which does the same `subpath` resolution on the picked path.
+  // Picking via the dialog, unlike typing, normalizes to the parent-relative form.
   it('the Choose… picker normalizes a pick inside the parent to a relative path', async () => {
     vi.stubGlobal(
       'stewardx',

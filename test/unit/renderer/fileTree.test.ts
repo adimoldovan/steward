@@ -852,7 +852,7 @@ describe('FileTreeView create', () => {
     view.dispose()
   })
 
-  // F8: `generation` also advances on every watcher-driven rebuild (`onFilesChanged`), and the
+  // `generation` also advances on every watcher-driven rebuild (`onFilesChanged`), and the
   // watcher's real debounce is 200ms — well inside the round trip of an ordinary create. A stray
   // signal landing mid-flight must not make the operation's own result vanish.
   it('does not drop the outcome when a watcher signal bumps the generation mid-operation', async () => {
@@ -938,7 +938,7 @@ describe('FileTreeView rename', () => {
     view.dispose()
   })
 
-  // F7: `beginCreate` wires `validate`; nothing pinned that `beginRename` does too.
+  // `beginCreate` wires `validate`; nothing pinned that `beginRename` does too.
   it('blocks Return on an invalid new name, inline, instead of committing and failing after the fact', async () => {
     vi.stubGlobal('stewardx', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
@@ -984,7 +984,7 @@ describe('FileTreeView rename', () => {
     vi.stubGlobal(
       'stewardx',
       // A rename outcome whose `path` genuinely differs from the source, so a call with the new
-      // path (F5) reads differently from a call with the old one — the default stub echoes the
+      // path reads differently from a call with the old one — the default stub echoes the
       // input path, which can't tell the two apart.
       stubApi(basicTree, undefined, { rename: () => Promise.resolve({ kind: 'renamed', path: '/root/elsewhere/b.txt' }) }),
     )
@@ -1061,7 +1061,7 @@ describe('FileTreeView drag and drop', () => {
     expect(transfer.dropEffect).toBe('move')
     expect(rowFor(view, '/root/src')!.classList.contains('file-row--drop-target')).toBe(true)
     // The row's own stopPropagation is what keeps this from also lighting the tree's root drop
-    // zone — the f-184 sympathy lighting ruling P6-R57 says not to build.
+    // zone — the f-184 sympathy lighting we deliberately do not build.
     expect(view.el.classList.contains('file-tree--drop-target')).toBe(false)
 
     view.dispose()
@@ -1257,7 +1257,7 @@ describe('FileTreeView trash', () => {
     expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
       '“src” and everything inside it will be moved to the Trash. You can restore it from there.',
     )
-    // F10: the destructive button, not merely a button labelled the same as the menu item.
+    // The destructive button, not merely a button labelled the same as the menu item.
     const trashButton = [...view.el.querySelectorAll('.viewer-alert__button')].find(
       (button) => button.textContent === 'Move to Trash',
     )
@@ -1310,7 +1310,7 @@ describe('FileTreeView trash', () => {
     view.dispose()
   })
 
-  // F6: the two tests above (a real directory, a symlink to one) can't tell `entry.isDirectory &&
+  // The two tests above (a real directory, a symlink to one) can't tell `entry.isDirectory &&
   // !entry.isSymlink` from plain `!entry.isSymlink` — both are directories. A plain file is the one
   // row that distinguishes them: `!entry.isSymlink` alone would announce it as having a subtree too.
   it('drops the subtree wording for a plain file', async () => {

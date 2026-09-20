@@ -56,7 +56,7 @@ describe('bridgeProbeResult', () => {
     expect(bridgeProbeResult(run(0, 'steward-bridge-absent\n'))).toEqual({ type: 'missing' })
   })
 
-  // Rule 1 (survey §5 / GitWorktreeService.swift:97-101): the answer comes from stdout, never the
+  // Rule 1 (`GitWorktreeService.swift:97-101`): the answer comes from stdout, never the
   // exit status. `orb` exits 1 for a machine that doesn't exist — the same 1 a false `test`
   // produces — so a status-based reading would send a user whose VM was merely renamed to go
   // create a symlink that already exists.
@@ -83,9 +83,9 @@ describe('bridgeProbeResult', () => {
     expect(bridgeProbeResult(run(0, 'steward-bridge-ok\nsteward-bridge-absent\n'))).toEqual({ type: 'missing' })
   })
 
-  // A launch failure or a timeout kill both come back as `status: null` — never `.completed` in
-  // Steward's terms — so no detail is attached even when stderr carries noise: naming a cause for a
-  // run that never answered would be a guess.
+  // A launch failure and a timeout kill both come back as `status: null`, so no detail is
+  // attached even when stderr carries noise: naming a cause for a run that never answered would
+  // be a guess.
   // MUTATION: reading stderr for a detail here even when `status` is null.
   it('never attaches a detail on a launch failure or a timeout', () => {
     expect(bridgeProbeResult(run(null, '', 'some unrelated noise\n'))).toEqual({ type: 'unreachable', detail: null })

@@ -2,7 +2,7 @@
  * Pure statics for the New Worktree sheet (`src/renderer/newWorktreeSheet.ts`), ported from
  * `Steward/Views/NewWorktreeSheet.swift` and `RenameBranchSheet.swift`. No DOM, no Electron, no
  * `node:` module — every I/O source (git, the filesystem, a folder panel) is the caller's, so this
- * file is testable with fixtures alone. Task 9's rename sheet reuses `worktreeNameLabel` and
+ * file is testable with fixtures alone. The rename sheet reuses `worktreeNameLabel` and
  * `canUseWorktreeName` verbatim (`RenameBranchSheet.canRename`'s reason for being a pure static).
  */
 import { generate, isValid, suggestedNameForFileName, suggestedNameForPromptText, NAMES } from './worktreeName.ts'
@@ -42,8 +42,8 @@ const NAME_STATUS_LABEL: Record<NameStatus, string> = {
 
 /**
  * The validation label under a worktree-name field — five states (ported from
- * `WorktreeNameValidationLabel`). `currentName` is the rename sheet's own name being edited *from*
- * (Task 9); the New Worktree sheet always creates a fresh name and leaves it `null`.
+ * `WorktreeNameValidationLabel`). `currentName` is the rename sheet's own name being edited
+ * *from*; the New Worktree sheet always creates a fresh name and leaves it `null`.
  */
 export function worktreeNameLabel(name: string, usedNames: UsedNames, currentName: string | null = null): string {
   return NAME_STATUS_LABEL[classifyWorktreeName(name, usedNames, currentName)]

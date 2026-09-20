@@ -641,7 +641,7 @@ describe('SidebarView', () => {
       sidebar.dispose()
     })
 
-    // P9-R11: the read leaves main with the set as it is then. A restore spawn publishing in the
+    // The read leaves main with the set as it is then. A restore spawn publishing in the
     // same turn makes that answer older than the push it lands behind.
     it('drops the catch-up read once a push has arrived, so an older snapshot cannot take a row back', async () => {
       let answer: (state: TerminalState) => void = () => {}
@@ -673,7 +673,7 @@ describe('SidebarView', () => {
       pushState({ running: ['a'], attention: [] })
       expect(nameClass(sidebar, 0)).toContain('name-running')
 
-      // Attention wins over running (survey §6), and the workspace is both at the end of a turn.
+      // Attention wins over running, and the workspace is both at the end of a turn.
       pushState({ running: ['a'], attention: ['a'] })
       expect(nameClass(sidebar, 0)).toContain('name-attention')
 
@@ -747,7 +747,7 @@ describe('SidebarView', () => {
   })
 })
 
-// Task 4 review, parked until this phase made it reachable: removing or archiving the selected
+// Removing or archiving the selected
 // workspace left the workspace column rendering a row that is no longer in the sidebar.
 describe('selection reconcile after a reload', () => {
   it('clears the selection, and says so, when the selected workspace leaves the list', async () => {
@@ -792,7 +792,7 @@ describe('selection reconcile after a reload', () => {
     sidebar.dispose()
   })
 
-  // task 10b fix round 1, finding 2: `load()` used to leave a surviving selection's stale object
+  // `load()` used to leave a surviving selection's stale object
   // in place, which is exactly what left `main.ts`'s `selectedWorkspace` (and so the command bar,
   // the ⌘K palette, and the shortcut dispatcher) reading pre-edit data — an edited command's *old*
   // text would run. Re-notifying with the fresh object is the fix.
@@ -829,7 +829,7 @@ describe('selection reconcile after a reload', () => {
   })
 })
 
-// Task 4 review: two `config:changed` events in quick succession start two loads, and the first
+// Two `config:changed` events in quick succession start two loads, and the first
 // can resolve last — which used to leave the older snapshot on screen for good.
 describe('overlapping loads', () => {
   type Read = Awaited<ReturnType<StewardXApi['workspaces']['read']>>
@@ -1016,8 +1016,8 @@ describe('SidebarView reordering', () => {
     sidebar.dispose()
   })
 
-  // P5-R24: an order resolved against a filtered list anchors to rows that are not all rendered,
-  // and would write a wrong order into the file Steward reads.
+  // An order resolved against a filtered list anchors to rows that are not all rendered, and
+  // would write a wrong order into the config.
   it('refuses the gesture entirely while the active-only filter is on', async () => {
     const mutations: Mutation[] = []
     const sidebar = await sidebarWith(three, mutations)
@@ -1137,8 +1137,8 @@ describe('SidebarView reordering', () => {
     sidebar.dispose()
   })
 
-  // `config:changed` can land mid-gesture — Steward itself writing the file — and rebuild `items`.
-  // A stored index would then name whichever workspace had moved into that slot.
+  // `config:changed` can land mid-gesture and rebuild `items`. A stored index would then name
+  // whichever workspace had moved into that slot.
   it('moves the row the drag started on even when the list is rebuilt mid-gesture', async () => {
     const mutations: Mutation[] = []
     let list = three
@@ -1380,7 +1380,7 @@ describe('the sidebar "+" (worktree creation)', () => {
     sidebar.dispose()
   })
 
-  // Fix round 2, §1: the `refusal === null` early-out in `showWorktreeRefusal` has no sheet, no
+  // The `refusal === null` early-out in `showWorktreeRefusal` has no sheet, no
   // overlay and no backdrop to hide behind on the ⇧-click path — `creatingWorktreeParentIDs` is
   // per-parent, so a second row's "+" stays live while the first row's create is in flight, and
   // `worktreeRefusal` is one slot shared by every row. Driven through the real "+" click handlers
@@ -1422,7 +1422,7 @@ describe('the sidebar "+" (worktree creation)', () => {
     sidebar.dispose()
   })
 
-  // §4.5: stopPropagation on the button's own click keeps it from also selecting the row —
+  // StopPropagation on the button's own click keeps it from also selecting the row —
   // without it the click would both add a worktree and reorder panes underneath the user.
   it('does not change the selection', async () => {
     const fixture = [
@@ -1472,10 +1472,10 @@ describe('the sidebar "+" (worktree creation)', () => {
     sidebar.dispose()
   })
 
-  // P6-R29: the sheet opens with a prefilled name computed synchronously from the rows already in
+  // The sheet opens with a prefilled name computed synchronously from the rows already in
   // `this.workspaces` — never awaiting `worktrees.usedNames` first.
   //
-  // MIN-2: every pool name but one is a child, so `nextSuggestedWorktreeName`'s exclusion set has
+  // Every pool name but one is a child, so `nextSuggestedWorktreeName`'s exclusion set has
   // exactly one name left to draw — deterministic (`available.length === 1`, so `random()` cannot
   // change the outcome) without injecting a `random`. A weaker assertion (merely "not the one known
   // child") would still pass 41 times in 42 with the exclusion dropped entirely.
@@ -1498,7 +1498,7 @@ describe('the sidebar "+" (worktree creation)', () => {
     sidebar.dispose()
   })
 
-  // MAJ-4 / hazard 4.6: `parentPath` must be the *expanded* path — `NewWorktreeSheetOptions`'s own
+  // `parentPath` must be the *expanded* path — `NewWorktreeSheetOptions`'s own
   // doc says the Folder row's containment check is rooted at it. Typing the real, expanded parent
   // (`home` + the stored `~/…` path) plus a subpath must validate; it can only do that if the
   // sheet was handed the expanded form, not the raw `~/…` string.
@@ -1519,7 +1519,7 @@ describe('the sidebar "+" (worktree creation)', () => {
     sidebar.dispose()
   })
 
-  // MIN-1: the Folder row (and with it, whether Create can even see a folder to root a plain
+  // The Folder row (and with it, whether Create can even see a folder to root a plain
   // worktree at) is gated on isPlainWorktree, which the sidebar computes from gitRepoIDs.
   it('shows the Folder row for a non-git parent and hides it for a git repo', async () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
@@ -1545,7 +1545,7 @@ describe('the sidebar "+" (worktree creation)', () => {
     repo.dispose()
   })
 
-  // MIN-3: the Existing tab's list has to come from `worktrees.existing(parentID)` — nothing else
+  // The Existing tab's list has to come from `worktrees.existing(parentID)` — nothing else
   // proves the sheet isn't just handed a constant.
   it('feeds the Existing tab worktrees.existing(parentID) for the row that opened it', async () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
@@ -1579,7 +1579,7 @@ describe('the sidebar "+" (worktree creation)', () => {
     sidebar.dispose()
   })
 
-  // Fix round 2, §2: `loadExistingWorktrees` must stay lazy — no call at sheet-open time, one call
+  // `loadExistingWorktrees` must stay lazy — no call at sheet-open time, one call
   // per Existing-tab visit, not a cached promise from the first visit. Hoisting the IPC call out of
   // the closure (`const p = worktrees.existing(id); loadExistingWorktrees: () => p`) would still
   // feed the sheet a real result and pass `newWorktreeSheet.test.ts`'s own coverage, so only a call
@@ -1620,7 +1620,7 @@ describe('the sidebar "+" (worktree creation)', () => {
     sidebar.dispose()
   })
 
-  // MIN-4: the "+"'s presence entry in rowKey is nearly redundant with canDrag()/gitRepoIDs — it is
+  // The "+"'s presence entry in rowKey is nearly redundant with canDrag()/gitRepoIDs — it is
   // load-bearing only for a config edit that flips `remoteCommand` alone, with the git status and
   // canMutate unchanged, which is the case this drives.
   it('updates the "+" when a reload changes only remoteCommand, with git status and canMutate unchanged', async () => {
@@ -1647,12 +1647,12 @@ describe('the sidebar "+" (worktree creation)', () => {
   })
 })
 
-// §4.1 / P6-R32: the never-settling-promise adapter (`usedNamesPromise`) is gone — `null` ("could
+// The never-settling-promise adapter (`usedNamesPromise`) is gone — `null` ("could
 // not tell") now passes straight through `NewWorktreeSheetOptions.loadUsedNames`, typed
 // `() => Promise<UsedNames>`. That the *production* call site actually hands the sheet `null`
 // rather than an asserted-empty `Set` is proven in `sidebarUsedNamesWiring.test.ts`, which mocks
 // `openNewWorktreeSheet` to capture the real closure and call it directly — the label can't tell
-// the two apart (see the report's §7.3), so this is the only place the distinction is observable.
+// the two apart, so this is the only place the distinction is observable.
 
 describe('the worktree error alert', () => {
   it('renders a flow error; OK calls dismissError; a second queued error stays visible after the first is dismissed', async () => {
@@ -1674,7 +1674,7 @@ describe('the worktree error alert', () => {
     sidebar.dispose()
   })
 
-  // MAJ-1: dismissal must route to the source actually showing. Getting this wrong (routing every
+  // Dismissal must route to the source actually showing. Getting this wrong (routing every
   // OK through dismissError) leaves `worktreeRefusal` set forever — `renderWorktreeAlert` early-
   // returns on an unchanged message, so the alert would never close again.
   it('OK on a local refusal closes the alert without calling dismissError', async () => {
@@ -1704,9 +1704,9 @@ describe('the worktree error alert', () => {
     sidebar.dispose()
   })
 
-  // Ruling P6-R31 (was MAJ-3): a local refusal shows ahead of an already-queued flow error — direct
-  // feedback for the click just made, not silenced behind background noise — and dismissing it (not
-  // calling dismissError, per MAJ-1) reveals the queued one underneath.
+  // A local refusal shows ahead of an already-queued flow error — direct
+  // feedback for the click just made, not silenced behind background noise — and dismissing it
+  // (not calling dismissError) reveals the queued one underneath.
   it('shows a local refusal ahead of a queued flow error, and dismissing it reveals the queued one', async () => {
     const dismissError = vi.fn()
     const fixture = [workspace({ id: 'a', name: 'steward' })]
@@ -1737,7 +1737,7 @@ describe('the worktree error alert', () => {
     sidebar.dispose()
   })
 
-  // MIN-5: `registerOverlay`/`unregister` must balance — a leak here is module state shared across
+  // `registerOverlay`/`unregister` must balance — a leak here is module state shared across
   // this whole test file, not just this sidebar instance.
   it('balances the alert’s overlay registration: open while shown, closed once dismissed', async () => {
     vi.stubGlobal('stewardx', stubApi({}))
@@ -1754,7 +1754,7 @@ describe('the worktree error alert', () => {
     sidebar.dispose()
   })
 
-  // MIN-6: `rebuild()` and `load()` both bail on `this.disposed`; the refusal path must too, or a
+  // `rebuild()` and `load()` both bail on `this.disposed`; the refusal path must too, or a
   // promise landing after teardown re-appends an alert to a detached root and leaks the overlay
   // registration `isOverlayOpen()` shares across this whole test file.
   it('ignores a create refusal that lands after dispose, leaking neither the alert nor the overlay registration', async () => {
@@ -1876,7 +1876,7 @@ describe('the worktree error alert', () => {
   // shows a refusal"), which drives it through the row menu that produces it.
 })
 
-// Task 10 §2e / hazard 4.3. `archivingIDs` and `removingIDs` are keyed by the worktree's own id,
+// `archivingIDs` and `removingIDs` are keyed by the worktree's own id,
 // unlike `creatingParentIDs`, and both have to be in `rowKey` — the reconcile reuses a row whose
 // key is unchanged, so a flag that only `buildRow` reads would never appear.
 describe('the worktree row spinner', () => {
@@ -1924,7 +1924,7 @@ describe('the worktree row spinner', () => {
 })
 
 /**
- * Auto-pull's glyph (f-171, §2d). Same `rowKey` rule as the spinners above: the reconcile reuses a
+ * Auto-pull's glyph (f-171). Same `rowKey` rule as the spinners above: the reconcile reuses a
  * row whose key is unchanged, so a status only `buildRow` reads would never appear — and a *changed
  * failure message* would keep showing the stale tooltip, which is the only thing that says why the
  * branch isn't current.
@@ -1976,7 +1976,7 @@ describe('the auto-pull glyph', () => {
   })
 })
 
-// Task 10 §2f: archiving a dirty worktree keeps it on disk but starts the retention clock that
+// Archiving a dirty worktree keeps it on disk but starts the retention clock that
 // force-discards its uncommitted work a week later, so it asks first
 // (`WorkspaceListView.swift:946-975`).
 describe('the dirty-archive confirmation', () => {
@@ -2107,8 +2107,8 @@ describe('the dirty-archive confirmation', () => {
     sidebar.dispose()
   })
 
-  // MAJ-2's other half. The refusal is kept, not dropped, and surfaces the moment the confirmation
-  // clears — P6-R42 below is what holds it back until then.
+  // The refusal is kept, not dropped, and surfaces the moment the confirmation clears — the
+  // one-backdrop guard below is what holds it back until then.
   it('shows a refusal from the commit, once the confirmation it was answered on clears', async () => {
     const commitArchive = vi.fn(() => Promise.resolve("Can't archive the worktree: unknown workspace."))
     const sidebar = await open({ commitArchive })
@@ -2122,11 +2122,11 @@ describe('the dirty-archive confirmation', () => {
     expect(alertMessage(sidebar)).toBe("Can't archive the worktree: unknown workspace.")
   })
 
-  // F1-E: P6-R42's guard has two arms, and the test below drives only the *flow error* one. This is
+  // The one-backdrop guard has two arms, and the test below drives only the *flow error* one. This is
   // the other: the local refusal slot, set by the confirmation's own Archive button. The path is
   // real — `worktrees:archive` refuses an invalid id, an unreadable config or an unknown workspace
   // *before* it commits or advances, so no push clears the confirmation while `.then` sets the
-  // refusal and re-renders. Two backdrops at one z-index is exactly what P6-R42 forbids.
+  // refusal and re-renders. Two backdrops at one z-index is exactly what the guard forbids.
   it('keeps one backdrop when the commit it was answered on refuses while it is still up', async () => {
     const commitArchive = vi.fn(() => Promise.resolve("Can't archive the worktree: unknown workspace."))
     const sidebar = await open({ commitArchive })
@@ -2139,7 +2139,7 @@ describe('the dirty-archive confirmation', () => {
     expect(alertMessage(sidebar)).toContain('"fix-thing"')
   })
 
-  // P6-R42: both surfaces are `.sidebar-alert-backdrop` at one z-index, so the queued error stays
+  // Both surfaces are `.sidebar-alert-backdrop` at one z-index, so the queued error stays
   // unmounted — never just hidden under the confirmation — until the confirmation clears; only one
   // backdrop, and one Escape handler, is ever up at a time.
   it('hides the queued worktree error while a confirmation is up, and brings it back after', async () => {

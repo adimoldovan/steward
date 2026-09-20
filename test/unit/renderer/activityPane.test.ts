@@ -394,8 +394,7 @@ describe('ActivityPaneView', () => {
     view.dispose()
   })
 
-  // Task 11, parked (P5-R45-adjacent NIT): `show()` clears the open-row set on every workspace
-  // switch. Both workspaces' single entry uses `entry()`'s default id ('e1') on purpose — the
+  // `show()` clears the open-row set on every workspace switch. Both workspaces' single entry uses `entry()`'s default id ('e1') on purpose — the
   // scenario the guard exists for is two unrelated entries that happen to share an id, not two
   // rows of the same run.
   it('switching workspace collapses a row left open, even when the new entry shares its id', async () => {

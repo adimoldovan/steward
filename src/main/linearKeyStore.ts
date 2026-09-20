@@ -7,16 +7,15 @@ import type { LinearKeyObservation, LinearKeyReadResult, LinearKeyStatus } from 
 import { configDir } from './paths.ts'
 
 /**
- * Linear's API key, encrypted with Electron `safeStorage` (P7-R6). One global file holding only the
+ * Linear's API key, encrypted with Electron `safeStorage`. One global file holding only the
  * ciphertext — never `workspaces.json`, since the key is app-wide secret state, not workspace state
- * (§12 trap 12). There is never a plaintext fallback.
+ * There is never a plaintext fallback.
  *
  * `readLinearKey` has exactly one caller, `linearLookup.ts`; the settings UI gets `linearKeyStatus`,
  * `saveLinearKey` and `deleteLinearKey`. `test/main/linearKeyIsolation.test.ts` holds that.
  *
- * P7-R40: the Swift shared one Keychain item between Debug and Release builds. `safeStorage`
- * encrypts per app, so a key saved by the dev build fails to decrypt in the packaged one, and that
- * reads as `denied` — the user re-enters it for that build.
+ * `safeStorage` encrypts per app, so a key saved by the dev build fails to decrypt in the
+ * packaged one; that reads as `denied` and the user re-enters it for that build.
  */
 
 export const LINEAR_KEY_FILE = 'linear-api-key'
@@ -73,8 +72,8 @@ export async function linearKeyStatus(options: LinearKeyStoreOptions = {}): Prom
 }
 
 /**
- * Whether the store now holds `key`, trimmed with no case change (§12 trap 11). A blank key deletes.
- * Every failure collapses to `false`, as the Swift does.
+ * Whether the store now holds `key`, trimmed with no case change. A blank key deletes.
+ * Every failure collapses to `false`.
  */
 export async function saveLinearKey(key: string, options: LinearKeyStoreOptions = {}): Promise<boolean> {
   const trimmed = key.trim()

@@ -59,7 +59,7 @@ export interface PullRequestActionsWiring {
   on(channel: string, listener: (...args: unknown[]) => void): void
 }
 
-/** The worktree row's PR menu items and the approval auto-clear (survey-worktree-pr-ci §6.4, §6.5). */
+/** The worktree row's PR menu items and the approval auto-clear. */
 export function wirePullRequestActions(wiring: PullRequestActionsWiring): void {
   const { pullRequestDetector, ciDetector, branchWatcher } = wiring
 

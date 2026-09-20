@@ -49,7 +49,7 @@ interface PendingRun {
 }
 
 /**
- * The worktree branch cache the sidebar's rows read (survey-detectors-autopull.md §1-4): a plain `id ->
+ * The worktree branch cache the sidebar's rows read: a plain `id ->
  * branch` map, refreshed only at explicit points — never inline per render, which would fork `git
  * symbolic-ref` on every re-render of a row that changes on any session update.
  *
@@ -60,7 +60,7 @@ interface PendingRun {
  * can see it — and a linked worktree's own HEAD lives under its **parent's** `.git` anyway, outside
  * that subtree entirely.
  *
- * Runs are serialized and coalesced (P7-R7): at most one runs, and every request that arrives while
+ * Runs are serialized and coalesced: at most one runs, and every request that arrives while
  * it does joins a single pending run. The PR and CI pollers hang off this refresh, so an overlapping
  * run would be a duplicate network call, not ~10ms of local git.
  */
@@ -151,7 +151,7 @@ export class WorktreeBranchWatcher {
   }
 
   /**
-   * Idempotent (survey §4): drop the watcher for a repo no longer present or whose `.git` moved,
+   * Idempotent: drop the watcher for a repo no longer present or whose `.git` moved,
    * start one for each new repo. Keyed by the **parent** workspace id, not the `.git` path itself —
    * several live worktrees of one repo share a single watcher over it.
    */

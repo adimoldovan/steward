@@ -2,18 +2,15 @@ import { displayName as lastPathComponent, standardize } from './filePath.ts'
 
 /**
  * Pure parser for `git --no-optional-locks status --porcelain=v1 -z --branch --untracked-files=all`
- * output. Ported from `GitStatusParser.swift`/`GitFileStatus.swift` (survey-status.md §3). Task 3
- * (`src/main/gitStatus.ts`) runs that command and hands this module the raw stdout bytes; this
- * module spawns nothing and touches no filesystem.
+ * output. Ported from `GitStatusParser.swift`/`GitFileStatus.swift`. `src/main/gitStatus.ts`
+ * runs that command and hands this module the raw stdout bytes; this module spawns nothing and
+ * touches no filesystem.
  *
- * One entry point (`parseGitStatus`) rather than Swift's four separate static functions: Task 3
- * only has one read to hand over, and Task 4 (the two file groups) and Task 8 (branch + ahead/
- * behind badges) both need results from that same read, so one pass produces all of it.
+ * One entry point: the two file groups and the branch/ahead/behind badges all come from one pass
+ * over one read.
  *
- * `GitFileStatus`'s Swift-side computed properties (`isOpenable`, `isDiffViewable`, `displayName`,
- * `directory`, `url`) are ported below as plain functions over the model rather than as methods —
- * `GitFileStatus` itself stays data-only for the structured clone. Task 4 (the rows) and Task 5
- * (the context-menu gating) both consume them.
+ * `isOpenable`, `isDiffViewable`, `displayName`, `directory` and `url` are plain functions over
+ * the model rather than methods, so `GitFileStatus` stays data-only for the structured clone.
  */
 
 /** One half of a git `XY` status code, mapped the way `GitStatusParser.kind(for:)` does. */
@@ -55,10 +52,10 @@ export interface GitStatusResult {
 }
 
 /**
- * `GitStatusReader.read`'s return value (survey-status.md §1/§2/§6, `GitStatusReader.swift`).
+ * `GitStatusReader.read`'s return value (`GitStatusReader.swift`).
  * `GitStatusResult` plus the two fields only a live git read can add: which repository this is, and
  * whether the read itself failed. Lives here, not in `src/main/gitStatus.ts` (which runs the read),
- * because Task 4 draws the pane in the renderer and needs this type and `paneState` below — and
+ * because the pane is drawn in the renderer and needs this type and `paneState` below — and
  * `src/main/` pulls in `node:child_process` through `git.ts`, which a sandboxed renderer can't import.
  */
 export interface WorkspaceGitStatus extends GitStatusResult {
@@ -154,8 +151,8 @@ function digitsAfter(text: string, marker: string): number {
 }
 
 /**
- * The `--branch` header record (`## <info>`), decoded lossily like Swift's
- * `String(decoding:as:)` — a malformed branch header degrades to `.unknown`/`0`, it never throws.
+ * The `--branch` header record (`## <info>`), decoded lossily: a malformed branch header degrades
+ * to `.unknown`/`0`, it never throws.
  */
 function parseHeader(record: Uint8Array): { branch: GitBranchStatus; ahead: number; behind: number } {
   const text = lossyUtf8.decode(record)
@@ -201,7 +198,7 @@ export function parseGitStatus(output: Uint8Array): GitStatusResult {
 
     if (isHeaderRecord(record)) {
       // Only the real header (token 0) is parsed for branch/ahead/behind; a stray later record
-      // that happens to start with `##` is still dropped as non-file, matching the Swift parser.
+      // that happens to start with `##` is still dropped as non-file.
       if (isFirstToken) {
         const header = parseHeader(record)
         branch = header.branch
@@ -288,19 +285,19 @@ export function directory(status: GitFileStatus): string | null {
 
 /**
  * The absolute path of this entry's file, resolved against the repository root
- * (`GitFileStatus.url(under:)`). StewardX has no `URL` type, so this returns a plain path string;
- * `standardize` (from `filePath.ts`) normalizes the root rather than a hand-rolled join.
+ * (`GitFileStatus.url(under:)`). `standardize` (from `filePath.ts`) normalizes the root rather
+ * than a hand-rolled join.
  */
 export function absolutePath(status: GitFileStatus, repositoryRoot: string): string {
   return `/${standardize(repositoryRoot).join('/')}/${status.path}`
 }
 
-/** The four states the changed-files pane renders (survey §7 "Structure"). */
+/** The four states the changed-files pane renders. */
 export type GitStatusPaneState = 'notARepository' | 'statusUnreadable' | 'empty' | 'populated'
 
 /**
  * Which of the four states `result` is in. `statusUnreadable` is checked **before** an empty-groups
- * check so a failed read can never render as a clean tree (survey §7 point 3) — a status failure
+ * check so a failed read can never render as a clean tree — a status failure
  * returns empty `staged`/`unstaged` alongside `statusUnreadable: true`, so the two are
  * indistinguishable by the groups alone; only this ordering tells them apart.
  */

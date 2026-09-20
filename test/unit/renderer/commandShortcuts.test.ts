@@ -160,7 +160,7 @@ describe('bindCommandShortcuts', () => {
 
   // MUTATION: dropping the `isOverlayOpen()` guard leaves this red — the shortcut would fire while
   // any registered overlay (palette, settings prompt, name prompt, context menu, archived-worktrees
-  // modal) owns the keyboard, the exact thing the brief refuses.
+  // modal) owns the keyboard.
   it('does not fire while a registered overlay is open', () => {
     stubTerminalsWrite()
     const ws = workspace([command('build', 'make build', 'cmd+shift+b')])
@@ -202,8 +202,8 @@ describe('bindCommandShortcuts', () => {
     expect(writes).toHaveLength(1)
   })
 
-  // MUTATION: matching on the character alone (dropping the Ctrl/⌘ check) leaves this red — Task
-  // 8's parser already refuses ⌃⌘[ and ⌃⌘] at entry (fact 15), so no command can hold them, but a
+  // MUTATION: matching on the character alone (dropping the Ctrl/⌘ check) leaves this red — the
+  // parser already refuses ⌃⌘[ and ⌃⌘] at entry, so no command can hold them, but a
   // dispatcher that matched loosely could still swallow the keystroke Previous/Next Workspace owns.
   it('does not swallow ⌃⌘[ / ⌃⌘] — nothing runs and the event is left unprevented', () => {
     stubTerminalsWrite()
@@ -233,7 +233,7 @@ describe('isBareCommandKeydown', () => {
     expect(isBareCommandKeydown(keydown({ key: 'k', metaKey: true }), 'k')).toBe(true)
   })
 
-  // MUTATION: dropping the shift check (the task 9b defect this closes) leaves this red — ⇧⌘K
+  // MUTATION: dropping the shift check leaves this red — ⇧⌘K
   // would still read as the bare palette toggle and collide with a command bound to it.
   it('is false for ⇧⌘K', () => {
     expect(isBareCommandKeydown(keydown({ key: 'K', metaKey: true, shiftKey: true }), 'k')).toBe(false)

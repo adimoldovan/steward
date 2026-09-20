@@ -5,7 +5,7 @@ import { SerialQueue } from './serialQueue.ts'
 /** The standard macOS shim that dispatches to the active developer-dir git (`GitProcess.swift:7`). Never a PATH lookup. */
 export const GIT = '/usr/bin/git'
 
-/** Generous default for a status/log/show read; Task 8 supplies its own for the network commands. */
+/** Generous default for a status/log/show read; the network commands supply their own. */
 export const DEFAULT_TIMEOUT_MS = 30_000
 
 export interface RunGitOptions {
@@ -14,12 +14,11 @@ export interface RunGitOptions {
   /** Layered onto `process.env`, never a replacement — PATH and the rest of the app's own env survive. */
   readonly env?: NodeJS.ProcessEnv
   /**
-   * Files this run's activity-log entry under this directory instead of `cwd` (P5-R60/attribution).
+   * Files this run's activity-log entry under this directory instead of `cwd`.
    * `gitWrite.ts`/`gitDiff.ts`/`gitNetwork.ts` run in the *repository* root, which for a workspace
    * nested inside a larger repo sits above the workspace root the Activity pane is keyed by —
-   * without this they'd file under a directory the pane never asks for. Steward's own rule
-   * (`ActivityLog.swift`): "readers running below the workspace root ... pass a required
-   * attributedTo".
+   * without this they'd file under a directory the pane never asks for. A reader running below
+   * the workspace root passes a required `attributedTo`.
    */
   readonly attributedTo?: string
 }
@@ -27,8 +26,7 @@ export interface RunGitOptions {
 /**
  * `status`/`timedOut` disambiguate the two ways a process never reports an exit code: a launch
  * failure (`status: null, timedOut: false`) and a kill on timeout (`status: null, timedOut: true`,
- * since `SIGTERM` gives the child no chance to exit on its own). Steward never had to tell these
- * apart because it never set a timeout.
+ * since `SIGTERM` gives the child no chance to exit on its own).
  *
  * `stdout`/`stderr` are raw bytes, not decoded text: the status porcelain parser needs bytes to flag
  * a path that isn't valid UTF-8, and a blob read may be binary.
@@ -133,9 +131,8 @@ export async function repositoryRoot(cwd: string): Promise<string | null> {
 }
 
 /**
- * Steward's `GitActionError.outcome` (`GitActionError.swift:19-26`), verbatim for the two cases it
- * defines, plus the one Steward never needed: a timeout is reported before a launch failure is even
- * considered, since a killed process also carries `status: null`. `null` means success. Git's own
+ * A timeout is reported before a launch failure is even considered, since a killed process also
+ * carries `status: null`. `null` means success. Git's own
  * output (stdout and stderr, since a write command's diagnosis can land on either) is what makes a
  * failure legible — never replaced by a message of this function's own invention, except when there
  * was no git process to ask.
@@ -149,10 +146,10 @@ export function gitFailureMessage(result: GitResult, context: string): string | 
 }
 
 /**
- * Serializes every git write across the whole app onto one FIFO queue (survey §5 "Serialization of
- * writes", `ChangedFilesView.swift:60-63`): two writes at once contend for `.git/index.lock` and the
+ * Serializes every git write across the whole app onto one FIFO queue
+ * (`ChangedFilesView.swift:60-63`): two writes at once contend for `.git/index.lock` and the
  * loser fails. One queue, not one per workspace — two workspaces can be two worktrees of one
  * repository, sharing a single `.git`. `gitQueue` below is the one app-wide instance every write
- * channel (stage/unstage/discard now, Task 8's fetch/pull/push later) enqueues onto.
+ * channel — stage/unstage/discard, fetch/pull/push — enqueues onto.
  */
 export const gitQueue = new SerialQueue()

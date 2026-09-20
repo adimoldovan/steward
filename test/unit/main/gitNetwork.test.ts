@@ -157,7 +157,7 @@ describe('pullBranch', () => {
       expect(outcome.message.startsWith('Could not pull:\n')).toBe(true)
       // Distinguishes this from the no-upstream skip path, which never reaches git at all.
       expect(outcome.message).not.toContain('Nothing to pull')
-      // P6-R47: `skipped` comes only from the preflight. A pull that ran and was refused is a
+      // `skipped` comes only from the preflight. A pull that ran and was refused is a
       // failure, and the auto-pull must light its glyph rather than read it as nothing to show.
       expect(outcome.skipped).toBeUndefined()
     }

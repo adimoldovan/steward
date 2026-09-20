@@ -8,7 +8,7 @@ import { MAX_EDITABLE_BYTES } from '../../../src/shared/fileTree.ts'
 import type { GitFileStatus } from '../../../src/shared/gitStatus.ts'
 
 /**
- * Real-temp-repository outcome tests, one per row of Ruling P4-R1's table, plus binary/identical/
+ * Real-temp-repository outcome tests, one per diff case, plus binary/identical/
  * too-large/dash-path. `gitDiffArgv.test.ts` is the layer that pins the exact argv; this layer proves
  * the argv actually reads the right bytes.
  */
@@ -42,7 +42,7 @@ afterEach(async () => {
 })
 
 describe('buildDiff — table rows', () => {
-  // Review finding 3: HEAD and the index must hold *different* content from each other (not just
+  // HEAD and the index must hold *different* content from each other (not just
   // from the worktree) — otherwise a plan that read `HEAD` instead of the index for this row's
   // original side would assert the same (wrong) text and stay green. An intermediate `git add`
   // between two `write`s gives HEAD, the index, and the worktree three distinct contents.
@@ -143,10 +143,10 @@ describe('buildDiff — table rows', () => {
   })
 })
 
-// Review finding 1: the table has no `conflicted` row at all, and treating an unmerged path like an
+// There is no `conflicted` case in the ported table, and treating an unmerged path like an
 // ordinary unstaged file (`git show :./<path>`) always exits 128 — there is no stage-0 entry during a
 // conflict — so it rendered the whole worktree file, conflict markers included, as a fresh addition.
-describe('buildDiff — conflicted (plan gap, review finding 1)', () => {
+describe('buildDiff — conflicted', () => {
   it('reads stage 2 ("ours") as the original, the worktree file (with markers) as the modified', async () => {
     const initialBranch = execFileSync('/usr/bin/git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repo })
       .toString('utf8')
@@ -175,8 +175,8 @@ describe('buildDiff — conflicted (plan gap, review finding 1)', () => {
   })
 })
 
-// Review finding 9: both kinds are valid `GitFileStatus.kind`s that `planFor` doesn't special-case.
-describe('buildDiff — copied and typeChanged (review finding 9)', () => {
+// Both kinds are valid `GitFileStatus.kind`s that `planFor` doesn't special-case.
+describe('buildDiff — copied and typeChanged', () => {
   it('staged, copied: routes through the same originalPath-driven path as a rename', async () => {
     await write('copy.txt', 'baseline\ncopied-edit\n')
     git(['add', 'copy.txt'])
@@ -224,7 +224,7 @@ describe('buildDiff — cross-cutting cases', () => {
     expect(result).toEqual({ kind: 'empty' })
   })
 
-  // Review finding 11: only this one over-limit test runs against real git (the git-blob side and
+  // Only this one over-limit test runs against real git (the git-blob side and
   // the "readFile is never called" proof both move to the mock layer in `gitDiffArgv.test.ts`, where
   // a huge `Buffer.alloc` is instant instead of needing a real git commit). A `truncate`d sparse file
   // would be cheaper still, but it's all NUL bytes, which the numstat binary check short-circuits on
@@ -238,7 +238,7 @@ describe('buildDiff — cross-cutting cases', () => {
     expect(result).toEqual({ kind: 'tooLarge' })
   })
 
-  // Review finding 2: `stat`/`readFile` errors other than "missing" (ENOENT) must surface as `error`,
+  // `stat`/`readFile` errors other than "missing" (ENOENT) must surface as `error`,
   // not read as an empty (deleted) side. A directory reliably throws EISDIR from `readFile` regardless
   // of which user or privilege level the test runs as, unlike a permissions-based repro (chmod is a
   // no-op for root, which CI may run as).
@@ -283,7 +283,7 @@ describe('buildDiff — cross-cutting cases', () => {
     })
   })
 
-  // Review finding 10: a numstat 128 (the rename row's blob-to-blob form, when the recorded
+  // A numstat 128 (the rename row's blob-to-blob form, when the recorded
   // `originalPath` no longer resolves in HEAD — e.g. a status object gone stale between the pane's
   // read and this call) must fall through to the side reads rather than short-circuit to `error`, the
   // same as a genuinely-missing `git show` side does. `ghost.txt` never existed, so the original side
