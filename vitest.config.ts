@@ -36,6 +36,13 @@ export default defineConfig({
     projects: [
       { test: { name: 'main', environment: 'node', include: ['test/unit/**/*.test.ts'], exclude: ['test/unit/renderer/**'], env: ENV, setupFiles: SETUP } },
       { test: { name: 'renderer', environment: 'happy-dom', include: ['test/unit/renderer/**/*.test.ts'], env: ENV, setupFiles: SETUP } },
+      /**
+       * Real `fs.watch`, so a real machine: macOS Seatbelt denies the FSEvents lookup and every
+       * watch under an agent sandbox fails `EMFILE` at once. Left out of `npm test` and run by
+       * `npm run test:live`, which `npm run ci` — and so the pre-push hook — includes. The same
+       * split the e2e suite has, and for the same reason.
+       */
+      { test: { name: 'live-watch', environment: 'node', include: ['test/integration/**/*.test.ts'], env: ENV, setupFiles: SETUP } },
     ],
   },
 })

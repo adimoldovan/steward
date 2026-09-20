@@ -37,7 +37,12 @@ hour of writing a test has paid for itself.
 
 ## Tests
 
-`npm test` (Vitest, `test/unit/`) is safe to run any time. `npm run test:e2e` (Playwright,
+`npm test` (Vitest, `test/unit/`) is safe to run any time. `npm run test:live` (Vitest,
+`test/integration/`) is not: it watches real directories through real FSEvents, and macOS Seatbelt
+denies that lookup, so under an agent sandbox every `fs.watch` in it fails `EMFILE` and six of its
+seven specs redden. It is the only place the batch shape `fileSystem.ts` filters against is checked
+against the one the kernel actually sends — mocking it would only assert our own belief about
+FSEvents — so it runs from `npm run ci`, and so from the pre-push hook. `npm run test:e2e` (Playwright,
 `test/e2e/`) launches the real app window, so run it only when asked — with one standing exception.
 **Run the full e2e suite after every task, and again before anything is called done**, then fix what
 it catches.
@@ -48,7 +53,13 @@ its commit message described was never committed (`c4dfc25`). The per-task run t
 own acceptance test proving something narrower than its name (`f92d31e`), before it went into the
 record as proven. A passing test is not evidence either until a mutation reddens it.
 
-`npm run ci` runs the whole suite — install, typecheck, build, unit tests, e2e. `githooks/pre-push`
+`until` in `test/unit/helpers/wait.ts` **throws** when its condition never comes true, and every
+test that waits for a thing and then asserts the thing did not happen needs a positive control
+after it. Both rules come from one bug: `until` used to give up quietly, so the live-watch churn
+test's `warm()` returned having seen nothing and `expect(signals).toEqual([])` then read green off
+a watcher that had never started.
+
+`npm run ci` runs the whole suite — install, typecheck, build, unit tests, live-watch, e2e. `githooks/pre-push`
 runs it before every push. Git does not version the hook *path*, so each clone needs
 `git config core.hooksPath githooks` once. Skip a run with `git push --no-verify` or `SKIP_CI=1`.
 
