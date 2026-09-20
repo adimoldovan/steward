@@ -101,6 +101,8 @@ export class SidebarView implements View {
   /** Worktrees whose Check PR State is in flight. */
   private recheckingIDs: ReadonlySet<string> = EMPTY_SET
   private collapsedGroups: ReadonlySet<string> = EMPTY_SET
+  /** Workspace ids whose worktree rows are folded away. */
+  private foldedWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
   private runningWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
   private attentionWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
   /** Whether a `terminals:state` push has landed, which makes the catch-up read's answer stale. */
@@ -250,12 +252,14 @@ export class SidebarView implements View {
   async load(): Promise<void> {
     const generation = (this.loadGeneration += 1)
     try {
-      const [workspacesResult, collapsedGroups] = await Promise.all([
+      const [workspacesResult, collapsedGroups, foldedWorktrees] = await Promise.all([
         window.stewardx.workspaces.read(),
         window.stewardx.uiState.collapsedGroups(),
+        window.stewardx.uiState.foldedWorktrees(),
       ])
       if (generation !== this.loadGeneration) return
       this.collapsedGroups = new Set(collapsedGroups)
+      this.foldedWorkspaceIDs = new Set(foldedWorktrees)
       this.canMutate = workspacesResult.ok
       if (workspacesResult.ok) {
         this.workspaces = workspacesResult.workspaces
@@ -333,6 +337,18 @@ export class SidebarView implements View {
     this.rebuild()
   }
 
+  /** The twin of `toggleGroup`, over ids instead of names: `togglingCollapse` is a plain set flip
+   *  with a prune, so it serves both and a second copy would only drift. */
+  private toggleFold(id: string): void {
+    const existing = this.workspaces.map((workspace) => workspace.id)
+    const updated = togglingCollapse(id, [...this.foldedWorkspaceIDs], existing)
+    this.foldedWorkspaceIDs = new Set(updated)
+    window.stewardx.uiState.setFoldedWorktrees(updated).catch((error: unknown) => {
+      console.warn('Failed to save folded worktrees', error)
+    })
+    this.rebuild()
+  }
+
   /** Every input `buildRow` reads. A row whose key is unchanged renders identically. */
   private rowKey(item: SidebarItem): string {
     if (item.kind === 'group') {
@@ -368,6 +384,11 @@ export class SidebarView implements View {
       pr?.viewerLogin ?? null,
       pr?.approval ?? null,
       pr?.rechecking ?? false,
+      // The fold chevron: its presence, its direction, and the mark a hidden worktree's bell puts
+      // on it. All three change with no other input to this row moving.
+      item.kind === 'workspace' && item.worktreeCount,
+      item.kind === 'workspace' && item.hiddenAttention,
+      this.foldedWorkspaceIDs.has(item.id),
     ]
     return JSON.stringify(parts)
   }
@@ -436,6 +457,8 @@ export class SidebarView implements View {
               : null,
           isCreatingWorktree: this.creatingWorktreeParentIDs.has(item.id),
           autoPullStatus: this.autoPullStatuses[item.id] ?? null,
+          folded: this.foldedWorkspaceIDs.has(item.id),
+          onToggleFold: () => this.toggleFold(item.id),
         })
       : worktreeRow(item, {
           selected,
@@ -625,6 +648,7 @@ export class SidebarView implements View {
       runningWorkspaceIDs: this.runningWorkspaceIDs,
       attentionWorkspaceIDs: this.attentionWorkspaceIDs,
       collapsedGroups: this.collapsedGroups,
+      foldedWorkspaceIDs: this.foldedWorkspaceIDs,
     })
     this.items = items
 

@@ -173,6 +173,9 @@ const api = {
     collapsedGroups: (): Promise<string[]> => ipcRenderer.invoke('uiState:collapsedGroups'),
     setCollapsedGroups: (names: string[]): Promise<void> =>
       ipcRenderer.invoke('uiState:setCollapsedGroups', names),
+    foldedWorktrees: (): Promise<string[]> => ipcRenderer.invoke('uiState:foldedWorktrees'),
+    setFoldedWorktrees: (ids: string[]): Promise<void> =>
+      ipcRenderer.invoke('uiState:setFoldedWorktrees', ids),
     splitRatio: (): Promise<number> => ipcRenderer.invoke('uiState:splitRatio'),
     setSplitRatio: (ratio: number): Promise<void> => ipcRenderer.invoke('uiState:setSplitRatio', ratio),
     /** The sidebar's width in px, app-wide. Pixels, not a ratio: see `shared/sidebarWidth.ts`. */

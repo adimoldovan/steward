@@ -57,6 +57,7 @@ function build(overrides: {
   runningWorkspaceIDs?: Set<string>
   attentionWorkspaceIDs?: Set<string>
   collapsedGroups?: Set<string>
+  foldedWorkspaceIDs?: Set<string>
 }) {
   return buildSidebarItems({
     workspaces: overrides.workspaces,
@@ -65,6 +66,7 @@ function build(overrides: {
     runningWorkspaceIDs: overrides.runningWorkspaceIDs ?? new Set(),
     attentionWorkspaceIDs: overrides.attentionWorkspaceIDs ?? new Set(),
     collapsedGroups: overrides.collapsedGroups ?? new Set(),
+    foldedWorkspaceIDs: overrides.foldedWorkspaceIDs ?? new Set(),
   })
 }
 
@@ -106,14 +108,16 @@ describe('buildSidebarItems', () => {
     })
     expect(items).toEqual([
       { kind: 'group', name: 'Work', count: 1, needsAttention: false, firstRootID: 'a', id: 'steward.group:Work' },
-      { kind: 'workspace', workspace: workspaces[0], id: 'a' },
+      { kind: 'workspace', workspace: workspaces[0], id: 'a', worktreeCount: 0, hiddenAttention: false },
     ])
   })
 
   // section 4, rule 3: ungrouped roots emit no header.
   it('emits no header for an ungrouped root', () => {
     const items = build({ workspaces: [root('a')] })
-    expect(items).toEqual([{ kind: 'workspace', workspace: expect.objectContaining({ id: 'a' }), id: 'a' }])
+    expect(items).toEqual([
+      { kind: 'workspace', workspace: expect.objectContaining({ id: 'a' }), id: 'a', worktreeCount: 0, hiddenAttention: false },
+    ])
   })
 
   // section 4, rule 4: a named group emits one header, then each member's rows.
@@ -157,6 +161,72 @@ describe('buildSidebarItems', () => {
       workspaces: [root('a'), worktree('a1', 'a', 810644285.038697)],
     })
     expect(items.map((i) => i.id)).toEqual(['a'])
+  })
+})
+
+describe('folding a workspace\'s worktrees', () => {
+  it('omits the worktree rows of a folded root, keeping the root', () => {
+    const items = build({
+      workspaces: [root('a'), worktree('a1', 'a'), worktree('a2', 'a'), root('b')],
+      foldedWorkspaceIDs: new Set(['a']),
+    })
+    expect(items.map((i) => i.id)).toEqual(['a', 'b'])
+  })
+
+  it('keeps the folded-away worktree that holds the selection', () => {
+    const items = build({
+      workspaces: [root('a'), worktree('a1', 'a'), worktree('a2', 'a')],
+      selection: 'a2',
+      foldedWorkspaceIDs: new Set(['a']),
+    })
+    expect(items.map((i) => i.id)).toEqual(['a', 'a2'])
+  })
+
+  it('counts every worktree the root has, folded or not', () => {
+    const open = build({ workspaces: [root('a'), worktree('a1', 'a'), worktree('a2', 'a')] })
+    const folded = build({
+      workspaces: [root('a'), worktree('a1', 'a'), worktree('a2', 'a')],
+      foldedWorkspaceIDs: new Set(['a']),
+    })
+    const count = (items: ReturnType<typeof build>) =>
+      items.find((i) => i.kind === 'workspace')?.worktreeCount
+    expect(count(open)).toBe(2)
+    expect(count(folded)).toBe(2)
+  })
+
+  it('carries no count for a root with no worktrees, so the row shows no chevron', () => {
+    const items = build({ workspaces: [root('a')] })
+    expect(items[0]?.kind === 'workspace' && items[0].worktreeCount).toBe(0)
+  })
+
+  it('marks the root when a folded-away worktree needs attention, and not when it is shown', () => {
+    const workspaces = [root('a'), worktree('a1', 'a')]
+    const attentionWorkspaceIDs = new Set(['a1'])
+    const folded = build({ workspaces, attentionWorkspaceIDs, foldedWorkspaceIDs: new Set(['a']) })
+    const open = build({ workspaces, attentionWorkspaceIDs })
+    const mark = (items: ReturnType<typeof build>) =>
+      items.find((i) => i.kind === 'workspace')?.hiddenAttention
+    expect(mark(folded)).toBe(true)
+    expect(mark(open)).toBe(false)
+  })
+
+  // The selected worktree is still rendered, so its bell needs no stand-in on the root.
+  it('leaves the mark off when the attention-ringing worktree is the selected one', () => {
+    const items = build({
+      workspaces: [root('a'), worktree('a1', 'a')],
+      selection: 'a1',
+      attentionWorkspaceIDs: new Set(['a1']),
+      foldedWorkspaceIDs: new Set(['a']),
+    })
+    expect(items.find((i) => i.kind === 'workspace')?.hiddenAttention).toBe(false)
+  })
+
+  it('drops a folded root\'s worktrees from the selectable ids', () => {
+    const items = build({
+      workspaces: [root('a'), worktree('a1', 'a')],
+      foldedWorkspaceIDs: new Set(['a']),
+    })
+    expect(selectableRowIDs(items)).toEqual(['a'])
   })
 })
 

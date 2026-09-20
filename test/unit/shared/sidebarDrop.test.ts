@@ -28,7 +28,7 @@ function workspace(id: string, group: string | null, parentID: string | null = n
 }
 
 function root(id: string, group: string | null = null): SidebarItem {
-  return { kind: 'workspace', workspace: workspace(id, group), id }
+  return { kind: 'workspace', workspace: workspace(id, group), id, worktreeCount: 0, hiddenAttention: false }
 }
 
 function worktree(id: string, of: string): SidebarItem {

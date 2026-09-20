@@ -81,6 +81,34 @@ export function groupHeaderRow(
   return basicView(el)
 }
 
+/**
+ * The leading chevron that folds this workspace's worktree rows away. `null` when there are none:
+ * nothing to fold means no affordance, the same rule the "+" follows below. A button of its own
+ * rather than the whole row — the row still selects — so the click has to stop there.
+ */
+function foldControl(
+  item: Extract<SidebarItem, { kind: 'workspace' }>,
+  options: WorkspaceRowOptions,
+): HTMLElement | null {
+  if (item.worktreeCount === 0) return null
+  const what = `${String(item.worktreeCount)} worktree${item.worktreeCount === 1 ? '' : 's'}`
+  return h(
+    'button',
+    {
+      class: `sidebar-fold${item.hiddenAttention ? ' sidebar-fold--attention' : ''}`,
+      type: 'button',
+      'aria-label': options.folded ? `Show ${what}` : `Hide ${what}`,
+      'aria-expanded': String(!options.folded),
+      title: options.folded ? `Show ${what}` : `Hide ${what}`,
+      onClick: (event: Event) => {
+        event.stopPropagation()
+        options.onToggleFold()
+      },
+    },
+    h('i', { class: `codicon codicon-chevron-${options.folded ? 'right' : 'down'}` }),
+  )
+}
+
 /** `null` — not a disabled button — while the row can't host a worktree, so no affordance is
  *  shown for one. */
 function addWorktreeControl(isGitRepo: boolean, onAddWorktree: ((shiftHeld: boolean) => void) | null, isCreating: boolean): HTMLElement | null {
@@ -122,6 +150,10 @@ export interface WorkspaceRowOptions {
   isCreatingWorktree: boolean
   /** This workspace's auto-pull state, or `null` for nothing to show. */
   autoPullStatus: AutoPullStatus | null
+  /** Whether this workspace's worktree rows are folded away. How many there are, and whether a
+   *  hidden one is ringing the bell, come off the item — one source for each. */
+  folded: boolean
+  onToggleFold: () => void
 }
 
 export function workspaceRow(
@@ -145,6 +177,7 @@ export function workspaceRow(
     h(
       'div',
       { class: 'sidebar-row__main' },
+      foldControl(item, options),
       h('span', { class: `sidebar-name name-${options.style}` }, item.workspace.name),
       autoPullBadge(options.autoPullStatus),
       workStatusBadge(item.workspace.workStatus),

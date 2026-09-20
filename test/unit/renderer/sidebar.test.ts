@@ -119,6 +119,8 @@ function stubApi(overrides: {
   gitRepos?: () => Promise<string[]>
   branches?: () => Promise<BranchMap>
   collapsedGroups?: () => Promise<string[]>
+  foldedWorktrees?: () => Promise<string[]>
+  setFoldedWorktrees?: (ids: string[]) => Promise<void>
   onChanged?: (cb: () => void) => () => void
   onSelect?: (cb: (id: string) => void) => () => void
   mutate?: (mutation: Mutation) => Promise<MutateOutcome>
@@ -186,6 +188,8 @@ function stubApi(overrides: {
     uiState: {
       collapsedGroups: overrides.collapsedGroups ?? (() => Promise.resolve([])),
       setCollapsedGroups: vi.fn(() => Promise.resolve()),
+      foldedWorktrees: overrides.foldedWorktrees ?? (() => Promise.resolve([])),
+      setFoldedWorktrees: overrides.setFoldedWorktrees ?? (() => Promise.resolve()),
       splitRatio: () => Promise.resolve(0.5),
       sidebarWidth: () => Promise.resolve(260),
       setSidebarWidth: () => Promise.resolve(),
@@ -355,6 +359,110 @@ describe('SidebarView', () => {
     expect(sidebar.el.querySelector('.sidebar-row--workspace')!.classList.contains('sidebar-row--selected')).toBe(true)
   })
 
+  it('folds a workspace\'s worktrees on chevron click and saves the folded set', async () => {
+    const fixture = [
+      workspace({ id: 'a', name: 'steward' }),
+      workspace({ id: 'a1', name: 'fix', parentID: 'a' }),
+      workspace({ id: 'a2', name: 'feat', parentID: 'a' }),
+    ]
+    const setFoldedWorktrees = vi.fn(() => Promise.resolve())
+    vi.stubGlobal('stewardx', stubApi({
+      read: () => Promise.resolve({ ok: true, workspaces: fixture }),
+      setFoldedWorktrees,
+    }))
+
+    const sidebar = newSidebar(() => {})
+    await sidebar.ready
+    expect(sidebar.el.querySelectorAll('.sidebar-row--worktree')).toHaveLength(2)
+
+    sidebar.el.querySelector('.sidebar-fold')!.dispatchEvent(new Event('click', { bubbles: true }))
+
+    expect(setFoldedWorktrees).toHaveBeenCalledWith(['a'])
+    expect(sidebar.el.querySelectorAll('.sidebar-row--worktree')).toHaveLength(0)
+    expect(sidebar.el.querySelector('.sidebar-fold .codicon-chevron-right')).not.toBeNull()
+    sidebar.dispose()
+  })
+
+  // Removing the last worktree moves nothing else in the parent's row key — the archive and delete
+  // flags are keyed by the worktree's own id — so a key that misses `worktreeCount` reuses the row
+  // and leaves a chevron on a workspace that has nothing left to fold.
+  it('drops the chevron when the last worktree goes, and brings it back with the next one', async () => {
+    let changedListener: (() => void) | undefined
+    const parent = workspace({ id: 'a', name: 'steward' })
+    const state = { workspaces: [parent, workspace({ id: 'a1', name: 'fix', parentID: 'a' })] }
+    vi.stubGlobal('stewardx', stubApi({
+      read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }),
+      onChanged: (cb) => {
+        changedListener = cb
+        return () => {
+          changedListener = undefined
+        }
+      },
+    }))
+
+    const sidebar = newSidebar(() => {})
+    await sidebar.ready
+    expect(sidebar.el.querySelector('.sidebar-fold')).not.toBeNull()
+
+    state.workspaces = [parent]
+    changedListener?.()
+    await tick()
+
+    expect(sidebar.el.querySelector('.sidebar-fold')).toBeNull()
+
+    // The control: a worktree back means a chevron back, so the assertion above is not just
+    // reading a sidebar that lost the ability to render one.
+    state.workspaces = [parent, workspace({ id: 'a2', name: 'feat', parentID: 'a' })]
+    changedListener?.()
+    await tick()
+
+    expect(sidebar.el.querySelector('.sidebar-fold')).not.toBeNull()
+    sidebar.dispose()
+  })
+
+  // The fold's own row key, not the worktree's: a bell on a folded-away worktree changes nothing
+  // else in the parent row — `nameStyle` reads only that row's own id — so a key that misses
+  // `hiddenAttention` reuses the row and the mark never lands.
+  it('marks a folded workspace when a hidden worktree rings the bell, and clears it again', async () => {
+    const fixture = [
+      workspace({ id: 'a', name: 'steward' }),
+      workspace({ id: 'a1', name: 'fix', parentID: 'a' }),
+    ]
+    vi.stubGlobal('stewardx', stubApi({
+      read: () => Promise.resolve({ ok: true, workspaces: fixture }),
+      foldedWorktrees: () => Promise.resolve(['a']),
+    }))
+
+    const sidebar = newSidebar(() => {})
+    await sidebar.ready
+    expect(sidebar.el.querySelector('.sidebar-fold--attention')).toBeNull()
+
+    pushState({ running: [], attention: ['a1'] })
+    expect(sidebar.el.querySelector('.sidebar-fold--attention')).not.toBeNull()
+
+    // The control: the mark goes when the bell does, rather than sticking on the reused row.
+    pushState({ running: [], attention: [] })
+    expect(sidebar.el.querySelector('.sidebar-fold--attention')).toBeNull()
+    sidebar.dispose()
+  })
+
+  it('starts folded when the stored set names the workspace', async () => {
+    const fixture = [
+      workspace({ id: 'a', name: 'steward' }),
+      workspace({ id: 'a1', name: 'fix', parentID: 'a' }),
+    ]
+    vi.stubGlobal('stewardx', stubApi({
+      read: () => Promise.resolve({ ok: true, workspaces: fixture }),
+      foldedWorktrees: () => Promise.resolve(['a']),
+    }))
+
+    const sidebar = newSidebar(() => {})
+    await sidebar.ready
+
+    expect(sidebar.el.querySelectorAll('.sidebar-row--worktree')).toHaveLength(0)
+    sidebar.dispose()
+  })
+
   it('folds a group on header click and saves the collapsed set', async () => {
     const fixture = [
       workspace({ id: 'a', name: 'steward', group: 'Work' }),
@@ -368,6 +476,8 @@ describe('SidebarView', () => {
         uiState: {
           collapsedGroups: () => Promise.resolve([]),
           setCollapsedGroups,
+          foldedWorktrees: () => Promise.resolve([]),
+          setFoldedWorktrees: () => Promise.resolve(),
           splitRatio: () => Promise.resolve(0.5),
           sidebarWidth: () => Promise.resolve(260),
           setSidebarWidth: () => Promise.resolve(),

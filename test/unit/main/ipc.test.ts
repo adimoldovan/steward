@@ -308,6 +308,29 @@ describe('uiState:wordWrap', () => {
   })
 })
 
+// `stringList` is the one filter between a renderer payload and two UI-state files on disk, so a
+// hole in it loses both the folded set and the collapsed groups.
+describe('uiState:setFoldedWorktrees and uiState:setCollapsedGroups', () => {
+  it('keeps only the strings out of a mixed payload, and reads a non-list as nothing', async () => {
+    const read = handlers.get('uiState:foldedWorktrees')!
+    const write = handlers.get('uiState:setFoldedWorktrees')!
+
+    await write({}, ['alpha2', 7, null, { id: 'beta1' }, 'beta1'])
+    expect(await read({})).toEqual(['alpha2', 'beta1'])
+
+    await write({}, 'alpha2')
+    expect(await read({})).toEqual([])
+  })
+
+  it('applies the same filter to the collapsed groups, which share it', async () => {
+    const read = handlers.get('uiState:collapsedGroups')!
+    const write = handlers.get('uiState:setCollapsedGroups')!
+
+    await write({}, ['Work', 42])
+    expect(await read({})).toEqual(['Work'])
+  })
+})
+
 describe('files:pathKind and files:bytes', () => {
   it('tells a file, a directory and a vanished path apart, expanding a tilde on the way', async () => {
     await mkdir(join(home, 'project', 'src'), { recursive: true })

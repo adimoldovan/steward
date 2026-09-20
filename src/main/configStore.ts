@@ -16,6 +16,7 @@ import { SerialQueue } from './serialQueue.ts'
 
 const WORKSPACES_FILE = 'workspaces.json'
 const SIDEBAR_STATE_FILE = 'sidebar-state.json'
+const FOLDED_WORKTREES_FILE = 'folded-worktrees.json'
 const SPLIT_RATIO_FILE = 'split-ratio.json'
 const MARKDOWN_PREVIEW_RATIO_FILE = 'markdown-preview-ratio.json'
 const SIDEBAR_WIDTH_FILE = 'sidebar-width.json'
@@ -203,21 +204,38 @@ export async function readGitRepoIDs(): Promise<string[]> {
 }
 
 /** A broken or missing UI-state file must never stop the app from starting. */
-export async function readCollapsedGroups(): Promise<string[]> {
+async function readStringList(file: string): Promise<string[]> {
   try {
-    const text = await readFile(join(configDir(), SIDEBAR_STATE_FILE), 'utf8')
-    const parsed: unknown = JSON.parse(text)
-    if (!Array.isArray(parsed) || !parsed.every((name) => typeof name === 'string')) return []
+    const parsed: unknown = JSON.parse(await readFile(join(configDir(), file), 'utf8'))
+    if (!Array.isArray(parsed) || !parsed.every((entry) => typeof entry === 'string')) return []
     return parsed
   } catch {
     return []
   }
 }
 
-export async function writeCollapsedGroups(names: string[]): Promise<void> {
+async function writeStringList(file: string, entries: string[]): Promise<void> {
   const dir = configDir()
   await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, SIDEBAR_STATE_FILE), JSON.stringify(names), 'utf8')
+  await writeFile(join(dir, file), JSON.stringify(entries), 'utf8')
+}
+
+export async function readCollapsedGroups(): Promise<string[]> {
+  return readStringList(SIDEBAR_STATE_FILE)
+}
+
+export async function writeCollapsedGroups(names: string[]): Promise<void> {
+  await writeStringList(SIDEBAR_STATE_FILE, names)
+}
+
+/** The workspace ids whose worktree rows are folded away. Same rule as the groups above: a broken
+ *  or missing file reads as nothing folded. */
+export async function readFoldedWorktrees(): Promise<string[]> {
+  return readStringList(FOLDED_WORKTREES_FILE)
+}
+
+export async function writeFoldedWorktrees(ids: string[]): Promise<void> {
+  await writeStringList(FOLDED_WORKTREES_FILE, ids)
 }
 
 function isRatio(value: unknown): value is number {

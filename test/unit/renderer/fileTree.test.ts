@@ -139,6 +139,8 @@ function stubApi(
     uiState: {
       collapsedGroups: () => Promise.resolve([]),
       setCollapsedGroups: () => Promise.resolve(),
+      foldedWorktrees: () => Promise.resolve([]),
+      setFoldedWorktrees: () => Promise.resolve(),
       splitRatio: () => Promise.resolve(0.5),
       sidebarWidth: () => Promise.resolve(260),
       setSidebarWidth: () => Promise.resolve(),

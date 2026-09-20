@@ -89,6 +89,8 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['workspaces.remove', 'workspaces:remove', () => api.workspaces.remove('w')],
   ['uiState.collapsedGroups', 'uiState:collapsedGroups', () => api.uiState.collapsedGroups()],
   ['uiState.setCollapsedGroups', 'uiState:setCollapsedGroups', () => api.uiState.setCollapsedGroups([])],
+  ['uiState.foldedWorktrees', 'uiState:foldedWorktrees', () => api.uiState.foldedWorktrees()],
+  ['uiState.setFoldedWorktrees', 'uiState:setFoldedWorktrees', () => api.uiState.setFoldedWorktrees([])],
   ['uiState.splitRatio', 'uiState:splitRatio', () => api.uiState.splitRatio()],
   ['uiState.setSplitRatio', 'uiState:setSplitRatio', () => api.uiState.setSplitRatio(0.5)],
   ['uiState.sidebarWidth', 'uiState:sidebarWidth', () => api.uiState.sidebarWidth()],

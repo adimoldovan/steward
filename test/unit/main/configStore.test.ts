@@ -7,6 +7,7 @@ import {
   mutateWorkspacesDetailed,
   onConfigChanged,
   readCollapsedGroups,
+  readFoldedWorktrees,
   readGitRepoIDs,
   readIdleEviction,
   readMarkdownPreviewRatio,
@@ -16,6 +17,7 @@ import {
   readWordWrap,
   readWorkspaces,
   writeCollapsedGroups,
+  writeFoldedWorktrees,
   writeMarkdownPreviewRatio,
   writeSidebarWidth,
   writeSplitRatio,
@@ -378,6 +380,44 @@ describe('writeCollapsedGroups', () => {
 
     expect(JSON.parse(await readFile(join(configDir, 'sidebar-state.json'), 'utf8'))).toEqual(['Work'])
     expect(await readdir(root)).toEqual(['steward'])
+  })
+})
+
+describe('the folded-worktree set', () => {
+  it('returns an empty array when the file is missing', async () => {
+    expect(await readFoldedWorktrees()).toEqual([])
+  })
+
+  it('returns an empty array when the file is corrupt', async () => {
+    await mkdir(configDir, { recursive: true })
+    await writeFile(join(configDir, 'folded-worktrees.json'), 'not json at all')
+
+    expect(await readFoldedWorktrees()).toEqual([])
+  })
+
+  it('round-trips a write through a read', async () => {
+    await writeFoldedWorktrees(['alpha2', 'beta1'])
+    expect(await readFoldedWorktrees()).toEqual(['alpha2', 'beta1'])
+  })
+
+  it('writes to folded-worktrees.json under configDir(), and nowhere else', async () => {
+    await writeFoldedWorktrees(['alpha2'])
+
+    expect(JSON.parse(await readFile(join(configDir, 'folded-worktrees.json'), 'utf8'))).toEqual(['alpha2'])
+    expect(await readdir(root)).toEqual(['steward'])
+  })
+
+  // The two sets share `readStringList`/`writeStringList`, so a file name typed twice would make
+  // each write clobber the other — mutual, silent data loss that every other test here reads as
+  // green. This is the only thing that holds them apart.
+  it('keeps its file apart from the collapsed groups\' one', async () => {
+    await writeCollapsedGroups(['Work'])
+    await writeFoldedWorktrees(['alpha2'])
+
+    expect(await readCollapsedGroups()).toEqual(['Work'])
+    expect(await readFoldedWorktrees()).toEqual(['alpha2'])
+    expect(await readdir(configDir)).toContain('folded-worktrees.json')
+    expect(await readdir(configDir)).toContain('sidebar-state.json')
   })
 })
 

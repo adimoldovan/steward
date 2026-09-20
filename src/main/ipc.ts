@@ -18,6 +18,7 @@ import {
   mutateWorkspacesDetailed,
   onConfigChanged,
   readCollapsedGroups,
+  readFoldedWorktrees,
   readColumnRatios,
   readFileTreeVisible,
   readSidebarVisible,
@@ -30,6 +31,7 @@ import {
   readWordWrap,
   readWorkspaces,
   writeCollapsedGroups,
+  writeFoldedWorktrees,
   writeSidebarVisible,
   writeColumnRatios,
   writeOpenFiles,
@@ -98,6 +100,12 @@ export const MAX_CHOSEN_TEXT_FILE_BYTES = 1024 * 1024
 export interface ExternalLaunchers {
   readonly openInVSCode: (directory: string) => Promise<string | null>
   readonly openInITerm: (directory: string) => Promise<string | null>
+}
+
+/** What the UI-state writers accept off the renderer: a non-list is nothing, and a mixed list
+ *  keeps only its strings. */
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []
 }
 
 function broadcast(channel: string, ...args: unknown[]): void {
@@ -456,8 +464,10 @@ export function registerHandlers(
   })
   ipcMain.handle('uiState:collapsedGroups', () => readCollapsedGroups())
   ipcMain.handle('uiState:setCollapsedGroups', (_event, names: unknown) =>
-    writeCollapsedGroups(Array.isArray(names) ? names.filter((name): name is string => typeof name === 'string') : []),
+    writeCollapsedGroups(stringList(names)),
   )
+  ipcMain.handle('uiState:foldedWorktrees', () => readFoldedWorktrees())
+  ipcMain.handle('uiState:setFoldedWorktrees', (_event, ids: unknown) => writeFoldedWorktrees(stringList(ids)))
   ipcMain.handle('uiState:splitRatio', () => readSplitRatio())
   ipcMain.handle('uiState:setSplitRatio', (_event, ratio: unknown) => {
     if (typeof ratio === 'number') return writeSplitRatio(ratio)

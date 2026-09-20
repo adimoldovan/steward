@@ -159,6 +159,22 @@ single render pass that makes drag-reorder and delete well-defined. Which groups
 remembered in `sidebar-state.json` under `~/.config/steward/`, not in the config — a broken or missing
 one reads as "nothing collapsed" and never stops the app from starting.
 
+## Folding a workspace's worktrees
+
+A workspace with worktrees carries a chevron before its name, and clicking it folds them away. It is
+a button of its own, so the row still selects on any other click — the same split the "+" already
+uses. A workspace with no worktrees shows no chevron, because there is nothing to fold.
+
+Two rules keep a fold from hiding something that matters. The worktree holding the selection stays on
+screen, so the sidebar always has a row for what the panes are showing — the rule a collapsed group
+already follows for its members. And when a folded-away worktree rings the attention bell, the
+chevron takes the warning colour, since the row that would have carried the mark is not rendered.
+
+Which workspaces are folded lives in `folded-worktrees.json` under `~/.config/steward/`, beside the
+groups' `sidebar-state.json` and never in the config: a broken or missing one reads as "nothing
+folded". Folding is independent of groups — a grouped workspace folds its worktrees inside its group.
+Proved end to end in `test/e2e/worktreeFold.spec.ts`.
+
 ## Restoring active workspaces
 
 A workspace is **active** when at least one of its panes is running — the same state that colors its

@@ -123,6 +123,7 @@
 .app-layout--sidebar-collapsed .sidebar-row__pr,
 .app-layout--sidebar-collapsed .sidebar-git-badge,
 .app-layout--sidebar-collapsed .sidebar-add-worktree,
+.app-layout--sidebar-collapsed .sidebar-fold,
 .app-layout--sidebar-collapsed .sidebar-work-status-badge,
 .app-layout--sidebar-collapsed .sidebar-auto-pull-badge,
 .app-layout--sidebar-collapsed .sidebar-approval-badge,
@@ -389,6 +390,35 @@
 .sidebar-git-badge {
   flex: none;
   color: var(--fg-muted);
+}
+
+/* The leading chevron that folds a workspace's worktrees away. It sizes to its glyph, like the "+"
+   below and the group header's own chevron: codicon's `.codicon[class*='codicon-']` sets `font` on
+   the `<i>` itself, so a size named on this button would never reach it. */
+.sidebar-fold {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: var(--fg-muted);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.sidebar-fold:hover {
+  color: var(--fg);
+}
+
+/* A folded workspace hiding a worktree that rang the bell: the chevron carries the mark, since the
+   row that would have shown it is not rendered. Same channel a collapsed group header uses.
+   It names `:hover` itself rather than relying on out-specifying the rule above — a class plus a
+   pseudo-class only ties a class plus a class, so without this the mark would survive on source
+   order alone and go out under the pointer the first time these two rules are reordered. */
+.sidebar-fold.sidebar-fold--attention,
+.sidebar-fold.sidebar-fold--attention:hover {
+  color: var(--warning);
 }
 
 /* The trailing "+" that adds a worktree (task 9b, survey-sheet-and-ui §9): pushed to the row's

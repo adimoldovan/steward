@@ -4,7 +4,15 @@ import { rootWorkspaces, worktreesOf, type Workspace } from './workspace.ts'
 
 export type SidebarItem =
   | { kind: 'group'; name: string; count: number; needsAttention: boolean; firstRootID: string; id: string }
-  | { kind: 'workspace'; workspace: Workspace; id: string }
+  | {
+      kind: 'workspace'
+      workspace: Workspace
+      id: string
+      /** Worktree rows this root has after the active filter — 0 means no fold chevron. */
+      worktreeCount: number
+      /** A worktree the fold has hidden is ringing the bell; the twin of a group's `needsAttention`. */
+      hiddenAttention: boolean
+    }
   | { kind: 'worktree'; workspace: Workspace; id: string }
 
 export interface BuildSidebarItemsInput {
@@ -14,6 +22,8 @@ export interface BuildSidebarItemsInput {
   runningWorkspaceIDs: ReadonlySet<string>
   attentionWorkspaceIDs: ReadonlySet<string>
   collapsedGroups: ReadonlySet<string>
+  /** Roots whose worktree rows are folded away. */
+  foldedWorkspaceIDs: ReadonlySet<string>
 }
 
 /**
@@ -22,8 +32,15 @@ export interface BuildSidebarItemsInput {
  * selection.
  */
 export function buildSidebarItems(input: BuildSidebarItemsInput): SidebarItem[] {
-  const { workspaces, selection, showActiveOnly, runningWorkspaceIDs, attentionWorkspaceIDs, collapsedGroups } =
-    input
+  const {
+    workspaces,
+    selection,
+    showActiveOnly,
+    runningWorkspaceIDs,
+    attentionWorkspaceIDs,
+    collapsedGroups,
+    foldedWorkspaceIDs,
+  } = input
 
   const isActive: (id: string) => boolean = showActiveOnly
     ? (id) => runningWorkspaceIDs.has(id) || attentionWorkspaceIDs.has(id) || id === selection
@@ -36,9 +53,20 @@ export function buildSidebarItems(input: BuildSidebarItemsInput): SidebarItem[] 
 
   function rowsUnder(root: Workspace): SidebarItem[] {
     const kids = worktreesByRoot.get(root.id) ?? []
+    // A folded root keeps the worktree holding the selection, exactly as a collapsed group keeps
+    // the root holding it: folding must never hide what is open in the panes.
+    const folded = foldedWorkspaceIDs.has(root.id)
+    const shown = folded ? kids.filter((w) => w.id === selection) : kids
+    const hidden = folded ? kids.filter((w) => w.id !== selection) : []
     return [
-      { kind: 'workspace', workspace: root, id: root.id },
-      ...kids.map((w): SidebarItem => ({ kind: 'worktree', workspace: w, id: w.id })),
+      {
+        kind: 'workspace',
+        workspace: root,
+        id: root.id,
+        worktreeCount: kids.length,
+        hiddenAttention: hidden.some((w) => attentionWorkspaceIDs.has(w.id)),
+      },
+      ...shown.map((w): SidebarItem => ({ kind: 'worktree', workspace: w, id: w.id })),
     ]
   }
 
