@@ -112,6 +112,28 @@
   font-weight: 600;
 }
 
+/* The initial is the fallback, not the default: a row whose logo loaded drops it. `:has()` rather
+   than a class, so the `onError` that removes a broken image hands the letter back with no state to
+   keep in sync. The image is in every workspace row; only the rail shows it, which is why the row
+   carries the letter as an attribute either way. */
+.app-layout--sidebar-collapsed .sidebar-row--workspace:has(.sidebar-logo)::before {
+  content: none;
+}
+
+.sidebar-logo {
+  display: none;
+}
+
+.app-layout--sidebar-collapsed .sidebar-logo {
+  display: block;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  /* A transparent avatar would otherwise sit on the row's own fill and lose its edges. */
+  background: var(--bg-elevated);
+  object-fit: cover;
+}
+
 .app-layout--sidebar-collapsed .sidebar-row__main {
   gap: 0;
 }

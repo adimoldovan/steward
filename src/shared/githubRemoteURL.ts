@@ -45,16 +45,23 @@ export function parse(remote: string): GitHubRemote | null {
   if (path.endsWith('/')) path = path.slice(0, -1)
   if (path.endsWith('.git')) path = path.slice(0, -4)
 
+  // A host is a hostname or nothing. Rejecting only whitespace and control characters left `?`, `#`
+  // and `\` in it, and each of those re-parses the URL built downstream: `https://a?b/o/r` yielded
+  // host `a?b`, so `toWebURL`'s output named host `a` with `b/o/r` as its query — a remote could
+  // aim `shell.openExternal` and the rail's avatar fetch at a host of its choosing. Two hosts are
+  // narrowed out with it, both deliberately: an IPv6 literal, which the port strip above already
+  // truncated to `[`, and a non-ASCII IDN host, which no GitHub Enterprise server has been seen to
+  // use and which would need punycode here to be more than a guess.
+  if (!/^[A-Za-z0-9._-]+$/.test(host)) return null
+
   const segments = path.split('/').filter((segment) => segment !== '')
-  if (host === '' || segments.length < 2) return null
-  if (segments.length > 2) return null // Reject rather than truncate a nested path
+  // Reject rather than truncate a nested path.
+  if (segments.length !== 2) return null
 
   const [owner, repo] = segments as [string, string]
 
-  // Reject rather than sanitize.
-  if (hasWhitespaceOrControl(host) || hasWhitespaceOrControl(owner) || hasWhitespaceOrControl(repo)) {
-    return null
-  }
+  // Reject rather than sanitize. The host needs no check here — the hostname test above is stricter.
+  if (hasWhitespaceOrControl(owner) || hasWhitespaceOrControl(repo)) return null
 
   return { host, owner, repo }
 }
@@ -63,7 +70,11 @@ function hasWhitespaceOrControl(value: string): boolean {
   return /[\s\x00-\x1f\x7f]/.test(value)
 }
 
-/** The repo's web base URL — always `https`, whatever scheme the remote itself carried. */
+/**
+ * The repo's web base URL — always `https`, whatever scheme the remote itself carried. The host is a
+ * hostname by the parse above, so only the path needs encoding; `Open on GitHub` hands this to a real
+ * browser, and a `?` or `#` in an owner would otherwise make it name a different page.
+ */
 export function toWebURL(remote: GitHubRemote): string {
-  return `https://${remote.host}/${remote.owner}/${remote.repo}`
+  return `https://${remote.host}/${encodeURIComponent(remote.owner)}/${encodeURIComponent(remote.repo)}`
 }

@@ -64,7 +64,7 @@ import { showExternalAppFailure } from './externalAppFailureDialog.ts'
 import { openInITerm, openInVSCode, openWebURL } from './externalApps.ts'
 import { buildDiff } from './gitDiff.ts'
 import { gitQueue, repositoryRoot } from './git.ts'
-import { repoURL } from './githubRemote.ts'
+import { readWorkspaceLogos, repoURL } from './githubRemote.ts'
 import { fetchBranch, pullBranch, pushBranch } from './gitNetwork.ts'
 import { readGitStatus, RepositoryRootCache } from './gitStatus.ts'
 import { discard, stage, unstage } from './gitWrite.ts'
@@ -234,6 +234,7 @@ export function registerHandlers(
 
   ipcMain.handle('workspaces:read', () => readWorkspacesForRenderer())
   ipcMain.handle('workspaces:gitRepos', () => readGitRepoIDs())
+  ipcMain.handle('workspaces:logos', () => readWorkspaceLogos())
 
   // The New Worktree sheet's Folder row and Prompt tab: no folder/file picker was already exposed
   // to the renderer — `addWorkspace.ts`'s is main-process-only, for `File ▸ Add Workspace…`.

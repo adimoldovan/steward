@@ -65,6 +65,7 @@ function stubApi(usedNames: () => Promise<string[] | null>, extra: Extra = {}): 
     workspaces: {
       read: () => Promise.resolve({ ok: true, workspaces: [workspace(extra.workspace)] }),
       gitRepos: () => Promise.resolve(extra.gitRepos ?? []),
+      logos: () => Promise.resolve({}),
       branches: () => Promise.resolve({}),
       onBranchesChanged: () => () => {},
       pullRequests: () => Promise.resolve({}),

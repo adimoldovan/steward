@@ -110,6 +110,7 @@ function stubApi(
     workspaces: {
       read,
       gitRepos: () => Promise.resolve([...gitRepoIDs]),
+      logos: () => Promise.resolve({}),
       branches: () => Promise.resolve(branches),
       onBranchesChanged: () => () => {},
       pullRequests: () => Promise.resolve(maps.pullRequests ?? {}),

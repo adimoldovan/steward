@@ -92,6 +92,8 @@ export class SidebarView implements View {
   private bannerEl: HTMLElement | null = null
   private workspaces: Workspace[] = []
   private gitRepoIDs: ReadonlySet<string> = EMPTY_SET
+  /** `id -> avatar URL` for the rail's logos. A workspace missing here shows its initial instead. */
+  private logos: Record<string, string> = {}
   /** Owned outright, unlike `gitRepoIDs`: nothing else in the renderer reads a worktree's branch yet. */
   private readonly branchStore = new BranchStore()
   private branches: BranchMap = EMPTY_BRANCH_MAP
@@ -282,6 +284,35 @@ export class SidebarView implements View {
       const fresh = this.workspaces.find((workspace) => workspace.id === this.selection)
       if (fresh !== undefined) this.onSelect(fresh)
     }
+    this.refreshLogos()
+  }
+
+  /**
+   * Never awaited, and deliberately after `rebuild()` — the rule every other per-workspace git read
+   * in this view already follows (`GitRepoIDStore`, `BranchStore`, the PR and CI stores all render
+   * first and push later). `readWorkspaceLogos` stats and runs `git` per workspace, and an untimed
+   * `stat` on a dead mount or a VM that isn't up never settles: awaited in `load()`, it left the
+   * sidebar with no rows at all and no rejection for the `catch` to see. That is the hang
+   * `configStoreGitRepoHang.test.ts` exists to pin, and this is what keeps it off this path.
+   *
+   * The row key carries the logo URL, so the late `rebuild()` repaints exactly the rows that gained
+   * one — and nothing at all when the answer is the same, which is the usual case.
+   *
+   * `loadGeneration` for the same reason every other late read here honours it: one worktree-creation
+   * write starts two loads (`onChanged`, and `selectFromMain`'s own `load()`), and the older answer
+   * can land last — which would leave a just-added workspace on its initial until the next write.
+   */
+  private refreshLogos(): void {
+    const generation = this.loadGeneration
+    void window.stewardx.workspaces.logos().then(
+      (logos) => {
+        if (this.disposed || generation !== this.loadGeneration) return
+        this.logos = logos
+        this.rebuild()
+      },
+      // A logo is decoration: a failed read keeps the initials and must never reach the banner.
+      () => {},
+    )
   }
 
   /**
@@ -364,6 +395,7 @@ export class SidebarView implements View {
       item.id === this.selection,
       nameStyle(item.id, this.runningWorkspaceIDs, this.attentionWorkspaceIDs),
       this.gitRepoIDs.has(item.id),
+      item.kind === 'workspace' ? this.logos[item.id] ?? null : null,
       this.canDrag(),
       this.branches[item.id] ?? null,
       // The auto-pull glyph, message included: a failure whose message changed is a different
@@ -457,6 +489,7 @@ export class SidebarView implements View {
               : null,
           isCreatingWorktree: this.creatingWorktreeParentIDs.has(item.id),
           autoPullStatus: this.autoPullStatuses[item.id] ?? null,
+          logoURL: this.logos[item.id] ?? null,
           folded: this.foldedWorkspaceIDs.has(item.id),
           onToggleFold: () => this.toggleFold(item.id),
         })

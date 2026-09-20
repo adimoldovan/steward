@@ -69,6 +69,42 @@ echoes the new value to the renderer, which is the only place the collapse is ap
 button and the menu can never disagree. The width is remembered separately, so a sidebar that comes
 back comes back the size it was. Proved end to end in `test/e2e/sidebarCollapse.spec.ts`.
 
+Collapsed, each top-level workspace shows its **owner logo** — the avatar of the owner in its `origin`
+remote, fetched from that remote's own host (`https://<host>/<owner>.png`), so a GitHub Enterprise
+workspace gets its own server's picture. The initial is the fallback, not the default: a workspace with
+no repository, no recognisable remote, or a host that serves no such path shows the upper-cased first
+letter of its name exactly as before, and a failed image load removes the element so the letter comes
+back with no state to keep in sync. The renderer also remembers the URLs that failed, since a 404 is not
+served from the memory cache the way a 200 is and a row is rebuilt often — until the network comes back,
+which clears that memory and lets the next rebuild try again. Worktrees are skipped — the rail already
+shows them an icon of their own.
+
+The **image is requested whether or not the rail is showing**: outside the rail it is a `display: none`
+image, which Chromium loads anyway. So one request per top-level git workspace goes out shortly after
+launch, to a host taken from a `.git/config` the user did not necessarily write. Two things bound that. `parse` in `shared/githubRemoteURL.ts` refuses any host that
+is not a plain hostname, so a remote cannot smuggle a `?`, `#` or `\` in and redirect the request
+somewhere of its choosing — the same guard protects `Open on GitHub`, which hands its URL to a real
+browser. And the request carries `referrerpolicy="no-referrer"`.
+
+For a **remote (OrbStack) workspace** this one request is the exception to "everything that executes runs
+in the VM": the remote is read Mac-side, like the branch and PR panes, and the image is fetched Mac-side
+too, so the Mac contacts a host named by the VM's project. It is not the account mixing that rule guards
+against — a cross-site image carries no credentials, no cookies and now no referrer — but it does leave
+the Mac.
+
+The URL carries the launch timestamp, so every app start fetches the avatar afresh rather than reading
+Chromium's disk cache — a cache bust, not a revalidation: the stamp makes it a new resource, so there is
+no 304. The stamp is fixed for the window's life, so a row rebuild never refetches. Main's side
+is memoised by path: `config:changed` fires on every `workspaces.json` write, and re-spawning `git
+remote get-url` for every workspace on each one buys nothing. Neither cache is invalidated, which is
+the same refresh policy stated twice — a new remote, or a new avatar, appears at the next app start.
+
+The read is **never awaited by the sidebar's first render**. It stats and runs `git` per workspace, and
+an untimed `stat` on a dead mount or a VM that isn't up never settles, so awaiting it left the sidebar
+with no rows at all and no rejection for a `catch` to see — the hang `configStoreGitRepoHang.test.ts`
+exists to pin. It fires after `rebuild()` instead, like every other per-workspace git read in that
+view, and the row key carries the logo URL so the late repaint touches only the rows that gained one.
+
 ## Plain worktrees (non-git workspaces)
 
 A **worktree** here is just a `Workspace` with a `parentID`, rooted at a path; because every

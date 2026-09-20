@@ -87,7 +87,7 @@ describe('groupHeaderRow', () => {
 describe('workspaceRow', () => {
   it('shows the name and path, and the name-style class', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a', worktreeCount: 0, hiddenAttention: false }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
     expect(row.el.textContent).toContain('steward')
     expect(row.el.textContent).toContain('~/code/steward')
     expect(row.el.querySelector('.name-idle')).not.toBeNull()
@@ -102,14 +102,14 @@ describe('workspaceRow', () => {
       worktreeCount: 0,
       hiddenAttention: false,
     }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
     expect(row.el.textContent).toContain('~/code/steward')
     expect(row.el.textContent).not.toContain('/Users/adi/code/steward')
   })
 
   it('shows the git badge only when the workspace is a git repo', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a', worktreeCount: 0, hiddenAttention: false }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: true, style: 'running', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: true, style: 'running', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
     expect(row.el.querySelector('.codicon-source-control')).not.toBeNull()
     expect(row.el.querySelector('.name-running')).not.toBeNull()
   })
@@ -117,20 +117,20 @@ describe('workspaceRow', () => {
   it('calls onSelect when clicked', () => {
     const onSelect = vi.fn()
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a', worktreeCount: 0, hiddenAttention: false }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
     row.el.dispatchEvent(new Event('click', { bubbles: true }))
     expect(onSelect).toHaveBeenCalledOnce()
   })
 
   it('shows no work-status badge when there is no status', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a', worktreeCount: 0, hiddenAttention: false }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
     expect(row.el.querySelector('.sidebar-work-status-badge')).toBeNull()
   })
 
   it('shows the work-status badge, tinted per status, with the display name as its tooltip', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace({ workStatus: 'waitingForCI' }), id: 'a', worktreeCount: 0, hiddenAttention: false }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
     const badge = row.el.querySelector('.sidebar-work-status-badge')
     expect(badge).not.toBeNull()
     expect(badge?.classList.contains('sidebar-work-status-badge--waitingForCI')).toBe(true)
@@ -140,14 +140,14 @@ describe('workspaceRow', () => {
 
   it('is focusable via keyboard', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a', worktreeCount: 0, hiddenAttention: false }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
     expect(row.el.getAttribute('tabindex')).toBe('0')
   })
 
   it('calls onSelect on Enter and Space', () => {
     const onSelect = vi.fn()
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a', worktreeCount: 0, hiddenAttention: false }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
     expect(onSelect).toHaveBeenCalledTimes(2)
@@ -168,6 +168,7 @@ describe('workspaceRow', () => {
       onAddWorktree: null,
       isCreatingWorktree: false,
       folded: false,
+      logoURL: null,
       onToggleFold: vi.fn(),
     })
     expect(row.el.querySelector('.sidebar-add-worktree')).toBeNull()
@@ -187,6 +188,7 @@ describe('workspaceRow', () => {
       onAddWorktree: vi.fn(),
       isCreatingWorktree: false,
       folded: false,
+      logoURL: null,
       onToggleFold: vi.fn(),
     })
     const button = row.el.querySelector('.sidebar-add-worktree')
@@ -210,6 +212,7 @@ describe('workspaceRow', () => {
       onAddWorktree: vi.fn(),
       isCreatingWorktree: false,
       folded: false,
+      logoURL: null,
       onToggleFold: vi.fn(),
     })
     expect(row.el.querySelector('.sidebar-add-worktree')?.getAttribute('title')).toBe(
@@ -234,6 +237,7 @@ describe('workspaceRow', () => {
       onAddWorktree,
       isCreatingWorktree: false,
       folded: false,
+      logoURL: null,
       onToggleFold: vi.fn(),
     })
     const button = row.el.querySelector('.sidebar-add-worktree')!
@@ -258,6 +262,7 @@ describe('workspaceRow', () => {
       onAddWorktree: vi.fn(),
       isCreatingWorktree: true,
       folded: false,
+      logoURL: null,
       onToggleFold: vi.fn(),
     })
     expect(row.el.querySelector('.sidebar-add-worktree')).toBeNull()
@@ -281,6 +286,7 @@ describe('the auto-pull badge', () => {
     onAddWorktree: null,
     isCreatingWorktree: false,
     folded: false,
+    logoURL: null,
     onToggleFold: vi.fn(),
   }
 
@@ -630,6 +636,7 @@ describe('the fold chevron', () => {
     isCreatingWorktree: false,
     autoPullStatus: null,
     folded: false,
+    logoURL: null,
     onToggleFold: vi.fn(),
   }
   const item: Extract<SidebarItem, { kind: 'workspace' }> = {
@@ -723,7 +730,7 @@ describe('the fold chevron', () => {
 describe('the collapsed rail glyph', () => {
   it('carries the workspace initial, upper-cased', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace({ name: 'steward' }), id: 'a', worktreeCount: 0, hiddenAttention: false }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn() })
+    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
     expect(row.el.getAttribute('data-initial')).toBe('S')
     expect(row.el.getAttribute('title')).toBe('steward')
   })
@@ -731,7 +738,7 @@ describe('the collapsed rail glyph', () => {
   it('takes the first letter of a name that leads with a space, and falls back to a mark for a blank one', () => {
     const spaced: SidebarItem = { kind: 'workspace', workspace: workspace({ name: '  later' }), id: 'a', worktreeCount: 0, hiddenAttention: false }
     const blank: SidebarItem = { kind: 'workspace', workspace: workspace({ name: '   ' }), id: 'b', worktreeCount: 0, hiddenAttention: false }
-    const options = { draggable: false, selected: false, isGitRepo: false, style: 'idle' as const, onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn() }
+    const options = { draggable: false, selected: false, isGitRepo: false, style: 'idle' as const, onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null }
 
     expect(workspaceRow(spaced, options).el.getAttribute('data-initial')).toBe('L')
     expect(workspaceRow(blank, options).el.getAttribute('data-initial')).toBe('•')
@@ -741,5 +748,66 @@ describe('the collapsed rail glyph', () => {
     const item: SidebarItem = { kind: 'group', name: 'Work', count: 3, needsAttention: false, firstRootID: 'a', id: 'steward.group:Work' }
     const row = groupHeaderRow(item, { collapsed: false, needsAttention: false, onToggle: vi.fn() })
     expect(row.el.getAttribute('title')).toBe('Work (3)')
+  })
+})
+
+// The rail's logo, and the two ways it gets out of the way: a workspace with no remote never asks
+// for one, and a load that fails removes the image so the `:has()` rule hands back the initial.
+//
+// One URL per case below, because the set of failed URLs is module-level and nothing resets it: a
+// case reusing a URL an earlier one errored would redden somewhere far from itself.
+describe('the rail logo', () => {
+  const item: SidebarItem = { kind: 'workspace', workspace: workspace({ name: 'steward' }), id: 'a', worktreeCount: 0, hiddenAttention: false }
+  const options = { draggable: false, selected: false, isGitRepo: true, style: 'idle' as const, onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null }
+
+  it('requests the owner avatar, and leaves the initial in place as the fallback', () => {
+    const row = workspaceRow(item, { ...options, logoURL: 'https://github.com/automattic.png' })
+    const img = row.el.querySelector('.sidebar-logo')
+    expect(img?.getAttribute('src')).toMatch(/^https:\/\/github\.com\/automattic\.png\?size=48&stamp=\d+$/)
+    expect(row.el.getAttribute('data-initial')).toBe('S')
+  })
+
+  it('renders no image at all when the workspace has no remote', () => {
+    expect(workspaceRow(item, options).el.querySelector('.sidebar-logo')).toBeNull()
+  })
+
+  it('drops the image when the avatar fails to load', () => {
+    const row = workspaceRow(item, { ...options, logoURL: 'https://gitlab.com/nobody.png' })
+    const img = row.el.querySelector('.sidebar-logo')!
+    img.dispatchEvent(new Event('error'))
+    expect(row.el.querySelector('.sidebar-logo')).toBeNull()
+  })
+
+  // A row is rebuilt on every selection, branch and PR change. A 404 is not served from the memory
+  // cache the way a 200 is, so re-creating the image would re-request it for the window's life.
+  it('asks again for nothing once a URL has failed', () => {
+    const logoURL = 'https://gitlab.example.com/nobody.png'
+    const first = workspaceRow(item, { ...options, logoURL })
+    expect(first.el.querySelector('.sidebar-logo')).not.toBeNull()
+    first.el.querySelector('.sidebar-logo')!.dispatchEvent(new Event('error'))
+
+    const rebuilt = workspaceRow(item, { ...options, logoURL })
+    expect(rebuilt.el.querySelector('.sidebar-logo')).toBeNull()
+    // The suppression is per URL, not global: another workspace's logo still loads.
+    expect(
+      workspaceRow(item, { ...options, logoURL: 'https://github.com/still-fine.png' }).el.querySelector('.sidebar-logo'),
+    ).not.toBeNull()
+  })
+
+  // `error` cannot tell a 404 from a dead connection, so a launch on sleeping wifi would otherwise
+  // write off every avatar until the app restarts.
+  it('asks again once the network comes back', () => {
+    const logoURL = 'https://github.com/offline-for-now.png'
+    const first = workspaceRow(item, { ...options, logoURL })
+    first.el.querySelector('.sidebar-logo')!.dispatchEvent(new Event('error'))
+    expect(workspaceRow(item, { ...options, logoURL }).el.querySelector('.sidebar-logo')).toBeNull()
+
+    window.dispatchEvent(new Event('online'))
+    expect(workspaceRow(item, { ...options, logoURL }).el.querySelector('.sidebar-logo')).not.toBeNull()
+  })
+
+  it('keeps the avatar host out of the referrer', () => {
+    const row = workspaceRow(item, { ...options, logoURL: 'https://github.com/automattic.png' })
+    expect(row.el.querySelector('.sidebar-logo')?.getAttribute('referrerpolicy')).toBe('no-referrer')
   })
 })

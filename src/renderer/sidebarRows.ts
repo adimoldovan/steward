@@ -42,6 +42,54 @@ function autoPullBadge(status: AutoPullStatus | null): HTMLElement | null {
   })
 }
 
+/**
+ * A new stamp makes the avatar a new resource, so every app start fetches it afresh instead of
+ * reading Chromium's disk cache — a cache bust, not a revalidation: there is no 304. Fixed for the
+ * window's life, so a row rebuild never refetches a URL that loaded.
+ */
+const LAUNCH_STAMP = Date.now()
+
+/**
+ * URLs whose image failed. A row is rebuilt on every selection, branch, PR and work-status change,
+ * and the row key carries the URL, so without this a 404 — which Chromium does not serve from the
+ * memory cache the way it serves a 200 — was re-requested on each rebuild for the window's life.
+ * Module-level rather than per-row for the same reason: the row it failed on is already gone.
+ *
+ * Emptied when the network comes back, because `error` cannot tell a 404 from a dead connection: a
+ * launch on sleeping wifi or before the VPN is up would otherwise write off every avatar until the
+ * app restarts. Clearing it asks for nothing on its own — the next row rebuild does, which selection
+ * and branch churn make frequent. `LAUNCH_STAMP` holds, so the retry asks for the same URL.
+ */
+const deadLogoURLs = new Set<string>()
+
+window.addEventListener('online', () => deadLogoURLs.clear())
+
+/**
+ * The rail's logo: the workspace's GitHub owner avatar, drawn in place of the `data-initial` letter
+ * that `sidebar.css` renders when no image is there. A failed load — offline, a 404 from a host that
+ * serves no avatar, a remote that isn't GitHub at all — removes the element, and the `:has()` rule
+ * hands the row back its letter with no state to keep in sync. `null` for a workspace with no
+ * remote, so nothing is requested.
+ *
+ * `referrerpolicy` because the avatar's host has no business knowing where the request came from,
+ * and `alt=""` because the row's name and `title` already say which workspace this is — a logo is
+ * decoration, and naming it again would only make a screen reader repeat itself.
+ */
+function workspaceLogo(url: string | null): HTMLElement | null {
+  if (url === null || deadLogoURLs.has(url)) return null
+  const img = h('img', {
+    class: 'sidebar-logo',
+    src: `${url}?size=48&stamp=${LAUNCH_STAMP}`,
+    alt: '',
+    referrerpolicy: 'no-referrer',
+    onError: () => {
+      deadLogoURLs.add(url)
+      img.remove()
+    },
+  })
+  return img
+}
+
 function basicView(el: HTMLElement): View {
   return { el, dispose: () => el.remove() }
 }
@@ -150,6 +198,8 @@ export interface WorkspaceRowOptions {
   isCreatingWorktree: boolean
   /** This workspace's auto-pull state, or `null` for nothing to show. */
   autoPullStatus: AutoPullStatus | null
+  /** This workspace's GitHub owner avatar URL, or `null` for none — the rail shows the initial then. */
+  logoURL: string | null
   /** Whether this workspace's worktree rows are folded away. How many there are, and whether a
    *  hidden one is ringing the bell, come off the item — one source for each. */
   folded: boolean
@@ -174,6 +224,7 @@ export function workspaceRow(
       onKeydown: onEnterOrSpace(options.onSelect),
       onContextmenu: onlyMouse(options.onContextMenu),
     },
+    workspaceLogo(options.logoURL),
     h(
       'div',
       { class: 'sidebar-row__main' },

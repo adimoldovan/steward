@@ -50,6 +50,7 @@ function stubApi(stubs: Stubs): StewardXApi {
     },
     workspaces: {
       read: () => Promise.resolve({ ok: true, workspaces: [] }),
+      logos: () => Promise.resolve({}),
       gitRepos: () => {
         stubs.callCount += 1
         return Promise.resolve(stubs.ids)
@@ -324,6 +325,7 @@ describe('GitRepoIDStore', () => {
       ...stubApi(stubs),
       workspaces: {
         read: () => Promise.resolve({ ok: true, workspaces: [] }),
+        logos: () => Promise.resolve({}),
         gitRepos: () => {
           stubs.callCount += 1
           return Promise.reject(new Error('boom'))
@@ -368,6 +370,7 @@ describe('GitRepoIDStore', () => {
       ...stubApi(stubs),
       workspaces: {
         read: () => Promise.resolve({ ok: true, workspaces: [] }),
+        logos: () => Promise.resolve({}),
         gitRepos: () =>
           new Promise<string[]>((resolve) => {
             resolveIDs = resolve

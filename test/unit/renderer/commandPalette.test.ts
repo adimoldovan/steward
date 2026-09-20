@@ -59,6 +59,7 @@ function stubApi(): StewardXApi {
     workspaces: {
       read: () => Promise.resolve({ ok: true as const, workspaces: [] }),
       gitRepos: () => Promise.resolve([]),
+      logos: () => Promise.resolve({}),
       branches: () => Promise.resolve({}),
       onBranchesChanged: () => () => {},
       pullRequests: () => Promise.resolve({}),

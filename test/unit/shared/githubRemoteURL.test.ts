@@ -76,3 +76,48 @@ describe('toWebURL', () => {
     expect(toWebURL({ host: 'github.example.com', owner: 'team', repo: 'project' })).toBe('https://github.example.com/team/project')
   })
 })
+
+// The hole this closes: `parse` used to refuse only whitespace and control characters in the host,
+// so a `?`, `#` or `\` survived into `toWebURL`'s output and re-parsed it — `https://a?b/o/r` became
+// a URL naming host `a`. That output reaches `shell.openExternal` (Open on GitHub) and the sidebar
+// rail's avatar fetch, so a cloned repository's own `.git/config` could aim both at a host of its
+// choosing. Rejected at the parse, once, rather than at each caller.
+describe('a host that is not a hostname', () => {
+  it.each([
+    ['https://a?b/owner/repo', 'a query character'],
+    ['https://a#b/owner/repo', 'a fragment character'],
+    ['https://a\\b/owner/repo', 'a backslash'],
+    ['https://a@b?c/owner/repo', 'a query character after userinfo'],
+    ['git@a?b:owner/repo.git', 'a query character in an scp-style remote'],
+  ])('is refused: %s (%s)', (input) => {
+    expect(parse(input)).toBeNull()
+  })
+
+  // The positive control: the hostname shapes a real remote uses still parse, so the guard above
+  // is refusing the character and not the whole check.
+  it.each([
+    'https://github.com/owner/repo.git',
+    'git@git-hub.example-co.com:owner/repo.git',
+    'https://192.168.1.10/owner/repo.git',
+    'ssh://git@github.com:22/owner/repo.git',
+  ])('still accepts %s', (input) => {
+    expect(parse(input)).not.toBeNull()
+  })
+})
+
+// `Open on GitHub` hands this URL to a real browser. The host is a hostname by the parse, so a `?`
+// can no longer redirect it — but unencoded it would still name a different page than the repository.
+describe('toWebURL', () => {
+  it('encodes an owner or repo holding a character that would otherwise start a query', () => {
+    expect(toWebURL({ host: 'github.com', owner: 'ow?ner', repo: 'repo' })).toBe('https://github.com/ow%3Fner/repo')
+    expect(toWebURL({ host: 'github.com', owner: 'owner', repo: 're#po' })).toBe('https://github.com/owner/re%23po')
+  })
+
+  // The positive control: an ordinary name passes through unchanged, so the line above is encoding
+  // the character and not mangling every URL.
+  it('leaves an ordinary owner and repo untouched', () => {
+    expect(toWebURL({ host: 'github.com', owner: 'automattic', repo: 'steward' })).toBe(
+      'https://github.com/automattic/steward',
+    )
+  })
+})

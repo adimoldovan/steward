@@ -70,6 +70,7 @@ function stubApi(workspaces: Workspace[]): StewardXApi {
     workspaces: {
       read: () => harness.read(),
       gitRepos: () => Promise.resolve([]),
+      logos: () => Promise.resolve({}),
       branches: () => Promise.resolve({}),
       onBranchesChanged: () => () => {},
       pullRequests: () => Promise.resolve({}),

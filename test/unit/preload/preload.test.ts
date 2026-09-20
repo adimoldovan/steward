@@ -81,6 +81,7 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['dialog.chooseTextFile', 'dialog:chooseTextFile', () => api.dialog.chooseTextFile()],
   ['workspaces.read', 'workspaces:read', () => api.workspaces.read()],
   ['workspaces.gitRepos', 'workspaces:gitRepos', () => api.workspaces.gitRepos()],
+  ['workspaces.logos', 'workspaces:logos', () => api.workspaces.logos()],
   ['workspaces.branches', 'workspaces:branches', () => api.workspaces.branches()],
   ['workspaces.pullRequests', 'workspaces:pullRequests', () => api.workspaces.pullRequests()],
   ['workspaces.ciPolls', 'workspaces:ciPolls', () => api.workspaces.ciPolls()],

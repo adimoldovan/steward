@@ -9,9 +9,11 @@
          bridge rather than as a file:// src. Measured, not guessed: an <img> needs img-src, and
          Chromium's PDF viewer needs both object-src (the plugin's own data) and frame-src (the
          viewer is a subframe). Missing either one fails as a blank pane. -->
-    <!-- https: and stewardx-markdown: in img-src are for the markdown preview's badges and workspace
-         images. Its srcdoc frame inherits this policy on top of its own, so an image must pass both;
-         the frame's own policy has no 'self', data: or blob:. -->
+    <!-- https: in img-src has two users: the markdown preview's badges, and the sidebar rail's
+         workspace logos (an owner avatar on the host named by the workspace's own git remote).
+         stewardx-markdown: is the preview's workspace images. The preview's srcdoc frame inherits
+         this policy on top of its own, so an image must pass both; the frame's own policy has no
+         'self', data: or blob:. -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https: stewardx-markdown:; object-src blob:; frame-src blob:;" />
     <title>StewardX</title>
     <link rel="stylesheet" href="./main.css" />

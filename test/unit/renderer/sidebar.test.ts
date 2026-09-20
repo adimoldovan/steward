@@ -10,6 +10,7 @@ import { loginHostKey, type CIPollMap, type ViewerLoginMap, type WorktreeCIPoll 
 import type { PullRequestMap, WorktreePullRequest } from '../../../src/shared/worktreePullRequest.ts'
 import type { ExistingWorktreesResult } from '../../../src/shared/gitWorktree.ts'
 import type { NewWorktreeSource, WorktreeFlowsState } from '../../../src/shared/worktreeFlows.ts'
+import { until } from '../helpers/wait.ts'
 import { NAMES } from '../../../src/shared/worktreeName.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { StewardXApi } from '../../../src/preload/preload.ts'
@@ -117,6 +118,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
 function stubApi(overrides: {
   read?: () => Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>
   gitRepos?: () => Promise<string[]>
+  logos?: () => Promise<Record<string, string>>
   branches?: () => Promise<BranchMap>
   collapsedGroups?: () => Promise<string[]>
   foldedWorktrees?: () => Promise<string[]>
@@ -149,6 +151,7 @@ function stubApi(overrides: {
     workspaces: {
       read: overrides.read ?? (() => Promise.resolve({ ok: true, workspaces: [] })),
       gitRepos: overrides.gitRepos ?? (() => Promise.resolve([])),
+      logos: overrides.logos ?? (() => Promise.resolve({})),
       branches: overrides.branches ?? (() => Promise.resolve({})),
       onBranchesChanged: () => () => {},
       pullRequests: () => Promise.resolve({}),
@@ -1455,6 +1458,7 @@ describe('the sidebar "+" (worktree creation)', () => {
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: fixture }),
         gitRepos: () => Promise.resolve(['a']),
+        logos: () => Promise.resolve({}),
       }),
     )
     const isGit = newSidebar()
@@ -1645,6 +1649,7 @@ describe('the sidebar "+" (worktree creation)', () => {
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: fixture }),
         gitRepos: () => Promise.resolve(['a']),
+        logos: () => Promise.resolve({}),
       }),
     )
     const repo = newSidebar()
@@ -1670,6 +1675,7 @@ describe('the sidebar "+" (worktree creation)', () => {
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: fixture }),
         gitRepos: () => Promise.resolve(['a']),
+        logos: () => Promise.resolve({}),
         worktrees: { existing },
       }),
     )
@@ -1702,6 +1708,7 @@ describe('the sidebar "+" (worktree creation)', () => {
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: fixture }),
         gitRepos: () => Promise.resolve(['a']),
+        logos: () => Promise.resolve({}),
         worktrees: { existing },
       }),
     )
@@ -2444,6 +2451,100 @@ describe('the worktree row pull request', () => {
     await tick()
 
     expect(worktreeRowEl(sidebar).querySelector('.sidebar-pr-recheck-spinner')).toBeNull()
+    sidebar.dispose()
+    document.body.replaceChildren()
+  })
+})
+
+/**
+ * The rail logo's one hard rule. `readWorkspaceLogos` stats and runs `git` per workspace, and an
+ * untimed `stat` on a dead mount never settles — the hang `configStoreGitRepoHang.test.ts` pins.
+ * Awaited in `load()`, it left the sidebar with no rows at all, and no rejection for a `catch` to
+ * see, so only a never-settling stub can prove the read is off the render path.
+ */
+describe('the rail logo read', () => {
+  it('does not gate the first render when it never settles', async () => {
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a', name: 'steward' })] }),
+        logos: () => new Promise<Record<string, string>>(() => {}),
+      }),
+    )
+    const sidebar = newSidebar()
+    await sidebar.ready
+    expect(sidebar.el.querySelectorAll('.sidebar-row--workspace')).toHaveLength(1)
+    sidebar.dispose()
+    document.body.replaceChildren()
+  })
+
+  // The positive control for the test above: an answer that *does* land repaints the row with it.
+  it('repaints the row once the answer lands', async () => {
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a', name: 'steward' })] }),
+        logos: () => Promise.resolve({ a: 'https://github.com/automattic.png' }),
+      }),
+    )
+    const sidebar = newSidebar()
+    await sidebar.ready
+    await until(() => sidebar.el.querySelector('.sidebar-logo') !== null)
+    expect(sidebar.el.querySelector('.sidebar-logo')?.getAttribute('src')).toContain('automattic.png')
+    sidebar.dispose()
+    document.body.replaceChildren()
+  })
+
+  /**
+   * One worktree-creation write starts two loads — `onChanged`, and `selectFromMain`'s own `load()` —
+   * and the older `logos()` call can resolve last. Without the generation guard it overwrote the
+   * newer map, leaving a just-added workspace on its initial until the next config write. The two
+   * answers are released in reverse order here, which is the only way to see it.
+   */
+  it('ignores an answer from a load that a newer one has replaced', async () => {
+    const releases: Array<(logos: Record<string, string>) => void> = []
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a', name: 'steward' })] }),
+        logos: () => new Promise<Record<string, string>>((resolve) => releases.push(resolve)),
+        onChanged: (cb) => {
+          changedListener = cb
+          return () => {
+            changedListener = undefined
+          }
+        },
+      }),
+    )
+    let changedListener: (() => void) | undefined
+    const sidebar = newSidebar()
+    await sidebar.ready
+
+    changedListener?.()
+    await until(() => releases.length === 2)
+    releases[1]!({ a: 'https://github.com/newer.png' })
+    await until(() => sidebar.el.querySelector('.sidebar-logo') !== null)
+
+    releases[0]!({ a: 'https://github.com/stale.png' })
+    await tick()
+    expect(sidebar.el.querySelector('.sidebar-logo')?.getAttribute('src')).toContain('newer.png')
+    sidebar.dispose()
+    document.body.replaceChildren()
+  })
+
+  // A read that rejects is decoration failing, not the config failing: initials stay, no banner.
+  it('keeps the initials and raises no banner when the read rejects', async () => {
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a', name: 'steward' })] }),
+        logos: () => Promise.reject(new Error('no git')),
+      }),
+    )
+    const sidebar = newSidebar()
+    await sidebar.ready
+    expect(sidebar.el.querySelector('.sidebar-banner')).toBeNull()
+    expect(sidebar.el.querySelector('.sidebar-row--workspace')?.getAttribute('data-initial')).toBe('S')
     sidebar.dispose()
     document.body.replaceChildren()
   })
