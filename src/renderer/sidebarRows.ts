@@ -65,11 +65,11 @@ const deadLogoURLs = new Set<string>()
 window.addEventListener('online', () => deadLogoURLs.clear())
 
 /**
- * The rail's logo: the workspace's GitHub owner avatar, drawn in place of the `data-initial` letter
- * that `sidebar.css` renders when no image is there. A failed load — offline, a 404 from a host that
- * serves no avatar, a remote that isn't GitHub at all — removes the element, and the `:has()` rule
- * hands the row back its letter with no state to keep in sync. `null` for a workspace with no
- * remote, so nothing is requested.
+ * The workspace's GitHub owner avatar, drawn in place of the `data-initial` letter that
+ * `sidebar.css` renders when no image is there. One box in both sidebar states. A failed load —
+ * offline, a 404 from a host that serves no avatar, a remote that isn't GitHub at all — removes the
+ * element, and the `:has()` rule hands the row back its letter with no state to keep in sync. `null`
+ * for a workspace with no remote, so nothing is requested.
  *
  * `referrerpolicy` because the avatar's host has no business knowing where the request came from,
  * and `alt=""` because the row's name and `title` already say which workspace this is — a logo is
@@ -198,7 +198,7 @@ export interface WorkspaceRowOptions {
   isCreatingWorktree: boolean
   /** This workspace's auto-pull state, or `null` for nothing to show. */
   autoPullStatus: AutoPullStatus | null
-  /** This workspace's GitHub owner avatar URL, or `null` for none — the rail shows the initial then. */
+  /** This workspace's GitHub owner avatar URL, or `null` for none — the row shows the initial then. */
   logoURL: string | null
   /** Whether this workspace's worktree rows are folded away. How many there are, and whether a
    *  hidden one is ringing the bell, come off the item — one source for each. */
@@ -214,7 +214,8 @@ export function workspaceRow(
     'div',
     {
       class: `sidebar-row sidebar-row--workspace${options.selected ? ' sidebar-row--selected' : ''}`,
-      // What the collapsed rail shows in place of the name; a worktree shows its icon instead.
+      // The letter the box falls back to when there is no logo, in both sidebar states. A worktree
+      // has no box: it shows its own icon in the rail and nothing in the expanded sidebar.
       'data-initial': [...item.workspace.name.trim()].at(0)?.toUpperCase() ?? '•',
       title: item.workspace.name,
       draggable: options.draggable,
@@ -225,17 +226,23 @@ export function workspaceRow(
       onContextmenu: onlyMouse(options.onContextMenu),
     },
     workspaceLogo(options.logoURL),
+    // The name and the path share one left edge, and the logo hangs to the left of both — so they
+    // are one column beside it rather than two rows of the row itself.
     h(
       'div',
-      { class: 'sidebar-row__main' },
-      foldControl(item, options),
-      h('span', { class: `sidebar-name name-${options.style}` }, item.workspace.name),
-      autoPullBadge(options.autoPullStatus),
-      workStatusBadge(item.workspace.workStatus),
-      options.isGitRepo ? h('i', { class: 'codicon codicon-source-control sidebar-git-badge' }) : null,
-      addWorktreeControl(options.isGitRepo, options.onAddWorktree, options.isCreatingWorktree),
+      { class: 'sidebar-row__text' },
+      h(
+        'div',
+        { class: 'sidebar-row__main' },
+        foldControl(item, options),
+        h('span', { class: `sidebar-name name-${options.style}` }, item.workspace.name),
+        autoPullBadge(options.autoPullStatus),
+        workStatusBadge(item.workspace.workStatus),
+        options.isGitRepo ? h('i', { class: 'codicon codicon-source-control sidebar-git-badge' }) : null,
+        addWorktreeControl(options.isGitRepo, options.onAddWorktree, options.isCreatingWorktree),
+      ),
+      h('div', { class: 'sidebar-path' }, item.workspace.displayPath ?? item.workspace.path),
     ),
-    h('div', { class: 'sidebar-path' }, item.workspace.displayPath ?? item.workspace.path),
   )
   return basicView(el)
 }

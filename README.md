@@ -69,22 +69,27 @@ echoes the new value to the renderer, which is the only place the collapse is ap
 button and the menu can never disagree. The width is remembered separately, so a sidebar that comes
 back comes back the size it was. Proved end to end in `test/e2e/sidebarCollapse.spec.ts`.
 
-Collapsed, each top-level workspace shows its **owner logo** — the avatar of the owner in its `origin`
-remote, fetched from that remote's own host (`https://<host>/<owner>.png`), so a GitHub Enterprise
-workspace gets its own server's picture. The initial is the fallback, not the default: a workspace with
-no repository, no recognisable remote, or a host that serves no such path shows the upper-cased first
-letter of its name exactly as before, and a failed image load removes the element so the letter comes
-back with no state to keep in sync. The renderer also remembers the URLs that failed, since a 404 is not
-served from the memory cache the way a 200 is and a row is rebuilt often — until the network comes back,
-which clears that memory and lets the next rebuild try again. Worktrees are skipped — the rail already
-shows them an icon of their own.
+Each top-level workspace carries an **owner logo**: the avatar of the owner in its `origin` remote,
+fetched from that remote's own host (`https://<host>/<owner>.png`), so a GitHub Enterprise workspace
+gets its own server's picture. It is one 22px box in both sidebar states — beside the name in the rail,
+and left of both the name and the path when the sidebar is open, so the two text lines share one left
+edge and the logo hangs to the left of them. A worktree's text lines up under its parent's name rather
+than under its parent's logo. Worktrees have no box of their own: the rail already shows them an icon.
 
-The **image is requested whether or not the rail is showing**: outside the rail it is a `display: none`
-image, which Chromium loads anyway. So one request per top-level git workspace goes out shortly after
-launch, to a host taken from a `.git/config` the user did not necessarily write. Two things bound that. `parse` in `shared/githubRemoteURL.ts` refuses any host that
-is not a plain hostname, so a remote cannot smuggle a `?`, `#` or `\` in and redirect the request
-somewhere of its choosing — the same guard protects `Open on GitHub`, which hands its URL to a real
-browser. And the request carries `referrerpolicy="no-referrer"`.
+The initial fills that box when there is no logo, so the column of names stays aligned whether or not a
+workspace is a repository. A workspace with no repository, no recognisable remote, or a host that serves
+no such path shows the upper-cased first letter of its name. A failed image load removes the element,
+and `:has(.sidebar-logo)` hands the letter back, so there is no state to keep in sync. The renderer also
+remembers the URLs that failed, since a 404 is not served from the memory cache the way a 200 is and a
+row is rebuilt often — until the network comes back, which clears that memory and lets the next rebuild
+try again.
+
+One request per top-level git workspace goes out shortly after launch, to a host taken from a
+`.git/config` the user did not necessarily write. Two things bound that. `parse` in
+`shared/githubRemoteURL.ts` refuses any host that is not a plain hostname, so a remote cannot smuggle a
+`?`, `#` or `\` in and redirect the request somewhere of its choosing — the same guard protects
+`Open on GitHub`, which hands its URL to a real browser. And the request carries
+`referrerpolicy="no-referrer"`.
 
 For a **remote (OrbStack) workspace** this one request is the exception to "everything that executes runs
 in the VM": the remote is read Mac-side, like the branch and PR panes, and the image is fetched Mac-side

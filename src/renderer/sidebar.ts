@@ -92,7 +92,7 @@ export class SidebarView implements View {
   private bannerEl: HTMLElement | null = null
   private workspaces: Workspace[] = []
   private gitRepoIDs: ReadonlySet<string> = EMPTY_SET
-  /** `id -> avatar URL` for the rail's logos. A workspace missing here shows its initial instead. */
+  /** `id -> avatar URL` for the row logos. A workspace missing here shows its initial instead. */
   private logos: Record<string, string> = {}
   /** Owned outright, unlike `gitRepoIDs`: nothing else in the renderer reads a worktree's branch yet. */
   private readonly branchStore = new BranchStore()

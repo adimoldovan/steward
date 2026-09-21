@@ -106,38 +106,11 @@
   padding: 6px 0;
 }
 
-.app-layout--sidebar-collapsed .sidebar-row--workspace::before {
-  content: attr(data-initial);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-/* The initial is the fallback, not the default: a row whose logo loaded drops it. `:has()` rather
-   than a class, so the `onError` that removes a broken image hands the letter back with no state to
-   keep in sync. The image is in every workspace row; only the rail shows it, which is why the row
-   carries the letter as an attribute either way. */
-.app-layout--sidebar-collapsed .sidebar-row--workspace:has(.sidebar-logo)::before {
-  content: none;
-}
-
-.sidebar-logo {
-  display: none;
-}
-
-.app-layout--sidebar-collapsed .sidebar-logo {
-  display: block;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-sm);
-  /* A transparent avatar would otherwise sit on the row's own fill and lose its edges. */
-  background: var(--bg-elevated);
-  object-fit: cover;
-}
-
 .app-layout--sidebar-collapsed .sidebar-row__main {
   gap: 0;
 }
 
+.app-layout--sidebar-collapsed .sidebar-row__text,
 .app-layout--sidebar-collapsed .sidebar-name,
 .app-layout--sidebar-collapsed .sidebar-path,
 .app-layout--sidebar-collapsed .sidebar-row__label,
@@ -257,16 +230,62 @@
   color: inherit;
 }
 
-.sidebar-row--workspace,
-.sidebar-row--worktree {
-  flex-direction: column;
-  align-items: stretch;
+/* A workspace row is the logo box and a column of text beside it, so the name and the path share one
+   left edge and the logo hangs left of both. A worktree row has no box and stays a plain column. */
+.sidebar-row--workspace {
   min-height: 36px;
   padding: 6px 10px;
 }
 
 .sidebar-row--worktree {
-  padding-left: 26px;
+  flex-direction: column;
+  align-items: stretch;
+  min-height: 36px;
+  padding: 6px 10px;
+  /* The workspace text edge: 10px of padding, the 22px box, and the row's 8px gap. A worktree's own
+     text lines up under its parent's name rather than under its parent's logo. */
+  padding-left: 40px;
+}
+
+.sidebar-row__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  /* Without it a flex item refuses to shrink below its content, and both lines lose their ellipsis. */
+  min-width: 0;
+}
+
+/* One box, one size, in both sidebar states: the owner logo, or the workspace initial when there is
+   none. `:has()` rather than a class, so the `onError` that removes a broken image hands the letter
+   back with no state to keep in sync. */
+.sidebar-row--workspace::before {
+  content: attr(data-initial);
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.sidebar-row--workspace:has(.sidebar-logo)::before {
+  content: none;
+}
+
+.sidebar-logo {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  /* A transparent avatar would otherwise sit on the row's own fill and lose its edges. */
+  background: var(--bg-elevated);
+  object-fit: cover;
 }
 
 .sidebar-row__main {

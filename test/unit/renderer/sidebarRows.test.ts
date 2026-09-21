@@ -806,6 +806,22 @@ describe('the rail logo', () => {
     expect(workspaceRow(item, { ...options, logoURL }).el.querySelector('.sidebar-logo')).not.toBeNull()
   })
 
+  // The logo hangs left of both text lines, so the name and the path have to be one column beside
+  // it. Flattened back into the row, the logo would stack above the name instead.
+  it('puts the name and the path in one column beside the logo', () => {
+    const row = workspaceRow(item, { ...options, logoURL: 'https://github.com/one-column.png' })
+    const text = row.el.querySelector('.sidebar-row__text')
+
+    // Asserted before it is read, not with `?.`: an optional chain off a missing element yields
+    // `undefined`, and `expect(undefined).not.toBeNull()` passes — the renamed-class mutation of
+    // this very test went green that way.
+    expect(text).not.toBeNull()
+    expect(text!.querySelector('.sidebar-row__main')).not.toBeNull()
+    expect(text!.querySelector('.sidebar-path')).not.toBeNull()
+    // A sibling of that column, not inside it: inside, it would sit on the name line alone.
+    expect(row.el.querySelector('.sidebar-logo')!.parentElement).toBe(row.el)
+  })
+
   it('keeps the avatar host out of the referrer', () => {
     const row = workspaceRow(item, { ...options, logoURL: 'https://github.com/automattic.png' })
     expect(row.el.querySelector('.sidebar-logo')?.getAttribute('referrerpolicy')).toBe('no-referrer')

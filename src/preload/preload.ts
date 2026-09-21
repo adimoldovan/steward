@@ -66,7 +66,8 @@ const api = {
     read: (): Promise<ReadResult> => ipcRenderer.invoke('workspaces:read'),
     gitRepos: (): Promise<string[]> => ipcRenderer.invoke('workspaces:gitRepos'),
     /** `id -> avatar URL` for the top-level workspaces whose `origin` names an owner — the
-     *  collapsed rail's logo. A workspace with no such remote is absent, and shows its initial. */
+     *  sidebar's logo, in both states. A workspace with no such remote is absent, and shows its
+     *  initial. */
     logos: (): Promise<Record<string, string>> => ipcRenderer.invoke('workspaces:logos'),
     /** The worktree branch cache's current `id -> branch` map — every live git worktree, none
      *  of it read inline per render. */

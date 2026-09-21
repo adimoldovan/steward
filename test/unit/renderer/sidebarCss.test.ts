@@ -69,6 +69,16 @@ function ruleBlock(selector: string): string {
   return blocks[0]!
 }
 
+/** Every collapsed-rail selector the file hides, however the rule that hides it is spelled: a lookup
+    for one spelling passes while a comma-joined or separate rule hides the same box. Module scope,
+    because the logo box's rules are asserted against it too and they are not rail-scoped. */
+const hiddenInRail = (): string[] =>
+  [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]*)\{([^}]*)\}/g)]
+    .filter(([, , body]) => /display:\s*none/.test(body!))
+    .flatMap(([, selectors]) => selectors!.split(','))
+    .map((one) => one.trim())
+    .filter((one) => one.includes('--sidebar-collapsed'))
+
 describe('sidebar.css worktree creation classes', () => {
   it('styles the "+" button', () => {
     expect(css).toContain('.sidebar-add-worktree {')
@@ -150,15 +160,6 @@ describe('sidebar.css collapsed layout', () => {
   const start = css.indexOf('.app-layout--sidebar-collapsed {')
   const block = css.slice(start, css.indexOf('}', start) + 1)
 
-  /** Every collapsed-rail selector the file hides, however the rule that hides it is spelled: a
-      lookup for one spelling passes while a comma-joined or separate rule hides the same box. */
-  const hiddenInRail = (): string[] =>
-    [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]*)\{([^}]*)\}/g)]
-      .filter(([, , body]) => /display:\s*none/.test(body!))
-      .flatMap(([, selectors]) => selectors!.split(','))
-      .map((one) => one.trim())
-      .filter((one) => one.includes('--sidebar-collapsed'))
-
   it('keeps three tracks, with a rail in the first', () => {
     expect(start).toBeGreaterThan(-1)
     expect(block).toMatch(/grid-template-columns:\s*\d+px 0 minmax\(0, 1fr\)/)
@@ -172,14 +173,48 @@ describe('sidebar.css collapsed layout', () => {
     expect(hidden).toEqual([])
   })
 
-  it('shows a workspace initial and hides the text the rail has no room for', () => {
-    const before = css.indexOf('.app-layout--sidebar-collapsed .sidebar-row--workspace::before')
-    expect(before).toBeGreaterThan(-1)
-    expect(css.slice(before, css.indexOf('}', before) + 1)).toContain('content: attr(data-initial)')
-
+  it('hides the text the rail has no room for', () => {
     const hides = css.indexOf('.app-layout--sidebar-collapsed .sidebar-name')
     expect(hides).toBeGreaterThan(-1)
     expect(css.slice(hides, css.indexOf('}', hides) + 1)).toContain('display: none')
+  })
+
+  // The text column is one box in the markup, so the rail has to hide it by name. Hiding only the
+  // name and the path leaves it behind as a `flex: 1` item, which eats the row and pushes the logo
+  // off the centre the rail sets.
+  it('hides the workspace row\'s text column, not only the lines inside it', () => {
+    expect(hiddenInRail()).toContain('.app-layout--sidebar-collapsed .sidebar-row__text')
+  })
+})
+
+/**
+ * The owner logo and the initial it falls back to are one 22px box, shown in both sidebar states —
+ * so neither rule may be scoped to the rail. They were, while the logo was a rail-only mark.
+ */
+describe('sidebar.css workspace logo box', () => {
+  it('shows the initial in both sidebar states, not only in the rail', () => {
+    expect(ruleBlock('.sidebar-row--workspace::before')).toContain('content: attr(data-initial)')
+    expect(css).not.toContain('--sidebar-collapsed .sidebar-row--workspace::before')
+  })
+
+  it('drops the initial for a row whose logo loaded, in both states', () => {
+    expect(ruleBlock('.sidebar-row--workspace:has(.sidebar-logo)::before')).toContain('content: none')
+    expect(css).not.toContain('--sidebar-collapsed .sidebar-row--workspace:has')
+  })
+
+  // MUTATION: a `display: none` base rule with a rail-only `display: block` is what made the logo
+  // rail-only. Nothing else in the file may hide it either.
+  it('never hides the logo itself', () => {
+    expect(hiddenInRail().some((one) => one.endsWith('.sidebar-logo'))).toBe(false)
+    expect(ruleBlock('.sidebar-logo')).not.toContain('display: none')
+  })
+
+  it('gives the logo and the initial the same box', () => {
+    for (const selector of ['.sidebar-logo', '.sidebar-row--workspace::before']) {
+      expect(ruleBlock(selector)).toContain('width: 22px')
+      expect(ruleBlock(selector)).toContain('height: 22px')
+      expect(ruleBlock(selector)).toContain('border-radius: var(--radius-sm)')
+    }
   })
 
   // The banner is the only surface a broken `workspaces.json` ever reaches, so a rail that hides it

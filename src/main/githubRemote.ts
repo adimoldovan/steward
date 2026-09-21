@@ -37,8 +37,8 @@ export async function repoURL(root: string): Promise<string | null> {
 
 /**
  * `workspace id -> avatar URL` for every top-level workspace whose `origin` names an owner — what
- * the collapsed rail draws in place of the initial. Worktrees are skipped: the rail already shows
- * them an icon of their own, and they share their parent's remote anyway.
+ * the sidebar draws in place of the initial, in both of its states. Worktrees are skipped: the rail
+ * already shows them an icon of their own, and they share their parent's remote anyway.
  *
  * The URL is built from the remote's *own* host, so a GitHub Enterprise workspace gets its own
  * server's avatar rather than github.com's. A host that serves no such path (a GitLab remote) 404s
@@ -55,7 +55,7 @@ export async function readWorkspaceLogos(): Promise<Record<string, string>> {
   const home = homedir()
   // `rootWorkspaces`, not `parentID === null`, so this agrees with the rows the sidebar actually
   // draws: a workspace whose `parentID` names nothing is a root there, and would otherwise be the
-  // one rail row that never got a logo.
+  // one row that never got a logo.
   const candidates = rootWorkspaces(read.workspaces)
     .filter((workspace) => !isArchived(workspace) && repos.has(workspace.id))
     .map((workspace) => ({ id: workspace.id, root: expandTilde(workspace.path, home) }))
@@ -73,7 +73,7 @@ export async function readWorkspaceLogos(): Promise<Record<string, string>> {
  * Memoised by path, because `config:changed` fires on every `workspaces.json` write — a rename, a
  * reorder, a group change, a worktree added — and re-spawning `git` for every workspace on each one
  * buys nothing: a remote essentially never changes. The cache is never invalidated, which is exactly
- * the refresh policy the rail's logo already has: a new remote appears at the next app start.
+ * the refresh policy the logo already has: a new remote appears at the next app start.
  */
 const avatarURLs = new Map<string, string | null>()
 
