@@ -49,6 +49,31 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
   }
 }
 
+// Typed as every field but the ones a worktree owns, so a new setting fails the typecheck here
+// until it is listed — and then fails the snapshot tests until the builders copy it.
+type Settings = Omit<
+  Workspace,
+  'id' | 'name' | 'path' | 'parentID' | 'group' | 'archivedAt' | 'plainWorktree' | 'workStatus' | 'displayPath'
+>
+
+const EVERY_SETTING: Settings = {
+  claudeCommand: 'sv claude',
+  remoteCommand: 'orb -m dev',
+  ghCommand: ' ghe ',
+  browserURL: ' localhost:3000 ',
+  commands: [{ name: 'Test', command: 'npm test', shortcut: null }],
+  autoPullOnActivate: false,
+  issuesEnabled: false,
+  issueSource: 'fizzy',
+  fizzyBoardID: 'board-1',
+  pullRequestsEnabled: false,
+  pullRequestsFilter: 'mine',
+}
+
+function pickSettings(w: Workspace): Settings {
+  return Object.fromEntries(Object.keys(EVERY_SETTING).map((key) => [key, w[key as keyof Settings]])) as Settings
+}
+
 describe('resolvedGroup', () => {
   // TestBlankNamesAreUngroupedAndNamesMatchTrimmed
   it('trims surrounding whitespace', () => {
@@ -348,7 +373,7 @@ describe('forWorktree', () => {
   const home = '/Users/adi'
 
   it('stores the path tilde-abbreviated, links parentID, and is not a plain worktree', () => {
-    const w = forWorktree('id-1', 'fix-bug', '/Users/adi/code/steward-worktrees/fix-bug', home, 'repo-id')
+    const w = forWorktree('id-1', 'fix-bug', '/Users/adi/code/steward-worktrees/fix-bug', home, workspace({ id: 'repo-id' }))
     expect(w.id).toBe('id-1')
     expect(w.name).toBe('fix-bug')
     expect(w.path).toBe('~/code/steward-worktrees/fix-bug')
@@ -356,30 +381,22 @@ describe('forWorktree', () => {
     expect(w.plainWorktree).toBe(false)
   })
 
-  it('copies a null parent commands list as null, not []', () => {
-    expect(forWorktree('id-1', 'fix-bug', '/x', home, 'repo-id', null).commands).toBeNull()
+  // MUTATION: `commands ?? []` anywhere on this path would flatten a null list into [] — both
+  // decode back to no buttons, but they are different on disk.
+  it('copies the commands list verbatim, null vs [] preserved', () => {
+    expect(forWorktree('id-1', 'fix-bug', '/x', home, workspace({ id: 'repo-id', commands: null })).commands).toBeNull()
+    expect(forWorktree('id-1', 'fix-bug', '/x', home, workspace({ id: 'repo-id', commands: [] })).commands).toEqual([])
   })
 
-  // MUTATION: `commands ?? []` anywhere on this path would flatten a present-but-empty list into
-  // null — both decode back to no buttons, but they are different on disk.
-  it('copies a present-but-empty parent commands list as [], not null', () => {
-    expect(forWorktree('id-1', 'fix-bug', '/x', home, 'repo-id', []).commands).toEqual([])
+  it("copies every one of the parent's settings verbatim", () => {
+    const w = forWorktree('id-1', 'fix-bug', '/x', home, workspace({ id: 'repo-id', ...EVERY_SETTING }))
+    expect(pickSettings(w)).toEqual(EVERY_SETTING)
   })
 
-  it("copies the parent's remoteCommand", () => {
-    expect(forWorktree('id-1', 'fix-bug', '/x', home, 'repo-id', null, 'orb -m dev').remoteCommand).toBe('orb -m dev')
-  })
-
-  it('leaves remoteCommand null when the parent has none', () => {
-    expect(forWorktree('id-1', 'fix-bug', '/x', home, 'repo-id').remoteCommand).toBeNull()
-  })
-
-  it("snapshots the parent's ghCommand verbatim", () => {
-    expect(forWorktree('id-1', 'fix-bug', '/x', home, 'repo-id', null, null, ' ghe ').ghCommand).toBe(' ghe ')
-  })
-
-  it('leaves ghCommand null when the parent has none', () => {
-    expect(forWorktree('id-1', 'fix-bug', '/x', home, 'repo-id').ghCommand).toBeNull()
+  it("does not copy the parent's group, archive date or work status", () => {
+    const parent = workspace({ id: 'repo-id', group: 'Work', archivedAt: 1, workStatus: 'waitingForCI' })
+    const w = forWorktree('id-1', 'fix-bug', '/x', home, parent)
+    expect([w.group, w.archivedAt, w.workStatus]).toEqual([null, null, null])
   })
 })
 
@@ -406,39 +423,33 @@ describe('resolvedBrowserURL', () => {
   })
 })
 
-describe('the browserURL snapshot', () => {
-  it("forWorktree copies the parent's browserURL verbatim", () => {
-    expect(forWorktree('id-1', 'fix-bug', '/x', '/Users/me', 'repo-id', null, null, null, ' localhost:3000 ').browserURL).toBe(' localhost:3000 ')
-    expect(forWorktree('id-1', 'fix-bug', '/x', '/Users/me', 'repo-id').browserURL).toBeNull()
-  })
-
-  it("forPlainWorktree copies the parent's browserURL verbatim", () => {
-    expect(forPlainWorktree('id-1', 'second', '~/p', 'parent-id', '', null, 'http://localhost:5173').browserURL).toBe('http://localhost:5173')
-    expect(forPlainWorktree('id-1', 'second', '~/p', 'parent-id').browserURL).toBeNull()
-  })
-})
-
 describe('forPlainWorktree', () => {
   it("shares the parent's stored path verbatim with no subpath", () => {
-    expect(forPlainWorktree('id-1', 'second', '~/projects/dashboard', 'parent-id').path).toBe('~/projects/dashboard')
+    expect(forPlainWorktree('id-1', 'second', workspace({ id: 'parent-id', path: '~/projects/dashboard' })).path).toBe('~/projects/dashboard')
   })
 
   it('roots the child at a subpath inside the parent when given one', () => {
-    expect(forPlainWorktree('id-1', 'second', '~/projects', 'parent-id', 'dashboard').path).toBe(
+    expect(forPlainWorktree('id-1', 'second', workspace({ id: 'parent-id', path: '~/projects' }), 'dashboard').path).toBe(
       '~/projects/dashboard',
     )
   })
 
-  it('is a plain worktree with no remoteCommand and no ghCommand', () => {
-    const w = forPlainWorktree('id-1', 'second', '~/projects', 'parent-id')
+  it("is a plain worktree that copies every setting but the parent's remoteCommand", () => {
+    const w = forPlainWorktree('id-1', 'second', workspace({ id: 'parent-id', ...EVERY_SETTING }))
     expect(w.plainWorktree).toBe(true)
-    expect(w.remoteCommand).toBeNull()
-    expect(w.ghCommand).toBeNull()
+    expect(w.parentID).toBe('parent-id')
+    expect(pickSettings(w)).toEqual({ ...EVERY_SETTING, remoteCommand: null })
+  })
+
+  it("does not copy the parent's group, archive date or work status", () => {
+    const parent = workspace({ id: 'parent-id', group: 'Work', archivedAt: 1, workStatus: 'waitingForCI' })
+    const w = forPlainWorktree('id-1', 'second', parent)
+    expect([w.group, w.archivedAt, w.workStatus]).toEqual([null, null, null])
   })
 
   it('copies commands verbatim, null vs [] preserved', () => {
-    expect(forPlainWorktree('id-1', 'second', '~/projects', 'parent-id', '', null).commands).toBeNull()
-    expect(forPlainWorktree('id-1', 'second', '~/projects', 'parent-id', '', []).commands).toEqual([])
+    expect(forPlainWorktree('id-1', 'second', workspace({ id: 'parent-id', commands: null })).commands).toBeNull()
+    expect(forPlainWorktree('id-1', 'second', workspace({ id: 'parent-id', commands: [] })).commands).toEqual([])
   })
 })
 

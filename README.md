@@ -163,6 +163,11 @@ changing the cwd, each pane is pinned to its **own** session id (`main/claudeSpa
   own conversation. Ordinary workspaces and git worktrees (each with a unique cwd) are untouched and
   keep using `claude --continue`.
 
+- Only a Claude command whose first word is `claude` is pinned. One that starts with a wrapper
+  (`sv claude`), or that already has `--continue`/`-c`, `--resume`/`-r` or `--session-id`, runs as
+  written. A new worktree copies its parent's settings, so a plain worktree of such a workspace is not
+  pinned either, and it can resume the parent's conversation.
+
 The hook is a single **inline `/bin/sh` pipeline** embedded directly in the settings file (Claude runs
 hook commands through a shell, so `$HOME`/`$STEWARDX_SPACE_ID`/pipes expand) — so the settings content is
 built in one place (`shared/claudeHook.ts`) with no generated script — the sidecar directory is the

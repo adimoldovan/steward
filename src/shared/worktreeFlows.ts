@@ -226,6 +226,17 @@ export function noRepositoryMessage(name: string, expandedPath: string): string 
 
 // MARK: - The flows
 
+/**
+ * The parent as the store holds it now. A flow reads `parent` before a `git worktree add` that can
+ * take seconds, so a settings save in that time must still reach the child it copies them into.
+ * `path` and `remoteCommand` stay as the flow read them: the folder checks and the VM bridge probe
+ * ran against those, and the child must not take a value nothing checked.
+ */
+function current(fresh: readonly Workspace[], parent: Workspace): Workspace {
+  const stored = fresh.find((w) => w.id === parent.id) ?? parent
+  return { ...stored, path: parent.path, remoteCommand: parent.remoteCommand }
+}
+
 /** Bound on `errorList`: a repeatedly failing purge target must not grow it forever. */
 const MAX_ERRORS = 20
 
@@ -514,17 +525,7 @@ export class WorktreeFlows {
             'Worktree sheet was open.'
           return null
         }
-        const child = forWorktree(
-          this.deps.newID(),
-          name,
-          worktree.path,
-          this.deps.home,
-          parent.id,
-          parent.commands,
-          parent.remoteCommand,
-          parent.ghCommand,
-          parent.browserURL,
-        )
+        const child = forWorktree(this.deps.newID(), name, worktree.path, this.deps.home, current(fresh, parent))
         decision.child = child
         return insertChild(fresh, child)
       })
@@ -635,15 +636,7 @@ export class WorktreeFlows {
         decision.reused = existing
         return unarchive(fresh, existing.id)
       }
-      const child = forPlainWorktree(
-        this.deps.newID(),
-        name,
-        parent.path,
-        parent.id,
-        relative,
-        parent.commands,
-        parent.browserURL,
-      )
+      const child = forPlainWorktree(this.deps.newID(), name, current(fresh, parent), relative)
       // 3. Seed the child's own space with a fresh session **before the add**, so its pane launches
       //    isolated from the first spawn rather than racing `ensureSpace` in the session provider.
       //    The store's `apply` runs synchronously, once, immediately before the write.
@@ -714,8 +707,8 @@ export class WorktreeFlows {
   }
 
   /**
-   * The shared creation tail: on success insert the nested workspace — with the parent's command,
-   * remote and `gh` snapshots — and select it. On a git failure the message goes to the error list.
+   * The shared creation tail: on success insert the nested workspace — with every setting copied from
+   * the parent — and select it. On a git failure the message goes to the error list.
    * If the worktree lands on disk but the list changed so it cannot be added, the user is told
    * **where it is and how to remove it** rather than being left with a directory the app silently
    * orphaned.
@@ -730,19 +723,13 @@ export class WorktreeFlows {
       this.report(result.message)
       return null
     }
-    const child = forWorktree(
-      this.deps.newID(),
-      name,
-      worktreePath,
-      this.deps.home,
-      parent.id,
-      parent.commands,
-      parent.remoteCommand,
-      parent.ghCommand,
-      parent.browserURL,
-    )
-    const outcome = await this.deps.store.mutate((fresh) => insertChild(fresh, child))
-    if (outcome !== 'written') {
+    const decision: { child: Workspace | null } = { child: null }
+    const outcome = await this.deps.store.mutate((fresh) => {
+      decision.child = forWorktree(this.deps.newID(), name, worktreePath, this.deps.home, current(fresh, parent))
+      return insertChild(fresh, decision.child)
+    })
+    const child: Workspace | null = decision.child
+    if (outcome !== 'written' || child === null) {
       this.report(
         `Created the worktree at ${worktreePath}, but couldn't add it to the sidebar ` +
           `(the workspace list changed). Remove it with:\ngit worktree remove ${worktreePath}`,

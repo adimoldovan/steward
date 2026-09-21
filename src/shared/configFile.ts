@@ -121,9 +121,10 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
 
   // A plain worktree shares its parent's folder, so it depends on Claude session pinning, and a
   // prefixed command drops the pin: the env var would be set on the Mac side of `orb`, and the
-  // session store it names lives in the VM. No creation path can make this pair — `forPlainWorktree`
-  // takes no `remoteCommand` — so it reaches here only by hand or by import, and refusing it says so
-  // rather than starting a fresh conversation on every spawn and reporting nothing.
+  // session store it names lives in the VM. No creation path can make this pair —
+  // `forPlainWorktree` forces `remoteCommand` to null — so it reaches here only by hand or by
+  // import, and refusing it says so rather than starting a fresh conversation on every spawn and
+  // reporting nothing.
   if (plainWorktree && remoteCommand !== null) {
     return fail(`"${id}" is a plain worktree with a "remoteCommand"`)
   }
