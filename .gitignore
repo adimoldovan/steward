@@ -5,3 +5,5 @@ node_modules/
 out/
 dist/
 test-results/
+
+.claude/settings.local.json
