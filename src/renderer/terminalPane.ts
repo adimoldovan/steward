@@ -47,6 +47,7 @@ export class TerminalPaneView implements View {
   private frame: number | null = null
   private exited = false
   private restarting = false
+  private replaying = 0
   private disposed = false
 
   constructor(
@@ -135,13 +136,41 @@ export class TerminalPaneView implements View {
       if (heldExit) this.markExited()
       return
     }
-    if (snapshot.buffered !== '') this.term.write(snapshot.buffered)
+    if (snapshot.buffered !== '') this.writeReplayed(snapshot.buffered)
+    // Not replayed: the held chunks came from the pty that is running now, so a query in them has a
+    // program waiting on the answer. The write buffer is FIFO, so this still lands after the replay.
     if (heldText !== '') this.term.write(heldText)
     // A pane whose pre-flight failed is not re-spawned by `open` while its sibling runs, so the restart
     // affordance has to be reachable from a pty that never existed, not only from one that died.
     if (!snapshot.alive || heldExit) this.markExited()
     // The replayed buffer can leave a full-screen program mid-repaint; SIGWINCH is what redraws it.
     this.fitNow()
+  }
+
+  /**
+   * xterm answers device queries (`ESC[c`, `ESC[5n`, `ESC[6n`, and the OSC colour ones) by writing
+   * the reply back as input. Replayed scrollback carries the queries a past session asked, and the
+   * program that asked is gone — so the reply lands in whatever line editor is running now, which
+   * is how `claude --continue` got typed as `1;2cclaude --continue`. Replies to live output are
+   * timely and go through; replies parsed out of a replay are dropped.
+   *
+   * The price is that a keystroke made while the replay parses is dropped too, since xterm offers
+   * no way to tell its own reply from a key. The window is the tens of milliseconds xterm takes
+   * over a snapshot, which is capped at 256 KB. Filtering by sequence instead would be a list of
+   * every query xterm can answer, and a query missing from it is this bug again.
+   */
+  private writeReplayed(data: string): void {
+    this.replaying += 1
+    try {
+      this.term.write(data, () => {
+        this.replaying -= 1
+      })
+    } catch (error) {
+      // A `write` that throws never runs its callback, and a counter left standing deadens the
+      // pane's input for good.
+      this.replaying -= 1
+      console.warn('Failed to replay a terminal buffer', error)
+    }
   }
 
   focus(): void {
@@ -153,6 +182,9 @@ export class TerminalPaneView implements View {
       if (data === '\r') void this.restart()
       return
     }
+    // Below the exit branch on purpose: no reply xterm makes is a bare CR, so a dead pane can
+    // still be restarted while its replay parses.
+    if (this.replaying > 0) return
     window.stewardx.terminals.write(this.key, data)
   }
 

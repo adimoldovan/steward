@@ -4,6 +4,15 @@ import { TerminalPaneView } from '../../../src/renderer/terminalPane.ts'
 import type { SessionKey } from '../../../src/shared/session.ts'
 import { sessionKey } from '../../../src/shared/session.ts'
 
+function termOf(pane: TerminalPaneView): Terminal {
+  return (pane as unknown as { term: Terminal }).term
+}
+
+/** xterm parses what it is written asynchronously; its own `write` callback is the only join. */
+function flushWrites(pane: TerminalPaneView): Promise<void> {
+  return new Promise((resolve) => termOf(pane).write('', resolve))
+}
+
 /**
  * The renderer half of the attach/detach pair: main forwards a key's output only while some view
  * is attached, so a pane that goes away without saying so keeps its workspace's stream flowing.
@@ -34,7 +43,9 @@ describe('TerminalPaneView', () => {
    */
   it('writes the held chunk whole, even where it repeats the snapshot tail', async () => {
     const key = sessionKey('a', 'claude')
-    const write = vi.spyOn(Terminal.prototype, 'write').mockImplementation(() => {})
+    const write = vi
+      .spyOn(Terminal.prototype, 'write')
+      .mockImplementation((_data: string | Uint8Array, done?: () => void) => done?.())
     let deliver: ((key: SessionKey, data: string) => void) | null = null
     const detach = vi.fn()
     Object.defineProperty(window, 'stewardx', {
@@ -59,6 +70,121 @@ describe('TerminalPaneView', () => {
     const pane = new TerminalPaneView(key)
     await pane.start()
     expect(write.mock.calls.map((call) => call[0])).toEqual(['line one\r\n', '\r\nline two\r\n'])
+    pane.dispose()
+  })
+
+  /**
+   * xterm replies to a device query by writing the answer back as input. A replayed buffer carries
+   * the queries a past session asked, so the answers would be typed into whatever is running now —
+   * which is how an auto-run `claude --continue` came out as `1;2cclaude --continue`. The positive
+   * control is the second half: a query in live output is still answered.
+   */
+  it('swallows the replies xterm makes to replayed device queries', async () => {
+    const key = sessionKey('a', 'claude')
+    const write = vi.fn()
+    const listeners: Array<(key: SessionKey, data: string) => void> = []
+    Object.defineProperty(window, 'stewardx', {
+      configurable: true,
+      value: {
+        terminals: {
+          detach: vi.fn(),
+          resize: vi.fn(),
+          write,
+          writeBinary: vi.fn(),
+          onData: (cb: (key: SessionKey, data: string) => void) => {
+            listeners.push(cb)
+            return () => {}
+          },
+          onExit: () => () => {},
+          attach: (): Promise<{ buffered: string; alive: boolean }> => {
+            // Held chunks come from the pty running now, so their queries still get answered.
+            for (const listener of listeners) listener(key, '\u001b[5n')
+            // DA, DSR and cursor position: the three a Claude Code session asks at startup.
+            return Promise.resolve({ buffered: '\u001b[c\u001b[5n\u001b[6n', alive: true })
+          },
+        },
+      },
+    })
+
+    const pane = new TerminalPaneView(key)
+    await pane.start()
+    await flushWrites(pane)
+    expect(write.mock.calls.map((call) => call[1])).toEqual(['\u001b[0n'])
+
+    for (const listener of listeners) listener(key, '\u001b[c')
+    await flushWrites(pane)
+    expect(write.mock.calls.map((call) => call[1])).toEqual(['\u001b[0n', '\u001b[?1;2c'])
+    pane.dispose()
+  })
+
+  /**
+   * `write` throws its own error past the watermark, and a throw skips the callback — so a counter
+   * raised outside the `try` would stay raised and deaden the pane's input for the rest of its life.
+   */
+  it('keeps taking input when the replay write throws', async () => {
+    const key = sessionKey('a', 'claude')
+    const write = vi.fn()
+    vi.spyOn(Terminal.prototype, 'write')
+      .mockImplementationOnce(() => {
+        throw new Error('write data discarded, use flow control to avoid losing data')
+      })
+      .mockImplementation((_data: string | Uint8Array, done?: () => void) => done?.())
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    Object.defineProperty(window, 'stewardx', {
+      configurable: true,
+      value: {
+        terminals: {
+          detach: vi.fn(),
+          resize: vi.fn(),
+          write,
+          writeBinary: vi.fn(),
+          onData: () => () => {},
+          onExit: () => () => {},
+          attach: (): Promise<{ buffered: string; alive: boolean }> =>
+            Promise.resolve({ buffered: 'line one\r\n', alive: true }),
+        },
+      },
+    })
+
+    const pane = new TerminalPaneView(key)
+    await pane.start()
+    termOf(pane).input('x')
+    expect(write).toHaveBeenCalledWith(key, 'x')
+    // Also pins which write threw: the replay's, rather than a later one the mock happened to catch.
+    expect(warn).toHaveBeenCalledWith('Failed to replay a terminal buffer', expect.any(Error))
+    pane.dispose()
+  })
+
+  /**
+   * The suppression sits below the exit branch, because no reply xterm makes is a bare CR: a pane
+   * whose pty died still restarts on ⏎ while its replay parses, which is the only affordance that
+   * pane has left.
+   */
+  it('still restarts on ⏎ while a replay is parsing', async () => {
+    const key = sessionKey('a', 'claude')
+    const restart = vi.fn(() => Promise.resolve(true))
+    Object.defineProperty(window, 'stewardx', {
+      configurable: true,
+      value: {
+        terminals: {
+          detach: vi.fn(),
+          resize: vi.fn(),
+          restart,
+          write: vi.fn(),
+          writeBinary: vi.fn(),
+          onData: () => () => {},
+          onExit: () => () => {},
+          attach: (): Promise<{ buffered: string; alive: boolean }> =>
+            Promise.resolve({ buffered: '\u001b[c', alive: false }),
+        },
+      },
+    })
+
+    const pane = new TerminalPaneView(key)
+    await pane.start()
+    termOf(pane).input('\r')
+    expect(restart).toHaveBeenCalledWith(key)
+    await flushWrites(pane)
     pane.dispose()
   })
 
