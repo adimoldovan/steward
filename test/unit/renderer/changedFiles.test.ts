@@ -54,7 +54,7 @@ function file(overrides: Partial<GitFileStatus> = {}): GitFileStatus {
 
 let changedHandlers: Set<(workspaceID: string, signal: WatchSignal) => void>
 
-function fireChanged(workspaceID: string, signal: WatchSignal = { paths: null, treeChanged: false }): void {
+function fireChanged(workspaceID: string, signal: WatchSignal = { paths: null, treeChanged: false, statusChanged: true }): void {
   for (const handler of [...changedHandlers]) handler(workspaceID, signal)
 }
 
@@ -139,6 +139,7 @@ function stubApi(stubs: Stubs): StewardXApi {
     },
     menu: { on: () => () => {} },
     terminals: {
+      domRenderer: false,
       open: () => Promise.resolve(),
       attach: () => Promise.resolve({ buffered: '', alive: false }),
       detach: () => {},
@@ -970,6 +971,25 @@ describe('refresh', () => {
     fireChanged('other-workspace')
     await vi.advanceTimersByTimeAsync(150)
     expect(stubs.calls).toEqual(['a'])
+
+    view.dispose()
+  })
+
+  it('does not read status for a batch that cannot change it, and does for the next one that can', async () => {
+    vi.useFakeTimers()
+    const stubs = makeStubs(() => Promise.resolve(status()))
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace({ id: 'a' }))
+    await vi.advanceTimersByTimeAsync(0)
+
+    fireChanged('a', { paths: ['/root/node_modules/x.js'], treeChanged: false, statusChanged: false })
+    await vi.advanceTimersByTimeAsync(150)
+    expect(stubs.calls).toEqual(['a'])
+
+    fireChanged('a', { paths: ['/root/src/a.ts'], treeChanged: false, statusChanged: true })
+    await vi.advanceTimersByTimeAsync(150)
+    expect(stubs.calls).toEqual(['a', 'a'])
 
     view.dispose()
   })

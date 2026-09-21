@@ -10,13 +10,14 @@ builds a signed bundle and installs it to `/Applications`.
 The Swift app this replaced is tagged `steward-native-final`, on branch `steward-native`. Comments
 in the source cite `Steward/…swift` paths; they resolve there.
 
-## The shipped dependency budget: seven, and it stays seven
+## The shipped dependency budget: eight, and it stays eight
 
 | Package | Why nothing else will do |
 |---|---|
 | `monaco-editor` | The editor. One of the two reasons the rewrite happened |
 | `@xterm/xterm` | The terminal. The other reason |
 | `@xterm/addon-fit` | 2 KB. Measures the cell box for `cols`/`rows`. Hand-rolling it is twenty lines that are wrong on fractional pixels |
+| `@xterm/addon-webgl` | The renderer VS Code uses. xterm's DOM renderer rebuilds row elements on every redraw, and a Claude Code status line redraws many times a second, so each redraw cost a style, layout and paint pass. e2e runs set `STEWARDX_TERMINAL_RENDERER=dom`, because `paneText` reads the DOM rows |
 | `node-pty` | The pty. There is no other option on npm |
 | `@vscode/codicons` | A font and a stylesheet, no code. It **is** the VS Code icon set |
 | `markdown-it` | The parser VS Code uses. A hand-rolled CommonMark and GFM parser is a security surface for untrusted READMEs |

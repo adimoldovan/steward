@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { WatchSignal } from '../../../src/shared/fileSystem.ts'
 import {
+  affectsStatus,
   affectsTree,
   batchSignal,
   FileWatchers,
@@ -458,6 +459,28 @@ describe('isHighChurnGitInternal', () => {
   })
 })
 
+describe('affectsStatus', () => {
+  it('is false under a name a repository almost never commits', () => {
+    expect(affectsStatus('/work/project', 'node_modules/pkg/index.js')).toBe(false)
+    expect(affectsStatus('/work/project', 'a/b/.venv/lib/x.py')).toBe(false)
+  })
+
+  it('is true under a name the browser hides but a repository often tracks', () => {
+    expect(affectsStatus('/work/project', 'Pods/Manifest.lock')).toBe(true)
+    expect(affectsStatus('/work/project', 'target/out.class')).toBe(true)
+  })
+
+  it('is true inside .git, whose index, HEAD and refs are what status reads', () => {
+    expect(affectsStatus('/work/project', '.git/index')).toBe(true)
+    expect(affectsStatus('/work/project', '.git/refs/heads/main')).toBe(true)
+  })
+
+  it('is true for an ordinary file, and for a root that itself sits under a hidden name', () => {
+    expect(affectsStatus('/work/project', 'src/a.ts')).toBe(true)
+    expect(affectsStatus('/work/node_modules/project', 'src/a.ts')).toBe(true)
+  })
+})
+
 describe('affectsTree', () => {
   it('is false for every spelling of the root itself', () => {
     // FSEvents names the root outright; node names it by an empty, dotted or dot-dot-escaping
@@ -491,6 +514,7 @@ describe('batchSignal', () => {
     expect(batchSignal(root, ['src/a.ts', 'src/a.ts', 'b.txt'])).toEqual({
       paths: ['/work/project/src/a.ts', '/work/project/b.txt'],
       treeChanged: true,
+      statusChanged: true,
     })
   })
 
@@ -498,6 +522,7 @@ describe('batchSignal', () => {
     expect(batchSignal(root, ['.git/index'])).toEqual({
       paths: ['/work/project/.git/index'],
       treeChanged: false,
+      statusChanged: true,
     })
   })
 
@@ -512,6 +537,7 @@ describe('batchSignal', () => {
     expect(batchSignal(root, ['project', '.git/objects/ab/1'])).toEqual({
       paths: ['/work/project/project'],
       treeChanged: true,
+      statusChanged: true,
     })
   })
 
@@ -519,6 +545,7 @@ describe('batchSignal', () => {
     expect(batchSignal(root, ['.git/objects/ab/1', 'visible.txt'])).toEqual({
       paths: ['/work/project/visible.txt'],
       treeChanged: true,
+      statusChanged: true,
     })
   })
 
@@ -526,17 +553,30 @@ describe('batchSignal', () => {
     expect(batchSignal(root, ['.git/objects/ab/1', '.git/HEAD'])).toEqual({
       paths: ['/work/project/.git/HEAD'],
       treeChanged: false,
+      statusChanged: true,
     })
   })
 
+  it('reports no status change for a batch that only touches what the browser hides', () => {
+    expect(batchSignal(root, ['node_modules/pkg/index.js', 'sub/.venv/lib/x.py'])).toEqual({
+      paths: ['/work/project/node_modules/pkg/index.js', '/work/project/sub/.venv/lib/x.py'],
+      treeChanged: false,
+      statusChanged: false,
+    })
+  })
+
+  it('reports a status change when one path of the batch is outside the hidden names', () => {
+    expect(batchSignal(root, ['node_modules/pkg/index.js', 'src/a.ts'])?.statusChanged).toBe(true)
+  })
+
   it('gives up the path set for an unknown filename, because it can no longer be trusted', () => {
-    expect(batchSignal(root, [null])).toEqual({ paths: null, treeChanged: true })
-    expect(batchSignal(root, ['a.txt', null])).toEqual({ paths: null, treeChanged: true })
+    expect(batchSignal(root, [null])).toEqual({ paths: null, treeChanged: true, statusChanged: true })
+    expect(batchSignal(root, ['a.txt', null])).toEqual({ paths: null, treeChanged: true, statusChanged: true })
   })
 
   it('calls the tree changed for an unknown filename even beside nothing but ignored paths', () => {
     // Failing safe: one wasted re-list beats a browser showing a tree that is gone.
-    expect(batchSignal(root, ['.git/index', null])).toEqual({ paths: null, treeChanged: true })
+    expect(batchSignal(root, ['.git/index', null])).toEqual({ paths: null, treeChanged: true, statusChanged: true })
   })
 
   it('reports nothing for an empty batch', () => {
@@ -624,7 +664,7 @@ describe('FileWatchers lifetime', () => {
     started[0]!.emit('change', 'rename', null)
     await until(() => signals.length > 0)
 
-    expect(signals).toEqual([{ workspaceID: 'w1', signal: { paths: null, treeChanged: true } }])
+    expect(signals).toEqual([{ workspaceID: 'w1', signal: { paths: null, treeChanged: true, statusChanged: true } }])
   })
 })
 

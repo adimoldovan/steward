@@ -206,8 +206,8 @@ export class ChangedFilesView implements View {
     this.el.remove()
   }
 
-  private readonly onFilesChanged = (workspaceID: string, _signal: WatchSignal): void => {
-    if (workspaceID !== this.workspaceID) return
+  private readonly onFilesChanged = (workspaceID: string, signal: WatchSignal): void => {
+    if (workspaceID !== this.workspaceID || !signal.statusChanged) return
     this.scheduleRead()
   }
 

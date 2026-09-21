@@ -221,6 +221,8 @@ const api = {
     },
   },
   terminals: {
+    /** The e2e harness reads text off the DOM renderer's rows, which the WebGL renderer does not draw. */
+    domRenderer: process.env.STEWARDX_TERMINAL_RENDERER === 'dom',
     open: (workspaceID: string): Promise<void> => ipcRenderer.invoke('terminals:open', workspaceID),
     /** The current state, for a subscriber that may have missed the pushes before it. */
     state: (): Promise<TerminalState> => ipcRenderer.invoke('terminals:state'),

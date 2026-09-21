@@ -305,6 +305,37 @@ export function affectsTree(root: string, relativePath: string): boolean {
 }
 
 /**
+ * Names a repository almost never commits, and that a tool at work writes many files a second under.
+ * A subset of `IGNORED_NAMES`: `target`, `Pods` and `Carthage` are hidden from the browser, but a
+ * repository often tracks them.
+ */
+const NEVER_TRACKED_NAMES = new Set([
+  'node_modules',
+  '.venv',
+  'venv',
+  '__pycache__',
+  '.mypy_cache',
+  '.pytest_cache',
+  '.gradle',
+  'DerivedData',
+  '.build',
+  '.DS_Store',
+])
+
+/**
+ * Whether one reported path could change what `git status` prints.
+ *
+ * ponytail: goes by name, not by the repo's ignore rules, so a repository that does track a
+ * `node_modules/` will not see a change inside it until some other write. Ask `git check-ignore` if
+ * one ever does.
+ */
+export function affectsStatus(root: string, relativePath: string): boolean {
+  const relative = relativeTo(join(root, relativePath), root)
+  if (relative === null) return true
+  return !relative.split('/').some((component) => NEVER_TRACKED_NAMES.has(component))
+}
+
+/**
  * The whole batch-to-signal decision, pure so it can be tested without a clock. `null` means the
  * batch is nothing but object-store churn and earns no signal at all.
  *
@@ -316,12 +347,13 @@ export function affectsTree(root: string, relativePath: string): boolean {
 export function batchSignal(root: string, batch: readonly (string | null)[]): WatchSignal | null {
   const surviving = batch.filter((path) => path === null || !isHighChurnGitInternal(path))
   if (surviving.length === 0) return null
-  if (surviving.includes(null)) return { paths: null, treeChanged: true }
+  if (surviving.includes(null)) return { paths: null, treeChanged: true, statusChanged: true }
 
   const known = surviving.filter((path): path is string => path !== null)
   return {
     paths: [...new Set(known.map((path) => join(root, path)))],
     treeChanged: known.some((path) => affectsTree(root, path)),
+    statusChanged: known.some((path) => affectsStatus(root, path)),
   }
 }
 

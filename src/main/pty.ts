@@ -61,6 +61,11 @@ export const defaultSpawn: SpawnPty = (file, args, options) => {
 const CAP_BYTES = 256 * 1024
 /** How far past the cap a boundary is worth looking for. */
 const BOUNDARY_WINDOW = 4096
+/**
+ * Past this many chunks they are joined into one, so a stream of one-byte echoes cannot hold a string
+ * per byte. The join copies the buffer, so it has to stay rare.
+ */
+const MAX_CHUNKS = 4096
 
 /**
  * Where a replay can start without landing inside an escape sequence: past the next newline, or at
@@ -83,35 +88,69 @@ function replayBoundary(text: string, start: number): number {
   return start
 }
 
+/** UTF-8 bytes of the character at `index`, and how many UTF-16 code units it spans. */
+function characterAt(text: string, index: number): { bytes: number; units: number } {
+  const code = text.charCodeAt(index)
+  if (code < 0x80) return { bytes: 1, units: 1 }
+  if (code < 0x800) return { bytes: 2, units: 1 }
+  if (code >= 0xd800 && code <= 0xdbff) {
+    const next = text.charCodeAt(index + 1)
+    if (next >= 0xdc00 && next <= 0xdfff) return { bytes: 4, units: 2 }
+  }
+  // A lone surrogate encodes as U+FFFD, which is three bytes too.
+  return { bytes: 3, units: 1 }
+}
+
 /**
  * Bounded replay buffer for a pty's scrollback, since the view is disposed on a workspace switch.
+ *
+ * Kept as chunks with a running byte count, because `append` runs for every pty chunk and a
+ * redrawing TUI sends dozens a second: one string would be re-measured and copied whole each time.
+ * The replay boundary is found in `read`, which only runs when a view attaches.
  */
 export class OutputBuffer {
-  private buffer = ''
+  private chunks: string[] = []
+  private bytes = 0
+  /** The front chunk's bytes, or -1 until measured: a 256 KB front must not be measured per append. */
+  private frontBytes = -1
+  /** Whether the front was cut, so `read` has to move the start to a replay boundary. */
+  private cut = false
 
   append(data: string): void {
-    this.buffer += data
+    this.chunks.push(data)
+    this.bytes += Buffer.byteLength(data, 'utf8')
     this.trim()
+    if (this.chunks.length > MAX_CHUNKS) {
+      this.chunks = [this.chunks.join('')]
+      this.frontBytes = -1
+    }
   }
 
   read(): string {
-    return this.buffer
+    const text = this.chunks.join('')
+    return this.cut ? text.slice(replayBoundary(text, 0)) : text
   }
 
-  /** Drops from the front, in surrogate-pair-sized steps, so a trim never splits a character. */
+  /** Drops from the front, a whole character at a time, so a trim never splits one. */
   private trim(): void {
-    let bytes = Buffer.byteLength(this.buffer, 'utf8')
-    if (bytes <= CAP_BYTES) return
-
-    let start = 0
-    while (bytes > CAP_BYTES) {
-      const code = this.buffer.charCodeAt(start)
-      const isHighSurrogate = code >= 0xd800 && code <= 0xdbff
-      const charLength = isHighSurrogate ? 2 : 1
-      const chunk = this.buffer.slice(start, start + charLength)
-      bytes -= Buffer.byteLength(chunk, 'utf8')
-      start += charLength
+    while (this.bytes > CAP_BYTES) {
+      this.cut = true
+      const front = this.chunks[0]!
+      if (this.frontBytes < 0) this.frontBytes = Buffer.byteLength(front, 'utf8')
+      if (this.bytes - this.frontBytes >= CAP_BYTES) {
+        this.chunks.shift()
+        this.bytes -= this.frontBytes
+        this.frontBytes = -1
+        continue
+      }
+      let index = 0
+      while (this.bytes > CAP_BYTES) {
+        const character = characterAt(front, index)
+        this.bytes -= character.bytes
+        this.frontBytes -= character.bytes
+        index += character.units
+      }
+      this.chunks[0] = front.slice(index)
     }
-    this.buffer = this.buffer.slice(replayBoundary(this.buffer, start))
   }
 }

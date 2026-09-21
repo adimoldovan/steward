@@ -1,4 +1,5 @@
 import { FitAddon } from '@xterm/addon-fit'
+import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { copyToClipboard as defaultCopyToClipboard } from './clipboard.ts'
@@ -78,7 +79,23 @@ export class TerminalPaneView implements View {
   /** Call once the element is in the document: xterm needs a laid-out container to measure a cell. */
   mount(): void {
     this.term.open(this.el)
+    if (!window.stewardx.terminals.domRenderer) this.useWebgl()
     this.observer.observe(this.el)
+  }
+
+  /**
+   * The DOM renderer rebuilds row elements on every redraw, and Claude Code redraws its status line
+   * many times a second, so every one of those cost a Chromium style, layout and paint pass. Without
+   * WebGL, or once its context is lost, xterm falls back to the DOM renderer.
+   */
+  private useWebgl(): void {
+    try {
+      const webgl = new WebglAddon()
+      webgl.onContextLoss(() => webgl.dispose())
+      this.term.loadAddon(webgl)
+    } catch (error) {
+      console.warn('WebGL terminal renderer unavailable, using the DOM renderer', error)
+    }
   }
 
   /** Call once the session exists: replays what the pty has already printed, then follows it live. */

@@ -119,6 +119,7 @@ function stubApi(usedNames: () => Promise<string[] | null>, extra: Extra = {}): 
     },
     menu: { on: () => () => {} },
     terminals: {
+      domRenderer: false,
       open: () => Promise.resolve(),
       attach: () => Promise.resolve({ buffered: '', alive: false }),
       detach: () => {},

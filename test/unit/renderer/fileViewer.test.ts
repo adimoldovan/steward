@@ -256,6 +256,7 @@ function open(options: Options = {}): Harness {
       },
     },
     terminals: {
+      domRenderer: false,
       open: () => Promise.resolve(),
       attach: () => Promise.resolve({ buffered: '', alive: false }),
       detach: () => {},
@@ -705,7 +706,7 @@ describe('FileViewerView loading', () => {
     await vi.advanceTimersByTimeAsync(0)
 
     await vi.advanceTimersByTimeAsync(SPINNER_DELAY_MS - 50)
-    h.fireChanged('w1', { paths: ['/root/other.ts'], treeChanged: false })
+    h.fireChanged('w1', { paths: ['/root/other.ts'], treeChanged: false, statusChanged: true })
     await vi.advanceTimersByTimeAsync(0)
     expect(h.view.el.querySelector('.viewer-spinner')).toBeNull()
 
@@ -737,7 +738,7 @@ describe('FileViewerView live stat', () => {
     expect(h.view.el.querySelector('.viewer-message__title')).toBeNull()
 
     kinds['/root/a.ts'] = 'missing'
-    h.fireChanged('w1', { paths: ['/root/a.ts'], treeChanged: true })
+    h.fireChanged('w1', { paths: ['/root/a.ts'], treeChanged: true, statusChanged: true })
     await tick()
     expect(textOf(h.view, '.viewer-message__title')).toBe('No File Selected')
     // The tab is still open — it is the preview that fell away.
@@ -752,7 +753,7 @@ describe('FileViewerView live stat', () => {
     await tick()
 
     kinds['/root/a.ts'] = 'missing'
-    h.fireChanged('other', { paths: ['/root/a.ts'], treeChanged: true })
+    h.fireChanged('other', { paths: ['/root/a.ts'], treeChanged: true, statusChanged: true })
     await tick()
     expect(h.view.el.querySelector('.viewer-message__title')).toBeNull()
   })
@@ -888,11 +889,11 @@ describe('FileViewerView change signals', () => {
   it('reconciles the store the signal names, and only that one, even when it is not the workspace on screen', async () => {
     const { h, reads } = await withStores(['w1', 'w2'])
 
-    h.fireChanged('w1', { paths: null, treeChanged: false })
+    h.fireChanged('w1', { paths: null, treeChanged: false, statusChanged: true })
     await tick()
     expect(reads).toEqual(['/root/w1.ts'])
 
-    h.fireChanged('w2', { paths: null, treeChanged: false })
+    h.fireChanged('w2', { paths: null, treeChanged: false, statusChanged: true })
     await tick()
     expect(reads).toEqual(['/root/w1.ts', '/root/w2.ts'])
   })
@@ -913,7 +914,7 @@ describe('FileViewerView change signals', () => {
 
     expect(h.changedListenerCount()).toBe(0)
 
-    h.fireChanged('w1', { paths: null, treeChanged: false })
+    h.fireChanged('w1', { paths: null, treeChanged: false, statusChanged: true })
     await tick()
     expect(reads).toEqual([])
   })
@@ -1423,7 +1424,7 @@ describe('FileViewerView diff tabs', () => {
     h.view.openDiff('src/a.ts', false)
     await tick()
 
-    h.fireChanged('w1', { paths: null, treeChanged: false })
+    h.fireChanged('w1', { paths: null, treeChanged: false, statusChanged: true })
     await tickPastDiffDebounce()
     expect(h.view.el.querySelector('.viewer-loading')).toBeNull()
     expect(h.diffEditors[0]?.shown?.original.text).toBe('old')
@@ -1442,9 +1443,9 @@ describe('FileViewerView diff tabs', () => {
     await tick()
     expect(h.statusCalls).toEqual(['w1'])
 
-    h.fireChanged('w1', { paths: null, treeChanged: false })
-    h.fireChanged('w1', { paths: null, treeChanged: false })
-    h.fireChanged('w1', { paths: null, treeChanged: false })
+    h.fireChanged('w1', { paths: null, treeChanged: false, statusChanged: true })
+    h.fireChanged('w1', { paths: null, treeChanged: false, statusChanged: true })
+    h.fireChanged('w1', { paths: null, treeChanged: false, statusChanged: true })
     await tickPastDiffDebounce()
 
     expect(h.statusCalls).toEqual(['w1', 'w1'])
@@ -1463,7 +1464,7 @@ describe('FileViewerView diff tabs', () => {
     await tick()
     expect(h.statusCalls).toEqual(['w1'])
 
-    h.fireChanged('w1', { paths: null, treeChanged: false })
+    h.fireChanged('w1', { paths: null, treeChanged: false, statusChanged: true })
     h.view.dispose()
     await tickPastDiffDebounce()
 
@@ -1527,7 +1528,7 @@ describe('FileViewerView diff tabs', () => {
     expect(h.diffCalls).toEqual([{ status: entry(), staged: false }])
 
     renamed = true
-    h.fireChanged('w1', { paths: null, treeChanged: false })
+    h.fireChanged('w1', { paths: null, treeChanged: false, statusChanged: true })
     await tickPastDiffDebounce()
     expect(h.statusCalls).toEqual(['w1', 'w1'])
     expect(h.diffCalls[1]?.status).toEqual(entry({ kind: 'renamed', originalPath: 'src/was.ts' }))

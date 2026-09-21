@@ -165,6 +165,9 @@ async function launchOnce(
       ...process.env,
       STEWARDX_CONFIG_DIR: configDir,
       STEWARDX_HIDE_WINDOW: '1',
+      // `paneText` reads `.xterm-rows`, which only the DOM renderer draws. `webglTerminal` turns
+      // this off for the spec that proves a real launch gets the WebGL renderer.
+      STEWARDX_TERMINAL_RENDERER: 'dom',
       ...extraEnv,
     },
   })
@@ -258,6 +261,8 @@ export interface LaunchAppOptions {
   extraWorkspaces?: ReadonlyArray<{ id: string; name: string; path: string; settings?: Readonly<Record<string, unknown>> }>
   /** Top-level keys written beside `workspaces` in the fixture's `workspaces.json`, such as `idleEviction`. */
   topLevel?: Readonly<Record<string, unknown>>
+  /** Draw the terminals with WebGL, as a real launch does. `paneText` reads nothing from such a pane. */
+  webglTerminal?: boolean
 }
 
 /**
@@ -287,6 +292,7 @@ export async function launchApp(options: LaunchAppOptions = {}): Promise<Launche
     // function above — meaningless to any other shell — is what actually runs.
     extraEnv = { ZDOTDIR: zdotdir, SHELL: '/bin/zsh' }
   }
+  if (options.webglTerminal === true) extraEnv.STEWARDX_TERMINAL_RENDERER = ''
 
   const workspaces: FixtureWorkspace[] = FIXTURE.map((shape) => ({
     id: shape.id,

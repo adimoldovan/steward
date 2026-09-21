@@ -131,6 +131,7 @@ function stubApi(ws: Workspace): StewardXApi {
       },
     },
     terminals: {
+      domRenderer: false,
       open: () => Promise.resolve(),
       attach: () => Promise.resolve({ buffered: '', alive: false }),
       detach: () => {},

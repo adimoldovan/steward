@@ -49,4 +49,6 @@ export interface WatchSignal {
   readonly paths: readonly string[] | null
   /** Whether the browser must re-list. */
   readonly treeChanged: boolean
+  /** Whether `git status` could read differently, which a batch under only `node_modules` and the like cannot. */
+  readonly statusChanged: boolean
 }

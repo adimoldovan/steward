@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { expectPaneText, expectPaneTextUnwrapped, expectPaneVisible, focusPane, launchApp, paneText, runInPane, tokenColor, workspaceRow } from './launchApp.ts'
+import { expectPaneText, expectPaneTextUnwrapped, expectPaneVisible, focusPane, launchApp, pane, paneText, runInPane, tokenColor, workspaceRow } from './launchApp.ts'
 
 // `echo MARK''ER` prints `MARKER` while the line the shell echoes back keeps the quotes, so a
 // match on the marker is a match on the command's *output*, never on the keystrokes.
@@ -81,6 +81,26 @@ test('a pane whose process exits offers the restart affordance and comes back li
 
     await runInPane(window, 'shell', `echo ${MARKER}-BACK`)
     await expectPaneText(window, 'shell', 'MARKER-BACK')
+  } finally {
+    await close()
+  }
+})
+
+test('a real launch installs the WebGL renderer on both panes, and it is still there after the context-loss grace', async () => {
+  const { window, close } = await launchApp({ webglTerminal: true })
+
+  try {
+    await workspaceRow(window, 'frontend').click()
+    const kinds = ['claude', 'shell'] as const
+    for (const kind of kinds) {
+      await expectPaneVisible(window, kind)
+      await expect(pane(window, kind).locator('canvas').first()).toBeAttached()
+      await expect(pane(window, kind).locator('.xterm-rows')).toHaveCount(0)
+    }
+    // The addon waits 3s after a lost context before it gives up, and the pane then goes back to
+    // DOM rows. A check made only at mount would pass through that.
+    await window.waitForTimeout(3_500)
+    for (const kind of kinds) await expect(pane(window, kind).locator('.xterm-rows')).toHaveCount(0)
   } finally {
     await close()
   }

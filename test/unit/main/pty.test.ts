@@ -58,6 +58,37 @@ describe('OutputBuffer', () => {
     expect(buffer.read()).toBe(`def${tail}`)
   })
 
+  it('keeps exactly the newest bytes across many appends of multi-byte text', () => {
+    const buffer = new OutputBuffer()
+    buffer.append('HEAD')
+    const chunk = 'é'.repeat(1000)
+    for (let index = 0; index < 200; index += 1) buffer.append(chunk)
+    const result = buffer.read()
+    expect(Buffer.byteLength(result, 'utf8')).toBe(CAP_BYTES)
+    expect(result).toBe('é'.repeat(CAP_BYTES / 2))
+  })
+
+  it('keeps exactly the newest bytes once the chunks are joined', () => {
+    const buffer = new OutputBuffer()
+    const letters = 'abcdefghijklmnopqrstuvwxyz'
+    let all = ''
+    for (let index = 0; index < CAP_BYTES + 10_000; index += 1) {
+      const letter = letters[index % letters.length]!
+      buffer.append(letter)
+      all += letter
+    }
+    expect(buffer.read()).toBe(all.slice(-CAP_BYTES))
+  })
+
+  it('stays bounded when appends continue after a read', () => {
+    const buffer = new OutputBuffer()
+    buffer.append('x'.repeat(CAP_BYTES))
+    buffer.read()
+    buffer.append('\ntail')
+    const result = buffer.read()
+    expect(result).toBe('x'.repeat(CAP_BYTES - 5) + '\ntail')
+  })
+
   it('keeps the plain cut when no boundary is within reach of it', () => {
     const buffer = new OutputBuffer()
     const run = 'A'.repeat(10) + 'z'.repeat(5000) + '\n'
