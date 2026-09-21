@@ -18,6 +18,7 @@ import {
 } from './claudeSpaces.ts'
 import type { PtyLike, SpawnPty } from './pty.ts'
 import { defaultSpawn, OutputBuffer } from './pty.ts'
+import { MODE_RESET } from './terminalModes.ts'
 
 const PANES: readonly PaneKind[] = ['claude', 'shell']
 const BEL = '\u0007'
@@ -339,6 +340,16 @@ export class SessionManager {
     return this.sessions.get(parsed.workspaceID)?.panes[parsed.pane] ?? null
   }
 
+  /**
+   * Output the manager makes itself: into the buffer for the next replay, and on to a view that is
+   * watching now. Not through `outputListener`, deliberately — that one is the idle sweep's activity
+   * clock, and a workspace that produced nothing must not look busy for having been written to.
+   */
+  private deliver(pane: Pane, key: SessionKey, text: string): void {
+    pane.buffer.append(text)
+    if (this.attached.has(key)) this.dataListener?.(key, text)
+  }
+
   private spawnPane(session: Session, kind: PaneKind): void {
     if (this.drained) return
     const pane = session.panes[kind]
@@ -369,6 +380,11 @@ export class SessionManager {
       return
     }
     pane.pty = pty
+    // Not the first spawn attempt, so something ran — or tried to — in this buffer before. The
+    // generation cannot say that on its own: `evictWorkspace` drops the record, so the respawn a
+    // settings change makes (`ipc.ts`) starts a pane at generation 1 while the view it feeds is
+    // still mounted, still attached, and still holding the dead session's modes.
+    if (generation > 1 || this.attached.has(key)) this.deliver(pane, key, MODE_RESET)
     let exitArrived: () => void = () => {}
     this.unexited.set(pty, new Promise((resolve) => (exitArrived = resolve)))
     // A child that prints an error and exits still has that output delivered; what a dead pane must
@@ -377,8 +393,7 @@ export class SessionManager {
 
     pty.onData((data) => {
       if (pane.generation !== generation) return
-      pane.buffer.append(data)
-      if (this.attached.has(key)) this.dataListener?.(key, data)
+      this.deliver(pane, key, data)
       this.outputListener?.(session.workspace.id)
       if (exited) return
       if (kind === 'claude' && data.includes(BEL)) this.flagAttention(session.workspace.id)

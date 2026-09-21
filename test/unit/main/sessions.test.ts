@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { claudeCommandLine, SessionManager, shellCommandLine } from '../../../src/main/sessions.ts'
 import type { PtyLike, SpawnPty } from '../../../src/main/pty.ts'
+import { MODE_RESET } from '../../../src/main/terminalModes.ts'
 import { encodeProjectPath } from '../../../src/shared/claudeCommand.ts'
 import { sessionKey } from '../../../src/shared/session.ts'
 import type { TerminalState } from '../../../src/shared/session.ts'
@@ -564,6 +565,24 @@ describe('evictWorkspace', () => {
     expect(reopenedClaude?.writes).toEqual(['orb -m dev-vm claude\n'])
   })
 
+  it('resets the modes for a respawn into a view the eviction left attached', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const data: Array<[string, string]> = []
+    manager.open(workspace(), [])
+    manager.attach(sessionKey('a', 'shell'))
+    manager.onData((key, chunk) => data.push([key, chunk]))
+    shellPty(recorded).emit('\u001b[?1004hprompt ')
+    data.length = 0
+
+    manager.evictWorkspace('a')
+    manager.open(workspace(), [])
+
+    // An evicted record takes the generation with it, so the still-mounted xterm — which holds the
+    // modes that scrollback set — would otherwise meet a new shell with no reset in between.
+    expect(data).toEqual([[sessionKey('a', 'shell'), MODE_RESET]])
+  })
+
   it('is a no-op for a workspace with no open session', () => {
     const manager = new SessionManager(spawns().spawn, () => {})
     expect(() => manager.evictWorkspace('nope')).not.toThrow()
@@ -845,7 +864,60 @@ describe('open after a stop', () => {
     expect(recorded.calls).toHaveLength(4)
     expect(manager.state().running).toEqual(['a'])
     recorded.ptys[3]?.emit('new')
-    expect(manager.attach(sessionKey('a', 'shell'))).toEqual({ buffered: 'kept new', alive: true })
+    expect(manager.attach(sessionKey('a', 'shell'))).toEqual({ buffered: `kept ${MODE_RESET}new`, alive: true })
+  })
+
+  it('turns the dead modes back off between the kept scrollback and the new output', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    const modes = '\u001b[?1004h\u001b[?1000h\u001b[?2004h'
+    shellPty(recorded).emit(`${modes}prompt `)
+    manager.stop('a')
+
+    manager.open(workspace(), [])
+    recorded.ptys[3]?.emit('new shell ')
+
+    // What the modes do to a terminal is `terminalModes.test.ts`; that they are replayed with the
+    // reset after them, and nothing of the new session before it, is this.
+    expect(manager.attach(sessionKey('a', 'shell')).buffered).toBe(`${modes}prompt ${MODE_RESET}new shell `)
+  })
+
+  it('forwards the reset to a view that is already attached, without counting as activity', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const data: Array<[string, string]> = []
+    const busy: string[] = []
+    manager.open(workspace(), [])
+    manager.attach(sessionKey('a', 'shell'))
+    manager.onData((key, chunk) => data.push([key, chunk]))
+    manager.onOutput((id) => busy.push(id))
+    manager.stop('a')
+
+    manager.open(workspace(), [])
+
+    expect(data).toEqual([[sessionKey('a', 'shell'), MODE_RESET]])
+    // A reset the workspace did not produce leaves the idle sweep's activity clock alone. Real
+    // output right after it is the positive control: without one, a hook that never fired at all
+    // would read the same.
+    expect(busy).toEqual([])
+    recorded.ptys[3]?.emit('x')
+    expect(busy).toEqual(['a'])
+  })
+
+  it('turns them off for a pane that exited on its own, not only one a stop killed', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    shellPty(recorded).emit('\u001b[?1004hbye\r\n')
+    claudePty(recorded).finish()
+    shellPty(recorded).finish()
+
+    manager.open(workspace(), [])
+
+    // The generation the other tests never reach: an exit bumps none, so this respawn is a spawn
+    // younger than one a stop killed.
+    expect(manager.attach(sessionKey('a', 'shell')).buffered).toBe(`\u001b[?1004hbye\r\n${MODE_RESET}`)
   })
 
   it('runs the claude command line again in the respawned pane', () => {

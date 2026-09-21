@@ -392,4 +392,14 @@ selection, so **hold ⌥ and drag to select** through such a program
 (`macOptionClickForcesSelection`), and a selection is copied to the clipboard as you make it — no ⌘C
 needed. A plain shell needs no modifier. Scroll wheel goes to the program either way.
 
-Proved end to end in `test/e2e/mouse.spec.ts`.
+A pane keeps its scrollback across a respawn, so a fresh shell replays the modes the dead session
+turned on — mouse reporting among them, and the reader's next click would then type an escape
+sequence into a new prompt. A pane restarted in place replays nothing and has the same problem,
+since its terminal is the one the dead session was setting those modes on. A respawn therefore
+writes them back off, between whatever came before and the new session's first line.
+`src/main/terminalModes.ts` holds the sequence, says what each part of it is for, and names the
+three things it does not get right.
+
+The mouse behaviour is proved end to end in `test/e2e/mouse.spec.ts`. The reset sequence is held to
+a real terminal in `test/unit/main/terminalModes.test.ts`, since nothing else can say whether those
+bytes work.
