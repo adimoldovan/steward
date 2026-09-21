@@ -147,6 +147,16 @@ interface OpenedApp {
   window: Page
 }
 
+/**
+ * Chromium's own sandbox cannot initialize inside an agent's macOS Seatbelt sandbox: every helper
+ * dies with `sandbox initialization failed: Operation not permitted`, the GPU process is restarted
+ * six times, and the browser then aborts with `GPU process isn't usable. Goodbye.` — so the renderer
+ * never loads and every spec fails waiting for a navigation that cannot finish. `STEWARDX_E2E_NO_SANDBOX=1`
+ * drops Chromium's sandbox so the suite can run there. It is off by default, and CI must never set
+ * it: a run without the sandbox is not the configuration the app ships in.
+ */
+const SANDBOX_ARGS: readonly string[] = process.env.STEWARDX_E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : []
+
 /** One launch, killed rather than left behind if no window arrives inside `timeout`. */
 async function launchOnce(
   root: string,
@@ -160,7 +170,7 @@ async function launchOnce(
     // `-ApplePersistenceIgnoreState YES` lands in NSUserDefaults' argument domain for this process only:
     // it suppresses the crash-history "reopen windows?" alert described at `openApp`, without writing
     // the developer's defaults. It must follow the app path, or Electron would take `YES` as the app.
-    args: [`--user-data-dir=${join(root, 'chromium')}`, '.', '-ApplePersistenceIgnoreState', 'YES'],
+    args: [...SANDBOX_ARGS, `--user-data-dir=${join(root, 'chromium')}`, '.', '-ApplePersistenceIgnoreState', 'YES'],
     env: {
       ...process.env,
       STEWARDX_CONFIG_DIR: configDir,

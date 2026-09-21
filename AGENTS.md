@@ -48,6 +48,17 @@ FSEvents — so it runs from `npm run ci`, and so from the pre-push hook. `npm r
 **Run the full e2e suite after every task, and again before anything is called done**, then fix what
 it catches.
 
+Seatbelt costs the e2e suite too, and worse: Chromium cannot initialize its own sandbox inside an
+agent's, so every helper dies `Operation not permitted`, the GPU process is restarted six times and
+the browser aborts with `GPU process isn't usable. Goodbye.` The renderer never paints, and all 59
+specs fail identically waiting for a navigation that cannot finish — a wall, not a bug in anything
+they cover. `STEWARDX_E2E_NO_SANDBOX=1` drops `--no-sandbox` in and the suite runs. **CI must never
+set it**: a run without the sandbox is not the configuration the app ships in. Two specs still
+redden under it, both for the agent's environment rather than the app — `browser.spec.ts` reads
+`6,0,255` where it wants pure blue, the software GPU path's colour shift, and `terminals.spec.ts`
+sees the repo root instead of the workspace, because a `-l -i` shell here has a profile that `cd`s
+on startup whatever directory it was spawned in. Neither reproduces on a developer's own Mac.
+
 A spec nobody has watched run is not evidence. Phase 4 of the rewrite closed on an acceptance
 criterion that was false for two phases, because its test had never run and the production method
 its commit message described was never committed (`c4dfc25`). The per-task run then caught Phase 5's
