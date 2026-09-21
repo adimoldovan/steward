@@ -107,7 +107,7 @@ describe('buildSidebarItems', () => {
       runningWorkspaceIDs: new Set(['a']),
     })
     expect(items).toEqual([
-      { kind: 'group', name: 'Work', count: 1, needsAttention: false, firstRootID: 'a', id: 'steward.group:Work' },
+      { kind: 'group', name: 'Work', rootIDs: ['a'], needsAttention: false, id: 'steward.group:Work' },
       { kind: 'workspace', workspace: workspaces[0], id: 'a', worktreeCount: 0, hiddenAttention: false },
     ])
   })
@@ -121,7 +121,7 @@ describe('buildSidebarItems', () => {
   })
 
   // section 4, rule 4: a named group emits one header, then each member's rows.
-  it('emits one header for a named group, with count and needsAttention', () => {
+  it('emits one header for a named group, with its members and needsAttention', () => {
     const workspaces = [root('a', 'Work'), worktree('a1', 'a'), root('b', 'Work')]
     const items = build({
       workspaces,
@@ -129,7 +129,7 @@ describe('buildSidebarItems', () => {
     })
     expect(items.map((i) => i.id)).toEqual(['steward.group:Work', 'a', 'a1', 'b'])
     const header = items[0]
-    expect(header).toMatchObject({ kind: 'group', name: 'Work', count: 2, needsAttention: true })
+    expect(header).toMatchObject({ kind: 'group', name: 'Work', rootIDs: ['a', 'b'], needsAttention: true })
   })
 
   // section 4, rule 4: a collapsed group still emits the member holding the selection.

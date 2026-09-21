@@ -209,6 +209,15 @@ A drop takes the group of the nearest row above the insertion line, so dragging 
 *into* a group but not out of the last one — below the final group there's nothing but that group. Use
 right-click ▸ Group ▸ None to leave one.
 
+The group's own header drags too, and moves every member with it — the ones a collapsed group is not
+rendering included. A group moves whole and keeps its name, so it can neither join another group nor
+come apart inside one: the drop snaps to the nearest boundary between sections, which makes a whole
+section behave like a single row — its top half means "before it", its bottom half "after it". A gap
+is a whole row wide, so the middle of a section an even number of rows tall is a tie, and it is
+broken in the direction the drag is travelling: a drop there moves the group rather than settling it
+back where it started. The insertion line is drawn where it snapped rather than under the pointer, so
+what you see is where the group lands.
+
 Grouping places a group where its *first* member sits and gathers every later member into it, so
 grouping never rewrites the hand-ordered config, and worktrees stay under their parent inside the group.
 The header is an ordinary row with a chevron rather than a nested list, which keeps the sidebar on the

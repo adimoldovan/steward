@@ -3,7 +3,15 @@ import { sections } from './grouping.ts'
 import { rootWorkspaces, worktreesOf, type Workspace } from './workspace.ts'
 
 export type SidebarItem =
-  | { kind: 'group'; name: string; count: number; needsAttention: boolean; firstRootID: string; id: string }
+  | {
+      kind: 'group'
+      name: string
+      /** Every member root, in display order — not just the rendered ones: a collapsed group shows
+       * only its header, and a drag of that header moves all of them. */
+      rootIDs: readonly string[]
+      needsAttention: boolean
+      id: string
+    }
   | {
       kind: 'workspace'
       workspace: Workspace
@@ -81,8 +89,7 @@ export function buildSidebarItems(input: BuildSidebarItemsInput): SidebarItem[] 
       for (const root of section.roots) items.push(...rowsUnder(root))
       continue
     }
-    const firstRoot = section.roots[0]
-    if (!firstRoot) continue
+    if (section.roots.length === 0) continue
 
     const memberIDs = section.roots.flatMap((root) => [
       root.id,
@@ -91,9 +98,8 @@ export function buildSidebarItems(input: BuildSidebarItemsInput): SidebarItem[] 
     items.push({
       kind: 'group',
       name: section.name,
-      count: section.roots.length,
+      rootIDs: section.roots.map((root) => root.id),
       needsAttention: memberIDs.some((id) => attentionWorkspaceIDs.has(id)),
-      firstRootID: firstRoot.id,
       id: `steward.group:${section.name}`,
     })
 

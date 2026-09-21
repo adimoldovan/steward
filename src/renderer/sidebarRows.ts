@@ -104,6 +104,8 @@ function directoryName(path: string): string {
 export interface GroupHeaderOptions {
   collapsed: boolean
   needsAttention: boolean
+  /** Off entirely when reordering is refused; the handlers live on the list, not the row. */
+  draggable: boolean
   onToggle: () => void
 }
 
@@ -112,11 +114,13 @@ export function groupHeaderRow(
   options: GroupHeaderOptions,
 ): View {
   const style: NameStyle = options.needsAttention ? 'attention' : 'idle'
+  const label = `${item.name} (${String(item.rootIDs.length)})`
   const el = h(
     'div',
     {
       class: 'sidebar-row sidebar-row--group',
-      title: `${item.name} (${item.count})`,
+      title: label,
+      draggable: options.draggable,
       role: 'button',
       tabindex: 0,
       'aria-expanded': String(!options.collapsed),
@@ -124,7 +128,7 @@ export function groupHeaderRow(
       onKeydown: onEnterOrSpace(options.onToggle),
     },
     h('i', { class: `codicon codicon-chevron-${options.collapsed ? 'right' : 'down'} sidebar-row__icon` }),
-    h('span', { class: `sidebar-row__label name-${style}` }, `${item.name} (${item.count})`),
+    h('span', { class: `sidebar-row__label name-${style}` }, label),
   )
   return basicView(el)
 }

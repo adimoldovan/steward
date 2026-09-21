@@ -35,8 +35,8 @@ function worktree(id: string, of: string): SidebarItem {
   return { kind: 'worktree', workspace: workspace(id, null, of), id }
 }
 
-function header(name: string, count: number, first: string): SidebarItem {
-  return { kind: 'group', name, count, needsAttention: false, firstRootID: first, id: `steward.group:${name}` }
+function header(name: string, ...rootIDs: string[]): SidebarItem {
+  return { kind: 'group', name, rootIDs, needsAttention: false, id: `steward.group:${name}` }
 }
 
 describe('resolveDrop', () => {
@@ -45,46 +45,47 @@ describe('resolveDrop', () => {
       ids: ['c'],
       before: 'a',
       group: null,
+      at: 0,
     })
   })
 
   it('appends when the drop runs off the end', () => {
-    expect(resolveDrop([root('a'), root('b')], [0], 2)).toEqual({ ids: ['a'], before: null, group: null })
+    expect(resolveDrop([root('a'), root('b')], [0], 2)).toEqual({ ids: ['a'], before: null, group: null, at: 2 })
   })
 
   it('joins the group of the workspace row above the insertion point', () => {
-    const items = [header('Work', 2, 'a'), root('a', 'Work'), root('c', 'Work'), root('b')]
-    expect(resolveDrop(items, [3], 2)).toEqual({ ids: ['b'], before: 'c', group: 'Work' })
+    const items = [header('Work', 'a', 'c'), root('a', 'Work'), root('c', 'Work'), root('b')]
+    expect(resolveDrop(items, [3], 2)).toEqual({ ids: ['b'], before: 'c', group: 'Work', at: 2 })
   })
 
   it('joins a group when the header itself is the row above', () => {
-    const items = [root('b'), header('Work', 1, 'a'), root('a', 'Work')]
-    expect(resolveDrop(items, [0], 2)).toEqual({ ids: ['b'], before: 'a', group: 'Work' })
+    const items = [root('b'), header('Work', 'a'), root('a', 'Work')]
+    expect(resolveDrop(items, [0], 2)).toEqual({ ids: ['b'], before: 'a', group: 'Work', at: 2 })
   })
 
   // A collapsed group renders only its header, so a drop above it is ungrouped — nothing above
   // position 1 names a group — and yet it has to anchor to `a`, a member row that is not on screen.
   it('anchors to a collapsed group’s first member without joining the group', () => {
-    const items = [root('b'), header('Work', 2, 'a'), root('d')]
-    expect(resolveDrop(items, [2], 1)).toEqual({ ids: ['d'], before: 'a', group: null })
+    const items = [root('b'), header('Work', 'a', 'c'), root('d')]
+    expect(resolveDrop(items, [2], 1)).toEqual({ ids: ['d'], before: 'a', group: null, at: 1 })
   })
 
   it('reads through a worktree row to the grouped parent above it', () => {
     const items = [root('a', 'Work'), worktree('a1', 'a'), root('b'), root('c')]
-    expect(resolveDrop(items, [3], 1)).toEqual({ ids: ['c'], before: 'b', group: 'Work' })
+    expect(resolveDrop(items, [3], 1)).toEqual({ ids: ['c'], before: 'b', group: 'Work', at: 1 })
   })
 
   // Including the gap immediately after the block: without it, dropping an ungrouped row back where
   // it started would pull it into the group above.
   it('refuses a zero-distance drag, in its own span and in the gap after it', () => {
-    const items = [header('Work', 1, 'a'), root('a', 'Work'), root('b')]
+    const items = [header('Work', 'a'), root('a', 'Work'), root('b')]
     expect(resolveDrop(items, [2], 2)).toBeNull()
     expect(resolveDrop(items, [2], 3)).toBeNull()
   })
 
   it('moves a contiguous block of two', () => {
     const items = [root('a'), root('b'), root('c'), root('d')]
-    expect(resolveDrop(items, [2, 3], 0)).toEqual({ ids: ['c', 'd'], before: 'a', group: null })
+    expect(resolveDrop(items, [2, 3], 0)).toEqual({ ids: ['c', 'd'], before: 'a', group: null, at: 0 })
   })
 
   it('refuses a contiguous block dropped inside its own span', () => {
@@ -96,15 +97,21 @@ describe('resolveDrop', () => {
       ids: ['a', 'c'],
       before: 'b',
       group: null,
+      at: 1,
     })
   })
 
-  it('refuses a group row, a worktree row, an out-of-range index, and an empty selection', () => {
-    const items = [header('Work', 1, 'a'), root('a', 'Work'), worktree('a1', 'a')]
-    expect(resolveDrop(items, [0], 3)).toBeNull()
+  it('refuses a worktree row, an out-of-range index, and an empty selection', () => {
+    const items = [header('Work', 'a'), root('a', 'Work'), worktree('a1', 'a')]
     expect(resolveDrop(items, [2], 0)).toBeNull()
     expect(resolveDrop(items, [7], 0)).toBeNull()
     expect(resolveDrop(items, [], 0)).toBeNull()
+  })
+
+  // A group header can only be dragged on its own: `from` is a block of workspace rows otherwise,
+  // and a header mixed into one names no workspace to move.
+  it('refuses a group row inside a multi-row selection', () => {
+    expect(resolveDrop([header('Work', 'a'), root('a', 'Work'), root('b')], [0, 2], 3)).toBeNull()
   })
 
   // `resolvedGroup`, not the raw field: a stored group carrying stray whitespace is the same group
@@ -121,7 +128,62 @@ describe('resolveDrop', () => {
       ids: ['a', 'c'],
       before: null,
       group: null,
+      at: 2,
     })
+  })
+})
+
+// A group moves whole, keeps its own name, and lands only on a section boundary — it can neither
+// join another group nor come apart inside one.
+describe('resolveDrop of a group header', () => {
+  // [Work, a, b, c] — the whole group jumps over the ungrouped root below it.
+  const oneGroup = [header('Work', 'a', 'b'), root('a', 'Work'), root('b', 'Work'), root('c')]
+
+  it('moves every member, the ones a collapse has hidden included', () => {
+    const collapsed = [header('Work', 'a', 'b'), root('c')]
+    expect(resolveDrop(collapsed, [0], 2)).toEqual({ ids: ['a', 'b'], before: null, group: 'Work', at: 2 })
+  })
+
+  it('appends the group when the drop runs off the end', () => {
+    expect(resolveDrop(oneGroup, [0], 4)).toEqual({ ids: ['a', 'b'], before: null, group: 'Work', at: 4 })
+  })
+
+  it('keeps its own group rather than joining the one it is dropped into', () => {
+    const items = [root('c'), header('Other', 'd'), root('d', 'Other'), header('Work', 'a'), root('a', 'Work')]
+    expect(resolveDrop(items, [3], 1)).toEqual({ ids: ['a'], before: 'd', group: 'Work', at: 1 })
+  })
+
+  // Other spans rows 0..2, so its own halves decide: above the middle is before it, below is after.
+  // The pointer's gap is snapped past either way, and the insertion line has to follow — hence `at`.
+  it('snaps a drop inside another group to the nearer of that group’s two boundaries', () => {
+    const items = [header('Other', 'd', 'e'), root('d', 'Other'), root('e', 'Other'), root('f'), header('Work', 'a'), root('a', 'Work')]
+    expect(resolveDrop(items, [4], 0)).toEqual({ ids: ['a'], before: 'd', group: 'Work', at: 0 })
+    expect(resolveDrop(items, [4], 1)).toEqual({ ids: ['a'], before: 'd', group: 'Work', at: 0 })
+    expect(resolveDrop(items, [4], 2)).toEqual({ ids: ['a'], before: 'f', group: 'Work', at: 3 })
+    expect(resolveDrop(items, [4], 3)).toEqual({ ids: ['a'], before: 'f', group: 'Work', at: 3 })
+  })
+
+  it('refuses a drop on its own header and in the gap that ends its own span', () => {
+    expect(resolveDrop(oneGroup, [0], 0)).toBeNull()
+    expect(resolveDrop(oneGroup, [0], 1)).toBeNull()
+    expect(resolveDrop(oneGroup, [0], 2)).toBeNull()
+    expect(resolveDrop(oneGroup, [0], 3)).toBeNull()
+  })
+
+  // A gap is a whole row wide, so the tie at a two-row section's middle is a real pointer position
+  // and not a knife edge. Broken towards its own side it would refuse — and with two adjacent
+  // groups that leaves every position but the header's top half inert.
+  it('breaks a tie at a section’s middle away from the group being dragged', () => {
+    const items = [header('Work', 'a'), root('a', 'Work'), header('Other', 'd'), root('d', 'Other')]
+    expect(resolveDrop(items, [2], 1)).toEqual({ ids: ['d'], before: 'a', group: 'Other', at: 0 })
+    expect(resolveDrop(items, [0], 3)).toEqual({ ids: ['a'], before: null, group: 'Work', at: 4 })
+  })
+
+  // A worktree starts no section of its own, so it widens the one it hangs under — which is what
+  // puts the boundaries here at 0, 3 and 5 and makes `to = 4` a tie.
+  it('counts a worktree row in the width of the section it hangs under', () => {
+    const items = [header('Work', 'a'), root('a', 'Work'), worktree('a1', 'a'), root('c'), worktree('c1', 'c')]
+    expect(resolveDrop(items, [0], 4)).toEqual({ ids: ['a'], before: null, group: 'Work', at: 5 })
   })
 })
 

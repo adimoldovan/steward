@@ -117,8 +117,8 @@ export class SidebarView implements View {
   /** Whether the last read parsed. Every mutating menu item is absent while it did not. */
   private canMutate = true
   private showActiveOnly = false
-  /** The workspace being dragged. An id, not an index: `config:changed` can rebuild `items`
-   * mid-gesture, and a stored index would then name a different row. */
+  /** The workspace or group being dragged. An id, not an index: `config:changed` can rebuild
+   * `items` mid-gesture, and a stored index would then name a different row. */
   private dragID: string | null = null
   private dropLineEl: HTMLElement | null = null
   /** Only the newest `load()` may render: two `config:changed` events in a row start two, and the
@@ -383,7 +383,14 @@ export class SidebarView implements View {
   /** Every input `buildRow` reads. A row whose key is unchanged renders identically. */
   private rowKey(item: SidebarItem): string {
     if (item.kind === 'group') {
-      return JSON.stringify(['group', item.name, item.count, item.needsAttention, this.collapsedGroups.has(item.name)])
+      return JSON.stringify([
+        'group',
+        item.name,
+        item.rootIDs.length,
+        item.needsAttention,
+        this.collapsedGroups.has(item.name),
+        this.canDrag(),
+      ])
     }
     const pr = item.kind === 'worktree' ? this.pullRequestState(item.workspace) : null
     const parts = [
@@ -466,6 +473,7 @@ export class SidebarView implements View {
       return groupHeaderRow(item, {
         collapsed: this.collapsedGroups.has(item.name),
         needsAttention: item.needsAttention,
+        draggable: this.canDrag(),
         onToggle: () => this.toggleGroup(item.name),
       })
     }
@@ -758,11 +766,13 @@ export class SidebarView implements View {
 
   private onDragStart(event: Event): void {
     const row = this.rowAt(event.target)
-    if (!this.canDrag() || row === null || this.items[row.index]?.kind !== 'workspace') {
+    // A worktree never moves on its own: it follows the root it hangs off.
+    const item = row === null ? undefined : this.items[row.index]
+    if (!this.canDrag() || item === undefined || (item.kind !== 'workspace' && item.kind !== 'group')) {
       event.preventDefault()
       return
     }
-    this.dragID = this.items[row.index]!.id
+    this.dragID = item.id
     // Read off the event rather than through `instanceof DragEvent`, which happy-dom does not define.
     const transfer = (event as DragEvent).dataTransfer
     if (transfer) {
@@ -792,9 +802,12 @@ export class SidebarView implements View {
     if (to === null) return
     // Without this the drop event never fires: the default is "reject".
     event.preventDefault()
+    const move = resolveDrop(this.items, [from], to)
     const transfer = (event as DragEvent).dataTransfer
-    if (transfer) transfer.dropEffect = 'move'
-    this.setDropLine(resolveDrop(this.items, [from], to) === null ? null : to)
+    // The cursor and the line say the same thing: a group snaps past most gaps, so a refused
+    // position is the common case rather than an edge of the list.
+    if (transfer) transfer.dropEffect = move === null ? 'none' : 'move'
+    this.setDropLine(move?.at ?? null)
   }
 
   private onDragLeave(event: Event): void {

@@ -594,6 +594,38 @@ describe('SidebarView', () => {
     sidebar.dispose()
   })
 
+  // The reconcile keys a group header on its name, which a joining member does not change — so
+  // the count is only repainted because the row key reads it.
+  it('repaints a group header’s count when a workspace joins the group', async () => {
+    let changedListener: (() => void) | undefined
+    const state = {
+      workspaces: [workspace({ id: 'a', name: 'a', group: 'Work' }), workspace({ id: 'b', name: 'b', path: '~/b' })],
+    }
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({
+        read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }),
+        onChanged: (cb) => {
+          changedListener = cb
+          return () => {
+            changedListener = undefined
+          }
+        },
+      }),
+    )
+
+    const sidebar = newSidebar(() => {})
+    await sidebar.ready
+    expect(sidebar.el.querySelector('.sidebar-row--group')?.textContent).toContain('Work (1)')
+
+    state.workspaces = [state.workspaces[0]!, workspace({ id: 'b', name: 'b', path: '~/b', group: 'Work' })]
+    changedListener?.()
+    await tick()
+
+    expect(sidebar.el.querySelector('.sidebar-row--group')?.textContent).toContain('Work (2)')
+    sidebar.dispose()
+  })
+
   // Review Minor 3: dispose() while the constructor's own load() is still in flight must stop
   // that load from rebuilding rows into the now-detached element.
   it('does not rebuild into a detached element when disposed before the initial load settles', async () => {
@@ -1002,6 +1034,16 @@ function stubRects(sidebar: SidebarView): void {
   })
 }
 
+/** A `dragover` carrying a `dataTransfer`, which a bare `MouseEvent` has none of — the handler
+ *  writes the cursor's own answer onto it, and the stub is the only way to read that back. */
+function dragOverWithTransfer(row: HTMLElement, clientY: number): { dropEffect: string } {
+  const transfer = { dropEffect: 'uninitialized' }
+  const event = new MouseEvent('dragover', { bubbles: true, clientY })
+  Object.defineProperty(event, 'dataTransfer', { value: transfer })
+  row.dispatchEvent(event)
+  return transfer
+}
+
 /** A whole gesture: press on row `from`, hover the named half of row `over`, release there. */
 function dragRow(sidebar: SidebarView, from: number, over: number, half: 'top' | 'bottom'): void {
   const rows = rowElements(sidebar)
@@ -1117,7 +1159,7 @@ describe('SidebarView reordering', () => {
     workspace({ id: 'c', name: 'c', path: '~/c' }),
   ]
 
-  it('makes workspace rows draggable, and group and worktree rows not', async () => {
+  it('makes group and workspace rows draggable, and worktree rows not', async () => {
     const sidebar = await sidebarWith(
       [
         workspace({ id: 'a', name: 'a', group: 'Work' }),
@@ -1126,7 +1168,57 @@ describe('SidebarView reordering', () => {
       [],
     )
 
-    expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual([null, 'true', null])
+    expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual(['true', 'true', null])
+    sidebar.dispose()
+  })
+
+  // The group header stands in for members a collapse never rendered, so the payload has to carry
+  // ids that are not on screen.
+  it('moves a whole group, collapsed members included, when its header is dragged', async () => {
+    const mutations: Mutation[] = []
+    const sidebar = await sidebarWith(
+      [
+        workspace({ id: 'a', name: 'a', group: 'Work' }),
+        workspace({ id: 'b', name: 'b', path: '~/b', group: 'Work' }),
+        workspace({ id: 'c', name: 'c', path: '~/c' }),
+      ],
+      mutations,
+    )
+
+    // Rows: [Work header, a, b, c]. Dropping the header below c appends the group.
+    dragRow(sidebar, 0, 3, 'bottom')
+
+    expect(mutations).toEqual([{ op: 'moveRoots', ids: ['a', 'b'], beforeID: null, group: 'Work' }])
+    sidebar.dispose()
+  })
+
+  // A group lands only on a section boundary, so the pointer's own gap is a request the drop
+  // snaps past — and the line has to be drawn where it snapped to, not under the pointer.
+  it('draws the group’s insertion line where the drop snapped, not under the pointer', async () => {
+    const mutations: Mutation[] = []
+    const sidebar = await sidebarWith(
+      [
+        workspace({ id: 'a', name: 'a', group: 'Work' }),
+        workspace({ id: 'b', name: 'b', path: '~/b', group: 'Work' }),
+        workspace({ id: 'c', name: 'c', path: '~/c' }),
+        workspace({ id: 'e', name: 'e', path: '~/e', group: 'Other' }),
+      ],
+      mutations,
+    )
+    // Rows: [Work header, a, b, c, Other header, e]. Other is dragged into the middle of Work.
+    const rows = rowElements(sidebar)
+
+    rows[4]!.dispatchEvent(new MouseEvent('dragstart', { bubbles: true }))
+    expect(dragOverWithTransfer(rows[1]!, 2 * ROW_HEIGHT - 4).dropEffect).toBe('move')
+    expect(rows[2]!.classList.contains('sidebar-row--drop-above')).toBe(false)
+    expect(rows[3]!.classList.contains('sidebar-row--drop-above')).toBe(true)
+
+    // Over its own last row, where the drop is refused: no line, and a cursor that says so.
+    expect(dragOverWithTransfer(rows[5]!, 5 * ROW_HEIGHT + 4).dropEffect).toBe('none')
+    expect(sidebar.el.querySelectorAll('.sidebar-row--drop-above, .sidebar-row--drop-below')).toHaveLength(0)
+
+    rows[1]!.dispatchEvent(new MouseEvent('drop', { bubbles: true, clientY: 2 * ROW_HEIGHT - 4 }))
+    expect(mutations).toEqual([{ op: 'moveRoots', ids: ['e'], beforeID: 'c', group: 'Other' }])
     sidebar.dispose()
   })
 
@@ -1134,16 +1226,28 @@ describe('SidebarView reordering', () => {
   // would write a wrong order into the config.
   it('refuses the gesture entirely while the active-only filter is on', async () => {
     const mutations: Mutation[] = []
-    const sidebar = await sidebarWith(three, mutations)
+    // Grouped, so the group header is under the filter too — and a filter that hides no member
+    // leaves `buildSidebarItems` returning a header deep-equal to the one already rendered, which
+    // is only re-rendered at all because `canDrag()` is one of its row-key inputs.
+    const sidebar = await sidebarWith(
+      [
+        workspace({ id: 'a', name: 'a', group: 'Work' }),
+        workspace({ id: 'b', name: 'b', path: '~/b', group: 'Work' }),
+        workspace({ id: 'c', name: 'c', path: '~/c' }),
+      ],
+      mutations,
+    )
 
     // Running, so the filter keeps every row on screen: the refusal is the draggability, not the
     // rows disappearing.
     pushState({ running: ['a', 'b', 'c'], attention: [] })
     sidebar.setShowActiveOnly(true)
     stubRects(sidebar)
-    expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual([null, null, null])
+    expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual([null, null, null, null])
 
-    dragRow(sidebar, 2, 0, 'top')
+    // Both gestures: a workspace row, and the group header the attribute has just come off.
+    dragRow(sidebar, 3, 0, 'top')
+    dragRow(sidebar, 0, 3, 'bottom')
     expect(mutations).toEqual([])
     sidebar.dispose()
   })

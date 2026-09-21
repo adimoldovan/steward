@@ -33,9 +33,9 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
 
 describe('groupHeaderRow', () => {
   it('shows the name and count, chevron-right when folded', () => {
-    const item: SidebarItem = { kind: 'group', name: 'Work', count: 2, needsAttention: false, firstRootID: 'a', id: 'steward.group:Work' }
+    const item: SidebarItem = { kind: 'group', name: 'Work', rootIDs: ['a', 'b'], needsAttention: false, id: 'steward.group:Work' }
     const onToggle = vi.fn()
-    const row = groupHeaderRow(item, { collapsed: true, needsAttention: false, onToggle })
+    const row = groupHeaderRow(item, { collapsed: true, needsAttention: false, draggable: false, onToggle })
     expect(row.el.textContent).toContain('Work (2)')
     expect(row.el.querySelector('.codicon-chevron-right')).not.toBeNull()
     expect(row.el.querySelector('.codicon-chevron-down')).toBeNull()
@@ -43,40 +43,40 @@ describe('groupHeaderRow', () => {
   })
 
   it('flips to chevron-down when open, and toggling calls back', () => {
-    const item: SidebarItem = { kind: 'group', name: 'Work', count: 2, needsAttention: false, firstRootID: 'a', id: 'steward.group:Work' }
+    const item: SidebarItem = { kind: 'group', name: 'Work', rootIDs: ['a', 'b'], needsAttention: false, id: 'steward.group:Work' }
     const onToggle = vi.fn()
-    const row = groupHeaderRow(item, { collapsed: false, needsAttention: false, onToggle })
+    const row = groupHeaderRow(item, { collapsed: false, needsAttention: false, draggable: false, onToggle })
     expect(row.el.querySelector('.codicon-chevron-down')).not.toBeNull()
     row.el.dispatchEvent(new Event('click', { bubbles: true }))
     expect(onToggle).toHaveBeenCalledOnce()
   })
 
   it('carries the attention name-style class when needsAttention is set', () => {
-    const item: SidebarItem = { kind: 'group', name: 'Work', count: 2, needsAttention: true, firstRootID: 'a', id: 'steward.group:Work' }
-    const row = groupHeaderRow(item, { collapsed: true, needsAttention: true, onToggle: vi.fn() })
+    const item: SidebarItem = { kind: 'group', name: 'Work', rootIDs: ['a', 'b'], needsAttention: true, id: 'steward.group:Work' }
+    const row = groupHeaderRow(item, { collapsed: true, needsAttention: true, draggable: false, onToggle: vi.fn() })
     expect(row.el.querySelector('.name-attention')).not.toBeNull()
   })
 
   it('is focusable via keyboard', () => {
     const row = groupHeaderRow(
-      { kind: 'group', name: 'Work', count: 2, needsAttention: false, firstRootID: 'a', id: 'steward.group:Work' },
-      { collapsed: true, needsAttention: false, onToggle: vi.fn() },
+      { kind: 'group', name: 'Work', rootIDs: ['a', 'b'], needsAttention: false, id: 'steward.group:Work' },
+      { collapsed: true, needsAttention: false, draggable: false, onToggle: vi.fn() },
     )
     expect(row.el.getAttribute('tabindex')).toBe('0')
   })
 
   it('carries aria-expanded reflecting the collapsed state', () => {
-    const item: SidebarItem = { kind: 'group', name: 'Work', count: 2, needsAttention: false, firstRootID: 'a', id: 'steward.group:Work' }
-    const collapsed = groupHeaderRow(item, { collapsed: true, needsAttention: false, onToggle: vi.fn() })
-    const open = groupHeaderRow(item, { collapsed: false, needsAttention: false, onToggle: vi.fn() })
+    const item: SidebarItem = { kind: 'group', name: 'Work', rootIDs: ['a', 'b'], needsAttention: false, id: 'steward.group:Work' }
+    const collapsed = groupHeaderRow(item, { collapsed: true, needsAttention: false, draggable: false, onToggle: vi.fn() })
+    const open = groupHeaderRow(item, { collapsed: false, needsAttention: false, draggable: false, onToggle: vi.fn() })
     expect(collapsed.el.getAttribute('aria-expanded')).toBe('false')
     expect(open.el.getAttribute('aria-expanded')).toBe('true')
   })
 
   it('toggles on Enter and Space, not on other keys', () => {
-    const item: SidebarItem = { kind: 'group', name: 'Work', count: 2, needsAttention: false, firstRootID: 'a', id: 'steward.group:Work' }
+    const item: SidebarItem = { kind: 'group', name: 'Work', rootIDs: ['a', 'b'], needsAttention: false, id: 'steward.group:Work' }
     const onToggle = vi.fn()
-    const row = groupHeaderRow(item, { collapsed: true, needsAttention: false, onToggle })
+    const row = groupHeaderRow(item, { collapsed: true, needsAttention: false, draggable: false, onToggle })
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
@@ -745,8 +745,8 @@ describe('the collapsed rail glyph', () => {
   })
 
   it('names a group row, which is otherwise a bare chevron in the rail', () => {
-    const item: SidebarItem = { kind: 'group', name: 'Work', count: 3, needsAttention: false, firstRootID: 'a', id: 'steward.group:Work' }
-    const row = groupHeaderRow(item, { collapsed: false, needsAttention: false, onToggle: vi.fn() })
+    const item: SidebarItem = { kind: 'group', name: 'Work', rootIDs: ['a', 'b', 'c'], needsAttention: false, id: 'steward.group:Work' }
+    const row = groupHeaderRow(item, { collapsed: false, needsAttention: false, draggable: false, onToggle: vi.fn() })
     expect(row.el.getAttribute('title')).toBe('Work (3)')
   })
 })
