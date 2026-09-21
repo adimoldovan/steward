@@ -16,6 +16,7 @@ import { configDir } from './paths.ts'
 import { registerHandlers, workspaceRoot } from './ipc.ts'
 import { menuTemplate } from './menu.ts'
 import { addWorkspace } from './addWorkspace.ts'
+import { chooseWorktreesFolder } from './worktreesFolder.ts'
 import { guardBrowserSession, guardEmbedder } from './browserGuard.ts'
 import { BROWSER_PARTITION } from '../shared/browserAddress.ts'
 import { MARKDOWN_SCHEME } from '../shared/markdownResourceURL.ts'
@@ -165,6 +166,10 @@ void app.whenReady().then(async () => {
           // Handled entirely here: unlike the toggles above, the renderer has nothing to apply.
           if (channel === 'menu:restart') {
             quitGuard.restart()
+            return
+          }
+          if (channel === 'menu:worktreesFolder') {
+            void chooseWorktreesFolder(dialog, target).catch(reportStartupFailure(dialog, 'Worktrees Folder failed'))
             return
           }
           if (channel === 'menu:addWorkspace') {

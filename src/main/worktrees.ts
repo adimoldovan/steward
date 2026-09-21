@@ -34,7 +34,7 @@ import {
   type Workspace,
 } from '../shared/workspace.ts'
 import type { ExistingWorktreesResult } from '../shared/gitWorktree.ts'
-import { mutateWorkspaces, readWorkspaces, evictWorktreeState } from './configStore.ts'
+import { mutateWorkspaces, readWorkspaces, readWorktreesFolder, evictWorktreeState } from './configStore.ts'
 import { confirmPermanentWorktreeDelete } from './confirmRemoveWorkspace.ts'
 import { guardGate, type UnsavedDeps } from './quitGuard.ts'
 import { gitQueue } from './git.ts'
@@ -118,7 +118,14 @@ const CONFIG_UNREADABLE = `Couldn't read the workspace list. ${CONFIG_ERROR_HINT
  * writes contend for `.git/index.lock`" rule `ipc.ts`'s own `git:diff` already follows.
  */
 async function usedNamesForRepo(list: readonly Workspace[], parent: Workspace, repoPath: string): Promise<Set<string>> {
-  return usedWorktreeNamesForRepo(worktreesOf(list, parent.id), repoPath, existingBranchNames, readContainer)
+  return usedWorktreeNamesForRepo(
+    parent,
+    worktreesOf(list, parent.id),
+    repoPath,
+    await readWorktreesFolder(),
+    existingBranchNames,
+    readContainer,
+  )
 }
 
 /**
@@ -301,6 +308,7 @@ export function registerWorktreeHandlers(
     createDirectory,
     directoryExists,
     resolvePath,
+    worktreesFolder: readWorktreesFolder,
     remoteBridgeRefusal: composeRemoteBridgeRefusal(remoteBridgeProbe),
     evictSession: (id) => sessions.evictWorkspace(id),
     evictPersistedState: (id) => {

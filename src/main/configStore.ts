@@ -11,6 +11,7 @@ import { clampSidebarWidth, SIDEBAR_DEFAULT_PX } from '../shared/sidebarWidth.ts
 import type { MutateOutcome, MutationResult } from '../shared/workspaceMutate.ts'
 import type { Workspace } from '../shared/workspace.ts'
 import { expandTilde, isArchived } from '../shared/workspace.ts'
+import { standardize } from '../shared/filePath.ts'
 import { configDir } from './paths.ts'
 import { SerialQueue } from './serialQueue.ts'
 
@@ -26,6 +27,7 @@ const WORD_WRAP_FILE = 'word-wrap.json'
 const DEFAULT_WORD_WRAP = false
 const FILE_TREE_VISIBLE_FILE = 'file-tree-visible.json'
 const SIDEBAR_VISIBLE_FILE = 'sidebar-visible.json'
+const WORKTREES_FOLDER_FILE = 'worktrees-folder.json'
 const LAYOUT_FILE = 'layout.json'
 const OPEN_FILES_FILE = 'open-files.json'
 
@@ -324,6 +326,37 @@ export const writeFileTreeVisible = (visible: boolean): Promise<void> => writeFl
     sidebar that comes back comes back the size it was. */
 export const readSidebarVisible = (): Promise<boolean> => readFlag(SIDEBAR_VISIBLE_FILE, true)
 export const writeSidebarVisible = (visible: boolean): Promise<void> => writeFlag(SIDEBAR_VISIBLE_FILE, visible)
+
+/** Where new git worktrees go, as `<folder>/<repo>/<name>`. `null` — no file, a broken one, or a
+    path that is relative or the root — is the sibling `<repo>-worktrees/` default. */
+export async function readWorktreesFolder(): Promise<string | null> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(join(configDir(), WORKTREES_FOLDER_FILE), 'utf8'))
+    if (typeof parsed !== 'string') return null
+    const folder = expandTilde(parsed, homedir())
+    if (!folder.startsWith('/')) return null
+    const normalized = '/' + standardize(folder).join('/')
+    return normalized === '/' ? null : normalized
+  } catch {
+    return null
+  }
+}
+
+/** Temp file then rename, on `flagQueue`: a torn write would read as the default and move new
+    worktrees back beside their repos with nothing said. */
+export async function writeWorktreesFolder(folder: string | null): Promise<void> {
+  await flagQueue.run(async () => {
+    const dir = configDir()
+    const tempPath = join(dir, `.${WORKTREES_FOLDER_FILE}.${process.pid}.${randomUUID()}.tmp`)
+    await mkdir(dir, { recursive: true })
+    try {
+      await writeFile(tempPath, JSON.stringify(folder), 'utf8')
+      await rename(tempPath, join(dir, WORKTREES_FOLDER_FILE))
+    } finally {
+      await rm(tempPath, { force: true })
+    }
+  })
+}
 
 /**
  * A record keyed by workspace id.

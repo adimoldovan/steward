@@ -220,12 +220,15 @@ describe('unaddedWorktrees', () => {
 })
 
 describe('usedWorktreeNamesForRepo', () => {
+  const parent = workspace({ id: 'p' })
   const children = [workspace({ id: 'c1', name: 'ember', parentID: 'p' })]
 
   it('unions live children, local branches and the sibling container, deduplicated', async () => {
     const used = await usedWorktreeNamesForRepo(
+      parent,
       children,
       '/repo',
+      null,
       async () => new Set(['ember', 'cobalt']),
       async () => ['cobalt', 'left-behind'],
     )
@@ -237,8 +240,10 @@ describe('usedWorktreeNamesForRepo', () => {
   it('reads the container beside the repo, not the repo directory itself', async () => {
     let requestedPath = ''
     await usedWorktreeNamesForRepo(
+      parent,
       [],
       '/code/steward',
+      null,
       async () => new Set(),
       async (path) => {
         requestedPath = path
@@ -248,8 +253,17 @@ describe('usedWorktreeNamesForRepo', () => {
     expect(requestedPath).toBe('/code/steward-worktrees')
   })
 
+  it('reads the container under the worktrees folder when one is set', async () => {
+    let requestedPath = ''
+    await usedWorktreeNamesForRepo(parent, [], '/code/steward', '/shared/worktrees', async () => new Set(), async (path) => {
+      requestedPath = path
+      return []
+    })
+    expect(requestedPath).toBe('/shared/worktrees/steward')
+  })
+
   it('is just the live children when git and the container both answer empty', async () => {
-    const used = await usedWorktreeNamesForRepo(children, '/repo', async () => new Set(), async () => [])
+    const used = await usedWorktreeNamesForRepo(parent, children, '/repo', null, async () => new Set(), async () => [])
     expect([...used]).toEqual(['ember'])
   })
 })

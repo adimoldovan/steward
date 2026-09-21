@@ -134,6 +134,7 @@ interface HarnessOptions {
   /** Held open so a test can fire a second call while the confirmation is still pending. */
   holdConfirm?: Promise<void>
   mostRecentSession?: string | null
+  worktreesFolder?: string | null
 }
 
 function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
@@ -209,6 +210,7 @@ function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
       return (options.existingDirectories ?? []).includes(path)
     },
     resolvePath: (path) => options.resolved?.[path] ?? path,
+    worktreesFolder: async () => options.worktreesFolder ?? null,
     async remoteBridgeRefusal(name, path, remote) {
       rec.bridgeChecks.push({ name, path, remote })
       return options.bridgeRefusal ?? null
@@ -337,6 +339,15 @@ describe('worktreeContainer', () => {
   it('is the repo folder with a -worktrees suffix, beside the repo', () => {
     expect(worktreeContainer('/Users/me/code/steward')).toBe('/Users/me/code/steward-worktrees')
     expect(worktreeContainer('/Users/me/code/steward/')).toBe('/Users/me/code/steward-worktrees')
+  })
+
+  it('is a repo-named folder under the worktrees folder when one is set', () => {
+    expect(worktreeContainer('/Users/me/code/steward', '/Users/Shared/wt/')).toBe('/Users/Shared/wt/steward')
+  })
+
+  it('stays beside the repo when the worktrees folder is the one holding the repo', () => {
+    expect(worktreeContainer('/Users/me/code/steward', '/Users/me/code/')).toBe('/Users/me/code/steward-worktrees')
+    expect(worktreeContainer('/Users/me/code/steward', '/Users/me/Code')).toBe('/Users/me/code/steward-worktrees')
   })
 })
 
@@ -505,6 +516,19 @@ describe('blank creation', () => {
     expect(flows.errors).toEqual([])
   })
 
+  it('adds it under the worktrees folder when one is set', async () => {
+    const repo = workspace({ id: 'repo', path: '~/code/steward' })
+    const { flows, store, rec } = harness([repo], {
+      gitPaths: ['/Users/me/code/steward'],
+      worktreesFolder: '/Users/Shared/wt',
+    })
+
+    await flows.createBlankWorktree('alpha', repo)
+
+    expect(rec.addWorktree.map((call) => call.path)).toEqual(['/Users/Shared/wt/steward/alpha'])
+    expect((store.list[1] as Workspace).path).toBe('/Users/Shared/wt/steward/alpha')
+  })
+
   it('surfaces a git failure and adds nothing', async () => {
     const repo = workspace({ id: 'repo' })
     const { flows, store, rec } = harness([repo], {
@@ -569,6 +593,17 @@ describe('the remote bridge check', () => {
       { name: 'remote', path: '/Users/x/OrbStack/dev-vm/srv/app', remote: 'orb -m dev-vm' },
     ])
     expect(rec.addWorktree).toHaveLength(1)
+  })
+
+  it('keeps a remote parent beside its repo, ignoring the worktrees folder', async () => {
+    const { flows, rec } = harness([remote], {
+      gitPaths: ['/Users/x/OrbStack/dev-vm/srv/app'],
+      worktreesFolder: '/Users/Shared/wt',
+    })
+
+    await flows.createBlankWorktree('alpha', remote)
+
+    expect(rec.addWorktree.map((call) => call.path)).toEqual(['/Users/x/OrbStack/dev-vm/srv/app-worktrees/alpha'])
   })
 
   it('refuses the creation and reports, running no git at all', async () => {
@@ -1357,6 +1392,14 @@ describe('openPullRequestInWorktree', () => {
     expect(rec.selected).toEqual(['wt'])
     expect(flows.errors).toEqual([])
     expect(rec.addPullRequestWorktree).toEqual([])
+  })
+
+  it('checks out under the worktrees folder when one is set', async () => {
+    const { flows, rec } = harness([repo], { gitPaths: ['/Users/me/repo'], worktreesFolder: '/Users/Shared/wt' })
+
+    await flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo)
+
+    expect(rec.addPullRequestWorktree.map((call) => call.path)).toEqual(['/Users/Shared/wt/repo/pr-12'])
   })
 
   it("checks out into <repo>-worktrees/pr-<n> with the parent's resolved gh and remote", async () => {

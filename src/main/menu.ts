@@ -74,6 +74,8 @@ export function menuTemplate(
         // No accelerator, like the settings prompt it opens: reachable from the
         // sidebar's right-click, so not worth a key equivalent captured app-wide.
         { label: 'Workspace Settings…', click: sends('menu:openSettings') },
+        // Handled entirely in the main process — see `main.ts`.
+        { label: 'Worktrees Folder…', click: sends('menu:worktreesFolder') },
       ],
     },
     {

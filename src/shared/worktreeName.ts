@@ -1,7 +1,7 @@
 /**
  * Validation and derivation for worktree names (ported from `Steward/Models/WorktreeName.swift` and
  * `WorktreeNameGenerator.swift`). A worktree's name is used verbatim as both a git branch
- * (`git worktree add -b <name>`) and a leaf folder (`<repo>-worktrees/<name>`), so it must be legal
+ * (`git worktree add -b <name>`) and a leaf folder (`<container>/<name>`), so it must be legal
  * as each. Pure: no I/O, no DOM, no git.
  */
 

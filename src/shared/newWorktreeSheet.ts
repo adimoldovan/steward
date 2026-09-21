@@ -7,7 +7,7 @@
  */
 import { generate, isValid, suggestedNameForFileName, suggestedNameForPromptText, NAMES } from './worktreeName.ts'
 import { expandTilde, type IssueSource, type Workspace } from './workspace.ts'
-import { worktreeContainer } from './worktreeFlows.ts'
+import { containerFor } from './worktreeFlows.ts'
 import type { ExistingWorktreesResult } from './gitWorktree.ts'
 import type { RemoteListRead } from './remoteList.ts'
 
@@ -135,8 +135,8 @@ export function unaddedWorktrees(
 /**
  * The names already taken in a **repository** parent — the union the Blank tab, and the ⇧-click
  * quick create, validate a generated or typed name against: this parent's live worktree children,
- * every local branch (`existingBranchNames`), and every directory entry left behind in the sibling
- * `<repo>-worktrees/` container — a folder a removed worktree left behind still blocks the name,
+ * every local branch (`existingBranchNames`), and every directory entry left behind in the
+ * worktree container — a folder a removed worktree left behind still blocks the name,
  * even with no branch or row left pointing at it.
  *
  * `existingBranchNames` and `readdir` are injected so the union is fixture-tested without a repo;
@@ -144,14 +144,16 @@ export function unaddedWorktrees(
  * `[]` on a missing container).
  */
 export async function usedWorktreeNamesForRepo(
+  parent: Workspace,
   children: readonly Workspace[],
   repoPath: string,
+  worktreesFolder: string | null,
   existingBranchNames: (repo: string) => Promise<ReadonlySet<string>>,
   readContainer: (path: string) => Promise<readonly string[]>,
 ): Promise<Set<string>> {
   const used = new Set(children.map((child) => child.name))
   for (const name of await existingBranchNames(repoPath)) used.add(name)
-  for (const entry of await readContainer(worktreeContainer(repoPath))) used.add(entry)
+  for (const entry of await readContainer(containerFor(parent, repoPath, worktreesFolder))) used.add(entry)
   return used
 }
 

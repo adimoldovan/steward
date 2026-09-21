@@ -16,6 +16,7 @@ import {
   readSidebarVisible,
   readWordWrap,
   readWorkspaces,
+  readWorktreesFolder,
   writeCollapsedGroups,
   writeFoldedWorktrees,
   writeMarkdownPreviewRatio,
@@ -23,6 +24,7 @@ import {
   writeSplitRatio,
   writeSidebarVisible,
   writeWordWrap,
+  writeWorktreesFolder,
 } from '../../../src/main/configStore.ts'
 import { DISABLED } from '../../../src/shared/idleEviction.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
@@ -590,5 +592,50 @@ describe('the sidebar visibility setting', () => {
     )
     const writer = source.slice(source.indexOf('async function writeFlag('))
     expect(writer.slice(0, writer.indexOf('\n}\n'))).toContain('flagQueue.run(')
+  })
+})
+
+describe('the worktrees folder setting', () => {
+  async function stored(value: string): Promise<void> {
+    await mkdir(configDir, { recursive: true })
+    await writeFile(join(configDir, 'worktrees-folder.json'), value)
+  }
+
+  it('is the sibling default when nothing is stored', async () => {
+    expect(await readWorktreesFolder()).toBeNull()
+  })
+
+  it('round-trips a folder, and a reset back to the default', async () => {
+    await writeWorktreesFolder('/Users/Shared/wt')
+    expect(await readWorktreesFolder()).toBe('/Users/Shared/wt')
+
+    await writeWorktreesFolder(null)
+    expect(await readWorktreesFolder()).toBeNull()
+  })
+
+  it('leaves no temp file behind', async () => {
+    await writeWorktreesFolder('/Users/Shared/wt')
+    expect(await readdir(configDir)).toEqual(['worktrees-folder.json'])
+  })
+
+  it('expands a hand-written tilde and drops a trailing slash', async () => {
+    const originalHome = process.env.HOME
+    process.env.HOME = '/Users/me'
+    onTestFinished(() => {
+      process.env.HOME = originalHome
+    })
+    await stored('"~/worktrees/"')
+    expect(await readWorktreesFolder()).toBe('/Users/me/worktrees')
+  })
+
+  it('reads a relative path, the root, a non-string and a broken file as the default', async () => {
+    for (const value of ['"worktrees"', '"/"', '"/.."', '"/./"', '42', '{"folder":"/wt"}', '"/wt']) {
+      await stored(value)
+      expect(await readWorktreesFolder(), value).toBeNull()
+    }
+    await stored('"/wt"')
+    expect(await readWorktreesFolder()).toBe('/wt')
+    await stored('"/Volumes/Work "')
+    expect(await readWorktreesFolder()).toBe('/Volumes/Work ')
   })
 })

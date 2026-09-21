@@ -18,7 +18,7 @@ import { gitFailureMessage, runGit } from './git.ts'
  * `git.ts`'s `gitQueue`; this module just runs the command it is asked for.
  */
 
-/** Remove the container directory (`<repo>-worktrees/`) if it's empty, else leave it alone. */
+/** Remove the container directory (`worktreeContainer`'s) if it's empty, else leave it alone. */
 async function removeContainerIfEmpty(container: string): Promise<void> {
   try {
     const entries = await readdir(container)
@@ -32,7 +32,7 @@ async function removeContainerIfEmpty(container: string): Promise<void> {
  * Create a worktree at `worktreePath` on `branch`, from the repo at `repo`. `newBranch` (default
  * true) runs `git worktree add -b <branch> <path>` — `branch` must not already exist. `false` runs
  * `git worktree add <path> <branch>`, attaching to a branch that already exists — one that
- * outlived the worktree it was created for. The sibling container directory is made
+ * outlived the worktree it was created for. The container directory is made
  * first, with its intermediate directories, since git makes the leaf but not necessarily a missing
  * parent.
  *

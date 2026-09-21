@@ -14,6 +14,7 @@ export type MenuChannel =
   | 'menu:toggleFileTree'
   | 'menu:toggleWordWrap'
   | 'menu:addWorkspace'
+  | 'menu:worktreesFolder'
   | 'menu:openSettings'
   | 'menu:showArchived'
   | 'menu:restart'

@@ -110,6 +110,17 @@ with no rows at all and no rejection for a `catch` to see — the hang `configSt
 exists to pin. It fires after `rebuild()` instead, like every other per-workspace git read in that
 view, and the row key carries the logo URL so the late repaint touches only the rows that gained one.
 
+## Where git worktrees go
+
+A new git worktree lands in `<repo>-worktrees/<name>`, beside the repository, unless File ▸ Worktrees
+Folder… names a folder: then it lands in `<folder>/<repo>/<name>`. The folder is one app-wide setting,
+kept in `worktrees-folder.json` under `~/.config/steward/`, and a missing or broken file reads as the
+default. It is read at each creation, so it moves only new worktrees. A remote workspace ignores it,
+because only the bridge path resolves inside the VM (see the symlink under Remote workspaces).
+So does a repo that sits directly in the chosen folder, since `<folder>/<repo>` would be the repo itself.
+Two repositories with the same folder name share `<folder>/<repo>`, so a worktree name one of them
+has used is refused by git in the other.
+
 ## Plain worktrees (non-git workspaces)
 
 A **worktree** here is just a `Workspace` with a `parentID`, rooted at a path; because every

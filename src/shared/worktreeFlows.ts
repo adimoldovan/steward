@@ -130,6 +130,8 @@ export interface WorktreeFlowDeps {
    * check exists to close.
    */
   resolvePath(path: string): string
+  /** The app-wide worktrees folder, or `null` for the sibling `<repo>-worktrees/` default. */
+  worktreesFolder(): Promise<string | null>
 
   /**
    * Whether a remote parent's worktrees can be created: `null` to proceed, otherwise the refusal
@@ -206,13 +208,31 @@ export function subpath(folder: string, parentPath: string, home: string): strin
 }
 
 /**
- * The sibling worktree container for a repo: `<repo>-worktrees/`, where each worktree lives in a
- * `<name>` leaf. Shared with the sheet's name suggestions, which stat it.
+ * The worktree container for a repo, where each worktree lives in a `<name>` leaf: `<folder>/<repo>`
+ * when the app-wide worktrees folder is set, else the sibling `<repo>-worktrees/`. Shared with the
+ * sheet's name suggestions, which stat it.
+ *
+ * A folder that holds the repo itself — `~/code` for `~/code/steward` — would make `<folder>/<repo>`
+ * the repository, and every worktree a subfolder of the main checkout, so it gets the sibling too.
+ * Compared without case, as the default macOS volume is. A symlinked spelling of the folder still
+ * gets past it.
  */
-export function worktreeContainer(repoPath: string): string {
+export function worktreeContainer(repoPath: string, folder: string | null = null): string {
   const normalized = '/' + standardize(repoPath).join('/')
   const cut = normalized.lastIndexOf('/')
-  return `${normalized.slice(0, cut)}/${normalized.slice(cut + 1)}-worktrees`
+  const repo = normalized.slice(cut + 1)
+  const sibling = `${normalized.slice(0, cut)}/${repo}-worktrees`
+  if (folder === null) return sibling
+  const container = `/${standardize(folder).join('/')}/${repo}`
+  return container.toLowerCase() === normalized.toLowerCase() ? sibling : container
+}
+
+/**
+ * The container for `parent`'s worktrees. A remote parent ignores the worktrees folder: its
+ * worktrees must resolve inside the VM, and only the bridge path does (see the README's symlink).
+ */
+export function containerFor(parent: Workspace, repoPath: string, folder: string | null): string {
+  return worktreeContainer(repoPath, resolveCommand(parent.remoteCommand) === null ? folder : null)
 }
 
 /**
@@ -321,7 +341,7 @@ export class WorktreeFlows {
    * inside a real repo's folder.
    *
    * `folder` is the sheet's Folder row: a path inside a non-git parent to root the plain worktree
-   * at. It means nothing for a repo, whose worktrees git places in `<repo>-worktrees/`.
+   * at. It means nothing for a repo, whose worktrees go in `worktreeContainer`'s folder.
    */
   async createWorktree(source: NewWorktreeSource, folder: string, parent: Workspace): Promise<void> {
     if (!(await this.deps.hasDotGit(this.expanded(parent)))) {
@@ -452,7 +472,7 @@ export class WorktreeFlows {
 
     await this.runWorktreeCreation(parent, async () => {
       const repo = this.expanded(parent)
-      const worktreePath = `${worktreeContainer(repo)}/${name}`
+      const worktreePath = `${containerFor(parent, repo, await this.deps.worktreesFolder())}/${name}`
       const result = await this.deps.git.addPullRequestWorktree(
         pullRequest.number,
         worktreePath,
@@ -701,7 +721,7 @@ export class WorktreeFlows {
     newBranch: boolean,
   ): Promise<Workspace | null> {
     const repo = this.expanded(parent)
-    const worktreePath = `${worktreeContainer(repo)}/${name}`
+    const worktreePath = `${containerFor(parent, repo, await this.deps.worktreesFolder())}/${name}`
     const result = await this.deps.git.addWorktree(name, worktreePath, repo, newBranch)
     return this.insertWorktree(result, name, parent, worktreePath)
   }
