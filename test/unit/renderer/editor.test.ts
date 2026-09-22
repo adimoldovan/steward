@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { bufferURI, createMonacoBuffer, editorOptions, pasteLink, type PasteLinkEditor } from '../../../src/renderer/editor.ts'
 import { EDITOR_THEME, monaco } from '../../../src/renderer/monaco.ts'
+import { until } from '../helpers/wait.ts'
 
 // Resolved from this file, not from `process.cwd()`, as the other CSS-reading tests are.
 const here = dirname(fileURLToPath(import.meta.url))
@@ -118,6 +119,24 @@ describe('createMonacoBuffer', () => {
     expect(monaco.editor.getModel(bufferURI('/root/app.ts', 'w1'))?.getLanguageId()).toBe('typescript')
     expect(monaco.editor.getModel(bufferURI('/root/page.css', 'w1'))?.getLanguageId()).toBe('css')
     expect(monaco.editor.getModel(bufferURI('/root/notes.txt', 'w1'))?.getLanguageId()).toBe('plaintext')
+  })
+
+  // The package registers no JSON grammar, so `.json` is mapped onto the JavaScript one. The `.js`
+  // line is the control: that must not cost `javascript` the extension it was registered with.
+  it('colours a JSON file, without costing JavaScript its own extensions', async () => {
+    createMonacoBuffer('/root/package.json', '{ "name": "x" }', 'w1')
+    createMonacoBuffer('/root/app.js', 'const x = 1', 'w1')
+    const json = monaco.editor.getModel(bufferURI('/root/package.json', 'w1'))
+    if (json === null) throw new Error('the JSON buffer built no model')
+
+    expect(json.getLanguageId()).toBe('javascript')
+    expect(monaco.editor.getModel(bufferURI('/root/app.js', 'w1'))?.getLanguageId()).toBe('javascript')
+
+    // The grammar itself arrives a beat later, on the dynamic import `basic-languages` defers it
+    // behind. The language id alone would read as a pass over a file that never coloured at all.
+    const tokens = (): readonly monaco.Token[] => monaco.editor.tokenize(json.getValue(), json.getLanguageId())[0] ?? []
+    await until(() => tokens().length > 1)
+    expect(tokens().map((token) => token.type)).toContain('string.js')
   })
 
   it('reports an edit through the change event the document model listens on', () => {

@@ -11,6 +11,12 @@ import 'monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching.js'
 // extension in that URI's path component.
 import 'monaco-editor/basic-languages/monaco.contribution.js'
 
+// `basic-languages` carries no JSON grammar, so a `.json` file coloured as plain text. The
+// package's real JSON support, `languages/features/json/register.js`, drags in the whole of
+// `editor.main`'s contributions — over a megabyte minified, the weight the imports above exist to
+// avoid. JSON is a subset of what the JavaScript grammar already here reads.
+monaco.languages.register({ id: 'javascript', extensions: ['.json'] })
+
 // No language service runs, so the language workers (TypeScript, JSON, CSS, HTML) would answer
 // nothing and cost about a megabyte each; every label gets the core editor worker instead.
 // The URL is relative to this bundle, which esbuild puts beside `editor.worker.js` in out/renderer.
