@@ -8,6 +8,9 @@ const PROMPT_HEIGHT_PX = 34
 export interface NamePromptOptions {
   readonly initial: string
   readonly placeholder: string
+  /** Overrides `.name-prompt`'s own width, which is sized for a worktree name. A command line is
+   * read far more often than it is typed, and 220px truncates one. */
+  readonly width?: number
   /**
    * Re-run on every keystroke. A non-null return shows beneath the field and blocks Return from
    * committing: an invalid name never reaches `onCommit` at all, rather than committing and
@@ -24,7 +27,7 @@ export interface NamePromptOptions {
  */
 export function openNamePrompt(event: MouseEvent, options: NamePromptOptions): () => void {
   event.preventDefault()
-  const { left, top } = clampToViewport(event.clientX, event.clientY, PROMPT_WIDTH_PX, PROMPT_HEIGHT_PX)
+  const { left, top } = clampToViewport(event.clientX, event.clientY, options.width ?? PROMPT_WIDTH_PX, PROMPT_HEIGHT_PX)
   const errorEl = h('div', { class: 'name-prompt__error', hidden: true })
   const refreshError = (): void => {
     const message = options.validate?.(input.value) ?? null
@@ -47,7 +50,8 @@ export function openNamePrompt(event: MouseEvent, options: NamePromptOptions): (
       }
     },
   })
-  const el = h('div', { class: 'name-prompt', style: `left: ${left}px; top: ${top}px` }, input, errorEl)
+  const width = options.width === undefined ? '' : `; width: ${options.width}px`
+  const el = h('div', { class: 'name-prompt', style: `left: ${left}px; top: ${top}px${width}` }, input, errorEl)
   const close = mountOverlay(el)
   refreshError()
   input.focus()

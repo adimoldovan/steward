@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { resolveClaudeCommand } from '../shared/claudeCommand.ts'
+import { DEFAULT_CLAUDE_COMMAND, isWrapped, resolveClaudeCommand } from '../shared/claudeCommand.ts'
 import { rooted, vmCommand, vmWorkspaceRoot } from '../shared/remoteShell.ts'
 import type { PaneKind, SessionKey, TerminalState } from '../shared/session.ts'
 import { parseSessionKey, sessionKey } from '../shared/session.ts'
@@ -9,13 +9,16 @@ import type { Workspace } from '../shared/workspace.ts'
 import { expandTilde, hasFolderSharingChild } from '../shared/workspace.ts'
 import {
   ensureSpace,
+  hasLaunched,
   hasSpace,
   hasStoredSession,
   hasTranscript,
   installHook,
   liveSessionID,
+  markLaunched,
   mostRecentSessionID,
 } from './claudeSpaces.ts'
+import { readDefaultClaudeCommand } from './configStore.ts'
 import type { PtyLike, SpawnPty } from './pty.ts'
 import { defaultSpawn, OutputBuffer } from './pty.ts'
 import { MODE_RESET } from './terminalModes.ts'
@@ -48,27 +51,41 @@ export const DRAIN_TIMEOUT_MS = 3_000
  * sidecar to reach, and no filter closes it — a transcript names a cwd, not a workspace.
  */
 export function claudeCommandLine(workspace: Workspace, cwd: string, sharesFolder: boolean): string {
-  const claudeBase = workspace.claudeCommand ?? 'claude'
   const remote = workspace.remoteCommand
+  // The app-wide default names a command on *this* machine — `sv claude` is a Mac sandbox tool —
+  // and everything a remote workspace runs runs in the VM, where it does not exist. So a remote
+  // workspace with no command of its own keeps the plain `claude` it has always had.
+  const claudeBase =
+    workspace.claudeCommand ?? (remote === null ? readDefaultClaudeCommand() : DEFAULT_CLAUDE_COMMAND)
 
   // No auto-resume for a remote workspace (README): Claude's session store lives in the VM, so a
   // Mac-side transcript says nothing about what runs there, and a pin would set its env var on the
-  // Mac side of `orb`. Use `/resume` in the pane. Returning here rather than leaving
-  // `resolveClaudeCommand` to decline the line — its first token is `orb`, not `claude` — gives the
-  // rule one home, and stops a sidecar being written for a session nothing will read.
+  // Mac side of `orb`. Use `/resume` in the pane. This return is what enforces that, and nothing
+  // downstream repeats it: the bridge-less fallback is `orb -m dev-vm claude`, which
+  // `resolveClaudeCommand` would read as a wrapped command and hand `-- --continue`.
   if (remote !== null) return vmCommand(claudeBase, remote, cwd)
 
-  if (workspace.plainWorktree) ensureSpace(workspace.id, randomUUID())
-  else if (sharesFolder) ensureSpace(workspace.id, mostRecentSessionID(cwd) ?? randomUUID())
-  const isSpace = hasSpace(workspace.id)
+  // A wrapper (`sv claude`) runs Claude under another account, whose transcript store and config
+  // directory this process cannot read: no pin, no hook, and no `--continue` test of its own. The
+  // launch marker stands in for that test, and no sidecar is seeded for a session nothing on this
+  // side will ever resume.
+  const wrapped = isWrapped(claudeBase)
+  if (!wrapped) {
+    if (workspace.plainWorktree) ensureSpace(workspace.id, randomUUID())
+    else if (sharesFolder) ensureSpace(workspace.id, mostRecentSessionID(cwd) ?? randomUUID())
+  }
+  const isSpace = !wrapped && hasSpace(workspace.id)
   const live = isSpace ? liveSessionID(workspace.id) : null
   const space = isSpace ? { id: workspace.id, liveSessionID: live, settingsPath: installHook() } : null
 
-  return resolveClaudeCommand(claudeBase, space, {
+  const line = resolveClaudeCommand(claudeBase, space, {
     hasTranscript: live !== null && hasTranscript(cwd, live),
-    hasStoredSession: hasStoredSession(cwd),
+    hasStoredSession: wrapped ? hasLaunched(workspace.id) : hasStoredSession(cwd),
+    sharedCwd: workspace.plainWorktree || sharesFolder,
     freshSessionID: randomUUID(),
   })
+  if (wrapped) markLaunched(workspace.id)
+  return line
 }
 
 /**

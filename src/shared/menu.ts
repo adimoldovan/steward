@@ -15,6 +15,7 @@ export type MenuChannel =
   | 'menu:toggleWordWrap'
   | 'menu:addWorkspace'
   | 'menu:worktreesFolder'
+  | 'menu:defaultClaudeCommand'
   | 'menu:openSettings'
   | 'menu:showArchived'
   | 'menu:restart'

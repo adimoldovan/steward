@@ -5,6 +5,7 @@ function resolution(overrides: Partial<Resolution> = {}): Resolution {
   return {
     hasTranscript: false,
     hasStoredSession: false,
+    sharedCwd: false,
     freshSessionID: 'fresh',
     ...overrides,
   }
@@ -20,6 +21,51 @@ describe('resolveClaudeCommand', () => {
     expect(resolveClaudeCommand('claude', null, resolution({ hasStoredSession: true }))).toBe(
       'claude --continue',
     )
+  })
+
+  it('passes --continue through a wrapper, after the separator it forwards flags with', () => {
+    expect(resolveClaudeCommand('sv claude', null, resolution({ hasStoredSession: true }))).toBe(
+      'sv claude -- --continue',
+    )
+  })
+
+  it('reuses a separator the wrapped command already has', () => {
+    expect(
+      resolveClaudeCommand('sv claude -- --model opus', null, resolution({ hasStoredSession: true })),
+    ).toBe('sv claude -- --model opus --continue')
+  })
+
+  it("reads a flag before the claude token as the wrapper's own, not as a resume flag", () => {
+    // `-r` is `sv --rebuild`. Read as `--resume`, it would leave that workspace never continuing.
+    expect(resolveClaudeCommand('sv -r claude', null, resolution({ hasStoredSession: true }))).toBe(
+      'sv -r claude -- --continue',
+    )
+  })
+
+  it('leaves a wrapped command alone when nothing has been launched yet', () => {
+    expect(resolveClaudeCommand('sv claude', null, resolution({ hasStoredSession: false }))).toBe('sv claude')
+  })
+
+  it('leaves a wrapped command alone in a shared folder, which it cannot pin', () => {
+    expect(
+      resolveClaudeCommand('sv claude', null, resolution({ hasStoredSession: true, sharedCwd: true })),
+    ).toBe('sv claude')
+  })
+
+  it('reads a leading assignment as the environment of claude itself, not as a wrapper', () => {
+    expect(resolveClaudeCommand('FOO=1 claude', null, resolution({ hasStoredSession: true }))).toBe(
+      'FOO=1 claude --continue',
+    )
+  })
+
+  it('returns a wrapped command that already resumes verbatim', () => {
+    expect(
+      resolveClaudeCommand('sv claude -- --continue', null, resolution({ hasStoredSession: true })),
+    ).toBe('sv claude -- --continue')
+  })
+
+  it('returns a command that names no claude at all verbatim', () => {
+    expect(resolveClaudeCommand('sv shell', null, resolution({ hasStoredSession: true }))).toBe('sv shell')
   })
 
   it('resumes the pinned id when its transcript exists', () => {
@@ -50,13 +96,17 @@ describe('resolveClaudeCommand', () => {
     )
   })
 
-  it('returns a command whose first token is not claude verbatim', () => {
+  it('never pins a wrapped command, whatever the space holds', () => {
     const base = 'mise exec -- claude'
     const space = { id: 'wt1', liveSessionID: '<uuid>', settingsPath: '/cfg/hook.json' }
     expect(resolveClaudeCommand(base, space, resolution({ hasTranscript: true }))).toBe(base)
+    // The separator it already carries is where the continue goes.
+    expect(resolveClaudeCommand(base, null, resolution({ hasStoredSession: true }))).toBe(
+      'mise exec -- claude --continue',
+    )
   })
 
-  it('returns a claude command that already carries a resume flag mid-command verbatim', () => {
+  it('finds no claude token inside a quoted script, and so leaves a remote line alone', () => {
     const base = 'orb -m dev-vm sh -c \'exec claude\''
     const space = { id: 'wt1', liveSessionID: '<uuid>', settingsPath: '/cfg/hook.json' }
     expect(resolveClaudeCommand(base, space, resolution({ hasTranscript: true }))).toBe(base)

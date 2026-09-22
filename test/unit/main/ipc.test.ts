@@ -293,6 +293,25 @@ describe('files:enumerate', () => {
   })
 })
 
+describe('uiState:defaultClaudeCommand', () => {
+  it('round-trips the command, reads an unset one as claude, and ignores a payload that is not a string', async () => {
+    const read = handlers.get('uiState:defaultClaudeCommand')!
+    const write = handlers.get('uiState:setDefaultClaudeCommand')!
+
+    expect(await read({})).toBe('claude')
+
+    await write({}, '  sv claude  ')
+    expect(await read({})).toBe('sv claude')
+
+    await write({}, 42)
+    expect(await read({})).toBe('sv claude')
+
+    // An empty command clears the setting rather than launching nothing.
+    await write({}, '')
+    expect(await read({})).toBe('claude')
+  })
+})
+
 describe('uiState:wordWrap', () => {
   it('round-trips the setting and ignores a value that is not a boolean', async () => {
     const read = handlers.get('uiState:wordWrap')!

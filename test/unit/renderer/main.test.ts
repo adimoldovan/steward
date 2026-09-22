@@ -48,6 +48,8 @@ interface Harness {
   activated: string[]
   /** `menu.on`'s registrations, so a test can fire a menu item the way the main process would. */
   menu: Map<string, (checked: boolean) => void>
+  /** Every command File ▸ Default Claude Command… committed. */
+  claudeCommands: string[]
   /** The two lifecycle handlers main.ts registers, so a test can ask them what main would. */
   lifecycle: {
     /** How many lifecycle handlers were registered when the renderer said it was ready, or null before it did. */
@@ -60,7 +62,7 @@ interface Harness {
 let harness: Harness
 
 function stubApi(ws: Workspace): StewardXApi {
-  harness = { writes: [], activated: [], menu: new Map(), lifecycle: {} }
+  harness = { writes: [], activated: [], menu: new Map(), claudeCommands: [], lifecycle: {} }
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
@@ -113,6 +115,12 @@ function stubApi(ws: Workspace): StewardXApi {
       markdownPreviewRatio: () => Promise.resolve(0.5),
       setMarkdownPreviewRatio: () => Promise.resolve(),
       setSplitRatio: () => Promise.resolve(),
+      // Not `DEFAULT_CLAUDE_COMMAND`: the seeding test would read green off the fallback.
+      defaultClaudeCommand: () => Promise.resolve('sv claude'),
+      setDefaultClaudeCommand: (command: string) => {
+        harness.claudeCommands.push(command)
+        return Promise.resolve()
+      },
       // Never resolves: keeps `FileViewerView` from ever constructing a live Monaco editor.
       wordWrap: () => new Promise<boolean>(() => {}),
       setWordWrap: () => Promise.resolve(),
@@ -297,6 +305,65 @@ describe('main.ts wiring', () => {
 
     expect(document.querySelector('.archived-modal')).toBeNull()
     expect(document.querySelector('.command-palette')).not.toBeNull()
+  }, 20_000)
+
+  // The one wiring nothing else covers: main is what turns the menu item into a prompt, and the
+  // prompt's text into the app-wide setting.
+  it('commits File ▸ Default Claude Command… to the app-wide setting, seeded with the current one', async () => {
+    await boot(workspace([]))
+    const openPrompt = harness.menu.get('menu:defaultClaudeCommand')
+    expect(openPrompt, 'expected main.ts to bind menu:defaultClaudeCommand').toBeDefined()
+
+    openPrompt!(false)
+    await tick()
+    const field = document.querySelector<HTMLInputElement>('.name-prompt__field')
+    expect(field?.value).toBe('sv claude')
+
+    field!.value = 'sv claude --model opus'
+    field!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await tick()
+
+    expect(harness.claudeCommands).toEqual(['sv claude --model opus'])
+    expect(document.querySelector('.name-prompt')).toBeNull()
+  }, 20_000)
+
+  // The read is awaited, so the guard has to run again after it: two menu clicks in that window
+  // would otherwise mount two prompts, and only the second could ever be closed.
+  it('refuses to open its prompt over an overlay that appears while the setting is read', async () => {
+    await boot(workspace([]))
+    const openPrompt = harness.menu.get('menu:defaultClaudeCommand')!
+
+    // Positive control: with nothing up, it opens.
+    openPrompt(false)
+    await tick()
+    expect(document.querySelector('.name-prompt')).not.toBeNull()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await tick()
+
+    // An overlay opened *while* the setting is being read: the menu click lands first, the palette
+    // second, and the guard that catches it is the one after the await.
+    openPrompt(false)
+    press({ key: 'k', metaKey: true })
+    await tick()
+
+    expect(document.querySelector('.command-palette')).not.toBeNull()
+    expect(document.querySelector('.name-prompt')).toBeNull()
+  }, 20_000)
+
+  // `overlay.ts`: a pairing it cannot order by z-index has to be closed where it is created, and
+  // this prompt is the only overlay main.ts creates itself.
+  it('closes its own prompt before File ▸ Workspace Settings… opens a sheet over it', async () => {
+    await boot(workspace([]))
+
+    harness.menu.get('menu:defaultClaudeCommand')!(false)
+    await tick()
+    expect(document.querySelector('.name-prompt')).not.toBeNull()
+
+    harness.menu.get('menu:openSettings')!(false)
+    await tick()
+
+    expect(document.querySelector('.name-prompt')).toBeNull()
+    expect(document.querySelector('.settings-prompt')).not.toBeNull()
   }, 20_000)
 
   it('bare ⌘K still opens the palette', async () => {

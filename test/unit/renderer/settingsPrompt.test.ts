@@ -26,6 +26,7 @@ function open(
   openSettingsPrompt(settingsEvent(), {
     initial: { claudeCommand: '', remoteCommand: '', ghCommand: '', browserURL: '', autoPullOnActivate, commands, pullRequestsFilter: 'mine', ...issues },
     showRemoteCommand: true,
+    claudePlaceholder: 'claude',
     onCommit,
   })
   return onCommit
@@ -37,6 +38,7 @@ describe('settings prompt Default URL', () => {
     openSettingsPrompt(settingsEvent(), {
       initial: { claudeCommand: '', remoteCommand: '', ghCommand: '', browserURL, autoPullOnActivate: true, commands: [], pullRequestsFilter: 'mine', issuesEnabled: true, issueSource: 'github', fizzyBoardID: '' },
       showRemoteCommand: true,
+      claudePlaceholder: 'claude',
       onCommit,
     })
     return onCommit

@@ -232,6 +232,8 @@ function open(options: Options = {}): Harness {
         return Promise.resolve()
       },
       setSplitRatio: () => Promise.resolve(),
+      defaultClaudeCommand: () => Promise.resolve('claude'),
+      setDefaultClaudeCommand: () => Promise.resolve(),
       wordWrap: () => Promise.resolve(options.wordWrap ?? false),
       setWordWrap: () => Promise.resolve(),
       fileTreeVisible: () => Promise.resolve(true),

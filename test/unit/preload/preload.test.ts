@@ -98,6 +98,12 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['uiState.setSidebarWidth', 'uiState:setSidebarWidth', () => api.uiState.setSidebarWidth(260)],
   ['uiState.markdownPreviewRatio', 'uiState:markdownPreviewRatio', () => api.uiState.markdownPreviewRatio()],
   ['uiState.setMarkdownPreviewRatio', 'uiState:setMarkdownPreviewRatio', () => api.uiState.setMarkdownPreviewRatio(0.5)],
+  ['uiState.defaultClaudeCommand', 'uiState:defaultClaudeCommand', () => api.uiState.defaultClaudeCommand()],
+  [
+    'uiState.setDefaultClaudeCommand',
+    'uiState:setDefaultClaudeCommand',
+    () => api.uiState.setDefaultClaudeCommand('sv claude'),
+  ],
   ['uiState.wordWrap', 'uiState:wordWrap', () => api.uiState.wordWrap()],
   ['uiState.setWordWrap', 'uiState:setWordWrap', () => api.uiState.setWordWrap(true)],
   ['uiState.fileTreeVisible', 'uiState:fileTreeVisible', () => api.uiState.fileTreeVisible()],

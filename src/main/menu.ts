@@ -76,6 +76,9 @@ export function menuTemplate(
         { label: 'Workspace Settings…', click: sends('menu:openSettings') },
         // Handled entirely in the main process — see `main.ts`.
         { label: 'Worktrees Folder…', click: sends('menu:worktreesFolder') },
+        // The app-wide claude command, which a workspace's own settings override. A one-field
+        // prompt, so the renderer opens it — `dialog` has no text input.
+        { label: 'Default Claude Command…', click: sends('menu:defaultClaudeCommand') },
       ],
     },
     {

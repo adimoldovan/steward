@@ -20,6 +20,7 @@ import { alertElement, type AlertSpec } from './viewerAlerts.ts'
 import { disposeRows, reconcileRows, type RowEntry } from './rowReconcile.ts'
 import { BranchStore } from './worktreeBranches.ts'
 import { ciPollStore, pullRequestStore, viewerLoginStore } from './pullRequestMaps.ts'
+import { DEFAULT_CLAUDE_COMMAND } from '../shared/claudeCommand.ts'
 import { insertionIndex, resolveDrop } from '../shared/sidebarDrop.ts'
 import { buildSidebarItems, selectableRowIDs, type SidebarItem } from '../shared/sidebarItems.ts'
 import { names, togglingCollapse } from '../shared/grouping.ts'
@@ -124,6 +125,8 @@ export class SidebarView implements View {
   /** Only the newest `load()` may render: two `config:changed` events in a row start two, and the
    * first can resolve last. */
   private loadGeneration = 0
+  /** The app-wide claude command, shown as the settings sheet's placeholder. Refreshed by `load`. */
+  private defaultClaudeCommand: string = DEFAULT_CLAUDE_COMMAND
   private closeOverlay: (() => void) | null = null
   /** Auto-pull's per-workspace status (f-171), pushed whole by `workspaces.onAutoPullChanged`. */
   private autoPullStatuses: AutoPullStatusMap = {}
@@ -254,12 +257,14 @@ export class SidebarView implements View {
   async load(): Promise<void> {
     const generation = (this.loadGeneration += 1)
     try {
-      const [workspacesResult, collapsedGroups, foldedWorktrees] = await Promise.all([
+      const [workspacesResult, collapsedGroups, foldedWorktrees, defaultClaudeCommand] = await Promise.all([
         window.stewardx.workspaces.read(),
         window.stewardx.uiState.collapsedGroups(),
         window.stewardx.uiState.foldedWorktrees(),
+        window.stewardx.uiState.defaultClaudeCommand(),
       ])
       if (generation !== this.loadGeneration) return
+      this.defaultClaudeCommand = defaultClaudeCommand
       this.collapsedGroups = new Set(collapsedGroups)
       this.foldedWorkspaceIDs = new Set(foldedWorktrees)
       this.canMutate = workspacesResult.ok
@@ -1031,6 +1036,9 @@ export class SidebarView implements View {
       // remote prefix breaks — the sheet must not offer a way to set one by hand when
       // `setWorkspaceSettings`'s own cascade goes out of its way to skip it.
       showRemoteCommand: !workspace.plainWorktree,
+      // A remote workspace refuses the app-wide default (`sessions.ts`), so the empty field there
+      // falls back to plain `claude` and the sheet has to say so.
+      claudePlaceholder: workspace.remoteCommand === null ? this.defaultClaudeCommand : DEFAULT_CLAUDE_COMMAND,
       onCommit: (values) => {
         this.mutate({
           op: 'setWorkspaceSettings',

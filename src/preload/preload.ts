@@ -191,6 +191,11 @@ const api = {
     /** App-wide editor word wrap, off unless it was turned on. */
     wordWrap: (): Promise<boolean> => ipcRenderer.invoke('uiState:wordWrap'),
     setWordWrap: (wrap: boolean): Promise<void> => ipcRenderer.invoke('uiState:setWordWrap', wrap),
+    /** The claude command a workspace with none of its own runs, app-wide — File ▸ Default Claude
+        Command…. Empty clears it, which reads back as `claude`. */
+    defaultClaudeCommand: (): Promise<string> => ipcRenderer.invoke('uiState:defaultClaudeCommand'),
+    setDefaultClaudeCommand: (command: string): Promise<void> =>
+      ipcRenderer.invoke('uiState:setDefaultClaudeCommand', command),
     /** App-wide, like word wrap: one answer for every workspace. Shown unless it was hidden. */
     fileTreeVisible: (): Promise<boolean> => ipcRenderer.invoke('uiState:fileTreeVisible'),
     /** Read once at startup. Setting it goes through main, which owns the View-menu checkbox and

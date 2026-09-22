@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { DEFAULT_CLAUDE_COMMAND } from '../shared/claudeCommand.ts'
 import { parseConfig, serializeConfig, type ConfigDocument } from '../shared/configFile.ts'
 import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
 import type { Tab, TabsSnapshot } from '../shared/fileTabs.ts'
@@ -28,6 +29,7 @@ const DEFAULT_WORD_WRAP = false
 const FILE_TREE_VISIBLE_FILE = 'file-tree-visible.json'
 const SIDEBAR_VISIBLE_FILE = 'sidebar-visible.json'
 const WORKTREES_FOLDER_FILE = 'worktrees-folder.json'
+const CLAUDE_COMMAND_FILE = 'claude-command.json'
 const LAYOUT_FILE = 'layout.json'
 const OPEN_FILES_FILE = 'open-files.json'
 
@@ -340,6 +342,42 @@ export async function readWorktreesFolder(): Promise<string | null> {
   } catch {
     return null
   }
+}
+
+/**
+ * The claude command every workspace that sets none of its own runs — `sv claude` for a machine
+ * whose repositories are sandboxed, so the per-workspace field is an override rather than the only
+ * place to say it. Read synchronously, because the spawn path that needs it is synchronous, and on
+ * every spawn, so an edit applies to the next pane rather than the next launch.
+ */
+export function readDefaultClaudeCommand(): string {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(configDir(), CLAUDE_COMMAND_FILE), 'utf8'))
+    const command = typeof parsed === 'string' ? parsed.trim() : ''
+    return command === '' ? DEFAULT_CLAUDE_COMMAND : command
+  } catch {
+    return DEFAULT_CLAUDE_COMMAND
+  }
+}
+
+/**
+ * An empty command clears the setting, which reads back as `claude`. Temp file then rename, like
+ * `writeWorktreesFolder` and for a sharper reason: the reader above is synchronous and on the spawn
+ * path, so a truncated file caught mid-write would launch the plain `claude` this setting exists to
+ * replace — unsandboxed, on the machine whose repositories the wrapper sandboxes.
+ */
+export async function writeDefaultClaudeCommand(command: string): Promise<void> {
+  await flagQueue.run(async () => {
+    const dir = configDir()
+    const tempPath = join(dir, `.${CLAUDE_COMMAND_FILE}.${process.pid}.${randomUUID()}.tmp`)
+    await mkdir(dir, { recursive: true })
+    try {
+      await writeFile(tempPath, JSON.stringify(command.trim()), 'utf8')
+      await rename(tempPath, join(dir, CLAUDE_COMMAND_FILE))
+    } finally {
+      await rm(tempPath, { force: true })
+    }
+  })
 }
 
 /** Temp file then rename, on `flagQueue`: a torn write would read as the default and move new

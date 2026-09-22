@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { seedSpace } from '../../../src/main/claudeSpaces.ts'
 import { claudeCommandLine, SessionManager, shellCommandLine } from '../../../src/main/sessions.ts'
 import type { PtyLike, SpawnPty } from '../../../src/main/pty.ts'
 import { MODE_RESET } from '../../../src/main/terminalModes.ts'
@@ -306,6 +307,49 @@ describe('command lines', () => {
     expect(claudeCommandLine(workspace(), temp, false)).toBe('claude')
     transcript(temp, SESSION_ID)
     expect(claudeCommandLine(workspace(), temp, false)).toBe('claude --continue')
+  })
+
+  it('takes the app-wide default command when the workspace sets none', () => {
+    mkdirSync(join(temp, 'config'), { recursive: true })
+    writeFileSync(join(temp, 'config', 'claude-command.json'), JSON.stringify('sv claude'), 'utf8')
+
+    // Nothing launched here yet, so there is nothing to continue.
+    expect(claudeCommandLine(workspace(), temp, false)).toBe('sv claude')
+    // …and the launch that call records is what the next one continues: no transcript is written
+    // here, because the wrapper's own store belongs to another account and cannot be read from here.
+    expect(claudeCommandLine(workspace(), temp, false)).toBe('sv claude -- --continue')
+  })
+
+  it('never pins a wrapped command, whose sandbox cannot read the hook settings', () => {
+    // Seeded as worktree creation does, so the sidecar predates the command becoming wrapped —
+    // the case where a `hasSpace` that ignored the wrapper would install a hook nothing can read.
+    seedSpace('wt1', SESSION_ID)
+    const child = workspace({ id: 'wt1', plainWorktree: true, claudeCommand: 'sv claude' })
+
+    // Twice: the second call is the one that would continue, had the first marked a launch. A
+    // shared folder gets nothing at all — unpinned, `--continue` there resumes whichever pane in
+    // the folder ran last.
+    expect(claudeCommandLine(child, temp, false)).toBe('sv claude')
+    expect(claudeCommandLine(child, temp, false)).toBe('sv claude')
+
+    expect(existsSync(join(temp, 'config', 'claude-sessions', 'hook-settings.json'))).toBe(false)
+  })
+
+  it('gives a wrapped parent that shares its folder nothing either', () => {
+    const parent = workspace({ claudeCommand: 'sv claude' })
+
+    expect(claudeCommandLine(parent, temp, true)).toBe('sv claude')
+    expect(claudeCommandLine(parent, temp, true)).toBe('sv claude')
+  })
+
+  it('keeps a remote workspace on plain claude, whatever the app-wide default names', () => {
+    mkdirSync(join(temp, 'config'), { recursive: true })
+    writeFileSync(join(temp, 'config', 'claude-command.json'), JSON.stringify('sv claude'), 'utf8')
+
+    // `sv` is a Mac sandbox tool; inside the VM the pane would die on `exec: sv: not found`.
+    expect(claudeCommandLine(workspace({ remoteCommand: 'orb -m dev-vm', path: bridge }), bridge, false)).toBe(
+      "orb -m dev-vm sh -c 'cd '\\''/home/x/proj'\\'' && exec claude'",
+    )
   })
 
   it('pins a plain worktree to its own session', () => {

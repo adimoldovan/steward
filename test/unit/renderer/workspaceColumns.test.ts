@@ -191,6 +191,8 @@ function stubApi(stubs: Stubs): StewardXApi {
       markdownPreviewRatio: () => Promise.resolve(0.5),
       setMarkdownPreviewRatio: () => Promise.resolve(),
       setSplitRatio: () => Promise.resolve(),
+      defaultClaudeCommand: () => Promise.resolve('claude'),
+      setDefaultClaudeCommand: () => Promise.resolve(),
       wordWrap: () => Promise.resolve(false),
       setWordWrap: () => Promise.resolve(),
       // Both answers are read when the call is made, not when it resolves — as the main process

@@ -7,6 +7,7 @@ import {
   mutateWorkspacesDetailed,
   onConfigChanged,
   readCollapsedGroups,
+  readDefaultClaudeCommand,
   readFoldedWorktrees,
   readGitRepoIDs,
   readIdleEviction,
@@ -18,6 +19,7 @@ import {
   readWorkspaces,
   readWorktreesFolder,
   writeCollapsedGroups,
+  writeDefaultClaudeCommand,
   writeFoldedWorktrees,
   writeMarkdownPreviewRatio,
   writeSidebarWidth,
@@ -592,6 +594,32 @@ describe('the sidebar visibility setting', () => {
     )
     const writer = source.slice(source.indexOf('async function writeFlag('))
     expect(writer.slice(0, writer.indexOf('\n}\n'))).toContain('flagQueue.run(')
+  })
+})
+
+describe('the default claude command setting', () => {
+  it('is claude when nothing is stored', () => {
+    expect(readDefaultClaudeCommand()).toBe('claude')
+  })
+
+  it('round-trips a command, trims it, and reads an empty one back as the default', async () => {
+    await writeDefaultClaudeCommand('  sv claude  ')
+    expect(readDefaultClaudeCommand()).toBe('sv claude')
+
+    await writeDefaultClaudeCommand('')
+    expect(readDefaultClaudeCommand()).toBe('claude')
+  })
+
+  it('reads a hand-written file that holds no string as the default', async () => {
+    await mkdir(configDir, { recursive: true })
+    await writeFile(join(configDir, 'claude-command.json'), '{"command":"sv claude"}')
+
+    expect(readDefaultClaudeCommand()).toBe('claude')
+  })
+
+  it('leaves no temp file behind', async () => {
+    await writeDefaultClaudeCommand('sv claude')
+    expect(await readdir(configDir)).toEqual(['claude-command.json'])
   })
 })
 

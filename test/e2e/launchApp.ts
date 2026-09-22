@@ -260,7 +260,7 @@ export interface LaunchAppOptions {
    * Swap every fixture workspace's `claudeCommand` from `/bin/cat` to the literal `claude`, and
    * make that name resolve to a stand-in instead of the real `claude` this machine has installed —
    * needed by any spec that has to see `resolveClaudeCommand` actually augment the command line
-   * (`resolveClaudeCommand` only touches a base whose first token is exactly `claude`).
+   * (`resolveClaudeCommand` only touches a base that names `claude`).
    *
    * The stand-in is a zsh function, not a `PATH` entry. The panes spawn
    * `$SHELL -l -i`, and macOS's `/etc/zprofile` runs `path_helper`, which rebuilds `PATH` with

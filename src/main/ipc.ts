@@ -20,6 +20,7 @@ import {
   readCollapsedGroups,
   readFoldedWorktrees,
   readColumnRatios,
+  readDefaultClaudeCommand,
   readFileTreeVisible,
   readSidebarVisible,
   readGitRepoIDs,
@@ -31,6 +32,7 @@ import {
   readWordWrap,
   readWorkspaces,
   writeCollapsedGroups,
+  writeDefaultClaudeCommand,
   writeFoldedWorktrees,
   writeSidebarVisible,
   writeColumnRatios,
@@ -484,6 +486,10 @@ export function registerHandlers(
   ipcMain.handle('uiState:wordWrap', () => readWordWrap())
   ipcMain.handle('uiState:setWordWrap', (_event, wrap: unknown) => {
     if (typeof wrap === 'boolean') return writeWordWrap(wrap)
+  })
+  ipcMain.handle('uiState:defaultClaudeCommand', () => readDefaultClaudeCommand())
+  ipcMain.handle('uiState:setDefaultClaudeCommand', (_event, command: unknown) => {
+    if (typeof command === 'string') return writeDefaultClaudeCommand(command)
   })
   ipcMain.handle('uiState:fileTreeVisible', () => readFileTreeVisible())
   ipcMain.handle('uiState:sidebarVisible', () => readSidebarVisible())

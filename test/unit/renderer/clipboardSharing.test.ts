@@ -99,6 +99,8 @@ function baseApi(): StewardXApi {
       markdownPreviewRatio: () => Promise.resolve(0.5),
       setMarkdownPreviewRatio: () => Promise.resolve(),
       setSplitRatio: () => Promise.resolve(),
+      defaultClaudeCommand: () => Promise.resolve('claude'),
+      setDefaultClaudeCommand: () => Promise.resolve(),
       wordWrap: () => Promise.resolve(false),
       setWordWrap: () => Promise.resolve(),
       fileTreeVisible: () => Promise.resolve(true),

@@ -174,10 +174,11 @@ changing the cwd, each pane is pinned to its **own** session id (`main/claudeSpa
   own conversation. Ordinary workspaces and git worktrees (each with a unique cwd) are untouched and
   keep using `claude --continue`.
 
-- Only a Claude command whose first word is `claude` is pinned. One that starts with a wrapper
-  (`sv claude`), or that already has `--continue`/`-c`, `--resume`/`-r` or `--session-id`, runs as
-  written. A new worktree copies its parent's settings, so a plain worktree of such a workspace is not
-  pinned either, and it can resume the parent's conversation.
+- Only an unwrapped Claude command is pinned. One that already has `--continue`/`-c`,
+  `--resume`/`-r` or `--session-id` runs as written, and a wrapped one (`sv claude`) is not pinned
+  either — it keeps its own rules, below. A new worktree copies its parent's settings, so a plain
+  worktree of a workspace with a resume flag of its own is not pinned either, and it can resume the
+  parent's conversation.
 
 The hook is a single **inline `/bin/sh` pipeline** embedded directly in the settings file (Claude runs
 hook commands through a shell, so `$HOME`/`$STEWARDX_SPACE_ID`/pipes expand) — so the settings content is
@@ -193,6 +194,8 @@ All under `~/.config/steward/claude-sessions/` (alongside `workspaces.json`):
   on-disk copy differs — which is what repoints it after the config directory moves. Its inline hook reads the payload on stdin, pulls `session_id`,
   and writes it to the sidecar keyed by `$STEWARDX_SPACE_ID` (a no-op when that env var is unset, e.g.
   running `claude` by hand in the free shell pane).
+- `<workspace-id>/launched` — the marker a wrapped command's `--continue` is decided by (see The
+  Claude command, and wrapped ones). Empty; only its existence is read.
 - `<workspace-id>/live-session` — the per-space sidecar holding that space's current session id. Seeded
   at worktree creation, updated by the hook, and removed when the worktree is permanently deleted. The
   shared transcript store (`~/.claude/projects/…`) is read, never written.
@@ -279,6 +282,45 @@ terminals, killing every pty and waiting for its exit. Saving is suspended befor
 exits cannot shrink the saved set. Proved end to end in `test/e2e/restore.spec.ts`, `quit.spec.ts` and
 `idle.spec.ts`.
 
+## The Claude command, and wrapped ones
+
+A workspace runs whatever its settings name, and a workspace that names nothing runs the **app-wide
+default** — `File ▸ Default Claude Command…`, kept in `claude-command.json` under
+`~/.config/steward/`, and `claude` when it is unset or unreadable. It is read at every spawn, so an
+edit applies to the next pane rather than the next launch, and the settings sheet shows it as the
+placeholder of a workspace's own empty field. It exists for a machine whose repositories are
+sandboxed: set `sv claude` once instead of typing it into every workspace.
+
+A **wrapped** command — `sv claude`, or anything else that takes `claude` as an argument rather than
+being it — runs Claude as another account. That account's transcript store (`~/.claude/projects/…`)
+and StewardX's own config directory are unreadable from here, so none of the session pinning above
+can work: no `--settings`, no `STEWARDX_SPACE_ID`, no session id. A wrapped command gets exactly one
+thing added, `--continue`, and it goes after `--` (one is added when the line has none). A leading
+`NAME=value` is read as claude's own environment, not as a wrapper, so `FOO=1 claude` is still
+pinned, and a flag before the `claude` token is the wrapper's own — `sv -r claude` rebuilds the
+sandbox, and that `-r` is not read as `--resume`.
+
+The separator is also the limit on which wrappers this serves: one that forwards what follows `--`
+to the command it runs, as `sv` does. An exec-style wrapper that does not eat it — `nice claude`,
+`env claude` — would hand `--continue` to Claude as a *prompt*, starting a fresh conversation and
+sending it that text. Writing the command out on the workspace is no escape, since it resolves by
+the same rule: write the resume flag yourself (`nice claude --continue`), since a line that already
+carries one is returned untouched.
+
+A command that names no `claude` token at all — a path, `/opt/homebrew/bin/claude` — is returned
+untouched too, so it is never pinned and never continued, and every pane it opens starts a fresh
+conversation. That has always been the rule; an app-wide field only makes it easier to reach.
+
+Whether there is anything to continue can't be read from the wrapper's store either, so StewardX
+records its own launch marker per workspace (`<workspace-id>/launched`, beside the sidecars) and
+continues only after the first launch — which is why a new worktree starts a fresh conversation
+instead of failing with "No conversation found to continue". A launch is not a conversation, so a
+pane opened and closed without a word still marks the workspace. A plain worktree is the one place a wrapped
+command gets nothing — one with a folder of its own included, since the rule is read off the flag
+rather than off the path — and neither does the non-git parent it shares a folder with: both depend
+on the pin, and an unpinned `--continue` in a shared folder would resume whichever pane there ran
+last.
+
 ## Remote workspaces (OrbStack VMs)
 
 A workspace with a **remote command** set (per-workspace settings, e.g. `orb -m dev-vm`) runs
@@ -341,6 +383,10 @@ is refused with the two commands above — pre-filled with that workspace's user
 than leaving a worktree that looks fine on the Mac and is dead in every VM pane. The check is
 create-time only: rebuilding the VM drops the symlink and silently breaks the worktrees that already
 exist (VM-side git reports "not a git repository"), so re-run the `ln -s` after an `orb delete`.
+
+The app-wide default Claude command is a Mac-side setting, so a remote workspace never takes it: a
+wrapper like `sv` lives on this machine, not in the VM, and the pane would die on `exec: sv: not
+found` at every open. A remote workspace with no command of its own runs the plain `claude`.
 
 Deliberate limits: auto-pull is disabled for remote workspaces (it would run Mac-side git, with the
 Mac's credentials, against the VM's repo over the bridge), the branch menu's Fetch/Pull/Push still run

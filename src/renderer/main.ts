@@ -5,12 +5,14 @@ import { bindCommandShortcuts, isBareCommandKeydown } from './commandShortcuts.t
 import { DiffEditorView } from './diffEditor.ts'
 import { createMonacoBuffer, EditorView } from './editor.ts'
 import { GitRepoIDStore } from './gitRepoIDs.ts'
+import { openNamePrompt } from './namePrompt.ts'
 import { isOverlayOpen } from './overlay.ts'
 import { pullRequestStore } from './pullRequestMaps.ts'
 import { SidebarView } from './sidebar.ts'
 import { sidebarResizer } from './sidebarResizer.ts'
 import { WorkspaceColumnsView } from './workspaceColumns.ts'
 import { WorkspacePanesView } from './workspacePanes.ts'
+import { DEFAULT_CLAUDE_COMMAND } from '../shared/claudeCommand.ts'
 import type { Workspace } from '../shared/workspace.ts'
 import './theme.css'
 import './sidebar.css'
@@ -95,7 +97,40 @@ const sidebar = new SidebarView((workspace) => {
   if (workspace !== null) window.stewardx.workspaces.activated(workspace.id)
 }, gitRepoIDs)
 
-window.stewardx.menu.on('menu:openSettings', () => sidebar.openSettingsForSelected())
+/** The app-wide claude prompt's close, kept so File ▸ Workspace Settings… cannot mount its sheet on
+ * top of a live one — the pairing `overlay.ts` asks to be closed where it is created. Idempotent, so
+ * a handle left behind by a prompt that already closed costs nothing. */
+let closeClaudeCommandPrompt: (() => void) | null = null
+
+/** Wide enough for a command line with a flag or two, where `.name-prompt`'s own 220px is sized for
+ * a worktree name. */
+const COMMAND_PROMPT_WIDTH_PX = 420
+
+window.stewardx.menu.on('menu:openSettings', () => {
+  closeClaudeCommandPrompt?.()
+  sidebar.openSettingsForSelected()
+})
+
+// File ▸ Default Claude Command…: the app-wide command a workspace with none of its own runs.
+// Centered, like File ▸ Workspace Settings…, because a menu item carries no position to anchor to.
+window.stewardx.menu.on('menu:defaultClaudeCommand', () => {
+  if (isOverlayOpen()) return
+  void window.stewardx.uiState.defaultClaudeCommand().then((current) => {
+    if (isOverlayOpen()) return
+    const center = { clientX: window.innerWidth / 2, clientY: window.innerHeight / 2 }
+    closeClaudeCommandPrompt = openNamePrompt(new MouseEvent('contextmenu', center), {
+      initial: current,
+      placeholder: DEFAULT_CLAUDE_COMMAND,
+      width: COMMAND_PROMPT_WIDTH_PX,
+      onCommit: (value) => {
+        void window.stewardx.uiState
+          .setDefaultClaudeCommand(value)
+          .then(() => sidebar.load())
+          .catch(() => {})
+      },
+    })
+  }).catch(() => {})
+})
 
 // The quit guard in main asks about the buffers only the viewer holds.
 window.stewardx.workspaces.onEvicted((id) => columns.viewer.evict(id))

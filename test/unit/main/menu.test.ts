@@ -240,6 +240,18 @@ describe('menuTemplate', () => {
     expect(send).toHaveBeenCalledWith('menu:openSettings', undefined, false)
   })
 
+  // The renderer opens the prompt (`renderer/main.ts`); this item is the only thing that asks it to.
+  it('offers File ▸ Default Claude Command…, unbound to any key, that sends its channel', () => {
+    const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
+    const item = submenuOf(menuTemplate(send), 'File').find((entry) => entry.label === 'Default Claude Command…')
+
+    expect(item).toBeDefined()
+    expect(item?.accelerator).toBeUndefined()
+
+    invoke(item!)
+    expect(send).toHaveBeenCalledWith('menu:defaultClaudeCommand', undefined, false)
+  })
+
   it('shows the sidebar and the left column, and wraps nothing, when nothing has been persisted yet', () => {
     const view = submenuOf(menuTemplate(vi.fn()), 'View')
     expect(view.find((item) => item.label === 'Show Sidebar')?.checked).toBe(true)

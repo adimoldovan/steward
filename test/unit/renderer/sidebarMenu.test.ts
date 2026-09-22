@@ -155,6 +155,8 @@ function stubApi(
       markdownPreviewRatio: () => Promise.resolve(0.5),
       setMarkdownPreviewRatio: () => Promise.resolve(),
       setSplitRatio: () => Promise.resolve(),
+      defaultClaudeCommand: () => Promise.resolve('sv claude'),
+      setDefaultClaudeCommand: () => Promise.resolve(),
       wordWrap: () => Promise.resolve(false),
       setWordWrap: () => Promise.resolve(),
       fileTreeVisible: () => Promise.resolve(true),
@@ -883,6 +885,27 @@ describe('Settings…', () => {
     const { claude, remote } = fields()
     expect(claude.value).toBe('claude --model opus')
     expect(remote.value).toBe('')
+    sidebar.dispose()
+  })
+
+  // An empty claude field means "run the app-wide default" — except on a remote workspace, whose
+  // panes run in the VM and so refuse a Mac-side wrapper (`sessions.ts`). The placeholder is the
+  // only place the sheet can say which of the two an empty field means.
+  it('offers the app-wide default as the placeholder, and plain claude on a remote workspace', async () => {
+    const sidebar = await sidebarFor([
+      workspace({ id: 'a', name: 'steward' }),
+      workspace({ id: 'b', name: 'vm', path: '~/OrbStack/dev-vm/srv/app', remoteCommand: 'orb -m dev-vm' }),
+    ])
+    const rows = sidebar.el.querySelectorAll('.sidebar-row--workspace')
+
+    rightClick(rows[0]!)
+    pick('Settings…')
+    expect(fields().claude.placeholder).toBe('sv claude')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    rightClick(rows[1]!)
+    pick('Settings…')
+    expect(fields().claude.placeholder).toBe('claude')
     sidebar.dispose()
   })
 

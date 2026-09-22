@@ -16,11 +16,13 @@ import { singleQuoted } from '../../../src/shared/shellQuoting.ts'
 import { hookSettings } from '../../../src/shared/claudeHook.ts'
 import {
   ensureSpace,
+  hasLaunched,
   hasSpace,
   hasStoredSession,
   hasTranscript,
   installHook,
   liveSessionID,
+  markLaunched,
   mostRecentSessionID,
   removeSpace,
   seedSpace,
@@ -144,6 +146,22 @@ describe('sidecars', () => {
 
     expect(existsSync(configDir)).toBe(true)
     expect(liveSessionID('sibling')).toBe(ID_A)
+  })
+
+  // The marker a wrapped command's `--continue` is decided by: a workspace can be marked without
+  // being a space, and a space is not marked by being seeded.
+  it('marks a launch independently of the sidecar, and refuses an invalid id', () => {
+    expect(hasLaunched('wt1')).toBe(false)
+
+    markLaunched('wt1')
+    expect(hasLaunched('wt1')).toBe(true)
+    expect(hasSpace('wt1')).toBe(false)
+
+    seedSpace('wt2', ID_A)
+    expect(hasLaunched('wt2')).toBe(false)
+
+    expect(() => markLaunched('..')).not.toThrow()
+    expect(hasLaunched('..')).toBe(false)
   })
 
   it('never writes a sidecar for an invalid id either', () => {

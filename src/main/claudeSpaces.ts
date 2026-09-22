@@ -32,6 +32,10 @@ function sidecarFile(id: string): string {
   return join(sidecarDir(id), 'live-session')
 }
 
+function launchedFile(id: string): string {
+  return join(sidecarDir(id), 'launched')
+}
+
 function settingsFile(): string {
   return join(root(), 'hook-settings.json')
 }
@@ -111,6 +115,38 @@ export function installHook(): string | null {
     return path
   } catch {
     return null
+  }
+}
+
+/**
+ * Whether a claude pane has been launched for this workspace before. It stands in for
+ * `hasStoredSession` when the command runs under a wrapper (`sv claude`), whose transcript store
+ * belongs to another account and cannot be read from here.
+ *
+ * ponytail: a launch is not a conversation, and the mark is made as the line is built, before the
+ * pty is even spawned — so a pane that never opened, or opened and closed without a word, still
+ * marks the workspace, and the next launch's `--continue` then prints "No conversation found to
+ * continue".
+ * The line is typed into a login shell that outlives it, so the pane is still there to run the
+ * command again, and the conversation that makes is what clears the mis-fire. Nothing on this side
+ * of the sandbox can tell a launch from a conversation; the upgrade path is a hook that writes back
+ * from inside the wrapper, which needs a config directory both accounts can reach.
+ */
+export function hasLaunched(id: string): boolean {
+  try {
+    return existsSync(launchedFile(id))
+  } catch {
+    return false
+  }
+}
+
+/** Record that this workspace's claude pane has been launched. Best-effort, like `seedSpace`. */
+export function markLaunched(id: string): void {
+  try {
+    mkdirSync(sidecarDir(id), { recursive: true })
+    writeFileSync(launchedFile(id), '', 'utf8')
+  } catch {
+    // Best-effort: a marker that can't be written only costs a `--continue` at the next launch.
   }
 }
 
