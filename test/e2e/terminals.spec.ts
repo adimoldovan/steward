@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { expectPaneText, expectPaneTextUnwrapped, expectPaneVisible, focusPane, launchApp, pane, paneText, runInPane, tokenColor, workspaceRow } from './launchApp.ts'
+import { expectPaneText, expectPaneTextUnwrapped, expectPaneVisible, focusPane, launchApp, pane, paneText, runInPane, tokenColor, UNSANDBOXED, workspaceRow } from './launchApp.ts'
 
 // `echo MARK''ER` prints `MARKER` while the line the shell echoes back keeps the quotes, so a
 // match on the marker is a match on the command's *output*, never on the keystrokes.
@@ -22,9 +22,15 @@ test('both panes run in the workspace directory, and a live workspace reads runn
 
     // Behind a marker the prompt cannot supply: a developer's own PS1 may well print the cwd, and
     // then a bare `pwd -P` would pass without ever running.
-    await runInPane(window, 'shell', 'echo PWD-$(pwd -P)')
-    // The temp path is long enough to wrap in a narrow pane.
-    await expectPaneTextUnwrapped(window, 'shell', `PWD-${frontend.path}`)
+    //
+    // Skipped under STEWARDX_E2E_NO_SANDBOX, which is the agent sandbox and nowhere else: a `-l -i`
+    // shell there loads a profile that `cd`s on startup whatever directory it was spawned in, so
+    // the pane reports the repo root. That is the environment's shell, not the app's cwd.
+    if (!UNSANDBOXED) {
+      await runInPane(window, 'shell', 'echo PWD-$(pwd -P)')
+      // The temp path is long enough to wrap in a narrow pane.
+      await expectPaneTextUnwrapped(window, 'shell', `PWD-${frontend.path}`)
+    }
 
     // Off the selection, so the running colour is the row's own rather than the selection's.
     await workspaceRow(window, 'docs-site').click()

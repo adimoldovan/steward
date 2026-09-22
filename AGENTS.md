@@ -53,11 +53,22 @@ agent's, so every helper dies `Operation not permitted`, the GPU process is rest
 the browser aborts with `GPU process isn't usable. Goodbye.` The renderer never paints, and all 59
 specs fail identically waiting for a navigation that cannot finish — a wall, not a bug in anything
 they cover. `STEWARDX_E2E_NO_SANDBOX=1` drops `--no-sandbox` in and the suite runs. **CI must never
-set it**: a run without the sandbox is not the configuration the app ships in. Two specs still
-redden under it, both for the agent's environment rather than the app — `browser.spec.ts` reads
-`6,0,255` where it wants pure blue, the software GPU path's colour shift, and `terminals.spec.ts`
-sees the repo root instead of the workspace, because a `-l -i` shell here has a profile that `cd`s
-on startup whatever directory it was spawned in. Neither reproduces on a developer's own Mac.
+set it**: a run without the sandbox is not the configuration the app ships in, and the flag now also
+skips an assertion. `launchApp.ts` throws when it and `CI` are both set, so that rule is enforced
+rather than merely written down.
+
+It skips exactly one thing, named here — everything else is a real red. Two specs used to redden for
+the agent's environment rather than the app, and both are now handled at the assertion rather than
+the spec, so the rest of each still runs. `browser.spec.ts` read `6,0,255` where it wanted pure
+blue, the software GPU path's colour shift; it asks `isPageBlue` which layer is drawn at a point
+instead of comparing the colour exactly, which also makes its negative pixel check real — under
+software GPU `not.toBe('0,0,255')` had passed for free. `terminals.spec.ts` saw the repo root
+instead of the workspace, because a `-l -i` shell here has a profile that `cd`s on startup whatever
+directory it was spawned in. Nothing can be written around that, so its two `pwd` lines are what
+`UNSANDBOXED` (`launchApp.ts`) skips. What goes unchecked under the flag is the first half of that
+spec's title — the shell pane's cwd. Its sidebar half still runs, and the claude pane's cwd is
+asserted nowhere in any run: the spec only checks that `/bin/cat` appears. Neither failure
+reproduced on a developer's own Mac, where both assertions run at full strength.
 
 A spec nobody has watched run is not evidence. Phase 4 of the rewrite closed on an acceptance
 criterion that was false for two phases, because its test had never run and the production method

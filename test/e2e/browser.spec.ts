@@ -36,6 +36,15 @@ async function inGuest(app: ElectronApplication, script: string): Promise<unknow
   }, script)
 }
 
+/**
+ * Whether a pixel is the guest page's blue. Not an equality test, because the software GPU path
+ * Chromium falls back to without its sandbox shifts a channel by a few counts — pure blue reads
+ * `6,0,255`. Both callers ask which layer is drawn at a point, never how faithful its colour is.
+ */
+function isPageBlue(pixel: number[]): boolean {
+  return pixel[0]! <= 8 && pixel[1]! <= 8 && pixel[2]! >= 247
+}
+
 /** The main window's pixel at a CSS point, as `[r, g, b]`. */
 async function pixelAt(app: ElectronApplication, x: number, y: number): Promise<number[]> {
   return await app.evaluate(async ({ BrowserWindow }, point) => {
@@ -119,7 +128,7 @@ test('the Browser view loads a local page in a locked-down guest, under DOM over
     // A DOM overlay over the guest: the viewport menu drops down over the page.
     const webview = visiblePane(window).locator('webview')
     const guestBox = (await webview.boundingBox())!
-    await expect.poll(async () => (await pixelAt(app, guestBox.x + guestBox.width - 10, guestBox.y + guestBox.height - 10)).join(',')).toBe('0,0,255')
+    await expect.poll(async () => isPageBlue(await pixelAt(app, guestBox.x + guestBox.width - 10, guestBox.y + guestBox.height - 10))).toBe(true)
     await visiblePane(window).locator('.browser-pane__menu[aria-label="Responsive viewport"]').click()
     const menu = window.locator('.file-tree-menu')
     await expect(menu).toBeVisible()
@@ -128,7 +137,7 @@ test('the Browser view loads a local page in a locked-down guest, under DOM over
     const y = menuBox.y + menuBox.height - 6
     expect(y).toBeGreaterThan(guestBox.y)
     expect(await window.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.closest('.file-tree-menu') !== null, [x, y])).toBe(true)
-    await expect.poll(async () => (await pixelAt(app, x, y)).join(',')).not.toBe('0,0,255')
+    await expect.poll(async () => isPageBlue(await pixelAt(app, x, y))).toBe(false)
     await window.keyboard.press('Escape')
     await expect(menu).toHaveCount(0)
 

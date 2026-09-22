@@ -155,7 +155,13 @@ interface OpenedApp {
  * drops Chromium's sandbox so the suite can run there. It is off by default, and CI must never set
  * it: a run without the sandbox is not the configuration the app ships in.
  */
-const SANDBOX_ARGS: readonly string[] = process.env.STEWARDX_E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : []
+export const UNSANDBOXED = process.env.STEWARDX_E2E_NO_SANDBOX === '1'
+
+if (UNSANDBOXED && process.env.CI) {
+  throw new Error('STEWARDX_E2E_NO_SANDBOX drops Chromium\'s sandbox and skips an assertion. CI must not set it.')
+}
+
+const SANDBOX_ARGS: readonly string[] = UNSANDBOXED ? ['--no-sandbox'] : []
 
 /** One launch, killed rather than left behind if no window arrives inside `timeout`. */
 async function launchOnce(
@@ -254,7 +260,7 @@ export interface LaunchAppOptions {
    * Swap every fixture workspace's `claudeCommand` from `/bin/cat` to the literal `claude`, and
    * make that name resolve to a stand-in instead of the real `claude` this machine has installed —
    * needed by any spec that has to see `resolveClaudeCommand` actually augment the command line
-   * (`claudeCommand.ts:32-34` only touches a base whose first token is exactly `claude`).
+   * (`resolveClaudeCommand` only touches a base whose first token is exactly `claude`).
    *
    * The stand-in is a zsh function, not a `PATH` entry. The panes spawn
    * `$SHELL -l -i`, and macOS's `/etc/zprofile` runs `path_helper`, which rebuilds `PATH` with
