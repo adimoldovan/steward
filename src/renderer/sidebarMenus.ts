@@ -154,7 +154,7 @@ export function groupMenuEntries(
 }
 
 /**
- * The three statuses plus `None`, the current one checked — the same checked-list shape as
+ * The statuses plus `None`, the current one checked — the same checked-list shape as
  * `groupMenuEntries`. `pick(null)` clears the status.
  */
 export function workStatusMenuEntries(workspace: Workspace, pick: (status: WorkStatus | null) => void): MenuEntry[] {

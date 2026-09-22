@@ -520,8 +520,6 @@
   background: var(--scrim);
 }
 
-/* Tints port `workStatusTint` (`WorkspaceListView.swift`): orange for the author wait, blue for the
-   CI wait, gray for the parked-for-later status. */
 /* Auto-pull's passive marker (f-171): beside the name, never pushed to the trailing edge like the
    row spinners — Steward's indicator sits in the same `HStack` as the name. */
 .sidebar-auto-pull-badge {
@@ -532,6 +530,8 @@
   color: var(--hue-yellow);
 }
 
+/* Tints port `workStatusTint` (`WorkspaceListView.swift`): orange for the author wait, blue for the
+   CI wait, purple for the review wait, gray for the parked-for-later status. */
 .sidebar-work-status-badge {
   flex: none;
 }
@@ -542,6 +542,10 @@
 
 .sidebar-work-status-badge--waitingForCI {
   color: var(--hue-blue);
+}
+
+.sidebar-work-status-badge--waitingForReview {
+  color: var(--hue-purple);
 }
 
 .sidebar-work-status-badge--workOnItLater {

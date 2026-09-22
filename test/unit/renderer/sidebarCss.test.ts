@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { WORK_STATUSES } from '../../../src/shared/status.ts'
 
 // Resolved from this file, not from `process.cwd()`: the latter holds only while Vitest is
 // launched from `stewardx/`.
@@ -150,6 +151,18 @@ describe('sidebar.css pull request marks', () => {
 
   it('keeps the PR number readable on a selected row', () => {
     expect(ruleBlock('.sidebar-row--selected .sidebar-pr-number')).toContain('color: inherit')
+  })
+})
+
+/**
+ * Driven off `WORK_STATUSES` rather than a table of its own, because the glyph's colour is its only
+ * per-status difference: a `WorkStatus` added without a tint rule renders in the row's own text
+ * colour, a marker that is there and says nothing. The leading `[{;\s]` is load-bearing —
+ * `background-color: var(--…)` passes without it.
+ */
+describe('sidebar.css work status marks', () => {
+  it.each(WORK_STATUSES)('%s is coloured from a token', (status) => {
+    expect(ruleBlock(`.sidebar-work-status-badge--${status}`)).toMatch(/[{;\s]color:\s*var\(--/)
   })
 })
 

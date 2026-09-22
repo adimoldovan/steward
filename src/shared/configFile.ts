@@ -14,13 +14,14 @@ export const CONFIG_ERROR_HINT = 'Fix ~/.config/steward/workspaces.json — the 
 
 /**
  * `WorkStatus`'s Codable raw values (`Steward/Models/Workspace.swift:493-496`) — Steward's own
- * on-disk tokens, kept exactly as spelled there. The TS union (`workspace.ts`) favors camelCase
- * identifiers instead, so decode and encode translate between the two; nothing else in this file
- * should touch these strings directly.
+ * on-disk tokens, kept exactly as spelled there, plus `waiting-for-review` in that same style. The
+ * TS union (`workspace.ts`) favors camelCase identifiers instead, so decode and encode translate
+ * between the two; nothing else in this file should touch these strings directly.
  */
 const WORK_STATUS_RAW: Record<WorkStatus, string> = {
   waitingForAuthorReply: 'waiting-for-author-reply',
   waitingForCI: 'waiting-for-ci',
+  waitingForReview: 'waiting-for-review',
   workOnItLater: 'work-on-it-later',
 }
 /** `PullRequestFilter`'s raw values: only `noPullRequests` is spelled differently on disk. */

@@ -1,11 +1,13 @@
 import type { PullRequestFilter } from './githubPullRequest.ts'
 
 /**
- * `Steward/Models/Workspace.swift:493-496`'s manual-status enum. Its on-disk raw values are
- * kebab-case config tokens (`"waiting-for-author-reply"`, …) — `configFile.ts` maps between
- * those and these camelCase identifiers at decode/encode time; nothing here writes the wire form.
+ * `Steward/Models/Workspace.swift:493-496`'s manual-status enum, plus `waitingForReview`
+ * (StewardX #104), which Steward had no case for — so every `Record<WorkStatus, …>` and list
+ * ported from it carries one entry Swift never had. Its on-disk raw values are kebab-case tokens
+ * (`"waiting-for-author-reply"`, …) — `configFile.ts` maps between those and these camelCase
+ * identifiers at decode/encode time; nothing here writes the wire form.
  */
-export type WorkStatus = 'waitingForAuthorReply' | 'waitingForCI' | 'workOnItLater'
+export type WorkStatus = 'waitingForAuthorReply' | 'waitingForCI' | 'waitingForReview' | 'workOnItLater'
 
 /** `IssueSource` (`Workspace.swift:441-453`). The on-disk tokens are these same strings. */
 export type IssueSource = 'github' | 'fizzy'

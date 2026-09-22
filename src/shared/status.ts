@@ -15,10 +15,11 @@ export function nameStyle(
   return 'idle'
 }
 
-/** Ported from `WorkStatus.displayName` (`Workspace.swift:498-505`) — the menu item and row badge text. */
+/** `WorkStatus.displayName` (`Workspace.swift:498-505`) — the menu item and row badge text. */
 export const WORK_STATUS_LABEL: Record<WorkStatus, string> = {
   waitingForAuthorReply: 'Waiting for Author Reply',
   waitingForCI: 'Waiting for CI',
+  waitingForReview: 'Waiting for Review',
   workOnItLater: 'Work on It Later',
 }
 
@@ -30,11 +31,13 @@ export const WORK_STATUS_LABEL: Record<WorkStatus, string> = {
 export const WORK_STATUSES: readonly WorkStatus[] = Object.keys(WORK_STATUS_LABEL) as WorkStatus[]
 
 /**
- * Ported from `WorkStatus.systemImage` (`Workspace.swift:507-515`), as codicon names: a reply
- * bubble for the author wait, a gear for the CI wait, a clock for the parked-for-later status.
+ * `WorkStatus.systemImage` (`Workspace.swift:507-515`), as codicon names: a reply bubble for the
+ * author wait, a gear for the CI wait, an eye for the review wait, a clock for the parked-for-later
+ * status.
  */
 export const WORK_STATUS_ICON: Record<WorkStatus, string> = {
   waitingForAuthorReply: 'comment-discussion',
   waitingForCI: 'gear',
+  waitingForReview: 'eye',
   workOnItLater: 'clock',
 }

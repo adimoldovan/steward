@@ -127,11 +127,12 @@ describe('parseConfig', () => {
     expect(result.error).toContain('index 0')
   })
 
-  it('decodes each of the three workStatus wire tokens to its domain value', () => {
+  it('decodes every workStatus wire token to its domain value', () => {
     const text = `{ "workspaces": [
       { "id": "a", "name": "A", "path": "~/a", "workStatus": "waiting-for-author-reply" },
       { "id": "b", "name": "B", "path": "~/b", "workStatus": "waiting-for-ci" },
-      { "id": "c", "name": "C", "path": "~/c", "workStatus": "work-on-it-later" }
+      { "id": "c", "name": "C", "path": "~/c", "workStatus": "waiting-for-review" },
+      { "id": "d", "name": "D", "path": "~/d", "workStatus": "work-on-it-later" }
     ] }`
     const result = parseConfig(text, path)
     expect(result.ok).toBe(true)
@@ -139,6 +140,7 @@ describe('parseConfig', () => {
     expect(result.document.workspaces.map((w) => w.workStatus)).toEqual([
       'waitingForAuthorReply',
       'waitingForCI',
+      'waitingForReview',
       'workOnItLater',
     ])
   })

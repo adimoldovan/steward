@@ -801,13 +801,20 @@ describe('Rename…', () => {
 })
 
 describe('the Work Status submenu', () => {
-  it('lists the three statuses plus None, marking the current one', async () => {
+  it('lists every status plus None, marking the current one', async () => {
     const sidebar = await sidebarFor([workspace({ workStatus: 'waitingForCI' })])
 
     rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
     pick('Work Status ▸')
 
-    expect(menuEntries()).toEqual(['Waiting for Author Reply', 'Waiting for CI', 'Work on It Later', '—', 'None'])
+    expect(menuEntries()).toEqual([
+      'Waiting for Author Reply',
+      'Waiting for CI',
+      'Waiting for Review',
+      'Work on It Later',
+      '—',
+      'None',
+    ])
     const checked = [...document.querySelectorAll('.file-tree-menu__item')]
       .filter((item) => item.getAttribute('aria-checked') === 'true')
       .map((item) => item.textContent)
