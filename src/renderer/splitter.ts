@@ -50,6 +50,7 @@ export class SplitterView implements View {
   /** What the user asked for. What is applied is this, clamped to the size of the moment. */
   private ratio: number
   private dragging = false
+  private endCollapsed = false
   /** The ratio at pointer-down, so a press that moves nothing commits nothing. */
   private dragStartRatio = 0
 
@@ -82,6 +83,8 @@ export class SplitterView implements View {
         this.onCommit(resetRatio)
       })
     }
+    // Three children, end last: `.splitter--collapsed > :last-child` in `panes.css` hides the
+    // collapsed side by position, and a fourth appended here would leave it hiding the wrong one.
     this.el = h('div', { class: columns ? 'splitter splitter--columns' : 'splitter' }, start, this.divider, end)
     this.observer = new ResizeObserver(() => this.apply())
     this.observer.observe(this.el)
@@ -94,6 +97,18 @@ export class SplitterView implements View {
     this.apply()
   }
 
+  /**
+   * Gives the whole width — or height — to the first child and takes the divider away, leaving the
+   * second child in the document at zero size. It exists so a column can be shown and hidden without
+   * its splitter being built and torn down around it: a `<webview>` loses its guest, and its page,
+   * the moment anything above it in the tree is re-parented, and the file viewer holds two of them.
+   */
+  setEndCollapsed(collapsed: boolean): void {
+    if (collapsed === this.endCollapsed) return
+    this.endCollapsed = collapsed
+    this.apply()
+  }
+
   private readonly onPointerDown = (event: PointerEvent): void => {
     this.dragging = true
     this.dragStartRatio = this.ratio
@@ -102,7 +117,9 @@ export class SplitterView implements View {
   }
 
   private readonly onPointerMove = (event: PointerEvent): void => {
-    if (!this.dragging) return
+    // Pointer capture bypasses hit testing, so a drag under way when a menu accelerator collapses
+    // the split would otherwise go on moving a divider that is no longer on screen.
+    if (!this.dragging || this.endCollapsed) return
     const rect = this.el.getBoundingClientRect()
     const size = this.axis === 'columns' ? rect.width : rect.height
     // Too narrow for both minimums: the split shows an even fallback, and a nudge must not move it or store it.
@@ -136,7 +153,9 @@ export class SplitterView implements View {
   }
 
   private apply(): void {
-    const template = tracksTemplate(this.clamp(this.ratio, this.size()))
+    this.el.classList.toggle('splitter--collapsed', this.endCollapsed)
+    // Zero tracks for the divider as well as the end child: a grab area with no area cannot be grabbed.
+    const template = this.endCollapsed ? '1fr 0px 0px' : tracksTemplate(this.clamp(this.ratio, this.size()))
     if (this.axis === 'columns') this.el.style.gridTemplateColumns = template
     else this.el.style.gridTemplateRows = template
   }

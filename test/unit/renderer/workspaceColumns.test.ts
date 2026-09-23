@@ -447,15 +447,18 @@ describe('the three columns', () => {
     const view = mount(stubs)
     await tick()
 
-    const [outer, inner] = splitters(view)
+    const [outer, inner, remoteListsSplit] = splitters(view)
     expect(outer!.parentElement).toBe(view.el)
     expect(outer!.children[0]).toBe(inner)
-    expect(outer!.children[2]?.className).toContain('file-tree')
+    // The tree hangs in a host of its own, so rebuilding it never re-parents the viewer's webviews.
+    expect(outer!.children[2]?.className).toContain('workspace-columns__tree-host')
+    expect(outer!.children[2]?.children[0]?.className).toContain('file-tree')
     expect(inner!.children[0]?.className).toContain('workspace-panes')
     // The middle column's own vertical stack: the file viewer above the Activity pane.
     const viewerColumn = inner!.children[2] as HTMLElement
     expect(viewerColumn.className).toContain('workspace-columns__viewer-column')
-    expect(viewerColumn.children[0]?.className).toContain('file-viewer')
+    expect(viewerColumn.children[0]).toBe(remoteListsSplit)
+    expect(remoteListsSplit!.children[0]?.className).toContain('file-viewer')
     expect(viewerColumn.children[1]?.className).toContain('activity-pane')
     // Column dividers, not the row divider the terminals use.
     expect(outer!.className).toContain('splitter--columns')
@@ -840,9 +843,13 @@ describe('hiding the left column', () => {
 
     expect(view.el.querySelector('.file-tree')).toBeNull()
     expect(view.el.querySelector('.file-row')).toBeNull()
-    // Two columns now, so the viewer-over-terminals split is mounted on its own.
-    expect(splitters(view)).toHaveLength(1)
-    expect(view.el.children[0]).toBe(splitters(view)[0])
+    // Two columns now — but by collapsing the outer split, not by pulling the viewer out of it:
+    // that move is what used to leave every browser in the window blank.
+    const [outer, inner] = splitters(view)
+    expect(view.el.children[0]).toBe(outer)
+    expect(outer!.className).toContain('splitter--collapsed')
+    expect(outer!.children[0]).toBe(inner)
+    expect(view.el.querySelector('.workspace-columns__tree-host')?.children).toHaveLength(0)
 
     fireMenu(stubs, 'menu:toggleFileTree', true)
     await tick()
@@ -926,10 +933,10 @@ describe('the changed-files pane', () => {
     view.show({ ...workspace('a', '/a'), issuesEnabled: false, pullRequestsFilter: 'noPullRequests' })
     await tick()
 
-    const [outer, inner, treeInner] = splitters(view)
-    expect(splitters(view)).toHaveLength(3)
+    const [outer, inner, , treeInner] = splitters(view)
+    expect(splitters(view)).toHaveLength(4)
     expect(outer!.children[0]).toBe(inner)
-    expect(outer!.children[2]).toBe(treeInner)
+    expect(outer!.children[2]?.children[0]).toBe(treeInner)
     // Rows, not columns: no `splitter--columns` on the tree/changes divider.
     expect(treeInner!.className).not.toContain('splitter--columns')
     expect(treeInner!.children[0]?.className).toContain('file-tree')
@@ -946,8 +953,8 @@ describe('the changed-files pane', () => {
     view.show(workspace('a', '/a'))
     await tick()
 
-    expect(splitters(view)).toHaveLength(2)
-    expect(splitters(view)[0]!.children[2]?.className).toContain('file-tree')
+    expect(splitters(view)).toHaveLength(3)
+    expect(splitters(view)[0]!.children[2]?.children[0]?.className).toContain('file-tree')
     expect(view.el.querySelector('.changed-files')).toBeNull()
 
     view.dispose()
@@ -963,13 +970,13 @@ describe('the changed-files pane', () => {
     await tick()
 
     // The gitRepos answer hasn't landed yet, so the column is still just the bare tree.
-    expect(splitters(view)).toHaveLength(2)
+    expect(splitters(view)).toHaveLength(3)
     expect(view.el.querySelector('.changed-files')).toBeNull()
 
     stubs.releaseGitRepos!()
     await tick()
 
-    expect(splitters(view)).toHaveLength(3)
+    expect(splitters(view)).toHaveLength(4)
     expect(view.el.querySelector('.changed-files')).not.toBeNull()
 
     view.dispose()
@@ -1033,10 +1040,14 @@ describe('the remote-list row under the viewer', () => {
   function viewerColumn(view: WorkspaceColumnsView): HTMLElement {
     return view.el.querySelector('.workspace-columns__viewer-column') as HTMLElement
   }
-  /** The row is on screen only inside the viewer column's own split. */
+  /** The split around the viewer is permanent; the row is on screen only while it is not collapsed. */
   function rowShown(view: WorkspaceColumnsView): boolean {
     const split = viewerColumn(view).querySelector(':scope > .splitter')
-    return split !== null && split.contains(view.el.querySelector('.remote-lists-row'))
+    return (
+      split !== null &&
+      !split.classList.contains('splitter--collapsed') &&
+      split.contains(view.el.querySelector('.remote-lists-row'))
+    )
   }
 
   // The list cache is the app's one, shared across this file: a path no other test uses keeps each
@@ -1080,6 +1091,17 @@ describe('the remote-list row under the viewer', () => {
     view.dispose()
   })
 
+  // The split around the viewer is built collapsed and only `updateRemoteLists` ever opens it, and
+  // that runs from a selection. Built open, an empty row would take a third of the column until the
+  // first workspace was picked.
+  it('starts collapsed, before any workspace is shown', () => {
+    const stubs = makeStubs()
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = mount(stubs)
+    expect(viewerColumn(view).querySelector(':scope > .splitter')!.className).toContain('splitter--collapsed')
+    view.dispose()
+  })
+
   it('shows for a main git workspace with issues on, viewer above and row below', async () => {
     const { shown, stubs, view } = await shownFor(repo(), ['a'])
     expect(shown).toBe(true)
@@ -1097,7 +1119,7 @@ describe('the remote-list row under the viewer', () => {
     expect(shown).toBe(false)
     expect(stubs.issuesCalls).toEqual([])
     expect(stubs.pullRequestsCalls).toEqual([])
-    expect(viewerColumn(view).children[0]?.className).toContain('file-viewer')
+    expect(viewerColumn(view).children[0]?.children[0]?.className).toContain('file-viewer')
     view.dispose()
   })
 
@@ -1135,7 +1157,7 @@ describe('the remote-list row under the viewer', () => {
     const { stubs, view } = await shownFor(target, ['a'])
     view.show({ ...target, issuesEnabled: false, pullRequestsFilter: 'noPullRequests' })
     expect(rowShown(view)).toBe(false)
-    expect(viewerColumn(view).children[0]?.className).toContain('file-viewer')
+    expect(viewerColumn(view).children[0]?.children[0]?.className).toContain('file-viewer')
     view.show(target)
     expect(rowShown(view)).toBe(true)
     expect(stubs.issuesCalls).toEqual(['a'])

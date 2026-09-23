@@ -1981,10 +1981,14 @@ describe('FileViewerView Browser and Pull Request views', () => {
     expect(h.view.specialTab).toBe('browser')
   })
 
-  it('refuses the Pull Request view with no PR', async () => {
-    const { h } = withBrowser({ pullRequests: pullRequestFeed() })
+  it('refuses the Pull Request view with no PR, and does not leave it pending either', async () => {
+    const feed = pullRequestFeed()
+    const { h } = withBrowser({ pullRequests: feed })
     h.view.show(workspace())
     h.view.showSpecial('pullRequest')
+    expect(h.view.specialTab).toBeNull()
+    // Arming one is `showPullRequestWhenDetected`'s job: a refused chip must not do it by the back door.
+    feed.push({ w1: PR1 })
     expect(h.view.specialTab).toBeNull()
   })
 
@@ -2021,6 +2025,49 @@ describe('FileViewerView Browser and Pull Request views', () => {
     feed.value = pullRequestFeed({ w1: PR2 }).value
     h.view.show(workspace())
     expect(guests[0]!.calls).toEqual([`load ${PR1}`])
+    expect(h.view.specialTab).toBe('pullRequest')
+  })
+
+  it('comes back to the view each workspace was left on, and forgets it with the workspace', async () => {
+    const feed = pullRequestFeed({ w1: PR1, w2: PR1 })
+    const { h } = withBrowser({ pullRequests: feed })
+    h.view.show(workspace())
+    h.view.showSpecial('pullRequest')
+    h.view.show(workspace('w2'))
+    expect(h.view.specialTab).toBeNull()
+    h.view.showSpecial('browser')
+
+    h.view.show(workspace())
+    expect(h.view.specialTab).toBe('pullRequest')
+    h.view.show(workspace('w2'))
+    expect(h.view.specialTab).toBe('browser')
+
+    h.view.evict('w2')
+    h.view.show(workspace('w2'))
+    expect(h.view.specialTab).toBeNull()
+  })
+
+  it('opens a worktree created from a pull request on its PR view, once the URL is detected', async () => {
+    const feed = pullRequestFeed()
+    const { h } = withBrowser({ pullRequests: feed })
+    h.view.showPullRequestWhenDetected('w1')
+    h.view.show(workspace())
+    // Nothing detected yet: the chip isn't even there, so the files show rather than an empty pane.
+    expect(h.view.specialTab).toBeNull()
+    expect(bodyHidden(h.view)).toBe(false)
+
+    feed.push({ w1: PR1 })
+    expect(h.view.specialTab).toBe('pullRequest')
+    expect(shownPane(h.view)).not.toBeNull()
+  })
+
+  it('drops the pending PR view when the reader opens a file first', async () => {
+    const feed = pullRequestFeed()
+    const { h } = withBrowser({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } }, pullRequests: feed })
+    h.view.showPullRequestWhenDetected('w1')
+    h.view.show(workspace())
+    h.view.open('/root/a.ts')
+    feed.push({ w1: PR1 })
     expect(h.view.specialTab).toBeNull()
   })
 
@@ -2045,8 +2092,7 @@ describe('FileViewerView Browser and Pull Request views', () => {
     h.view.show(workspace('w2'))
     expect(shownPane(h.view)).toBeNull()
     h.view.show(workspace())
-    expect(h.view.specialTab).toBeNull()
-    h.view.showSpecial('browser')
+    expect(h.view.specialTab).toBe('browser')
     expect(h.view.browserSession('w1').browser.controller).toBe(controller)
     expect(controller.userAgentName).toBe('Firefox — macOS')
     expect(controller.viewport).toEqual({ width: 375, height: 667 })

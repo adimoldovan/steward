@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { pathToFileURL } from 'node:url'
-import { launchApp, workspaceRow } from './launchApp.ts'
+import { clickMenuItem, launchApp, workspaceRow } from './launchApp.ts'
 
 const MARKER = 'STEWARDX-BROWSER-PAGE'
 /** Pure blue, so a pixel read over the guest can tell the page from anything the embedder draws. */
@@ -161,6 +161,17 @@ test('the Browser view loads a local page in a locked-down guest, under DOM over
     await expect(address).toHaveValue(`http://127.0.0.1:${port}/`)
     expect(await inGuest(app, 'document.body.innerText')).toContain(MARKER)
     expect(await inGuest(app, 'location.href')).toBe(`http://127.0.0.1:${port}/`)
+    expect(requests).toBe(requestsBeforeSwitch)
+
+    // And it survives the column layout changing under it. A `<webview>` loses its guest the moment
+    // anything above it is re-parented, and hiding the file tree used to do exactly that — building
+    // and disposing a splitter around the viewer — which left the pane blank with no way back.
+    await clickMenuItem(app, ['View', 'Show File Tree'])
+    await expect(window.locator('.file-tree')).toHaveCount(0)
+    expect(await inGuest(app, 'document.body.innerText')).toContain(MARKER)
+    await clickMenuItem(app, ['View', 'Show File Tree'])
+    await expect(window.locator('.file-tree')).toHaveCount(1)
+    expect(await inGuest(app, 'document.body.innerText')).toContain(MARKER)
     expect(requests).toBe(requestsBeforeSwitch)
   } finally {
     await closeApp()

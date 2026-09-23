@@ -157,8 +157,9 @@ export interface WorktreeFlowDeps {
   /** The conversation `claude --continue` would resume in `cwd` today, or null. */
   mostRecentClaudeSessionID(cwd: string): string | null
 
-  /** Select the row that was created, adopted or reused, so the user drops straight into it. */
-  onSelect(id: string): void
+  /** Select the row that was created, adopted or reused, so the user drops straight into it.
+   *  `opensPullRequest` marks the one that came from a pull request, which opens on its PR view (#103). */
+  onSelect(id: string, opensPullRequest?: boolean): void
   /** Nudge the branch cache after a rename, so the label catches up without waiting for the watcher. */
   onBranchRenamed(): void
 }
@@ -464,6 +465,8 @@ export class WorktreeFlows {
     if (list === null) return
     const name = pullRequest.worktreeName
 
+    // Selected, not flagged: only a worktree this call creates is known to have a PR. One that
+    // already exists may have lost it — branch renamed, PR closed — and the flag has no expiry.
     const existing = worktreesOf(list, parent.id).find((child) => child.name === name)
     if (existing !== undefined) {
       this.deps.onSelect(existing.id)
@@ -480,7 +483,7 @@ export class WorktreeFlows {
         resolvedGhCommand(parent),
         resolveCommand(parent.remoteCommand),
       )
-      await this.insertWorktree(result, name, parent, worktreePath)
+      await this.insertWorktree(result, name, parent, worktreePath, true)
     })
   }
 
@@ -738,6 +741,7 @@ export class WorktreeFlows {
     name: string,
     parent: Workspace,
     worktreePath: string,
+    opensPullRequest = false,
   ): Promise<Workspace | null> {
     if (!result.ok) {
       this.report(result.message)
@@ -756,7 +760,7 @@ export class WorktreeFlows {
       )
       return null
     }
-    this.deps.onSelect(child.id)
+    this.deps.onSelect(child.id, opensPullRequest)
     return child
   }
 

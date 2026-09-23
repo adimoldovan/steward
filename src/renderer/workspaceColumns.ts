@@ -34,8 +34,8 @@ export const MIN_CHANGES_PX = 100
 export const DEFAULT_CHANGES_RATIO = 2 / 3
 
 /**
- * The middle column's own split when the remote-list row shows: the viewer above, the row below. Not
- * persisted — the row comes and goes with a setting, and a remembered ratio would outlive its reason.
+ * The middle column's own split: the viewer above, the remote-list row below. Not persisted — the row
+ * comes and goes with a setting, and a remembered ratio would outlive its reason on the next launch.
  */
 export const MIN_VIEWER_ROW_PX = 160
 export const MIN_REMOTE_LISTS_PX = 120
@@ -63,6 +63,13 @@ export interface WorkspaceColumnsOptions {
  * The three columns, and the two things they remember per workspace: the divider ratios and the
  * open tabs. `SplitterView` takes two children, so they are nested rather than generalised — the
  * vertical splits go *inside* a column, not into more columns.
+ *
+ * **Both splitters around the file viewer are built once and never taken apart.** The viewer holds
+ * two `<webview>`s, and a `<webview>` loses its guest — its page, its history, everything — the
+ * moment anything above it in the tree is re-parented. Hiding the tree or the remote-list row by
+ * building a splitter around the viewer and disposing it again did exactly that, and left every
+ * browser in the window blank until the workspace was evicted. So the tree lives in a host element
+ * of its own that is rebuilt freely, and showing or hiding a side is `setEndCollapsed`.
  */
 export class WorkspaceColumnsView implements View {
   readonly el = h('div', { class: 'workspace-columns' })
@@ -71,14 +78,16 @@ export class WorkspaceColumnsView implements View {
   private readonly activity = new ActivityPaneView()
   /** Under the viewer, for a main git workspace only — see `updateRemoteLists`. */
   private readonly remoteLists: RemoteListsRowView
-  private remoteListsSplit: SplitterView | null = null
-  private remoteListsRatio = DEFAULT_REMOTE_LISTS_RATIO
+  private readonly remoteListsSplit: SplitterView
   /** The latest object for the shown workspace, which a settings edit replaces under the same id. */
   private remoteListsWorkspace: Workspace | null = null
   private readonly viewerColumn: HTMLElement
   private readonly terminals: TerminalsColumn
   private readonly inner: SplitterView
-  private outer: SplitterView | null = null
+  /** Holds whatever the tree column currently is — the tree alone, or the tree over the changed
+   *  files — so that rebuild never touches the splitter the viewer hangs off. */
+  private readonly treeHostEl = h('div', { class: 'workspace-columns__tree-host' })
+  private readonly outer: SplitterView
   private tree: FileTreeView | null = null
   private changedFiles: ChangedFilesView | null = null
   /** The tree/changes rows split, mounted only for a git repo workspace — see `mountColumns`. */
@@ -125,7 +134,17 @@ export class WorkspaceColumnsView implements View {
     this.gitRepoIDs = options.gitRepos.ids
     this.viewer = new FileViewerView({ ...options.viewer, onTabsChanged: this.onTabsChanged })
     this.remoteLists = new RemoteListsRowView(options.onWorktreeRefusal)
-    this.viewerColumn = h('div', { class: 'workspace-columns__viewer-column' }, this.viewer.el, this.activity.el)
+    this.remoteListsSplit = new SplitterView(
+      this.viewer.el,
+      this.remoteLists.el,
+      DEFAULT_REMOTE_LISTS_RATIO,
+      // Not persisted, and the splitter is permanent, so it keeps a dragged ratio itself.
+      () => {},
+      { axis: 'rows', minStart: MIN_VIEWER_ROW_PX, minEnd: MIN_REMOTE_LISTS_PX },
+    )
+    // The outer split needs no such line: `mountColumns` below collapses it from `treeVisible`.
+    this.remoteListsSplit.setEndCollapsed(true)
+    this.viewerColumn = h('div', { class: 'workspace-columns__viewer-column' }, this.remoteListsSplit.el, this.activity.el)
     this.inner = new SplitterView(
       this.terminals.el,
       this.viewerColumn,
@@ -133,6 +152,14 @@ export class WorkspaceColumnsView implements View {
       (ratio) => this.commitRatios({ viewer: 1 - ratio }),
       { axis: 'columns', minStart: MIN_TERMINALS_PX, minEnd: MIN_VIEWER_PX },
     )
+    this.outer = new SplitterView(
+      this.inner.el,
+      this.treeHostEl,
+      1 - this.treeRatio,
+      (ratio) => this.commitRatios({ tree: 1 - ratio }),
+      { axis: 'columns', minStart: MIN_TERMINALS_AND_VIEWER_PX, minEnd: MIN_TREE_PX },
+    )
+    this.el.append(this.outer.el)
     this.mountColumns()
     this.disposers.push(
       window.stewardx.menu.on('menu:toggleFileTree', (visible) => this.setTreeVisible(visible)),
@@ -200,8 +227,8 @@ export class WorkspaceColumnsView implements View {
 
   /**
    * View ▸ Show File Tree. Hidden means gone, not blank: the tree view is disposed, which is what
-   * stops its recursive filesystem watch, and the outer split goes with it so the two remaining
-   * columns take the whole width.
+   * stops its recursive filesystem watch. The outer split stays — it is collapsed, so the two
+   * remaining columns take the whole width — because taking it apart would re-parent the viewer.
    */
   setTreeVisible(visible: boolean): void {
     this.treeVisibilityKnown = true
@@ -221,11 +248,9 @@ export class WorkspaceColumnsView implements View {
     this.changedFiles = null
     this.treeInner?.dispose()
     this.treeInner = null
-    this.outer?.dispose()
-    this.outer = null
+    this.outer.dispose()
     this.inner.dispose()
-    this.remoteListsSplit?.dispose()
-    this.remoteListsSplit = null
+    this.remoteListsSplit.dispose()
     this.remoteLists.dispose()
     this.viewer.dispose()
     this.activity.dispose()
@@ -237,22 +262,7 @@ export class WorkspaceColumnsView implements View {
   private updateRemoteLists(workspace: Workspace | null): void {
     this.remoteListsWorkspace = workspace
     const visible = this.remoteLists.show(workspace, this.isRepo(workspace?.id ?? null))
-    if (visible && this.remoteListsSplit === null) {
-      this.remoteListsSplit = new SplitterView(
-        this.viewer.el,
-        this.remoteLists.el,
-        this.remoteListsRatio,
-        (ratio) => {
-          this.remoteListsRatio = ratio
-        },
-        { axis: 'rows', minStart: MIN_VIEWER_ROW_PX, minEnd: MIN_REMOTE_LISTS_PX },
-      )
-      this.viewerColumn.insertBefore(this.remoteListsSplit.el, this.activity.el)
-    } else if (!visible && this.remoteListsSplit !== null) {
-      this.remoteListsSplit.dispose()
-      this.remoteListsSplit = null
-      this.viewerColumn.insertBefore(this.viewer.el, this.activity.el)
-    }
+    this.remoteListsSplit.setEndCollapsed(!visible)
   }
 
   private stopWatch(): void {
@@ -266,11 +276,9 @@ export class WorkspaceColumnsView implements View {
     this.changedFiles = null
     this.treeInner?.dispose()
     this.treeInner = null
-    this.outer?.dispose()
-    this.outer = null
+    this.outer.setEndCollapsed(!this.treeVisible)
     if (!this.treeVisible) {
       this.mountedAsRepo = null
-      this.el.append(this.inner.el)
       return
     }
     const isRepo = this.isRepo(this.workspaceID)
@@ -301,15 +309,7 @@ export class WorkspaceColumnsView implements View {
       )
       treeEl = this.treeInner.el
     }
-
-    this.outer = new SplitterView(
-      this.inner.el,
-      treeEl,
-      1 - this.treeRatio,
-      (ratio) => this.commitRatios({ tree: 1 - ratio }),
-      { axis: 'columns', minStart: MIN_TERMINALS_AND_VIEWER_PX, minEnd: MIN_TREE_PX },
-    )
-    this.el.append(this.outer.el)
+    this.treeHostEl.replaceChildren(treeEl)
   }
 
   private commitRatios(change: { tree?: number; viewer?: number; changes?: number }): void {
@@ -345,7 +345,7 @@ export class WorkspaceColumnsView implements View {
     this.treeRatio = tree
     this.viewerRatio = viewer
     this.changesRatio = changes
-    this.outer?.setRatio(1 - tree)
+    this.outer.setRatio(1 - tree)
     this.inner.setRatio(1 - viewer)
     this.treeInner?.setRatio(changes)
   }

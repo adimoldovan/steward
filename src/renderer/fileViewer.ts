@@ -178,7 +178,9 @@ export interface FileViewerOptions {
 
 /**
  * The two views pinned at the strip's trailing edge. A mode beside the tab set, not a tab in it:
- * never closable, reorderable or persisted, and a workspace always starts on its files.
+ * never closable or reorderable. It is remembered per workspace for the window's life, the way the
+ * active tab is, so a switch away and back comes back to the view it left — but it is not persisted,
+ * so a fresh launch starts every workspace on its files.
  */
 export type SpecialTab = 'browser' | 'pullRequest'
 
@@ -240,7 +242,8 @@ export class FileViewerView implements View {
   /** The editor's share beside the markdown preview, app-wide. */
   private previewRatio = EVEN_SPLIT
   private readonly browserSessions = new Map<string, BrowserSession>()
-  private special: SpecialTab | null = null
+  /** Which view each workspace was last on. A workspace with no entry is on its files. */
+  private readonly specials = new Map<string, SpecialTab>()
   /** The current workspace's PR URL as last seen, so only a change reaches `syncPullRequestBrowser`. */
   private pullRequestURL: string | null = null
   private readonly tabBar: TabBarView
@@ -395,7 +398,6 @@ export class FileViewerView implements View {
     this.statGeneration += 1
     this.previewGeneration += 1
     this.resetDiff()
-    this.special = null
     this.pullRequestURL = null
     if (workspace !== null) {
       const session = this.browserSession(workspace.id)
@@ -416,7 +418,7 @@ export class FileViewerView implements View {
     const store = this.store
     if (store === null || this.alert !== null) return
     const { state, displaced } = replacePreview(this.tabs, path, (url) => store.isDirty(url))
-    this.special = null
+    this.setSpecial(null)
     this.tabs = state
     if (displaced !== null) store.forget(displaced)
     store.open(path)
@@ -431,7 +433,7 @@ export class FileViewerView implements View {
     const store = this.store
     if (store === null || this.alert !== null) return
     const { state, displaced } = replacePreview(this.tabs, diffTabURL(path, staged), (url) => store.isDirty(url))
-    this.special = null
+    this.setSpecial(null)
     this.tabs = state
     if (displaced !== null) store.forget(displaced)
     this.refreshStat()
@@ -470,7 +472,7 @@ export class FileViewerView implements View {
   openPinned(path: string): void {
     const store = this.store
     if (store === null || this.alert !== null) return
-    this.special = null
+    this.setSpecial(null)
     this.tabs = openInNewTab(this.tabs, path)
     store.open(path)
     this.refreshStat()
@@ -580,6 +582,7 @@ export class FileViewerView implements View {
     this.stores.get(workspaceID)?.dispose()
     this.stores.delete(workspaceID)
     this.workspaceNames.delete(workspaceID)
+    this.specials.delete(workspaceID)
     const session = this.browserSessions.get(workspaceID)
     session?.browser.dispose()
     session?.pullRequest.dispose()
@@ -613,6 +616,26 @@ export class FileViewerView implements View {
     return this.special
   }
 
+  /**
+   * The current workspace's remembered view, gated on the Pull Request one having a PR to show. The
+   * gate is what lets the remembered value outlive a moment with no PR: a worktree just created from
+   * one has no detected URL yet, and a detection that blips must not forget which view the reader
+   * was on. Off the gate it reads as the files, and the view appears when the URL does.
+   */
+  private get special(): SpecialTab | null {
+    const id = this.workspace?.id
+    if (id === undefined) return null
+    const tab = this.specials.get(id) ?? null
+    return tab === 'pullRequest' && this.pullRequestURL === null ? null : tab
+  }
+
+  private setSpecial(tab: SpecialTab | null): void {
+    const id = this.workspace?.id
+    if (id === undefined) return
+    if (tab === null) this.specials.delete(id)
+    else this.specials.set(id, tab)
+  }
+
   /** The browser views of `workspaceID`, made on first ask. Their guests wait for a first show. */
   browserSession(workspaceID: string): BrowserSession {
     const existing = this.browserSessions.get(workspaceID)
@@ -630,7 +653,19 @@ export class FileViewerView implements View {
 
   showSpecial(tab: SpecialTab): void {
     if (this.workspace === null || this.alert !== null) return
-    this.special = tab
+    // The chip for a PR that isn't there is never rendered, so this only refuses a programmatic call.
+    if (tab === 'pullRequest' && this.pullRequestURL === null) return
+    this.setSpecial(tab)
+    this.render()
+  }
+
+  /**
+   * A worktree created from a pull request opens on that PR (#103). It is set before the detection
+   * that finds the URL, which is why this does not go through `showSpecial`: until the URL lands the
+   * gate in `special` keeps the files showing, and the PR view appears with the URL.
+   */
+  showPullRequestWhenDetected(workspaceID: string): void {
+    this.specials.set(workspaceID, 'pullRequest')
     this.render()
   }
 
@@ -668,7 +703,7 @@ export class FileViewerView implements View {
   }
 
   private activateTab(url: string): void {
-    this.special = null
+    this.setSpecial(null)
     this.tabs = activate(this.tabs, url)
     this.refreshStat()
   }
@@ -970,8 +1005,6 @@ export class FileViewerView implements View {
 
   private renderSpecial(): void {
     const workspaceID = this.workspace?.id ?? null
-    // The PR went away while its view showed: back to the files, not to the Browser.
-    if (this.special === 'pullRequest' && this.pullRequestURL === null) this.special = null
     this.pullRequestChip.classList.toggle('special-tab--active', this.special === 'pullRequest')
     this.browserChip.classList.toggle('special-tab--active', this.special === 'browser')
     const active = this.tabs.active

@@ -106,13 +106,21 @@ runs it before every push. Git does not version the hook *path*, so each clone n
   `test/unit/noDestructivePayloads.test.ts` enforces it: a mutation once broke the quoting on a
   test's `rm -rf ~` payload and a real shell ran it.
 
-## Two things that will bite again
+## Three things that will bite again
 
 - **`node-pty` needs rebuilding against Electron's ABI** on every Electron upgrade. It is wired into
   `postinstall`, and `electron-builder` runs it again at package time. It also compiles at install
   time and needs the Xcode command line tools.
 - **Monaco claims many key combinations.** The app's own shortcuts — ⌘1..9, the command palette —
   must win where they conflict.
+- **A `<webview>` dies the moment anything above it is re-parented**, and takes its page, its
+  history and its guest process with it — the element survives and renders nothing, so the pane
+  just goes blank. The file viewer holds two of them, so every splitter around it is built once and
+  never taken apart: showing and hiding the tree or the remote-list row is `setEndCollapsed`, and the
+  tree is rebuilt inside a host element of its own (`workspaceColumns.ts`). The file-tree toggle in
+  `test/e2e/browser.spec.ts` holds it — a unit test cannot, since a dead guest looks like a live one
+  from the DOM. The remote-list row killed guests the same way and is covered only by construction:
+  it hides through the same `setEndCollapsed`.
 
 ## The icon is built by hand
 

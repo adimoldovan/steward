@@ -304,6 +304,48 @@ describe('SplitterView', () => {
     expect(mount(Number.NaN).el.style.gridTemplateRows).toBe('0.5fr 6px 0.5fr')
   })
 
+  // `setEndCollapsed` is what shows and hides a column now that nothing is built or torn down
+  // around the file viewer, so the template it writes is the whole of that behaviour: the first
+  // child has to take the box, and the ratio the reader dragged has to come back with the column.
+  it('gives the whole box to the first child while the end is collapsed, then restores the dragged ratio', () => {
+    const onCommit = vi.fn()
+    const splitter = mount(0.5, onCommit)
+    drag(splitter, 300, 450)
+    const dragged = splitter.el.style.gridTemplateRows
+    expect(dragged).not.toBe('1fr 0px 0px')
+
+    splitter.setEndCollapsed(true)
+    expect(splitter.el.style.gridTemplateRows).toBe('1fr 0px 0px')
+    expect(splitter.el.classList.contains('splitter--collapsed')).toBe(true)
+
+    splitter.setEndCollapsed(false)
+    expect(splitter.el.style.gridTemplateRows).toBe(dragged)
+    expect(splitter.el.classList.contains('splitter--collapsed')).toBe(false)
+  })
+
+  it('keeps a ratio set while it is collapsed, and applies it on the way back', () => {
+    const splitter = mount(0.5)
+    splitter.setEndCollapsed(true)
+    splitter.setRatio(0.25)
+    expect(splitter.el.style.gridTemplateRows).toBe('1fr 0px 0px')
+    splitter.setEndCollapsed(false)
+    expect(splitter.el.style.gridTemplateRows).toBe(tracksTemplate(0.25))
+  })
+
+  // Pointer capture bypasses hit testing, so the hidden divider would otherwise still be dragged.
+  it('drops a drag that is under way when the end collapses, committing nothing', () => {
+    const onCommit = vi.fn()
+    const splitter = mount(0.5, onCommit)
+    const el = divider(splitter)
+    el.dispatchEvent(new PointerEvent('pointerdown', { clientY: 300, pointerId: 1, bubbles: true }))
+    splitter.setEndCollapsed(true)
+    el.dispatchEvent(new PointerEvent('pointermove', { clientY: 450, pointerId: 1, bubbles: true }))
+    el.dispatchEvent(new PointerEvent('pointerup', { clientY: 450, pointerId: 1, bubbles: true }))
+    expect(onCommit).not.toHaveBeenCalled()
+    splitter.setEndCollapsed(false)
+    expect(splitter.el.style.gridTemplateRows).toBe(tracksTemplate(0.5))
+  })
+
   it('removes its element on dispose', () => {
     const splitter = mount(0.5)
     splitter.dispose()

@@ -97,6 +97,13 @@ const sidebar = new SidebarView((workspace) => {
   if (workspace !== null) window.stewardx.workspaces.activated(workspace.id)
 }, gitRepoIDs)
 
+// A worktree created from a pull request opens on its PR view (#103). Read off the same push the
+// sidebar selects from, rather than through it: the flag is the viewer's business, and the viewer
+// keys it by id, so nothing here depends on which of the two listeners runs first.
+window.stewardx.workspaces.onSelect((id, opensPullRequest) => {
+  if (opensPullRequest) columns.viewer.showPullRequestWhenDetected(id)
+})
+
 /** The app-wide claude prompt's close, kept so File ▸ Workspace Settings… cannot mount its sheet on
  * top of a live one — the pairing `overlay.ts` asks to be closed where it is created. Idempotent, so
  * a handle left behind by a prompt that already closed costs nothing. */

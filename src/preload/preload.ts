@@ -88,10 +88,11 @@ const api = {
       ipcRenderer.on('config:changed', listener)
       return () => ipcRenderer.removeListener('config:changed', listener)
     },
-    /** The main process asking for a row to be selected — `File ▸ Add Workspace…` is its only sender. */
-    onSelect: (cb: (id: string) => void): (() => void) => {
-      const listener = (_event: IpcRendererEvent, id: unknown): void => {
-        if (typeof id === 'string') cb(id)
+    /** The main process asking for a row to be selected — `File ▸ Add Workspace…` and every worktree
+     *  flow. `opensPullRequest` is true only for a worktree just created from a pull request (#103). */
+    onSelect: (cb: (id: string, opensPullRequest: boolean) => void): (() => void) => {
+      const listener = (_event: IpcRendererEvent, id: unknown, opensPullRequest: unknown): void => {
+        if (typeof id === 'string') cb(id, opensPullRequest === true)
       }
       ipcRenderer.on('workspaces:select', listener)
       return () => ipcRenderer.removeListener('workspaces:select', listener)

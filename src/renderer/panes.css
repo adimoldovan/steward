@@ -41,6 +41,23 @@
   overflow: hidden;
 }
 
+/* `setEndCollapsed`: the end child and the divider keep their place in the tree at zero size, so
+   nothing above a `<webview>` is ever re-parented to hide a column. Neither is drawn, which is also
+   what keeps whatever the collapsed side still holds out of the tab order and out of the way of a
+   click. Only the end child is ever collapsed, so the start child — the one that holds the
+   `<webview>`s — is never the one hidden here. */
+.splitter--collapsed > .splitter__divider,
+.splitter--collapsed > :last-child {
+  visibility: hidden;
+}
+
+/** The tree column's own box, rebuilt in place so the splitter around the viewer never is. */
+.workspace-columns__tree-host {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
 /* The track is DIVIDER_PX wide so it is easy to grab, but only a 1px line is drawn down the
    middle of it — the same thin look as `.sidebar-resizer`, which hides its whole grab area. */
 .splitter__divider {

@@ -124,7 +124,7 @@ function stubApi(overrides: {
   foldedWorktrees?: () => Promise<string[]>
   setFoldedWorktrees?: (ids: string[]) => Promise<void>
   onChanged?: (cb: () => void) => () => void
-  onSelect?: (cb: (id: string) => void) => () => void
+  onSelect?: (cb: (id: string, opensPullRequest: boolean) => void) => () => void
   mutate?: (mutation: Mutation) => Promise<MutateOutcome>
   recheckPullRequest?: (id: string) => Promise<void>
   terminalState?: () => Promise<TerminalState>
@@ -1430,7 +1430,7 @@ describe('SidebarView selection pushed from the main process', () => {
     workspaces: Workspace[],
     onSelect: (workspace: Workspace | null) => void,
   ): Promise<{ sidebar: SidebarView; push: (id: string) => void }> {
-    let handler: ((id: string) => void) | null = null
+    let handler: ((id: string, opensPullRequest: boolean) => void) | null = null
     vi.stubGlobal(
       'stewardx',
       stubApi({
@@ -1445,7 +1445,7 @@ describe('SidebarView selection pushed from the main process', () => {
     )
     const sidebar = newSidebar(onSelect)
     await sidebar.ready
-    return { sidebar, push: (id: string) => handler?.(id) }
+    return { sidebar, push: (id: string, opensPullRequest = false) => handler?.(id, opensPullRequest) }
   }
 
   it('selects the pushed row', async () => {
@@ -1471,7 +1471,7 @@ describe('SidebarView selection pushed from the main process', () => {
     const before = [workspace({ id: 'a', name: 'a' })]
     const after = [...before, workspace({ id: 'b', name: 'b', path: '~/b' })]
     let reads = 0
-    let handler: ((id: string) => void) | null = null
+    let handler: ((id: string, opensPullRequest: boolean) => void) | null = null
     const onSelect = vi.fn()
     vi.stubGlobal(
       'stewardx',
@@ -1490,7 +1490,7 @@ describe('SidebarView selection pushed from the main process', () => {
     await sidebar.ready
     expect(rowLabels(sidebar)).toEqual(['a'])
 
-    handler!('b')
+    handler!('b', false)
     await tick()
 
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }))
