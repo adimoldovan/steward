@@ -33,7 +33,7 @@ folders); `pdf.js` (Chromium has a viewer); `@octokit/rest` and `@linear/sdk` (s
 and `fizzy` through one runner).
 
 **Build and test tooling is not rationed.** `electron`, `typescript`, `esbuild`, `vitest`,
-`happy-dom`, `@playwright/test`, `@electron/rebuild`, `electron-builder`. A test tool that saves an
+`happy-dom`, `@playwright/test`, `@electron/rebuild`, `electron-builder`, `oxlint`. A test tool that saves an
 hour of writing a test has paid for itself.
 
 ## Tests
@@ -123,9 +123,51 @@ after it. Both rules come from one bug: `until` used to give up quietly, so the 
 test's `warm()` returned having seen nothing and `expect(signals).toEqual([])` then read green off
 a watcher that had never started.
 
-`npm run ci` runs the whole suite — install, typecheck, build, unit tests, live-watch, e2e. `githooks/pre-push`
-runs it before every push. Git does not version the hook *path*, so each clone needs
-`git config core.hooksPath githooks` once. Skip a run with `git push --no-verify` or `SKIP_CI=1`.
+`npm run ci` runs the whole suite — install, lint, typecheck, build, unit tests, live-watch,
+verify:pty, e2e. `githooks/pre-push` runs it before every push. Git does not version the hook
+*path*, so each clone needs `git config core.hooksPath githooks` once. Skip a run with
+`git push --no-verify` or `SKIP_CI=1`.
+
+`.github/workflows/ci.yml` runs **four of those steps on Linux** — lint, typecheck, build and the
+unit tests. The three it leaves out need a real Mac: `test:live` exists to check the batch shape *FSEvents*
+sends (on Linux it would assert against inotify, which is not evidence about the shipped platform),
+`verify:pty` proves the node-pty build for Electron's ABI works, and `test:e2e` wants an Electron
+window and the pasteboard. This is a private repository, where macOS minutes bill at ten times the
+Linux rate, so those three stay on the pre-push hook and never reach a runner. **A green CI is
+therefore not a green suite**: it covers nothing that needs a pty, an Electron window or FSEvents.
+
+Nor can it stop anything. Branch protection is a paid feature on a private repository, so the
+workflow reports and `githooks/pre-push` is what actually gates — which is the other reason the
+hook keeps running the whole suite rather than deferring to the runner.
+
+What the runner did buy immediately is a **second platform for the unit suite**, and it found three
+things a Mac cannot, and a fourth, a race a Mac loses only once in thousands of runs: a path
+assertion that rewrote a `/tmp` prefix git would never report, bare origins that inherited Apple
+git's `main` where Debian's gives `master`, a payload written into a hook that exits before reading
+stdin, and a `timeoutMs: 1` against `git status` that the process sometimes beat. Each is fixed
+where it was, except the branch default, which is set for the whole suite in `vitest.config.ts`. A test that hard-codes a macOS path, or
+leans on a git built the way Apple builds it, now reddens — but only there.
+
+The four are **steps of one job**, not four jobs, because each job would pay for its own `npm ci`
+and the install is the expensive part of the run. What separate jobs would have bought is a run
+that reports every failure rather than only the first, and one `if:` per step buys that back for a
+line apiece — `!cancelled()` so a red check does not stop the ones behind it, and the install's own
+outcome so that four reds are never all really the install's.
+
+That install is `npm ci --ignore-scripts`, which skips the Electron download and the node-pty
+rebuild that nothing on a Linux runner loads: the bundles mark both external, and
+`pty.lazy.test.ts` is a tripwire on the one import seam that could. What actually holds the rule
+there is that a runner has no native build at all, so a load would hard-fail rather than pass
+quietly. A test that needs either belongs on a Mac anyway, so the flag failing is the right answer
+rather than a reason to drop it.
+
+Lint is `oxlint` over the whole repository, with `--deny-warnings` so a warning is a red — oxlint
+reports its `correctness` rules as warnings, so without the flag the gate would be green whatever
+it found. `.oxlintrc.json` turns three rules off and says why in place; the one worth knowing is
+`unicorn/no-useless-spread`, which reads every `for (const x of [...collection])` here as waste
+when each is a **snapshot** taken because the loop body mutates what it walks — `prune` deletes
+from the map it is walking, and a listener may unsubscribe while it is being called. Taking that
+rule's advice would write a bug.
 
 ## Rules that do not bend
 

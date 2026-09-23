@@ -32,7 +32,22 @@ afterEach(() => {
 function runHook(payload: string, spaceID: string | undefined): string | null {
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home }
   if (spaceID !== undefined) env.STEWARDX_SPACE_ID = spaceID
-  execFileSync('/bin/sh', ['-c', hookCommand(root)], { input: payload, env })
+  try {
+    execFileSync('/bin/sh', ['-c', hookCommand(root)], { input: payload, env })
+  } catch (error) {
+    // The hook's first clause exits before anything reads stdin, so with no `STEWARDX_SPACE_ID`
+    // this write is racing a pipe that is already closing. Losing that race is the shell behaving
+    // exactly as the test below demands, not a failure. How often it loses is a matter of load:
+    // twice in a hundred runs on an idle Linux box, near half of them under the contention a
+    // runner has. On a Mac it has not been seen to lose at all.
+    //
+    // `status` has to be read as well as `code`, because `EPIPE` takes the `code` field whatever
+    // the shell exited with: tolerating the code alone left "exits 0" asserting nothing, and a
+    // hook mutated to exit 7 stayed green on the one platform CI runs. `null` is a signal death,
+    // which is not a clean exit either.
+    const failed = error as NodeJS.ErrnoException & { status?: number | null }
+    if (failed.code !== 'EPIPE' || failed.status !== 0) throw error
+  }
   const sidecar = join(root, spaceID ?? '', 'live-session')
   try {
     return readFileSync(sidecar, 'utf8')

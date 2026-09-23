@@ -16,7 +16,7 @@ export function isMarkdown(path: string): boolean {
  * cmark lets `<script\f>` and `<script/x>` through, and a browser builds both. `<scripty>` is left alone.
  */
 const TAG_FILTER =
-  /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)[\t\n\f\r \/>])/gi
+  /<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)[\t\n\f\r />])/gi
 
 const TASK_MARKER = /^\[([ xX])\](?=[ \t])/
 

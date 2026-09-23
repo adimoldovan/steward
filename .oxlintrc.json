@@ -1,0 +1,15 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "rules": {
+    // A spread before a `for…of` is a snapshot, not waste: every one of those sites walks a live
+    // collection the loop body mutates — `prune` deletes from the map it is iterating, and a
+    // listener may unsubscribe while it is being called — so taking the rule's advice is a bug.
+    // The one site that is not a `for…of` spreads a string to reach `.reverse()`, which the rule
+    // misreads as a redundant copy of an array.
+    "unicorn/no-useless-spread": "off",
+    // The terminal specs and `githubRemoteURL`'s guard match escape and control bytes on purpose.
+    "no-control-regex": "off",
+    // Playwright's way of asking for `testInfo` without a fixture is `async ({}, testInfo)`.
+    "no-empty-pattern": "off"
+  }
+}

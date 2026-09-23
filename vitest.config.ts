@@ -27,7 +27,26 @@ mkdirSync(HOME_SINK, { recursive: true })
  * repository; the ceiling covers a worker that chdirs back. Temp repositories are unaffected.
  */
 const GIT_CEILING = dirname(fileURLToPath(import.meta.url))
-const ENV = { HOME: HOME_SINK, GIT_CEILING_DIRECTORIES: GIT_CEILING }
+
+/**
+ * `init.defaultBranch`, for every `git` a test spawns. Apple's git defaults it to `main` and
+ * Debian's to `master`, so a fixture that pushes `main` into a bare origin created without this
+ * leaves that origin's HEAD pointing at a branch it does not have — the clone next to it then
+ * warns, checks out an empty `master`, and the commit that follows dies with nothing staged. The
+ * `HOME` sink above is what makes the difference visible: it hides the developer's own
+ * `.gitconfig`, so a runner's git falls all the way through to its build-time default.
+ *
+ * Set through git's own `GIT_CONFIG_*` triple rather than by passing `-b main` at each `git init`,
+ * because that flag would have to be remembered at every one of the twenty-one in this suite and
+ * at every one added later. Only `init` and `clone` read the key, so applying it to every git a
+ * test spawns costs nothing — and nothing under `src/` runs either, so it cannot hide a bug in the
+ * app. It is command-line level rather than a file, so it also survives the
+ * `GIT_CONFIG_GLOBAL=/dev/null` that `gitNetwork.test.ts` uses to ask for a git with no config:
+ * harmless for this key, worth knowing before a second one is added.
+ */
+const GIT_CONFIG = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'init.defaultBranch', GIT_CONFIG_VALUE_0: 'main' }
+
+const ENV = { HOME: HOME_SINK, GIT_CEILING_DIRECTORIES: GIT_CEILING, ...GIT_CONFIG }
 const SETUP = ['./test/unit/chdirToHomeSink.ts']
 
 export default defineConfig({

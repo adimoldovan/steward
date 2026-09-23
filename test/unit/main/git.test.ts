@@ -1,10 +1,24 @@
 import { ChildProcess, execFileSync } from 'node:child_process'
-import { chmod, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activityKey, activityLog } from '../../../src/main/activityLog.ts'
 import { attributedToOptions, DEFAULT_TIMEOUT_MS, gitFailureMessage, repositoryRoot, runGit } from '../../../src/main/git.ts'
+
+/**
+ * A git command that cannot finish first. `runGit(['status'], …, { timeoutMs: 1 })` was a race:
+ * one millisecond is a single timer tick, and a `close` already queued ahead of it settles the
+ * call with an exit code instead of a timeout — which it did, repeatedly, on Linux. The alias
+ * cannot finish sooner than 300 ms, so the timer wins unless the event loop stalls for that long.
+ *
+ * Kept short because it is also suite time, on one platform. git itself dies on the `SIGTERM` in
+ * about two milliseconds; when the signal arrives after it has forked the `sleep`, that child
+ * inherits its stdout and `close` waits on the pipe rather than on git. On Linux that is most
+ * runs, so the test costs the whole sleep there. On a Mac the signal beats the fork and it costs
+ * about 35 ms.
+ */
+const STALL = ['-c', 'alias.stall=!sleep 0.3', 'stall']
 
 let repo: string
 let bare: string
@@ -25,9 +39,10 @@ afterEach(async () => {
 describe('repositoryRoot', () => {
   it('returns the trimmed toplevel for a real repository', async () => {
     const root = await repositoryRoot(repo)
-    // macOS resolves `/tmp` through `/private/tmp`; git reports the real path.
-    expect(root).not.toBeNull()
-    expect(root?.endsWith(repo.replace(/^\/tmp/, '/private/tmp'))).toBe(true)
+    // git reports the real path, and `tmpdir()` is a symlink on macOS (`/var` → `/private/var`).
+    // Resolving it here rather than rewriting a `/tmp` prefix: on Linux `tmpdir()` *is* `/tmp`, so
+    // a rewrite turns a path git will never report into the thing the assertion demands.
+    expect(root).toBe(await realpath(repo))
   })
 
   it('returns null for a directory that is not a repository', async () => {
@@ -116,7 +131,7 @@ describe('runGit', () => {
   })
 
   it('fires the timeout and reports it distinctly from a non-zero exit', async () => {
-    const result = await runGit(['status'], repo, { timeoutMs: 1 })
+    const result = await runGit(STALL, repo, { timeoutMs: 1 })
     expect(result.timedOut).toBe(true)
     expect(result.status).toBeNull()
   })
@@ -124,7 +139,7 @@ describe('runGit', () => {
   it('kills the process with SIGTERM on timeout', async () => {
     const killSpy = vi.spyOn(ChildProcess.prototype, 'kill')
     try {
-      await runGit(['status'], repo, { timeoutMs: 1 })
+      await runGit(STALL, repo, { timeoutMs: 1 })
       expect(killSpy).toHaveBeenCalledWith('SIGTERM')
     } finally {
       killSpy.mockRestore()
@@ -191,7 +206,7 @@ describe('runGit records into the Activity log', () => {
   })
 
   it('records a timeout as timedOut', async () => {
-    await runGit(['status'], repo, { timeoutMs: 1 })
+    await runGit(STALL, repo, { timeoutMs: 1 })
     const [recorded] = activityLog.entries(await activityKey(repo))
     expect(recorded?.outcome).toEqual({ type: 'timedOut' })
   })
