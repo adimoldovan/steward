@@ -70,6 +70,47 @@ spec's title — the shell pane's cwd. Its sidebar half still runs, and the clau
 asserted nowhere in any run: the spec only checks that `/bin/cat` appears. Neither failure
 reproduced on a developer's own Mac, where both assertions run at full strength.
 
+The suite runs **one worker per spec file**, six at a time on any machine with the cores to spare,
+and fewer on one that has not. That is safe because a `launchApp` shares
+nothing: it builds its own fixture root, its own config directory and its own Chromium profile, and
+`browser.spec.ts` binds port 0. The one thing two files genuinely share is the **system pasteboard**,
+so the four tests that touch it — one each in `copy.spec.ts` and `mouse.spec.ts`, two in
+`markdownPreview.spec.ts` — wrap their bodies in `withClipboard` (`launchApp.ts`), whose lock is an
+atomic `mkdir`. A test that skips it does not only redden its neighbour: through an interleaved save
+and restore it can leave its own junk on the developer's real clipboard. A killed worker must not
+wedge every later run, so a lock goes stale and is broken open — which is why a holder touches its
+mtime while it works, why the break-open takes the directory away by `rename` first, and why the
+release checks that the lock is still the one this worker made. Each of the three is a way two
+workers would otherwise come to hold it at once. A new spec that reaches
+for anything else global — a fixed port, a path under `$HOME`, the pasteboard — has to take a lock
+too or it will fail only when the scheduler happens to overlap it with its neighbour.
+
+`markdownPreview.spec.ts` is the one file that opts out, with `test.describe.configure({ mode: 'parallel' })`
+at its top: it is far the longest spec, and run in order it was the whole suite's critical path. It can
+afford to because everything above a test in it is a `const` or a pure function and each test builds its
+own app on its own fixture root. A file whose tests hand state to each other must not copy that line.
+Nor may a file whose tests write one shared path between them: `saveNavigationLog` writes into the
+project's output directory, and it is safe there only because each call site passes its own name.
+
+A regular macOS app's AppKit startup makes a **synchronous XPC call to the ViewBridge auxiliary
+service**, and launching the same bundle dozens of times in a row wedges it: every launch after the
+first blocked ~9.3s in `mach_msg`, which was almost the whole of the suite's old 11-minute runtime.
+`main.ts` therefore calls `app.setActivationPolicy('accessory')` when `STEWARDX_HIDE_WINDOW` is set —
+an accessory app never registers as a foreground app, so it never makes the call, and a launch costs
+~130ms. If the suite's per-test times ever climb back to ~10s, `sample` a stalled launch and look for
+`_ensureAuxServiceAwareOfHostApp` before suspecting anything of our own.
+
+One wait the suite would otherwise sit through is shortened by the harness rather than by the
+assertion: `STEWARDX_IDLE_SWEEP_MS` (`sweepIntervalMs`) cuts the idle sweep's shipped 30 s cadence to
+a second, because `idle.spec.ts` has to watch a real sweep land and that single wait was most of what
+was left of the suite's runtime once the launches were fixed. What the spec proves is `isIdle`'s
+policy and the stop that follows, neither of which the cadence enters, and the shipped 30 s stays
+pinned by `idleSweep.test.ts` rather than by that wait. Lowering it cannot sweep the workspace the
+spec is about to watch either: `isIdle` exempts whichever workspace is in the foreground. The
+override is ignored unless it names a positive whole number of milliseconds that fits a signed
+32-bit count. What that guard is for is the set of values `setInterval` takes as 1 ms — `NaN`,
+anything below 1, and anything past that count — which would sweep on every tick of the loop.
+
 A spec nobody has watched run is not evidence. Phase 4 of the rewrite closed on an acceptance
 criterion that was false for two phases, because its test had never run and the production method
 its commit message described was never committed (`c4dfc25`). The per-task run then caught Phase 5's

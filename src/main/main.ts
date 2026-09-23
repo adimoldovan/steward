@@ -43,6 +43,19 @@ function reportStartupFailure(dialog: Pick<Dialog, 'showErrorBox'>, label: strin
 
 app.setName(isDev ? 'StewardX Dev' : 'StewardX')
 
+/**
+ * The e2e harness launches and quits the app dozens of times in a row. A *regular* app's AppKit
+ * startup makes a synchronous XPC call to the ViewBridge auxiliary service — `+[NSTextInputContext
+ * initialize]` → `+[NSRemoteView initializeOnAppKitThread]` → `_ensureAuxServiceAwareOfHostApp` —
+ * and that rapid cycle wedges the service: every launch after the first blocks ~9s in `mach_msg`
+ * waiting for a reply, which a `sample` of a stalled launch shows as 3696 of 3737 samples. An
+ * accessory app never registers as a foreground app, so it never makes the call, and a launch costs
+ * ~130ms instead of ~9.3s. Only the harness sets `STEWARDX_HIDE_WINDOW`, so a normal launch keeps
+ * its Dock icon and its menu bar. The menu is still built and still clickable: `clickMenuItem`
+ * calls `MenuItem.click` in main rather than going through the menu bar.
+ */
+if (process.env.STEWARDX_HIDE_WINDOW === '1') app.setActivationPolicy('accessory')
+
 function createWindow(): BrowserWindow {
   // The e2e suite drives the app through CDP, which needs the window to exist and lay out, not to
   // be seen. Off screen as well as hidden, because sidebar.spec minimises and restores the window,

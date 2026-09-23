@@ -1,6 +1,17 @@
 import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { type ChildProcess, execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -184,6 +195,12 @@ async function launchOnce(
       // `paneText` reads `.xterm-rows`, which only the DOM renderer draws. `webglTerminal` turns
       // this off for the spec that proves a real launch gets the WebGL renderer.
       STEWARDX_TERMINAL_RENDERER: 'dom',
+      // `idle.spec.ts` is the only spec that turns the policy on, and so the only one this reaches:
+      // the timer exists only while `idleEviction` is enabled, and that spec would otherwise sit
+      // through a real 30 s to watch one sweep land. Lowering this cannot sweep the workspace the
+      // spec is about to watch, because `isIdle` exempts whichever workspace is in the foreground —
+      // the cadence does not enter that decision at all. See `sweepIntervalMs`.
+      STEWARDX_IDLE_SWEEP_MS: '1000',
       ...extraEnv,
     },
   })
@@ -455,6 +472,81 @@ export async function answerMessageBoxes(app: ElectronApplication, labels: reado
 /** The messages the stubbed `showMessageBox` was asked to show since `answerMessageBoxes`. */
 export async function answeredMessageBoxes(app: ElectronApplication): Promise<string[]> {
   return await app.evaluate(() => (globalThis as unknown as { stewardxMessageBoxes?: string[] }).stewardxMessageBoxes ?? [])
+}
+
+/**
+ * The system pasteboard is the one thing two spec files running at once actually share, so every
+ * test that reads or writes it holds this while it runs. `mkdir` fails rather than succeeds when the
+ * directory is already there, and does so atomically, so the directory's existence *is* the lock —
+ * no read-then-write to race.
+ *
+ * The rest is what it takes for a worker killed mid-test not to wedge every later run:
+ *
+ * - A lock is broken open once its mtime is `LOCK_STALE_MS` old, and a live holder touches that
+ *   mtime as it works. So the staleness test means "the holder is gone" rather than "the holder is
+ *   slow": the lock is held across `launchApp`, and a cold launch outlives any fixed window.
+ * - The heartbeat stops after `LOCK_MAX_HOLD_MS`. A test Playwright abandons at its own timeout
+ *   never reaches the release below, and an unbounded heartbeat would keep refreshing that orphaned
+ *   lock for the life of the worker. That cap plus `LOCK_STALE_MS` is well inside the 180 s test
+ *   timeout, so a test slow enough to have its lock taken is already a test about to fail; the four
+ *   that hold it run in one or two seconds.
+ * - Breaking open takes the directory away by `rename` first. Two waiters can read the same lock as
+ *   stale, and the loser would otherwise delete the lock the winner has just made.
+ * - The release removes the lock only while this worker's own marker is still inside it, so a
+ *   holder that was wrongly broken open cannot take its successor's lock down with it.
+ */
+const CLIPBOARD_LOCK = join(tmpdir(), 'stewardx-e2e-clipboard.lock')
+const LOCK_HEARTBEAT_MS = 2_000
+const LOCK_STALE_MS = 10_000
+const LOCK_MAX_HOLD_MS = 120_000
+
+function breakOpenIfStale(): void {
+  const heldSince = statSync(CLIPBOARD_LOCK, { throwIfNoEntry: false })?.mtimeMs
+  if (heldSince === undefined || Date.now() - heldSince <= LOCK_STALE_MS) return
+  const taken = `${CLIPBOARD_LOCK}.${process.pid}.stale`
+  try {
+    renameSync(CLIPBOARD_LOCK, taken)
+  } catch {
+    return
+  }
+  rmSync(taken, { recursive: true, force: true })
+}
+
+export async function withClipboard<T>(body: () => Promise<T>): Promise<T> {
+  const marker = join(CLIPBOARD_LOCK, `held-by-${process.pid}`)
+  for (;;) {
+    try {
+      mkdirSync(CLIPBOARD_LOCK)
+      break
+    } catch (error) {
+      // Anything but "someone holds it" is a broken `tmpdir`, and spinning on that reports itself as
+      // a test timeout with nothing naming the lock.
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      breakOpenIfStale()
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+  }
+  writeFileSync(marker, '')
+  const heartbeatUntil = Date.now() + LOCK_MAX_HOLD_MS
+  const heartbeat = setInterval(() => {
+    // The marker is the same test the release makes: once a neighbour has broken this lock open and
+    // built its own, the path is still there, and touching it would keep *their* lock fresh — which
+    // is the wedge this whole mechanism exists to prevent, reached from the other side.
+    if (Date.now() > heartbeatUntil || !existsSync(marker)) return
+    const now = new Date()
+    try {
+      utimesSync(CLIPBOARD_LOCK, now, now)
+    } catch {
+      // Removed between the check and the touch.
+    }
+  }, LOCK_HEARTBEAT_MS)
+  heartbeat.unref()
+  try {
+    return await body()
+  } finally {
+    clearInterval(heartbeat)
+    if (existsSync(marker)) rmSync(CLIPBOARD_LOCK, { recursive: true, force: true })
+  }
 }
 
 /** The row for a fixture workspace, found by the name it renders. */

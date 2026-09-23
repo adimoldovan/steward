@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { IDLE_SWEEP_INTERVAL_MS, IdleSweep, type SweepClock } from '../../../src/main/idleSweep.ts'
+import { IDLE_SWEEP_INTERVAL_MS, IdleSweep, sweepIntervalMs, type SweepClock } from '../../../src/main/idleSweep.ts'
 import type { PtyLike, SpawnPty } from '../../../src/main/pty.ts'
 import { SessionManager } from '../../../src/main/sessions.ts'
 import { DISABLED, type IdleEvictionConfig } from '../../../src/shared/idleEviction.ts'
@@ -41,6 +41,7 @@ interface Timer {
 let temp: string
 let previousHome: string | undefined
 let previousConfigDir: string | undefined
+let previousSweepMs: string | undefined
 let now: number
 let timers: Timer[]
 let ptys: FakePty[]
@@ -99,6 +100,9 @@ beforeEach(() => {
   temp = mkdtempSync(join(tmpdir(), 'stewardx-idle-'))
   previousHome = process.env.HOME
   previousConfigDir = process.env.STEWARDX_CONFIG_DIR
+  previousSweepMs = process.env.STEWARDX_IDLE_SWEEP_MS
+  // A developer with the e2e override exported would otherwise read their own shell's cadence here.
+  delete process.env.STEWARDX_IDLE_SWEEP_MS
   process.env.HOME = join(temp, 'home')
   process.env.STEWARDX_CONFIG_DIR = join(temp, 'config')
   mkdirSync(join(temp, 'home'), { recursive: true })
@@ -119,6 +123,8 @@ afterEach(() => {
   else process.env.HOME = previousHome
   if (previousConfigDir === undefined) delete process.env.STEWARDX_CONFIG_DIR
   else process.env.STEWARDX_CONFIG_DIR = previousConfigDir
+  if (previousSweepMs === undefined) delete process.env.STEWARDX_IDLE_SWEEP_MS
+  else process.env.STEWARDX_IDLE_SWEEP_MS = previousSweepMs
   rmSync(temp, { recursive: true, force: true })
 })
 
@@ -314,5 +320,26 @@ describe('the timer', () => {
     sweep.setConfig(enabled(0, 0))
     expect(timers).toHaveLength(2)
     expect(liveTimers()).toHaveLength(1)
+  })
+
+  /**
+   * A junk value must fall back rather than reach `setInterval`, which takes `NaN`, anything below
+   * 1, and anything past a signed 32-bit millisecond count alike as 1 ms — a sweep on every tick of
+   * the loop.
+   */
+  it('takes a positive STEWARDX_IDLE_SWEEP_MS and ignores anything else', () => {
+    for (const junk of ['', 'soon', '0', '-1', '0.001', '1.5', '3000000000', 'NaN', 'Infinity']) {
+      process.env.STEWARDX_IDLE_SWEEP_MS = junk
+      expect(sweepIntervalMs(), `${JSON.stringify(junk)} was taken as an interval`).toBe(IDLE_SWEEP_INTERVAL_MS)
+    }
+
+    process.env.STEWARDX_IDLE_SWEEP_MS = '1000'
+    expect(sweepIntervalMs()).toBe(1_000)
+
+    sweep.setConfig(enabled(0, 0))
+    expect(liveTimers().map((timer) => timer.ms)).toEqual([1_000])
+
+    delete process.env.STEWARDX_IDLE_SWEEP_MS
+    expect(sweepIntervalMs()).toBe(IDLE_SWEEP_INTERVAL_MS)
   })
 })

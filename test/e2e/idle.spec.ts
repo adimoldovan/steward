@@ -6,8 +6,12 @@ import { expectPaneText, expectPaneVisible, launchApp, runInPane, workspaceRow }
 // the command's output, never on the keystrokes.
 const MARKER = "MARK''ER"
 
-/** One sweep is 30 s; the bound leaves room for the sweep that lands just after the switch. */
-const SWEEP_BOUND_MS = 45_000
+/**
+ * The harness runs the sweep every second (`STEWARDX_IDLE_SWEEP_MS`), so the bound is room for a
+ * loaded machine rather than for the cadence. Keep it well under the shipped 30 s: a launch env that
+ * lost the override would then redden here instead of passing slowly.
+ */
+const SWEEP_BOUND_MS = 15_000
 
 /** The main process's own answer, not the sidebar's styling of it. */
 function terminalState(window: Page): Promise<TerminalState> {

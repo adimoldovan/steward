@@ -8,6 +8,7 @@ import {
   pane,
   paneText,
   runInPane,
+  withClipboard,
   workspaceRow,
 } from './launchApp.ts'
 
@@ -138,51 +139,65 @@ test('a mouse-tracking program receives a click at the cell it was clicked in, i
  * `navigator.clipboard` → the system pasteboard.
  */
 test('⌥-drag selects through a mouse-tracking program, and the selection lands on the clipboard', async () => {
-  const { app, window, probePath, close } = await launchApp()
-  const clipboard = (): Promise<string> => app.evaluate(({ clipboard: board }) => board.readText())
+  await withClipboard(async () => {
+    const { app, window, probePath, close } = await launchApp()
+    const clipboard = (): Promise<string> => app.evaluate(({ clipboard: board }) => board.readText())
+    // Read inside the try: a throw out here would leak both the app and the fixture directory.
+    let priorClipboard = ''
 
-  try {
-    await workspaceRow(window, 'frontend').click()
-    await clickMenuItem(app, ['View', 'Show File Tree'])
-    await expect(window.locator('.file-tree')).toHaveCount(0)
-    await narrowViewerToMinimum(window)
+    try {
+      priorClipboard = await clipboard()
+      await workspaceRow(window, 'frontend').click()
+      await clickMenuItem(app, ['View', 'Show File Tree'])
+      await expect(window.locator('.file-tree')).toHaveCount(0)
+      await narrowViewerToMinimum(window)
 
-    await runInPane(window, 'shell', `command -v node > /dev/null && echo HAS''NODE || echo NO''NODE`)
-    await expect.poll(() => paneText(window, 'shell'), { timeout: 20_000 }).toMatch(/HASNODE|NONODE/)
-    expect(await paneText(window, 'shell'), 'the login shell has no node: use the /bin/sh probe').toContain('HASNODE')
+      await runInPane(window, 'shell', `command -v node > /dev/null && echo HAS''NODE || echo NO''NODE`)
+      await expect.poll(() => paneText(window, 'shell'), { timeout: 20_000 }).toMatch(/HASNODE|NONODE/)
+      expect(await paneText(window, 'shell'), 'the login shell has no node: use the /bin/sh probe').toContain('HASNODE')
 
-    await runInPane(window, 'shell', `node ${probePath}`)
-    await expectPaneText(window, 'shell', 'PROBE-READY')
-    const { cols, rows } = readySize(await paneText(window, 'shell'))
-    expect(rows).toBeGreaterThan(8)
+      await runInPane(window, 'shell', `node ${probePath}`)
+      await expectPaneText(window, 'shell', 'PROBE-READY')
+      const { cols, rows } = readySize(await paneText(window, 'shell'))
+      expect(rows).toBeGreaterThan(8)
 
-    // The probe's own banner is the text to select: it is on screen, and its columns are known.
-    const bannerRow = 1 + (await paneText(window, 'shell')).split('\n').findIndex((line) => line.includes('PROBE-READY'))
-    expect(bannerRow, 'the probe banner is not on screen').toBeGreaterThan(0)
+      // The probe's own banner is the text to select: it is on screen, and its columns are known.
+      const bannerRow = 1 + (await paneText(window, 'shell')).split('\n').findIndex((line) => line.includes('PROBE-READY'))
+      expect(bannerRow, 'the probe banner is not on screen').toBeGreaterThan(0)
 
-    await app.evaluate(({ clipboard: board }) => {
-      board.writeText('SENTINEL-BEFORE-ANY-DRAG')
-    })
+      await app.evaluate(({ clipboard: board }) => {
+        board.writeText('SENTINEL-BEFORE-ANY-DRAG')
+      })
 
-    // Without ⌥ the probe owns the drag: it reports the press, and nothing is selected or copied.
-    await dragRow(window, bannerRow, 3, 11, cols, rows, false)
-    await expectPaneText(window, 'shell', `PROBE-CLICK X10 0 3 ${bannerRow} M`)
-    expect(await clipboard(), 'a plain drag selected text a mouse-tracking program should have taken').toBe(
-      'SENTINEL-BEFORE-ANY-DRAG',
-    )
+      // Without ⌥ the probe owns the drag: it reports the press, and nothing is selected or copied.
+      await dragRow(window, bannerRow, 3, 11, cols, rows, false)
+      await expectPaneText(window, 'shell', `PROBE-CLICK X10 0 3 ${bannerRow} M`)
+      expect(await clipboard(), 'a plain drag selected text a mouse-tracking program should have taken').toBe(
+        'SENTINEL-BEFORE-ANY-DRAG',
+      )
 
-    // With ⌥ held, xterm keeps the drag: the text is selected and copy-on-select writes it.
-    await dragRow(window, bannerRow, 3, 11, cols, rows, true)
-    await expect
-      .poll(clipboard, { message: '⌥-drag never put the selection on the clipboard' })
-      .not.toBe('SENTINEL-BEFORE-ANY-DRAG')
-    // Columns 3 to 10 of `PROBE-READY …`: the gesture ends in the left half of cell 11, so that
-    // cell is not in the selection. Independent of the size the banner reports.
-    expect(await clipboard(), 'the clipboard holds something other than the cells dragged over').toBe('OBE-READ')
+      // With ⌥ held, xterm keeps the drag: the text is selected and copy-on-select writes it.
+      await dragRow(window, bannerRow, 3, 11, cols, rows, true)
+      await expect
+        .poll(clipboard, { message: '⌥-drag never put the selection on the clipboard' })
+        .not.toBe('SENTINEL-BEFORE-ANY-DRAG')
+      // Columns 3 to 10 of `PROBE-READY …`: the gesture ends in the left half of cell 11, so that
+      // cell is not in the selection. Independent of the size the banner reports.
+      expect(await clipboard(), 'the clipboard holds something other than the cells dragged over').toBe('OBE-READ')
 
-    await focusPane(window, 'shell')
-    await window.keyboard.type('q')
-  } finally {
-    await close()
-  }
+      await focusPane(window, 'shell')
+      await window.keyboard.type('q')
+    } finally {
+      try {
+        // The machine's own clipboard is not the test's to keep, and this one ends holding a drag.
+        await app.evaluate(async (electron, text: string) => {
+          if (text === '') electron.clipboard.clear()
+          else await electron.clipboard.writeText(text)
+        }, priorClipboard)
+      } catch {
+        // An app that already died cannot restore it, and must still be closed.
+      }
+      await close()
+    }
+  })
 })
