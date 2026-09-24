@@ -855,27 +855,27 @@
    hides it outright (`openRowMenu`), since a right-click leaves the pointer on the row and nothing
    else would — as do selecting a row, scrolling the sidebar, and disposing it.
 
-   `pointer-events: none` because the card hangs over the panes: it must not become a hit-test
-   target between the pointer and whatever it covers. Moving the pointer there still closes it —
-   that is the pointer leaving the row. */
+   It takes the pointer, so its text can be selected: the pointer crossing from the row onto it
+   keeps it open (`HOVER_SHEET_GRACE_MS`). */
 .worktree-sheet {
   position: fixed;
   z-index: 999;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  width: 320px;
-  /* Clamped rather than scrollable: `pointer-events: none` means nothing here can ever be
-     scrolled, so a card taller than the window would run off the bottom instead. */
+  /* Border-box so `place` can cap the height it sets to the room it measured. */
+  box-sizing: border-box;
+  width: 350px;
   max-height: calc(100vh - 16px);
-  overflow: hidden;
+  overflow: auto;
   padding: 12px 14px;
   color: var(--fg);
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-popover);
-  pointer-events: none;
+  user-select: text;
+  cursor: auto;
 }
 
 .worktree-sheet__name {

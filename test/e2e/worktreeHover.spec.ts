@@ -3,8 +3,8 @@ import { launchApp } from './launchApp.ts'
 
 /**
  * The worktree row's details sheet (g-106). Four things a unit test cannot reach are proved here:
- * the real three-second wait, a real pointer moving between real rows, the card landing inside the
- * window rather than off its edge, and the pointer passing straight through it.
+ * the real one-second wait, a real pointer moving between real rows, the card landing inside the
+ * window rather than off its edge, and the pointer crossing onto the card without closing it.
  *
  * The fixture has no `gh`, so the PR half reads "None" — the point of this spec is the gesture and
  * the geometry. What the card says about a pull request is held in `worktreeHoverSheet.test.ts`.
@@ -21,14 +21,14 @@ test('a worktree row shows its details after a long hover, and takes them away a
     const sheet = handle.window.locator('.worktree-sheet')
     const fixNav = handle.window.locator('.sidebar-row--worktree').filter({ hasText: 'wt-fix-nav' })
 
-    // Nothing at all while the pointer is merely passing: the whole point of the three seconds. The
-    // waits are real, not a `toHaveCount(0)` that would resolve on its first poll and pass against
-    // any delay at all.
+    // Nothing at all while the pointer is merely passing: the whole point of the wait. The waits
+    // are real, not a `toHaveCount(0)` that would resolve on its first poll and pass against any
+    // delay at all.
     await fixNav.hover()
-    await handle.window.waitForTimeout(1200)
+    await handle.window.waitForTimeout(600)
     await expect(sheet).toHaveCount(0)
     await handle.window.locator('.sidebar-row--worktree').filter({ hasText: 'wt-redesign' }).hover()
-    await handle.window.waitForTimeout(1200)
+    await handle.window.waitForTimeout(600)
     await expect(sheet).toHaveCount(0)
 
     await fixNav.hover()
@@ -51,14 +51,16 @@ test('a worktree row shows its details after a long hover, and takes them away a
     expect(box.x + box.width).toBeLessThanOrEqual(size.width + 1)
     expect(box.y + box.height).toBeLessThanOrEqual(size.height + 1)
 
-    // `pointer-events: none`: the card hangs over the panes, and hit-testing its own middle finds
-    // what is underneath rather than the card — so a click meant for a pane still reaches it.
-    const centre: [number, number] = [box.x + box.width / 2, box.y + box.height / 2]
-    const under = await handle.window.evaluate(([x, y]) => document.elementFromPoint(x, y)?.className ?? '', centre)
-    expect(under).not.toContain('worktree-sheet')
+    // The pointer crosses from the row onto the card, and the card stays for as long as it rests
+    // there — long past the grace period — so its text can be selected.
+    await handle.window.mouse.move(box.x + box.width / 2, box.y + 12, { steps: 5 })
+    await handle.window.waitForTimeout(1000)
+    await expect(sheet).toHaveCount(1)
+    await sheet.locator('.worktree-sheet__name').selectText()
+    expect(await handle.window.evaluate(() => getSelection()?.toString())).toBe('fix-nav')
 
-    // Moving there takes the pointer off the row, which closes the card.
-    await handle.window.mouse.move(centre[0], centre[1])
+    // Leaving the card for the panes takes it away.
+    await handle.window.mouse.move(box.x + box.width / 2, box.y + box.height + 40, { steps: 5 })
     await expect(sheet).toHaveCount(0)
   } finally {
     await handle.close()

@@ -246,10 +246,12 @@ describe('sidebar.css workspace logo box', () => {
  * rules are load-bearing rather than cosmetic.
  */
 describe('sidebar.css worktree hover sheet', () => {
-  // Without it the pointer landing on the card leaves the row, which closes the card, which puts
-  // the pointer back on the row, which reopens it — a flicker with no natural end.
-  it('lets the pointer through the card', () => {
-    expect(ruleBlock('.worktree-sheet')).toContain('pointer-events: none')
+  // The body is `user-select: none`, so the card has to opt back in or the pointer it keeps can
+  // select nothing.
+  it('takes the pointer, and lets its text be selected', () => {
+    const block = ruleBlock('.worktree-sheet')
+    expect(block).not.toContain('pointer-events: none')
+    expect(block).toContain('user-select: text')
   })
 
   // Positioned against a row's viewport rectangle, so it cannot be `absolute` to a scrolling column.
@@ -258,7 +260,7 @@ describe('sidebar.css worktree hover sheet', () => {
   })
 
   // A tie is settled by DOM order, and the card is appended last — so at the row menu's own z-1000
-  // a 320px tooltip would paint over the menu it sits beside. It has to be strictly below. The row
+  // a 350px tooltip would paint over the menu it sits beside. It has to be strictly below. The row
   // menu is `.file-tree-menu`, which is in another stylesheet: read from there, or the one pairing
   // this rule exists for goes unpinned.
   it('stacks below the row menu and the two prompts', () => {
@@ -281,13 +283,12 @@ describe('sidebar.css worktree hover sheet', () => {
     expect(ruleBlock('.sidebar')).toContain('overflow-y: auto')
   })
 
-  // `pointer-events: none` means nothing on the card can ever be scrolled, so a card taller than
-  // the window has to be clamped here rather than left to run off the bottom.
   it('sizes the card and clamps it to the window', () => {
     const block = ruleBlock('.worktree-sheet')
-    expect(block).toContain('width: 320px')
+    expect(block).toContain('box-sizing: border-box')
+    expect(block).toContain('width: 350px')
     expect(block).toContain('max-height: calc(100vh - 16px)')
-    expect(block).toContain('overflow: hidden')
+    expect(block).toContain('overflow: auto')
   })
 
   it.each([

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   checkSummary,
   HOVER_SHEET_DELAY_MS,
+  HOVER_SHEET_GRACE_MS,
   showWorktreeHoverSheet,
   worktreeHoverSheet,
   WorktreeHoverSheets,
@@ -72,8 +73,7 @@ describe('worktreeHoverSheet', () => {
     expect(texts(el, '.worktree-sheet__reviewer')).toEqual(['bobapproved', 'carolpending'])
   })
 
-  // The card is `pointer-events: none`, so a `title` on a chip could never surface. The verdict has
-  // to be written out, or a grey `circle-slash` is all a dismissed review ever says.
+  // The verdict has to be written out, or a grey `circle-slash` is all a dismissed review ever says.
   it('writes each verdict out beside the login, not only as a glyph', () => {
     const reviewers: PullRequestReviewer[] = [
       { login: 'bob', state: 'APPROVED' },
@@ -186,6 +186,25 @@ describe('showWorktreeHoverSheet', () => {
       expect(el.style.top).toBe('120px')
     })
 
+    // Clamped back over its own row, the card would cover the row under the pointer, and it takes
+    // the pointer now.
+    it('opens below the row when it does not fit beside it, and above it at the bottom', () => {
+      const below = placed(window.innerWidth - 10, 120)
+      expect(below.style.left).toBe(`${String(window.innerWidth - 320)}px`)
+      expect(below.style.top).toBe('156px')
+      below.remove()
+
+      const above = placed(window.innerWidth - 10, window.innerHeight - 40)
+      expect(above.style.top).toBe(`${String(window.innerHeight - 40 - 8 - 240)}px`)
+    })
+
+    it('caps the card to the roomier side when it fits neither below nor above the row', () => {
+      const tall = window.innerHeight
+      const el = placed(window.innerWidth - 10, 100, 320, tall)
+      expect(el.style.top).toBe('136px')
+      expect(el.style.maxHeight).toBe(`${String(tall - 136)}px`)
+    })
+
     // A row near the window's right or bottom edge would otherwise push the card off it, where a
     // `position: fixed` element is simply unreachable.
     it('pulls the card back inside the window at either far edge', () => {
@@ -248,17 +267,17 @@ describe('WorktreeHoverSheets', () => {
     document.body.replaceChildren()
   })
 
-  // The user asked for three seconds so a sweep down the sidebar shows nothing at all. Both halves
+  // The user asked for one second so a sweep down the sidebar shows nothing at all. Both halves
   // are needed: every other test here passes 3000 explicitly, so the constructor's default was free
   // to drift to any value at all, and the constant alone says nothing about what reads it.
-  it('waits the shipped three seconds, by default and not only by the constant', () => {
-    expect(HOVER_SHEET_DELAY_MS).toBe(3000)
+  it('waits the shipped one second, by default and not only by the constant', () => {
+    expect(HOVER_SHEET_DELAY_MS).toBe(1000)
 
     vi.useFakeTimers()
     const controller = new WorktreeHoverSheets(() => ({ details: details(), anchor: anchor() }))
 
     controller.enter('w1')
-    vi.advanceTimersByTime(2999)
+    vi.advanceTimersByTime(999)
     expect(document.querySelector('.worktree-sheet')).toBeNull()
 
     vi.advanceTimersByTime(1)
@@ -397,7 +416,7 @@ describe('WorktreeHoverSheets', () => {
     /**
      * A refresh must not release the row. The pointer has not moved, so the next `mouseover` names
      * the worktree the card is already open on, and `enter` has to return early for it — otherwise
-     * a CI poll or a terminal BEL would tear the card down and start the three seconds again under
+     * a CI poll or a terminal BEL would tear the card down and restart the wait under
      * a pointer sitting still.
      */
     it('keeps the card when the row it refreshed onto is hovered again', () => {
@@ -448,6 +467,248 @@ describe('WorktreeHoverSheets', () => {
       // `refresh` declining rather than about a timer that was never set.
       vi.advanceTimersByTime(1)
       expect(read).toHaveBeenCalledOnce()
+      controller.dispose()
+    })
+  })
+
+  describe('leaving', () => {
+    const card = (): HTMLElement | null => document.querySelector('.worktree-sheet')
+
+    function opened(): WorktreeHoverSheets {
+      vi.useFakeTimers()
+      const controller = sheets()
+      controller.enter('w1')
+      vi.advanceTimersByTime(3000)
+      expect(card()).not.toBeNull()
+      return controller
+    }
+
+    it('drops a wait that has not fired at once', () => {
+      vi.useFakeTimers()
+      const controller = sheets()
+      controller.enter('w1')
+      controller.leave()
+      vi.advanceTimersByTime(3000)
+      expect(card()).toBeNull()
+      controller.dispose()
+    })
+
+    it('keeps an open card for the grace period, then closes it', () => {
+      const controller = opened()
+      controller.leave()
+      vi.advanceTimersByTime(HOVER_SHEET_GRACE_MS - 1)
+      expect(card()).not.toBeNull()
+      vi.advanceTimersByTime(1)
+      expect(card()).toBeNull()
+      // The pointer left for the panes, so nothing re-arms behind it.
+      vi.advanceTimersByTime(10_000)
+      expect(card()).toBeNull()
+      controller.dispose()
+    })
+
+    it('keeps the card while the pointer is on it, and closes it after the pointer leaves', () => {
+      const controller = opened()
+      controller.leave()
+      card()!.dispatchEvent(new MouseEvent('mouseenter'))
+      vi.advanceTimersByTime(10_000)
+      expect(card()).not.toBeNull()
+
+      card()!.dispatchEvent(new MouseEvent('mouseleave'))
+      vi.advanceTimersByTime(HOVER_SHEET_GRACE_MS)
+      expect(card()).toBeNull()
+      controller.dispose()
+    })
+
+    it('keeps the card when the pointer comes back to its row', () => {
+      const controller = opened()
+      const drawn = card()
+      controller.leave()
+      controller.enter('w1')
+      vi.advanceTimersByTime(HOVER_SHEET_GRACE_MS)
+      expect(card()).toBe(drawn)
+      controller.dispose()
+    })
+
+    // A selection dragged past the card's edge crosses the sidebar's rows on its way.
+    it('holds the card through a press that drags off it, until the button comes up', () => {
+      const controller = opened()
+      card()!.dispatchEvent(new MouseEvent('mouseenter'))
+      card()!.dispatchEvent(new MouseEvent('mousedown'))
+      card()!.dispatchEvent(new MouseEvent('mouseleave'))
+      controller.enter('w2')
+      controller.leave()
+      vi.advanceTimersByTime(10_000)
+      expect(card()).not.toBeNull()
+
+      document.dispatchEvent(new MouseEvent('mouseup'))
+      vi.advanceTimersByTime(HOVER_SHEET_GRACE_MS)
+      expect(card()).toBeNull()
+      controller.dispose()
+    })
+
+    it('keeps the card when the button comes up over it', () => {
+      const controller = opened()
+      // What the real pointer sends on its way from the row to the card.
+      controller.leave()
+      card()!.dispatchEvent(new MouseEvent('mouseenter'))
+      card()!.dispatchEvent(new MouseEvent('mousedown'))
+      document.dispatchEvent(new MouseEvent('mouseup'))
+      vi.advanceTimersByTime(10_000)
+      expect(card()).not.toBeNull()
+      controller.dispose()
+    })
+
+    it('keeps the card when a drag off it ends over its own row', () => {
+      const controller = opened()
+      card()!.dispatchEvent(new MouseEvent('mouseenter'))
+      card()!.dispatchEvent(new MouseEvent('mousedown'))
+      card()!.dispatchEvent(new MouseEvent('mouseleave'))
+      controller.enter('w1')
+      document.dispatchEvent(new MouseEvent('mouseup'))
+      vi.advanceTimersByTime(10_000)
+      expect(card()).not.toBeNull()
+      controller.dispose()
+    })
+
+    it('hands over to the row a drag off the card ended on', () => {
+      const seen: string[] = []
+      vi.useFakeTimers()
+      const controller = sheets((id) => {
+        seen.push(id)
+        return details()
+      })
+      controller.enter('w1')
+      vi.advanceTimersByTime(3000)
+      card()!.dispatchEvent(new MouseEvent('mousedown'))
+      card()!.dispatchEvent(new MouseEvent('mouseleave'))
+      controller.enter('w2')
+      document.dispatchEvent(new MouseEvent('mouseup'))
+      vi.advanceTimersByTime(HOVER_SHEET_GRACE_MS + 3000)
+      expect(seen).toEqual(['w1', 'w2'])
+      expect(document.querySelectorAll('.worktree-sheet')).toHaveLength(1)
+      controller.dispose()
+    })
+
+    // Moving to the card at an angle crosses the rows below the one it belongs to.
+    it('does not replace the card for a row crossed on the way to it', () => {
+      const controller = opened()
+      controller.leave()
+      controller.enter('w2')
+      card()!.dispatchEvent(new MouseEvent('mouseenter'))
+      vi.advanceTimersByTime(10_000)
+      expect(branch()).not.toBeNull()
+      expect(document.querySelectorAll('.worktree-sheet')).toHaveLength(1)
+      controller.dispose()
+    })
+
+    it('moves to another row once the grace period has passed without reaching the card', () => {
+      const seen: string[] = []
+      vi.useFakeTimers()
+      const controller = sheets((id) => {
+        seen.push(id)
+        return details()
+      })
+      controller.enter('w1')
+      vi.advanceTimersByTime(3000)
+      controller.enter('w2')
+      vi.advanceTimersByTime(HOVER_SHEET_GRACE_MS)
+      expect(card()).toBeNull()
+      vi.advanceTimersByTime(3000)
+      expect(seen).toEqual(['w1', 'w2'])
+      controller.dispose()
+    })
+
+    it('gives focus back to what had it when a pressed card closes', () => {
+      const input = document.createElement('input')
+      document.body.append(input)
+      input.focus()
+      const controller = opened()
+      card()!.dispatchEvent(new MouseEvent('mousedown'))
+      input.blur()
+      expect(document.activeElement).toBe(document.body)
+
+      controller.hide()
+      expect(document.activeElement).toBe(input)
+      controller.dispose()
+    })
+
+    it('leaves focus alone when something else took it after the press', () => {
+      const other = document.createElement('input')
+      document.body.append(other)
+      const first = document.createElement('input')
+      document.body.append(first)
+      first.focus()
+      const controller = opened()
+      card()!.dispatchEvent(new MouseEvent('mousedown'))
+      other.focus()
+
+      controller.hide()
+      expect(document.activeElement).toBe(other)
+      controller.dispose()
+    })
+
+    // Archived or filtered away under a press: the card goes, and focus still comes back.
+    it('gives focus back when the row of a pressed card goes', () => {
+      const input = document.createElement('input')
+      document.body.append(input)
+      input.focus()
+      vi.useFakeTimers()
+      let gone = false
+      const controller = sheets(() => (gone ? null : details()))
+      controller.enter('w1')
+      vi.advanceTimersByTime(3000)
+      card()!.dispatchEvent(new MouseEvent('mousedown'))
+      input.blur()
+
+      gone = true
+      controller.refresh()
+      expect(card()).toBeNull()
+      expect(document.activeElement).toBe(input)
+      controller.dispose()
+    })
+
+    it('does not start a native drag from the card', () => {
+      const controller = opened()
+      const drag = new Event('dragstart', { cancelable: true })
+      card()!.dispatchEvent(drag)
+      expect(drag.defaultPrevented).toBe(true)
+      controller.dispose()
+    })
+
+    it('does not redraw a card under a held press, even off the card', () => {
+      const controller = opened()
+      const drawn = card()!
+      drawn.dispatchEvent(new MouseEvent('mousedown'))
+      drawn.dispatchEvent(new MouseEvent('mouseleave'))
+      controller.refresh()
+      expect(card()).toBe(drawn)
+      controller.dispose()
+    })
+
+    it('does not redraw a card under the pointer, but still closes it when its row goes', () => {
+      vi.useFakeTimers()
+      let gone = false
+      const controller = sheets(() => (gone ? null : details()))
+      controller.enter('w1')
+      vi.advanceTimersByTime(3000)
+      const drawn = card()!
+      drawn.dispatchEvent(new MouseEvent('mouseenter'))
+
+      controller.refresh()
+      expect(card()).toBe(drawn)
+
+      gone = true
+      controller.refresh()
+      expect(card()).toBeNull()
+
+      // That card went without a `mouseleave`, so the next one must not start out as under the
+      // pointer — or no rebuild would ever redraw it.
+      gone = false
+      controller.enter('w1')
+      vi.advanceTimersByTime(3000)
+      const next = card()
+      controller.refresh()
+      expect(card()).not.toBe(next)
       controller.dispose()
     })
   })

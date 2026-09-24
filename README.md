@@ -230,7 +230,7 @@ one reads as "nothing collapsed" and never stops the app from starting.
 
 ## The worktree details sheet
 
-Resting the pointer on a worktree row for **three seconds** opens a card beside it holding what the
+Resting the pointer on a worktree row for **one second** opens a card beside it holding what the
 row has no space for: the worktree's name, its branch, and — when it has a pull request — the
 number, the title, the author, the state (`Draft` sits beside `Open` rather than replacing it, since
 GitHub reports draftness as a flag on an open PR and not as a fourth state), how many checks passed,
@@ -239,25 +239,32 @@ still being waited on.
 
 **It asks GitHub for nothing.** Everything on it is already in the window — the branch cache, the
 discovered PR and the CI poll — so sweeping the pointer down a long sidebar costs no `gh` call at
-any speed. The three seconds are there so it never appears by accident on the way past, not to
+any speed. The second is there so it never appears by accident on the way past, not to
 throttle a request.
 
-Three things the card is deliberately not. It is not an overlay: `isOverlayOpen` gates the workspace
+Two things the card is deliberately not. It is not an overlay: `isOverlayOpen` gates the workspace
 command shortcuts and View ▸ Show Archived Worktrees, and a tooltip that registered there would
-disable both for as long as the pointer rested on a row. It takes no Escape handler, which on top of
-a real modal's would swallow the key that modal is waiting for. And it is `pointer-events: none` —
-it hangs over the panes and must not sit between the pointer and what it covers, which also means
-no tooltip can surface inside it, so each reviewer's verdict is written out in words rather than
-left to a glyph. The pointer leaving the row takes the card away, as do four explicit closers:
-selecting a row, opening the row menu, scrolling the sidebar, and disposing it.
+disable both for as long as the pointer rested on a row. And it takes no Escape handler, which on top
+of a real modal's would swallow the key that modal is waiting for.
+
+The card takes the pointer, so its text can be selected. Leaving the row gives the pointer 300 ms to
+reach the card, and the card stays while the pointer is on it. Crossing other worktree rows on the
+way does not replace it within those 300 ms. Where the card does not fit beside the row, it opens
+below it, or above it at the window's bottom, so it never covers the row under the pointer. A
+press on the card gives focus back to the terminal or editor that had it when the card closes. It closes 300 ms after the pointer
+leaves both, or at once on one of four explicit closers: selecting a row, opening the row menu,
+scrolling the sidebar, and disposing it. A selection dragged past the card's edge does not close
+it until the button comes up, and a rebuild does not redraw a card under the pointer, since that
+would drop the selection.
 
 The row keeps its own `title` tooltip: in the collapsed rail the name is not drawn at all, so the
 tooltip is the only thing identifying the row there, and it is what a screen reader reads. The hover
 is delegated from the list rather than bound per row, so there is no per-row listener to leak. What
-keeps an open card honest is separate: every sidebar rebuild re-reads it, which re-anchors it onto
-the row the reconcile just produced — a detached row measures as an all-zero rectangle, which would
-park the card in the window's corner — and closes it outright when that worktree has been archived,
-removed, folded away or filtered out. Proved end to end in `test/e2e/worktreeHover.spec.ts`.
+keeps an open card honest is separate: every sidebar rebuild re-reads it and re-anchors it onto the
+row the reconcile just produced — a detached row measures as an all-zero rectangle, which would park
+the card in the window's corner — and closes it outright when that worktree has been archived,
+removed, folded away or filtered out. While the pointer is on the card or a press on it is held, a
+rebuild only closes it when its row has gone. Proved end to end in `test/e2e/worktreeHover.spec.ts`.
 
 ## Folding a workspace's worktrees
 

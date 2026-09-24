@@ -13,7 +13,11 @@ import { PULL_REQUEST_STATE_LABEL, type WorktreePullRequest } from '../shared/wo
  */
 
 /** Long enough that sweeping the pointer down the sidebar shows nothing at all. */
-export const HOVER_SHEET_DELAY_MS = 3000
+export const HOVER_SHEET_DELAY_MS = 1000
+
+/** How long an open card outlives the pointer leaving it or its row — the time to cross the gap
+ *  between the two, so the card can be reached to select its text. */
+export const HOVER_SHEET_GRACE_MS = 300
 
 /** How far the card sits from the row it belongs to, so the pointer never lands on its edge. */
 const GAP_PX = 8
@@ -46,10 +50,8 @@ const REVIEWER_ICON: Readonly<Record<ReviewerState, string>> = {
 }
 
 /**
- * Written out beside each login rather than left to the glyph. The card is `pointer-events: none`,
- * so a `title` on anything inside it can never surface — a native tooltip is raised by hit-testing
- * the element under the pointer, and nothing here is hit-testable. That left the verdict carried by
- * an icon and a colour alone, which `circle-slash` in grey does not say.
+ * Written out beside each login rather than left to the glyph, which `circle-slash` in grey does
+ * not say on its own.
  */
 const REVIEWER_LABEL: Readonly<Record<ReviewerState, string>> = {
   APPROVED: 'approved',
@@ -138,29 +140,58 @@ export function worktreeHoverSheet(details: WorktreeHoverDetails): HTMLElement {
 }
 
 /**
- * Mounts the card beside `anchor` and returns its closer. Measured after mounting rather than
+ * Mounts the card by `anchor` (see `place`) and returns its closer. Measured after mounting rather than
  * guessed, because the height depends on how many reviewers and lines the PR has.
  *
  * Deliberately **not** `mountOverlay`: that registers with `isOverlayOpen`, which gates the
  * workspace command shortcuts and View ▸ Show Archived Worktrees. A passive tooltip that counted as
  * an overlay would silently disable both for as long as the pointer rested on a row. It takes no
  * Escape handler either — registered on top of a real modal's, it would swallow the key that modal
- * is waiting for. What takes it away is the pointer leaving the row, plus four explicit closers in
- * `sidebar.ts`: selecting a row, opening the row menu, scrolling the sidebar, and disposing it.
- *
- * `pointer-events: none` in the stylesheet: the card hangs over the panes and is read, never
- * clicked, so it must not sit between the pointer and what it covers. It also means there is no
- * enter/leave handoff between the row and the card to get wrong — the pointer moving onto the card
- * has left the row, and that is what closes it.
+ * is waiting for. What takes it away is the pointer leaving both the row and the card, plus four
+ * explicit closers in `sidebar.ts`: selecting a row, opening the row menu, scrolling the sidebar,
+ * and disposing it.
  */
-export function showWorktreeHoverSheet(details: WorktreeHoverDetails, anchor: HTMLElement): () => void {
+export function showWorktreeHoverSheet(
+  details: WorktreeHoverDetails,
+  anchor: HTMLElement,
+  on: Partial<Record<'mouseenter' | 'mouseleave' | 'mousedown', () => void>> = {},
+): () => void {
   const el = worktreeHoverSheet(details)
+  for (const [type, listener] of Object.entries(on)) el.addEventListener(type, listener)
+  // Dragging a selection off the card would start a native drag, which ends in `dragend` rather
+  // than the `mouseup` a press waits for.
+  el.addEventListener('dragstart', (event) => event.preventDefault())
   document.body.append(el)
-  const row = anchor.getBoundingClientRect()
-  const { left, top } = clampToViewport(row.right + GAP_PX, row.top, el.offsetWidth, el.offsetHeight)
+  place(el, anchor.getBoundingClientRect())
+  return () => el.remove()
+}
+
+/**
+ * Beside the row when the card fits there. Otherwise below it, or above it, whichever fits — and
+ * when neither does, on the roomier side with its height capped to that room, since the card
+ * scrolls. A card clamped back over its own row would cover the row under the pointer, and it
+ * takes the pointer, so it would also swallow clicks on the rows it covered.
+ */
+function place(el: HTMLElement, row: DOMRect): void {
+  const width = el.offsetWidth
+  let height = el.offsetHeight
+  let x = row.right + GAP_PX
+  let y = row.top
+  if (x + width > window.innerWidth) {
+    const below = window.innerHeight - row.bottom - GAP_PX
+    const above = row.top - GAP_PX
+    const useBelow = height <= below || (height > above && below >= above)
+    const room = useBelow ? below : above
+    if (height > room) {
+      height = room
+      el.style.maxHeight = `${String(room)}px`
+    }
+    x = row.left
+    y = useBelow ? row.bottom + GAP_PX : row.top - GAP_PX - height
+  }
+  const { left, top } = clampToViewport(x, y, width, height)
   el.style.left = `${String(left)}px`
   el.style.top = `${String(top)}px`
-  return () => el.remove()
 }
 
 /** What the card draws, and the row it hangs off — both read at the moment they are used. */
@@ -182,17 +213,43 @@ export class WorktreeHoverSheets {
   /** The worktree the current wait or card belongs to, so a `mouseover` that merely crossed from
    *  one child of a row to another does not restart the delay — moving the pointer at all within a
    *  row would otherwise mean the card never appeared. The **id**, not the row element: a rebuild
-   *  replaces the element, and keying on it restarted the three seconds for a row the pointer had
+   *  replaces the element, and keying on it restarted the wait for a row the pointer had
    *  never left. */
   private hoveredID: string | null = null
+  private leaveTimer: ReturnType<typeof setTimeout> | null = null
+  private overCard = false
+  /** The worktree row under the pointer, as last reported, whatever the card is doing. What an
+   *  open card hands over to when the grace period or a press ends. */
+  private pointerRowID: string | null = null
+  /** A press that started on the card, until its release. A text selection dragged past the
+   *  card's edge crosses rows and leaves the card, and neither may take the card away mid-drag. */
+  private pressed = false
+  /** What had focus before a press on the card moved it to `<body>`, so a terminal or editor gets
+   *  its keystrokes back when the card goes. */
+  private focusBefore: HTMLElement | null = null
 
   constructor(
     private readonly read: (id: string) => WorktreeHoverRead | null,
     private readonly delayMs: number = HOVER_SHEET_DELAY_MS,
   ) {}
 
+  /**
+   * With a card open, another row does not replace it at once: the pointer crossing to the card at
+   * an angle passes over the rows below, so the switch waits out the grace period, and reaching the
+   * card cancels it.
+   */
   enter(id: string): void {
-    if (this.disposed || id === this.hoveredID) return
+    if (this.disposed) return
+    this.pointerRowID = id
+    if (this.pressed) return
+    if (id === this.hoveredID) {
+      this.cancelLeave()
+      return
+    }
+    if (this.shownID !== null) {
+      this.linger()
+      return
+    }
     this.hide()
     this.hoveredID = id
     this.timer = setTimeout(() => {
@@ -211,18 +268,36 @@ export class WorktreeHoverSheets {
    * A no-op with nothing open, which is what it is on almost every rebuild. With one open it
    * rebuilds the card's element outright rather than diffing it — a card is up only while the
    * pointer is resting, and a memo over its contents would be more code than the append it saves.
+   * The one exception is a card the pointer is on or pressing: that one is only closed if its row
+   * has gone, since a redraw would drop the selection being made in it.
    */
   refresh(): void {
-    if (this.shownID !== null) this.show(this.shownID)
+    if (this.shownID === null) return
+    if ((this.overCard || this.pressed) && this.read(this.shownID) !== null) return
+    this.show(this.shownID)
+  }
+
+  /**
+   * The pointer left the row or the card. A wait that has not fired is dropped at once;
+   * an open card lingers for `HOVER_SHEET_GRACE_MS` so the pointer can cross from one to the other.
+   */
+  leave(): void {
+    this.pointerRowID = null
+    this.linger()
   }
 
   hide(): void {
     this.hoveredID = null
     this.shownID = null
+    this.overCard = false
+    this.pressed = false
     if (this.timer !== null) clearTimeout(this.timer)
     this.timer = null
+    this.cancelLeave()
     this.close?.()
     this.close = null
+    if (this.focusBefore?.isConnected === true && (document.activeElement === null || document.activeElement === document.body)) this.focusBefore.focus()
+    this.focusBefore = null
   }
 
   dispose(): void {
@@ -246,7 +321,50 @@ export class WorktreeHoverSheets {
     // A row that answered `null` is released, not just closed: it can come back — the state
     // filter, a fold — under a pointer that never moved, and a retained id would make every later
     // `mouseover` on it the no-op `enter` returns early for.
-    if (read === null) this.hoveredID = null
-    else this.close = showWorktreeHoverSheet(read.details, read.anchor)
+    if (read === null) this.hide()
+    else
+      this.close = showWorktreeHoverSheet(read.details, read.anchor, {
+        mouseenter: () => {
+          this.overCard = true
+          this.cancelLeave()
+        },
+        mouseleave: () => {
+          this.overCard = false
+          this.leave()
+        },
+        mousedown: () => {
+          this.pressed = true
+          const focused = document.activeElement
+          if (focused instanceof HTMLElement && focused !== document.body) this.focusBefore ??= focused
+          document.addEventListener('mouseup', () => this.release(), { once: true, capture: true })
+        },
+      })
+  }
+
+  /** The rows the drag crossed were ignored, so the row the button came up over is read now. */
+  private release(): void {
+    if (!this.pressed) return
+    this.pressed = false
+    if (this.overCard) return
+    if (this.pointerRowID === null) this.linger()
+    else this.enter(this.pointerRowID)
+  }
+
+  private linger(): void {
+    if (this.pressed) return
+    if (this.shownID === null) this.hide()
+    else this.leaveTimer ??= setTimeout(() => this.settle(), HOVER_SHEET_GRACE_MS)
+  }
+
+  /** The grace period ran out off the card: close it, and arm the row the pointer is on, if any. */
+  private settle(): void {
+    const next = this.pointerRowID
+    this.hide()
+    if (next !== null) this.enter(next)
+  }
+
+  private cancelLeave(): void {
+    if (this.leaveTimer !== null) clearTimeout(this.leaveTimer)
+    this.leaveTimer = null
   }
 }

@@ -6,7 +6,7 @@ import type { MenuChannel } from '../../../src/shared/menu.ts'
 import type { TerminalState } from '../../../src/shared/session.ts'
 import type { AutoPullStatusMap } from '../../../src/shared/autoPull.ts'
 import type { BranchMap } from '../../../src/shared/worktreeBranches.ts'
-import { HOVER_SHEET_DELAY_MS } from '../../../src/renderer/worktreeHoverSheet.ts'
+import { HOVER_SHEET_DELAY_MS, HOVER_SHEET_GRACE_MS } from '../../../src/renderer/worktreeHoverSheet.ts'
 import { countChecks, loginHostKey, type CIPollMap, type ViewerLoginMap, type WorktreeCIPoll } from '../../../src/shared/worktreeCIStatus.ts'
 import type { PullRequestMap, WorktreePullRequest } from '../../../src/shared/worktreePullRequest.ts'
 import type { ExistingWorktreesResult } from '../../../src/shared/gitWorktree.ts'
@@ -2656,6 +2656,8 @@ describe('the worktree hover sheet', () => {
     expect(sheet()).not.toBeNull()
 
     hover(sidebar, '.sidebar-row--workspace')
+    expect(sheet()).not.toBeNull()
+    vi.advanceTimersByTime(HOVER_SHEET_GRACE_MS)
     expect(sheet()).toBeNull()
     sidebar.dispose()
   })
@@ -2721,7 +2723,7 @@ describe('the worktree hover sheet', () => {
     sidebar.dispose()
   })
 
-  it('closes the card when the pointer leaves the list', async () => {
+  it('closes the card after the grace period when the pointer leaves the list', async () => {
     const sidebar = await open()
     vi.useFakeTimers()
     hover(sidebar, '.sidebar-row--worktree')
@@ -2729,6 +2731,7 @@ describe('the worktree hover sheet', () => {
     expect(sheet()).not.toBeNull()
 
     sidebar.el.querySelector('.sidebar-list')!.dispatchEvent(new MouseEvent('mouseleave'))
+    vi.advanceTimersByTime(HOVER_SHEET_GRACE_MS)
 
     expect(sheet()).toBeNull()
     sidebar.dispose()

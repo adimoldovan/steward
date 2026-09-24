@@ -171,7 +171,7 @@ export class SidebarView implements View {
       // Delegated rather than bound per row: the list outlives every row the reconcile replaces,
       // so a card can never be stranded by the row under it being rebuilt away.
       onMouseover: (event: Event) => this.onRowHover(event),
-      onMouseleave: () => this.hoverSheets.hide(),
+      onMouseleave: () => this.hoverSheets.leave(),
       onDragstart: (event: Event) => this.onDragStart(event),
       onDragover: (event: Event) => this.onDragOver(event),
       onDrop: (event: Event) => this.onDrop(event),
@@ -805,13 +805,13 @@ export class SidebarView implements View {
 
   /**
    * Arms, re-aims or cancels the hover sheet. A `mouseover` anywhere but on a worktree row — the
-   * gaps between rows, a workspace row, a group header — closes it: only worktrees have one.
+   * gaps between rows, a workspace row, a group header — counts as leaving: only worktrees have one.
    */
   private onRowHover(event: Event): void {
     const row = this.rowAt(event.target)
     const item = row === null ? undefined : this.items[row.index]
     if (item === undefined || item.kind !== 'worktree') {
-      this.hoverSheets.hide()
+      this.hoverSheets.leave()
       return
     }
     this.hoverSheets.enter(item.id)
@@ -957,7 +957,7 @@ export class SidebarView implements View {
     if (workspace === undefined) return
     this.closeCurrentOverlay()
     // A right-click does not move the pointer off the row, so nothing else would take the card
-    // away — and it is 320px wide, drawn beside the row the menu opens on.
+    // away — and it is 350px wide, drawn beside the row the menu opens on.
     this.hoverSheets.hide()
     const isRoot = rootWorkspaces(this.workspaces).some((root) => root.id === id)
     const isGitRepo = this.gitRepoIDs.has(id)
