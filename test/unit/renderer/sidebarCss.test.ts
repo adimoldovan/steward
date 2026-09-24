@@ -266,7 +266,10 @@ describe('sidebar.css worktree hover sheet', () => {
   it('stacks below the row menu and the two prompts', () => {
     const fileTreeCss = readFileSync(join(here, '..', '..', '..', 'src', 'renderer', 'fileTree.css'), 'utf8')
     const zIndexIn = (source: string, selector: string): number => {
-      const rule = source.slice(source.indexOf(`${selector} {`))
+      // A selector can share its rule with others (`.name-prompt,\n.settings-prompt {`).
+      const start = source.search(new RegExp(`\\${selector}\\s*[,{]`))
+      expect(start, `expected a rule for ${selector}`).toBeGreaterThanOrEqual(0)
+      const rule = source.slice(start)
       const found = /z-index:\s*(\d+)/.exec(rule.slice(0, rule.indexOf('}')))
       expect(found, `expected a z-index on ${selector}`).not.toBeNull()
       return Number(found![1])
@@ -319,5 +322,21 @@ describe('sidebar.css worktree hover sheet', () => {
 
   it.each(['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED', 'PENDING'])('tints the %s reviewer icon', (state) => {
     expect(rulesFor(`.worktree-sheet__reviewer-icon--${state}`).length).toBeGreaterThan(0)
+  })
+})
+
+// Issue #107: both prompts open in the middle of the window, not at the click.
+describe('centred prompts', () => {
+  it.each(['.name-prompt', '.settings-prompt'])('%s is a full-window scrim that centres its panel', (selector) => {
+    const block = ruleBlock(selector)
+    for (const declaration of ['position: fixed', 'inset: 0', 'align-items: center', 'justify-content: center']) {
+      expect(block).toContain(declaration)
+    }
+  })
+
+  // There is no global box-sizing reset, so `width: 100%` plus padding and border overflowed the
+  // settings body by 22px and gave it a horizontal scrollbar.
+  it.each(['.name-prompt__field', '.settings-prompt__field'])('%s counts its padding inside its width', (selector) => {
+    expect(ruleBlock(selector)).toContain('box-sizing: border-box')
   })
 })

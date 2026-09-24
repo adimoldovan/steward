@@ -9,10 +9,6 @@ import type { IssueSource, WorkspaceCommand } from '../../../src/shared/workspac
  * sidebar, since nothing here needs a workspace row.
  */
 
-function settingsEvent(): MouseEvent {
-  return new MouseEvent('contextmenu', { clientX: 10, clientY: 10, bubbles: true, cancelable: true })
-}
-
 function open(
   commands: readonly WorkspaceCommand[] = [],
   autoPullOnActivate = true,
@@ -23,7 +19,7 @@ function open(
   },
 ): ReturnType<typeof vi.fn> {
   const onCommit = vi.fn()
-  openSettingsPrompt(settingsEvent(), {
+  openSettingsPrompt({
     initial: { claudeCommand: '', remoteCommand: '', ghCommand: '', browserURL: '', autoPullOnActivate, commands, pullRequestsFilter: 'mine', ...issues },
     showRemoteCommand: true,
     claudePlaceholder: 'claude',
@@ -35,7 +31,7 @@ function open(
 describe('settings prompt Default URL', () => {
   function openWith(browserURL: string): ReturnType<typeof vi.fn> {
     const onCommit = vi.fn()
-    openSettingsPrompt(settingsEvent(), {
+    openSettingsPrompt({
       initial: { claudeCommand: '', remoteCommand: '', ghCommand: '', browserURL, autoPullOnActivate: true, commands: [], pullRequestsFilter: 'mine', issuesEnabled: true, issueSource: 'github', fizzyBoardID: '' },
       showRemoteCommand: true,
       claudePlaceholder: 'claude',
@@ -463,24 +459,16 @@ describe('settings prompt Commands section', () => {
     expect(document.querySelector('.settings-prompt')).not.toBeNull()
   })
 
-  // Fix round 1, F6. happy-dom reports 0 for every layout query, so `getBoundingClientRect` is
-  // stubbed to a tall box the way `splitter.test.ts` stubs it — the only way to exercise the
-  // re-clamp, since it runs synchronously inside `openSettingsPrompt`, before a caller could reach
-  // the element to stub it per-instance. Without the fix, `top` stays at the `PROMPT_HEIGHT_PX`
-  // guess (`min(10, innerHeight - 120)` = `10`) instead of clamping against the real 500px box.
-  it('re-clamps top against the element\'s real height once it is laid out', () => {
-    const originalRect = Element.prototype.getBoundingClientRect
-    const originalInnerHeight = window.innerHeight
-    Element.prototype.getBoundingClientRect = () => ({ top: 0, left: 0, width: 280, height: 500 }) as DOMRect
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 400 })
-    try {
-      open([])
-      const prompt = document.querySelector('.settings-prompt') as HTMLElement
-      expect(prompt.style.top).toBe('0px')
-    } finally {
-      Element.prototype.getBoundingClientRect = originalRect
-      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight })
-    }
+  // The root is the full-window scrim, so the outside-click boundary has to be the panel inside it.
+  // MUTATION: dropping `boundary: panelEl` leaves this red — the scrim contains its own click.
+  it('closes on a mousedown on the scrim around the panel, and not on the panel', () => {
+    open([])
+    const scrim = document.querySelector('.settings-prompt') as HTMLElement
+    ;(scrim.querySelector('.settings-prompt__panel') as HTMLElement).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(document.querySelector('.settings-prompt')).not.toBeNull()
+
+    scrim.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(document.querySelector('.settings-prompt')).toBeNull()
   })
 
   // Fix round 1, F8 (regression coverage; not one of the seven required rows, but the fix is

@@ -14,10 +14,10 @@ import type { MenuEntry } from './fileTreeMenu.ts'
 export type ParkState = 'unparked' | 'parked' | 'parentParked'
 
 export interface RowMenuActions {
-  readonly rename: (event: MouseEvent) => void
+  readonly rename: () => void
   readonly openGroupMenu: (event: MouseEvent) => void
   readonly openWorkStatusMenu: (event: MouseEvent) => void
-  readonly openSettings: (event: MouseEvent) => void
+  readonly openSettings: () => void
   readonly copyPath: () => void
   readonly reveal: () => void
   readonly remove: () => void
@@ -149,7 +149,7 @@ export function groupMenuEntries(
   workspace: Workspace,
   workspaces: readonly Workspace[],
   pick: (group: string | null) => void,
-  newGroup: (event: MouseEvent) => void,
+  newGroup: () => void,
 ): MenuEntry[] {
   const current = resolvedGroup(workspace)
   return [

@@ -947,7 +947,7 @@ export class SidebarView implements View {
       .catch((error: unknown) => this.setBanner(error instanceof Error ? error.message : String(error)))
   }
 
-  private closeCurrentOverlay(): void {
+  closeCurrentOverlay(): void {
     this.closeOverlay?.()
     this.closeOverlay = null
   }
@@ -970,7 +970,7 @@ export class SidebarView implements View {
     const entries = isRoot
       ? workspaceMenuEntries(actions, this.canMutate, isGitRepo, isRunning, park)
       : worktreeMenuEntries(
-          { ...actions, rename: (renameEvent) => this.renameWorktreeRow(workspace, renameEvent) },
+          { ...actions, rename: () => this.renameWorktreeRow(workspace) },
           this.canMutate,
           isGitRepo,
           {
@@ -991,10 +991,10 @@ export class SidebarView implements View {
    * so a hand-edited `plainWorktree: true` row under a git parent would rename the parent's branch,
    * not its own. Two guards at a destructive boundary.
    */
-  private renameWorktreeRow(workspace: Workspace, event: MouseEvent): void {
+  private renameWorktreeRow(workspace: Workspace): void {
     const branch = this.branches[workspace.id] ?? null
     if (workspace.plainWorktree || branch === null) {
-      this.promptRename(workspace, event)
+      this.promptRename(workspace)
       return
     }
     this.closeCurrentOverlay()
@@ -1016,10 +1016,10 @@ export class SidebarView implements View {
 
   private rowActions(workspace: Workspace): RowMenuActions {
     return {
-      rename: (event) => this.promptRename(workspace, event),
+      rename: () => this.promptRename(workspace),
       openGroupMenu: (event) => this.openGroupMenu(workspace, event),
       openWorkStatusMenu: (event) => this.openWorkStatusMenu(workspace, event),
-      openSettings: (event) => this.openSettings(workspace, event),
+      openSettings: () => this.openSettingsForWorkspace(workspace),
       copyPath: () => copyToClipboard(workspace.path),
       reveal: () => window.stewardx.files.reveal(workspace.id, workspace.path),
       remove: () => void this.removeWorkspace(workspace),
@@ -1078,7 +1078,7 @@ export class SidebarView implements View {
         workspace,
         this.workspaces,
         (group) => this.mutate({ op: 'setGroup', id: workspace.id, group }),
-        (promptEvent) => this.promptNewGroup(workspace, promptEvent),
+        () => this.promptNewGroup(workspace),
       ),
     )
   }
@@ -1093,20 +1093,11 @@ export class SidebarView implements View {
     )
   }
 
-  /** File ▸ Workspace Settings…: the selected row's own settings prompt, centered rather than
-   * anchored to a click — the menu item carries no position to anchor it to. */
+  /** File ▸ Workspace Settings…: the selected row's own settings prompt. */
   openSettingsForSelected(): void {
     const workspace = this.workspaces.find((candidate) => candidate.id === this.selection)
     if (workspace === undefined) return
-    const center = { clientX: window.innerWidth / 2, clientY: window.innerHeight / 2 }
-    this.openSettingsForWorkspace(workspace, new MouseEvent('contextmenu', center))
-  }
-
-  /** The command bar's "+": the same settings prompt a row's own Settings… menu item
-   * and File ▸ Workspace Settings… open, positioned at `event` instead of a row's click or the
-   * window center. */
-  openSettingsForWorkspace(workspace: Workspace, event: MouseEvent): void {
-    this.openSettings(workspace, event)
+    this.openSettingsForWorkspace(workspace)
   }
 
   /** The command bar's "+" is disabled while this is false — the same read `canMutate`
@@ -1115,9 +1106,10 @@ export class SidebarView implements View {
     return this.canMutate
   }
 
-  private openSettings(workspace: Workspace, event: MouseEvent): void {
+  /** A row's Settings… item, File ▸ Workspace Settings… and the command bar's "+" all open this. */
+  openSettingsForWorkspace(workspace: Workspace): void {
     this.closeCurrentOverlay()
-    this.closeOverlay = openSettingsPrompt(event, {
+    this.closeOverlay = openSettingsPrompt({
       initial: {
         claudeCommand: workspace.claudeCommand ?? '',
         remoteCommand: workspace.remoteCommand ?? '',
@@ -1161,9 +1153,9 @@ export class SidebarView implements View {
     })
   }
 
-  private promptNewGroup(workspace: Workspace, event: MouseEvent): void {
+  private promptNewGroup(workspace: Workspace): void {
     this.closeCurrentOverlay()
-    this.closeOverlay = openNamePrompt(event, {
+    this.closeOverlay = openNamePrompt({
       initial: '',
       placeholder: 'Group name',
       onCommit: (value) => {
@@ -1175,9 +1167,9 @@ export class SidebarView implements View {
     })
   }
 
-  private promptRename(workspace: Workspace, event: MouseEvent): void {
+  private promptRename(workspace: Workspace): void {
     this.closeCurrentOverlay()
-    this.closeOverlay = openNamePrompt(event, {
+    this.closeOverlay = openNamePrompt({
       initial: workspace.name,
       placeholder: 'Workspace name',
       onCommit: (value) => {

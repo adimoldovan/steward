@@ -1,15 +1,11 @@
 import { h } from './dom.ts'
-import { clampToViewport, mountOverlay } from './overlay.ts'
-
-/** Matches `sidebar.css`'s `.name-prompt` rule, for the same reason `fileTreeMenu.ts` holds its own. */
-const PROMPT_WIDTH_PX = 220
-const PROMPT_HEIGHT_PX = 34
+import { mountOverlay } from './overlay.ts'
 
 export interface NamePromptOptions {
   readonly initial: string
   readonly placeholder: string
-  /** Overrides `.name-prompt`'s own width, which is sized for a worktree name. A command line is
-   * read far more often than it is typed, and 220px truncates one. */
+  /** Overrides `.name-prompt__panel`'s own width, which is sized for a worktree name. A command line is
+   * read far more often than it is typed, and 320px truncates one. */
   readonly width?: number
   /**
    * Re-run on every keystroke. A non-null return shows beneath the field and blocks Return from
@@ -22,12 +18,10 @@ export interface NamePromptOptions {
 }
 
 /**
- * A one-field prompt in the same positioned-overlay style as `openContextMenu`: Return commits,
- * Escape and an outside click cancel. This is the smallest thing that can take a name.
+ * A one-field prompt, centred in the window like every other sheet: Return commits, Escape and an
+ * outside click cancel. This is the smallest thing that can take a name.
  */
-export function openNamePrompt(event: MouseEvent, options: NamePromptOptions): () => void {
-  event.preventDefault()
-  const { left, top } = clampToViewport(event.clientX, event.clientY, options.width ?? PROMPT_WIDTH_PX, PROMPT_HEIGHT_PX)
+export function openNamePrompt(options: NamePromptOptions): () => void {
   const errorEl = h('div', { class: 'name-prompt__error', hidden: true })
   const refreshError = (): void => {
     const message = options.validate?.(input.value) ?? null
@@ -50,9 +44,19 @@ export function openNamePrompt(event: MouseEvent, options: NamePromptOptions): (
       }
     },
   })
-  const width = options.width === undefined ? '' : `; width: ${options.width}px`
-  const el = h('div', { class: 'name-prompt', style: `left: ${left}px; top: ${top}px${width}` }, input, errorEl)
-  const close = mountOverlay(el)
+  const panelEl = h(
+    'div',
+    {
+      class: 'name-prompt__panel',
+      role: 'dialog',
+      'aria-modal': 'true',
+      'aria-label': options.placeholder,
+      style: options.width === undefined ? '' : `width: ${options.width}px`,
+    },
+    input,
+    errorEl,
+  )
+  const close = mountOverlay(h('div', { class: 'name-prompt' }, panelEl), { boundary: panelEl })
   refreshError()
   input.focus()
   input.select()

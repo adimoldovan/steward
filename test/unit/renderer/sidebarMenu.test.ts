@@ -1228,11 +1228,11 @@ describe('Settings…', () => {
 // parse-state read the row's own Settings… item and the sidebar banner already use, so the bar
 // invents no second notion of "unparseable".
 describe('openSettingsForWorkspace and canMutateNow', () => {
-  it('opens the same settings prompt as the row menu, positioned at the given event', async () => {
+  it('opens the same settings prompt as the row menu', async () => {
     const ws = workspace()
     const sidebar = await sidebarFor([ws])
 
-    sidebar.openSettingsForWorkspace(ws, new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 40, clientY: 50 }))
+    sidebar.openSettingsForWorkspace(ws)
 
     expect(document.querySelector('.settings-prompt')).not.toBeNull()
     sidebar.dispose()

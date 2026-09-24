@@ -367,6 +367,37 @@ describe('main.ts wiring', () => {
     expect(document.querySelector('.settings-prompt')).not.toBeNull()
   }, 20_000)
 
+  // The sidebar's own prompt is closed rather than counted as an overlay in the way, as it was
+  // before the prompts had a scrim.
+  it('replaces the sidebar\'s own prompt with File ▸ Workspace Settings…', async () => {
+    await boot(workspace([]))
+    document.querySelector('.sidebar-row--workspace')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    const rename = [...document.querySelectorAll('.file-tree-menu__item')].find((item) => item.textContent === 'Rename…')
+    rename!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await tick()
+    expect(document.querySelector('.name-prompt')).not.toBeNull()
+
+    harness.menu.get('menu:openSettings')!(false)
+    await tick()
+
+    expect(document.querySelector('.name-prompt')).toBeNull()
+    expect(document.querySelector('.settings-prompt')).not.toBeNull()
+  }, 20_000)
+
+  // A prompt main.ts does not own (the palette here, a file-tree prompt in the app) stays up, and a
+  // second scrim over it would close both on one click.
+  it('refuses File ▸ Workspace Settings… over an overlay it does not own', async () => {
+    await boot(workspace([]))
+    press({ key: 'k', metaKey: true })
+    await tick()
+    expect(document.querySelector('.command-palette')).not.toBeNull()
+
+    harness.menu.get('menu:openSettings')!(false)
+    await tick()
+
+    expect(document.querySelector('.settings-prompt')).toBeNull()
+  }, 20_000)
+
   it('bare ⌘K still opens the palette', async () => {
     const ws = workspace([])
     await boot(ws)

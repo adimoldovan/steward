@@ -8,11 +8,11 @@ export interface CommandBarOptions {
   /** Runs a command — a button click. */
   readonly onRun: (command: WorkspaceCommand) => void
   /**
-   * Opens the workspace settings prompt, positioned at the click. Null while the
-   * config is unparseable, disabling the "+" rather than opening a sheet whose edits the store's
-   * `canMutate` guard would drop (`WorkspaceCommandsView.swift`).
+   * Opens the workspace settings prompt. Null while the config is unparseable, disabling the "+"
+   * rather than opening a sheet whose edits the store's `canMutate` guard would drop
+   * (`WorkspaceCommandsView.swift`).
    */
-  readonly onOpenSettings: ((event: MouseEvent) => void) | null
+  readonly onOpenSettings: (() => void) | null
 }
 
 /** The command's tooltip: its shell text, plus its shortcut's display in parentheses when it has a
@@ -32,7 +32,7 @@ export class CommandBarView implements View {
   readonly el: HTMLElement
   private readonly stripEl: HTMLElement
   private readonly addButtonEl: HTMLButtonElement
-  private onOpenSettings: ((event: MouseEvent) => void) | null
+  private onOpenSettings: (() => void) | null
 
   constructor(
     commands: readonly WorkspaceCommand[],
@@ -49,7 +49,7 @@ export class CommandBarView implements View {
         title: 'Manage commands in workspace settings',
         'aria-label': 'Manage commands',
         disabled: this.onOpenSettings === null,
-        onClick: onlyMouse((event) => this.onOpenSettings?.(event)),
+        onClick: () => this.onOpenSettings?.(),
       },
       '+',
     ) as HTMLButtonElement
@@ -61,7 +61,7 @@ export class CommandBarView implements View {
    * `WorkspacePanesView.show()`'s re-render for a workspace whose commands changed underneath an
    * unchanged id. Passing `onOpenSettings` also refreshes the "+"'s handler and disabled state,
    * for the same re-show: the id is unchanged but the workspace object or `canMutate()` may not be. */
-  update(commands: readonly WorkspaceCommand[], onOpenSettings?: ((event: MouseEvent) => void) | null): void {
+  update(commands: readonly WorkspaceCommand[], onOpenSettings?: (() => void) | null): void {
     if (onOpenSettings !== undefined) {
       this.onOpenSettings = onOpenSettings
       this.addButtonEl.disabled = onOpenSettings === null

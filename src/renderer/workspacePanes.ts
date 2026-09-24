@@ -12,7 +12,7 @@ const DEFAULT_RATIO = 0.5
 export interface WorkspacePanesOptions {
   /** Opens the workspace settings prompt for the command bar's "+" — the same overlay
    * a row's own Settings… menu item opens (`SidebarView.openSettingsForWorkspace`). */
-  readonly onOpenSettings: (workspace: Workspace, event: MouseEvent) => void
+  readonly onOpenSettings: (workspace: Workspace) => void
   /** Whether the config currently parses — `SidebarView.canMutateNow`, read fresh on every show()
    * rather than cached, so the bar's "+" agrees with the sidebar's own mutating affordances. */
   readonly canMutate: () => boolean
@@ -101,10 +101,10 @@ export class WorkspacePanesView implements View {
 
   /** Built fresh on every `show()` (mount or same-id re-show), so it always reflects the current
    * `canMutate()` read and, once called, the current `this.workspace` — never one captured stale. */
-  private openSettingsHandler(): ((event: MouseEvent) => void) | null {
+  private openSettingsHandler(): (() => void) | null {
     if (!this.options.canMutate()) return null
-    return (event) => {
-      if (this.workspace !== null) this.options.onOpenSettings(this.workspace, event)
+    return () => {
+      if (this.workspace !== null) this.options.onOpenSettings(this.workspace)
     }
   }
 

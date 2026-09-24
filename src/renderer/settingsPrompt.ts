@@ -1,6 +1,6 @@
 import { h } from './dom.ts'
 import { dragPanelByHeader } from './dragPanel.ts'
-import { clampToViewport, mountOverlay, onDocumentEscape } from './overlay.ts'
+import { mountOverlay, onDocumentEscape } from './overlay.ts'
 import {
   display as displayShortcut,
   parse as parseShortcut,
@@ -11,15 +11,6 @@ import {
 import type { PullRequestFilter } from '../shared/githubPullRequest.ts'
 import type { IssueSource, WorkspaceCommand } from '../shared/workspace.ts'
 import { DEFAULT_URL_WARNING, isValidDefaultURLSetting } from '../shared/browserAddress.ts'
-
-/** Matches `sidebar.css`'s `.settings-prompt` rule, for the same reason `namePrompt.ts` holds its own. */
-const PROMPT_WIDTH_PX = 320
-/** A guess, used only to place the prompt before it exists to measure.
- * The Commands section can make the real box run to several times this — `max-height:
- * 80vh; overflow-y: auto` in `sidebar.css` bounds how *tall* the box may grow, it does not move
- * it — so `openSettingsPrompt` re-clamps `top` against the element's real height once it is in the
- * DOM and this guess no longer matters. */
-const PROMPT_HEIGHT_PX = 120
 
 export interface SettingsPromptValues {
   readonly claudeCommand: string
@@ -149,18 +140,15 @@ function removeCommand(commands: readonly WorkspaceCommand[], index: number): Wo
 /**
  * The workspace settings StewardX honours — the claude command, the OrbStack remote-command prefix,
  * the `gh` command, the Browser's default address, auto-pull, the Issues list and its Fizzy board,
- * the Pull Requests filter, and the workspace's command list (f-105). Same positioned-overlay style
- * as `openNamePrompt` — Return commits every field, Escape and an outside click cancel — with the
+ * the Pull Requests filter, and the workspace's command list (f-105). A centred sheet like
+ * `openNamePrompt` — Return commits every field, Escape and an outside click cancel — with the
  * Commands section swapping between a list and an add/edit form in place, rather than opening a second overlay: it stays a descendant of
- * `el`, so the existing outside-click check (`!el.contains(target)`) already treats a click inside
+ * the panel, so the existing outside-click check already treats a click inside
  * it as inside the prompt, and its own Enter is bound to its own fields, never the top-level
  * fields, so it can't fire the outer commit. Escape is one document-level handler for the whole
  * prompt: it cancels the open editor when there is one, and closes the prompt otherwise.
  */
-export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOptions): () => void {
-  event.preventDefault()
-  const { left, top: initialTop } = clampToViewport(event.clientX, event.clientY, PROMPT_WIDTH_PX, PROMPT_HEIGHT_PX)
-  let top = initialTop
+export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
   let commands = [...options.initial.commands]
   /** The command editor's target: an index being edited, `'add'` for a new one, or null when the
    * Commands section shows the plain list. Also decides what the prompt's own Escape does: cancel
@@ -524,30 +512,22 @@ export function openSettingsPrompt(event: MouseEvent, options: SettingsPromptOpt
     h('button', { class: 'panel-button settings-prompt__cancel', type: 'button', onClick: () => close() }, 'Cancel'),
     h('button', { class: 'panel-button panel-button--primary settings-prompt__done', type: 'button', onClick: commit }, 'Done'),
   )
-  const el = h(
+  const panelEl = h(
     'div',
-    { class: 'settings-prompt', style: `left: ${left}px; top: ${top}px` },
+    { class: 'settings-prompt__panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Workspace Settings' },
     headerEl,
     bodyEl,
     footerEl,
   )
-  dragPanelByHeader(el, headerEl)
+  const el = h('div', { class: 'settings-prompt' }, panelEl)
+  dragPanelByHeader(panelEl, headerEl)
   // `mountOverlay`'s own Escape stays gated off (`shouldCloseOnEscape: () => false`) — this handler
   // owns Escape instead, so it always does something: cancel the open edit, or close the prompt.
   const unbindEditorEscape = onDocumentEscape(() => {
     if (editTarget !== null) cancelEdit()
     else close()
   })
-  const close = mountOverlay(el, { shouldCloseOnEscape: () => false, onClose: unbindEditorEscape })
-  // Re-clamp against the element's real height now that it's laid out:
-  // the Commands section can make the box far taller than `PROMPT_HEIGHT_PX` guessed, and a
-  // right-click low in the sidebar would otherwise place the bottom of the box below the
-  // viewport with no way to scroll a `position: fixed` element into view.
-  const measuredHeight = el.getBoundingClientRect().height
-  if (measuredHeight > 0) {
-    top = clampToViewport(event.clientX, event.clientY, PROMPT_WIDTH_PX, measuredHeight).top
-    el.style.top = `${top}px`
-  }
+  const close = mountOverlay(el, { boundary: panelEl, shouldCloseOnEscape: () => false, onClose: unbindEditorEscape })
   claudeInput.focus()
   claudeInput.select()
   return close

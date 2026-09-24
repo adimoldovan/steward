@@ -7,8 +7,7 @@ const CONTROLS = 'button, input, textarea, select, a'
 /**
  * Lets a centred sheet or modal be moved by its header. The overlay centres the panel itself, so
  * this is an offset on top of that — a transform, not a `left`/`top` — and nothing has to know
- * where the centre was. A double-click on the header drops the offset — back to the middle for a
- * centred sheet, back to its anchor for the settings prompt, which places itself with `left`/`top`.
+ * where the centre was. A double-click on the header drops the offset, back to the middle.
  *
  * This is not `-webkit-app-region: drag`, which moves the *window*: `.titlebar` uses that one.
  */

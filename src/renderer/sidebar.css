@@ -568,18 +568,31 @@
   color: var(--fg-muted);
 }
 
-.name-prompt {
+/* Both prompts are centred sheets, like the New Worktree sheet: the root is the scrim, the panel
+   sits in its middle. */
+.name-prompt,
+.settings-prompt {
   position: fixed;
+  inset: 0;
   z-index: 1000;
-  width: 220px;
-  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--scrim);
+}
+
+.name-prompt__panel {
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  padding: 12px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-popover);
+  box-shadow: var(--shadow-modal);
 }
 
 .name-prompt__field {
+  box-sizing: border-box;
   width: 100%;
   padding: 5px 10px;
   color: var(--fg);
@@ -594,17 +607,16 @@
   font-size: var(--text-xs);
 }
 
-.settings-prompt {
-  position: fixed;
-  z-index: 1000;
-  width: 320px;
+.settings-prompt__panel {
+  width: 420px;
+  max-width: calc(100vw - 32px);
   display: flex;
   flex-direction: column;
   max-height: 80vh;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-popover);
+  box-shadow: var(--shadow-modal);
   overflow: hidden;
 }
 
@@ -619,6 +631,7 @@
 }
 
 .settings-prompt__field {
+  box-sizing: border-box;
   width: 100%;
   padding: 5px 10px;
   color: var(--fg);

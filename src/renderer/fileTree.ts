@@ -336,10 +336,10 @@ export class FileTreeView implements View {
     const workspaceID = this.workspaceID
     const createDirectory = entry.isDirectory ? entry.path : parentOf(entry.path)
     const items: MenuEntry[] = [
-      { label: 'New File…', run: (menuEvent) => this.beginCreate('file', createDirectory, menuEvent) },
-      { label: 'New Folder…', run: (menuEvent) => this.beginCreate('folder', createDirectory, menuEvent) },
+      { label: 'New File…', run: () => this.beginCreate('file', createDirectory) },
+      { label: 'New Folder…', run: () => this.beginCreate('folder', createDirectory) },
       'separator',
-      { label: 'Rename…', run: (menuEvent) => this.beginRename(entry, menuEvent) },
+      { label: 'Rename…', run: () => this.beginRename(entry) },
       {
         label: 'Reveal in Finder',
         run: () => {
@@ -369,8 +369,8 @@ export class FileTreeView implements View {
     if (root === null) return
     this.closeContextMenu()
     const items: MenuEntry[] = [
-      { label: 'New File…', run: (menuEvent) => this.beginCreate('file', root, menuEvent) },
-      { label: 'New Folder…', run: (menuEvent) => this.beginCreate('folder', root, menuEvent) },
+      { label: 'New File…', run: () => this.beginCreate('file', root) },
+      { label: 'New Folder…', run: () => this.beginCreate('folder', root) },
     ]
     this.closeMenu = openContextMenu(event, items)
   }
@@ -381,9 +381,9 @@ export class FileTreeView implements View {
   }
 
   /** Create and rename share `openNamePrompt`, seeded empty for create. */
-  private beginCreate(kind: CreateKind, directory: string, event: MouseEvent): void {
+  private beginCreate(kind: CreateKind, directory: string): void {
     this.closePrompt?.()
-    this.closePrompt = openNamePrompt(event, {
+    this.closePrompt = openNamePrompt({
       initial: '',
       placeholder: kind === 'folder' ? 'New Folder Name' : 'New File Name',
       validate: nameValidationError,
@@ -422,9 +422,9 @@ export class FileTreeView implements View {
   }
 
   /** Seeded with the current basename, so the user edits rather than retypes. */
-  private beginRename(entry: FlatEntry, event: MouseEvent): void {
+  private beginRename(entry: FlatEntry): void {
     this.closePrompt?.()
-    this.closePrompt = openNamePrompt(event, {
+    this.closePrompt = openNamePrompt({
       initial: entry.name,
       placeholder: 'Name',
       validate: nameValidationError,

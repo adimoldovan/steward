@@ -30,7 +30,7 @@ const panes = new WorkspacePanesView({
   // `sidebar` is declared below — safe to close over here since these only run on a later click,
   // well after module init has finished assigning it (panes has to exist first: `columns` takes
   // it as `terminals`, and `sidebar`'s own `onSelect` drives `columns`).
-  onOpenSettings: (workspace, event) => sidebar.openSettingsForWorkspace(workspace, event),
+  onOpenSettings: (workspace) => sidebar.openSettingsForWorkspace(workspace),
   canMutate: () => sidebar.canMutateNow,
 })
 // One shared answer for the sidebar's git badge and the changed-files pane's mount decision
@@ -109,23 +109,24 @@ window.stewardx.workspaces.onSelect((id, opensPullRequest) => {
  * a handle left behind by a prompt that already closed costs nothing. */
 let closeClaudeCommandPrompt: (() => void) | null = null
 
-/** Wide enough for a command line with a flag or two, where `.name-prompt`'s own 220px is sized for
+/** Wide enough for a command line with a flag or two, where `.name-prompt__panel`'s own 320px is sized for
  * a worktree name. */
 const COMMAND_PROMPT_WIDTH_PX = 420
 
 window.stewardx.menu.on('menu:openSettings', () => {
   closeClaudeCommandPrompt?.()
+  sidebar.closeCurrentOverlay()
+  // A file-tree prompt may still be up, and a second scrim over it would take both down on one click.
+  if (isOverlayOpen()) return
   sidebar.openSettingsForSelected()
 })
 
 // File ▸ Default Claude Command…: the app-wide command a workspace with none of its own runs.
-// Centered, like File ▸ Workspace Settings…, because a menu item carries no position to anchor to.
 window.stewardx.menu.on('menu:defaultClaudeCommand', () => {
   if (isOverlayOpen()) return
   void window.stewardx.uiState.defaultClaudeCommand().then((current) => {
     if (isOverlayOpen()) return
-    const center = { clientX: window.innerWidth / 2, clientY: window.innerHeight / 2 }
-    closeClaudeCommandPrompt = openNamePrompt(new MouseEvent('contextmenu', center), {
+    closeClaudeCommandPrompt = openNamePrompt({
       initial: current,
       placeholder: DEFAULT_CLAUDE_COMMAND,
       width: COMMAND_PROMPT_WIDTH_PX,

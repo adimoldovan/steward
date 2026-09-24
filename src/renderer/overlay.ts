@@ -97,7 +97,7 @@ function onOutsideMousedown(boundary: HTMLElement, close: () => void, shouldClos
 
 export interface MountOverlayOptions {
   /** What outside-mousedown-close tests against. Defaults to `el` — pass the inner panel when `el` is a
-   * full-screen backdrop (`commandPalette.ts`), so a backdrop click closes. */
+   * full-screen backdrop (`commandPalette.ts`, `namePrompt.ts`, `settingsPrompt.ts`), so a backdrop click closes. */
   readonly boundary?: HTMLElement
   /** See `onDocumentEscape`. */
   readonly shouldCloseOnEscape?: () => boolean
@@ -111,8 +111,8 @@ export interface MountOverlayOptions {
 }
 
 /** Appends `el` to the document and wires the shared half of every positioned overlay. Returns an idempotent
- * closer a caller can call freely on teardown. Positioning is the caller's — clamp with `clampToViewport`
- * before building `el`. */
+ * closer a caller can call freely on teardown. Positioning is the caller's — clamp a menu with
+ * `clampToViewport`, or centre a panel inside a full-window scrim and pass the panel as `boundary`. */
 export function mountOverlay(el: HTMLElement, options: MountOverlayOptions = {}): () => void {
   let closed = false
   const unregister = registerOverlay()
