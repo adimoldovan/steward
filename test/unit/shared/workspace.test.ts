@@ -39,6 +39,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     ghCommand: overrides.ghCommand ?? null,
     browserURL: overrides.browserURL ?? null,
     workStatus: overrides.workStatus ?? null,
+    parked: overrides.parked ?? false,
     autoPullOnActivate: overrides.autoPullOnActivate ?? null,
     issuesEnabled: overrides.issuesEnabled ?? null,
     issueSource: overrides.issueSource ?? null,
@@ -53,7 +54,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
 // until it is listed — and then fails the snapshot tests until the builders copy it.
 type Settings = Omit<
   Workspace,
-  'id' | 'name' | 'path' | 'parentID' | 'group' | 'archivedAt' | 'plainWorktree' | 'workStatus' | 'displayPath'
+  'id' | 'name' | 'path' | 'parentID' | 'group' | 'archivedAt' | 'plainWorktree' | 'workStatus' | 'parked' | 'displayPath'
 >
 
 const EVERY_SETTING: Settings = {
@@ -366,6 +367,14 @@ describe('isLiveGitWorktree', () => {
 
   it('is true for a live (non-archived) git worktree', () => {
     expect(isLiveGitWorktree(workspace({ id: 'a1', parentID: 'a' }))).toBe(true)
+  })
+})
+
+describe('a worktree of a parked parent', () => {
+  it('starts unparked, from either builder', () => {
+    const parent = workspace({ id: 'repo-id', parked: true })
+    expect(forWorktree('id-1', 'fix', '/x', '/Users/adi', parent).parked).toBe(false)
+    expect(forPlainWorktree('id-2', 'fix', parent).parked).toBe(false)
   })
 })
 

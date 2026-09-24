@@ -29,6 +29,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     ghCommand: overrides.ghCommand ?? null,
     browserURL: overrides.browserURL ?? null,
     workStatus: overrides.workStatus ?? null,
+    parked: false,
     autoPullOnActivate: overrides.autoPullOnActivate ?? null,
     issuesEnabled: overrides.issuesEnabled ?? null,
     issueSource: overrides.issueSource ?? null,

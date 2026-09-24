@@ -1,18 +1,14 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session } from 'electron'
 import type { Dialog } from 'electron'
 import { join } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
-import { ActiveSetRecorder, readActiveSet, restoreAtLaunch, saveActiveSet } from './activeWorkspaces.ts'
 import {
   readFileTreeVisible,
   readSidebarVisible,
   readWordWrap,
-  readWorkspaces,
   writeFileTreeVisible,
   writeSidebarVisible,
   writeWordWrap,
 } from './configStore.ts'
-import { configDir } from './paths.ts'
 import { registerHandlers, workspaceRoot } from './ipc.ts'
 import { menuTemplate } from './menu.ts'
 import { addWorkspace } from './addWorkspace.ts'
@@ -100,8 +96,6 @@ function createWindow(): BrowserWindow {
 
 const rendererRequests = new RendererRequests(ipcMain)
 const sessions = registerHandlers(undefined, undefined, undefined, rendererRequests)
-const activeSet = new ActiveSetRecorder((ids) => saveActiveSet(configDir(), ids))
-sessions.onRunningChanged((running) => activeSet.onRunningChanged(new Set(running)))
 
 const quitGuard = new QuitGuard({
   confirm: (purpose, window) =>
@@ -113,29 +107,11 @@ const quitGuard = new QuitGuard({
       ),
       purpose,
     ),
-  suspendSaving: () => activeSet.suspendSaving(),
   drain: () => sessions.drain(),
   quit: () => app.quit(),
   relaunch: () => app.relaunch(),
 })
 registerQuitHandlers(app, quitGuard)
-
-function restoreActiveWorkspaces(): void {
-  restoreAtLaunch({
-    recorder: activeSet,
-    readSaved: () => readActiveSet(configDir()),
-    readWorkspaces: async () => {
-      const result = await readWorkspaces().catch(() => null)
-      return result?.ok === true ? result.workspaces : null
-    },
-    open: (workspace, all) => sessions.open(workspace, all),
-    running: () => sessions.state().running,
-    sleep: (ms) => sleep(ms),
-    cancelled: () => quitGuard.isQuitting,
-  }).catch((error: unknown) => {
-    console.warn('Could not restore the active workspaces', error)
-  })
-}
 
 // Privileges can only be granted before ready. Not `bypassCSP`: the preview's policy stays the gate.
 protocol.registerSchemesAsPrivileged([{ scheme: MARKDOWN_SCHEME, privileges: { standard: true, secure: true } }])
@@ -197,8 +173,7 @@ void app.whenReady().then(async () => {
       ),
     ),
   )
-  // Once the first window has loaded, so the sidebar is there to show the restored rows light up.
-  createWindow().webContents.once('did-finish-load', restoreActiveWorkspaces)
+  createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

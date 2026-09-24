@@ -32,6 +32,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
     ghCommand: null,
     browserURL: null,
     workStatus: null,
+    parked: false,
     autoPullOnActivate: null,
     issuesEnabled: null,
     issueSource: null,
@@ -301,6 +302,7 @@ describe('the workspace row menu', () => {
 
     expect(menuEntries()).toEqual([
       'Set to Idle',
+      'Park',
       '—',
       'Rename…',
       'Group ▸',
@@ -325,6 +327,7 @@ describe('the workspace row menu', () => {
 
     expect(menuEntries()).toEqual([
       'Set to Idle',
+      'Park',
       '—',
       'Rename…',
       'Group ▸',
@@ -350,6 +353,42 @@ describe('the workspace row menu', () => {
     pick('Reveal in Finder')
 
     expect(spies.reveal).toHaveBeenCalledWith('a', '/code/steward')
+    sidebar.dispose()
+  })
+})
+
+describe('Park', () => {
+  it('stops the workspace and writes parked, and a parked row offers Unpark, which only writes', async () => {
+    runningIDs = ['a']
+    const sidebar = await sidebarFor([workspace()])
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Park')
+    expect(spies.stop).toHaveBeenCalledWith('a')
+    expect(spies.mutations).toEqual([{ op: 'setParked', id: 'a', parked: true }])
+    sidebar.dispose()
+
+    spies.stop.mockClear()
+    spies.mutations.length = 0
+    const parked = await sidebarFor([workspace({ parked: true })])
+    rightClick(parked.el.querySelector('.sidebar-row--workspace')!)
+    pick('Unpark')
+    expect(spies.stop).not.toHaveBeenCalled()
+    expect(spies.mutations).toEqual([{ op: 'setParked', id: 'a', parked: false }])
+    parked.dispose()
+  })
+
+  it('offers a disabled Unpark on a worktree parked through its root, which writes nothing', async () => {
+    const sidebar = await sidebarFor([
+      workspace({ id: 'a', name: 'steward', parked: true }),
+      workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
+    ])
+    // The filter hides parked rows by default; show them so the worktree row is there to click.
+    sidebar.setShownStates(['active', 'idle', 'parked'])
+    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    const item = [...document.querySelectorAll('.file-tree-menu__item')].find((candidate) => candidate.textContent === 'Unpark')
+    expect(item?.classList.contains('file-tree-menu__item--disabled')).toBe(true)
+    pick('Unpark')
+    expect(spies.mutations).toEqual([])
     sidebar.dispose()
   })
 })
@@ -411,6 +450,7 @@ describe('the worktree row menu', () => {
 
     expect(menuEntries()).toEqual([
       'Set to Idle',
+      'Park',
       '—',
       'Open in VS Code',
       'Open in iTerm2',
@@ -437,6 +477,7 @@ describe('the worktree row menu', () => {
 
     expect(menuEntries()).toEqual([
       'Set to Idle',
+      'Park',
       '—',
       'Open on GitHub',
       'Open in VS Code',
@@ -1454,6 +1495,7 @@ describe('the worktree row PR items', () => {
 
     expect(menuEntries()).toEqual([
       'Set to Idle',
+      'Park',
       '—',
       'Open Pull Request #42',
       'Copy Pull Request Link',
@@ -1489,7 +1531,7 @@ describe('the worktree row PR items', () => {
 
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
 
-    expect(menuEntries().slice(2, 7)).toEqual(['Open in VS Code', 'Open in iTerm2', '—', 'Check PR State', '—'])
+    expect(menuEntries().slice(3, 8)).toEqual(['Open in VS Code', 'Open in iTerm2', '—', 'Check PR State', '—'])
     sidebar.dispose()
   })
 
@@ -1498,7 +1540,7 @@ describe('the worktree row PR items', () => {
 
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
 
-    expect(menuEntries().slice(2, 7)).toEqual(['Open Pull Request #42', 'Copy Pull Request Link', 'Open in VS Code', 'Open in iTerm2', '—'])
+    expect(menuEntries().slice(3, 8)).toEqual(['Open Pull Request #42', 'Copy Pull Request Link', 'Open in VS Code', 'Open in iTerm2', '—'])
     sidebar.dispose()
   })
 
@@ -1510,7 +1552,7 @@ describe('the worktree row PR items', () => {
 
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
 
-    expect(menuEntries()[2]).toBe('Open Pull Request #43')
+    expect(menuEntries()[3]).toBe('Open Pull Request #43')
     sidebar.dispose()
   })
 

@@ -13,6 +13,7 @@ import {
   workspaceMenuEntries,
   workStatusMenuEntries,
   worktreeMenuEntries,
+  type ParkState,
   type RowMenuActions,
 } from './sidebarMenus.ts'
 import { groupHeaderRow, workspaceRow, worktreeRow } from './sidebarRows.ts'
@@ -23,7 +24,7 @@ import { BranchStore } from './worktreeBranches.ts'
 import { ciPollStore, pullRequestStore, viewerLoginStore } from './pullRequestMaps.ts'
 import { DEFAULT_CLAUDE_COMMAND } from '../shared/claudeCommand.ts'
 import { insertionIndex, resolveDrop } from '../shared/sidebarDrop.ts'
-import { buildSidebarItems, selectableRowIDs, type SidebarItem } from '../shared/sidebarItems.ts'
+import { buildSidebarItems, ROW_STATES, selectableRowIDs, type RowState, type SidebarItem } from '../shared/sidebarItems.ts'
 import { names, togglingCollapse } from '../shared/grouping.ts'
 import { nextSuggestedWorktreeName, showsIssueTab } from '../shared/newWorktreeSheet.ts'
 import { neighbor, type Direction } from '../shared/navigation.ts'
@@ -67,6 +68,8 @@ function resolvedField(value: string): string | null {
   const trimmed = value.trim()
   return trimmed === '' ? null : trimmed
 }
+
+const ROW_STATE_LABEL: Record<RowState, string> = { active: 'Active', idle: 'Idle', parked: 'Parked' }
 
 const EMPTY_SET: ReadonlySet<string> = new Set()
 
@@ -122,7 +125,8 @@ export class SidebarView implements View {
   private disposed = false
   /** Whether the last read parsed. Every mutating menu item is absent while it did not. */
   private canMutate = true
-  private showActiveOnly = false
+  /** Active and idle at every launch; parked is what you opt into seeing. Not persisted. */
+  private shownStates: ReadonlySet<RowState> = new Set<RowState>(['active', 'idle'])
   /** The workspace or group being dragged. An id, not an index: `config:changed` can rebuild
    * `items` mid-gesture, and a stored index would then name a different row. */
   private dragID: string | null = null
@@ -185,10 +189,10 @@ export class SidebarView implements View {
         // The name stays put and `aria-pressed` carries the state, as on the preview toggle
         // (`fileViewer.ts`). The glyph is generated content, so without a label the accessible
         // name resolves to a private-use codepoint.
-        'aria-label': 'Show only active workspaces',
-        'aria-pressed': 'false',
-        title: 'Show only active workspaces',
-        onClick: () => this.setShowActiveOnly(!this.showActiveOnly),
+        'aria-label': 'Filter workspaces by state',
+        'aria-pressed': 'true',
+        title: 'Filter workspaces by state',
+        onClick: (event: Event) => this.openFilterMenu(event as MouseEvent),
       },
       h('i', { class: 'codicon codicon-list-filter' }),
     )
@@ -233,7 +237,7 @@ export class SidebarView implements View {
         this.renderDirtyArchiveAlert()
       }),
     )
-    // A launch restore can publish before this window subscribes. The answer carries the set as it
+    // Sessions already running (a reload, a second window) publish before this window subscribes. The answer carries the set as it
     // was when main read it, so a push that arrived meanwhile is newer and the answer is dropped:
     // `publishIfChanged` sends nothing for a set that has not changed, so a row this answer took
     // back would stay cold until some other change.
@@ -706,7 +710,7 @@ export class SidebarView implements View {
     const items = buildSidebarItems({
       workspaces: this.workspaces,
       selection: this.selection,
-      showActiveOnly: this.showActiveOnly,
+      shownStates: this.shownStates,
       runningWorkspaceIDs: this.runningWorkspaceIDs,
       attentionWorkspaceIDs: this.attentionWorkspaceIDs,
       collapsedGroups: this.collapsedGroups,
@@ -737,7 +741,7 @@ export class SidebarView implements View {
    * of the explanation, as it is whenever the filter merely shortens the list.
    */
   private renderFilterEmpty(): void {
-    if (!this.showActiveOnly || this.items.length > 0) {
+    if (!this.isFiltering() || this.items.length > 0) {
       this.filterEmptyEl?.remove()
       this.filterEmptyEl = null
       return
@@ -746,11 +750,11 @@ export class SidebarView implements View {
     this.filterEmptyEl = h(
       'div',
       { class: 'sidebar-empty' },
-      h('div', { class: 'sidebar-empty__detail' }, 'No workspace is running or needs attention.'),
+      h('div', { class: 'sidebar-empty__detail' }, 'No workspace is in a state the filter shows.'),
       // The way out, where the user is looking — rather than sending them back to a 24px glyph.
       h(
         'button',
-        { type: 'button', class: 'panel-button', onClick: () => this.setShowActiveOnly(false) },
+        { type: 'button', class: 'panel-button', onClick: () => this.setShownStates(ROW_STATES) },
         'Show All Workspaces',
       ),
     )
@@ -758,16 +762,36 @@ export class SidebarView implements View {
   }
 
   /**
-   * The active-only filter (f-102), toggled by the sidebar's filter button. It lives here rather
-   * than as a `rebuild()` constant because reordering has to be refused while it is on.
+   * The state filter (f-102), picked from the filter button's menu. It lives here rather than as a
+   * `rebuild()` constant because reordering has to be refused while any state is hidden.
    */
-  setShowActiveOnly(on: boolean): void {
-    this.showActiveOnly = on
-    // `aria-pressed` is the whole of the state: the stylesheet keys the lit chip off it too, so
+  setShownStates(states: Iterable<RowState>): void {
+    this.shownStates = new Set(states)
+    // `aria-pressed` is the whole of the lit state: the stylesheet keys the chip off it too, so
     // there is no second copy to fall out of step with it.
-    this.filterButton.setAttribute('aria-pressed', String(on))
-    this.filterButton.title = on ? 'Showing only active workspaces' : 'Show only active workspaces'
+    this.filterButton.setAttribute('aria-pressed', String(this.isFiltering()))
     this.rebuild()
+  }
+
+  private isFiltering(): boolean {
+    return this.shownStates.size < ROW_STATES.length
+  }
+
+  /** One pick per opening, as every other menu here: `openContextMenu` closes on a pick. */
+  private openFilterMenu(event: MouseEvent): void {
+    this.closeCurrentOverlay()
+    this.closeOverlay = openContextMenu(
+      event,
+      ROW_STATES.map((state) => ({
+        label: ROW_STATE_LABEL[state],
+        checked: this.shownStates.has(state),
+        run: () => {
+          const next = new Set(this.shownStates)
+          if (!next.delete(state)) next.add(state)
+          this.setShownStates(next)
+        },
+      })),
+    )
   }
 
   /**
@@ -776,7 +800,7 @@ export class SidebarView implements View {
    * cases rather than corrected.
    */
   private canDrag(): boolean {
-    return this.canMutate && !this.showActiveOnly
+    return this.canMutate && !this.isFiltering()
   }
 
   /**
@@ -939,10 +963,12 @@ export class SidebarView implements View {
     const isGitRepo = this.gitRepoIDs.has(id)
     const isRunning = this.runningWorkspaceIDs.has(id)
     const actions = this.rowActions(workspace)
+    const parent = this.workspaces.find((candidate) => candidate.id === workspace.parentID)
+    const park: ParkState = parent?.parked === true ? 'parentParked' : workspace.parked ? 'parked' : 'unparked'
     // A worktree row's own "Rename…" routes to the branch-rename sheet or the plain
     // workspace-name prompt depending on what's known about it — a root row always gets the latter.
     const entries = isRoot
-      ? workspaceMenuEntries(actions, this.canMutate, isGitRepo, isRunning)
+      ? workspaceMenuEntries(actions, this.canMutate, isGitRepo, isRunning, park)
       : worktreeMenuEntries(
           { ...actions, rename: (renameEvent) => this.renameWorktreeRow(workspace, renameEvent) },
           this.canMutate,
@@ -952,6 +978,7 @@ export class SidebarView implements View {
             branchKnown: Object.hasOwn(this.branches, id),
           },
           isRunning,
+          park,
         )
     this.closeOverlay = openContextMenu(event, entries)
   }
@@ -1012,6 +1039,10 @@ export class SidebarView implements View {
       },
       checkPullRequestState: () => void this.checkPullRequestState(workspace.id),
       setToIdle: () => window.stewardx.terminals.stop(workspace.id),
+      togglePark: () => {
+        if (!workspace.parked) window.stewardx.terminals.stop(workspace.id)
+        this.mutate({ op: 'setParked', id: workspace.id, parked: !workspace.parked })
+      },
     }
   }
 

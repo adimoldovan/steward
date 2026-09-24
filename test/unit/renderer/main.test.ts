@@ -32,6 +32,7 @@ function workspace(commands: WorkspaceCommand[]): Workspace {
     ghCommand: null,
     browserURL: null,
     workStatus: null,
+    parked: false,
     autoPullOnActivate: null,
     issuesEnabled: null,
     issueSource: null,

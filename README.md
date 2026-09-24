@@ -275,43 +275,28 @@ groups' `sidebar-state.json` and never in the config: a broken or missing one re
 folded". Folding is independent of groups — a grouped workspace folds its worktrees inside its group.
 Proved end to end in `test/e2e/worktreeFold.spec.ts`.
 
-## Restoring active workspaces
+## Active, idle and parked workspaces
 
-A workspace is **active** when at least one of its panes is running — the same state that colors its
-sidebar row and, together with the attention bell and the current selection, drives the active-only
-filter. That set is remembered in `active-workspaces.json` under `~/.config/steward/`, rewritten
-whenever it changes so a crash doesn't lose it, and re-spawned at the next launch, so you come back to
-what you were working in instead of hunting for it in a long list of cold rows. The restore walks the
-config order and spawns one workspace per second, once the first window has loaded: each session starts
-a `claude` and a login shell, and a dozen node startups at once would stall the launch. It restores
-sessions, not the selection — a restored workspace runs in the background exactly like one left behind
-by a workspace switch. Each workspace is looked up again at its turn, so one deleted or archived during
-the minute the restore takes is skipped rather than coming back as a session with no row.
+A workspace is in one of three states. It is **active** when at least one of its panes is running or
+it rings the attention bell. It is **idle** when nothing runs. It is **parked** when you set it aside
+with the row menu's Park: Park stops it as Set to Idle does and writes `"parked": true` to
+`workspaces.json`, so the mark lasts across launches until Unpark clears it. Selecting a parked
+workspace starts it like any other and leaves it parked; while it runs it counts as active. A worktree
+of a parked workspace counts as parked too, unless it is active, so its idle worktrees do not keep a
+parked workspace on screen.
 
-Keying it on *running* rather than merely *opened* has three consequences:
+**Every workspace starts idle.** A launch spawns nothing: a workspace starts its sessions when you
+select it. A quit is no signal of what you will work on next, and a dozen `claude` and shell startups at
+launch cost time for workspaces you may not open that day.
 
-- A session you sent to idle, or that the idle sweep reclaimed, is not restarted. With idle eviction
-  enabled (`idleEviction`, off by default) that also means a workspace the sweep judged idle leaves the
-  remembered set, so a long-running app can come back to fewer workspaces than it was opened with. The
-  sweep and Set to Idle stop a session rather than evict it, so its scrollback is still there at the
-  next select.
-- A workspace whose spawn fails — a path on an unmounted volume, a VM that isn't up — never enters the
-  running set, so it is dropped. Nothing reports this; the row simply stays cold.
-- The restore reads the config again at each workspace's turn, so a read that fails at that moment skips
-  the workspace with no retry, and the record written at the end no longer holds it. One transient read
-  failure therefore forgets the workspace for every later launch, and nothing reports that either.
-
-Two rules stop a bad moment from erasing the set. Saving is suspended while the restore walks its list:
-each spawn would otherwise rewrite the whole set from the few running so far, and a quit mid-restore
-would come back with only those — so the restore writes once itself when it finishes, recording
-anything that changed meanwhile. And a run that opens no session at all writes nothing, since otherwise
-a `workspaces.json` with a typo — which loads as an empty list rather than clobbering the file — would
-cost the remembered workspaces on top of the typo.
+The sidebar's filter button opens a checklist of the three states. At each launch Active and Idle are
+checked, so parked workspaces are hidden; the choice is not saved. The row holding the selection is
+always shown. Drag-reordering works only with all three checked, because a drop resolved against a
+filtered list anchors to rows that are not on screen.
 
 ⌘Q asks about unsaved editor buffers first — Save (or Save All), Cancel, Don't Save — then drains the
-terminals, killing every pty and waiting for its exit. Saving is suspended before the drain, so those
-exits cannot shrink the saved set. Proved end to end in `test/e2e/restore.spec.ts`, `quit.spec.ts` and
-`idle.spec.ts`.
+terminals, killing every pty and waiting for its exit. Proved end to end in `test/e2e/restore.spec.ts`,
+`park.spec.ts`, `quit.spec.ts` and `idle.spec.ts`.
 
 ## The Claude command, and wrapped ones
 

@@ -24,6 +24,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     ghCommand: null,
     browserURL: null,
     workStatus: null,
+    parked: false,
     autoPullOnActivate: null,
     issuesEnabled: null,
     issueSource: null,
@@ -465,6 +466,24 @@ describe('parseConfig', () => {
       workspaces: Array<Record<string, unknown>>
     }
     expect(cleared.workspaces[0]).not.toHaveProperty('browserURL')
+  })
+
+  it('reads parked, refuses a non-boolean one, writes it when set, and drops the key when cleared', () => {
+    const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "parked": true } ] }')
+    expect(document.workspaces[0]?.parked).toBe(true)
+    expect(parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "parked": "yes" } ] }', path)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('non-boolean "parked"'),
+    })
+
+    const set = JSON.parse(serializeConfig(document, [workspace({ id: 'a', name: 'A', path: '~/a', parked: true })])) as {
+      workspaces: Array<Record<string, unknown>>
+    }
+    expect(set.workspaces[0]?.parked).toBe(true)
+    const cleared = JSON.parse(serializeConfig(document, [workspace({ id: 'a', name: 'A', path: '~/a' })])) as {
+      workspaces: Array<Record<string, unknown>>
+    }
+    expect(cleared.workspaces[0]).not.toHaveProperty('parked')
   })
 
   // Workspace.swift:291-294

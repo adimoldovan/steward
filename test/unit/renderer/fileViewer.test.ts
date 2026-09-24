@@ -38,6 +38,7 @@ function workspace(id = 'w1'): Workspace {
     ghCommand: null,
     browserURL: null,
     workStatus: null,
+    parked: false,
     autoPullOnActivate: null,
     issuesEnabled: null,
     issueSource: null,

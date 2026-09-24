@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildSidebarItems, selectableRowIDs } from '../../../src/shared/sidebarItems.ts'
+import { buildSidebarItems, ROW_STATES, selectableRowIDs, type RowState } from '../../../src/shared/sidebarItems.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 
 function root(id: string, group: string | null = null): Workspace {
@@ -16,6 +16,7 @@ function root(id: string, group: string | null = null): Workspace {
     ghCommand: null,
     browserURL: null,
     workStatus: null,
+    parked: false,
     autoPullOnActivate: null,
     issuesEnabled: null,
     issueSource: null,
@@ -40,6 +41,7 @@ function worktree(id: string, parentID: string, archivedAt: number | null = null
     ghCommand: null,
     browserURL: null,
     workStatus: null,
+    parked: false,
     autoPullOnActivate: null,
     issuesEnabled: null,
     issueSource: null,
@@ -53,7 +55,7 @@ function worktree(id: string, parentID: string, archivedAt: number | null = null
 function build(overrides: {
   workspaces: Workspace[]
   selection?: string | null
-  showActiveOnly?: boolean
+  shownStates?: readonly RowState[]
   runningWorkspaceIDs?: Set<string>
   attentionWorkspaceIDs?: Set<string>
   collapsedGroups?: Set<string>
@@ -62,7 +64,7 @@ function build(overrides: {
   return buildSidebarItems({
     workspaces: overrides.workspaces,
     selection: overrides.selection ?? null,
-    showActiveOnly: overrides.showActiveOnly ?? false,
+    shownStates: new Set(overrides.shownStates ?? ROW_STATES),
     runningWorkspaceIDs: overrides.runningWorkspaceIDs ?? new Set(),
     attentionWorkspaceIDs: overrides.attentionWorkspaceIDs ?? new Set(),
     collapsedGroups: overrides.collapsedGroups ?? new Set(),
@@ -72,7 +74,7 @@ function build(overrides: {
 
 describe('buildSidebarItems', () => {
   // section 4, rule 1: with the filter off, isActive is always true.
-  it('shows every workspace and worktree when the active-only filter is off', () => {
+  it('shows every workspace and worktree when the filter shows every state', () => {
     const items = build({ workspaces: [root('a'), worktree('a1', 'a'), root('b')] })
     expect(items.map((i) => i.id)).toEqual(['a', 'a1', 'b'])
   })
@@ -80,10 +82,10 @@ describe('buildSidebarItems', () => {
   // section 4, rule 1: on, isActive is running ∪ attention ∪ the current selection.
   it('hides an inactive root when the filter is on, but keeps the selected one', () => {
     const workspaces = [root('a'), root('b')]
-    const withoutSelection = build({ workspaces, showActiveOnly: true })
+    const withoutSelection = build({ workspaces, shownStates: ['active'] })
     expect(withoutSelection.map((i) => i.id)).toEqual([])
 
-    const withSelection = build({ workspaces, showActiveOnly: true, selection: 'b' })
+    const withSelection = build({ workspaces, shownStates: ['active'], selection: 'b' })
     expect(withSelection.map((i) => i.id)).toEqual(['b'])
   })
 
@@ -91,11 +93,30 @@ describe('buildSidebarItems', () => {
     const workspaces = [root('a'), root('b')]
     const items = build({
       workspaces,
-      showActiveOnly: true,
+      shownStates: ['active'],
       runningWorkspaceIDs: new Set(['a']),
       attentionWorkspaceIDs: new Set(['b']),
     })
     expect(items.map((i) => i.id)).toEqual(['a', 'b'])
+  })
+
+  it('shows idle and hides parked under the default filter, but keeps a parked one that runs or is selected', () => {
+    const workspaces = [root('idle'), { ...root('parked'), parked: true }, { ...root('parkedRunning'), parked: true }, { ...root('parkedSelected'), parked: true }]
+    const ids = (shownStates: readonly RowState[]) =>
+      build({ workspaces, shownStates, selection: 'parkedSelected', runningWorkspaceIDs: new Set(['parkedRunning']) }).map((i) => i.id)
+
+    expect(ids(['active', 'idle'])).toEqual(['idle', 'parkedRunning', 'parkedSelected'])
+    expect(ids(['parked'])).toEqual(['parked', 'parkedSelected'])
+    expect(ids(ROW_STATES)).toEqual(['idle', 'parked', 'parkedRunning', 'parkedSelected'])
+  })
+
+  it('hides a parked root with its idle worktrees, but keeps it for a worktree that runs', () => {
+    const workspaces = [{ ...root('p'), parked: true }, worktree('p1', 'p'), worktree('p2', 'p')]
+    expect(build({ workspaces, shownStates: ['active', 'idle'] }).map((i) => i.id)).toEqual([])
+    expect(
+      build({ workspaces, shownStates: ['active', 'idle'], runningWorkspaceIDs: new Set(['p2']) }).map((i) => i.id),
+    ).toEqual(['p', 'p2'])
+    expect(build({ workspaces, shownStates: ['parked'] }).map((i) => i.id)).toEqual(['p', 'p1', 'p2'])
   })
 
   // section 4, rule 2: the filter runs before grouping — an inactive root's group never appears.
@@ -103,7 +124,7 @@ describe('buildSidebarItems', () => {
     const workspaces = [root('a', 'Work'), root('b', 'Work')]
     const items = build({
       workspaces,
-      showActiveOnly: true,
+      shownStates: ['active'],
       runningWorkspaceIDs: new Set(['a']),
     })
     expect(items).toEqual([

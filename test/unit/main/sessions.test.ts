@@ -94,6 +94,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
     ghCommand: null,
     browserURL: null,
     workStatus: null,
+    parked: false,
     autoPullOnActivate: null,
     issuesEnabled: null,
     issueSource: null,
@@ -559,27 +560,6 @@ describe('attention', () => {
   })
 })
 
-describe('onRunningChanged', () => {
-  it('fires on every running-set change and never for an attention-only change', () => {
-    const recorded = spawns()
-    const changes: string[][] = []
-    const manager = new SessionManager(recorded.spawn, () => {})
-    manager.onRunningChanged((running) => changes.push([...running]))
-
-    manager.open(workspace(), [])
-    expect(changes).toEqual([['a']])
-
-    claudePty(recorded).emit('\u0007')
-    manager.setForeground('a')
-    expect(changes).toEqual([['a']])
-
-    claudePty(recorded).finish()
-    expect(changes).toEqual([['a']])
-    shellPty(recorded).finish()
-    expect(changes).toEqual([['a'], []])
-  })
-})
-
 describe('evictWorkspace', () => {
   it('kills both panes and drops the id from running', () => {
     const recorded = spawns()
@@ -859,12 +839,10 @@ describe('stop', () => {
     expect(exits).toEqual([sessionKey('a', 'claude')])
   })
 
-  it('publishes the state change and fires the running hook, once', () => {
+  it('publishes the state change, once', () => {
     const recorded = spawns()
     const published: TerminalState[] = []
-    const changes: string[][] = []
     const manager = new SessionManager(recorded.spawn, (state) => published.push(state))
-    manager.onRunningChanged((running) => changes.push([...running]))
     manager.open(workspace(), [])
 
     manager.stop('a')
@@ -874,7 +852,6 @@ describe('stop', () => {
       { running: ['a'], attention: [] },
       { running: [], attention: [] },
     ])
-    expect(changes).toEqual([['a'], []])
   })
 
   it('leaves each killed pty for the drain to wait on', async () => {

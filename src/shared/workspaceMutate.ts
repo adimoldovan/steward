@@ -13,6 +13,7 @@ import {
   rename,
   setCommands,
   setGroup,
+  setParked,
   setWorkspaceSettings,
   setWorkStatus,
   unarchive,
@@ -31,6 +32,7 @@ export type Mutation =
   | { op: 'unarchive'; id: string }
   | { op: 'rename'; id: string; name: string }
   | { op: 'setWorkStatus'; id: string; status: WorkStatus | null }
+  | { op: 'setParked'; id: string; parked: boolean }
   | { op: 'setCommands'; id: string; commands: WorkspaceCommand[] }
   | { op: 'setWorkspaceSettings'; id: string; settings: WorkspaceSettingsPatch }
 
@@ -101,6 +103,7 @@ function isWorkspace(value: unknown): value is Workspace {
     isNullableString(candidate.group) &&
     (candidate.archivedAt === null || typeof candidate.archivedAt === 'number') &&
     typeof candidate.plainWorktree === 'boolean' &&
+    typeof candidate.parked === 'boolean' &&
     isNullableString(candidate.claudeCommand) &&
     isNullableString(candidate.remoteCommand) &&
     isNullableWorkStatus(candidate.workStatus) &&
@@ -142,6 +145,10 @@ export function validateMutation(payload: unknown): Mutation | null {
     case 'setWorkStatus':
       return typeof candidate.id === 'string' && isNullableWorkStatus(candidate.status)
         ? { op: 'setWorkStatus', id: candidate.id, status: candidate.status }
+        : null
+    case 'setParked':
+      return typeof candidate.id === 'string' && typeof candidate.parked === 'boolean'
+        ? { op: 'setParked', id: candidate.id, parked: candidate.parked }
         : null
     case 'setCommands':
       return typeof candidate.id === 'string' && isWorkspaceCommandArray(candidate.commands)
@@ -214,6 +221,10 @@ export function applyMutationDetailed(
     }
     case 'setWorkStatus': {
       const next = setWorkStatus(list, mutation.id, mutation.status)
+      return next === null ? null : { list: next }
+    }
+    case 'setParked': {
+      const next = setParked(list, mutation.id, mutation.parked)
       return next === null ? null : { list: next }
     }
     case 'setCommands': {

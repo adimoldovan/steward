@@ -50,6 +50,7 @@ export function forFolder(path: string, home: string): Workspace {
     ghCommand: null,
     browserURL: null,
     workStatus: null,
+    parked: false,
     commands: null,
     autoPullOnActivate: null,
     issuesEnabled: null,

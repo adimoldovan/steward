@@ -21,6 +21,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     ghCommand: overrides.ghCommand ?? null,
     browserURL: overrides.browserURL ?? null,
     workStatus: overrides.workStatus ?? null,
+    parked: overrides.parked ?? false,
     autoPullOnActivate: overrides.autoPullOnActivate ?? null,
     issuesEnabled: overrides.issuesEnabled ?? null,
     issueSource: overrides.issueSource ?? null,
@@ -63,6 +64,20 @@ describe('validateMutation — setWorkStatus', () => {
 
   it('rejects a missing id', () => {
     expect(validateMutation({ op: 'setWorkStatus', status: 'waitingForCI' })).toBeNull()
+  })
+})
+
+describe('validateMutation — setParked', () => {
+  it('accepts a valid payload', () => {
+    expect(validateMutation({ op: 'setParked', id: 'a', parked: true })).toEqual({ op: 'setParked', id: 'a', parked: true })
+  })
+
+  it('rejects a non-boolean parked', () => {
+    expect(validateMutation({ op: 'setParked', id: 'a', parked: 'yes' })).toBeNull()
+  })
+
+  it('rejects a missing id', () => {
+    expect(validateMutation({ op: 'setParked', parked: true })).toBeNull()
   })
 })
 

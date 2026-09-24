@@ -75,6 +75,7 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     ghCommand: rawGhCommand,
     browserURL: rawBrowserURL,
     workStatus: rawWorkStatus,
+    parked: rawParked,
     commands: rawCommands,
     autoPullOnActivate: rawAutoPullOnActivate,
     issuesEnabled: rawIssuesEnabled,
@@ -150,6 +151,11 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     workStatus = mapped
   }
 
+  if (rawParked !== undefined && rawParked !== null && typeof rawParked !== 'boolean') {
+    return fail(`"${id}" has a non-boolean "parked"`)
+  }
+  const parked = rawParked === true
+
   if (rawCommands !== undefined && rawCommands !== null && !Array.isArray(rawCommands)) {
     return fail(`"${id}" has a non-array "commands"`)
   }
@@ -222,6 +228,7 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     ghCommand,
     browserURL,
     workStatus,
+    parked,
     commands,
     autoPullOnActivate,
     issuesEnabled,
@@ -318,6 +325,7 @@ type OptionalField =
   | 'ghCommand'
   | 'browserURL'
   | 'workStatus'
+  | 'parked'
   | 'commands'
   | 'autoPullOnActivate'
   | 'issuesEnabled'
@@ -337,6 +345,7 @@ const OPTIONAL_FIELD_DEFAULTS: Record<OptionalField, string | number | boolean |
   ghCommand: null,
   browserURL: null,
   workStatus: null,
+  parked: false,
   commands: null,
   autoPullOnActivate: null,
   issuesEnabled: null,

@@ -95,7 +95,6 @@ export function confirmSaving(
 
 export interface QuitGuardDeps {
   confirm(purpose: GuardPurpose, window?: object): Promise<boolean>
-  suspendSaving(): void
   drain(): Promise<void>
   quit(): void
   relaunch(): void
@@ -112,24 +111,15 @@ interface Preventable {
  */
 export class QuitGuard {
   private quitApproved = false
-  private quitting = false
   private readonly closeApproved = new WeakSet<object>()
   private relaunchPending = false
 
   constructor(private readonly deps: QuitGuardDeps) {}
 
-  /** The quit is going ahead, from the approval onwards. The launch restore stops on it. */
-  get isQuitting(): boolean {
-    return this.quitting
-  }
-
   onBeforeQuit(event: Preventable): void {
     if (this.quitApproved) return
     event.preventDefault()
     void this.check('quit', undefined, async () => {
-      this.quitting = true
-      // Before the drain: its exits change the running set, and that must not reach the saved one.
-      this.deps.suspendSaving()
       await this.deps.drain().catch((error: unknown) => console.warn('Could not drain the terminals', error))
       this.quitApproved = true
       if (this.relaunchPending) this.deps.relaunch()

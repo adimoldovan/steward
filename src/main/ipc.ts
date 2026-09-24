@@ -209,7 +209,7 @@ function sameIDs(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
 }
 
 /**
- * Returns the session manager, which `main.ts` restores the active workspaces through. `requests` is the one
+ * Returns the session manager, which `main.ts` drains on quit. `requests` is the one
  * `main.ts` asks the renderer through for the quit guard. `spawn` and `trashItem` are
  * overridable only for tests — `trashItem` defaults to Electron's real `shell.trashItem` so a test
  * can prove that is the call `files:trash` makes, without moving anything to the real Trash.

@@ -7,18 +7,18 @@ export interface ActiveEntry {
 
 /**
  * Ported from `ActiveWorkspaceFilter`. A root is kept when it or any of its
- * worktrees is active; a kept root shows only its active worktrees. Order-preserving.
+ * worktrees is shown; a kept root shows only its shown worktrees. Order-preserving.
  */
 export function visible(
   roots: readonly Workspace[],
   worktreesOf: (rootID: string) => Workspace[],
-  isActive: (id: string) => boolean,
+  isShown: (id: string) => boolean,
 ): ActiveEntry[] {
   const result: ActiveEntry[] = []
   for (const root of roots) {
-    const activeWorktrees = worktreesOf(root.id).filter((w) => isActive(w.id))
-    if (isActive(root.id) || activeWorktrees.length > 0) {
-      result.push({ root, worktrees: activeWorktrees })
+    const shownWorktrees = worktreesOf(root.id).filter((w) => isShown(w.id))
+    if (isShown(root.id) || shownWorktrees.length > 0) {
+      result.push({ root, worktrees: shownWorktrees })
     }
   }
   return result

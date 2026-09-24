@@ -10,6 +10,9 @@ import type { MenuEntry } from './fileTreeMenu.ts'
  * `canMutate` is the sidebar's *last read*, not a stored flag: while the config is
  * unparseable every mutating item is absent, not disabled, leaving only the two read-only ones.
  */
+/** `parentParked`: the row is parked through its root, so only the root's own menu can unpark it. */
+export type ParkState = 'unparked' | 'parked' | 'parentParked'
+
 export interface RowMenuActions {
   readonly rename: (event: MouseEvent) => void
   readonly openGroupMenu: (event: MouseEvent) => void
@@ -26,6 +29,7 @@ export interface RowMenuActions {
   readonly copyPullRequestLink: () => void
   readonly checkPullRequestState: () => void
   readonly setToIdle: () => void
+  readonly togglePark: () => void
 }
 
 /** What a worktree row's PR items are built from: the PR the row shows, and whether its branch is known. */
@@ -50,11 +54,15 @@ function externalAppEntries(actions: RowMenuActions, isGitRepo: boolean): MenuEn
 }
 
 /**
- * First in both menus. It writes no config, so `canMutate` does not gate it;
- * a workspace that is not running has nothing to stop, so the item is disabled there.
+ * First in both menus. Set to Idle writes no config, so `canMutate` does not gate it; a workspace
+ * that is not running has nothing to stop, so the item is disabled there. Park writes the config,
+ * so it is gated, and stops the workspace too: parked is idle and set aside.
  */
-function setToIdleEntries(actions: RowMenuActions, isRunning: boolean): MenuEntry[] {
-  return [{ label: 'Set to Idle', disabled: !isRunning, run: actions.setToIdle }, 'separator']
+function setToIdleEntries(actions: RowMenuActions, canMutate: boolean, isRunning: boolean, park: ParkState): MenuEntry[] {
+  const parkEntries: MenuEntry[] = canMutate
+    ? [{ label: park === 'unparked' ? 'Park' : 'Unpark', disabled: park === 'parentParked', run: actions.togglePark }]
+    : []
+  return [{ label: 'Set to Idle', disabled: !isRunning, run: actions.setToIdle }, ...parkEntries, 'separator']
 }
 
 export function workspaceMenuEntries(
@@ -62,6 +70,7 @@ export function workspaceMenuEntries(
   canMutate: boolean,
   isGitRepo: boolean,
   isRunning: boolean,
+  park: ParkState,
 ): MenuEntry[] {
   const head: MenuEntry[] = canMutate
     ? [
@@ -76,7 +85,7 @@ export function workspaceMenuEntries(
     ? ['separator', { label: 'Remove from StewardX…', run: actions.remove }]
     : []
   return [
-    ...setToIdleEntries(actions, isRunning),
+    ...setToIdleEntries(actions, canMutate, isRunning, park),
     ...head,
     ...externalAppEntries(actions, isGitRepo),
     { label: 'Copy Path', run: actions.copyPath },
@@ -96,6 +105,7 @@ export function worktreeMenuEntries(
   isGitRepo: boolean,
   pullRequest: WorktreePullRequestMenu,
   isRunning: boolean,
+  park: ParkState,
 ): MenuEntry[] {
   const pullRequestLinks: MenuEntry[] =
     pullRequest.pullRequestNumber === null
@@ -120,7 +130,7 @@ export function worktreeMenuEntries(
       ]
     : []
   return [
-    ...setToIdleEntries(actions, isRunning),
+    ...setToIdleEntries(actions, canMutate, isRunning, park),
     ...pullRequestLinks,
     ...externalAppEntries(actions, isGitRepo),
     ...checkState,

@@ -45,7 +45,7 @@ let unique = 0
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
     id: 'w1', name: 'repo', path: `/remote-lists-row-${(unique += 1)}`, parentID: null, group: null, archivedAt: null,
-    plainWorktree: false, claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, workStatus: null, autoPullOnActivate: null,
+    plainWorktree: false, claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, workStatus: null, parked: false, autoPullOnActivate: null,
     issuesEnabled: null, issueSource: null, fizzyBoardID: null, pullRequestsEnabled: null, pullRequestsFilter: null, commands: null,
     ...overrides,
   }

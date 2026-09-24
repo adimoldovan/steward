@@ -243,7 +243,7 @@ export class WorktreeHoverSheets {
     this.close?.()
     this.close = null
     this.shownID = read === null ? null : id
-    // A row that answered `null` is released, not just closed: it can come back — the active-only
+    // A row that answered `null` is released, not just closed: it can come back — the state
     // filter, a fold — under a pointer that never moved, and a retained id would make every later
     // `mouseover` on it the no-op `enter` returns early for.
     if (read === null) this.hoveredID = null

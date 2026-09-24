@@ -59,20 +59,11 @@ function terminalState(window: Page): Promise<TerminalState> {
   )
 }
 
-function savedIDs(launched: LaunchedApp): string[] {
-  try {
-    return (JSON.parse(readFileSync(join(launched.configDir, 'active-workspaces.json'), 'utf8')) as { ids: string[] }).ids
-  } catch {
-    return []
-  }
-}
-
 test('Quit asks about an edited buffer: Cancel keeps the app and the buffer, Don’t Save quits without writing', async () => {
   const launched = await launchApp()
   const { app, window } = launched
   try {
     const path = await editFile(launched)
-    await expect.poll(() => savedIDs(launched), { timeout: 20_000 }).toEqual([WORKSPACE.id])
 
     await answerMessageBoxes(app, ['Cancel'])
     await requestQuit(app)
@@ -90,8 +81,6 @@ test('Quit asks about an edited buffer: Cancel keeps the app and the buffer, Don
     await requestQuit(app)
     await expectCleanExit(app)
     expect(readFileSync(path, 'utf8')).toBe('original')
-    // The drain's pane exits came after `suspendSaving`, so the set it quit with is still on disk.
-    expect(savedIDs(launched)).toEqual([WORKSPACE.id])
   } finally {
     await launched.close()
   }

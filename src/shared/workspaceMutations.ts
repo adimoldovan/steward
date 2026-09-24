@@ -155,6 +155,13 @@ export function setWorkStatus(list: readonly Workspace[], id: string, status: Wo
   return list.map((w, i) => (i === index ? { ...w, workStatus: status } : w))
 }
 
+/** Like `setWorkStatus`, only that `id` exists: re-saving the same value is harmless. */
+export function setParked(list: readonly Workspace[], id: string, parked: boolean): Workspace[] | null {
+  const index = list.findIndex((w) => w.id === id)
+  if (index === -1) return null
+  return list.map((w, i) => (i === index ? { ...w, parked } : w))
+}
+
 /**
  * `WorkspaceStore.swift:382-386`: storing `[]` keeps the key
  * present-but-empty rather than clearing it to `null` — the two are distinct on disk.

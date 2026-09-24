@@ -15,6 +15,7 @@ export function workspace(overrides: Partial<Workspace> & { id: string }): Works
     ghCommand: overrides.ghCommand ?? null,
     browserURL: overrides.browserURL ?? null,
     workStatus: overrides.workStatus ?? null,
+    parked: overrides.parked ?? false,
     autoPullOnActivate: overrides.autoPullOnActivate ?? null,
     issuesEnabled: overrides.issuesEnabled ?? null,
     issueSource: overrides.issueSource ?? null,

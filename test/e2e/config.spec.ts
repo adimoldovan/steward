@@ -37,8 +37,6 @@ test('Add Workspace writes the new workspace to workspaces.json, leaving no temp
     expect(added?.path).toBe(newFolder)
 
     // The write is auxiliary-file-then-rename; a rename that never happened leaves the temp file.
-    // Only the temp files: selecting the new workspace spawns its sessions, and that writes
-    // `active-workspaces.json` into this same directory.
     expect(configDirEntries(configDir).filter(isTempFile)).toEqual([])
 
     // And still nothing stray once the app has drained its own writes on the way out.

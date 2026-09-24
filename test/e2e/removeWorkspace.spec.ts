@@ -10,7 +10,6 @@ import {
   paneText,
   runInPane,
   workspaceRow,
-  type LaunchedApp,
 } from './launchApp.ts'
 
 /** The deletion guard. Every workspace here lives in the fixture's temporary root. */
@@ -29,19 +28,6 @@ async function expectRunning(window: Page, ids: readonly string[]): Promise<void
   await expect
     .poll(async () => [...(await terminalState(window)).running].sort(), { timeout: 20_000 })
     .toEqual([...ids].sort())
-}
-
-function savedIDs(launched: LaunchedApp): string[] {
-  try {
-    const file = join(launched.configDir, 'active-workspaces.json')
-    return (JSON.parse(readFileSync(file, 'utf8')) as { ids: string[] }).ids.slice().sort()
-  } catch {
-    return []
-  }
-}
-
-async function expectSaved(launched: LaunchedApp, ids: readonly string[]): Promise<void> {
-  await expect.poll(() => savedIDs(launched), { timeout: 20_000 }).toEqual([...ids].sort())
 }
 
 /**
@@ -75,8 +61,8 @@ async function removeFromMenu(window: Page, name: string): Promise<void> {
   await window.locator('.file-tree-menu__item', { hasText: 'Remove from StewardX…' }).click()
 }
 
-test('removing a running workspace stops it and its worktree, and a relaunch does not bring them back', async () => {
-  let launched = await launchApp()
+test('removing a running workspace stops it and its worktree', async () => {
+  const launched = await launchApp()
   try {
     const { app, window } = launched
     await workspaceRow(window, 'docs-site').click()
@@ -85,7 +71,6 @@ test('removing a running workspace stops it and its worktree, and a relaunch doe
     const worktreeShell = await shellPID(window)
     await workspaceRow(window, 'frontend').click()
     await expectRunning(window, ['alpha1', 'alpha2', 'alpha2-w1'])
-    await expectSaved(launched, ['alpha1', 'alpha2', 'alpha2-w1'])
 
     await answerMessageBoxes(app, ['Remove'])
     await removeFromMenu(window, 'docs-site')
@@ -98,13 +83,6 @@ test('removing a running workspace stops it and its worktree, and a relaunch doe
     await expect
       .poll(() => [isAlive(parentShell), isAlive(worktreeShell)], { timeout: 20_000, message: 'a removed shell survived' })
       .toEqual([false, false])
-    await expectSaved(launched, ['alpha1'])
-
-    launched = await launched.relaunch()
-    await expectRunning(launched.window, ['alpha1'])
-    // Longer than the restore's one-second stagger, so a restore that did spawn more would have by now.
-    await launched.window.waitForTimeout(3_000)
-    expect((await terminalState(launched.window)).running).toEqual(['alpha1'])
   } finally {
     await launched.close()
   }

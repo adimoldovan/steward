@@ -14,6 +14,7 @@ import type { NewWorktreeSource, WorktreeFlowsState } from '../../../src/shared/
 import { until } from '../helpers/wait.ts'
 import { NAMES } from '../../../src/shared/worktreeName.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { ROW_STATES, type RowState } from '../../../src/shared/sidebarItems.ts'
 import type { StewardXApi } from '../../../src/preload/preload.ts'
 import type { Mutation, MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
 
@@ -105,6 +106,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
     ghCommand: null,
     browserURL: null,
     workStatus: null,
+    parked: false,
     autoPullOnActivate: null,
     issuesEnabled: null,
     issueSource: null,
@@ -1062,6 +1064,8 @@ async function sidebarWith(
   workspaces: Workspace[],
   mutations: Mutation[],
   onSelect: (workspace: Workspace | null) => void = () => {},
+  // Every state by default: a filtered list refuses drags, and most specs here are about something else.
+  shownStates: readonly RowState[] | null = ROW_STATES,
 ): Promise<SidebarView> {
   vi.stubGlobal(
     'stewardx',
@@ -1075,67 +1079,66 @@ async function sidebarWith(
   )
   const sidebar = newSidebar(onSelect)
   await sidebar.ready
+  if (shownStates !== null) sidebar.setShownStates(shownStates)
   stubRects(sidebar)
   return sidebar
 }
 
-describe('SidebarView active-only filter button', () => {
-  it('filters the list on, and restores it off', async () => {
-    const sidebar = await sidebarWith(
-      [workspace({ id: 'a', name: 'a', path: '~/a' }), workspace({ id: 'b', name: 'b', path: '~/b' })],
-      [],
-    )
+/** Opens the filter menu and picks `label`; the pick closes the menu, so no overlay outlives the spec. */
+function toggleFilter(sidebar: SidebarView, label: string): void {
+  ;(sidebar.el.querySelector('.sidebar-filter') as HTMLElement).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  const item = [...document.querySelectorAll('.file-tree-menu__item')].find((candidate) => candidate.textContent === label)
+  if (item === undefined) throw new Error(`No filter item ${label}`)
+  item.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+}
+
+describe('SidebarView state filter', () => {
+  const three = () => [
+    workspace({ id: 'a', name: 'a', path: '~/a' }),
+    workspace({ id: 'b', name: 'b', path: '~/b' }),
+    workspace({ id: 'p', name: 'p', path: '~/p', parked: true }),
+  ]
+
+  it('shows active and idle at launch and hides parked, and each pick toggles one state', async () => {
+    const sidebar = await sidebarWith(three(), [], () => {}, null)
     pushState({ running: ['a'], attention: [] })
     const button = sidebar.el.querySelector('.sidebar-filter') as HTMLElement
 
-    expect(button.getAttribute('aria-pressed')).toBe('false')
-
     // `aria-pressed` is asserted both ways because the stylesheet's lit chip hangs off it too.
-    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(rowLabels(sidebar)).toEqual(['a'])
-    expect(button.getAttribute('aria-pressed')).toBe('true')
-    expect(button.title).toBe('Showing only active workspaces')
-
-    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(rowLabels(sidebar)).toEqual(['a', 'b'])
+    expect(button.getAttribute('aria-pressed')).toBe('true')
+
+    toggleFilter(sidebar, 'Parked')
+    expect(rowLabels(sidebar)).toEqual(['a', 'b', 'p'])
     expect(button.getAttribute('aria-pressed')).toBe('false')
-    expect(button.title).toBe('Show only active workspaces')
+
+    toggleFilter(sidebar, 'Idle')
+    expect(rowLabels(sidebar)).toEqual(['a', 'p'])
+    toggleFilter(sidebar, 'Active')
+    expect(rowLabels(sidebar)).toEqual(['p'])
+    expect(isOverlayOpen()).toBe(false)
     sidebar.dispose()
   })
 
   it('says why the sidebar is blank when the filter hides every row, and offers the way out', async () => {
-    const sidebar = await sidebarWith(
-      [workspace({ id: 'a', name: 'a', path: '~/a' }), workspace({ id: 'b', name: 'b', path: '~/b' })],
-      [],
-    )
+    const sidebar = await sidebarWith(three(), [], () => {}, ['active'])
     pushState({ running: [], attention: [] })
-    const button = sidebar.el.querySelector('.sidebar-filter') as HTMLElement
-    expect(sidebar.el.querySelector('.sidebar-empty')).toBeNull()
-
-    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(rowLabels(sidebar)).toEqual([])
     const empty = sidebar.el.querySelector('.sidebar-empty')
     expect(empty).not.toBeNull()
 
-    // The panel's own button is the way back, so the rows return without touching the chip.
+    // The panel's own button is the way back, and it shows every state.
     const showAll = empty!.querySelector('button') as HTMLElement
     showAll.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(rowLabels(sidebar)).toEqual(['a', 'b'])
+    expect(rowLabels(sidebar)).toEqual(['a', 'b', 'p'])
     expect(sidebar.el.querySelector('.sidebar-empty')).toBeNull()
-    expect(button.getAttribute('aria-pressed')).toBe('false')
+    expect((sidebar.el.querySelector('.sidebar-filter') as HTMLElement).getAttribute('aria-pressed')).toBe('false')
     sidebar.dispose()
   })
 
-  it('leaves the panel out while the filter is on but some row survives it', async () => {
-    const sidebar = await sidebarWith(
-      [workspace({ id: 'a', name: 'a', path: '~/a' }), workspace({ id: 'b', name: 'b', path: '~/b' })],
-      [],
-    )
+  it('leaves the panel out while some row survives the filter', async () => {
+    const sidebar = await sidebarWith(three(), [], () => {}, ['active'])
     pushState({ running: ['a'], attention: [] })
-    ;(sidebar.el.querySelector('.sidebar-filter') as HTMLElement).dispatchEvent(
-      new MouseEvent('click', { bubbles: true }),
-    )
-
     expect(rowLabels(sidebar)).toEqual(['a'])
     expect(sidebar.el.querySelector('.sidebar-empty')).toBeNull()
 
@@ -1146,13 +1149,19 @@ describe('SidebarView active-only filter button', () => {
   })
 
   it('names itself for a screen reader, since the glyph is generated content', async () => {
-    const sidebar = await sidebarWith([workspace({ id: 'a', name: 'a', path: '~/a' })], [])
+    const sidebar = await sidebarWith(three(), [], () => {}, null)
     const button = sidebar.el.querySelector('.sidebar-filter') as HTMLElement
+    expect(button.getAttribute('aria-label')).toBe('Filter workspaces by state')
+    toggleFilter(sidebar, 'Parked')
+    expect(button.getAttribute('aria-label')).toBe('Filter workspaces by state')
+    sidebar.dispose()
+  })
 
-    expect(button.getAttribute('aria-label')).toBe('Show only active workspaces')
-    // The name stays put across the toggle — `aria-pressed` is what carries the state.
-    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(button.getAttribute('aria-label')).toBe('Show only active workspaces')
+  it('refuses drags at launch, and allows them once every state is shown', async () => {
+    const sidebar = await sidebarWith(three().slice(0, 2), [], () => {}, null)
+    expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual([null, null])
+    toggleFilter(sidebar, 'Parked')
+    expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual(['true', 'true'])
     sidebar.dispose()
   })
 })
@@ -1229,7 +1238,7 @@ describe('SidebarView reordering', () => {
 
   // An order resolved against a filtered list anchors to rows that are not all rendered, and
   // would write a wrong order into the config.
-  it('refuses the gesture entirely while the active-only filter is on', async () => {
+  it('refuses the gesture entirely while the state filter hides a state', async () => {
     const mutations: Mutation[] = []
     // Grouped, so the group header is under the filter too — and a filter that hides no member
     // leaves `buildSidebarItems` returning a header deep-equal to the one already rendered, which
@@ -1246,7 +1255,7 @@ describe('SidebarView reordering', () => {
     // Running, so the filter keeps every row on screen: the refusal is the draggability, not the
     // rows disappearing.
     pushState({ running: ['a', 'b', 'c'], attention: [] })
-    sidebar.setShowActiveOnly(true)
+    sidebar.setShownStates(["active"])
     stubRects(sidebar)
     expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual([null, null, null, null])
 
@@ -1273,6 +1282,7 @@ describe('SidebarView reordering', () => {
     )
     const sidebar = newSidebar()
     await sidebar.ready
+    sidebar.setShownStates(ROW_STATES)
     stubRects(sidebar)
     expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual(['true', 'true', 'true'])
 
@@ -1377,6 +1387,7 @@ describe('SidebarView reordering', () => {
     )
     const sidebar = newSidebar()
     await sidebar.ready
+    sidebar.setShownStates(ROW_STATES)
     stubRects(sidebar)
 
     // Press on `c`, at index 2.

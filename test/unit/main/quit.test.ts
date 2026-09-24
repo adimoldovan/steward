@@ -2,7 +2,6 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ActiveSetRecorder, restoreAtLaunch } from '../../../src/main/activeWorkspaces.ts'
 import type { PtyLike, SpawnPty } from '../../../src/main/pty.ts'
 import { QuitGuard, registerQuitHandlers } from '../../../src/main/quitGuard.ts'
 import { DRAIN_TIMEOUT_MS, SessionManager } from '../../../src/main/sessions.ts'
@@ -23,7 +22,6 @@ describe('the quit path', () => {
     const log: string[] = []
     const guard = new QuitGuard({
       confirm: async () => true,
-      suspendSaving: () => log.push('suspendSaving'),
       drain: async () => void log.push('drain'),
       quit: () => log.push('quit'),
       relaunch: () => {},
@@ -33,7 +31,7 @@ describe('the quit path', () => {
 
     expect([...registered.keys()]).toEqual(['before-quit'])
     registered.get('before-quit')!({ preventDefault: () => log.push('held') })
-    await vi.waitFor(() => expect(log).toEqual(['held', 'suspendSaving', 'drain', 'quit']))
+    await vi.waitFor(() => expect(log).toEqual(['held', 'drain', 'quit']))
   })
 })
 
@@ -98,6 +96,7 @@ function workspace(id: string): Workspace {
     ghCommand: null,
     browserURL: null,
     workStatus: null,
+    parked: false,
     autoPullOnActivate: null,
     issuesEnabled: null,
     issueSource: null,
@@ -117,6 +116,24 @@ function manager() {
   }
   return { ptys, sessions: new SessionManager(spawn, () => {}) }
 }
+
+describe('an approved quit', () => {
+  it('quits only after the drain has finished', async () => {
+    const log: string[] = []
+    let finishDrain: () => void = () => {}
+    const guard = new QuitGuard({
+      confirm: async () => true,
+      drain: () => new Promise<void>((resolve) => (finishDrain = () => (log.push('drained'), resolve()))),
+      quit: () => log.push('quit'),
+      relaunch: () => {},
+    })
+    guard.onBeforeQuit({ preventDefault: () => {} })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(log).toEqual([])
+    finishDrain()
+    await vi.waitFor(() => expect(log).toEqual(['drained', 'quit']))
+  })
+})
 
 describe('SessionManager.drain', () => {
   it('kills every pty and resolves only once each exit has arrived', async () => {
@@ -169,94 +186,3 @@ describe('SessionManager.drain', () => {
   })
 })
 
-describe('an approved quit', () => {
-  it('suspends saving before the drain, so the drain’s exits never shrink the saved set', async () => {
-    const m = manager()
-    const saves: string[][] = []
-    const recorder = new ActiveSetRecorder(async (ids) => void saves.push(ids))
-    m.sessions.onRunningChanged((running) => recorder.onRunningChanged(new Set(running)))
-    m.sessions.open(workspace('a'), [])
-    m.sessions.open(workspace('b'), [])
-    expect(saves).toEqual([['a'], ['a', 'b']])
-
-    const quits: string[] = []
-    const guard = new QuitGuard({
-      confirm: async () => true,
-      suspendSaving: () => recorder.suspendSaving(),
-      drain: () => m.sessions.drain(),
-      quit: () => quits.push('quit'),
-      relaunch: () => {},
-    })
-    guard.onBeforeQuit({ preventDefault: () => {} })
-    await vi.waitFor(() => expect(quits).toEqual(['quit']))
-
-    expect(m.ptys.every((pty) => pty.killed)).toBe(true)
-    expect(m.sessions.state().running).toEqual([])
-    expect(saves).toEqual([['a'], ['a', 'b']])
-  })
-
-  it('quits only after the drain has finished', async () => {
-    const log: string[] = []
-    let finishDrain: () => void = () => {}
-    const guard = new QuitGuard({
-      confirm: async () => true,
-      suspendSaving: () => log.push('suspendSaving'),
-      drain: () => new Promise<void>((resolve) => (finishDrain = () => (log.push('drained'), resolve()))),
-      quit: () => log.push('quit'),
-      relaunch: () => {},
-    })
-    guard.onBeforeQuit({ preventDefault: () => {} })
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(log).toEqual(['suspendSaving'])
-    finishDrain()
-    await vi.waitFor(() => expect(log).toEqual(['suspendSaving', 'drained', 'quit']))
-  })
-})
-
-describe('a quit during a restore', () => {
-  // The walk's `cancelled()` hook is `quitGuard.isQuitting`, which `main.ts` passes it.
-  // Without it the loop would sleep and open records for the rest of its list, and only the
-  // drain's one-way flag would keep those records from making a pty.
-  it('stops the walk before it opens the rest of its list', async () => {
-    const log: string[] = []
-    let finishDrain: () => void = () => {}
-    const guard = new QuitGuard({
-      confirm: async () => true,
-      suspendSaving: () => {},
-      drain: () => new Promise<void>((resolve) => (finishDrain = resolve)),
-      quit: () => log.push('quit'),
-      relaunch: () => {},
-    })
-    const opened: string[] = []
-
-    await restoreAtLaunch({
-      recorder: new ActiveSetRecorder(async () => {}),
-      readSaved: async () => ['a', 'b', 'c'],
-      readWorkspaces: async () => [workspace('a'), workspace('b'), workspace('c')],
-      open: (candidate) => void opened.push(candidate.id),
-      running: () => opened,
-      cancelled: () => guard.isQuitting,
-      // The quit lands in the stagger after the first spawn, as ⌘Q during a restore does.
-      sleep: async () => {
-        guard.onBeforeQuit({ preventDefault: () => {} })
-        await new Promise((resolve) => setTimeout(resolve, 0))
-      },
-    })
-
-    expect(opened).toEqual(['a'])
-    finishDrain()
-    await vi.waitFor(() => expect(log).toEqual(['quit']))
-  })
-})
-
-describe('a restore that ends during a quit', () => {
-  it('writes nothing once saving is suspended', async () => {
-    const saves: string[][] = []
-    const recorder = new ActiveSetRecorder(async (ids) => void saves.push(ids))
-    expect(recorder.beginRestore()).toBe(true)
-    recorder.suspendSaving()
-    recorder.endRestore(new Set(['a']), new Set(['a', 'b']))
-    await Promise.resolve()
-    expect(saves).toEqual([])
-  })
-})

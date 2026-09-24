@@ -17,6 +17,7 @@ function workspace(id: string, group: string | null, parentID: string | null = n
     ghCommand: null,
     browserURL: null,
     workStatus: null,
+    parked: false,
     autoPullOnActivate: null,
     issuesEnabled: null,
     issueSource: null,

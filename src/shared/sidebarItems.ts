@@ -16,17 +16,35 @@ export type SidebarItem =
       kind: 'workspace'
       workspace: Workspace
       id: string
-      /** Worktree rows this root has after the active filter — 0 means no fold chevron. */
+      /** Worktree rows this root has after the state filter — 0 means no fold chevron. */
       worktreeCount: number
       /** A worktree the fold has hidden is ringing the bell; the twin of a group's `needsAttention`. */
       hiddenAttention: boolean
     }
   | { kind: 'worktree'; workspace: Workspace; id: string }
 
+/** The filter's three states. Running or ringing is active whether parked or not, so a parked
+ * workspace you opened is not hidden while it runs. A worktree of a parked root is parked too:
+ * otherwise its idle worktrees would keep a parked root on screen. */
+export type RowState = 'active' | 'idle' | 'parked'
+
+export const ROW_STATES: readonly RowState[] = ['active', 'idle', 'parked']
+
+export function rowState(
+  workspace: Workspace,
+  parent: Workspace | undefined,
+  runningWorkspaceIDs: ReadonlySet<string>,
+  attentionWorkspaceIDs: ReadonlySet<string>,
+): RowState {
+  if (runningWorkspaceIDs.has(workspace.id) || attentionWorkspaceIDs.has(workspace.id)) return 'active'
+  return workspace.parked || parent?.parked === true ? 'parked' : 'idle'
+}
+
 export interface BuildSidebarItemsInput {
   workspaces: readonly Workspace[]
   selection: string | null
-  showActiveOnly: boolean
+  /** Rows in any other state are hidden, except the one holding the selection. */
+  shownStates: ReadonlySet<RowState>
   runningWorkspaceIDs: ReadonlySet<string>
   attentionWorkspaceIDs: ReadonlySet<string>
   collapsedGroups: ReadonlySet<string>
@@ -35,7 +53,7 @@ export interface BuildSidebarItemsInput {
 }
 
 /**
- * Ported from `WorkspaceListView.sidebarItems`: the active filter runs first,
+ * Ported from `WorkspaceListView.sidebarItems`: the state filter runs first,
  * grouping runs on the filtered roots, and a collapsed group still shows the row holding the
  * selection.
  */
@@ -43,18 +61,25 @@ export function buildSidebarItems(input: BuildSidebarItemsInput): SidebarItem[] 
   const {
     workspaces,
     selection,
-    showActiveOnly,
+    shownStates,
     runningWorkspaceIDs,
     attentionWorkspaceIDs,
     collapsedGroups,
     foldedWorkspaceIDs,
   } = input
 
-  const isActive: (id: string) => boolean = showActiveOnly
-    ? (id) => runningWorkspaceIDs.has(id) || attentionWorkspaceIDs.has(id) || id === selection
-    : () => true
+  const byID = new Map(workspaces.map((workspace) => [workspace.id, workspace]))
+  const isShown: (id: string) => boolean =
+    shownStates.size === ROW_STATES.length
+      ? () => true
+      : (id) => {
+          if (id === selection) return true
+          const workspace = byID.get(id)!
+          const parent = workspace.parentID === null ? undefined : byID.get(workspace.parentID)
+          return shownStates.has(rowState(workspace, parent, runningWorkspaceIDs, attentionWorkspaceIDs))
+        }
 
-  const entries = visible(rootWorkspaces(workspaces), (rootID) => worktreesOf(workspaces, rootID), isActive)
+  const entries = visible(rootWorkspaces(workspaces), (rootID) => worktreesOf(workspaces, rootID), isShown)
 
   const worktreesByRoot = new Map<string, Workspace[]>()
   for (const entry of entries) worktreesByRoot.set(entry.root.id, entry.worktrees)

@@ -148,7 +148,7 @@
   background: var(--bg-sidebar);
 }
 
-/* The active-only filter (f-102), drawn like the title bar's toggle. It stays in the rail: while
+/* The state filter (f-102), drawn like the title bar's toggle. It stays in the rail: while
    it is on it is the only thing that says why rows are missing. */
 .sidebar-filter {
   display: flex;
@@ -806,7 +806,7 @@
   color: var(--danger);
 }
 
-/* Shown only when the active-only filter has emptied the list, so the sidebar is never blank with
+/* Shown only when the state filter has emptied the list, so the sidebar is never blank with
    nothing to say why. Drawn like `.archived-empty`, with a way back out under it. */
 .sidebar-empty {
   display: flex;

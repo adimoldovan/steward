@@ -11,6 +11,7 @@ import {
   rename,
   setCommands,
   setGroup,
+  setParked,
   setWorkspaceSettings,
   setWorkStatus,
   unarchive,
@@ -30,6 +31,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     ghCommand: overrides.ghCommand ?? null,
     browserURL: overrides.browserURL ?? null,
     workStatus: overrides.workStatus ?? null,
+    parked: overrides.parked ?? false,
     autoPullOnActivate: overrides.autoPullOnActivate ?? null,
     issuesEnabled: overrides.issuesEnabled ?? null,
     issueSource: overrides.issueSource ?? null,
@@ -404,6 +406,17 @@ describe('rename', () => {
     const list = [workspace({ id: 'a', name: 'Old' })]
     const result = rename(list, 'a', '  New  ')
     expect(result?.[0]?.name).toBe('New')
+  })
+})
+
+describe('setParked', () => {
+  it('sets and clears the flag', () => {
+    expect(setParked([workspace({ id: 'a' })], 'a', true)?.[0]?.parked).toBe(true)
+    expect(setParked([workspace({ id: 'a', parked: true })], 'a', false)?.[0]?.parked).toBe(false)
+  })
+
+  it('returns null for an unknown id', () => {
+    expect(setParked([workspace({ id: 'a' })], 'ghost', true)).toBeNull()
   })
 })
 

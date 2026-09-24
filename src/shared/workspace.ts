@@ -47,6 +47,9 @@ export interface Workspace {
   browserURL: string | null
   // Absent reads as null; no resolver — set only by "Set Status", read directly (Workspace.swift:132).
   workStatus: WorkStatus | null
+  // Absent reads as false. Set from the row menu: an idle workspace set aside for later, which the
+  // sidebar filter hides by default.
+  parked: boolean
   // Absent reads as null, distinct from `[]` (a stored empty array survives as present-but-empty).
   // Read `commandList` rather than this field directly.
   commands: WorkspaceCommand[] | null
@@ -252,6 +255,7 @@ export function forWorktree(id: string, name: string, path: string, home: string
     archivedAt: null,
     plainWorktree: false,
     workStatus: null,
+    parked: false,
   }
 }
 
@@ -283,6 +287,7 @@ export function forPlainWorktree(id: string, name: string, parent: Workspace, su
     plainWorktree: true,
     remoteCommand: null,
     workStatus: null,
+    parked: false,
   }
 }
 

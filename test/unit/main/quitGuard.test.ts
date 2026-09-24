@@ -28,7 +28,6 @@ function guard(answers: boolean[] = []) {
       if (next !== undefined) return Promise.resolve(next)
       return new Promise((resolve) => (release = resolve))
     },
-    suspendSaving: () => log.push('suspendSaving'),
     drain: async () => {
       log.push('drain')
     },
@@ -47,7 +46,7 @@ describe('QuitGuard, quit', () => {
     g.guard.onBeforeQuit(first)
     expect(first.prevented).toBe(1)
     await flush()
-    expect(g.log).toEqual(['confirm:quit', 'suspendSaving', 'drain', 'quit'])
+    expect(g.log).toEqual(['confirm:quit', 'drain', 'quit'])
 
     const second = event()
     g.guard.onBeforeQuit(second)
@@ -83,7 +82,6 @@ describe('QuitGuard, quit', () => {
     const log: string[] = []
     const quitGuard = new QuitGuard({
       confirm: () => Promise.reject(new Error('renderer gone')),
-      suspendSaving: () => log.push('suspendSaving'),
       drain: async () => void log.push('drain'),
       quit: () => log.push('quit'),
       relaunch: () => log.push('relaunch'),
@@ -114,7 +112,7 @@ describe('the shared guard gate', () => {
     await held
     g.guard.onBeforeQuit(event())
     await flush()
-    expect(g.log).toEqual(['confirm:quit', 'suspendSaving', 'drain', 'quit'])
+    expect(g.log).toEqual(['confirm:quit', 'drain', 'quit'])
   })
 
   it('holds the gate while its own check is open, so a removal answers at once', async () => {
@@ -136,7 +134,6 @@ describe('QuitGuard, during the drain', () => {
     let finishDrain: () => void = () => {}
     const quitGuard = new QuitGuard({
       confirm: async (purpose) => (log.push(`confirm:${purpose}`), true),
-      suspendSaving: () => {},
       drain: () => new Promise<void>((resolve) => (finishDrain = resolve)),
       quit: () => log.push('quit'),
       relaunch: () => {},
@@ -159,7 +156,7 @@ describe('QuitGuard, restart', () => {
     expect(g.log).toEqual(['quit'])
     g.guard.onBeforeQuit(event())
     await flush()
-    expect(g.log).toEqual(['quit', 'confirm:quit', 'suspendSaving', 'drain', 'relaunch', 'quit'])
+    expect(g.log).toEqual(['quit', 'confirm:quit', 'drain', 'relaunch', 'quit'])
   })
 
   it('does nothing while another guard holds the gate, and leaves no relaunch pending', async () => {
@@ -203,42 +200,6 @@ describe('QuitGuard, restart', () => {
     g.guard.onBeforeQuit(event())
     await flush()
     expect(g.log).not.toContain('relaunch')
-  })
-})
-
-describe('QuitGuard, isQuitting', () => {
-  it('says so from the moment the check approves, which is before the drain', async () => {
-    const log: string[] = []
-    let finishDrain: () => void = () => {}
-    const quitGuard = new QuitGuard({
-      confirm: async () => true,
-      suspendSaving: () => {},
-      drain: () => new Promise<void>((resolve) => (finishDrain = resolve)),
-      quit: () => log.push('quit'),
-      relaunch: () => {},
-    })
-
-    expect(quitGuard.isQuitting).toBe(false)
-    quitGuard.onBeforeQuit(event())
-    await flush()
-    expect(quitGuard.isQuitting).toBe(true)
-    expect(log).toEqual([])
-
-    finishDrain()
-    await flush()
-    expect(log).toEqual(['quit'])
-  })
-
-  it('says no after a refused check, and after a close', async () => {
-    const refused = guard([false])
-    refused.guard.onBeforeQuit(event())
-    await flush()
-    expect(refused.guard.isQuitting).toBe(false)
-
-    const closing = guard([true])
-    closing.guard.onWindowClose(event(), { close: () => {} })
-    await flush()
-    expect(closing.guard.isQuitting).toBe(false)
   })
 })
 
