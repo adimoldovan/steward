@@ -1839,7 +1839,7 @@ describe('FileViewerView Browser and Pull Request views', () => {
     const listeners = new Set<(map: PullRequestMap) => void>()
     const toMap = (urls: Record<string, string>): PullRequestMap =>
       Object.fromEntries(
-        Object.entries(urls).map(([id, url]) => [id, { number: 1, title: 't', url, headRefName: 'b', state: 'OPEN' as const, author: null }]),
+        Object.entries(urls).map(([id, url]) => [id, { number: 1, title: 't', url, headRefName: 'b', state: 'OPEN' as const, isDraft: false, author: null }]),
       )
     const feed = {
       value: toMap(initial),

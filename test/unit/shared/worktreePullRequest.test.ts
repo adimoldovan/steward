@@ -6,7 +6,9 @@ import {
   mergePullRequestReads,
   parseWorktreePullRequests,
   pullRequestBadgeLabel,
+  pullRequestMapsEqual,
   pullRequestMarkdownLink,
+  PULL_REQUEST_STATE_LABEL,
   shouldRescan,
   workspaceCommandLine,
   worktreePullRequestListCommand,
@@ -17,7 +19,7 @@ import {
 import type { Workspace } from '../../../src/shared/workspace.ts'
 
 function pr(number: number, state: WorktreePullRequestState = 'OPEN'): WorktreePullRequest {
-  return { number, title: `PR ${number}`, url: `https://github.com/o/r/pull/${number}`, headRefName: 'feature', state, author: { login: 'me' } }
+  return { number, title: `PR ${number}`, url: `https://github.com/o/r/pull/${number}`, headRefName: 'feature', state, isDraft: false, author: { login: 'me' } }
 }
 
 function raw(number: number, state = 'OPEN', extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -62,6 +64,19 @@ describe('parseWorktreePullRequests', () => {
     expect(parseWorktreePullRequests(JSON.stringify([missing, raw(2)]))?.values).toEqual([pr(2)])
   })
 
+  it('parses draftness, and reads a missing or non-boolean isDraft as not a draft', () => {
+    const decoded = parseWorktreePullRequests(
+      JSON.stringify([raw(1, 'OPEN', { isDraft: true }), raw(2), raw(3, 'OPEN', { isDraft: 'yes' })]),
+    )
+    expect(decoded?.values.map((value) => value.isDraft)).toEqual([true, false, false])
+  })
+
+  // Unlike every other field: draftness only tints a line in the hover sheet, and failing the
+  // element over it would take the whole PR line off the row.
+  it('keeps an element whose isDraft is malformed', () => {
+    expect(parseWorktreePullRequests(JSON.stringify([raw(1, 'OPEN', { isDraft: {} })]))?.values.map((value) => value.number)).toEqual([1])
+  })
+
   it('parses an author, including a ghost author as null', () => {
     const decoded = parseWorktreePullRequests(JSON.stringify([raw(1), raw(2, 'OPEN', { author: null })]))
     expect(decoded?.values.map((value) => value.author)).toEqual([{ login: 'me' }, null])
@@ -100,7 +115,7 @@ describe('bestPullRequest', () => {
 describe('worktreePullRequestListCommand', () => {
   it('pins the scope and the fields, with no --repo', () => {
     const command = worktreePullRequestListCommand('feature/x')
-    expect(command).toBe("gh pr list --state all --head 'feature/x' --json number,title,url,headRefName,state,author --limit 100")
+    expect(command).toBe("gh pr list --state all --head 'feature/x' --json number,title,url,headRefName,state,isDraft,author --limit 100")
     expect(command).not.toContain('--repo')
   })
 
@@ -222,6 +237,24 @@ describe('liveWorktreeIDs', () => {
       workspace({ id: 'archived', parentID: 'repo', archivedAt: 1 }),
     ])
     expect([...ids]).toEqual(['live'])
+  })
+})
+
+// The detector republishes only when this says the map changed, so a field it ignores is a field
+// the sidebar never sees move.
+describe('pullRequestMapsEqual', () => {
+  it('sees a PR leaving draft', () => {
+    expect(pullRequestMapsEqual({ a: pr(1) }, { a: { ...pr(1), isDraft: true } })).toBe(false)
+  })
+
+  it('sees an unchanged map as unchanged', () => {
+    expect(pullRequestMapsEqual({ a: pr(1) }, { a: pr(1) })).toBe(true)
+  })
+})
+
+describe('PULL_REQUEST_STATE_LABEL', () => {
+  it('names every state, the open one included', () => {
+    expect(PULL_REQUEST_STATE_LABEL).toEqual({ OPEN: 'Open', MERGED: 'Merged', CLOSED: 'Closed' })
   })
 })
 

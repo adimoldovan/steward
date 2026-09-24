@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { wirePullRequestActions } from '../../../src/main/worktreePullRequestActions.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
-import { loginHostKey, type CIPollMap, type PullRequestReview, type ViewerLoginMap, type WorktreeCIPoll } from '../../../src/shared/worktreeCIStatus.ts'
+import { countChecks, loginHostKey, type CIPollMap, type PullRequestReview, type ViewerLoginMap, type WorktreeCIPoll } from '../../../src/shared/worktreeCIStatus.ts'
 import type { PullRequestMap, WorktreePullRequest } from '../../../src/shared/worktreePullRequest.ts'
+
+const NO_CHECKS = countChecks([])
 
 function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
   return {
@@ -12,11 +14,11 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
 }
 
 function pr(number: number, overrides: Partial<WorktreePullRequest> = {}): WorktreePullRequest {
-  return { number, title: `PR ${number}`, url: `https://github.com/o/r/pull/${number}`, headRefName: 'b', state: 'OPEN', author: { login: 'someone' }, ...overrides }
+  return { number, title: `PR ${number}`, url: `https://github.com/o/r/pull/${number}`, headRefName: 'b', state: 'OPEN', isDraft: false, author: { login: 'someone' }, ...overrides }
 }
 
 function poll(pullRequest: WorktreePullRequest, reviews: PullRequestReview[] = []): WorktreeCIPoll {
-  return { pullRequest, ciStatus: null, reviews }
+  return { pullRequest, ciStatus: null, reviews, reviewRequests: [], checkCounts: NO_CHECKS }
 }
 
 const approvedByMe: PullRequestReview[] = [{ author: { login: 'me' }, state: 'APPROVED', submittedAt: '2026-09-01T10:00:00Z' }]

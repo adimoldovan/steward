@@ -6,7 +6,8 @@ import type { MenuChannel } from '../../../src/shared/menu.ts'
 import type { TerminalState } from '../../../src/shared/session.ts'
 import type { AutoPullStatusMap } from '../../../src/shared/autoPull.ts'
 import type { BranchMap } from '../../../src/shared/worktreeBranches.ts'
-import { loginHostKey, type CIPollMap, type ViewerLoginMap, type WorktreeCIPoll } from '../../../src/shared/worktreeCIStatus.ts'
+import { HOVER_SHEET_DELAY_MS } from '../../../src/renderer/worktreeHoverSheet.ts'
+import { countChecks, loginHostKey, type CIPollMap, type ViewerLoginMap, type WorktreeCIPoll } from '../../../src/shared/worktreeCIStatus.ts'
 import type { PullRequestMap, WorktreePullRequest } from '../../../src/shared/worktreePullRequest.ts'
 import type { ExistingWorktreesResult } from '../../../src/shared/gitWorktree.ts'
 import type { NewWorktreeSource, WorktreeFlowsState } from '../../../src/shared/worktreeFlows.ts'
@@ -2413,11 +2414,11 @@ describe('the worktree row pull request', () => {
   const ME = { [loginHostKey('gh', null)]: 'me' }
 
   function pullRequest(overrides: Partial<WorktreePullRequest> = {}): WorktreePullRequest {
-    return { number: 42, title: 'Add the dot', url: 'https://github.com/o/steward/pull/42', headRefName: 'fix', state: 'OPEN', author: { login: 'alice' }, ...overrides }
+    return { number: 42, title: 'Add the dot', url: 'https://github.com/o/steward/pull/42', headRefName: 'fix', state: 'OPEN', isDraft: false, author: { login: 'alice' }, ...overrides }
   }
 
   function poll(overrides: Partial<WorktreeCIPoll> = {}): WorktreeCIPoll {
-    return { pullRequest: pullRequest(), ciStatus: null, reviews: [], ...overrides }
+    return { pullRequest: pullRequest(), ciStatus: null, reviews: [], reviewRequests: [], checkCounts: countChecks([]), ...overrides }
   }
 
   const approvedByMe = [{ author: { login: 'me' }, state: 'APPROVED', submittedAt: '2026-09-01T10:00:00Z' }]
@@ -2562,6 +2563,204 @@ describe('the worktree row pull request', () => {
     expect(worktreeRowEl(sidebar).querySelector('.sidebar-pr-recheck-spinner')).toBeNull()
     sidebar.dispose()
     document.body.replaceChildren()
+  })
+})
+
+/**
+ * The hover sheet's wiring (g-106). Delegated from the list rather than bound per row, so these go
+ * through `mouseover` on a row's child exactly as a real pointer does.
+ */
+describe('the worktree hover sheet', () => {
+  const fixture = [
+    workspace({ id: 'a', name: 'steward' }),
+    workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
+  ]
+
+  function pullRequest(): WorktreePullRequest {
+    return { number: 42, title: 'Add the dot', url: 'https://github.com/o/steward/pull/42', headRefName: 'fix', state: 'OPEN', isDraft: true, author: { login: 'alice' } }
+  }
+
+  async function open(overrides: Parameters<typeof stubApi>[0] = {}): Promise<SidebarView> {
+    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), ...overrides }))
+    const sidebar = newSidebar()
+    await sidebar.ready
+    await tick()
+    document.body.append(sidebar.el)
+    return sidebar
+  }
+
+  /** A `mouseover` on the row's name, the way a pointer entering the row produces one. */
+  function hover(sidebar: SidebarView, selector: string): void {
+    const row = sidebar.el.querySelector(selector)!
+    row.querySelector('.sidebar-name')!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+  }
+
+  const sheet = (): Element | null => document.querySelector('.worktree-sheet')
+
+  afterEach(() => {
+    vi.useRealTimers()
+    pullRequestHandlers.clear()
+    ciPollHandlers.clear()
+    document.body.replaceChildren()
+  })
+
+  it('shows the branch, the PR and the check tally after the delay', async () => {
+    const sidebar = await open({ branches: () => Promise.resolve({ a1: 'fix/the-dot' }) })
+    vi.useFakeTimers()
+    push(pullRequestHandlers, { a1: pullRequest() })
+    push(ciPollHandlers, {
+      a1: {
+        pullRequest: pullRequest(),
+        ciStatus: 'passed',
+        reviews: [{ author: { login: 'bob' }, state: 'APPROVED', submittedAt: '2026-09-01T10:00:00Z' }],
+        reviewRequests: ['carol'],
+        checkCounts: { passed: 6, running: 0, failed: 0, total: 6 },
+      },
+    })
+
+    hover(sidebar, '.sidebar-row--worktree')
+    expect(sheet()).toBeNull()
+
+    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
+    expect(sheet()?.querySelector('.worktree-sheet__branch')?.textContent).toBe('fix/the-dot')
+    expect(sheet()?.querySelector('.worktree-sheet__pr-number')?.textContent).toBe('#42')
+    expect([...sheet()!.querySelectorAll('.worktree-sheet__badge')].map((badge) => badge.textContent)).toEqual(['Open', 'Draft'])
+    expect(sheet()?.querySelector('.worktree-sheet__checks')?.textContent).toBe('6/6 checks')
+    expect([...sheet()!.querySelectorAll('.worktree-sheet__reviewer')].map((chip) => chip.textContent)).toEqual(['bobapproved', 'carolpending'])
+    sidebar.dispose()
+  })
+
+  // Only worktrees have one — and a pointer that crosses a workspace row on its way out must take
+  // the card away rather than leave it hanging over the panes.
+  it('shows nothing for a workspace row, and closes an open card when the pointer reaches one', async () => {
+    const sidebar = await open()
+    vi.useFakeTimers()
+
+    hover(sidebar, '.sidebar-row--workspace')
+    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
+    expect(sheet()).toBeNull()
+
+    hover(sidebar, '.sidebar-row--worktree')
+    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
+    expect(sheet()).not.toBeNull()
+
+    hover(sidebar, '.sidebar-row--workspace')
+    expect(sheet()).toBeNull()
+    sidebar.dispose()
+  })
+
+  /**
+   * A rebuild runs on every BEL and every process exit, and replaces any row whose key moved. The
+   * card measures the row it hangs off, and a detached element reports an all-zero rectangle — so
+   * a card that did not follow the rebuild would jump to the window's top-left corner showing the
+   * data it was drawn with.
+   */
+  it('re-reads and re-anchors an open card when the row is rebuilt under it', async () => {
+    const sidebar = await open()
+    vi.useFakeTimers()
+    hover(sidebar, '.sidebar-row--worktree')
+    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
+    expect(sheet()?.querySelector('.worktree-sheet__pr-number')).toBeNull()
+
+    const before = sidebar.el.querySelector('.sidebar-row--worktree')
+    push(pullRequestHandlers, { a1: pullRequest() })
+
+    expect(sidebar.el.querySelector('.sidebar-row--worktree')).not.toBe(before)
+    expect(sheet()?.querySelector('.worktree-sheet__pr-number')?.textContent).toBe('#42')
+    sidebar.dispose()
+  })
+
+  it('closes the card when the worktree it describes leaves the list', async () => {
+    let list = fixture
+    const changed = new Set<() => void>()
+    const sidebar = await open({
+      read: () => Promise.resolve({ ok: true, workspaces: list }),
+      onChanged: (cb: () => void) => {
+        changed.add(cb)
+        return () => changed.delete(cb)
+      },
+    })
+    vi.useFakeTimers()
+    hover(sidebar, '.sidebar-row--worktree')
+    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
+    expect(sheet()).not.toBeNull()
+
+    list = [fixture[0]!]
+    for (const cb of [...changed]) cb()
+    await vi.runAllTimersAsync()
+
+    expect(sidebar.el.querySelectorAll('.sidebar-row--worktree')).toHaveLength(0)
+    expect(sheet()).toBeNull()
+    sidebar.dispose()
+  })
+
+  it('closes the card when the row menu opens over it', async () => {
+    const sidebar = await open()
+    vi.useFakeTimers()
+    hover(sidebar, '.sidebar-row--worktree')
+    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
+    expect(sheet()).not.toBeNull()
+
+    sidebar.el
+      .querySelector('.sidebar-row--worktree')!
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }))
+
+    expect(document.querySelector('.file-tree-menu')).not.toBeNull()
+    expect(sheet()).toBeNull()
+    sidebar.dispose()
+  })
+
+  it('closes the card when the pointer leaves the list', async () => {
+    const sidebar = await open()
+    vi.useFakeTimers()
+    hover(sidebar, '.sidebar-row--worktree')
+    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
+    expect(sheet()).not.toBeNull()
+
+    sidebar.el.querySelector('.sidebar-list')!.dispatchEvent(new MouseEvent('mouseleave'))
+
+    expect(sheet()).toBeNull()
+    sidebar.dispose()
+  })
+
+  // The card is positioned against a row's viewport rectangle, so a scroll leaves it pointing at
+  // nothing. `.sidebar` is the scrollport, not `.sidebar-list`.
+  it('closes the card when the sidebar scrolls', async () => {
+    const sidebar = await open()
+    vi.useFakeTimers()
+    hover(sidebar, '.sidebar-row--worktree')
+    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
+    expect(sheet()).not.toBeNull()
+
+    sidebar.el.dispatchEvent(new Event('scroll'))
+
+    expect(sheet()).toBeNull()
+    sidebar.dispose()
+  })
+
+  it('closes the card when the row is selected, and again when the sidebar is disposed', async () => {
+    const sidebar = await open()
+    vi.useFakeTimers()
+    hover(sidebar, '.sidebar-row--worktree')
+    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
+
+    sidebar.el.querySelector('.sidebar-row--worktree')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(sheet()).toBeNull()
+
+    hover(sidebar, '.sidebar-row--worktree')
+    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
+    expect(sheet()).not.toBeNull()
+    sidebar.dispose()
+    expect(sheet()).toBeNull()
+  })
+
+  // The card does not replace the row's `title`: in the collapsed rail the name is not rendered at
+  // all, so the tooltip is the only thing identifying the row there, and it is what a screen
+  // reader reads.
+  it('leaves the worktree row its native tooltip', async () => {
+    const sidebar = await open({ branches: () => Promise.resolve({ a1: 'fix/the-dot' }) })
+    expect(sidebar.el.querySelector('.sidebar-row--worktree')!.getAttribute('title')).toBe('fix/the-dot')
+    sidebar.dispose()
   })
 })
 

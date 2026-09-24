@@ -21,6 +21,8 @@ export interface WorktreePullRequest {
   readonly url: string
   readonly headRefName: string
   readonly state: WorktreePullRequestState
+  /** GitHub reports draftness beside `state`, never inside it: a draft PR is `OPEN` and `isDraft`. */
+  readonly isDraft: boolean
   /** `null` for a ghost (deleted) GitHub user, which `gh` emits as `author: null`. */
   readonly author: { readonly login: string } | null
 }
@@ -37,7 +39,13 @@ export type PullRequestRead =
   | { readonly type: 'absent' }
   | { readonly type: 'failed' }
 
-export const WORKTREE_PR_JSON_FIELDS = 'number,title,url,headRefName,state,author'
+/**
+ * Adding a field here is not free, the same way it is not for `CI_VIEW_JSON_FIELDS`: `gh` exits
+ * non-zero on a `--json` name it does not know, `classifyWorktreePullRequests` reads a non-zero
+ * exit as `failed`, and every row's PR line then goes with it. Only fields old enough to predate
+ * any `gh` still in use belong here.
+ */
+export const WORKTREE_PR_JSON_FIELDS = 'number,title,url,headRefName,state,isDraft,author'
 
 /**
  * `--head <branch>`, not a repo-wide list: on a high-churn repo any affordable `--limit` is a
@@ -60,7 +68,13 @@ export function workspaceCommandLine(command: string, remoteCommand: string | nu
 
 const STATES: ReadonlySet<string> = new Set(['OPEN', 'MERGED', 'CLOSED'])
 
-/** One element. An unknown `state` or a malformed `author` fails the element, not the list. */
+/**
+ * One element. An unknown `state` or a malformed `author` fails the element, not the list.
+ *
+ * `isDraft` is the one field that never fails it. Everything above is load-bearing — a row with no
+ * number, title or state has nothing to draw — but draftness only tints a line in the hover sheet,
+ * and failing the element over it would blank the whole PR line instead.
+ */
 export function decodeWorktreePullRequest(raw: unknown): WorktreePullRequest | null {
   if (typeof raw !== 'object' || raw === null) return null
   const value = raw as Record<string, unknown>
@@ -85,6 +99,7 @@ export function decodeWorktreePullRequest(raw: unknown): WorktreePullRequest | n
     url: value.url,
     headRefName: value.headRefName,
     state: value.state as WorktreePullRequestState,
+    isDraft: value.isDraft === true,
     author,
   }
 }
@@ -178,6 +193,7 @@ function samePullRequest(a: WorktreePullRequest, b: WorktreePullRequest): boolea
     a.url === b.url &&
     a.headRefName === b.headRefName &&
     a.state === b.state &&
+    a.isDraft === b.isDraft &&
     (a.author?.login ?? null) === (b.author?.login ?? null)
   )
 }
@@ -188,16 +204,17 @@ export function pullRequestMapsEqual(a: PullRequestMap, b: PullRequestMap): bool
   return aKeys.every((id) => Object.hasOwn(b, id) && samePullRequest(a[id]!, b[id]!))
 }
 
+/** Every state has a word here, `OPEN` included: the hover sheet names the state outright, where
+ *  the row's badge below stays silent about the ordinary case. */
+export const PULL_REQUEST_STATE_LABEL: Readonly<Record<WorktreePullRequestState, string>> = {
+  OPEN: 'Open',
+  MERGED: 'Merged',
+  CLOSED: 'Closed',
+}
+
 /** The badge a settled PR shows in place of the CI dot. An open PR has none. */
 export function pullRequestBadgeLabel(state: WorktreePullRequestState): string | null {
-  switch (state) {
-    case 'OPEN':
-      return null
-    case 'MERGED':
-      return 'Merged'
-    case 'CLOSED':
-      return 'Closed'
-  }
+  return state === 'OPEN' ? null : PULL_REQUEST_STATE_LABEL[state]
 }
 
 /**

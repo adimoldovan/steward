@@ -356,6 +356,9 @@ export function worktreeRow(
               )
             : null,
         )
+  // The `title` stays, even though the hover sheet (`worktreeHoverSheet.ts`) says all of this and
+  // more: in the collapsed rail the name is not rendered at all, so it is the only thing that
+  // identifies the row there — and it is what a screen reader reads, which the sheet is not.
   const el = h(
     'div',
     {

@@ -845,3 +845,160 @@
 .sidebar-row--drop-below {
   box-shadow: inset 0 -2px 0 0 var(--accent);
 }
+
+/* The worktree row's hover sheet (g-106, `worktreeHoverSheet.ts`): branch, PR, author, state,
+   the check tally and the reviewers, after a long rest on the row.
+
+   z-999, below every other floating thing in the app — the row menu and the two prompts are each
+   z-1000, and the modals and the worktree alert are higher still. It is a tooltip: nothing it says
+   is worth drawing over a menu, let alone over a message the user has to answer. The row menu also
+   hides it outright (`openRowMenu`), since a right-click leaves the pointer on the row and nothing
+   else would — as do selecting a row, scrolling the sidebar, and disposing it.
+
+   `pointer-events: none` because the card hangs over the panes: it must not become a hit-test
+   target between the pointer and whatever it covers. Moving the pointer there still closes it —
+   that is the pointer leaving the row. */
+.worktree-sheet {
+  position: fixed;
+  z-index: 999;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 320px;
+  /* Clamped rather than scrollable: `pointer-events: none` means nothing here can ever be
+     scrolled, so a card taller than the window would run off the bottom instead. */
+  max-height: calc(100vh - 16px);
+  overflow: hidden;
+  padding: 12px 14px;
+  color: var(--fg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-popover);
+  pointer-events: none;
+}
+
+.worktree-sheet__name {
+  font-size: var(--text-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.worktree-sheet__section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.worktree-sheet__label {
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
+.worktree-sheet__branch {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.worktree-sheet__empty,
+.worktree-sheet__author {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+
+.worktree-sheet__pr-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.worktree-sheet__pr-number {
+  font-weight: 600;
+}
+
+.worktree-sheet__pr-title {
+  overflow-wrap: anywhere;
+}
+
+/* The same pill the row's settled-PR badge wears, so the two read as one vocabulary. */
+.worktree-sheet__badge {
+  font-size: var(--text-2xs);
+  line-height: 1.4;
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.worktree-sheet__badge--open {
+  color: var(--hue-green);
+}
+
+.worktree-sheet__badge--merged {
+  color: var(--hue-purple);
+}
+
+.worktree-sheet__badge--closed {
+  color: var(--hue-red);
+}
+
+.worktree-sheet__badge--draft {
+  color: var(--fg-muted);
+}
+
+.worktree-sheet__checks {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+}
+
+/* Sized to the text beside it rather than to the type scale, like every other glyph in a row. */
+.worktree-sheet__check-icon,
+.worktree-sheet__reviewer-icon {
+  font-size: 12px;
+}
+
+.worktree-sheet__check-icon--passed,
+.worktree-sheet__reviewer-icon--APPROVED {
+  color: var(--hue-green);
+}
+
+.worktree-sheet__check-icon--running,
+.worktree-sheet__reviewer-icon--PENDING {
+  color: var(--hue-yellow);
+}
+
+.worktree-sheet__check-icon--failed,
+.worktree-sheet__reviewer-icon--CHANGES_REQUESTED {
+  color: var(--hue-red);
+}
+
+.worktree-sheet__reviewer-icon--DISMISSED {
+  color: var(--fg-muted);
+}
+
+.worktree-sheet__reviewers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: var(--text-sm);
+}
+
+.worktree-sheet__reviewer {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* The verdict in words. The glyph and its colour carry it too, but grey `circle-slash` for a
+   dismissed review says nothing on its own, and no tooltip can reach inside this card. */
+.worktree-sheet__reviewer-state {
+  color: var(--fg-muted);
+}

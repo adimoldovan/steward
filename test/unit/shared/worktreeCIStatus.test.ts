@@ -7,7 +7,9 @@ import {
   ciPollMapsEqual,
   ciViewCommand,
   classifyCIPoll,
+  countChecks,
   decodeCIStatusCheck,
+  decodeReviewRequest,
   dueItems,
   freshEntries,
   latestAttempts,
@@ -15,7 +17,9 @@ import {
   loginHosts,
   parseCIPoll,
   pullRequestApproval,
+  ciStatusOf,
   reduceCIStatus,
+  reviewersOf,
   shownPullRequest,
   viewerLoginFor,
   startTimestamp,
@@ -68,6 +72,112 @@ function view(overrides: Record<string, unknown> = {}): Record<string, unknown> 
 }
 
 const ok = (stdout: string) => ({ status: 0, stdout, stderr: '', timedOut: false })
+
+function tally(raws: readonly Record<string, unknown>[]) {
+  return countChecks(raws.map((raw) => decodeCIStatusCheck(raw)!))
+}
+
+describe('countChecks', () => {
+  it('splits the latest attempts into three disjoint buckets that sum to the total', () => {
+    const counts = tally([
+      run({ name: 'build' }),
+      run({ name: 'unit' }),
+      run({ name: 'lint', conclusion: 'FAILURE' }),
+      run({ name: 'e2e', status: 'IN_PROGRESS', conclusion: null }),
+    ])
+
+    expect(counts).toEqual({ passed: 2, running: 1, failed: 1, total: 4 })
+    expect(counts.passed + counts.running + counts.failed).toBe(counts.total)
+  })
+
+  it('counts only the surviving attempt of a superseded pair', () => {
+    const counts = tally([
+      run({ conclusion: 'CANCELLED', startedAt: '2026-09-01T10:00:00Z' }),
+      run({ startedAt: '2026-09-01T11:00:00Z' }),
+    ])
+
+    expect(counts).toEqual({ passed: 1, running: 0, failed: 0, total: 1 })
+  })
+
+  it('ignores everything that is not a GitHub Actions run', () => {
+    expect(tally([run({ __typename: 'StatusContext', conclusion: 'FAILURE' }), run({ workflowName: '' })])).toEqual({
+      passed: 0,
+      running: 0,
+      failed: 0,
+      total: 0,
+    })
+  })
+
+  // `reduceCIStatus` is now `ciStatusOf(countChecks(…))`, so comparing the two would compare an
+  // expression with itself. These are the literal answers the old `some(isFailure)` /
+  // `some(isRunning)` reduction gave for each mix.
+  it.each([
+    [[], null],
+    [[run()], 'passed'],
+    [[run({ conclusion: 'FAILURE' })], 'failed'],
+    [[run({ status: 'IN_PROGRESS', conclusion: null })], 'running'],
+    [[run({ name: 'a' }), run({ name: 'b', status: 'QUEUED', conclusion: null })], 'running'],
+    [[run({ name: 'a' }), run({ name: 'b', conclusion: 'FAILURE' }), run({ name: 'c', status: 'QUEUED', conclusion: null })], 'failed'],
+    [[run({ __typename: 'StatusContext' })], null],
+  ] as const)('reads %# as the dot it always was', (mix, expected) => {
+    expect(ciStatusOf(tally([...mix]))).toBe(expected)
+  })
+})
+
+describe('decodeReviewRequest', () => {
+  it('names a user by login and a team by slug', () => {
+    expect(decodeReviewRequest({ __typename: 'User', login: 'alice' })).toBe('alice')
+    expect(decodeReviewRequest({ __typename: 'Team', name: 'Core Team', slug: 'core' })).toBe('core')
+  })
+
+  it('falls back to a name when there is neither login nor slug, and drops what has none of the three', () => {
+    expect(decodeReviewRequest({ name: 'Core Team' })).toBe('Core Team')
+    expect(decodeReviewRequest({ login: '' })).toBeNull()
+    expect(decodeReviewRequest({ __typename: 'User' })).toBeNull()
+    expect(decodeReviewRequest('alice')).toBeNull()
+    expect(decodeReviewRequest(null)).toBeNull()
+  })
+})
+
+describe('reviewersOf', () => {
+  const review = (login: string, state: string, submittedAt: string): PullRequestReview => ({ author: { login }, state, submittedAt })
+
+  it('keeps each reviewer at their latest opinionated verdict', () => {
+    const poll = polled({
+      reviews: [
+        review('alice', 'CHANGES_REQUESTED', '2026-09-01T10:00:00Z'),
+        review('alice', 'APPROVED', '2026-09-02T10:00:00Z'),
+        review('bob', 'COMMENTED', '2026-09-03T10:00:00Z'),
+      ],
+    })
+
+    expect(reviewersOf(poll)).toEqual([{ login: 'alice', state: 'APPROVED' }])
+  })
+
+  it('appends whoever is still being waited on', () => {
+    const poll = polled({ reviews: [review('alice', 'APPROVED', '2026-09-01T10:00:00Z')], reviewRequests: ['bob', 'core'] })
+
+    expect(reviewersOf(poll)).toEqual([
+      { login: 'alice', state: 'APPROVED' },
+      { login: 'bob', state: 'PENDING' },
+      { login: 'core', state: 'PENDING' },
+    ])
+  })
+
+  // A re-request after a review puts the same login in both lists. The verdict is the more
+  // informative of the two, so the reviewer must not also appear as pending.
+  it('shows a re-requested reviewer once, at their verdict', () => {
+    const poll = polled({ reviews: [review('Alice', 'CHANGES_REQUESTED', '2026-09-01T10:00:00Z')], reviewRequests: ['alice'] })
+
+    expect(reviewersOf(poll)).toEqual([{ login: 'Alice', state: 'CHANGES_REQUESTED' }])
+  })
+
+  it('drops a ghost reviewer rather than naming an empty login', () => {
+    const poll = polled({ reviews: [{ author: null, state: 'APPROVED', submittedAt: '2026-09-01T10:00:00Z' }] })
+
+    expect(reviewersOf(poll)).toEqual([])
+  })
+})
 
 describe('reduceCIStatus — precedence', () => {
   it('is passed when every check succeeds', () => {
@@ -200,10 +310,21 @@ describe('reduceCIStatus — superseded attempts', () => {
 describe('parseCIPoll', () => {
   it('parses a gh pr view object', () => {
     const review = { author: { login: 'reviewer' }, state: 'APPROVED', submittedAt: '2026-09-01T11:00:00Z', body: '' }
-    expect(parseCIPoll(JSON.stringify(view({ reviews: [review] })))).toEqual({
-      pullRequest: { number: 12, title: 'Add the dot', url: 'https://github.com/o/r/pull/12', headRefName: 'feature/dot', state: 'OPEN', author: { login: 'author' } },
+    const raw = view({ reviews: [review], isDraft: true, reviewRequests: [{ __typename: 'User', login: 'pending' }] })
+    expect(parseCIPoll(JSON.stringify(raw))).toEqual({
+      pullRequest: {
+        number: 12,
+        title: 'Add the dot',
+        url: 'https://github.com/o/r/pull/12',
+        headRefName: 'feature/dot',
+        state: 'OPEN',
+        isDraft: true,
+        author: { login: 'author' },
+      },
       ciStatus: 'passed',
       reviews: [{ author: { login: 'reviewer' }, state: 'APPROVED', submittedAt: '2026-09-01T11:00:00Z' }],
+      reviewRequests: ['pending'],
+      checkCounts: { passed: 1, running: 0, failed: 0, total: 1 },
     })
   })
 
@@ -290,12 +411,14 @@ function review(login: string | null, state: string, submittedAt: string): PullR
   return { author: login === null ? null : { login }, state, submittedAt }
 }
 
-function polled(options: { author?: string | null; state?: WorktreePullRequestState; reviews?: PullRequestReview[] } = {}): WorktreeCIPoll {
+function polled(options: { author?: string | null; state?: WorktreePullRequestState; reviews?: PullRequestReview[]; reviewRequests?: string[] } = {}): WorktreeCIPoll {
   const author = options.author === undefined ? 'someone' : options.author
   return {
-    pullRequest: { number: 1, title: 't', url: 'u', headRefName: 'b', state: options.state ?? 'OPEN', author: author === null ? null : { login: author } },
+    pullRequest: { number: 1, title: 't', url: 'u', headRefName: 'b', state: options.state ?? 'OPEN', isDraft: false, author: author === null ? null : { login: author } },
     ciStatus: null,
     reviews: options.reviews ?? [],
+    reviewRequests: options.reviewRequests ?? [],
+    checkCounts: countChecks([]),
   }
 }
 
@@ -427,7 +550,7 @@ describe('pullRequestApproval — approval of my pull request', () => {
 describe('ciViewCommand', () => {
   it('reads one PR by number with the full field list, reviews and never latestReviews', () => {
     const command = ciViewCommand(123)
-    expect(command).toBe('gh pr view 123 --json number,title,url,headRefName,state,author,statusCheckRollup,reviews')
+    expect(command).toBe('gh pr view 123 --json number,title,url,headRefName,state,isDraft,author,statusCheckRollup,reviews,reviewRequests')
     expect(command.split('--json ')[1]!.split(',')).toContain('reviews')
     expect(command).not.toContain('latestReviews')
     expect(command).not.toContain('--repo')
@@ -447,7 +570,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
 }
 
 function pr(number: number, state: WorktreePullRequestState = 'OPEN'): WorktreePullRequest {
-  return { number, title: `PR ${number}`, url: `u${number}`, headRefName: 'b', state, author: null }
+  return { number, title: `PR ${number}`, url: `u${number}`, headRefName: 'b', state, isDraft: false, author: null }
 }
 
 describe('buildCIPollItems', () => {
@@ -532,7 +655,7 @@ function item(id: string): CIPollItem {
 }
 
 function pollWith(ciStatus: WorktreeCIStatus | null, state: WorktreePullRequestState = 'OPEN', title = 't'): WorktreeCIPoll {
-  return { pullRequest: { ...pr(1, state), title }, ciStatus, reviews: [] }
+  return { pullRequest: { ...pr(1, state), title }, ciStatus, reviews: [], reviewRequests: [], checkCounts: countChecks([]) }
 }
 
 describe('applyPoll', () => {
@@ -635,7 +758,7 @@ describe('viewerLoginFor', () => {
 
 describe('shownPullRequest', () => {
   const discovered = pr(1)
-  const poll = (pullRequest: WorktreePullRequest): WorktreeCIPoll => ({ pullRequest, ciStatus: null, reviews: [] })
+  const poll = (pullRequest: WorktreePullRequest): WorktreeCIPoll => ({ pullRequest, ciStatus: null, reviews: [], reviewRequests: [], checkCounts: countChecks([]) })
 
   it('prefers the poll over discovery', () => {
     const polledPR = { ...pr(1), title: 'renamed on GitHub' }

@@ -240,3 +240,83 @@ describe('sidebar.css workspace logo box', () => {
     expect(hidesBanner).toBe(false)
   })
 })
+
+/**
+ * The worktree hover sheet (g-106). Every class it puts in the markup needs a rule, and two of the
+ * rules are load-bearing rather than cosmetic.
+ */
+describe('sidebar.css worktree hover sheet', () => {
+  // Without it the pointer landing on the card leaves the row, which closes the card, which puts
+  // the pointer back on the row, which reopens it — a flicker with no natural end.
+  it('lets the pointer through the card', () => {
+    expect(ruleBlock('.worktree-sheet')).toContain('pointer-events: none')
+  })
+
+  // Positioned against a row's viewport rectangle, so it cannot be `absolute` to a scrolling column.
+  it('positions the card against the window', () => {
+    expect(ruleBlock('.worktree-sheet')).toContain('position: fixed')
+  })
+
+  // A tie is settled by DOM order, and the card is appended last — so at the row menu's own z-1000
+  // a 320px tooltip would paint over the menu it sits beside. It has to be strictly below. The row
+  // menu is `.file-tree-menu`, which is in another stylesheet: read from there, or the one pairing
+  // this rule exists for goes unpinned.
+  it('stacks below the row menu and the two prompts', () => {
+    const fileTreeCss = readFileSync(join(here, '..', '..', '..', 'src', 'renderer', 'fileTree.css'), 'utf8')
+    const zIndexIn = (source: string, selector: string): number => {
+      const rule = source.slice(source.indexOf(`${selector} {`))
+      const found = /z-index:\s*(\d+)/.exec(rule.slice(0, rule.indexOf('}')))
+      expect(found, `expected a z-index on ${selector}`).not.toBeNull()
+      return Number(found![1])
+    }
+    const own = zIndexIn(css, '.worktree-sheet')
+    expect(own, '.file-tree-menu').toBeLessThan(zIndexIn(fileTreeCss, '.file-tree-menu'))
+    expect(own, '.name-prompt').toBeLessThan(zIndexIn(css, '.name-prompt'))
+    expect(own, '.settings-prompt').toBeLessThan(zIndexIn(css, '.settings-prompt'))
+  })
+
+  // The card is closed from a `scroll` bound on `.sidebar`. Moving the overflow to `.sidebar-list`
+  // would leave that handler bound to an element that never scrolls, with nothing else to catch it.
+  it('keeps the scrollport on .sidebar, where the scroll-close is bound', () => {
+    expect(ruleBlock('.sidebar')).toContain('overflow-y: auto')
+  })
+
+  // `pointer-events: none` means nothing on the card can ever be scrolled, so a card taller than
+  // the window has to be clamped here rather than left to run off the bottom.
+  it('sizes the card and clamps it to the window', () => {
+    const block = ruleBlock('.worktree-sheet')
+    expect(block).toContain('width: 320px')
+    expect(block).toContain('max-height: calc(100vh - 16px)')
+    expect(block).toContain('overflow: hidden')
+  })
+
+  it.each([
+    '.worktree-sheet__name',
+    '.worktree-sheet__section',
+    '.worktree-sheet__label',
+    '.worktree-sheet__branch',
+    '.worktree-sheet__empty',
+    '.worktree-sheet__author',
+    '.worktree-sheet__pr-head',
+    '.worktree-sheet__pr-number',
+    '.worktree-sheet__pr-title',
+    '.worktree-sheet__badge',
+    '.worktree-sheet__checks',
+    '.worktree-sheet__reviewers',
+    '.worktree-sheet__reviewer',
+  ])('%s is styled', (selector) => {
+    expect(rulesFor(selector).length, `expected a CSS rule naming ${selector}`).toBeGreaterThan(0)
+  })
+
+  it.each(['open', 'merged', 'closed', 'draft'])('tints the %s badge', (state) => {
+    expect(rulesFor(`.worktree-sheet__badge--${state}`).length).toBeGreaterThan(0)
+  })
+
+  it.each(['passed', 'running', 'failed'])('tints the %s check icon', (status) => {
+    expect(rulesFor(`.worktree-sheet__check-icon--${status}`).length).toBeGreaterThan(0)
+  })
+
+  it.each(['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED', 'PENDING'])('tints the %s reviewer icon', (state) => {
+    expect(rulesFor(`.worktree-sheet__reviewer-icon--${state}`).length).toBeGreaterThan(0)
+  })
+})

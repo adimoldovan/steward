@@ -16,6 +16,7 @@ import {
   type RowMenuActions,
 } from './sidebarMenus.ts'
 import { groupHeaderRow, workspaceRow, worktreeRow } from './sidebarRows.ts'
+import { WorktreeHoverSheets, type WorktreeHoverRead } from './worktreeHoverSheet.ts'
 import { alertElement, type AlertSpec } from './viewerAlerts.ts'
 import { disposeRows, reconcileRows, type RowEntry } from './rowReconcile.ts'
 import { BranchStore } from './worktreeBranches.ts'
@@ -32,6 +33,8 @@ import { EMPTY_BRANCH_MAP, type BranchMap } from '../shared/worktreeBranches.ts'
 import type { AutoPullStatusMap } from '../shared/autoPull.ts'
 import {
   pullRequestApproval,
+  reviewersOf,
+  type WorktreeCIPoll,
   shownPullRequest,
   viewerLoginFor,
   type PullRequestApproval,
@@ -100,6 +103,8 @@ export class SidebarView implements View {
   private branches: BranchMap = EMPTY_BRANCH_MAP
   private readonly pullRequests = pullRequestStore()
   private readonly ciPolls = ciPollStore()
+  /** The worktree row's details card. Reads the maps above; asks `gh` for nothing of its own. */
+  private readonly hoverSheets = new WorktreeHoverSheets((id) => this.hoverRead(id))
   private readonly viewerLogins = viewerLoginStore()
   /** Worktrees whose Check PR State is in flight. */
   private recheckingIDs: ReadonlySet<string> = EMPTY_SET
@@ -159,6 +164,10 @@ export class SidebarView implements View {
   ) {
     this.listEl = h('div', {
       class: 'sidebar-list',
+      // Delegated rather than bound per row: the list outlives every row the reconcile replaces,
+      // so a card can never be stranded by the row under it being rebuilt away.
+      onMouseover: (event: Event) => this.onRowHover(event),
+      onMouseleave: () => this.hoverSheets.hide(),
       onDragstart: (event: Event) => this.onDragStart(event),
       onDragover: (event: Event) => this.onDragOver(event),
       onDrop: (event: Event) => this.onDrop(event),
@@ -183,7 +192,14 @@ export class SidebarView implements View {
       },
       h('i', { class: 'codicon codicon-list-filter' }),
     )
-    this.el = h('div', { class: 'sidebar' }, h('div', { class: 'sidebar-toolbar' }, this.filterButton), this.listEl)
+    // `.sidebar` is the scrollport, not `.sidebar-list`: the card is positioned against a row's
+    // viewport rectangle, so a scroll leaves it pointing at nothing.
+    this.el = h(
+      'div',
+      { class: 'sidebar', onScroll: () => this.hoverSheets.hide() },
+      h('div', { class: 'sidebar-toolbar' }, this.filterButton),
+      this.listEl,
+    )
     this.gitRepoIDs = gitRepos.ids
     this.disposers.push(
       window.stewardx.menu.on('menu:selectPrevious', () => this.step('previous')),
@@ -358,6 +374,7 @@ export class SidebarView implements View {
   }
 
   private select(id: string): void {
+    this.hoverSheets.hide()
     this.selection = id
     this.rebuild()
     this.onSelect(this.workspaces.find((workspace) => workspace.id === id) ?? null)
@@ -448,11 +465,10 @@ export class SidebarView implements View {
     approval: PullRequestApproval | null
     rechecking: boolean
   } {
-    const polls = this.ciPolls.value
-    const poll = Object.hasOwn(polls, workspace.id) ? polls[workspace.id]! : null
+    const poll = this.pollFor(workspace.id)
     const viewerLogin = viewerLoginFor(workspace, this.viewerLogins.value)
     return {
-      pullRequest: shownPullRequest(workspace.id, polls, this.pullRequests.value),
+      pullRequest: this.shownPullRequestFor(workspace.id),
       ciStatus: poll?.ciStatus ?? null,
       viewerLogin,
       approval: poll === null ? null : pullRequestApproval(poll, viewerLogin),
@@ -707,6 +723,9 @@ export class SidebarView implements View {
       (item) => this.buildRow(item),
     )
     this.renderFilterEmpty()
+    // After the reconcile, so an open card re-anchors onto the row this pass produced rather than
+    // onto the one it replaced. See `WorktreeHoverSheets.refresh`.
+    this.hoverSheets.refresh()
   }
 
   /**
@@ -758,6 +777,46 @@ export class SidebarView implements View {
    */
   private canDrag(): boolean {
     return this.canMutate && !this.showActiveOnly
+  }
+
+  /**
+   * Arms, re-aims or cancels the hover sheet. A `mouseover` anywhere but on a worktree row — the
+   * gaps between rows, a workspace row, a group header — closes it: only worktrees have one.
+   */
+  private onRowHover(event: Event): void {
+    const row = this.rowAt(event.target)
+    const item = row === null ? undefined : this.items[row.index]
+    if (item === undefined || item.kind !== 'worktree') {
+      this.hoverSheets.hide()
+      return
+    }
+    this.hoverSheets.enter(item.id)
+  }
+
+  /**
+   * What the hover sheet draws and the row it hangs off, read at the moment the card is drawn
+   * rather than when the pointer arrived.
+   *
+   * The row comes out of `this.rows`, which the reconcile keeps current, and never out of the
+   * element the pointer entered: a rebuild in between replaces that element, and a detached one
+   * measures as an all-zero rectangle. `null` for a worktree that has left the list meanwhile —
+   * archived, removed, folded away or filtered out — which closes the card.
+   */
+  private hoverRead(id: string): WorktreeHoverRead | null {
+    const workspace = this.workspaces.find((candidate) => candidate.id === id)
+    const anchor = this.rows.get(id)?.view.el
+    if (workspace === undefined || anchor === undefined) return null
+    const poll = this.pollFor(id)
+    return {
+      anchor,
+      details: {
+        name: workspace.name,
+        branch: this.branches[id] ?? null,
+        pullRequest: this.shownPullRequestFor(id),
+        checkCounts: poll?.checkCounts ?? null,
+        reviewers: poll === null ? [] : reviewersOf(poll),
+      },
+    }
   }
 
   /** The row element under `target`, and its index into `items` — which is also its DOM position. */
@@ -873,6 +932,9 @@ export class SidebarView implements View {
     const workspace = this.workspaces.find((candidate) => candidate.id === id)
     if (workspace === undefined) return
     this.closeCurrentOverlay()
+    // A right-click does not move the pointer off the row, so nothing else would take the card
+    // away — and it is 320px wide, drawn beside the row the menu opens on.
+    this.hoverSheets.hide()
     const isRoot = rootWorkspaces(this.workspaces).some((root) => root.id === id)
     const isGitRepo = this.gitRepoIDs.has(id)
     const isRunning = this.runningWorkspaceIDs.has(id)
@@ -955,6 +1017,11 @@ export class SidebarView implements View {
 
   private shownPullRequestFor(id: string): WorktreePullRequest | null {
     return shownPullRequest(id, this.ciPolls.value, this.pullRequests.value)
+  }
+
+  private pollFor(id: string): WorktreeCIPoll | null {
+    const polls = this.ciPolls.value
+    return Object.hasOwn(polls, id) ? polls[id]! : null
   }
 
   private async checkPullRequestState(id: string): Promise<void> {
@@ -1114,6 +1181,7 @@ export class SidebarView implements View {
     this.dirtyArchiveAlertEl = null
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
+    this.hoverSheets.dispose()
     this.branchStore.dispose()
     this.pullRequests.dispose()
     this.ciPolls.dispose()

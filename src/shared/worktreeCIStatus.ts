@@ -34,6 +34,18 @@ export interface WorktreeCIPoll {
   readonly pullRequest: WorktreePullRequest
   readonly ciStatus: WorktreeCIStatus | null
   readonly reviews: readonly PullRequestReview[]
+  /** Reviewers asked but yet to answer, by display name. A team is its slug, not its members. */
+  readonly reviewRequests: readonly string[]
+  /**
+   * The tally behind `ciStatus`, for the worktree hover sheet. Same fold, so the two agree.
+   *
+   * It is finer-grained than `ciStatus`, and `ciPollMapsEqual` compares whole polls — so a tick
+   * where one more check of a still-running run finished now publishes where it used to be
+   * suppressed. That costs one IPC payload and one sidebar reconcile per such tick — a no-op for
+   * the rows, whose keys do not move, plus a redraw of the hover card when one is open. That is
+   * the price of the card being current while it is up.
+   */
+  readonly checkCounts: CheckCounts
 }
 
 /** `id -> poll`. A plain object so it crosses IPC unchanged. */
@@ -41,12 +53,25 @@ export type CIPollMap = Readonly<Record<string, WorktreeCIPoll>>
 
 export type PullRequestApproval = 'byViewer' | 'ofViewersPullRequest'
 
+/** A verdict someone has given, or `PENDING` for a reviewer still being waited on. */
+export type ReviewerState = 'APPROVED' | 'CHANGES_REQUESTED' | 'DISMISSED' | 'PENDING'
+
+export interface PullRequestReviewer {
+  readonly login: string
+  readonly state: ReviewerState
+}
+
 /**
  * `reviews`, never `latestReviews`: on a fork PR GitHub's `latestReviews` silently omits a genuine
  * approval. Not `reviewDecision` either — it is null unless the repo requires reviews. `title` and
  * `author` are re-requested because the poll's PR replaces the discovered one.
+ *
+ * Adding a field here is not free: `gh` exits non-zero on a `--json` field it does not know, and
+ * `classifyCIPoll` reads any non-zero exit as `null` — so one unknown name takes every CI dot and
+ * every discovered PR off the sidebar, on this Mac and inside whatever VM a remote workspace runs.
+ * Only fields old enough to predate any `gh` still in use belong here.
  */
-export const CI_VIEW_JSON_FIELDS = 'number,title,url,headRefName,state,author,statusCheckRollup,reviews'
+export const CI_VIEW_JSON_FIELDS = 'number,title,url,headRefName,state,isDraft,author,statusCheckRollup,reviews,reviewRequests'
 
 /**
  * By number, never a list: `gh pr list --json statusCheckRollup` 504s on a large repo, and a 504
@@ -90,6 +115,21 @@ export function decodePullRequestReview(raw: unknown): PullRequestReview | null 
     return null
   }
   return { author, state: value.state, submittedAt: value.submittedAt }
+}
+
+/**
+ * One `reviewRequests` element's display name. `gh` emits a user as `{login}` and a team as
+ * `{name, slug}`, so both shapes are read here rather than fanning a team out to its members — a
+ * membership lookup is a second API call for a line of text.
+ */
+export function decodeReviewRequest(raw: unknown): string | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const value = raw as Record<string, unknown>
+  for (const key of ['login', 'slug', 'name']) {
+    const candidate = value[key]
+    if (typeof candidate === 'string' && candidate !== '') return candidate
+  }
+  return null
 }
 
 /** `gh` fills `workflowName` only for Actions check runs. Legacy statuses and other apps' runs are ignored. */
@@ -177,13 +217,40 @@ export function latestAttempts(checks: readonly CIStatusCheck[]): CIStatusCheck[
   return [...unkeyed, ...[...latest.values()].flatMap((byWorkflow) => [...byWorkflow.values()])]
 }
 
-/** Failure beats running beats passed: a failure shows at once, without waiting on slow jobs. */
-export function reduceCIStatus(checks: readonly CIStatusCheck[]): WorktreeCIStatus | null {
+export interface CheckCounts {
+  readonly passed: number
+  readonly running: number
+  readonly failed: number
+  readonly total: number
+}
+
+/**
+ * The latest attempt of every Actions check, tallied. `isFailure` and `isRunning` split on
+ * `status === 'COMPLETED'`, so the three buckets are disjoint and sum to `total`.
+ */
+export function countChecks(checks: readonly CIStatusCheck[]): CheckCounts {
   const actions = latestAttempts(checks.filter(isGitHubActions))
-  if (actions.length === 0) return null
-  if (actions.some(isFailure)) return 'failed'
-  if (actions.some(isRunning)) return 'running'
-  return 'passed'
+  let passed = 0
+  let running = 0
+  let failed = 0
+  for (const check of actions) {
+    if (isFailure(check)) failed += 1
+    else if (isRunning(check)) running += 1
+    else passed += 1
+  }
+  return { passed, running, failed, total: actions.length }
+}
+
+/** Failure beats running beats passed: a failure shows at once, without waiting on slow jobs. */
+export function ciStatusOf(counts: CheckCounts): WorktreeCIStatus | null {
+  if (counts.total === 0) return null
+  if (counts.failed > 0) return 'failed'
+  return counts.running > 0 ? 'running' : 'passed'
+}
+
+/** The row's dot. Over `countChecks`, so the dot and the hover sheet's tally cannot disagree. */
+export function reduceCIStatus(checks: readonly CIStatusCheck[]): WorktreeCIStatus | null {
+  return ciStatusOf(countChecks(checks))
 }
 
 /** `null` when stdout is not a JSON object, raw or sliced, its PR half does not decode, or a list field is not a list. */
@@ -196,11 +263,15 @@ export function parseCIPoll(stdout: string): WorktreeCIPoll | null {
   // bad read would take a red dot off the row. An absent `reviews` is only no approval.
   if (!Array.isArray(raw.statusCheckRollup)) return null
   if (raw.reviews !== undefined && raw.reviews !== null && !Array.isArray(raw.reviews)) return null
+  if (raw.reviewRequests !== undefined && raw.reviewRequests !== null && !Array.isArray(raw.reviewRequests)) return null
   const checks = decodeListLenient(raw.statusCheckRollup, decodeCIStatusCheck).values
   const reviews = Array.isArray(raw.reviews) ? decodeListLenient(raw.reviews, decodePullRequestReview).values : []
-  // A merged or closed PR's rollup is not reduced: its badge speaks instead of a dot.
-  const ciStatus = pullRequest.state === 'OPEN' ? reduceCIStatus(checks) : null
-  return { pullRequest, ciStatus, reviews }
+  const reviewRequests = Array.isArray(raw.reviewRequests) ? decodeListLenient(raw.reviewRequests, decodeReviewRequest).values : []
+  // A merged or closed PR's rollup is not reduced: its badge speaks instead of a dot. The tally is
+  // computed either way — the hover sheet shows what a settled PR's checks did.
+  const checkCounts = countChecks(checks)
+  const ciStatus = pullRequest.state === 'OPEN' ? ciStatusOf(checkCounts) : null
+  return { pullRequest, ciStatus, reviews, reviewRequests, checkCounts }
 }
 
 /** One `null` for every failure: launch, timeout, non-zero exit, unparseable output. */
@@ -209,7 +280,17 @@ export function classifyCIPoll(result: GhCliOutcome): WorktreeCIPoll | null {
   return parseCIPoll(result.stdout)
 }
 
-const OPINIONATED: ReadonlySet<string> = new Set(['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'])
+/**
+ * Typed as `ReviewerState`, not as bare strings, and that is load-bearing: `reviewersOf` below
+ * reads a verdict straight out of here into a `ReviewerState`. Adding a state to this list is a
+ * compile error until `ReviewerState` carries it, and carrying it there fails the exhaustive icon
+ * and label records in `renderer/worktreeHoverSheet.ts` — so a verdict added *here* cannot reach
+ * the card as an undefined glyph and an undefined tooltip.
+ *
+ * It does not run the other way: a state added to `ReviewerState` and not to this set is simply
+ * never a verdict, which is `PENDING`'s case by design.
+ */
+const OPINIONATED: ReadonlySet<string> = new Set<ReviewerState>(['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'])
 
 /** Each reviewer's latest opinionated verdict, keyed by lower-cased login. A later comment undoes nothing. */
 function latestVerdicts(reviews: readonly PullRequestReview[]): Map<string, PullRequestReview> {
@@ -221,6 +302,31 @@ function latestVerdicts(reviews: readonly PullRequestReview[]): Map<string, Pull
     if (seen === undefined || review.submittedAt > seen.submittedAt) latest.set(login, review)
   }
   return latest
+}
+
+/**
+ * Everyone with an opinion on the PR, each at their latest verdict, then everyone still being
+ * waited on. Derived rather than stored: `reviews` already crosses IPC for the approval badge, and
+ * a second copy of it on the poll is one more thing to keep in step.
+ *
+ * GitHub drops a review request once that reviewer answers, but re-requesting after a review puts
+ * the same login in both lists — the verdict is the more informative of the two, so it wins.
+ */
+export function reviewersOf(poll: WorktreeCIPoll): PullRequestReviewer[] {
+  const reviewers: PullRequestReviewer[] = []
+  const seen = new Set<string>()
+  for (const review of latestVerdicts(poll.reviews).values()) {
+    if (review.author === null) continue
+    seen.add(review.author.login.toLowerCase())
+    reviewers.push({ login: review.author.login, state: review.state as ReviewerState })
+  }
+  for (const name of poll.reviewRequests) {
+    const key = name.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    reviewers.push({ login: name, state: 'PENDING' })
+  }
+  return reviewers
 }
 
 /**

@@ -3,7 +3,7 @@ import { GitRepoIDStore } from '../../../src/renderer/gitRepoIDs.ts'
 import { SidebarView } from '../../../src/renderer/sidebar.ts'
 import type { StewardXApi } from '../../../src/preload/preload.ts'
 import type { BranchMap } from '../../../src/shared/worktreeBranches.ts'
-import type { CIPollMap, ViewerLoginMap } from '../../../src/shared/worktreeCIStatus.ts'
+import { countChecks, type CIPollMap, type ViewerLoginMap } from '../../../src/shared/worktreeCIStatus.ts'
 import type { PullRequestMap, WorktreePullRequest } from '../../../src/shared/worktreePullRequest.ts'
 import type { Mutation, MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
@@ -1444,7 +1444,7 @@ describe('the worktree row PR items', () => {
   ]
 
   function pullRequest(overrides: Partial<WorktreePullRequest> = {}): WorktreePullRequest {
-    return { number: 42, title: 't', url: 'https://github.com/o/steward/pull/42', headRefName: 'fix', state: 'OPEN', author: null, ...overrides }
+    return { number: 42, title: 't', url: 'https://github.com/o/steward/pull/42', headRefName: 'fix', state: 'OPEN', isDraft: false, author: null, ...overrides }
   }
 
   it('offers the PR links ahead of Open on GitHub, and Check PR State in its own section, when both apply', async () => {
@@ -1505,7 +1505,7 @@ describe('the worktree row PR items', () => {
   it('names the polled PR number over the discovered one', async () => {
     const sidebar = await sidebarFor(fixture, [], {}, {
       pullRequests: { a1: pullRequest() },
-      ciPolls: { a1: { pullRequest: pullRequest({ number: 43, url: 'https://github.com/o/steward/pull/43' }), ciStatus: null, reviews: [] } },
+      ciPolls: { a1: { pullRequest: pullRequest({ number: 43, url: 'https://github.com/o/steward/pull/43' }), ciStatus: null, reviews: [], reviewRequests: [], checkCounts: countChecks([]) } },
     })
 
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
@@ -1527,7 +1527,7 @@ describe('the worktree row PR items', () => {
   it('copies the markdown link of the PR the row shows', async () => {
     const sidebar = await sidebarFor(fixture, [], {}, {
       pullRequests: { a1: pullRequest() },
-      ciPolls: { a1: { pullRequest: pullRequest({ number: 43, url: 'https://github.com/upstream/steward/pull/43' }), ciStatus: null, reviews: [] } },
+      ciPolls: { a1: { pullRequest: pullRequest({ number: 43, url: 'https://github.com/upstream/steward/pull/43' }), ciStatus: null, reviews: [], reviewRequests: [], checkCounts: countChecks([]) } },
     })
 
     rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)

@@ -35,7 +35,7 @@ const w1 = workspace({ id: 'w1', parentID: 'repo' })
 const w2 = workspace({ id: 'w2', parentID: 'repo' })
 
 function pr(number: number, title = `PR ${number}`): WorktreePullRequest {
-  return { number, title, url: `https://github.com/o/r/pull/${number}`, headRefName: 'b', state: 'OPEN', author: null }
+  return { number, title, url: `https://github.com/o/r/pull/${number}`, headRefName: 'b', state: 'OPEN', isDraft: false, author: null }
 }
 
 const found = (pullRequest: WorktreePullRequest): PullRequestRead => ({ type: 'found', pullRequest })
@@ -115,7 +115,7 @@ describe('WorktreePullRequestDetector.refresh — the tri-state', () => {
 
 describe('WorktreePullRequestDetector.refresh — the all-fail floor', () => {
   it('keeps the PR when every element of a non-empty array fails to decode, and clears it on []', async () => {
-    let stdout = JSON.stringify([{ number: 1, title: 't', url: 'u', headRefName: 'b', state: 'OPEN', author: null }])
+    let stdout = JSON.stringify([{ number: 1, title: 't', url: 'u', headRefName: 'b', state: 'OPEN', isDraft: false, author: null }])
     const clock = { now: 0 }
     const detector = new WorktreePullRequestDetector(
       HOME,
@@ -447,7 +447,7 @@ describe('readWorktreePullRequest', () => {
     const result = readWorktreePullRequest({ id: 'w1', branch: 'feature/x', path: CWD, remoteCommand: null, gh: 'ghe' }, { spawn })
     await until(() => children.length === 1)
 
-    expect(calls[0]!.args[3]).toBe("ghe pr list --state all --head 'feature/x' --json number,title,url,headRefName,state,author --limit 100")
+    expect(calls[0]!.args[3]).toBe("ghe pr list --state all --head 'feature/x' --json number,title,url,headRefName,state,isDraft,author --limit 100")
     expect(calls[0]!.cwd).toBe(CWD)
     children[0]!.stdout.emit('data', Buffer.from('[]'))
     children[0]!.emit('close', 0)

@@ -474,6 +474,7 @@ describe('worktreeRow — the pull request', () => {
       url: 'https://github.com/o/steward/pull/42',
       headRefName: 'fix-thing',
       state: 'OPEN',
+      isDraft: false,
       author: { login: 'alice' },
       ...overrides,
     }

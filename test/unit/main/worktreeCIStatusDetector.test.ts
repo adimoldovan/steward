@@ -16,7 +16,7 @@ import {
 import { wirePullRequestDetector, WorktreePullRequestDetector } from '../../../src/main/worktreePullRequestDetector.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { BranchRead } from '../../../src/shared/worktreeBranches.ts'
-import { loginHostKey, parseCIPoll, type CIPollItem, type CIPollMap, type LoginHost, type WorktreeCIPoll, type WorktreeCIStatus } from '../../../src/shared/worktreeCIStatus.ts'
+import { countChecks, loginHostKey, parseCIPoll, type CIPollItem, type CIPollMap, type LoginHost, type WorktreeCIPoll, type WorktreeCIStatus } from '../../../src/shared/worktreeCIStatus.ts'
 import type { PullRequestMap, PullRequestRead, WorktreePullRequest, WorktreePullRequestState } from '../../../src/shared/worktreePullRequest.ts'
 import { until } from '../helpers/wait.ts'
 
@@ -40,12 +40,18 @@ describe('readCIPoll', () => {
     const result = readCIPoll({ id: 'w1', number: 42, path: CWD, remoteCommand: null, gh: 'ghe' }, { spawn })
     await until(() => children.length === 1)
 
-    expect(calls[0]!.args[3]).toBe('ghe pr view 42 --json number,title,url,headRefName,state,author,statusCheckRollup,reviews')
+    expect(calls[0]!.args[3]).toBe('ghe pr view 42 --json number,title,url,headRefName,state,isDraft,author,statusCheckRollup,reviews,reviewRequests')
     expect(calls[0]!.cwd).toBe(CWD)
     const view = { number: 42, title: 't', url: 'u', headRefName: 'b', state: 'OPEN', author: null, statusCheckRollup: [], reviews: [] }
     children[0]!.stdout.emit('data', Buffer.from(JSON.stringify(view)))
     children[0]!.emit('close', 0)
-    expect(await result).toEqual({ pullRequest: { number: 42, title: 't', url: 'u', headRefName: 'b', state: 'OPEN', author: null }, ciStatus: null, reviews: [] })
+    expect(await result).toEqual({
+      pullRequest: { number: 42, title: 't', url: 'u', headRefName: 'b', state: 'OPEN', isDraft: false, author: null },
+      ciStatus: null,
+      reviews: [],
+      reviewRequests: [],
+      checkCounts: NO_CHECKS,
+    })
   })
 
   it('prefixes the line for a remote worktree, and reads a failed exit as null', async () => {
@@ -90,18 +96,20 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
   }
 }
 
+const NO_CHECKS = countChecks([])
+
 const repo = workspace({ id: 'repo', parentID: null })
 const w1 = workspace({ id: 'w1' })
 const w2 = workspace({ id: 'w2' })
 
 function pr(number: number, state: WorktreePullRequestState = 'OPEN'): WorktreePullRequest {
-  return { number, title: `PR ${number}`, url: `https://github.com/o/r/pull/${number}`, headRefName: 'b', state, author: null }
+  return { number, title: `PR ${number}`, url: `https://github.com/o/r/pull/${number}`, headRefName: 'b', state, isDraft: false, author: null }
 }
 
 const OPEN: PullRequestMap = { w1: pr(1), w2: pr(2) }
 
 function poll(ciStatus: WorktreeCIStatus | null, title = 't', state: WorktreePullRequestState = 'OPEN'): WorktreeCIPoll {
-  return { pullRequest: { ...pr(1, state), title }, ciStatus, reviews: [] }
+  return { pullRequest: { ...pr(1, state), title }, ciStatus, reviews: [], reviewRequests: [], checkCounts: NO_CHECKS }
 }
 
 async function flush(): Promise<void> {
