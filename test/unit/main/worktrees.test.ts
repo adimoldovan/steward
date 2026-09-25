@@ -130,7 +130,7 @@ function unsaved(): UnsavedDeps {
 }
 
 function fakeSessions(): SessionManager {
-  return { evictWorkspace: () => {}, write: () => {} } as unknown as SessionManager
+  return { evictWorkspace: () => {}, forgetSeed: () => {}, seed: () => {} } as unknown as SessionManager
 }
 
 describe('composeRemoteBridgeRefusal', () => {
@@ -654,7 +654,12 @@ describe('the archive, delete and dismiss channels', () => {
     await writeWorkspaces(fixture())
     gitFns.hasUncommittedChanges.mockResolvedValue(false)
     const evicted: string[] = []
-    const sessions = { evictWorkspace: (id: string) => evicted.push(id), write: () => {} } as unknown as SessionManager
+    const forgotten: string[] = []
+    const sessions = {
+      evictWorkspace: (id: string) => evicted.push(id),
+      forgetSeed: (id: string) => forgotten.push(id),
+      seed: () => {},
+    } as unknown as SessionManager
 
     registerWorktreeHandlers(sessions, async () => {}, () => {}, unsaved)
     const refusal = await handlers.get('worktrees:archive')!({}, 'child', false)
@@ -665,6 +670,8 @@ describe('the archive, delete and dismiss channels', () => {
     }
     expect(typeof written.workspaces.find((w) => w.id === 'child')?.archivedAt).toBe('number')
     expect(evicted).toEqual(['child'])
+    // A prompt seeded into it and never delivered must not come back with an unarchive.
+    expect(forgotten).toEqual(['child'])
   })
 
   // The confirmation's Archive button asks for the same archive, past the check that stopped

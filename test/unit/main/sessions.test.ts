@@ -1030,3 +1030,114 @@ describe('activity hooks', () => {
     expect(output).toEqual(['a', 'a'])
   })
 })
+
+describe('seeding a prompt', () => {
+  const READY = '\u001b[?2004h\u001b[?1000h'
+  const pasted = (text: string): string => `\u001b[200~${text}\u001b[201~`
+
+  it('holds a prompt seeded before the session opens until the Claude TUI is up', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.seed('a', 'fix the bug\nand test it\n')
+    manager.open(workspace(), [])
+    const claude = claudePty(recorded)
+
+    claude.emit('% ')
+    claude.emit('\u001b[?2004h')
+    expect(claude.writes).toEqual(['claude\n'])
+
+    claude.emit('\u001b[?10')
+    claude.emit('02h')
+    expect(claude.writes).toEqual(['claude\n', pasted('fix the bug\nand test it')])
+    claude.emit(READY)
+    expect(claude.writes).toHaveLength(2)
+  })
+
+  it('waits for bracketed paste that a program turned off and on again', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    const claude = claudePty(recorded)
+    claude.emit(`% ${READY}\u001b[?2004l`)
+
+    manager.seed('a', 'hello')
+    expect(claude.writes).toEqual(['claude\n'])
+    claude.emit('\u001b[?2004h')
+    expect(claude.writes).toEqual(['claude\n', pasted('hello')])
+  })
+
+  it('delivers at once into a TUI that is already up, and to the claude pane only', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    shellPty(recorded).emit(READY)
+    claudePty(recorded).emit(`% ${READY}`)
+
+    manager.seed('a', 'hello')
+
+    expect(claudePty(recorded).writes).toEqual(['claude\n', pasted('hello')])
+    expect(shellPty(recorded).writes).toEqual([])
+  })
+
+  it('delivers to the pane a restart spawns, not to the one it killed', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.seed('a', 'hello')
+    manager.open(workspace(), [])
+    claudePty(recorded).emit('% ')
+
+    manager.restart(sessionKey('a', 'claude'))
+    const restarted = recorded.ptys[2]
+    restarted?.emit('% ')
+    restarted?.emit('\u001b')
+    restarted?.emit(READY.slice(1))
+
+    expect(claudePty(recorded).writes).toEqual(['claude\n'])
+    expect(restarted?.writes).toEqual(['claude\n', pasted('hello')])
+  })
+
+  it('keeps the prompt across an eviction, and drops it when told to forget', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.seed('a', 'hello')
+    manager.open(workspace(), [])
+    manager.evictWorkspace('a')
+    manager.open(workspace(), [])
+    recorded.ptys[2]?.emit(`% ${READY}`)
+    expect(recorded.ptys[2]?.writes).toEqual(['claude\n', pasted('hello')])
+
+    manager.seed('a', 'again')
+    manager.forgetSeed('a')
+    manager.evictWorkspace('a')
+    manager.open(workspace(), [])
+    recorded.ptys[4]?.emit(`% ${READY}`)
+    expect(recorded.ptys[4]?.writes).toEqual(['claude\n'])
+  })
+
+  it('does not deliver once mouse tracking is off again', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    claudePty(recorded).emit(`% ${READY}\u001b[?1000l`)
+    manager.seed('a', 'hello')
+    expect(claudePty(recorded).writes).toEqual(['claude\n'])
+  })
+
+  it('strips the control characters that could end the paste early', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    claudePty(recorded).emit(`% ${READY}`)
+    manager.seed('a', 'one\r\ntwo\u001b[201~\r\tthree\r\n')
+    expect(claudePty(recorded).writes).toEqual(['claude\n', pasted('one\ntwo[201~\n\tthree')])
+  })
+
+  it('ignores a prompt with nothing in it', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.seed('a', ' \n')
+    manager.open(workspace(), [])
+    claudePty(recorded).emit(`% ${READY}`)
+    expect(claudePty(recorded).writes).toEqual(['claude\n'])
+  })
+})

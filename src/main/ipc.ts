@@ -415,6 +415,7 @@ export function registerHandlers(
   function evictRemoved(ids: readonly string[]): void {
     for (const id of ids) {
       sessions.evictWorkspace(id)
+      sessions.forgetSeed(id)
       evictWorktreeState(id)
       removeSpace(id)
       broadcast('workspaces:evicted', id)

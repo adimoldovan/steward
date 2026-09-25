@@ -513,6 +513,8 @@ describe('workspaces:remove', () => {
 
   it('removes the whole cascade on Remove, and tells the renderer to drop its buffers', async () => {
     await writeFamily()
+    const { SessionManager } = await import('../../../src/main/sessions.ts')
+    const forgetSeed = vi.spyOn(SessionManager.prototype, 'forgetSeed')
     const open = fakeWindow()
     windows.push(open)
     dialog.showMessageBox.mockResolvedValue({ response: 0 })
@@ -524,6 +526,7 @@ describe('workspaces:remove', () => {
       ['workspaces:evicted', 'a'],
       ['workspaces:evicted', 'a1'],
     ])
+    expect(forgetSeed.mock.calls).toEqual([['a'], ['a1']])
   })
 
   // The failure the two-channel version had: a worktree created while the prompt was open joined the

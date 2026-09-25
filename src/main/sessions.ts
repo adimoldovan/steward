@@ -25,6 +25,11 @@ import { MODE_RESET } from './terminalModes.ts'
 
 const PANES: readonly PaneKind[] = ['claude', 'shell']
 const BEL = '\u0007'
+const PRIVATE_MODE = /\u001b\[\?([\d;]+)([hl])/g
+/** An escape a chunk ended in the middle of, which the next chunk may complete into a `PRIVATE_MODE`. */
+const PARTIAL_PRIVATE_MODE = /^\u001b(\[(\?[\d;]*)?)?$/
+const BRACKETED_PASTE = 2004
+const MOUSE_TRACKING = [1000, 1002, 1003]
 
 /**
  * A background-spawned session is never resized until someone looks at it, so a degenerate size
@@ -105,6 +110,9 @@ interface Pane {
   /** Bumped on every spawn, so a late exit from a killed pty can't clobber its replacement. */
   generation: number
   sawOutput: boolean
+  /** The DEC private modes the running program has turned on, which is how a seed knows the TUI is up. */
+  readonly modes: Set<number>
+  carry: string
 }
 
 interface Session {
@@ -116,7 +124,28 @@ interface Session {
 }
 
 function newPane(): Pane {
-  return { buffer: new OutputBuffer(), pty: null, generation: 0, sawOutput: false }
+  return { buffer: new OutputBuffer(), pty: null, generation: 0, sawOutput: false, modes: new Set(), carry: '' }
+}
+
+function trackModes(pane: Pane, data: string): void {
+  const text = pane.carry + data
+  for (const [, params = '', action] of text.matchAll(PRIVATE_MODE)) {
+    for (const mode of params.split(';')) {
+      if (action === 'h') pane.modes.add(Number(mode))
+      else pane.modes.delete(Number(mode))
+    }
+  }
+  const tail = text.slice(text.lastIndexOf('\u001b'))
+  pane.carry = PARTIAL_PRIVATE_MODE.test(tail) ? tail : ''
+}
+
+/**
+ * Claude Code's main TUI turns on mouse tracking and bracketed paste together. Its trust dialog
+ * turns on bracketed paste only, and a login shell never turns on mouse tracking, so a seed waits
+ * through both rather than being typed into either.
+ */
+function isTUIReady(pane: Pane): boolean {
+  return pane.modes.has(BRACKETED_PASTE) && MOUSE_TRACKING.some((mode) => pane.modes.has(mode))
 }
 
 /** Both lists are duplicate-free, so equal length plus containment means equal sets. */
@@ -138,6 +167,8 @@ function isDimension(value: number): boolean {
 export class SessionManager {
   private readonly sessions = new Map<string, Session>()
   private readonly attention = new Set<string>()
+  /** Prompts waiting for their workspace's Claude TUI, keyed by workspace id — see `seed`. */
+  private readonly seeds = new Map<string, string>()
   /**
    * Keys some view is currently showing. Output for anything else stays in its buffer: with N warm
    * workspaces and two mounted panes, forwarding all of it would serialize 2N−2 streams across the
@@ -241,6 +272,30 @@ export class SessionManager {
   write(key: SessionKey, data: string): void {
     if (typeof data !== 'string') return
     this.pane(key)?.pty?.write(data)
+  }
+
+  /**
+   * Pre-types `text`, unsubmitted, into the workspace's Claude pane once its TUI is up. A new
+   * worktree has no session yet — it opens when the renderer selects it — so the text waits here,
+   * and a restart or an `evictWorkspace` before delivery delivers it to the next pane — a settings
+   * change evicts and respawns. Only `forgetSeed` drops it. It goes in as a bracketed paste, so the
+   * prompt's own newlines insert rather than submit, and its control characters are stripped so it
+   * cannot end that paste early and type keys of its own.
+   */
+  seed(workspaceID: string, text: string): void {
+    const cleaned = text
+      .replace(/\r\n?/g, '\n')
+      .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
+      .replace(/\n+$/, '')
+    if (cleaned.trim() === '') return
+    this.seeds.set(workspaceID, cleaned)
+    const pane = this.sessions.get(workspaceID)?.panes.claude
+    if (pane !== undefined) this.deliverSeed(workspaceID, pane)
+  }
+
+  /** For a workspace that has left the sidebar, archived or removed, whose prompt must not come back with it. */
+  forgetSeed(workspaceID: string): void {
+    this.seeds.delete(workspaceID)
   }
 
   /** For payloads that are bytes rather than text — xterm's X10 mouse reports. */
@@ -361,11 +416,20 @@ export class SessionManager {
     if (this.attached.has(key)) this.dataListener?.(key, text)
   }
 
+  private deliverSeed(workspaceID: string, pane: Pane): void {
+    const text = this.seeds.get(workspaceID)
+    if (text === undefined || pane.pty === null || !isTUIReady(pane)) return
+    this.seeds.delete(workspaceID)
+    pane.pty.write(`\u001b[200~${text}\u001b[201~`)
+  }
+
   private spawnPane(session: Session, kind: PaneKind): void {
     if (this.drained) return
     const pane = session.panes[kind]
     const generation = ++pane.generation
     pane.sawOutput = false
+    pane.modes.clear()
+    pane.carry = ''
     const key = sessionKey(session.workspace.id, kind)
 
     if (!isDirectory(session.cwd)) {
@@ -408,11 +472,16 @@ export class SessionManager {
       this.outputListener?.(session.workspace.id)
       if (exited) return
       if (kind === 'claude' && data.includes(BEL)) this.flagAttention(session.workspace.id)
-      if (pane.sawOutput) return
-      // No "process launched" callback exists, so first output stands in for "the shell can take
-      // input"; writing earlier races shell startup.
-      pane.sawOutput = true
-      if (command !== null) pty.write(`${command}\n`)
+      if (!pane.sawOutput) {
+        // No "process launched" callback exists, so first output stands in for "the shell can take
+        // input"; writing earlier races shell startup.
+        pane.sawOutput = true
+        if (command !== null) pty.write(`${command}\n`)
+      }
+      if (kind === 'claude') {
+        trackModes(pane, data)
+        this.deliverSeed(session.workspace.id, pane)
+      }
     })
 
     pty.onExit(({ exitCode }) => {
