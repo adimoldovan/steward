@@ -174,6 +174,8 @@ export interface FileViewerOptions {
   }
   /** The browser views' guest. Defaults to a `<webview>`; a test injects one it can watch. */
   readonly createGuest?: (events: GuestEvents) => BrowserGuest
+  /** Selects `path` in the file tree, which this view does not own. */
+  readonly revealInFileBrowser?: (path: string) => void
 }
 
 /**
@@ -316,6 +318,7 @@ export class FileViewerView implements View {
       // A diff tab's url is its `stewardx-diff:` key, not a path — resolve it to the real file
       // path first, the same way `absolutePathFor` already does for closing a renamed tab.
       onCopyPath: (url) => this.copyToClipboard(this.absolutePathFor(url) ?? url),
+      onRevealInFileBrowser: (url) => options.revealInFileBrowser?.(this.absolutePathFor(url) ?? url),
       copyToClipboard: (text) => this.copyToClipboard(text),
     })
     this.browserChip.addEventListener('click', () => this.showSpecial('browser'))

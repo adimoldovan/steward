@@ -1,6 +1,6 @@
 import { copyToClipboard } from './clipboard.ts'
 import { h, type View } from './dom.ts'
-import { compareEntries } from '../shared/fileTree.ts'
+import { ancestorsToReveal, compareEntries } from '../shared/fileTree.ts'
 import { copyText, displayName, isWithin, parentOf } from '../shared/filePath.ts'
 import { nameValidationError } from '../shared/fileOperations.ts'
 import type { Workspace } from '../shared/workspace.ts'
@@ -69,6 +69,9 @@ export class FileTreeView implements View {
    */
   private readonly expandedByWorkspace = new Map<string, Set<string>>()
   private rows = new Map<string, RowEntry>()
+  private selected: string | null = null
+  /** Set by `reveal` until that row is drawn, which can take one listing per collapsed ancestor. */
+  private scrollTo: string | null = null
   private closeMenu: (() => void) | null = null
   private closePrompt: (() => void) | null = null
   private alert: AlertSpec | null = null
@@ -83,7 +86,12 @@ export class FileTreeView implements View {
   constructor(private readonly callbacks: FileTreeCallbacks) {
     this.copyToClipboard = callbacks.copyToClipboard ?? copyToClipboard
     this.hasUnsavedEditsUnder = callbacks.hasUnsavedEditsUnder ?? (() => false)
-    this.closeTabsUnder = callbacks.closeTabsUnder ?? (() => {})
+    const closeTabsUnder = callbacks.closeTabsUnder ?? (() => {})
+    // Every rename, move and trash comes through here, and each takes the selected row's path away.
+    this.closeTabsUnder = (path) => {
+      if (this.selected !== null && isWithin(this.selected, path)) this.selected = null
+      closeTabsUnder(path)
+    }
     this.listEl = h('div', { class: 'file-tree-list' })
     this.el = h('div', { class: 'file-tree' }, this.listEl)
     this.el.addEventListener('contextmenu', this.onBackgroundContextMenu)
@@ -153,10 +161,26 @@ export class FileTreeView implements View {
     this.closeContextMenu()
     this.workspaceID = id
     this.root = workspace?.path ?? null
+    this.selected = null
+    this.scrollTo = null
     this.generation += 1
     this.cache.clear()
     this.pending.clear()
     if (id !== null && this.root !== null) this.ensureLoaded(this.root)
+    this.render()
+  }
+
+  /** Tab ▸ Reveal in File Browser: expands every folder above `path`, then selects and scrolls to its row. */
+  reveal(path: string): void {
+    const root = this.root
+    if (root === null) return
+    const expanded = this.expanded()
+    for (const directory of ancestorsToReveal(path, root)) {
+      expanded.add(directory)
+      this.ensureLoaded(directory)
+    }
+    this.selected = path
+    this.scrollTo = path
     this.render()
   }
 
@@ -270,6 +294,7 @@ export class FileTreeView implements View {
     const root = this.root
     // flatten() returns [] whenever root is null, so the placeholder root never reaches fileRow.
     this.reconcile(this.flatten(), root ?? '')
+    this.applySelection()
     const rootResult = root === null ? undefined : this.cache.get(root)
     if (rootResult === undefined) this.setMessage(null)
     else if (rootResult.kind === 'unavailable') this.setMessage({ title: 'Folder Unavailable', detail: root ?? undefined })
@@ -290,6 +315,20 @@ export class FileTreeView implements View {
       message.detail !== undefined ? h('div', { class: 'file-tree-message__detail' }, message.detail) : null,
     )
     this.el.append(this.messageEl)
+  }
+
+  /** A class toggle rather than part of `rowKey`, so selecting a row never rebuilds it under a double-click. */
+  private applySelection(): void {
+    for (const [path, row] of this.rows) row.view.el.classList.toggle('file-row--selected', path === this.selected)
+    const target = this.scrollTo === null ? undefined : this.rows.get(this.scrollTo)
+    if (target === undefined) {
+      // Nothing left to load means the row is not coming (an ignored folder, a deleted file), and a
+      // scroll kept pending would jump the tree to it whenever it did turn up.
+      if (this.pending.size === 0) this.scrollTo = null
+      return
+    }
+    this.scrollTo = null
+    target.view.el.scrollIntoView({ block: 'nearest' })
   }
 
   private rowKey(entry: FlatEntry): string {
@@ -316,7 +355,11 @@ export class FileTreeView implements View {
     const options: FileRowOptions = {
       root,
       onToggle: (path) => this.toggle(path),
-      onOpen: this.callbacks.onOpen,
+      onOpen: (path) => {
+        this.selected = path
+        this.applySelection()
+        this.callbacks.onOpen(path)
+      },
       onOpenPinned: this.callbacks.onOpenPinned,
       copyToClipboard: this.copyToClipboard,
       onContextMenu: (event, contextEntry) => this.showContextMenu(event, contextEntry, root),

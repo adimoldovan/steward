@@ -9,6 +9,7 @@ interface Recorder {
   readonly closed: string[]
   readonly closedMany: string[][]
   readonly revealed: string[]
+  readonly revealedInTree: string[]
   /** What `onCopyPath` was called with — distinct from `copied`, so a test can tell the two
    * callbacks apart instead of passing whichever one Copy Path happens to be wired to. */
   readonly copiedPaths: string[]
@@ -23,6 +24,7 @@ function build(): Recorder {
   const closed: string[] = []
   const closedMany: string[][] = []
   const revealed: string[] = []
+  const revealedInTree: string[] = []
   const copiedPaths: string[] = []
   const copied: string[] = []
   const callbacks: TabBarCallbacks = {
@@ -31,13 +33,14 @@ function build(): Recorder {
     onClose: (url) => closed.push(url),
     onCloseMany: (urls) => closedMany.push([...urls]),
     onReveal: (url) => revealed.push(url),
+    onRevealInFileBrowser: (url) => revealedInTree.push(url),
     onCopyPath: (url) => copiedPaths.push(url),
     copyToClipboard: (text) => copied.push(text),
   }
   const bar = new TabBarView(callbacks)
   bars.push(bar)
   document.body.append(bar.el)
-  return { bar, activated, pinned, closed, closedMany, revealed, copiedPaths, copied }
+  return { bar, activated, pinned, closed, closedMany, revealed, revealedInTree, copiedPaths, copied }
 }
 
 function twoPinned(): TabsState {
@@ -141,6 +144,7 @@ describe('TabBarView', () => {
         'Close All',
         'Copy Path',
         'Copy Name',
+        'Reveal in File Browser',
         'Reveal in Finder',
       ])
     })
@@ -188,6 +192,15 @@ describe('TabBarView', () => {
       tabEls(r.bar)[1]?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
       clickMenu('Reveal in Finder')
       expect(r.revealed).toEqual(['/root/b.ts'])
+    })
+
+    it('sends Reveal in File Browser the tab it was opened on', () => {
+      const r = build()
+      r.bar.render(twoPinned(), () => false)
+      tabEls(r.bar)[1]?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+      clickMenu('Reveal in File Browser')
+      expect(r.revealedInTree).toEqual(['/root/b.ts'])
+      expect(r.revealed).toEqual([])
     })
 
     it('closes the menu when the bar goes away', () => {

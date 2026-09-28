@@ -161,6 +161,7 @@ function stubApi(
       wordWrap: () => Promise.resolve(false),
       setWordWrap: () => Promise.resolve(),
       fileTreeVisible: () => Promise.resolve(true),
+      setFileTreeVisible: () => Promise.resolve(),
       sidebarVisible: () => Promise.resolve(true),
       setSidebarVisible: () => Promise.resolve(),
       columnRatios: () => Promise.resolve(null),

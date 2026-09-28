@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { clickMenuItem, launchApp, narrowViewerToMinimum, workspaceRow, type FixtureWorkspace } from './launchApp.ts'
 
@@ -283,6 +283,38 @@ test('a click previews, a double click pins, and the preview slot is reused in p
     expect(await openPaths()).toEqual([file('beta.txt'), file('delta.txt')])
     await expect(tabs.nth(1)).toHaveClass(/tab--preview/)
     await expect(tabs.nth(0), 'the pinned tab lost its pin').not.toHaveClass(/tab--preview/)
+  } finally {
+    await close()
+  }
+})
+
+test('Reveal in File Browser shows a hidden tree, opens the folders above the file and selects it', async () => {
+  const { app, window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const outer = join(workspace.path, 'outer')
+  const inner = join(outer, 'inner')
+  mkdirSync(inner, { recursive: true })
+  const leaf = seed(workspace, { 'outer/inner/leaf.txt': 'leaf' })('outer/inner/leaf.txt')
+  const twisty = (path: string): Locator => window.locator(`.file-row[data-path="${path}"] .file-row__twisty`)
+
+  try {
+    await workspaceRow(window, WORKSPACE.name).click()
+    await twisty(outer).click()
+    await twisty(inner).click()
+    await treeRow(window, leaf).click()
+    await expect(window.locator('.tab')).toHaveCount(1)
+    await twisty(outer).click()
+    await expect(treeRow(window, leaf)).toHaveCount(0)
+    expect(await clickMenuItem(app, ['View', 'Show File Tree']), 'the menu item did not untick').toBe(false)
+    await expect(window.locator('.file-tree')).toHaveCount(0)
+
+    await window.locator('.tab').click({ button: 'right' })
+    await window.locator('.file-tree-menu__item', { hasText: 'Reveal in File Browser' }).click()
+
+    await expect(window.locator(`.file-row[data-path="${leaf}"]`)).toHaveClass(/file-row--selected/)
+    await expect(window.locator('.file-row--selected')).toHaveCount(1)
+    const checked = await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('view-show-file-tree')?.checked)
+    expect(checked, 'the View menu still says the tree is hidden').toBe(true)
   } finally {
     await close()
   }

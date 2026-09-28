@@ -199,6 +199,9 @@ const api = {
       ipcRenderer.invoke('uiState:setDefaultClaudeCommand', command),
     /** App-wide, like word wrap: one answer for every workspace. Shown unless it was hidden. */
     fileTreeVisible: (): Promise<boolean> => ipcRenderer.invoke('uiState:fileTreeVisible'),
+    /** Goes through main for the same reason as `setSidebarVisible`, and echoes on `menu:toggleFileTree`. */
+    setFileTreeVisible: (visible: boolean): Promise<void> =>
+      ipcRenderer.invoke('uiState:setFileTreeVisible', visible),
     /** Read once at startup. Setting it goes through main, which owns the View-menu checkbox and
         echoes the new value back on `menu:toggleSidebar` — so the button and the menu never drift. */
     sidebarVisible: (): Promise<boolean> => ipcRenderer.invoke('uiState:sidebarVisible'),

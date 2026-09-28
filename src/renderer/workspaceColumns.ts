@@ -7,6 +7,7 @@ import type { GitRepoIDStore } from './gitRepoIDs.ts'
 import { RemoteListsRowView } from './remoteListsRow.ts'
 import { DIVIDER_PX, SplitterView } from './splitter.ts'
 import type { TabsSnapshot } from '../shared/fileTabs.ts'
+import { isWithin } from '../shared/filePath.ts'
 import type { Workspace } from '../shared/workspace.ts'
 
 /**
@@ -132,7 +133,11 @@ export class WorkspaceColumnsView implements View {
   constructor(options: WorkspaceColumnsOptions) {
     this.terminals = options.terminals
     this.gitRepoIDs = options.gitRepos.ids
-    this.viewer = new FileViewerView({ ...options.viewer, onTabsChanged: this.onTabsChanged })
+    this.viewer = new FileViewerView({
+      ...options.viewer,
+      onTabsChanged: this.onTabsChanged,
+      revealInFileBrowser: (path) => this.revealInFileBrowser(path),
+    })
     this.remoteLists = new RemoteListsRowView(options.onWorktreeRefusal)
     this.remoteListsSplit = new SplitterView(
       this.viewer.el,
@@ -235,6 +240,16 @@ export class WorkspaceColumnsView implements View {
     if (visible === this.treeVisible) return
     this.treeVisible = visible
     this.mountColumns()
+  }
+
+  /** Shows a hidden tree first, through main, so the View menu's checkbox and the saved setting follow. */
+  private revealInFileBrowser(path: string): void {
+    if (this.workspace === null || !isWithin(path, this.workspace.path)) return
+    if (!this.treeVisible) {
+      this.setTreeVisible(true)
+      void window.stewardx.uiState.setFileTreeVisible(true)
+    }
+    this.tree?.reveal(path)
   }
 
   dispose(): void {

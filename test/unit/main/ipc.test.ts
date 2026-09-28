@@ -25,7 +25,7 @@ type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 // `appHandlers` keeps **every** callback per event, not the newest one: a `Map` of single callbacks
 // let a second `app.on('browser-window-focus', …)` overwrite the first, so the whole suite stayed
 // green with the merge undone. `fireApp` below refuses to fire an event that has more than one.
-const { handlers, appHandlers, sentEvents, fakeWindow, messageBox, menuItem, errorBoxes } = vi.hoisted(() => {
+const { handlers, appHandlers, sentEvents, fakeWindow, messageBox, menuItem, treeMenuItem, errorBoxes } = vi.hoisted(() => {
   const sentEvents: Array<{ channel: string; args: unknown[] }> = []
   return {
     handlers: new Map<string, IpcHandler>(),
@@ -33,6 +33,7 @@ const { handlers, appHandlers, sentEvents, fakeWindow, messageBox, menuItem, err
     sentEvents,
     /** Stands in for the View-menu checkbox main ticks; `checked` is what the handler must set. */
     menuItem: { checked: true },
+    treeMenuItem: { checked: true },
     errorBoxes: [] as Array<{ title: string; body: string }>,
     /** Cancel unless a test says otherwise, so no prompt in this file decides anything by accident. */
     messageBox: { response: 1 },
@@ -56,7 +57,10 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [fakeWindow] },
   // Answers only to the real id, so a lookup by the wrong one reads as no such item.
   Menu: {
-    getApplicationMenu: () => ({ getMenuItemById: (id: string) => (id === 'view-show-sidebar' ? menuItem : null) }),
+    getApplicationMenu: () => ({
+      getMenuItemById: (id: string) =>
+        id === 'view-show-sidebar' ? menuItem : id === 'view-show-file-tree' ? treeMenuItem : null,
+    }),
   },
   shell: { showItemInFolder: () => {} },
   dialog: {
@@ -1359,5 +1363,24 @@ describe('uiState:setSidebarVisible', () => {
     expect(await read({})).toBe(false)
     expect(menuItem.checked).toBe(false)
     expect(sentEvents).toEqual([])
+  })
+})
+
+// Tab ▸ Reveal in File Browser shows a hidden tree, and the View menu must follow it.
+describe('uiState:setFileTreeVisible', () => {
+  it('writes the file, ticks its own menu item, and echoes on the tree channel', async () => {
+    const read = handlers.get('uiState:fileTreeVisible')!
+    const write = handlers.get('uiState:setFileTreeVisible')!
+    await write({}, false)
+    menuItem.checked = true
+    treeMenuItem.checked = false
+    sentEvents.length = 0
+
+    await write({}, true)
+
+    expect(await read({})).toBe(true)
+    expect(treeMenuItem.checked).toBe(true)
+    expect(menuItem.checked).toBe(true)
+    expect(sentEvents).toEqual([{ channel: 'menu:toggleFileTree', args: [true] }])
   })
 })

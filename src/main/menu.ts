@@ -3,6 +3,7 @@ import type { MenuChannel } from '../shared/menu.ts'
 
 /** How `main.ts` finds View ▸ Show Sidebar again to tick it. */
 export const SIDEBAR_MENU_ITEM_ID = 'view-show-sidebar'
+export const FILE_TREE_MENU_ITEM_ID = 'view-show-file-tree'
 
 /**
  * What the View-menu checkboxes start out showing. They are the persisted settings, read before
@@ -111,6 +112,7 @@ export function menuTemplate(
           click: sends('menu:toggleSidebar'),
         },
         {
+          id: FILE_TREE_MENU_ITEM_ID,
           label: 'Show File Tree',
           type: 'checkbox',
           checked: checks.fileTreeVisible,

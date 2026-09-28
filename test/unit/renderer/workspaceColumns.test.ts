@@ -74,6 +74,7 @@ interface Stubs {
   readonly tabWrites: Array<[string, TabsSnapshot]>
   readonly menuHandlers: Map<MenuChannel, Set<(checked: boolean) => void>>
   fileTreeVisible: boolean
+  readonly treeVisibleWrites: boolean[]
   /** Set before mounting to hold a read open, so a test can act inside the IPC round trip. */
   holdRatios: boolean
   holdTreeVisible: boolean
@@ -112,6 +113,7 @@ function makeStubs(): Stubs {
     tabWrites: [],
     menuHandlers: new Map(),
     fileTreeVisible: true,
+    treeVisibleWrites: [],
     holdRatios: false,
     holdTreeVisible: false,
     releaseRatios: null,
@@ -208,6 +210,10 @@ function stubApi(stubs: Stubs): StewardXApi {
         return held(stubs.holdTreeVisible, (release) => {
           stubs.releaseTreeVisible = release
         }).then(() => answer)
+      },
+      setFileTreeVisible: (visible) => {
+        stubs.treeVisibleWrites.push(visible)
+        return Promise.resolve()
       },
       sidebarVisible: () => Promise.resolve(true),
       setSidebarVisible: () => Promise.resolve(),
@@ -1004,6 +1010,104 @@ describe('the changed-files pane', () => {
     await tick()
     expect(view.el.querySelector('.changed-files')).not.toBeNull()
 
+    view.dispose()
+  })
+})
+
+describe('Reveal in File Browser', () => {
+  function revealTab(view: WorkspaceColumnsView): void {
+    view.el.querySelector('.tab')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+    const item = [...document.querySelectorAll('.file-tree-menu__item')].find((el) => el.textContent === 'Reveal in File Browser')
+    if (!(item instanceof HTMLElement)) throw new Error('no Reveal in File Browser item')
+    item.click()
+  }
+
+  function selectedPaths(view: WorkspaceColumnsView): string[] {
+    return [...view.el.querySelectorAll('.file-row--selected')].map((el) => el.getAttribute('data-path') ?? '')
+  }
+
+  it('shows a hidden tree through main, then selects the tab’s file in it', async () => {
+    const stubs = makeStubs()
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = mount(stubs)
+    view.show(workspace('a', '/a'))
+    await tick()
+    click(rowFor(view, '/a/two.txt'), 1)
+    await tick()
+    fireMenu(stubs, 'menu:toggleFileTree', false)
+    await tick()
+    expect(view.el.querySelector('.file-tree')).toBeNull()
+
+    revealTab(view)
+    await tick()
+
+    expect(stubs.treeVisibleWrites).toEqual([true])
+    expect(selectedPaths(view)).toEqual(['/a/two.txt'])
+    view.dispose()
+  })
+
+  it('selects the real file for a diff tab, and writes nothing while the tree already shows', async () => {
+    const stubs = makeStubs()
+    stubs.gitRepoIDs = ['a']
+    stubs.gitStatus = {
+      repositoryRoot: '/a',
+      branch: { type: 'named', name: 'main' },
+      aheadCount: 0,
+      behindCount: 0,
+      staged: [],
+      unstaged: [{ kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }],
+      statusUnreadable: false,
+      committed: [],
+      baseRef: null,
+    }
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = mount(stubs)
+    await tick()
+    view.show(workspace('a', '/a'))
+    await tick()
+    ;(view.el.querySelector('.changed-file-row') as HTMLElement).click()
+    await tick()
+
+    revealTab(view)
+    await tick()
+
+    expect(selectedPaths(view)).toEqual(['/a/one.txt'])
+    expect(stubs.treeVisibleWrites).toEqual([])
+    view.dispose()
+  })
+
+  it('leaves a hidden tree hidden for a file outside the workspace', async () => {
+    const stubs = makeStubs()
+    stubs.gitRepoIDs = ['a']
+    // git reports the real path, which differs from a workspace path that runs through a symlink.
+    stubs.gitStatus = {
+      repositoryRoot: '/private/a',
+      branch: { type: 'named', name: 'main' },
+      aheadCount: 0,
+      behindCount: 0,
+      staged: [],
+      unstaged: [{ kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }],
+      statusUnreadable: false,
+      committed: [],
+      baseRef: null,
+    }
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = mount(stubs)
+    await tick()
+    view.show(workspace('a', '/a'))
+    await tick()
+    view.el.querySelector('.changed-file-row')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+    ;([...document.querySelectorAll('.file-tree-menu__item')].find((el) => el.textContent === 'Open Source') as HTMLElement).click()
+    await tick()
+    expect(tabPaths(view)).toEqual(['/private/a/one.txt'])
+    fireMenu(stubs, 'menu:toggleFileTree', false)
+    await tick()
+
+    revealTab(view)
+    await tick()
+
+    expect(view.el.querySelector('.file-tree')).toBeNull()
+    expect(stubs.treeVisibleWrites).toEqual([])
     view.dispose()
   })
 })

@@ -154,6 +154,7 @@ function stubApi(
       wordWrap: () => Promise.resolve(false),
       setWordWrap: () => Promise.resolve(),
       fileTreeVisible: () => Promise.resolve(true),
+      setFileTreeVisible: () => Promise.resolve(),
       sidebarVisible: () => Promise.resolve(true),
       setSidebarVisible: () => Promise.resolve(),
       columnRatios: () => Promise.resolve(null),
@@ -424,6 +425,115 @@ describe('FileTreeView expansion', () => {
     await tick()
     expect(rowFor(view, '/root/src/index.ts')).not.toBeNull()
 
+    view.dispose()
+  })
+})
+
+describe('FileTreeView reveal', () => {
+  const deepTree: Tree = {
+    ...basicTree,
+    '/root/src': [{ path: '/root/src/lib', name: 'lib', isDirectory: true }],
+    '/root/src/lib': [{ path: '/root/src/lib/deep.ts', name: 'deep.ts', isDirectory: false }],
+  }
+
+  it('expands every folder above the file, then selects its row and scrolls it into view once it is drawn', async () => {
+    vi.stubGlobal('stewardx', stubApi(deepTree))
+    const scrolled: Element[] = []
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(this)
+    })
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+    expect(rowFor(view, '/root/src/lib/deep.ts')).toBeNull()
+
+    view.reveal('/root/src/lib/deep.ts')
+    await tick()
+
+    const row = rowFor(view, '/root/src/lib/deep.ts')
+    expect(row?.classList.contains('file-row--selected')).toBe(true)
+    expect(view.el.querySelectorAll('.file-row--selected')).toHaveLength(1)
+    expect(scrolled).toEqual([row])
+
+    // A later render must not scroll the reader back to it.
+    fireChanged('a', { paths: null, treeChanged: true, statusChanged: true })
+    await tick()
+    expect(rowFor(view, '/root/src/lib/deep.ts')?.classList.contains('file-row--selected')).toBe(true)
+    expect(scrolled).toHaveLength(1)
+
+    scrollIntoView.mockRestore()
+    view.dispose()
+  })
+
+  it('forgets a scroll whose row never turns up, so the file appearing later does not jump the tree', async () => {
+    const tree: Tree = { ...deepTree, '/root/src/lib': [] }
+    vi.stubGlobal('stewardx', stubApi(tree))
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+
+    view.reveal('/root/src/lib/deep.ts')
+    await tick()
+    expect(rowFor(view, '/root/src/lib')).not.toBeNull()
+    expect(scrollIntoView).not.toHaveBeenCalled()
+
+    tree['/root/src/lib'] = [{ path: '/root/src/lib/deep.ts', name: 'deep.ts', isDirectory: false }]
+    fireChanged('a', { paths: null, treeChanged: true, statusChanged: true })
+    await tick()
+    expect(rowFor(view, '/root/src/lib/deep.ts')).not.toBeNull()
+    expect(scrollIntoView).not.toHaveBeenCalled()
+
+    scrollIntoView.mockRestore()
+    view.dispose()
+  })
+
+  it('drops the selection when the selected file is moved away', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+    view.reveal('/root/a.txt')
+    expect(rowFor(view, '/root/a.txt')?.classList.contains('file-row--selected')).toBe(true)
+
+    rowFor(view, '/root/src')!.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], { [FILE_DRAG_TYPE]: '/root/a.txt' })))
+    await tick()
+    expect(moveCalls).toEqual([['a', '/root/a.txt', '/root/src']])
+    // The fixture still lists the old path, so a stale selection would light that row up again.
+    fireChanged('a', { paths: null, treeChanged: true, statusChanged: true })
+    await tick()
+    expect(view.el.querySelector('.file-row--selected')).toBeNull()
+    view.dispose()
+  })
+
+  it('moves the selection to a file the reader clicks, without rebuilding the row', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace())
+    await tick()
+    view.reveal('/root/src/index.ts')
+    await tick()
+
+    const row = rowFor(view, '/root/a.txt')!
+    row.querySelector('.file-row__main')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    expect(rowFor(view, '/root/a.txt')).toBe(row)
+    expect(row.classList.contains('file-row--selected')).toBe(true)
+    expect(rowFor(view, '/root/src/index.ts')?.classList.contains('file-row--selected')).toBe(false)
+    view.dispose()
+  })
+
+  it('drops the selection on a switch to another workspace', async () => {
+    vi.stubGlobal('stewardx', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace({ id: 'w1' }))
+    await tick()
+    view.reveal('/root/a.txt')
+    expect(rowFor(view, '/root/a.txt')?.classList.contains('file-row--selected')).toBe(true)
+
+    view.show(workspace({ id: 'w2' }))
+    await tick()
+    expect(rowFor(view, '/root/a.txt')).not.toBeNull()
+    expect(view.el.querySelector('.file-row--selected')).toBeNull()
     view.dispose()
   })
 })

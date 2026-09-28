@@ -240,6 +240,7 @@ function open(options: Options = {}): Harness {
       wordWrap: () => Promise.resolve(options.wordWrap ?? false),
       setWordWrap: () => Promise.resolve(),
       fileTreeVisible: () => Promise.resolve(true),
+      setFileTreeVisible: () => Promise.resolve(),
       sidebarVisible: () => Promise.resolve(true),
       setSidebarVisible: () => Promise.resolve(),
       columnRatios: () => Promise.resolve(null),

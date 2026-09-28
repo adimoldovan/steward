@@ -44,6 +44,11 @@
   background: var(--fill-hover);
 }
 
+.file-row--selected,
+.file-row--selected:hover {
+  background: var(--fill-selected);
+}
+
 /* FileBrowserView.swift's `.strokeBorder(Color.accentColor, lineWidth: 2)` — an outline rather
    than a border so lighting a row doesn't shift its 22px height. */
 .file-row--drop-target {
