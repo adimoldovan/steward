@@ -70,7 +70,7 @@ import { readWorkspaceLogos, repoURL } from './githubRemote.ts'
 import { fetchBranch, pullBranch, pushBranch } from './gitNetwork.ts'
 import { readGitStatus, RepositoryRootCache } from './gitStatus.ts'
 import { discard, stage, unstage } from './gitWrite.ts'
-import type { GitDiffResult } from '../shared/gitDiff.ts'
+import type { DiffSide, GitDiffResult } from '../shared/gitDiff.ts'
 import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts'
 import { defaultSpawn } from './pty.ts'
 import type { SpawnPty } from './pty.ts'
@@ -142,6 +142,10 @@ function isGitFileStatus(value: unknown): value is GitFileStatus {
     (candidate.originalPath === null || typeof candidate.originalPath === 'string') &&
     typeof candidate.pathIsValid === 'boolean'
   )
+}
+
+function isDiffSide(value: unknown): value is DiffSide {
+  return value === 'staged' || value === 'unstaged' || value === 'committed'
 }
 
 /**
@@ -281,6 +285,17 @@ export function registerHandlers(
   }, homedir())
   const refreshBranches = (): Promise<void> => branchWatcher.refresh()
   branchWatcher.onChange((map: BranchMap) => broadcast('branches:changed', map))
+  // The workspaces' own watchers cannot see a commit made in a linked worktree, so the repo's
+  // watcher asks every workspace of that repo to read its status again.
+  branchWatcher.onRepoChange((parentID) => {
+    void readWorkspaces().then((result) => {
+      if (!result.ok) return
+      for (const workspace of result.workspaces) {
+        if (workspace.id !== parentID && workspace.parentID !== parentID) continue
+        broadcast('files:changed', workspace.id, { paths: [], treeChanged: false, statusChanged: true })
+      }
+    })
+  })
   ipcMain.handle('workspaces:branches', () => branchWatcher.branches)
   void refreshBranches()
   // Which PR each worktree's branch has. Its triggers and non-triggers live in the wiring.
@@ -827,13 +842,13 @@ export function registerHandlers(
   // only the writes that contend for `.git/index.lock`.
   ipcMain.handle(
     'git:diff',
-    async (_event, workspaceID: unknown, status: unknown, staged: unknown): Promise<GitDiffResult> => {
-      if (typeof workspaceID !== 'string' || !isGitFileStatus(status) || typeof staged !== 'boolean') {
+    async (_event, workspaceID: unknown, status: unknown, side: unknown): Promise<GitDiffResult> => {
+      if (typeof workspaceID !== 'string' || !isGitFileStatus(status) || !isDiffSide(side)) {
         return { kind: 'error', message: 'Could not read diff: invalid request.' }
       }
       const resolved = await resolveRepoRoot(workspaceID)
       if (resolved === null) return { kind: 'error', message: 'Could not read diff: not a git repository.' }
-      return buildDiff(status, staged, resolved.repo, resolved.root)
+      return buildDiff(status, side, resolved.repo, resolved.root)
     },
   )
 

@@ -219,6 +219,8 @@ function stubApi(
           staged: [],
           unstaged: [],
           statusUnreadable: false,
+          committed: [],
+          baseRef: null,
         }),
       stage: () => Promise.resolve({ ok: true }),
       unstage: () => Promise.resolve({ ok: true }),

@@ -1,8 +1,9 @@
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { attributedToOptions, gitFailureMessage, runGit } from './git.ts'
+import { branchBase } from './gitStatus.ts'
 import { MAX_EDITABLE_BYTES } from '../shared/fileTree.ts'
-import type { GitDiffResult } from '../shared/gitDiff.ts'
+import type { DiffSide, GitDiffResult } from '../shared/gitDiff.ts'
 import type { GitFileStatus } from '../shared/gitStatus.ts'
 
 /**
@@ -11,19 +12,26 @@ import type { GitFileStatus } from '../shared/gitStatus.ts'
  * asymmetry `git:stage`/`git:unstage`/`git:discard` already follow) — a caller passing a workspace
  * root here would read the wrong file whenever the workspace is a subdirectory of a larger repo.
  *
- * Takes the same `(status, staged, repo)` shape as `gitWrite.ts`'s `discard`, for the same reason:
+ * Takes the whole `status` rather than a path, as `gitWrite.ts`'s `discard` does, for the same reason:
  * `status.originalPath` is the only source of a rename's original path (git status pathspec-scoped
  * to just the new name loses it — verified on this machine, `git status -- b.txt` on a renamed
  * `a.txt` reports a plain `A`, not `R`), so there is no way to rebuild the case from `path` and
- * `staged` alone.
+ * `side` alone.
  */
 export async function buildDiff(
   status: GitFileStatus,
-  staged: boolean,
+  side: DiffSide,
   repo: string,
   workspaceRoot: string = repo,
 ): Promise<GitDiffResult> {
-  const plan = planFor(status, staged)
+  let plan: DiffPlan
+  if (side === 'committed') {
+    const base = await branchBase(repo, attributedToOptions(repo, workspaceRoot))
+    if (base === null) return { kind: 'error', message: 'Could not read diff: no default branch to compare against.' }
+    plan = branchPlan(status, base.name, base.commit)
+  } else {
+    plan = planFor(status, side === 'staged')
+  }
 
   const numstat = await runGit(plan.numstatArgs, repo, attributedToOptions(repo, workspaceRoot))
   // 128 (a rev:path side that doesn't resolve — e.g. a stale rename whose recorded originalPath no
@@ -66,7 +74,8 @@ export async function buildDiff(
 /** Where one side's content comes from, and the label the editor shows for it. */
 type SideRead =
   | { readonly kind: 'empty'; readonly title: string }
-  | { readonly kind: 'blob'; readonly rev: 'HEAD' | 'index' | 'ours'; readonly path: string; readonly title: string }
+  /** `rev` is what goes before `:./<path>` — `HEAD`, a commit, `:2` for "ours", or empty for the index. */
+  | { readonly kind: 'blob'; readonly rev: string; readonly path: string; readonly title: string }
   | { readonly kind: 'worktree'; readonly path: string; readonly title: string }
 
 interface DiffPlan {
@@ -104,13 +113,13 @@ function planFor(status: GitFileStatus, staged: boolean): DiffPlan {
     if (status.kind === 'conflicted') {
       return {
         numstatArgs: ['diff', '--numstat', `:2:./${path}`, '--', path],
-        original: { kind: 'blob', rev: 'ours', path, title: 'index' },
+        original: { kind: 'blob', rev: ':2', path, title: 'index' },
         modified: { kind: 'worktree', path, title: 'worktree' },
       }
     }
     return {
       numstatArgs: ['diff', '--numstat', '--', path],
-      original: { kind: 'blob', rev: 'index', path, title: 'index' },
+      original: { kind: 'blob', rev: '', path, title: 'index' },
       modified: status.kind === 'deleted' ? { kind: 'empty', title: 'worktree' } : { kind: 'worktree', path, title: 'worktree' },
     }
   }
@@ -119,13 +128,33 @@ function planFor(status: GitFileStatus, staged: boolean): DiffPlan {
     return {
       numstatArgs: ['diff', '--numstat', `HEAD:./${status.originalPath}`, `:./${path}`],
       original: { kind: 'blob', rev: 'HEAD', path: status.originalPath, title: status.originalPath },
-      modified: { kind: 'blob', rev: 'index', path, title: 'index' },
+      modified: { kind: 'blob', rev: '', path, title: 'index' },
     }
   }
   return {
     numstatArgs: ['diff', '--cached', '--numstat', '--', path],
     original: status.kind === 'added' ? { kind: 'empty', title: 'HEAD' } : { kind: 'blob', rev: 'HEAD', path, title: 'HEAD' },
-    modified: status.kind === 'deleted' ? { kind: 'empty', title: 'index' } : { kind: 'blob', rev: 'index', path, title: 'index' },
+    modified: status.kind === 'deleted' ? { kind: 'empty', title: 'index' } : { kind: 'blob', rev: '', path, title: 'index' },
+  }
+}
+
+/**
+ * The branch's committed change to one file: the merge base's blob against `HEAD`'s. A rename
+ * diffs the two blobs directly, for the same reason the staged rename above does.
+ */
+function branchPlan(status: GitFileStatus, ref: string, base: string): DiffPlan {
+  const path = status.path
+  const originalPath = status.originalPath ?? path
+  return {
+    numstatArgs:
+      status.originalPath !== null
+        ? ['diff', '--numstat', `${base}:./${status.originalPath}`, `HEAD:./${path}`]
+        : ['diff', '--numstat', base, 'HEAD', '--', path],
+    original:
+      status.kind === 'added'
+        ? { kind: 'empty', title: `merge base with ${ref}` }
+        : { kind: 'blob', rev: base, path: originalPath, title: status.originalPath ?? `merge base with ${ref}` },
+    modified: status.kind === 'deleted' ? { kind: 'empty', title: 'HEAD' } : { kind: 'blob', rev: 'HEAD', path, title: 'HEAD' },
   }
 }
 
@@ -145,8 +174,6 @@ function readSide(side: SideRead, repo: string, workspaceRoot: string): Promise<
   }
 }
 
-const BLOB_PREFIX: Record<'HEAD' | 'index' | 'ours', string> = { HEAD: 'HEAD:./', index: ':./', ours: ':2:./' }
-
 /**
  * `rev:./path`: the `./` resolves relative to the process's cwd, where a bare `rev:path` instead
  * resolves from the repository root — the two spellings return identical content only because every
@@ -154,8 +181,8 @@ const BLOB_PREFIX: Record<'HEAD' | 'index' | 'ours', string> = { HEAD: 'HEAD:./'
  * for any dash-safety it doesn't provide: a `-`-leading path after `HEAD:`/
  * `:` is never re-parsed as an option regardless of `./` (verified directly against real git).
  */
-async function readGitBlob(rev: 'HEAD' | 'index' | 'ours', path: string, repo: string, workspaceRoot: string): Promise<SideBytes> {
-  const result = await runGit(['show', `${BLOB_PREFIX[rev]}${path}`], repo, attributedToOptions(repo, workspaceRoot))
+async function readGitBlob(rev: string, path: string, repo: string, workspaceRoot: string): Promise<SideBytes> {
+  const result = await runGit(['show', `${rev}:./${path}`], repo, attributedToOptions(repo, workspaceRoot))
   // A path missing on this side (deleted, or not yet existing) exits 128 — the table's "empty", not
   // a failure to report.
   if (result.status === 128) return { kind: 'bytes', data: new Uint8Array(0) }

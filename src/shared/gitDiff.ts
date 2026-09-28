@@ -1,11 +1,17 @@
 /**
+ * Which diff of a file: the index against `HEAD`, the worktree against the index, or what the
+ * branch has committed since it left the default branch.
+ */
+export type DiffSide = 'staged' | 'unstaged' | 'committed'
+
+/**
  * The result of building the two full texts Monaco's diff editor gets handed — never a parsed
  * unified-diff patch. Lives here rather than in `src/main/` because the renderer imports this type
  * directly and cannot import from `src/main/`, which
  * pulls in `node:child_process` through `git.ts`.
  */
 export interface GitDiffText {
-  /** `HEAD` / `index` / `worktree`, or the original path for a rename's original side. */
+  /** `HEAD` / `index` / `worktree` / `merge base with <default branch>`, or the original path for a rename's original side. */
   readonly title: string
   readonly text: string
 }

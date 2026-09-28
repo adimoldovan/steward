@@ -11,6 +11,7 @@ import type { ColumnRatios } from '../../../src/shared/configStore.ts'
 import type { TabsSnapshot } from '../../../src/shared/fileTabs.ts'
 import type { DirectoryEntry, WatchSignal } from '../../../src/shared/fileSystem.ts'
 import type { MenuChannel } from '../../../src/shared/menu.ts'
+import type { DiffSide } from '../../../src/shared/gitDiff.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../../../src/shared/gitStatus.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { BrowserGuest, GuestEvents } from '../../../src/renderer/browserController.ts'
@@ -87,7 +88,7 @@ interface Stubs {
   /** What `git:status` answers — the changed-files pane's rows, and the diff loader's own lookup. */
   gitStatus: WorkspaceGitStatus
   /** Every `git:diff` the viewer made on the pane's behalf. */
-  readonly diffCalls: Array<{ status: GitFileStatus; staged: boolean }>
+  readonly diffCalls: Array<{ status: GitFileStatus; side: DiffSide }>
   /** Every Issues pane read, by workspace id. */
   readonly issuesCalls: string[]
   readonly pullRequestsCalls: string[]
@@ -127,6 +128,8 @@ function makeStubs(): Stubs {
       staged: [],
       unstaged: [],
       statusUnreadable: false,
+      committed: [],
+      baseRef: null,
     },
     diffCalls: [],
     issuesCalls: [],
@@ -273,8 +276,8 @@ function stubApi(stubs: Stubs): StewardXApi {
       stage: () => Promise.resolve({ ok: true }),
       unstage: () => Promise.resolve({ ok: true }),
       discard: () => Promise.resolve({ ok: true }),
-      diff: (_id, status, staged) => {
-        stubs.diffCalls.push({ status, staged })
+      diff: (_id, status, side) => {
+        stubs.diffCalls.push({ status, side })
         return Promise.resolve({
           kind: 'diff' as const,
           original: { title: 'HEAD', text: 'old' },
@@ -1017,6 +1020,8 @@ describe('the changed-files pane and the viewer', () => {
       staged: [],
       unstaged: [{ kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }],
       statusUnreadable: false,
+      committed: [],
+      baseRef: null,
     }
     vi.stubGlobal('stewardx', stubApi(stubs))
     const view = mount(stubs)
@@ -1031,7 +1036,7 @@ describe('the changed-files pane and the viewer', () => {
 
     expect([...view.el.querySelectorAll('.tab__title')].map((el) => el.textContent)).toEqual(['one.txt (unstaged)'])
     expect(stubs.diffCalls).toEqual([
-      { status: { kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }, staged: false },
+      { status: { kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }, side: 'unstaged' },
     ])
     view.dispose()
   })

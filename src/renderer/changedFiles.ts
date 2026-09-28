@@ -13,6 +13,7 @@ import {
   type GitFileStatus,
   type WorkspaceGitStatus,
 } from '../shared/gitStatus.ts'
+import type { DiffSide } from '../shared/gitDiff.ts'
 import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts'
 import type { WatchSignal } from '../shared/fileSystem.ts'
 import type { Workspace } from '../shared/workspace.ts'
@@ -22,7 +23,7 @@ export const DEBOUNCE_MS = 150
 
 export interface ChangedFilesOptions {
   /** The renderer names a path and a side; the main process's diff opener is wired to this. */
-  readonly onOpenDiff: (path: string, staged: boolean) => void
+  readonly onOpenDiff: (path: string, side: DiffSide) => void
   /** "Open Source" — not a git call, opens the row's own file in the viewer. */
   readonly onOpenSource: (path: string) => void
 }
@@ -125,10 +126,10 @@ function discardConfirmAlert(
 }
 
 /**
- * The changed-files pane below the file tree: a Staged and an Unstaged
- * section, each shown only when non-empty and independently collapsible with the count in the header
- * text, refreshed on `files:changed` — debounced 150ms after the first, undebounced read for a
- * workspace. Leaves an empty slot at the top for the branch header.
+ * The changed-files pane below the file tree: a Staged, an Unstaged and a Committed section — the
+ * last being what the branch has committed since it left the default branch — each shown only
+ * when non-empty and independently collapsible with the count in the header text, refreshed on
+ * `files:changed` — debounced 150ms after the first, undebounced read for a workspace. Leaves an empty slot at the top for the branch header.
  *
  * Also the write side: stage/unstage run on click, discard confirms first. Every
  * write is serialised on the main process's single `gitQueue`; this view's own job after a write
@@ -151,8 +152,7 @@ export class ChangedFilesView implements View {
    */
   private readSeq = 0
   private debounceTimer: ReturnType<typeof setTimeout> | null = null
-  private stagedExpanded = true
-  private unstagedExpanded = true
+  private readonly collapsed = new Set<DiffSide>()
   private readonly disposers: Array<() => void> = []
   private disposed = false
   /** The row context menu lives in `document.body` (`openContextMenu`), never row-local DOM, so a
@@ -268,8 +268,13 @@ export class ChangedFilesView implements View {
         this.contentEl.append(this.message('No Changes'))
         return
       case 'populated':
-        if (result.staged.length > 0) this.contentEl.append(this.section('Staged', result.staged, true))
-        if (result.unstaged.length > 0) this.contentEl.append(this.section('Unstaged', result.unstaged, false))
+        if (result.staged.length > 0) this.contentEl.append(this.section('Staged', result.staged, 'staged'))
+        if (result.unstaged.length > 0) this.contentEl.append(this.section('Unstaged', result.unstaged, 'unstaged'))
+        if (result.committed.length > 0) {
+          const committed = this.section('Committed', result.committed, 'committed')
+          committed.title = `Committed on this branch since it left ${result.baseRef ?? 'the default branch'}`
+          this.contentEl.append(committed)
+        }
     }
   }
 
@@ -397,8 +402,8 @@ export class ChangedFilesView implements View {
     return h('div', { class: 'changed-files-message' }, h('div', { class: 'changed-files-message__title' }, title))
   }
 
-  private section(title: string, files: readonly GitFileStatus[], staged: boolean): HTMLElement {
-    const expanded = staged ? this.stagedExpanded : this.unstagedExpanded
+  private section(title: string, files: readonly GitFileStatus[], side: DiffSide): HTMLElement {
+    const expanded = !this.collapsed.has(side)
     const header = h(
       'div',
       {
@@ -406,23 +411,22 @@ export class ChangedFilesView implements View {
         role: 'button',
         tabindex: 0,
         'aria-expanded': String(expanded),
-        onClick: () => this.toggle(staged),
-        onKeydown: onEnterOrSpace(() => this.toggle(staged)),
+        onClick: () => this.toggle(side),
+        onKeydown: onEnterOrSpace(() => this.toggle(side)),
       },
       h('i', { class: `codicon codicon-chevron-${expanded ? 'down' : 'right'} changed-files-section__chevron` }),
       h('span', {}, `${title} (${files.length})`),
     )
-    const rows = expanded ? files.map((status) => this.row(status, staged)) : []
+    const rows = expanded ? files.map((status) => this.row(status, side)) : []
     return h('div', { class: 'changed-files-section' }, header, ...rows)
   }
 
-  private toggle(staged: boolean): void {
-    if (staged) this.stagedExpanded = !this.stagedExpanded
-    else this.unstagedExpanded = !this.unstagedExpanded
+  private toggle(side: DiffSide): void {
+    if (!this.collapsed.delete(side)) this.collapsed.add(side)
     this.render()
   }
 
-  private row(status: GitFileStatus, staged: boolean): HTMLElement {
+  private row(status: GitFileStatus, side: DiffSide): HTMLElement {
     // Half opacity and no actions for a row `isDiffViewable` refuses — a non-UTF-8 path or an
     // untracked-directory entry — matching `GitFileStatus`'s own diff-viewability, not a re-derived rule.
     const dim = !isDiffViewable(status)
@@ -432,12 +436,12 @@ export class ChangedFilesView implements View {
       {
         class: `changed-file-row${dim ? ' changed-file-row--dim' : ''}`,
         'data-path': status.path,
-        'data-staged': String(staged),
+        'data-side': side,
         title: status.originalPath !== null ? `${status.originalPath} → ${status.path}` : status.path,
-        onClick: dim ? null : () => this.callbacks.onOpenDiff(status.path, staged),
+        onClick: dim ? null : () => this.callbacks.onOpenDiff(status.path, side),
         // The whole menu is attached only for a valid UTF-8 path — not merely disabled,
         // absent — even for an otherwise-dim untracked-directory row (stage/discard still apply to it).
-        onContextmenu: status.pathIsValid ? onlyMouse((event) => this.showContextMenu(event, status, staged)) : null,
+        onContextmenu: status.pathIsValid ? onlyMouse((event) => this.showContextMenu(event, status, side)) : null,
       },
       h('span', { class: `changed-file-row__badge ${BADGE_CLASS[status.kind]}` }, BADGE_LETTER[status.kind]),
       h(
@@ -449,19 +453,23 @@ export class ChangedFilesView implements View {
     )
   }
 
-  private showContextMenu(event: MouseEvent, status: GitFileStatus, staged: boolean): void {
+  private showContextMenu(event: MouseEvent, status: GitFileStatus, side: DiffSide): void {
     this.closeContextMenu()
     const items: MenuItem[] = []
     if (isOpenable(status)) {
       items.push({ label: 'Open Source', run: () => this.openSource(status) })
     }
-    items.push(
-      staged
-        ? { label: 'Unstage', run: () => this.performUnstage(status) }
-        : { label: 'Stage', run: () => this.performStage(status) },
-    )
-    items.push({ label: 'Discard Changes…', run: () => this.confirmDiscard(status, staged) })
-    this.closeMenu = openContextMenu(event, items)
+    // A committed change has nothing in the index or the worktree to stage or discard.
+    if (side !== 'committed') {
+      const staged = side === 'staged'
+      items.push(
+        staged
+          ? { label: 'Unstage', run: () => this.performUnstage(status) }
+          : { label: 'Stage', run: () => this.performStage(status) },
+      )
+      items.push({ label: 'Discard Changes…', run: () => this.confirmDiscard(status, staged) })
+    }
+    if (items.length > 0) this.closeMenu = openContextMenu(event, items)
   }
 
   private closeContextMenu(): void {

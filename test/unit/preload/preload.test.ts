@@ -129,7 +129,7 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['git.stage', 'git:stage', () => api.git.stage('w', '/a')],
   ['git.unstage', 'git:unstage', () => api.git.unstage('w', '/a')],
   ['git.discard', 'git:discard', () => api.git.discard('w', fileStatus, false)],
-  ['git.diff', 'git:diff', () => api.git.diff('w', fileStatus, false)],
+  ['git.diff', 'git:diff', () => api.git.diff('w', fileStatus, 'unstaged')],
   ['git.fetch', 'git:fetch', () => api.git.fetch('w')],
   ['git.pull', 'git:pull', () => api.git.pull('w')],
   ['git.push', 'git:push', () => api.git.push('w')],

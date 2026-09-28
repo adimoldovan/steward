@@ -6,6 +6,7 @@ import {
   isDiffViewable,
   isOpenable,
   parseGitStatus,
+  parseNameStatus,
   type GitFileStatus,
 } from '../../../src/shared/gitStatus.ts'
 
@@ -376,5 +377,32 @@ describe('absolutePath', () => {
 
   it('joins a root-level file directly under the root', () => {
     expect(absolutePath(rootFile, '/Users/adi/code/repo')).toBe('/Users/adi/code/repo/file.txt')
+  })
+})
+
+describe('parseNameStatus', () => {
+  it('reads each kind, and a rename or copy as source then destination', () => {
+    const output = bytes('M\0a.txt\0A\0b.txt\0D\0c.txt\0T\0d.txt\0R087\0old.txt\0new.txt\0C100\0src.txt\0copy.txt\0')
+    expect(parseNameStatus(output)).toEqual([
+      { kind: 'modified', path: 'a.txt', originalPath: null, pathIsValid: true },
+      { kind: 'added', path: 'b.txt', originalPath: null, pathIsValid: true },
+      { kind: 'deleted', path: 'c.txt', originalPath: null, pathIsValid: true },
+      { kind: 'typeChanged', path: 'd.txt', originalPath: null, pathIsValid: true },
+      { kind: 'renamed', path: 'new.txt', originalPath: 'old.txt', pathIsValid: true },
+      { kind: 'copied', path: 'copy.txt', originalPath: 'src.txt', pathIsValid: true },
+    ])
+  })
+
+  it('flags a path that is not valid UTF-8', () => {
+    const output = new Uint8Array([0x4d, 0, 0x61, 0xff, 0x2e, 0x74, 0])
+    expect(parseNameStatus(output)).toEqual([{ kind: 'modified', path: 'a�.t', originalPath: null, pathIsValid: false }])
+  })
+
+  // A record cut short keeps what came before it and invents nothing after.
+  it('drops a truncated last record', () => {
+    expect(parseNameStatus(bytes('M\0a.txt\0R100\0old.txt\0'))).toEqual([
+      { kind: 'modified', path: 'a.txt', originalPath: null, pathIsValid: true },
+    ])
+    expect(parseNameStatus(bytes('M\0a.txt\0A\0'))).toHaveLength(1)
   })
 })

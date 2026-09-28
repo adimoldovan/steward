@@ -26,6 +26,8 @@ interface RepoWatch {
    *  watching a stale inode. */
   readonly gitDir: string
   timer: NodeJS.Timeout | null
+  /** Whether the burst the timer is waiting out held a branch change, not only a remote ref's. */
+  branchRelevant: boolean
 }
 
 export interface WorktreeBranchWatcherDeps {
@@ -68,6 +70,7 @@ export class WorktreeBranchWatcher {
   private current: BranchMap = EMPTY_BRANCH_MAP
   private readonly repoWatches = new Map<string, RepoWatch>()
   private readonly listeners = new Set<(map: BranchMap) => void>()
+  private readonly repoListeners = new Set<(parentID: string) => void>()
   private running = false
   private pending: PendingRun | null = null
   private disposed = false
@@ -86,6 +89,16 @@ export class WorktreeBranchWatcher {
   onChange(listener: (map: BranchMap) => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+
+  /**
+   * Fires with the parent workspace's id whenever that repo's `.git` sees a branch-relevant change,
+   * whether or not any branch name moved. A commit in a linked worktree writes only under the
+   * parent's `.git`, outside every watched workspace root, so this is the only signal it gives.
+   */
+  onRepoChange(listener: (parentID: string) => void): () => void {
+    this.repoListeners.add(listener)
+    return () => this.repoListeners.delete(listener)
   }
 
   /**
@@ -189,17 +202,23 @@ export class WorktreeBranchWatcher {
     } catch {
       return
     }
-    const entry: RepoWatch = { watcher, gitDir, timer: null }
+    const entry: RepoWatch = { watcher, gitDir, timer: null, branchRelevant: false }
     this.repoWatches.set(id, entry)
     watcher.on('change', (_type, filename) => {
       // A `null` filename (node's docs allow one) can't be filtered, so it's treated as relevant
       // rather than dropped — the no-op-publish skip in `run` makes an unnecessary rescan free,
       // where ignoring a real branch change would leave the cache stale until the next unrelated tick.
-      if (filename !== null && !isBranchRelevantGitPath(filename)) return
+      const branchRelevant = filename === null || isBranchRelevantGitPath(filename)
+      // A fetch moves only `refs/remotes/`: no branch of ours, but possibly the default branch a
+      // Committed list is measured against.
+      if (!branchRelevant && !filename.includes('refs/remotes/')) return
+      if (branchRelevant) entry.branchRelevant = true
       if (entry.timer !== null) return
       entry.timer = setTimeout(() => {
         entry.timer = null
-        void this.refresh(new Set([id]))
+        if (entry.branchRelevant) void this.refresh(new Set([id]))
+        entry.branchRelevant = false
+        for (const listener of [...this.repoListeners]) listener(id)
       }, DEBOUNCE_MS)
     })
     watcher.on('error', () => this.stopRepoWatch(id))
@@ -217,5 +236,6 @@ export class WorktreeBranchWatcher {
     this.disposed = true
     for (const id of [...this.repoWatches.keys()]) this.stopRepoWatch(id)
     this.listeners.clear()
+    this.repoListeners.clear()
   }
 }

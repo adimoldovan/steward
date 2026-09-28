@@ -3,8 +3,10 @@ import { mkdir, mkdtemp, rename, rm, stat, utimes, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { activityKey, activityLog } from '../../../src/main/activityLog.ts'
 import { runGit } from '../../../src/main/git.ts'
-import { readGitStatus, RepositoryRootCache } from '../../../src/main/gitStatus.ts'
+import { defaultBranch, readGitStatus, RepositoryRootCache } from '../../../src/main/gitStatus.ts'
+import { isFailure } from '../../../src/shared/activityLog.ts'
 import { notARepositoryStatus, paneState } from '../../../src/shared/gitStatus.ts'
 import type { WorkspaceGitStatus } from '../../../src/shared/gitStatus.ts'
 
@@ -319,6 +321,193 @@ describe('readGitStatus', () => {
   })
 })
 
+describe('the committed changes a pull request would show', () => {
+  async function repoWithFeatureBranch(): Promise<void> {
+    makeRepoWithBaseline()
+    await write('kept.txt', 'kept\n')
+    await write('gone.txt', 'gone\n')
+    await write('old-name.txt', 'moved content that is long enough to be detected as a rename\n')
+    git(['add', '-A'])
+    git(['commit', '-qm', 'init'])
+    git(['checkout', '-q', '-b', 'feature'])
+    await write('kept.txt', 'kept, changed\n')
+    await write('added.txt', 'new\n')
+    await rm(join(repo, 'gone.txt'))
+    await rename(join(repo, 'old-name.txt'), join(repo, 'new-name.txt'))
+    git(['add', '-A'])
+    git(['commit', '-qm', 'feature work'])
+  }
+
+  it('lists what the branch committed since it left main, with the rename kept whole', async () => {
+    await repoWithFeatureBranch()
+
+    const result = await readGitStatus(repo)
+
+    expect(result.baseRef).toBe('main')
+    expect(result.staged).toEqual([])
+    expect(result.unstaged).toEqual([])
+    expect(result.committed).toEqual(
+      expect.arrayContaining([
+        { kind: 'added', path: 'added.txt', originalPath: null, pathIsValid: true },
+        { kind: 'deleted', path: 'gone.txt', originalPath: null, pathIsValid: true },
+        { kind: 'modified', path: 'kept.txt', originalPath: null, pathIsValid: true },
+        { kind: 'renamed', path: 'new-name.txt', originalPath: 'old-name.txt', pathIsValid: true },
+      ]),
+    )
+    expect(result.committed).toHaveLength(4)
+    expect(paneState(result)).toBe('populated')
+  })
+
+  // MUTATION: diffing from `base.commit` instead of the merge base shows what main gained since as reverted here.
+  it('diffs from the merge base, so what main gained since is not shown', async () => {
+    await repoWithFeatureBranch()
+    git(['checkout', '-q', 'main'])
+    await write('main-only.txt', 'main\n')
+    git(['add', '-A'])
+    git(['commit', '-qm', 'main moves on'])
+    git(['checkout', '-q', 'feature'])
+
+    const result = await readGitStatus(repo)
+
+    expect(result.committed.map((file) => file.path)).not.toContain('main-only.txt')
+    expect(result.committed).toHaveLength(4)
+  })
+
+  it('is empty on the default branch itself', async () => {
+    makeRepoWithBaseline()
+    await write('a.txt', 'a\n')
+    git(['add', '-A'])
+    git(['commit', '-qm', 'init'])
+
+    const result = await readGitStatus(repo)
+
+    expect(result.baseRef).toBe('main')
+    expect(result.committed).toEqual([])
+  })
+
+  it('prefers the recorded origin/HEAD, then origin/main, over a local main', async () => {
+    makeRepoWithBaseline()
+    await write('a.txt', 'a\n')
+    git(['add', '-A'])
+    git(['commit', '-qm', 'init'])
+    git(['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+    expect((await defaultBranch(repo))?.name).toBe('origin/main')
+
+    git(['branch', 'trunk'])
+    git(['update-ref', 'refs/remotes/origin/trunk', 'HEAD'])
+    git(['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk'])
+    expect(await defaultBranch(repo)).toMatchObject({ name: 'origin/trunk', ref: 'refs/remotes/origin/trunk' })
+  })
+
+  // Every failed git run is its own red row in the Activity pane, and this runs on every
+  // debounced file change: a repo with no origin at all must read without a single failure.
+  it('reads a repository with no origin, and a branch with no merge base, without a failed git run', async () => {
+    await repoWithFeatureBranch()
+    git(['checkout', '-q', '--orphan', 'unrelated'])
+    git(['commit', '-qm', 'orphan'])
+    activityLog.removeAll()
+
+    const first = await readGitStatus(repo)
+    const second = await readGitStatus(repo)
+
+    expect(first.committed).toEqual([])
+    expect(second.committed).toEqual([])
+    const entries = activityLog.entries(await activityKey(repo))
+    // `merge-base` has nothing to find here and says so once; the cached answer stops the second read asking again.
+    expect(entries.filter((entry) => isFailure(entry.outcome)).map((entry) => entry.command)).toEqual([
+      expect.stringContaining('merge-base'),
+    ])
+    // Positive control: the reads really did run git.
+    expect(entries.some((entry) => entry.command.includes('for-each-ref'))).toBe(true)
+  })
+
+  it('reads a detached HEAD the same as the branch it was detached from', async () => {
+    await repoWithFeatureBranch()
+    git(['checkout', '-q', '--detach'])
+
+    const result = await readGitStatus(repo)
+
+    expect(result.branch).toEqual({ type: 'detached' })
+    expect(result.committed).toHaveLength(4)
+  })
+
+  it('falls back past an origin/HEAD whose target is gone, without a failed git run', async () => {
+    await repoWithFeatureBranch()
+    git(['update-ref', 'refs/remotes/origin/main', 'main'])
+    git(['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/gone'])
+    activityLog.removeAll()
+
+    const result = await readGitStatus(repo)
+
+    expect(result.baseRef).toBe('origin/main')
+    expect(result.committed).toHaveLength(4)
+    expect(activityLog.entries(await activityKey(repo)).filter((entry) => isFailure(entry.outcome))).toEqual([])
+  })
+
+  // MUTATION: leaving the base's commit out of the cache key keeps the four files listed after
+  // main has taken them all in.
+  it('sees the base move while HEAD stands still', async () => {
+    await repoWithFeatureBranch()
+    expect((await readGitStatus(repo)).committed).toHaveLength(4)
+
+    git(['update-ref', 'refs/heads/main', 'feature'])
+
+    expect((await readGitStatus(repo)).committed).toEqual([])
+  })
+
+  it('shares one computation between two reads that start together', async () => {
+    await repoWithFeatureBranch()
+    activityLog.removeAll()
+
+    const [first, second] = await Promise.all([readGitStatus(repo), readGitStatus(repo)])
+
+    expect(first.committed).toEqual(second.committed)
+    const diffs = activityLog.entries(await activityKey(repo)).filter((entry) => entry.command.includes('--name-status'))
+    expect(diffs.map((entry) => entry.repeats)).toEqual([1])
+  })
+
+  // MUTATION: dropping `--no-relative` reports `c.txt` for `sub/c.txt` under this config.
+  it('reports repo-root paths from a nested workspace even under diff.relative', async () => {
+    await repoWithFeatureBranch()
+    git(['config', 'diff.relative', 'true'])
+    await mkdir(join(repo, 'sub'))
+    await write('sub/c.txt', 'c\n')
+    git(['add', '-A'])
+    git(['commit', '-qm', 'nested'])
+
+    const result = await readGitStatus(join(repo, 'sub'))
+
+    expect(result.committed.map((file) => file.path)).toContain('sub/c.txt')
+    expect(result.committed.map((file) => file.path)).toContain('kept.txt')
+  })
+
+  it('sees a new commit on the next read', async () => {
+    await repoWithFeatureBranch()
+    expect((await readGitStatus(repo)).committed).toHaveLength(4)
+
+    await write('later.txt', 'later\n')
+    git(['add', '-A'])
+    git(['commit', '-qm', 'later'])
+
+    expect((await readGitStatus(repo)).committed).toHaveLength(5)
+  })
+
+  it('reports no base in a repository without any of the usual branch names', async () => {
+    makeRepoWithBaseline()
+    await write('a.txt', 'a\n')
+    git(['add', '-A'])
+    git(['commit', '-qm', 'init'])
+    git(['branch', '-m', 'trunk'])
+
+    const result = await readGitStatus(repo)
+
+    expect(result.baseRef).toBeNull()
+    expect(result.committed).toEqual([])
+    // Positive control: the read itself still worked.
+    expect(result.statusUnreadable).toBe(false)
+  })
+})
+
 describe('paneState', () => {
   const base: WorkspaceGitStatus = {
     repositoryRoot: '/repo',
@@ -328,6 +517,8 @@ describe('paneState', () => {
     staged: [],
     unstaged: [],
     statusUnreadable: false,
+    committed: [],
+    baseRef: null,
   }
 
   it('is notARepository when there is no repository root', () => {

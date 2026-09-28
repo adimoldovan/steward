@@ -45,6 +45,8 @@ function status(overrides: Partial<WorkspaceGitStatus> = {}): WorkspaceGitStatus
     staged: [],
     unstaged: [],
     statusUnreadable: false,
+    committed: [],
+    baseRef: null,
     ...overrides,
   }
 }
@@ -340,8 +342,8 @@ describe('the two sections', () => {
     view.show(workspace())
     await tick()
 
-    expect(view.el.querySelector('.changed-file-row[data-path="both.txt"][data-staged="true"]')).not.toBeNull()
-    expect(view.el.querySelector('.changed-file-row[data-path="both.txt"][data-staged="false"]')).not.toBeNull()
+    expect(view.el.querySelector('.changed-file-row[data-path="both.txt"][data-side="staged"]')).not.toBeNull()
+    expect(view.el.querySelector('.changed-file-row[data-path="both.txt"][data-side="unstaged"]')).not.toBeNull()
 
     view.dispose()
   })
@@ -483,7 +485,27 @@ describe('row content', () => {
     view.el.querySelector('.changed-file-row[data-path="edited.txt"]')!.dispatchEvent(
       new MouseEvent('click', { bubbles: true }),
     )
-    expect(onOpenDiff).toHaveBeenCalledWith('edited.txt', false)
+    expect(onOpenDiff).toHaveBeenCalledWith('edited.txt', 'unstaged')
+
+    view.dispose()
+  })
+
+  it('lists the branch’s committed files in a section of their own, even with a clean worktree', async () => {
+    const onOpenDiff = vi.fn()
+    const stubs = makeStubs(() => Promise.resolve(status({ committed: [file({ path: 'shipped.txt' })], baseRef: 'origin/main' })))
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    expect(view.el.querySelector('.changed-files-message')).toBeNull()
+    const section = view.el.querySelector('.changed-files-section')
+    expect(section?.getAttribute('title')).toBe('Committed on this branch since it left origin/main')
+    expect(section?.querySelector('.changed-files-section__header')?.textContent).toBe('Committed (1)')
+    view.el.querySelector('.changed-file-row[data-path="shipped.txt"][data-side="committed"]')!.dispatchEvent(
+      new MouseEvent('click', { bubbles: true }),
+    )
+    expect(onOpenDiff).toHaveBeenCalledWith('shipped.txt', 'committed')
 
     view.dispose()
   })
@@ -501,7 +523,7 @@ function clickMenuItem(label: string): void {
 
 function openMenu(view: ChangedFilesView, path: string, staged: boolean): void {
   view.el
-    .querySelector(`.changed-file-row[data-path="${path}"][data-staged="${staged}"]`)!
+    .querySelector(`.changed-file-row[data-path="${path}"][data-side="${staged ? 'staged' : 'unstaged'}"]`)!
     .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
 }
 
@@ -512,6 +534,21 @@ function alertButton(view: ChangedFilesView, label: string): void {
 }
 
 describe('context menu', () => {
+  it('offers only Open Source on a committed row: there is nothing to stage or discard', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status({ committed: [file({ path: 'shipped.txt' })], baseRef: 'main' })))
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    view.el
+      .querySelector('.changed-file-row[data-side="committed"]')!
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    expect(menuItemLabels()).toEqual(['Open Source'])
+
+    view.dispose()
+  })
+
   it('offers Stage for an unstaged row and Unstage for a staged row, never both', async () => {
     const stubs = makeStubs(() =>
       Promise.resolve(status({ staged: [file({ path: 'staged.txt' })], unstaged: [file({ path: 'unstaged.txt' })] })),
@@ -683,7 +720,7 @@ describe('stage, unstage, discard', () => {
 
     expect(stubs.writes).toEqual([{ kind: 'stage', workspaceID: 'a', path: 'a.txt' }])
     // The explicit refresh landed: the row is now in the Staged section.
-    expect(view.el.querySelector('.changed-file-row[data-path="a.txt"][data-staged="true"]')).not.toBeNull()
+    expect(view.el.querySelector('.changed-file-row[data-path="a.txt"][data-side="staged"]')).not.toBeNull()
     expect(view.el.querySelector('.viewer-alert')).toBeNull()
 
     view.dispose()

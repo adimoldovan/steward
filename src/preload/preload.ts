@@ -7,7 +7,7 @@ import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
 import type { CreateOutcome, MoveOutcome, RenameOutcome } from '../shared/fileOperations.ts'
 import type { TabsSnapshot } from '../shared/fileTabs.ts'
 import type { FileContents, ListResult, PathKind, WatchSignal, WriteResult } from '../shared/fileSystem.ts'
-import type { GitDiffResult } from '../shared/gitDiff.ts'
+import type { DiffSide, GitDiffResult } from '../shared/gitDiff.ts'
 import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import type { MenuChannel } from '../shared/menu.ts'
@@ -339,8 +339,8 @@ const api = {
      * only the live entry carries a rename's `originalPath`, which is the one field the path alone
      * cannot rebuild.
      */
-    diff: (workspaceID: string, status: GitFileStatus, staged: boolean): Promise<GitDiffResult> =>
-      ipcRenderer.invoke('git:diff', workspaceID, status, staged),
+    diff: (workspaceID: string, status: GitFileStatus, side: DiffSide): Promise<GitDiffResult> =>
+      ipcRenderer.invoke('git:diff', workspaceID, status, side),
     /**
      * The branch header's Fetch/Pull/Push. Read-only ahead/behind counts come from `status` above —
      * these never trigger a fetch of their own; the behind count is only as fresh as the last one.

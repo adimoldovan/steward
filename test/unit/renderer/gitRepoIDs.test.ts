@@ -156,6 +156,8 @@ function stubApi(stubs: Stubs): StewardXApi {
           staged: [],
           unstaged: [],
           statusUnreadable: false,
+          committed: [],
+          baseRef: null,
         }),
       stage: () => Promise.resolve({ ok: true }),
       unstage: () => Promise.resolve({ ok: true }),

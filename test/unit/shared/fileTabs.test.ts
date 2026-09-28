@@ -203,14 +203,15 @@ describe('displayTitle', () => {
 
   // `DiffSource.title`: the two sides of one file have to read as two tabs.
   it('names the side a diff tab shows', () => {
-    expect(displayTitle(diffTabURL('src/a.txt', true), [])).toBe('a.txt (staged)')
-    expect(displayTitle(diffTabURL('src/a.txt', false), [])).toBe('a.txt (unstaged)')
+    expect(displayTitle(diffTabURL('src/a.txt', 'staged'), [])).toBe('a.txt (staged)')
+    expect(displayTitle(diffTabURL('src/a.txt', 'unstaged'), [])).toBe('a.txt (unstaged)')
+    expect(displayTitle(diffTabURL('src/a.txt', 'committed'), [])).toBe('a.txt (committed)')
   })
 
   // The suffix already tells the diff apart from the file, so pulling the file tab's parent
   // directory in as well would be noise on a title that never collided.
   it('leaves a file tab alone when only a diff of the same name is also open', () => {
-    const open = ['/repo/src/a.txt', diffTabURL('src/a.txt', true)]
+    const open = ['/repo/src/a.txt', diffTabURL('src/a.txt', 'staged')]
     expect(displayTitle('/repo/src/a.txt', open)).toBe('a.txt')
   })
 })
@@ -235,14 +236,14 @@ describe('persistence', () => {
    * the replay would open a document for a url that is not a path.
    */
   it('drops diff tabs, and the active url when it names one', () => {
-    const withDiff = openInNewTab(openInNewTab(emptyTabs, '/a.ts'), diffTabURL('src/a.txt', true))
+    const withDiff = openInNewTab(openInNewTab(emptyTabs, '/a.ts'), diffTabURL('src/a.txt', 'staged'))
     const snap = snapshot(withDiff)
     expect(snap.openFiles).toEqual([{ url: '/a.ts', isPreview: false }])
     expect(snap.activeURL).toBeNull()
   })
 
   it('keeps a file active when the diff it drops was not the active tab', () => {
-    const built = openInNewTab(openInNewTab(emptyTabs, diffTabURL('src/a.txt', false)), '/a.ts')
+    const built = openInNewTab(openInNewTab(emptyTabs, diffTabURL('src/a.txt', 'unstaged')), '/a.ts')
     expect(snapshot(built)).toEqual({ openFiles: [{ url: '/a.ts', isPreview: false }], activeURL: '/a.ts' })
   })
 

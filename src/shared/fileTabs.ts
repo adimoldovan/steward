@@ -121,7 +121,7 @@ export function displayTitle(url: string, openURLs: readonly string[]): string {
   // the pane's own groups spell it. A diff never takes part in the disambiguation below — the
   // suffix already tells it apart from the file tab for the same path.
   const ref = parseDiffTab(url)
-  if (ref !== null) return `${displayName(ref.path)} (${ref.staged ? 'staged' : 'unstaged'})`
+  if (ref !== null) return `${displayName(ref.path)} (${ref.side})`
 
   const base = displayName(url)
   const collides = openURLs.some((other) => other !== url && !isDiffTab(other) && displayName(other) === base)

@@ -575,6 +575,45 @@ describe('WorktreeBranchWatcher .git change wiring', () => {
     expect(readBranch).toHaveBeenCalledTimes(1)
   })
 
+  // A commit in a linked worktree moves a branch without renaming one, so the branch map does not
+  // change — the changed-files panes still have to hear about it.
+  it('tells repo-change listeners the parent id once per debounced burst, even when no branch name moved', async () => {
+    await warm()
+    const seen: string[] = []
+    watcher.onRepoChange((id) => seen.push(id))
+    started[0]!.emit('change', 'change', 'worktrees/w1/logs/HEAD')
+    started[0]!.emit('change', 'change', 'refs/heads/feature')
+    await vi.advanceTimersByTimeAsync(200)
+
+    expect(seen).toEqual(['repo'])
+    // Positive control for the churn case below.
+    started[0]!.emit('change', 'change', 'objects/4b/825dc642cb6eb9a060e54bf8d69288fbee4904')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(seen).toEqual(['repo'])
+  })
+
+  it('tells repo-change listeners about a fetch, without re-reading any branch', async () => {
+    await warm()
+    const seen: string[] = []
+    watcher.onRepoChange((id) => seen.push(id))
+    started[0]!.emit('change', 'change', 'refs/remotes/origin/main')
+    await vi.advanceTimersByTimeAsync(200)
+
+    expect(seen).toEqual(['repo'])
+    expect(readBranch).not.toHaveBeenCalled()
+  })
+
+  it('treats an unknown (null) filename as both a branch change and a repo change', async () => {
+    await warm()
+    const seen: string[] = []
+    watcher.onRepoChange((id) => seen.push(id))
+    started[0]!.emit('change', 'rename', null)
+    await vi.advanceTimersByTimeAsync(200)
+
+    expect(seen).toEqual(['repo'])
+    expect(readBranch).toHaveBeenCalledTimes(1)
+  })
+
   it('closes the repo watch once it errors, rather than leaving a dead one behind', async () => {
     await warm()
     started[0]!.emit('error', new Error('EMFILE'))

@@ -89,6 +89,21 @@ vi.mock('../../../src/main/worktreePullRequestDetector.ts', async (importOrigina
   }
 })
 
+// The branch watcher runs as shipped; only the repo-change listener `ipc.ts` hands it is kept, so a
+// test can fire it without a real `.git` to watch.
+const repoChange = vi.hoisted(() => ({ listener: null as ((parentID: string) => void) | null }))
+
+vi.mock('../../../src/main/worktreeBranchWatcher.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/main/worktreeBranchWatcher.ts')>()
+  class RecordingWatcher extends actual.WorktreeBranchWatcher {
+    override onRepoChange(listener: (parentID: string) => void): () => void {
+      repoChange.listener = listener
+      return super.onRepoChange(listener)
+    }
+  }
+  return { ...actual, WorktreeBranchWatcher: RecordingWatcher }
+})
+
 // The CI poll's wiring runs as shipped, except that its detector never refreshes (so it never reads)
 // and records each active edge it is handed before passing it on.
 const ciWiring = vi.hoisted(() => ({ pullRequestDetector: null as unknown, actives: [] as boolean[] }))
@@ -746,6 +761,25 @@ describe('git:stage / git:unstage / git:discard', () => {
   })
 })
 
+describe('a change under a repo’s .git', () => {
+  it('asks the repo and each of its worktrees, and nothing else, to read status again', async () => {
+    await writeWorkspaces([
+      { id: 'repo', name: 'repo', path: '~/repo' },
+      { id: 'wt', name: 'wt', path: '~/repo-worktrees/wt', parentID: 'repo' },
+      { id: 'other', name: 'other', path: '~/other' },
+    ])
+    sentEvents.length = 0
+
+    repoChange.listener!('repo')
+    await vi.waitFor(() => expect(sentEvents.filter((sent) => sent.channel === 'files:changed')).toHaveLength(2))
+
+    expect(sentEvents.filter((sent) => sent.channel === 'files:changed').map((sent) => sent.args)).toEqual([
+      ['repo', { paths: [], treeChanged: false, statusChanged: true }],
+      ['wt', { paths: [], treeChanged: false, statusChanged: true }],
+    ])
+  })
+})
+
 describe('git:diff', () => {
   function git(args: string[], cwd: string): void {
     execFileSync('/usr/bin/git', args, { cwd })
@@ -771,7 +805,7 @@ describe('git:diff', () => {
     await writeFile(join(repo, 'tracked.txt'), 'baseline\nchanged\n')
     await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
 
-    const result = (await handlers.get('git:diff')!({}, 'w1', fileStatus(), false)) as GitDiffResult
+    const result = (await handlers.get('git:diff')!({}, 'w1', fileStatus(), 'unstaged')) as GitDiffResult
 
     expect(result).toEqual({
       kind: 'diff',
@@ -792,7 +826,7 @@ describe('git:diff', () => {
     await writeFile(join(repo, 'tracked.txt'), 'baseline\nstaged\nunstaged too\n')
     await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
 
-    const result = (await handlers.get('git:diff')!({}, 'w1', fileStatus(), true)) as GitDiffResult
+    const result = (await handlers.get('git:diff')!({}, 'w1', fileStatus(), 'staged')) as GitDiffResult
 
     expect(result).toEqual({
       kind: 'diff',
@@ -814,7 +848,7 @@ describe('git:diff', () => {
     await writeFile(join(repo, 'outer.txt'), 'y\n')
     await writeWorkspaces([{ id: 'w1', name: 'nested', path: nested }])
 
-    const result = (await handlers.get('git:diff')!({}, 'w1', fileStatus({ path: 'outer.txt' }), false)) as GitDiffResult
+    const result = (await handlers.get('git:diff')!({}, 'w1', fileStatus({ path: 'outer.txt' }), 'unstaged')) as GitDiffResult
 
     expect(result).toEqual({
       kind: 'diff',
@@ -824,7 +858,7 @@ describe('git:diff', () => {
   })
 
   it('fails without running git for an unknown workspace id', async () => {
-    const result = (await handlers.get('git:diff')!({}, 'does-not-exist', fileStatus(), false)) as GitDiffResult
+    const result = (await handlers.get('git:diff')!({}, 'does-not-exist', fileStatus(), 'unstaged')) as GitDiffResult
     expect(result.kind).toBe('error')
     expect(result.kind === 'error' && result.message).toContain('not a git repository')
   })
@@ -834,7 +868,7 @@ describe('git:diff', () => {
     await makeRepo(repo)
     await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
 
-    const result = (await handlers.get('git:diff')!({}, 'w1', { kind: 'not-a-real-kind' }, false)) as GitDiffResult
+    const result = (await handlers.get('git:diff')!({}, 'w1', { kind: 'not-a-real-kind' }, 'unstaged')) as GitDiffResult
     expect(result.kind).toBe('error')
   })
 
@@ -848,7 +882,7 @@ describe('git:diff', () => {
     await makeRepo(repo)
     await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
 
-    await handlers.get('git:diff')!({}, 'w1', fileStatus(), false)
+    await handlers.get('git:diff')!({}, 'w1', fileStatus(), 'unstaged')
     expect(runSpy).not.toHaveBeenCalled()
 
     await handlers.get('git:stage')!({}, 'w1', 'tracked.txt')

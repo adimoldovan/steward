@@ -51,7 +51,7 @@ describe('buildDiff — table rows', () => {
     git(['add', 'tracked.txt'])
     await write('tracked.txt', 'baseline\nstaged\nworktree\n')
 
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), false, repo)
+    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', repo)
 
     expect(result).toEqual({
       kind: 'diff',
@@ -65,7 +65,7 @@ describe('buildDiff — table rows', () => {
     git(['add', 'tracked.txt'])
     await rm(join(repo, 'tracked.txt'))
 
-    const result = await buildDiff(fileStatus({ kind: 'deleted' }), false, repo)
+    const result = await buildDiff(fileStatus({ kind: 'deleted' }), 'unstaged', repo)
 
     expect(result).toEqual({
       kind: 'diff',
@@ -78,7 +78,7 @@ describe('buildDiff — table rows', () => {
     await write('tracked.txt', 'baseline\nstaged change\n')
     git(['add', 'tracked.txt'])
 
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), true, repo)
+    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'staged', repo)
 
     expect(result).toEqual({
       kind: 'diff',
@@ -91,7 +91,7 @@ describe('buildDiff — table rows', () => {
     await write('new.txt', 'brand new\n')
     git(['add', 'new.txt'])
 
-    const result = await buildDiff(fileStatus({ kind: 'added', path: 'new.txt' }), true, repo)
+    const result = await buildDiff(fileStatus({ kind: 'added', path: 'new.txt' }), 'staged', repo)
 
     expect(result).toEqual({
       kind: 'diff',
@@ -103,7 +103,7 @@ describe('buildDiff — table rows', () => {
   it('staged, deleted: HEAD vs empty', async () => {
     git(['rm', '-q', '--cached', 'tracked.txt'])
 
-    const result = await buildDiff(fileStatus({ kind: 'deleted' }), true, repo)
+    const result = await buildDiff(fileStatus({ kind: 'deleted' }), 'staged', repo)
 
     expect(result).toEqual({
       kind: 'diff',
@@ -119,7 +119,7 @@ describe('buildDiff — table rows', () => {
 
     const result = await buildDiff(
       fileStatus({ kind: 'renamed', path: 'renamed.txt', originalPath: 'tracked.txt' }),
-      true,
+      'staged',
       repo,
     )
 
@@ -133,7 +133,7 @@ describe('buildDiff — table rows', () => {
   it('untracked: empty vs worktree', async () => {
     await write('scratch.txt', 'draft\n')
 
-    const result = await buildDiff(fileStatus({ kind: 'untracked', path: 'scratch.txt' }), false, repo)
+    const result = await buildDiff(fileStatus({ kind: 'untracked', path: 'scratch.txt' }), 'unstaged', repo)
 
     expect(result).toEqual({
       kind: 'diff',
@@ -165,7 +165,7 @@ describe('buildDiff — conflicted', () => {
     const worktreeContent = await readFile(join(repo, 'tracked.txt'), 'utf8')
     expect(worktreeContent).toContain('<<<<<<<')
 
-    const result = await buildDiff(fileStatus({ kind: 'conflicted' }), false, repo)
+    const result = await buildDiff(fileStatus({ kind: 'conflicted' }), 'unstaged', repo)
 
     expect(result).toEqual({
       kind: 'diff',
@@ -183,7 +183,7 @@ describe('buildDiff — copied and typeChanged', () => {
 
     const result = await buildDiff(
       fileStatus({ kind: 'copied', path: 'copy.txt', originalPath: 'tracked.txt' }),
-      true,
+      'staged',
       repo,
     )
 
@@ -198,7 +198,7 @@ describe('buildDiff — copied and typeChanged', () => {
     await write('tracked.txt', 'baseline\nnow different\n')
     git(['add', 'tracked.txt'])
 
-    const result = await buildDiff(fileStatus({ kind: 'typeChanged' }), true, repo)
+    const result = await buildDiff(fileStatus({ kind: 'typeChanged' }), 'staged', repo)
 
     expect(result).toEqual({
       kind: 'diff',
@@ -212,7 +212,7 @@ describe('buildDiff — cross-cutting cases', () => {
   it('binary content on either side reports kind "binary" without reading either side', async () => {
     await write('tracked.txt', Buffer.from([0x00, 0x01, 0x02, 0x42]))
 
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), false, repo)
+    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', repo)
 
     expect(result).toEqual({ kind: 'binary' })
   })
@@ -220,7 +220,7 @@ describe('buildDiff — cross-cutting cases', () => {
   it('both sides reading identical reports kind "empty"', async () => {
     // Constructed directly rather than via a real git status: git would never itself report a file as
     // `modified` when its content is byte-identical, so this exercises buildDiff's own comparison.
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), false, repo)
+    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', repo)
     expect(result).toEqual({ kind: 'empty' })
   })
 
@@ -233,7 +233,7 @@ describe('buildDiff — cross-cutting cases', () => {
   it('a worktree side over MAX_EDITABLE_BYTES reports kind "tooLarge"', async () => {
     await write('tracked.txt', Buffer.alloc(MAX_EDITABLE_BYTES + 1, 'a'))
 
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), false, repo)
+    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', repo)
 
     expect(result).toEqual({ kind: 'tooLarge' })
   })
@@ -246,7 +246,7 @@ describe('buildDiff — cross-cutting cases', () => {
     await rm(join(repo, 'tracked.txt'))
     await mkdir(join(repo, 'tracked.txt'))
 
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), false, repo)
+    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', repo)
 
     expect(result.kind).toBe('error')
     expect(result.kind === 'error' && result.message).toContain('Could not read diff')
@@ -255,7 +255,7 @@ describe('buildDiff — cross-cutting cases', () => {
   it('a path beginning with "-" reads correctly (untracked, the "--" guard on the pathspec form)', async () => {
     await write('-dash.txt', 'dashed\n')
 
-    const result = await buildDiff(fileStatus({ kind: 'untracked', path: '-dash.txt' }), false, repo)
+    const result = await buildDiff(fileStatus({ kind: 'untracked', path: '-dash.txt' }), 'unstaged', repo)
 
     expect(result).toEqual({
       kind: 'diff',
@@ -274,7 +274,7 @@ describe('buildDiff — cross-cutting cases', () => {
     await write('new.txt', 'brand new\n')
     git(['add', 'new.txt'])
 
-    const result = await buildDiff(fileStatus({ kind: 'modified', path: 'new.txt' }), true, repo)
+    const result = await buildDiff(fileStatus({ kind: 'modified', path: 'new.txt' }), 'staged', repo)
 
     expect(result).toEqual({
       kind: 'diff',
@@ -291,7 +291,7 @@ describe('buildDiff — cross-cutting cases', () => {
   it('a stale rename numstat (128) still falls through to reading both sides', async () => {
     const result = await buildDiff(
       fileStatus({ kind: 'renamed', path: 'tracked.txt', originalPath: 'ghost.txt' }),
-      true,
+      'staged',
       repo,
     )
 
@@ -305,11 +305,61 @@ describe('buildDiff — cross-cutting cases', () => {
   it('a genuine git failure (not a repository) carries git\'s own message', async () => {
     const plain = await mkdtemp(join(tmpdir(), 'stewardx-gitdiff-plain-'))
     try {
-      const result = await buildDiff(fileStatus({ kind: 'modified' }), false, plain)
+      const result = await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', plain)
       expect(result.kind).toBe('error')
       expect(result.kind === 'error' && result.message.length).toBeGreaterThan(0)
     } finally {
       await rm(plain, { recursive: true, force: true })
     }
+  })
+})
+
+describe('buildDiff — branch', () => {
+  async function onFeatureBranch(): Promise<void> {
+    git(['checkout', '-q', '-b', 'feature'])
+    await write('tracked.txt', 'baseline\ncommitted\n')
+    git(['commit', '-qam', 'feature'])
+  }
+
+  // The worktree and main both hold content of their own, so reading either in place of the
+  // merge base or `HEAD` reddens this.
+  it('merge base against HEAD, never the worktree or main’s own tip', async () => {
+    await onFeatureBranch()
+    git(['checkout', '-q', 'main'])
+    await write('tracked.txt', 'baseline\nmain moved\n')
+    git(['commit', '-qam', 'main moves on'])
+    git(['checkout', '-q', 'feature'])
+    await write('tracked.txt', 'baseline\ncommitted\nuncommitted\n')
+
+    const result = await buildDiff(fileStatus(), 'committed', repo)
+
+    expect(result).toEqual({
+      kind: 'diff',
+      original: { title: 'merge base with main', text: 'baseline\n' },
+      modified: { title: 'HEAD', text: 'baseline\ncommitted\n' },
+    })
+  })
+
+  it('reads a committed rename from its original path', async () => {
+    git(['checkout', '-q', '-b', 'feature'])
+    git(['mv', 'tracked.txt', 'moved.txt'])
+    await write('moved.txt', 'baseline\nedited\n')
+    git(['commit', '-qam', 'move'])
+
+    const result = await buildDiff(fileStatus({ kind: 'renamed', path: 'moved.txt', originalPath: 'tracked.txt' }), 'committed', repo)
+
+    expect(result).toEqual({
+      kind: 'diff',
+      original: { title: 'tracked.txt', text: 'baseline\n' },
+      modified: { title: 'HEAD', text: 'baseline\nedited\n' },
+    })
+  })
+
+  it('reports an error rather than an empty diff when there is no default branch', async () => {
+    git(['branch', '-m', 'trunk'])
+
+    const result = await buildDiff(fileStatus(), 'committed', repo)
+
+    expect(result).toEqual({ kind: 'error', message: 'Could not read diff: no default branch to compare against.' })
   })
 })

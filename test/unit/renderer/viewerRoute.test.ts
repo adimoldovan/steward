@@ -121,7 +121,7 @@ describe('formatBytes', () => {
 })
 
 describe('route to a diff', () => {
-  const url = diffTabURL('src/a.txt', true)
+  const url = diffTabURL('src/a.txt', 'staged')
   const loaded: GitDiffResult = {
     kind: 'diff',
     original: { title: 'HEAD', text: 'old' },

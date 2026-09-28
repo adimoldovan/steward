@@ -31,7 +31,7 @@ import {
 import { DocumentStore, type CreateBuffer, type DocumentState, type FileDocument, type SaveOutcome } from './documents.ts'
 import { TabBarView } from './tabBar.ts'
 import type { DiffDisplay } from './diffEditor.ts'
-import type { GitDiffResult } from '../shared/gitDiff.ts'
+import type { DiffSide, GitDiffResult } from '../shared/gitDiff.ts'
 import {
   alertElement,
   closeConfirmAlert,
@@ -429,10 +429,10 @@ export class FileViewerView implements View {
    * A click in the changed-files pane. The diff takes the one preview slot exactly as a file does,
    * but nothing here opens a document: a diff tab never reaches the store, so it can never be dirty.
    */
-  openDiff(path: string, staged: boolean): void {
+  openDiff(path: string, side: DiffSide): void {
     const store = this.store
     if (store === null || this.alert !== null) return
-    const { state, displaced } = replacePreview(this.tabs, diffTabURL(path, staged), (url) => store.isDirty(url))
+    const { state, displaced } = replacePreview(this.tabs, diffTabURL(path, side), (url) => store.isDirty(url))
     this.setSpecial(null)
     this.tabs = state
     if (displaced !== null) store.forget(displaced)
@@ -937,8 +937,8 @@ export class FileViewerView implements View {
       this.setDiffResult({ kind: 'error', message: 'Could not read diff: git status failed.' })
       return
     }
-    const side = ref.staged ? status.staged : status.unstaged
-    const entry = side.find((candidate) => candidate.path === ref.path)
+    const entries = ref.side === 'staged' ? status.staged : ref.side === 'unstaged' ? status.unstaged : status.committed
+    const entry = entries.find((candidate) => candidate.path === ref.path)
     // Staged, unstaged or discarded since the tab was opened: there is no diff on this side any
     // more, and the last one read would be a lie.
     if (entry === undefined) {
@@ -946,7 +946,7 @@ export class FileViewerView implements View {
       return
     }
     const result = await window.stewardx.git
-      .diff(workspaceID, entry, ref.staged)
+      .diff(workspaceID, entry, ref.side)
       .catch((): GitDiffResult => ({ kind: 'error', message: 'Could not read diff: the request failed.' }))
     if (this.disposed || generation !== this.diffGeneration) return
     this.setDiffResult(result)
@@ -1151,7 +1151,7 @@ export class FileViewerView implements View {
     return {
       workspaceID,
       path: ref.path,
-      staged: ref.staged,
+      side: ref.side,
       original: result.original,
       modified: result.modified,
     }
@@ -1160,7 +1160,7 @@ export class FileViewerView implements View {
   private diffPane(next: Extract<Route, { kind: 'diff' }>): Pane {
     const ref = parseDiffTab(next.url)
     const name = ref === null ? next.url : displayName(ref.path)
-    const side = ref?.staged === true ? 'staged' : 'unstaged'
+    const side = ref?.side ?? 'unstaged'
     const result = next.result
     if (result === null) return this.loadingPane()
     switch (result.kind) {

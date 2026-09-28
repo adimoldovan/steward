@@ -235,6 +235,8 @@ function stubApi(overrides: Partial<StewardXApi['files']> = {}): StewardXApi {
           staged: [],
           unstaged: [],
           statusUnreadable: false,
+          committed: [],
+          baseRef: null,
         }),
       stage: () => Promise.resolve({ ok: true }),
       unstage: () => Promise.resolve({ ok: true }),

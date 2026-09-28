@@ -54,7 +54,7 @@ beforeEach(() => {
 
 describe('gitDiff argv (whole-array assertions)', () => {
   it('unstaged, tracked: numstat then show :./<path>, no worktree git call', async () => {
-    await buildDiff(fileStatus({ kind: 'modified' }), false, '/repo')
+    await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', '/repo')
     expect(runGitCalls).toEqual([
       { args: ['diff', '--numstat', '--', 'a.txt'], cwd: '/repo' },
       { args: ['show', ':./a.txt'], cwd: '/repo' },
@@ -64,7 +64,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
   // MUTATION: reading the worktree side via `git show` instead of the filesystem would stay green
   // under an outcome test that never diffs against a dirty worktree file with no committed sibling.
   it('unstaged, deleted in worktree: only the index side is a git call', async () => {
-    await buildDiff(fileStatus({ kind: 'deleted' }), false, '/repo')
+    await buildDiff(fileStatus({ kind: 'deleted' }), 'unstaged', '/repo')
     expect(runGitCalls).toEqual([
       { args: ['diff', '--numstat', '--', 'a.txt'], cwd: '/repo' },
       { args: ['show', ':./a.txt'], cwd: '/repo' },
@@ -72,7 +72,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
   })
 
   it('staged, modified: --cached numstat, then show HEAD:./<path> and :./<path>', async () => {
-    await buildDiff(fileStatus({ kind: 'modified' }), true, '/repo')
+    await buildDiff(fileStatus({ kind: 'modified' }), 'staged', '/repo')
     expect(runGitCalls).toEqual([
       { args: ['diff', '--cached', '--numstat', '--', 'a.txt'], cwd: '/repo' },
       { args: ['show', 'HEAD:./a.txt'], cwd: '/repo' },
@@ -83,7 +83,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
   // MUTATION: always reading the HEAD side (dropping the `added` check) stays green under any
   // outcome test whose fixture has no HEAD entry that happens to collide with the new path.
   it('staged, added: no git show for the HEAD side', async () => {
-    await buildDiff(fileStatus({ kind: 'added' }), true, '/repo')
+    await buildDiff(fileStatus({ kind: 'added' }), 'staged', '/repo')
     expect(runGitCalls).toEqual([
       { args: ['diff', '--cached', '--numstat', '--', 'a.txt'], cwd: '/repo' },
       { args: ['show', ':./a.txt'], cwd: '/repo' },
@@ -92,7 +92,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
 
   // MUTATION: always reading the index side (dropping the `deleted` check) stays green the same way.
   it('staged, deleted: no git show for the index side', async () => {
-    await buildDiff(fileStatus({ kind: 'deleted' }), true, '/repo')
+    await buildDiff(fileStatus({ kind: 'deleted' }), 'staged', '/repo')
     expect(runGitCalls).toEqual([
       { args: ['diff', '--cached', '--numstat', '--', 'a.txt'], cwd: '/repo' },
       { args: ['show', 'HEAD:./a.txt'], cwd: '/repo' },
@@ -103,7 +103,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
   // --numstat -- <path>` is behaviour-identical on a machine with `diff.renames=true` (this one) and
   // only this argv layer can tell them apart.
   it('staged, renamed: blob-to-blob numstat, HEAD:./<originalPath> and :./<path>', async () => {
-    await buildDiff(fileStatus({ kind: 'renamed', path: 'new.txt', originalPath: 'old.txt' }), true, '/repo')
+    await buildDiff(fileStatus({ kind: 'renamed', path: 'new.txt', originalPath: 'old.txt' }), 'staged', '/repo')
     expect(runGitCalls).toEqual([
       { args: ['diff', '--numstat', 'HEAD:./old.txt', ':./new.txt'], cwd: '/repo' },
       { args: ['show', 'HEAD:./old.txt'], cwd: '/repo' },
@@ -112,7 +112,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
   })
 
   it('untracked: --no-index numstat against /dev/null, no git call for the worktree side', async () => {
-    await buildDiff(fileStatus({ kind: 'untracked' }), false, '/repo')
+    await buildDiff(fileStatus({ kind: 'untracked' }), 'unstaged', '/repo')
     expect(runGitCalls).toEqual([{ args: ['diff', '--no-index', '--numstat', '--', '/dev/null', 'a.txt'], cwd: '/repo' }])
   })
 
@@ -123,7 +123,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
       runGitCalls.push({ args: [...args], cwd })
       return { status: 1, stdout: Buffer.from('1\t0\t/dev/null => a.txt\n'), stderr: Buffer.alloc(0), timedOut: false }
     })
-    const result = await buildDiff(fileStatus({ kind: 'untracked' }), false, '/repo')
+    const result = await buildDiff(fileStatus({ kind: 'untracked' }), 'unstaged', '/repo')
     expect(result.kind).not.toBe('error')
   })
 
@@ -137,7 +137,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
       runGitCalls.push({ args: [...args], cwd })
       return { status: 0, stdout: Buffer.from('-\t-\ta.txt\n'), stderr: Buffer.alloc(0), timedOut: false }
     })
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), false, '/repo')
+    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', '/repo')
     expect(result).toEqual({ kind: 'binary' })
     expect(runGitCalls).toHaveLength(1)
     expect(statMock).not.toHaveBeenCalled()
@@ -161,7 +161,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
       }
       return { status: 0, stdout: Buffer.from('1\t0\ta.txt\n'), stderr: Buffer.alloc(0), timedOut: false }
     })
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), true, '/repo')
+    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'staged', '/repo')
     expect(result).toEqual({ kind: 'diff', original: { title: 'HEAD', text: '' }, modified: { title: 'index', text: 'new\n' } })
   })
 
@@ -171,7 +171,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
       runGitCalls.push({ args: [...args], cwd })
       return { status: 129, stdout: Buffer.alloc(0), stderr: Buffer.from('fatal: ambiguous argument\n'), timedOut: false }
     })
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), false, '/repo')
+    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', '/repo')
     expect(result.kind).toBe('error')
     expect(result.kind === 'error' && result.message).toContain('fatal: ambiguous argument')
   })
@@ -192,7 +192,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
       }
       return { status: 0, stdout: Buffer.from('1\t0\ta.txt\n'), stderr: Buffer.alloc(0), timedOut: false }
     })
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), true, '/repo')
+    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'staged', '/repo')
     expect(result.kind).toBe('error')
     expect(result.kind === 'error' && result.message).toContain('fatal: unable to read blob object')
   })
@@ -203,7 +203,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
   // proving `readFile` is never called, which the outcome alone can't show.
   it('a worktree side over MAX_EDITABLE_BYTES is never fully read (the stat pre-check)', async () => {
     statMock.mockResolvedValueOnce({ size: MAX_EDITABLE_BYTES + 1 })
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), false, '/repo')
+    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', '/repo')
     expect(result).toEqual({ kind: 'tooLarge' })
     expect(readFileMock).not.toHaveBeenCalled()
   })
@@ -218,7 +218,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
       }
       return { status: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), timedOut: false }
     })
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), true, '/repo')
+    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'staged', '/repo')
     expect(result).toEqual({ kind: 'tooLarge' })
   })
 
@@ -234,7 +234,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
       }
       return { status: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), timedOut: false }
     })
-    const result = await buildDiff(fileStatus({ kind: 'renamed', path: 'new.txt', originalPath: 'old.txt' }), true, '/repo')
+    const result = await buildDiff(fileStatus({ kind: 'renamed', path: 'new.txt', originalPath: 'old.txt' }), 'staged', '/repo')
     expect(runGitCalls).toEqual([
       { args: ['diff', '--numstat', 'HEAD:./old.txt', ':./new.txt'], cwd: '/repo' },
       { args: ['show', 'HEAD:./old.txt'], cwd: '/repo' },
@@ -246,7 +246,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
   // `gitDiff.test.ts` pins this with a real merge conflict; here just the
   // argv, since an unmerged path has no stage-0 entry (`git show :./<path>` would always exit 128).
   it('conflicted: numstat and show both against stage 2 ("ours"), worktree side is not a git call', async () => {
-    await buildDiff(fileStatus({ kind: 'conflicted' }), false, '/repo')
+    await buildDiff(fileStatus({ kind: 'conflicted' }), 'unstaged', '/repo')
     expect(runGitCalls).toEqual([
       { args: ['diff', '--numstat', ':2:./a.txt', '--', 'a.txt'], cwd: '/repo' },
       { args: ['show', ':2:./a.txt'], cwd: '/repo' },
@@ -256,7 +256,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
   // Pins the `--` guard that keeps the pathspec form safe: without it, git would try to parse
   // `-dash.txt` as an option.
   it('a path beginning with "-" is threaded through as a literal, untracked (--no-index) case', async () => {
-    await buildDiff(fileStatus({ kind: 'untracked', path: '-dash.txt' }), false, '/repo')
+    await buildDiff(fileStatus({ kind: 'untracked', path: '-dash.txt' }), 'unstaged', '/repo')
     expect(runGitCalls).toEqual([{ args: ['diff', '--no-index', '--numstat', '--', '/dev/null', '-dash.txt'], cwd: '/repo' }])
   })
 
@@ -265,7 +265,7 @@ describe('gitDiff argv (whole-array assertions)', () => {
   // re-parsed as an option), so this isn't proving dash-safety the way the `--no-index` test above
   // is. What it does prove is that the path passes through the argv array unmangled.
   it('a path beginning with "-" is threaded through as a literal, staged rename (rev:./path) case', async () => {
-    await buildDiff(fileStatus({ kind: 'renamed', path: '-new.txt', originalPath: '-old.txt' }), true, '/repo')
+    await buildDiff(fileStatus({ kind: 'renamed', path: '-new.txt', originalPath: '-old.txt' }), 'staged', '/repo')
     expect(runGitCalls).toEqual([
       { args: ['diff', '--numstat', 'HEAD:./-old.txt', ':./-new.txt'], cwd: '/repo' },
       { args: ['show', 'HEAD:./-old.txt'], cwd: '/repo' },

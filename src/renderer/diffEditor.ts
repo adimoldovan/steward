@@ -1,14 +1,14 @@
 import { monaco } from './monaco.ts'
 import { h, type View } from './dom.ts'
 import { bufferURI, editorOptions } from './editor.ts'
-import type { GitDiffText } from '../shared/gitDiff.ts'
+import type { DiffSide, GitDiffText } from '../shared/gitDiff.ts'
 
-/** One diff on screen: which file, which side of the index, and the two full texts. */
+/** One diff on screen: which file, which side, and the two full texts. */
 export interface DiffDisplay {
   readonly workspaceID: string
   /** Repo-root-relative, as the tab url carries it. Names the models, so it also picks the language. */
   readonly path: string
-  readonly staged: boolean
+  readonly side: DiffSide
   readonly original: GitDiffText
   readonly modified: GitDiffText
 }
@@ -21,11 +21,11 @@ export interface DiffModels {
 /**
  * The model key. `bufferURI` is the editor's per-workspace key verbatim — the query is the one part of
  * a `file:` URI that changes the key while leaving the file name (and so the language) intact — with
- * the side and the staged flag folded into the same query, so a file's two diffs and its editor
- * buffer are three different models rather than one Monaco refuses to create twice.
+ * both sides folded into the same query, so a file's diffs and its editor
+ * buffer are different models rather than one Monaco refuses to create twice.
  */
 export function diffModelURI(diff: DiffDisplay, side: 'original' | 'modified'): monaco.Uri {
-  return bufferURI(diff.path, `${diff.workspaceID}&diff=${diff.staged ? 'staged' : 'unstaged'}&side=${side}`)
+  return bufferURI(diff.path, `${diff.workspaceID}&diff=${diff.side}&side=${side}`)
 }
 
 function sourceKey(diff: DiffDisplay): string {
