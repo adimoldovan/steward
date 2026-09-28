@@ -16,6 +16,8 @@ export interface WorkspacePanesOptions {
   /** Whether the config currently parses — `SidebarView.canMutateNow`, read fresh on every show()
    * rather than cached, so the bar's "+" agrees with the sidebar's own mutating affordances. */
   readonly canMutate: () => boolean
+  /** Input reached either terminal of this workspace — `SidebarView.offerUnpark`. */
+  readonly onTyped: (workspaceID: string) => void
 }
 
 /**
@@ -78,8 +80,9 @@ export class WorkspacePanesView implements View {
       this.showEmpty()
       return
     }
-    const claude = new TerminalPaneView(sessionKey(workspace.id, 'claude'))
-    const shell = new TerminalPaneView(sessionKey(workspace.id, 'shell'))
+    const onTyped = (): void => this.options.onTyped(workspace.id)
+    const claude = new TerminalPaneView(sessionKey(workspace.id, 'claude'), undefined, onTyped)
+    const shell = new TerminalPaneView(sessionKey(workspace.id, 'shell'), undefined, onTyped)
     this.panes = { claude, shell }
     const commandBar = new CommandBarView(commandList(workspace), {
       onRun: (command) => {

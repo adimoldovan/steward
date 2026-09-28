@@ -89,7 +89,7 @@ describe('WorkspacePanesView', () => {
   // the splitter's existing second child, not as a third pane.
   it('mounts the command bar above the shell terminal, inside the splitter\'s shell side', () => {
     vi.stubGlobal('stewardx', stubApi())
-    const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true })
+    const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true, onTyped: () => {} })
     document.body.append(panes.el)
 
     panes.show(workspace())
@@ -104,14 +104,14 @@ describe('WorkspacePanesView', () => {
   // halves (`CommandBarView` honouring a null callback, `canMutate` tracking the parse).
   it('disables the bar\'s "+" exactly when canMutate() says the config cannot be mutated', () => {
     vi.stubGlobal('stewardx', stubApi())
-    const mutable = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true })
+    const mutable = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true, onTyped: () => {} })
     document.body.append(mutable.el)
     mutable.show(workspace({ id: 'a' }))
     expect((document.querySelector('.command-bar__add') as HTMLButtonElement).disabled).toBe(false)
     mutable.dispose()
     document.body.replaceChildren()
 
-    const frozen = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => false })
+    const frozen = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => false, onTyped: () => {} })
     document.body.append(frozen.el)
     frozen.show(workspace({ id: 'b' }))
     expect((document.querySelector('.command-bar__add') as HTMLButtonElement).disabled).toBe(true)
@@ -123,7 +123,7 @@ describe('WorkspacePanesView', () => {
   // the bar's buttons without rebuilding the terminals or the splitter.
   it('refreshes the bar in place on a same-id re-show, rebuilding neither terminal', () => {
     vi.stubGlobal('stewardx', stubApi())
-    const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true })
+    const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true, onTyped: () => {} })
     document.body.append(panes.el)
     panes.show(workspace({ commands: [{ name: 'build', command: 'make build', shortcut: null }] }))
     const shellSideBefore = document.querySelector('.workspace-panes__shell-side')
@@ -152,7 +152,7 @@ describe('WorkspacePanesView', () => {
     vi.stubGlobal('stewardx', stubApi())
     const write = vi.fn()
     ;(window.stewardx.terminals as unknown as { write: typeof write }).write = write
-    const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true })
+    const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true, onTyped: () => {} })
     document.body.append(panes.el)
     panes.show(workspace({ path: '/code/steward' }))
 
@@ -170,7 +170,7 @@ describe('WorkspacePanesView', () => {
   it('opens settings for the workspace from the latest same-id re-show, not the mount', () => {
     vi.stubGlobal('stewardx', stubApi())
     const onOpenSettings = vi.fn()
-    const panes = new WorkspacePanesView({ onOpenSettings, canMutate: () => true })
+    const panes = new WorkspacePanesView({ onOpenSettings, canMutate: () => true, onTyped: () => {} })
     document.body.append(panes.el)
     panes.show(workspace({ claudeCommand: 'claude' }))
 
@@ -188,7 +188,7 @@ describe('WorkspacePanesView', () => {
   it('disables the "+" on a same-id re-show once canMutate() turns false', () => {
     vi.stubGlobal('stewardx', stubApi())
     let mutable = true
-    const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => mutable })
+    const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => mutable, onTyped: () => {} })
     document.body.append(panes.el)
     panes.show(workspace())
     expect((document.querySelector('.command-bar__add') as HTMLButtonElement).disabled).toBe(false)

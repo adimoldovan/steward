@@ -5,7 +5,7 @@ import type { GitRepoIDStore } from './gitRepoIDs.ts'
 import { issuesSourceFor, type IssueRowActions } from './issuesPane.ts'
 import { openNamePrompt } from './namePrompt.ts'
 import { openNewWorktreeSheet } from './newWorktreeSheet.ts'
-import { onDocumentEscape, registerOverlay } from './overlay.ts'
+import { isOverlayOpen, onDocumentEscape, registerOverlay } from './overlay.ts'
 import { openRenameBranchSheet } from './renameBranchSheet.ts'
 import { openSettingsPrompt } from './settingsPrompt.ts'
 import {
@@ -158,6 +158,10 @@ export class SidebarView implements View {
   private renderedWorktreeAlertMessage: string | null = null
   private worktreeAlertEl: HTMLElement | null = null
   private disposeWorktreeAlertOverlay: (() => void) | null = null
+  /** The selection the unpark prompt has already been shown for. Keep Parked is an answer, so it
+   *  is not asked again until the row is selected again, or it is unparked and parked again. */
+  private unparkAskedID: string | null = null
+  private closeUnparkAlert: (() => void) | null = null
   readonly ready: Promise<void>
   /** Resolves once the shared store's first read has landed and this sidebar has picked it up. */
   readonly gitRepoIDsReady: Promise<void>
@@ -349,6 +353,7 @@ export class SidebarView implements View {
     if (this.selection === null) return
     const selected = this.workspaces.find((workspace) => workspace.id === this.selection)
     if (selected !== undefined && !isArchived(selected)) return
+    this.closeUnparkAlert?.()
     this.selection = null
     this.onSelect(null)
   }
@@ -380,6 +385,7 @@ export class SidebarView implements View {
   private select(id: string): void {
     this.hoverSheets.hide()
     this.selection = id
+    this.unparkAskedID = null
     this.rebuild()
     this.onSelect(this.workspaces.find((workspace) => workspace.id === id) ?? null)
   }
@@ -603,12 +609,12 @@ export class SidebarView implements View {
    * That one-surface rule extends past the three error sources to the dirty-archive
    * confirmation: both are `.sidebar-alert-backdrop` at the same z-index, so showing both at once
    * would stack two indistinguishable backdrops with only the top one answerable. The confirmation
-   * is the one the user is answering, so it wins; the message is kept, not dropped, and this
+   * (or the unpark prompt, `offerUnpark`) is the one the user is answering, so it wins; the message is kept, not dropped, and this
    * re-renders from its sources on the push that clears the confirmation.
    */
   private renderWorktreeAlert(): void {
     const message =
-      this.confirmingDirtyArchive !== null ? null : this.worktreeRefusal ?? this.worktreeFlowErrors[0] ?? null
+      this.confirmingDirtyArchive !== null || this.closeUnparkAlert !== null ? null : this.worktreeRefusal ?? this.worktreeFlowErrors[0] ?? null
     if (message === this.renderedWorktreeAlertMessage) return
     this.renderedWorktreeAlertMessage = message
     this.disposeWorktreeAlertOverlay?.()
@@ -645,6 +651,58 @@ export class SidebarView implements View {
       unbindEscape()
     }
     this.el.append(this.worktreeAlertEl)
+  }
+
+  /**
+   * Typing into a parked workspace's terminal asks to unpark it (#110). A worktree of a parked root
+   * unparks the root, since that is where its mark lives. The key that triggered the prompt has
+   * already reached the pty; focus moves onto the dialog so the keys after it do not, and a stray
+   * Enter cannot answer it. Focus goes back to the terminal when it closes.
+   */
+  offerUnpark(id: string): void {
+    if (this.disposed || !this.canMutate || id === this.unparkAskedID || isOverlayOpen()) return
+    const workspace = this.workspaces.find((candidate) => candidate.id === id)
+    if (workspace === undefined) return
+    const parent = this.workspaces.find((candidate) => candidate.id === workspace.parentID)
+    const target = parent?.parked === true ? parent : workspace.parked ? workspace : null
+    if (target === null) return
+    this.unparkAskedID = id
+
+    const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const close = (): void => {
+      if (this.closeUnparkAlert === null) return
+      this.closeUnparkAlert = null
+      unregister()
+      unbindEscape()
+      el.remove()
+      returnFocus?.focus()
+      if (!this.disposed) this.renderWorktreeAlert()
+    }
+    const el = alertElement(
+      {
+        title: `Unpark “${target.name}”?`,
+        message: 'It is parked, and you are typing in it.',
+        buttons: [
+          {
+            label: 'Unpark',
+            run: () => {
+              close()
+              this.unparkAskedID = null
+              this.mutate({ op: 'setParked', id: target.id, parked: false })
+            },
+          },
+          { label: 'Keep Parked', kind: 'cancel', run: close },
+        ],
+      },
+      'sidebar-alert-backdrop',
+    )
+    const unregister = registerOverlay()
+    const unbindEscape = onDocumentEscape(close)
+    this.closeUnparkAlert = close
+    this.el.append(el)
+    const dialog = el.querySelector<HTMLElement>('[role="alertdialog"]')!
+    dialog.tabIndex = -1
+    dialog.focus()
   }
 
   /**
@@ -1040,7 +1098,8 @@ export class SidebarView implements View {
       checkPullRequestState: () => void this.checkPullRequestState(workspace.id),
       setToIdle: () => window.stewardx.terminals.stop(workspace.id),
       togglePark: () => {
-        if (!workspace.parked) window.stewardx.terminals.stop(workspace.id)
+        if (workspace.parked) this.unparkAskedID = null
+        else window.stewardx.terminals.stop(workspace.id)
         this.mutate({ op: 'setParked', id: workspace.id, parked: !workspace.parked })
       },
     }
@@ -1202,6 +1261,7 @@ export class SidebarView implements View {
     this.disposeDirtyArchiveOverlay = null
     this.dirtyArchiveAlertEl?.remove()
     this.dirtyArchiveAlertEl = null
+    this.closeUnparkAlert?.()
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0
     this.hoverSheets.dispose()

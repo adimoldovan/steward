@@ -189,6 +189,57 @@ describe('TerminalPaneView', () => {
   })
 
   /**
+   * The unpark prompt (#110) asks when the reader types. `onData` also carries xterm's replies to
+   * live device queries and focus reports, and a prompt on those would open with no one typing.
+   */
+  it('reports typing for a key and a paste, not for a query reply or a focus report', async () => {
+    const key = sessionKey('a', 'claude')
+    const write = vi.fn()
+    let deliver: ((key: SessionKey, data: string) => void) | null = null
+    Object.defineProperty(window, 'stewardx', {
+      configurable: true,
+      value: {
+        terminals: {
+          domRenderer: true,
+          detach: vi.fn(),
+          resize: vi.fn(),
+          write,
+          writeBinary: vi.fn(),
+          onData: (cb: (key: SessionKey, data: string) => void) => {
+            deliver = cb
+            return () => {}
+          },
+          onExit: () => () => {},
+          attach: (): Promise<{ buffered: string; alive: boolean }> => Promise.resolve({ buffered: '', alive: true }),
+        },
+      },
+    })
+    const onTyped = vi.fn()
+    const pane = new TerminalPaneView(key, undefined, onTyped)
+    document.body.append(pane.el)
+    pane.mount()
+    await pane.start()
+
+    deliver!(key, '\u001b[c\u001b[?1004h')
+    await flushWrites(pane)
+    const textarea = pane.el.querySelector('textarea')!
+    textarea.dispatchEvent(new FocusEvent('focus'))
+    // Positive control: both reached the pty, so the silence below is the filter, not a dead pane.
+    expect(write.mock.calls.map((call) => call[1])).toEqual(expect.arrayContaining(['\u001b[?1;2c', '\u001b[I']))
+    expect(onTyped).not.toHaveBeenCalled()
+
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', keyCode: 65, bubbles: true }))
+    expect(onTyped).toHaveBeenCalledTimes(1)
+    textarea.dispatchEvent(new Event('paste', { bubbles: true }))
+    expect(onTyped).toHaveBeenCalledTimes(2)
+    // Shift+Enter is written by the pane's own key handler, past xterm's `onKey`.
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: true, bubbles: true }))
+    expect(write).toHaveBeenLastCalledWith(key, '\u001b\r')
+    expect(onTyped).toHaveBeenCalledTimes(3)
+    pane.dispose()
+  })
+
+  /**
    * Copy on selection. The guard matters more than the copy: clearing a selection fires the same
    * event with nothing selected, and copying that would wipe the clipboard on a stray click.
    *

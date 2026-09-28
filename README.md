@@ -288,9 +288,11 @@ A workspace is in one of three states. It is **active** when at least one of its
 it rings the attention bell. It is **idle** when nothing runs. It is **parked** when you set it aside
 with the row menu's Park: Park stops it as Set to Idle does and writes `"parked": true` to
 `workspaces.json`, so the mark lasts across launches until Unpark clears it. Selecting a parked
-workspace starts it like any other and leaves it parked; while it runs it counts as active. A worktree
+workspace starts it like any other and leaves it parked; while it runs it counts as active. Typing
+into one of its terminals, or pressing ⏎ to restart one, asks whether to unpark it — once per
+selection, so after Keep Parked it does not ask again until the row is selected again. A worktree
 of a parked workspace counts as parked too, unless it is active, so its idle worktrees do not keep a
-parked workspace on screen.
+parked workspace on screen. Typing in such a worktree asks to unpark the workspace.
 
 **Every workspace starts idle.** A launch spawns nothing: a workspace starts its sessions when you
 select it. A quit is no signal of what you will work on next, and a dozen `claude` and shell startups at

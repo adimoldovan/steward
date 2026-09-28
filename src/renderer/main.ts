@@ -32,6 +32,7 @@ const panes = new WorkspacePanesView({
   // it as `terminals`, and `sidebar`'s own `onSelect` drives `columns`).
   onOpenSettings: (workspace) => sidebar.openSettingsForWorkspace(workspace),
   canMutate: () => sidebar.canMutateNow,
+  onTyped: (id) => sidebar.offerUnpark(id),
 })
 // One shared answer for the sidebar's git badge and the changed-files pane's mount decision
 // — never disposed, on par with `panes`/`columns`/`sidebar` below: all live for the

@@ -2875,3 +2875,48 @@ describe('the rail logo read', () => {
     document.body.replaceChildren()
   })
 })
+
+function unparkPrompt(sidebar: SidebarView): HTMLElement | null {
+  return [...sidebar.el.querySelectorAll<HTMLElement>('.sidebar-alert-backdrop')].find((el) =>
+    el.textContent?.includes('Unpark'),
+  ) ?? null
+}
+
+describe('SidebarView unpark prompt', () => {
+  it('holds a worktree error back while it is open, and shows it once it closes', async () => {
+    vi.stubGlobal(
+      'stewardx',
+      stubApi({ read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a', parked: true })] }) }),
+    )
+    const sidebar = newSidebar()
+    await sidebar.ready
+    sidebar.offerUnpark('a')
+    expect(unparkPrompt(sidebar)).not.toBeNull()
+
+    pushWorktreeState({ errors: ['boom'] })
+    expect(sidebar.el.querySelectorAll('.sidebar-alert-backdrop')).toHaveLength(1)
+
+    const keep = [...unparkPrompt(sidebar)!.querySelectorAll('button')].find((b) => b.textContent === 'Keep Parked')!
+    keep.click()
+    expect(unparkPrompt(sidebar)).toBeNull()
+    expect(sidebar.el.querySelector('.sidebar-alert-backdrop')?.textContent).toContain('Worktree Error')
+    sidebar.dispose()
+  })
+
+  it('closes when the selected workspace leaves the list', async () => {
+    const state = { workspaces: [workspace({ id: 'a', parked: true }), workspace({ id: 'b', name: 'other' })] }
+    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
+    const sidebar = newSidebar()
+    await sidebar.ready
+    toggleFilter(sidebar, 'Parked')
+    sidebar.el.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
+    sidebar.offerUnpark('a')
+    expect(unparkPrompt(sidebar)).not.toBeNull()
+
+    state.workspaces = [workspace({ id: 'b', name: 'other' })]
+    await sidebar.load()
+    expect(unparkPrompt(sidebar)).toBeNull()
+    expect(isOverlayOpen()).toBe(false)
+    sidebar.dispose()
+  })
+})

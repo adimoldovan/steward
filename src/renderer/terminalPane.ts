@@ -53,6 +53,9 @@ export class TerminalPaneView implements View {
   constructor(
     private readonly key: SessionKey,
     private readonly copyToClipboard: (text: string) => void = defaultCopyToClipboard,
+    /** A keystroke or paste of the reader's own. Not `onData`, which also carries mouse and focus
+     *  reports and xterm's replies to device queries, none of which is typing. */
+    private readonly onTyped: () => void = () => {},
   ) {
     this.el = h('div', { class: 'terminal-pane' })
     this.term = new Terminal({
@@ -70,6 +73,10 @@ export class TerminalPaneView implements View {
     })
     this.term.loadAddon(this.fit)
     this.term.onData(this.onInput)
+    this.term.onKey(this.onUserInput)
+    this.el.addEventListener('paste', this.onUserInput, true)
+    // An IME's or a dead key's text is sent without an `onKey`.
+    this.el.addEventListener('compositionend', this.onUserInput, true)
     this.term.onBinary(this.onBinary)
     this.term.attachCustomKeyEventHandler(this.onKeyEvent)
     const selection = this.term.onSelectionChange(() => this.copySelection())
@@ -188,6 +195,10 @@ export class TerminalPaneView implements View {
     window.stewardx.terminals.write(this.key, data)
   }
 
+  private readonly onUserInput = (): void => {
+    if (this.replaying === 0) this.onTyped()
+  }
+
   /** X10 mouse reports come out here rather than on `onData`, as bytes rather than text. */
   private readonly onBinary = (data: string): void => {
     if (!this.exited) window.stewardx.terminals.writeBinary(this.key, data)
@@ -200,6 +211,7 @@ export class TerminalPaneView implements View {
     // xterm returns from its key handler before cancelling the event, so an un-prevented keydown
     // still produces the keypress it would have swallowed — and that keypress submits the prompt.
     event.preventDefault()
+    this.onUserInput()
     if (!this.exited) window.stewardx.terminals.write(this.key, SHIFT_RETURN)
     return false
   }
