@@ -33,7 +33,7 @@ test('the sidebar renders fixture order and nesting, hides archived rows, and re
       `frontend${path('alpha1')}`,
       `docs-site${path('alpha2')}`,
       'wt-fix-nav',
-      'wt-redesign',
+      'redesign',
       'Beta (2)',
       `billing-api${path('beta1')}`,
       `billing-worker${path('beta2')}`,

@@ -319,7 +319,8 @@ export function worktreeRow(
   const pr = options.pullRequest
   const labels = worktreeLabels({
     branch: options.branch,
-    directory: directoryName(item.workspace.path),
+    // A plain worktree shares its parent's folder, or one inside it, so the folder does not name it.
+    directory: item.workspace.plainWorktree ? item.workspace.name : directoryName(item.workspace.path),
     pullRequestNumber: pr?.number ?? null,
     pullRequestTitle: pr?.title ?? null,
     pullRequestAuthor: pr?.author?.login ?? null,

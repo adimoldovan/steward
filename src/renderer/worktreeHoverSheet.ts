@@ -23,9 +23,10 @@ export const HOVER_SHEET_GRACE_MS = 300
 const GAP_PX = 8
 
 export interface WorktreeHoverDetails {
-  /** The workspace's own name, which is *not* what the row shows: a row's label is its branch, or
-   *  its folder when there is none. The card sits beside the row, so repeating the label would say
-   *  nothing — the name is the one piece of identity the row never carries. */
+  /** The workspace's own name, which is *not* what a git worktree's row shows: its label is its
+   *  branch, or its folder when there is none. The card sits beside the row, so repeating the label
+   *  would say nothing — the name is the one piece of identity that row never carries. A plain
+   *  worktree's row does show it, since its folder is its parent's. */
   readonly name: string
   /** `null` before the branch cache answers, or for a worktree with no branch of its own. */
   readonly branch: string | null

@@ -7,7 +7,7 @@ import { launchApp, workspaceRow } from './launchApp.ts'
  * survives a relaunch because it is on disk rather than in the window, and a folded workspace
  * still shows the worktree the panes are open on.
  *
- * `docs-site` is the fixture's one workspace with worktrees (`wt-fix-nav`, `wt-redesign`).
+ * `docs-site` is the fixture's one workspace with worktrees (`wt-fix-nav`, and the plain worktree `redesign`).
  */
 test('a workspace folds its worktrees away, keeps the selected one, and comes back folded', async () => {
   let handle = await launchApp()

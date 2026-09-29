@@ -406,6 +406,18 @@ describe('worktreeRow', () => {
     expect(row.el.querySelector('.name-attention')).not.toBeNull()
   })
 
+  it('labels a plain worktree by its name, since its folder is the parent\'s', () => {
+    const item: SidebarItem = {
+      kind: 'worktree',
+      workspace: workspace({ id: 'a1', name: 'fix-thing', path: '~/code/steward', parentID: 'a', plainWorktree: true }),
+      id: 'a1',
+    }
+    const row = worktreeRow(item, { ...NO_PR, selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
+    expect(row.el.querySelector('.sidebar-name')?.textContent).toBe('fix-thing')
+    expect(row.el.getAttribute('title')).toBe('fix-thing')
+    expect(row.el.querySelector('.sidebar-row__secondary')).toBeNull()
+  })
+
   it('shows the work-status badge on a worktree row too', () => {
     const item: SidebarItem = {
       kind: 'worktree',

@@ -12,7 +12,7 @@ import { launchApp } from './launchApp.ts'
  * That a workspace row has no card at all, and that a rebuild re-anchors an open one, are held in
  * `sidebar.test.ts` — both need a clock the app does not give a real pointer.
  *
- * `docs-site` is the fixture's one workspace with worktrees (`wt-fix-nav`, `wt-redesign`).
+ * `docs-site` is the fixture's one workspace with worktrees (`wt-fix-nav`, and the plain worktree `redesign`).
  */
 test('a worktree row shows its details after a long hover, and takes them away again', async () => {
   const handle = await launchApp()
@@ -27,7 +27,7 @@ test('a worktree row shows its details after a long hover, and takes them away a
     await fixNav.hover()
     await handle.window.waitForTimeout(600)
     await expect(sheet).toHaveCount(0)
-    await handle.window.locator('.sidebar-row--worktree').filter({ hasText: 'wt-redesign' }).hover()
+    await handle.window.locator('.sidebar-row--worktree').filter({ hasText: 'redesign' }).hover()
     await handle.window.waitForTimeout(600)
     await expect(sheet).toHaveCount(0)
 
