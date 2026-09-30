@@ -84,7 +84,7 @@ describe('FileWatchers over a live fs.watch', { timeout: 22000 }, () => {
     await quiet()
 
     expect(signals).toEqual([
-      { workspaceID: 'w1', signal: { paths: [join(root, 'a', 'b', 'deep.txt')], treeChanged: true } },
+      { workspaceID: 'w1', signal: { paths: [join(root, 'a', 'b', 'deep.txt')], treeChanged: true, statusChanged: true } },
     ])
   })
 
@@ -96,7 +96,7 @@ describe('FileWatchers over a live fs.watch', { timeout: 22000 }, () => {
     await quiet()
 
     expect(signals).toEqual([
-      { workspaceID: 'w1', signal: { paths: [join(root, 'doomed.txt')], treeChanged: true } },
+      { workspaceID: 'w1', signal: { paths: [join(root, 'doomed.txt')], treeChanged: true, statusChanged: true } },
     ])
   })
 
@@ -147,7 +147,7 @@ describe('FileWatchers over a live fs.watch', { timeout: 22000 }, () => {
     await quiet()
 
     expect(signals).toEqual([
-      { workspaceID: 'w1', signal: { paths: [join(root, 'ordinary.txt')], treeChanged: true } },
+      { workspaceID: 'w1', signal: { paths: [join(root, 'ordinary.txt')], treeChanged: true, statusChanged: true } },
     ])
   })
 
