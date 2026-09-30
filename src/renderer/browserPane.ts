@@ -27,6 +27,7 @@ interface WebviewElement extends HTMLElement {
   canGoForward(): boolean
   getURL(): string
   setUserAgent(userAgent: string): void
+  getWebContentsId(): number
 }
 
 /**
@@ -40,7 +41,8 @@ export class WebviewGuest implements BrowserGuest {
   /** A user agent chosen before `dom-ready`: the attribute is read only at attach, so it is applied once ready. */
   private pendingUserAgent: string | null | undefined = undefined
 
-  constructor(events: GuestEvents) {
+  /** `routesLinksOut`: the Pull Request view, whose links that leave the PR open in the default browser. */
+  constructor(events: GuestEvents, routesLinksOut = false) {
     this.el.className = 'browser-pane__webview'
     this.el.setAttribute('partition', BROWSER_PARTITION)
     // Consulted by main's window-open handler, which denies every popup and loads http(s) in place.
@@ -49,6 +51,7 @@ export class WebviewGuest implements BrowserGuest {
     const on = (name: string, handler: (event: Record<string, unknown>) => void): void =>
       this.el.addEventListener(name, (event) => handler(event as unknown as Record<string, unknown>))
     on('dom-ready', () => {
+      if (routesLinksOut && !this.ready) window.stewardx.browser.routePullRequestLinks(this.el.getWebContentsId())
       this.ready = true
       const pending = this.pendingUserAgent
       if (pending === undefined) return

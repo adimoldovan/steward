@@ -279,6 +279,7 @@ function stubApi(overrides: {
       pull: () => Promise.resolve({ ok: true as const }),
       push: () => Promise.resolve({ ok: true as const }),
     },
+    browser: { routePullRequestLinks: () => {} },
     external: {
       openInVSCode: () => {},
       openInITerm: () => {},

@@ -223,6 +223,7 @@ function stubApi(
       pull: () => Promise.resolve({ ok: true as const }),
       push: () => Promise.resolve({ ok: true as const }),
     },
+    browser: { routePullRequestLinks: () => {} },
     external: {
       openInVSCode: (workspaceID: string) => spies.openInVSCode(workspaceID),
       openInITerm: (workspaceID: string) => spies.openInITerm(workspaceID),

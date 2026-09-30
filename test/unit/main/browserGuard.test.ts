@@ -4,6 +4,8 @@ import {
   guardEmbedder,
   guardGuest,
   hardenWebviewAttach,
+  routeOwnGuest,
+  routePullRequestLinks,
   type BrowserSession,
   type EmbedderContents,
   type GuestContents,
@@ -129,6 +131,116 @@ describe('guardGuest', () => {
       }
     })
   }
+})
+
+describe('routePullRequestLinks', () => {
+  const PR = 'https://github.com/owner/repo/pull/1'
+
+  function pullRequestGuest() {
+    const guest = {
+      openHandler: null as ((details: { url: string }) => { action: 'deny' }) | null,
+      domReady: null as (() => void) | null,
+      input: null as ((event: unknown, input: { type?: string }) => void) | null,
+      injected: [] as Array<{ world: number; code: string }>,
+      loads: [] as string[],
+      url: PR,
+      setWindowOpenHandler(handler: (details: { url: string }) => { action: 'deny' }) {
+        guest.openHandler = handler
+      },
+      on(name: string, listener: (event: unknown, input: { type?: string }) => void) {
+        if (name === 'dom-ready') guest.domReady = listener as () => void
+        else guest.input = listener
+      },
+      executeJavaScriptInIsolatedWorld(world: number, scripts: Array<{ code: string }>) {
+        guest.injected.push({ world, code: scripts[0]!.code })
+        return Promise.resolve()
+      },
+      getURL: () => guest.url,
+      loadURL(url: string) {
+        guest.loads.push(url)
+        return Promise.resolve()
+      },
+    }
+    return guest
+  }
+
+  it('opens a popup that leaves the PR in the default browser, loads one inside it in place, and drops any other scheme', async () => {
+    const guest = pullRequestGuest()
+    const opened: string[] = []
+    routePullRequestLinks(guest, (url) => opened.push(url), () => 0)
+    guest.input!({}, { type: 'mouseUp' })
+    for (const url of ['https://example.com/', `${PR}/files`, 'file:///etc/hosts', 'javascript:alert(1)']) {
+      expect(guest.openHandler!({ url }), url).toEqual({ action: 'deny' })
+    }
+    await Promise.resolve()
+    expect(opened).toEqual(['https://example.com/'])
+    expect(guest.loads).toEqual([`${PR}/files`])
+  })
+
+  it('opens outside only within a second of a click or key press, and once per gesture', () => {
+    const guest = pullRequestGuest()
+    const opened: string[] = []
+    let clock = 10_000
+    routePullRequestLinks(guest, (url) => opened.push(url), () => clock)
+    guest.openHandler!({ url: 'https://no-gesture.test/' })
+    guest.input!({}, { type: 'mouseMove' })
+    guest.openHandler!({ url: 'https://mouse-move.test/' })
+    guest.input!({}, { type: 'mouseUp' })
+    clock += 1_000
+    guest.openHandler!({ url: 'https://click.test/' })
+    guest.openHandler!({ url: 'https://same-click.test/' })
+    guest.input!({}, { type: 'keyDown' })
+    clock += 1_001
+    guest.openHandler!({ url: 'https://stale-key.test/' })
+    guest.input!({}, { type: 'keyDown' })
+    guest.openHandler!({ url: 'https://key.test/' })
+    guest.input!({}, { type: 'rawKeyDown' })
+    guest.openHandler!({ url: 'https://raw-key.test/' })
+    expect(opened).toEqual(['https://click.test/', 'https://key.test/', 'https://raw-key.test/'])
+  })
+
+  it('installs the router outside the page’s world, at once and on every page after', () => {
+    const guest = pullRequestGuest()
+    routePullRequestLinks(guest, () => undefined)
+    expect(guest.injected).toHaveLength(1)
+    guest.domReady!()
+    expect(guest.injected).toHaveLength(2)
+    for (const { world, code } of guest.injected) {
+      expect(world).not.toBe(0)
+      expect(code).toContain('addEventListener')
+    }
+  })
+
+  it('does nothing for a guest it already routes', () => {
+    const guest = pullRequestGuest()
+    routePullRequestLinks(guest, () => undefined)
+    const handler = guest.openHandler
+    routePullRequestLinks(guest, () => undefined)
+    expect(guest.injected).toHaveLength(1)
+    expect(guest.openHandler).toBe(handler)
+  })
+
+  describe('routeOwnGuest', () => {
+    const candidate = (type: string, hostID: number | null) => ({
+      ...pullRequestGuest(),
+      getType: () => type,
+      hostWebContents: hostID === null ? null : { id: hostID },
+    })
+
+    it('routes a webview the sender hosts', () => {
+      const guest = candidate('webview', 7)
+      expect(routeOwnGuest(7, guest, () => undefined)).toBe(true)
+      expect(guest.injected).toHaveLength(1)
+    })
+
+    it('refuses an unknown id, a non-webview, and another window’s or no window’s guest', () => {
+      expect(routeOwnGuest(7, undefined, () => undefined)).toBe(false)
+      for (const guest of [candidate('window', 7), candidate('webview', 8), candidate('webview', null)]) {
+        expect(routeOwnGuest(7, guest, () => undefined)).toBe(false)
+        expect(guest.injected).toEqual([])
+      }
+    })
+  })
 })
 
 describe('the ⌘L forward', () => {

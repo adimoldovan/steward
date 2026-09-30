@@ -212,6 +212,7 @@ const sendCases: ReadonlyArray<[string, string, () => void]> = [
   ['external.openPullRequest', 'external:openPullRequest', () => api.external.openPullRequest('w')],
   ['external.openURL', 'external:openURL', () => api.external.openURL('https://example.com')],
   ['external.openPreviewLink', 'external:openPreviewLink', () => api.external.openPreviewLink('https://example.com')],
+  ['browser.routePullRequestLinks', 'browser:routePullRequestLinks', () => api.browser.routePullRequestLinks(7)],
   ['workspaces.activated', 'workspaces:activated', () => api.workspaces.activated('w')],
   ['worktrees.advanceDirtyArchive', 'worktrees:advanceDirtyArchive', () => api.worktrees.advanceDirtyArchive()],
   ['worktrees.dismissError', 'worktrees:dismissError', () => api.worktrees.dismissError()],

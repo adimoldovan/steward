@@ -367,6 +367,10 @@ const api = {
     /** A link clicked in the markdown preview. Main opens only `http:`, `https:` and `mailto:`. */
     openPreviewLink: (url: string): void => ipcRenderer.send('external:openPreviewLink', url),
   },
+  browser: {
+    /** Marks a Pull Request view's guest: its links that leave the PR open in the default browser. */
+    routePullRequestLinks: (webContentsID: number): void => ipcRenderer.send('browser:routePullRequestLinks', webContentsID),
+  },
   /** The Issues and Pull Requests panes. Main resolves the source, board, filter, path and remote prefix from the id alone. */
   remoteLists: {
     issues: (workspaceID: string): Promise<RemoteListRead<RemoteIssue>> => ipcRenderer.invoke('remoteLists:issues', workspaceID),

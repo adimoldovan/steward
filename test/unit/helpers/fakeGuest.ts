@@ -7,7 +7,10 @@ export class FakeGuest implements BrowserGuest {
   forward = false
   url: string | null = null
 
-  constructor(readonly events: GuestEvents) {}
+  constructor(
+    readonly events: GuestEvents,
+    readonly routesLinksOut = false,
+  ) {}
 
   load(url: string): void {
     this.calls.push(`load ${url}`)
@@ -46,12 +49,12 @@ export class FakeGuest implements BrowserGuest {
   }
 }
 
-export function fakeGuests(): { guests: FakeGuest[]; create: (events: GuestEvents) => FakeGuest } {
+export function fakeGuests(): { guests: FakeGuest[]; create: (events: GuestEvents, routesLinksOut?: boolean) => FakeGuest } {
   const guests: FakeGuest[] = []
   return {
     guests,
-    create: (events) => {
-      const guest = new FakeGuest(events)
+    create: (events, routesLinksOut) => {
+      const guest = new FakeGuest(events, routesLinksOut)
       guests.push(guest)
       return guest
     },

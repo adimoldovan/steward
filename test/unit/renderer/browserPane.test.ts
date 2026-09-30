@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { WebviewGuest } from '../../../src/renderer/browserPane.ts'
 import type { GuestEvents } from '../../../src/renderer/browserController.ts'
 
@@ -49,5 +49,30 @@ describe('WebviewGuest user agent', () => {
     expect(calls).toEqual([])
     guest.setUserAgent('Later/2.0')
     expect(calls).toEqual(['setUserAgent Later/2.0'])
+  })
+})
+
+describe('WebviewGuest link routing', () => {
+  const bridge = window as unknown as { stewardx?: unknown }
+  afterEach(() => {
+    delete bridge.stewardx
+  })
+
+  function marks(routesLinksOut: boolean): number[] {
+    const sent: number[] = []
+    bridge.stewardx = { browser: { routePullRequestLinks: (id: number) => sent.push(id) } }
+    const guest = new WebviewGuest(noEvents, routesLinksOut)
+    Object.assign(guest.el, { getWebContentsId: () => 42 })
+    guest.el.dispatchEvent(new Event('dom-ready'))
+    guest.el.dispatchEvent(new Event('dom-ready'))
+    return sent
+  }
+
+  it('asks main to route a PR guest once, at its first dom-ready', () => {
+    expect(marks(true)).toEqual([42])
+  })
+
+  it('never asks for the Browser view’s guest', () => {
+    expect(marks(false)).toEqual([])
   })
 })

@@ -210,6 +210,7 @@ function stubApi(stubs: Stubs): StewardXApi {
         return stubs.networkAnswer()
       },
     },
+    browser: { routePullRequestLinks: () => {} },
     external: {
       openInVSCode: () => {},
       openInITerm: () => {},

@@ -294,6 +294,7 @@ function stubApi(stubs: Stubs): StewardXApi {
       pull: () => Promise.resolve({ ok: true }),
       push: () => Promise.resolve({ ok: true }),
     },
+    browser: { routePullRequestLinks: () => {} },
     external: {
       openInVSCode: () => {},
       openInITerm: () => {},

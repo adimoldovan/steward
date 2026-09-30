@@ -178,3 +178,85 @@ test('the Browser view loads a local page in a locked-down guest, under DOM over
     await close(server)
   }
 })
+
+const PULL_REQUEST_PAGE = `<!doctype html><html><body style="margin:0">
+<a id="out" href="/owner/repo/actions/runs/1" style="display:block;height:40px">run</a>
+<a id="own" href="/owner/repo/pull/1/files" style="display:block;height:40px">files</a>
+</body></html>`
+
+/** A real left click on `selector` in the only guest, so the page sees a user gesture. */
+async function clickInGuest(app: ElectronApplication, selector: string): Promise<void> {
+  const box = (await inGuest(app, `(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return { x: r.x + 5, y: r.y + 5 } })()`)) as { x: number; y: number }
+  await app.evaluate(({ webContents }, point) => {
+    const guest = webContents.getAllWebContents().find((contents) => contents.getType() === 'webview')!
+    guest.sendInputEvent({ type: 'mouseDown', x: point.x, y: point.y, button: 'left', clickCount: 1 })
+    guest.sendInputEvent({ type: 'mouseUp', x: point.x, y: point.y, button: 'left', clickCount: 1 })
+  }, box)
+}
+
+test('a guest marked as a pull request opens links that leave the PR in the default browser, and follows its own', async () => {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html' })
+    response.end(PULL_REQUEST_PAGE)
+  })
+  const port = await listen(server)
+  const { app, window, close: closeApp } = await launchApp()
+  try {
+    await app.evaluate(({ shell }) => {
+      const opened: string[] = []
+      ;(globalThis as { opened?: string[] }).opened = opened
+      shell.openExternal = async (url: string) => void opened.push(url)
+    })
+    const opened = (): Promise<string[]> => app.evaluate(() => (globalThis as { opened?: string[] }).opened ?? [])
+
+    await workspaceRow(window, 'frontend').click()
+    await window.locator('.special-tab[data-special="browser"]').click()
+    const pullRequest = `http://127.0.0.1:${port}/owner/repo/pull/1`
+    await go(window, pullRequest)
+    await expect.poll(() => inGuest(app, 'location.href'), { timeout: 20_000 }).toBe(pullRequest)
+
+    // The Browser view routes nothing: the same click follows the link in place.
+    await clickInGuest(app, '#out')
+    await expect.poll(() => inGuest(app, 'location.href'), { timeout: 20_000 }).toBe(`http://127.0.0.1:${port}/owner/repo/actions/runs/1`)
+    expect(await opened()).toEqual([])
+
+    await go(window, pullRequest)
+    await expect.poll(() => inGuest(app, 'location.href'), { timeout: 20_000 }).toBe(pullRequest)
+    const domReadyListeners = (): Promise<number> =>
+      app.evaluate(({ webContents }) => webContents.getAllWebContents().find((contents) => contents.getType() === 'webview')!.listenerCount('dom-ready'))
+    const before = await domReadyListeners()
+    await visiblePane(window).locator('webview').evaluate((element) => {
+      const webview = element as HTMLElement & { getWebContentsId(): number }
+      globalThis.window.stewardx.browser.routePullRequestLinks(webview.getWebContentsId())
+    })
+    // Main has routed the guest once its dom-ready listener is on, and the router is in once a later
+    // script in the same world has run, since a world runs its scripts in order.
+    await expect.poll(domReadyListeners).toBe(before + 1)
+    await app.evaluate(async ({ webContents }) => {
+      await webContents.getAllWebContents().find((contents) => contents.getType() === 'webview')!.executeJavaScriptInIsolatedWorld(1001, [{ code: '0' }])
+    })
+
+    await clickInGuest(app, '#out')
+    await expect.poll(opened, { timeout: 20_000 }).toEqual([`http://127.0.0.1:${port}/owner/repo/actions/runs/1`])
+    expect(await inGuest(app, 'location.href')).toBe(pullRequest)
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1)
+
+    await clickInGuest(app, '#own')
+    await expect.poll(() => inGuest(app, 'location.href'), { timeout: 20_000 }).toBe(`${pullRequest}/files`)
+
+    // The router survives a full page load: the next page gets its own copy.
+    await clickInGuest(app, '#out')
+    await expect.poll(async () => (await opened()).length, { timeout: 20_000 }).toBe(2)
+
+    // A page's own window.open, with no click behind it, opens nothing. The click after it is the
+    // positive control: its open reaches main later, so a leaked one would sit before it in the list.
+    await inGuest(app, "window.open('https://example.com/'); 'opened'")
+    await clickInGuest(app, '#out')
+    const runs = `http://127.0.0.1:${port}/owner/repo/actions/runs/1`
+    await expect.poll(opened, { timeout: 20_000 }).toEqual([runs, runs, runs])
+    expect(await inGuest(app, 'location.href')).toBe(`${pullRequest}/files`)
+  } finally {
+    await closeApp()
+    await close(server)
+  }
+})

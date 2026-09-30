@@ -1,4 +1,5 @@
 import { BROWSER_PARTITION, isLoadableURL } from '../shared/browserAddress.ts'
+import { LINK_ROUTER_SCRIPT, opensOutside } from '../shared/pullRequestLinks.ts'
 
 /**
  * The browser views' lockdown. The renderer's `<webview>` attributes are a request; this is what holds.
@@ -25,6 +26,34 @@ export interface GuestContents {
   loadURL(url: string): Promise<void>
   on(event: 'will-navigate' | 'will-redirect', listener: (event: PreventableEvent, url: string) => void): void
 }
+
+/** The Pull Request view's guest, as far as its link routing needs it. */
+export interface PullRequestGuest {
+  setWindowOpenHandler(handler: (details: { url: string }) => { action: 'deny' }): void
+  on(event: 'dom-ready', listener: () => void): void
+  on(event: 'input-event', listener: (event: unknown, input: { type?: string }) => void): void
+  executeJavaScriptInIsolatedWorld(worldId: number, scripts: Array<{ code: string }>): Promise<unknown>
+  getURL(): string
+  loadURL(url: string): Promise<void>
+}
+
+/** What main can see of a would-be Pull Request guest before trusting the renderer's claim to it. */
+export interface CandidateGuest extends PullRequestGuest {
+  getType(): string
+  readonly hostWebContents: { readonly id: number } | null
+}
+
+/** Any id but 0, the page's own world, and 999, Electron's preload world. */
+const LINK_ROUTER_WORLD = 1001
+
+/**
+ * The page can call `window.open` with no click, and nothing in a guest blocks popups, so an outside
+ * open needs a click or key press this recent, and uses it up. Otherwise a hostile page could open
+ * system-browser tabs in a loop.
+ */
+const GESTURE_WINDOW_MS = 1_000
+/** A real key press reaches the guest as `rawKeyDown`; `keyDown` is what a synthetic one sends. */
+const GESTURES = new Set(['mouseUp', 'rawKeyDown', 'keyDown'])
 
 export interface EmbedderContents {
   on(
@@ -96,6 +125,44 @@ export function guardGuest(contents: GuestContents, embedder: Pick<EmbedderConte
   }
   contents.on('will-navigate', blockOtherSchemes)
   contents.on('will-redirect', blockOtherSchemes)
+}
+
+const routed = new WeakSet<PullRequestGuest>()
+
+/**
+ * Replaces `guardGuest`'s open handler: a popup that leaves the PR goes to the default browser, one per
+ * user gesture, and any other loads in place as before. The router is installed at once, since the
+ * first page may already be up, and again on every page after it. It lives in an isolated world, where
+ * the page cannot reach it. A second call for the same guest does nothing.
+ */
+export function routePullRequestLinks(contents: PullRequestGuest, openExternal: (url: string) => void, now: () => number = Date.now): void {
+  if (routed.has(contents)) return
+  routed.add(contents)
+  let gestureAt = -Infinity
+  contents.on('input-event', (_event, input) => {
+    if (input.type !== undefined && GESTURES.has(input.type)) gestureAt = now()
+  })
+  contents.setWindowOpenHandler(({ url }) => {
+    if (!isWebURL(url)) return { action: 'deny' }
+    if (!opensOutside(url, contents.getURL())) {
+      void contents.loadURL(url).catch(() => undefined)
+    } else if (now() - gestureAt <= GESTURE_WINDOW_MS) {
+      gestureAt = -Infinity
+      openExternal(url)
+    }
+    return { action: 'deny' }
+  })
+  const install = (): void =>
+    void contents.executeJavaScriptInIsolatedWorld(LINK_ROUTER_WORLD, [{ code: LINK_ROUTER_SCRIPT }]).catch(() => undefined)
+  contents.on('dom-ready', install)
+  install()
+}
+
+/** Routes `guest` only when it is a `<webview>` hosted by `senderID`: a window may re-route only its own guests. */
+export function routeOwnGuest(senderID: number, guest: CandidateGuest | undefined, openExternal: (url: string) => void): boolean {
+  if (guest === undefined || guest.getType() !== 'webview' || guest.hostWebContents?.id !== senderID) return false
+  routePullRequestLinks(guest, openExternal)
+  return true
 }
 
 /**

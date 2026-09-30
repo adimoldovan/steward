@@ -173,7 +173,8 @@ export interface FileViewerOptions {
     subscribe(listener: (map: PullRequestMap) => void): () => void
   }
   /** The browser views' guest. Defaults to a `<webview>`; a test injects one it can watch. */
-  readonly createGuest?: (events: GuestEvents) => BrowserGuest
+  /** `routesLinksOut` is set for the Pull Request view's guest, whose links that leave the PR open in the default browser. */
+  readonly createGuest?: (events: GuestEvents, routesLinksOut: boolean) => BrowserGuest
   /** Selects `path` in the file tree, which this view does not own. */
   readonly revealInFileBrowser?: (path: string) => void
 }
@@ -643,11 +644,11 @@ export class FileViewerView implements View {
   browserSession(workspaceID: string): BrowserSession {
     const existing = this.browserSessions.get(workspaceID)
     if (existing !== undefined) return existing
-    const createGuest = this.options.createGuest ?? ((events: GuestEvents) => new WebviewGuest(events))
+    const createGuest = this.options.createGuest ?? ((events: GuestEvents, routesLinksOut: boolean) => new WebviewGuest(events, routesLinksOut))
     const session = {
-      browser: new BrowserPaneView(new BrowserController(createGuest)),
+      browser: new BrowserPaneView(new BrowserController((events) => createGuest(events, false))),
       // A pull request page is not a responsive-design target, so it gets no user agent or viewport pickers.
-      pullRequest: new BrowserPaneView(new BrowserController(createGuest), false),
+      pullRequest: new BrowserPaneView(new BrowserController((events) => createGuest(events, true)), false),
     }
     this.browserHostEl.append(session.browser.el, session.pullRequest.el)
     this.browserSessions.set(workspaceID, session)

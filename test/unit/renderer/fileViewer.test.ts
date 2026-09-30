@@ -325,6 +325,7 @@ function open(options: Options = {}): Harness {
       pull: () => Promise.resolve({ ok: true }),
       push: () => Promise.resolve({ ok: true }),
     },
+    browser: { routePullRequestLinks: () => {} },
     external: {
       openInVSCode: () => {},
       openInITerm: () => {},
@@ -2027,6 +2028,14 @@ describe('FileViewerView Browser and Pull Request views', () => {
     expect(guests[0]!.calls).toHaveLength(1)
     feed.push({ w1: PR1 })
     expect(guests[0]!.calls).toEqual([`load ${PR2}`, `load ${PR1}`])
+  })
+
+  it('marks only the PR view’s guest as one whose outside links open in the default browser', () => {
+    const { h, guests } = withBrowser({ pullRequests: pullRequestFeed({ w1: PR1 }) })
+    h.view.show(workspace())
+    h.view.showSpecial('pullRequest')
+    h.view.showSpecial('browser')
+    expect(guests.map((guest) => guest.routesLinksOut)).toEqual([true, false])
   })
 
   it('never reloads a page on a switch back, whatever the PR map says', async () => {

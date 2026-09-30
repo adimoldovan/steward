@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell, webContents } from 'electron'
 import type { Dialog } from 'electron'
 import { join } from 'node:path'
 import {
@@ -13,7 +13,8 @@ import { registerHandlers, workspaceRoot } from './ipc.ts'
 import { menuTemplate } from './menu.ts'
 import { addWorkspace } from './addWorkspace.ts'
 import { chooseWorktreesFolder } from './worktreesFolder.ts'
-import { guardBrowserSession, guardEmbedder } from './browserGuard.ts'
+import { guardBrowserSession, guardEmbedder, routeOwnGuest } from './browserGuard.ts'
+import { openWebURL } from './externalApps.ts'
 import { BROWSER_PARTITION } from '../shared/browserAddress.ts'
 import { MARKDOWN_SCHEME } from '../shared/markdownResourceURL.ts'
 import { allowsRequest, markdownResourceHandler } from './markdownResources.ts'
@@ -93,6 +94,11 @@ function createWindow(): BrowserWindow {
   void window.loadFile(join(here, '..', 'renderer', 'index.html'))
   return window
 }
+
+ipcMain.on('browser:routePullRequestLinks', (event, id: unknown) => {
+  if (typeof id !== 'number') return
+  routeOwnGuest(event.sender.id, webContents.fromId(id), (url) => openWebURL(url, (target) => shell.openExternal(target)))
+})
 
 const rendererRequests = new RendererRequests(ipcMain)
 const sessions = registerHandlers(undefined, undefined, undefined, rendererRequests)
