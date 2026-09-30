@@ -461,6 +461,19 @@ what the rendered document is *not* allowed to do. Four things are worth knowing
   workspace root, and link routing applies the same bound — so neither `![](../../../../etc/passwd)`
   nor `[fix me](/Users/me/.ssh/config)` resolves to anything.
 
+A ```` ```mermaid ```` block is drawn as a diagram by [Mermaid](https://mermaid.js.org), in the parent
+window, because the frame runs no script. Its SVG goes through the same rewrite as the rest of the document,
+so Mermaid runs with plain SVG labels: HTML labels live in `<foreignObject>`, which the rewrite removes. The
+rewrite also removes every `<style>`, and a diagram gets its own back only when that CSS cannot fetch. A block
+that does not parse stays as code.
+
+This is the one place a document's content is parsed and laid out in the app's own window rather than in the
+frame. Mermaid's `strict` mode and the window's `script-src 'self'` are what keep a Mermaid bug from running a
+README's script beside the preload bridge, so that policy must not loosen. Layout blocks the window, so
+`maxTextSize` and `maxEdges` are cut down, and a document's `%%{init}%%` cannot raise them. While a diagram is
+drawn, its CSS is live in the app's document, whose policy allows `https:` images: a `themeCSS` with a `url(` can
+make one request from there, the same leak a remote badge already is.
+
 Proved end to end in `test/e2e/markdownPreview.spec.ts`: a document that tries
 `<meta http-equiv="refresh">` does not navigate the pane, and a path-traversal image renders nothing.
 

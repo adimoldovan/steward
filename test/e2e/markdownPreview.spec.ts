@@ -1364,3 +1364,66 @@ test('a URL pasted over a word in a markdown file makes a link, and one undo res
     }
   })
 })
+
+test('a mermaid block renders as a styled SVG diagram, one whose CSS could fetch loses its style, and one that does not parse stays as code', async () => {
+  const { window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const path = join(workspace.path, 'flow.md')
+  writeFileSync(
+    path,
+    [
+      'FLOW-MARKER',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  A[FLOW-NODE-A] --> B[FLOW-NODE-B]',
+      '```',
+      '',
+      '```mermaid',
+      'this is not a diagram',
+      '```',
+      '',
+      '```mermaid',
+      'sequenceDiagram',
+      '  SEQ-ALICE->>SEQ-BOB: SEQ-HELLO',
+      '```',
+      '',
+      '```mermaid',
+      '%%{init: {"themeCSS": ".far { fill: url(https://example.invalid/a.png) }"}}%%',
+      'flowchart LR',
+      '  X[FETCH-NODE]',
+      '```',
+      '',
+    ].join('\n'),
+    'utf8',
+  )
+  const diagrams = (): Promise<{ labels: string[]; styled: boolean[]; code: string[]; leftInApp: number }> =>
+    window.evaluate((selector) => {
+      const doc = document.querySelector<HTMLIFrameElement>(selector)!.contentDocument!
+      const svgs = Array.from(doc.querySelectorAll('body > svg'))
+      return {
+        labels: svgs.map((svg) => svg.textContent ?? ''),
+        styled: svgs.map((svg) => svg.querySelector(':scope > style') !== null),
+        code: Array.from(doc.querySelectorAll('pre > code.language-mermaid'), (code) => code.textContent ?? ''),
+        // Mermaid draws into the app's own body, and a broken diagram once left its error drawing there.
+        leftInApp: document.querySelectorAll('[id*="stewardx-mermaid"]').length,
+      }
+    }, FRAME)
+
+  try {
+    await openPinned(window, path)
+    await turnPreviewOn(window, 'FLOW-MARKER')
+    const state = await eventually(diagrams, (value) => value.labels.length === 3)
+    expect(state.labels.length, `the diagrams never rendered: ${JSON.stringify(state)}`).toBe(3)
+    const [flow, sequence, fetching] = state.labels
+    expect(flow).toContain('FLOW-NODE-A')
+    expect(flow).toContain('FLOW-NODE-B')
+    expect(sequence, 'a sequence diagram lost its labels').toContain('SEQ-HELLO')
+    expect(fetching).toContain('FETCH-NODE')
+    expect(state.styled, 'only the diagram whose CSS could fetch should lose its stylesheet').toEqual([true, true, false])
+    expect(state.code, 'the broken block did not stay as code').toEqual(['this is not a diagram\n'])
+    expect(state.leftInApp, 'a render left elements in the app window').toBe(0)
+  } finally {
+    await close()
+  }
+})

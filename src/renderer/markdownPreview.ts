@@ -8,6 +8,7 @@ import {
 } from '../shared/markdownResourceURL.ts'
 import { h, themeValue, type View } from './dom.ts'
 import { openContextMenu } from './fileTreeMenu.ts'
+import { renderDiagram } from './mermaid.ts'
 
 /**
  * The frame's own policy. A srcdoc frame also inherits the app's policy, and a load must pass both, so this is
@@ -136,8 +137,8 @@ const REMOVED_ATTRIBUTES = new Set([
 ])
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
-/** A CSS value that can fetch: `url(`, `image-set(`, or an escape that could spell either. */
-const CSS_FETCH = /url\s*\(|image-set|\\/i
+/** CSS that can fetch: `url(`, `image-set(`, `@import`, or an escape that could spell any of them. */
+const CSS_FETCH = /url\s*\(|image-set|@import|\\/i
 /** `url(#id)` names an element of the same document, such as an SVG gradient, and fetches nothing. */
 const FRAGMENT_URL = /url\(\s*(['"]?)#[^'"()\\\s]*\1\s*\)/gi
 
@@ -172,6 +173,9 @@ const dom = {
   head: get<HTMLHeadElement | null>(Document.prototype, 'head'),
   getElementById: method<[string], Element | null>(Document.prototype, 'getElementById'),
   getElementsByTagName: method<[string], HTMLCollectionOf<Element>>(Document.prototype, 'getElementsByTagName'),
+  querySelectorAll: method<[string], NodeListOf<Element>>(Document.prototype, 'querySelectorAll'),
+  createElementNS: method<[string, string], Element>(Document.prototype, 'createElementNS'),
+  textContent: get<string | null>(Node.prototype, 'textContent'),
   addEventListener: method<[string, (event: Event) => void, AddEventListenerOptions], void>(EventTarget.prototype, 'addEventListener'),
   getSelection: method<[], Selection | null>(Document.prototype, 'getSelection'),
   execCommand: method<[string], boolean>(Document.prototype, 'execCommand'),
@@ -187,6 +191,8 @@ const dom = {
   setAttribute: method<[string, string], void>(Element.prototype, 'setAttribute'),
   removeAttribute: method<[string], void>(Element.prototype, 'removeAttribute'),
   remove: method<[], void>(Element.prototype, 'remove'),
+  replaceWith: method<[Node], void>(Element.prototype, 'replaceWith'),
+  prepend: method<[Node], void>(Element.prototype, 'prepend'),
   scrollIntoView: method<[], void>(Element.prototype, 'scrollIntoView'),
 }
 const EXTERNAL_SCHEMES = new Set(['http:', 'https:', 'mailto:'])
@@ -297,6 +303,10 @@ export class MarkdownPreviewView implements View {
   private pending: string | null = null
   private recoveries = 0
   private closeMenu: (() => void) | null = null
+  /** Each Mermaid source's SVG markup, or `null` when it failed. Pruned to the shown document's at every swap. */
+  private diagrams = new Map<string, string | null>()
+  /** Sources being rendered. Mermaid queues renders and cannot cancel one, so a source is never queued twice. */
+  private rendering = new Set<string>()
 
   constructor(private readonly options: MarkdownPreviewOptions) {
     this.frame = this.createFrame()
@@ -378,7 +388,14 @@ export class MarkdownPreviewView implements View {
   private swap(markdown: string): void {
     const body = this.body!
     const parsed = new DOMParser().parseFromString(markdownHTML(markdown), 'text/html')
+    const styles = this.placeDiagrams(parsed)
     const links = inertRewrite(parsed, this.options)
+    // The rewrite removes every `<style>`; a diagram's own comes back only when it cannot fetch.
+    for (const [svg, css] of styles) {
+      const style = dom.createElementNS(parsed, SVG_NAMESPACE, 'style')
+      style.textContent = css
+      dom.prepend(svg, style)
+    }
     // Carried by position: matching by content would break on the very edit being made.
     const open = Array.from(body.querySelectorAll('details'), (details) => details.open)
     // Inserting adopts each node into the frame's document.
@@ -390,6 +407,45 @@ export class MarkdownPreviewView implements View {
     this.links = links
     this.shown = markdown
     this.recoveries = 0
+  }
+
+  /**
+   * Swaps each ```mermaid block whose SVG is ready for that SVG, which the rewrite then treats like any other markup.
+   * The rest render in the background and then redraw whichever document is shown by then.
+   */
+  private placeDiagrams(parsed: Document): Array<[Element, string]> {
+    const styles: Array<[Element, string]> = []
+    const kept = new Map<string, string | null>()
+    const missing = new Set<string>()
+    for (const code of Array.from(dom.querySelectorAll(parsed, 'pre > code.language-mermaid'))) {
+      const source = dom.textContent(code) ?? ''
+      if (!this.diagrams.has(source)) {
+        if (!this.rendering.has(source)) missing.add(source)
+        continue
+      }
+      const markup = this.diagrams.get(source)!
+      kept.set(source, markup)
+      if (markup === null) continue
+      const svg = dom.firstElementChild(dom.body(new DOMParser().parseFromString(markup, 'text/html'))!)
+      if (svg === null || dom.localName(svg) !== 'svg') continue
+      const css = Array.from(svg.querySelectorAll('style'), (style) => style.textContent ?? '').join('\n')
+      if (css !== '' && !cssFetches(css)) styles.push([svg, css])
+      dom.replaceWith(dom.parentElement(code)!, svg)
+    }
+    this.diagrams = kept
+    if (missing.size > 0) void this.renderDiagrams([...missing])
+    return styles
+  }
+
+  private async renderDiagrams(sources: string[]): Promise<void> {
+    for (const source of sources) this.rendering.add(source)
+    const rendered = await Promise.all(sources.map(renderDiagram))
+    sources.forEach((source, index) => {
+      this.rendering.delete(source)
+      this.diagrams.set(source, rendered[index]!)
+    })
+    // Not only the document that asked: a later one skipped these sources while they were rendering.
+    if (this.shown !== null && this.isReady()) this.swap(this.shown)
   }
 
   private listen(doc: Document): void {

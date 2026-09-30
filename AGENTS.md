@@ -10,7 +10,7 @@ builds a signed bundle and installs it to `/Applications`.
 The Swift app this replaced is tagged `steward-native-final`, on branch `steward-native`. Comments
 in the source cite `Steward/…swift` paths; they resolve there.
 
-## The shipped dependency budget: eight, and it stays eight
+## The shipped dependency budget: nine, and it stays nine
 
 | Package | Why nothing else will do |
 |---|---|
@@ -22,6 +22,7 @@ in the source cite `Steward/…swift` paths; they resolve there.
 | `@vscode/codicons` | A font and a stylesheet, no code. It **is** the VS Code icon set |
 | `markdown-it` | The parser VS Code uses. A hand-rolled CommonMark and GFM parser is a security surface for untrusted READMEs |
 | `markdown-it-footnote` | Footnotes need block and inline rules plus a tail pass. Task lists and heading ids were small enough to write in-tree; this was not |
+| `mermaid` | Flowcharts and other diagrams in markdown ```` ```mermaid ```` blocks. Graph layout is not thirty lines. It renders in the parent renderer, since the preview frame runs no script, and its SVG goes through the same rewrite as the rest of the document. It more than doubles `main.js`, and it makes the app window's `script-src 'self'` load-bearing |
 
 **A shipped dependency must earn its place against the standard library, the platform, and thirty
 lines of our own code — in that order.** What that rule has already refused, and what stands in
