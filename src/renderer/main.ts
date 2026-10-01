@@ -1,6 +1,7 @@
 import { h } from './dom.ts'
 import { ArchivedWorktreesView } from './archivedList.ts'
 import { openCommandPalette } from './commandPalette.ts'
+import { openContextMenu } from './fileTreeMenu.ts'
 import { bindCommandShortcuts, isBareCommandKeydown } from './commandShortcuts.ts'
 import { DiffEditorView } from './diffEditor.ts'
 import { createMonacoBuffer, EditorView } from './editor.ts'
@@ -88,10 +89,25 @@ const sidebarToggle = h(
 )
 const titleBar = h('div', { class: 'titlebar' }, sidebarToggle, windowTitle)
 
+const homeButton = h(
+  'button',
+  { type: 'button', class: 'sidebar-nav-item', title: 'Home', 'aria-current': 'true', onClick: () => sidebar.showHome() },
+  h('i', { class: 'codicon codicon-home' }),
+  h('span', { class: 'sidebar-nav-item__label' }, 'Home'),
+)
+const homeView = h(
+  'div',
+  { class: 'home-view' },
+  h('h1', { class: 'home-view__title' }, 'Welcome to StewardX'),
+  h('p', { class: 'home-view__detail' }, 'Pick a workspace in the sidebar to start.'),
+)
+
 let selectedWorkspace: Workspace | null = null
 const sidebar = new SidebarView((workspace) => {
   selectedWorkspace = workspace
   windowTitle.textContent = workspace?.name ?? 'StewardX'
+  homeView.hidden = workspace !== null
+  homeButton.setAttribute('aria-current', String(workspace === null))
   columns.show(workspace)
   // Selecting a workspace makes it active: auto-pull's selection trigger (f-103). Main keeps the id
   // as the last activated one, so its foreground trigger has something to replay.
@@ -114,16 +130,23 @@ let closeClaudeCommandPrompt: (() => void) | null = null
  * a worktree name. */
 const COMMAND_PROMPT_WIDTH_PX = 420
 
-window.stewardx.menu.on('menu:openSettings', () => {
+/** The gear's menu. Both settings handlers close it first: they refuse while any overlay is up, and
+ * a File-menu pick sends no click that would close it on its own. */
+let closeSettingsMenu: (() => void) | null = null
+
+const openWorkspaceSettings = (): void => {
+  closeSettingsMenu?.()
   closeClaudeCommandPrompt?.()
   sidebar.closeCurrentOverlay()
   // A file-tree prompt may still be up, and a second scrim over it would take both down on one click.
   if (isOverlayOpen()) return
   sidebar.openSettingsForSelected()
-})
+}
+window.stewardx.menu.on('menu:openSettings', openWorkspaceSettings)
 
 // File ▸ Default Claude Command…: the app-wide command a workspace with none of its own runs.
-window.stewardx.menu.on('menu:defaultClaudeCommand', () => {
+const openDefaultClaudeCommand = (): void => {
+  closeSettingsMenu?.()
   if (isOverlayOpen()) return
   void window.stewardx.uiState.defaultClaudeCommand().then((current) => {
     if (isOverlayOpen()) return
@@ -139,7 +162,29 @@ window.stewardx.menu.on('menu:defaultClaudeCommand', () => {
       },
     })
   }).catch(() => {})
-})
+}
+window.stewardx.menu.on('menu:defaultClaudeCommand', openDefaultClaudeCommand)
+
+const settingsButton: HTMLElement = h(
+  'button',
+  {
+    type: 'button',
+    class: 'sidebar-nav-item sidebar-nav-item--icon',
+    title: 'Settings',
+    'aria-label': 'Settings',
+    onClick: () => {
+      if (isOverlayOpen()) return
+      // Anchored beside the button, since a keyboard click carries no pointer position. Not on it:
+      // the menu would cover the gear, and a double-click's second press would pick an item.
+      const { right, top } = settingsButton.getBoundingClientRect()
+      closeSettingsMenu = openContextMenu(new MouseEvent('click', { clientX: right + 4, clientY: top }), [
+        { label: 'Workspace Settings…', disabled: selectedWorkspace === null, run: openWorkspaceSettings },
+        { label: 'Default Claude Command…', run: openDefaultClaudeCommand },
+      ])
+    },
+  },
+  h('i', { class: 'codicon codicon-settings-gear' }),
+)
 
 // The quit guard in main asks about the buffers only the viewer holds.
 window.stewardx.workspaces.onEvicted((id) => columns.viewer.evict(id))
@@ -197,7 +242,14 @@ void window.stewardx.uiState
   .sidebarVisible()
   .then(applySidebarVisible)
   .catch(() => {})
-layout.append(titleBar, sidebar.el, resizer.el, columns.el)
+const sidebarShell = h(
+  'div',
+  { class: 'sidebar-shell' },
+  h('nav', { class: 'sidebar-nav' }, homeButton),
+  sidebar.el,
+  h('div', { class: 'sidebar-footer' }, settingsButton),
+)
+layout.append(titleBar, sidebarShell, resizer.el, columns.el, homeView)
 document.getElementById('root')!.append(layout)
 
 // ⌘K toggles the command palette — closed when open, otherwise opened for the selected

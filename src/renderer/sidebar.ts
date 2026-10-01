@@ -390,6 +390,17 @@ export class SidebarView implements View {
     this.onSelect(this.workspaces.find((workspace) => workspace.id === id) ?? null)
   }
 
+  /** Home is the absence of a selection: the main area shows the home view whenever nothing is selected. */
+  showHome(): void {
+    if (this.selection === null) return
+    this.hoverSheets.hide()
+    this.closeUnparkAlert?.()
+    this.selection = null
+    this.unparkAskedID = null
+    this.rebuild()
+    this.onSelect(null)
+  }
+
   private toggleGroup(name: string): void {
     const existing = names(rootWorkspaces(this.workspaces))
     const updated = togglingCollapse(name, [...this.collapsedGroups], existing)

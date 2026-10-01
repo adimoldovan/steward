@@ -20,6 +20,40 @@
   overflow: hidden;
 }
 
+/* The home view covers the columns rather than replacing them: taking the columns out of the
+   page would kill the file viewer's webviews. Both are placed explicitly so the grid overlaps them. */
+.app-layout > .workspace-columns,
+.app-layout > .home-view {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.home-view {
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--bg);
+}
+
+.home-view[hidden] {
+  display: none;
+}
+
+.home-view__title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.home-view__detail {
+  margin: 0;
+  color: var(--fg-muted);
+}
+
 .panes-empty {
   display: flex;
   flex: 1;

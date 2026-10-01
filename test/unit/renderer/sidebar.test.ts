@@ -372,6 +372,25 @@ describe('SidebarView', () => {
     expect(sidebar.el.querySelector('.sidebar-row--workspace')!.classList.contains('sidebar-row--selected')).toBe(true)
   })
 
+  it('showHome clears the selection and reports null once, and does nothing with nothing selected', async () => {
+    const fixture = [workspace({ id: 'a', name: 'steward' })]
+    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
+
+    const onSelect = vi.fn()
+    const sidebar = newSidebar(onSelect)
+    await sidebar.ready
+    sidebar.showHome()
+    expect(onSelect).not.toHaveBeenCalled()
+
+    sidebar.el.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
+    onSelect.mockClear()
+    sidebar.showHome()
+
+    expect(onSelect.mock.calls).toEqual([[null]])
+    expect(sidebar.el.querySelector('.sidebar-row--selected')).toBeNull()
+    sidebar.dispose()
+  })
+
   it('folds a workspace\'s worktrees on chevron click and saves the folded set', async () => {
     const fixture = [
       workspace({ id: 'a', name: 'steward' }),

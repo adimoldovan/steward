@@ -110,6 +110,19 @@ with no rows at all and no rejection for a `catch` to see — the hang `configSt
 exists to pin. It fires after `rebuild()` instead, like every other per-workspace git read in that
 view, and the row key carries the logo URL so the late repaint touches only the rows that gained one.
 
+## Home and the settings button
+
+Dividers split the sidebar in three: **Home** at the top, the workspace list in the middle, which is
+the only part that scrolls, and a settings button at the bottom. Home is not a state of its own. It is
+what the main area shows when no workspace is selected, so it is there at launch, after a click on
+Home, and after the selected workspace is removed. The home view is drawn over the workspace columns
+rather than in their place, because taking the columns out of the page would kill the file viewer's
+webviews.
+
+The settings button opens a menu with Workspace Settings… and Default Claude Command…, the same
+handlers as the File menu items. Worktrees Folder… is not in it yet, because that dialog is opened by
+main. Proved end to end in `test/e2e/home.spec.ts`.
+
 ## Where git worktrees go
 
 A new git worktree lands in `<repo>-worktrees/<name>`, beside the repository, unless File ▸ Worktrees
