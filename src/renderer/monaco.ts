@@ -1,10 +1,11 @@
 import * as monaco from 'monaco-editor/editor/editor.api.js'
 import { themeValue } from './dom.ts'
 // The API entry point carries no editor contributions; `editor.main.js` carries all of them plus
-// every bundled language, which is several megabytes. Folding and the matching-bracket highlight
-// are imported by hand; neither is a default of `editor.api.js`.
+// every bundled language, which is several megabytes. Folding, the matching-bracket highlight and
+// find/replace are imported by hand; none is a default of `editor.api.js`.
 import 'monaco-editor/editor/contrib/folding/browser/folding.js'
 import 'monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching.js'
+import 'monaco-editor/editor/contrib/find/browser/findController.js'
 // Monarch grammars for the languages the package already ships. This is colouring on the main
 // thread, not a language service — the TypeScript, JSON, CSS and HTML *workers* stay out.
 // A model named by `bufferURI` (a `file:` URI over the path) picks its grammar off the file
@@ -46,6 +47,16 @@ const EDITOR_COLORS: ReadonlyArray<readonly [string, string]> = [
   ['editorCursor.foreground', '--accent'],
   ['editorWidget.background', '--bg-elevated'],
   ['editorWidget.border', '--border'],
+  // `vs-dark` leaves `widget.border` unset in dark, so `editorWidget.border` alone leaves the find
+  // widget unbordered.
+  ['widget.border', '--border'],
+  ['focusBorder', '--accent'],
+  ['input.background', '--input-bg'],
+  ['input.foreground', '--fg'],
+  ['input.border', '--border'],
+  ['inputOption.activeBorder', '--accent'],
+  ['editor.findMatchBackground', '--selection'],
+  ['editor.findMatchHighlightBackground', '--find-match'],
   ['editorGutter.background', '--bg'],
   ['diffEditor.insertedTextBackground', '--diff-inserted'],
   ['diffEditor.removedTextBackground', '--diff-removed'],

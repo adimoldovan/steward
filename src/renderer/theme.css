@@ -58,6 +58,8 @@
      on the accent, because xterm and Monaco parse this value themselves and understand only a
      literal colour — the same reason the sixteen ANSI slots below are spelled out. */
   --selection: #e0785047;
+  /* The editor's other find matches, beside the current one that `--selection` marks. */
+  --find-match: #e0785024;
   --diff-inserted: #5fb37f26;
   --diff-removed: #dc6b6b26;
 

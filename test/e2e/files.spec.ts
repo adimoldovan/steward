@@ -239,6 +239,39 @@ test('the caret beside a brace highlights its match, and the block folds its lin
   }
 })
 
+/** `editor.api.js` carries no find contribution, so ⌘F did nothing until `monaco.ts` imported it. */
+test('⌘F opens the find widget, and ⌥⌘F replaces every match', async () => {
+  const { window, workspaces, close } = await launchApp()
+  const workspace = fixtureWorkspace(workspaces)
+  const path = seed(workspace, { 'find.txt': 'old one\nold two\nkeep' })('find.txt')
+  const widget = window.locator('.editor-pane .find-widget')
+
+  try {
+    await openFile(window, path)
+
+    await viewLines(window).first().click()
+    await window.keyboard.press('Meta+F')
+    await expect(widget).toHaveClass(/\bvisible\b/)
+    await window.keyboard.press('Escape')
+    await expect(widget).not.toHaveClass(/\bvisible\b/)
+
+    await viewLines(window).first().click()
+    await window.keyboard.press('Meta+Alt+F')
+    await expect(widget).toHaveClass(/\bvisible\b/)
+    await window.keyboard.type('old')
+    await widget.locator('.replace-part .input').click()
+    await window.keyboard.type('new')
+    await window.keyboard.press('Meta+Alt+Enter')
+
+    await expect
+      .poll(() => editorText(window), { message: 'replace all never changed the text' })
+      .toBe('new one\nnew two\nkeep')
+    await expect(window.locator('.tab .tab__dot'), 'the replace did not dirty the tab').toHaveCount(1)
+  } finally {
+    await close()
+  }
+})
+
 /**
  * The preview slot. A single click occupies it, a double click pins, and the next single click
  * replaces the preview *in place* rather than appending a third tab.
