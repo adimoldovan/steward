@@ -119,18 +119,18 @@ export function installHook(): string | null {
 }
 
 /**
- * Whether a claude pane has been launched for this workspace before. It stands in for
+ * Whether the reader has typed into this workspace's claude pane after a wrapped line ran
+ * (`SessionManager.typed`). It stands in for
  * `hasStoredSession` when the command runs under a wrapper (`sv claude`), whose transcript store
  * belongs to another account and cannot be read from here.
  *
- * ponytail: a launch is not a conversation, and the mark is made as the line is built, before the
- * pty is even spawned — so a pane that never opened, or opened and closed without a word, still
- * marks the workspace, and the next launch's `--continue` then prints "No conversation found to
- * continue".
+ * ponytail: the mark is made by the reader's first keystroke in the claude pane after the line ran
+ * (`SessionManager.typed`), which is a guess at a conversation, not proof of one — a lone `/exit`
+ * still marks, and the next launch's `--continue` then prints "No conversation found to continue".
  * The line is typed into a login shell that outlives it, so the pane is still there to run the
- * command again, and the conversation that makes is what clears the mis-fire. Nothing on this side
- * of the sandbox can tell a launch from a conversation; the upgrade path is a hook that writes back
- * from inside the wrapper, which needs a config directory both accounts can reach.
+ * command again. Nothing on this side of the sandbox can see the conversation itself; the upgrade
+ * path is a hook that writes back from inside the wrapper, which needs a config directory both
+ * accounts can reach.
  */
 export function hasLaunched(id: string): boolean {
   try {
@@ -140,7 +140,10 @@ export function hasLaunched(id: string): boolean {
   }
 }
 
-/** Record that this workspace's claude pane has been launched. Best-effort, like `seedSpace`. */
+/**
+ * Record that the reader typed into this workspace's claude pane after a wrapped line ran.
+ * Best-effort, like `seedSpace`.
+ */
 export function markLaunched(id: string): void {
   try {
     mkdirSync(sidecarDir(id), { recursive: true })

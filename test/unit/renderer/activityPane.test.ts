@@ -132,6 +132,7 @@ function stubApi(stubs: Stubs): StewardXApi {
       detach: () => {},
       write: () => {},
       writeBinary: () => {},
+      typed: () => {},
       resize: () => {},
       restart: () => Promise.resolve(true),
       setForeground: () => {},

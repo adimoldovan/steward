@@ -124,6 +124,7 @@ function stubApi(): StewardXApi {
       detach: () => {},
       write: (key, data) => harness.writes.push({ key, data }),
       writeBinary: () => {},
+      typed: () => {},
       resize: () => {},
       restart: () => Promise.resolve(true),
       setForeground: () => {},

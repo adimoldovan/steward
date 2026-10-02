@@ -584,6 +584,9 @@ export function registerHandlers(
   ipcMain.on('terminals:write', (_event, key: unknown, data: unknown) => {
     if (validKey(key)) sessions.write(key, data as string)
   })
+  ipcMain.on('terminals:typed', (_event, key: unknown) => {
+    if (validKey(key)) sessions.typed(key)
+  })
   ipcMain.on('terminals:writeBinary', (_event, key: unknown, data: unknown) => {
     if (validKey(key)) sessions.writeBinary(key, data as string)
   })

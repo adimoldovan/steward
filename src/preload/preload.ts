@@ -243,6 +243,8 @@ const api = {
     detach: (key: SessionKey): void => ipcRenderer.send('terminals:detach', key),
     // send, not invoke: these run on every keystroke and every drag frame.
     write: (key: SessionKey, data: string): void => ipcRenderer.send('terminals:write', key, data),
+    /** A keystroke or paste of the reader's own, which is what marks a wrapped Claude launch. */
+    typed: (key: SessionKey): void => ipcRenderer.send('terminals:typed', key),
     // Bytes, not text: the main side writes them to the pty without a utf-8 encode.
     writeBinary: (key: SessionKey, data: string): void => ipcRenderer.send('terminals:writeBinary', key, data),
     resize: (key: SessionKey, cols: number, rows: number): void =>

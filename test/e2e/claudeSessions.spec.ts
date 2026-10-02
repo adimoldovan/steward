@@ -1,10 +1,11 @@
 import { test, expect, type Page } from '@playwright/test'
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import {
   CLAUDE_SHIM_MARKER,
   GIT_WORKSPACE_ID,
   expectPaneTextUnwrapped,
+  focusPane,
   launchApp,
   unwrappedPaneText,
   workspaceRow,
@@ -194,6 +195,42 @@ test('creating a plain worktree launches its Claude pane with a session id diffe
     expect(childSessionAtCreation, "the child's sidecar holds the same session id as the parent's").not.toBe(
       parentSessionAtCreation,
     )
+  } finally {
+    await close()
+  }
+})
+
+test('a wrapped command marks a new worktree launched on the first keystroke, not on its first launch', async () => {
+  const { window, configDir, close } = await launchApp({ claudeShim: true })
+  try {
+    // A stand-in for `sv`, beside the `claude` one: echoes what it was asked to run, then reads input.
+    appendFileSync(
+      join(dirname(configDir), 'zdotdir', '.zshenv'),
+      `sv() { print -r -- "SV-WRAPPER:$*"; exec /bin/cat; }\n`,
+      'utf8',
+    )
+    const configPath = join(configDir, 'workspaces.json')
+    const file = JSON.parse(readFileSync(configPath, 'utf8')) as { workspaces: Array<Record<string, unknown>> }
+    for (const record of file.workspaces) if (record.id === GIT_WORKSPACE_ID) record.claudeCommand = 'sv claude'
+    writeFileSync(configPath, JSON.stringify(file, null, 2), 'utf8')
+    const knownIDs = new Set(readWorkspaces(configDir).map((record) => record.id))
+
+    await workspaceRow(window, 'scratch').locator('.sidebar-add-worktree').click()
+    const sheet = window.locator('.new-worktree-sheet__panel[aria-label="New Worktree"]')
+    await sheet.locator('.new-worktree-sheet__tab').filter({ hasText: 'Blank' }).click()
+    await sheet.locator('.new-worktree-sheet__confirm').click()
+    await expect(sheet).toBeHidden()
+    const child = await waitForChild(configDir, GIT_WORKSPACE_ID, knownIDs)
+
+    // Creation selects the worktree, so its pane has launched — and nobody has said a word to it.
+    await expectPaneTextUnwrapped(window, 'claude', 'SV-WRAPPER:claude')
+    expect(await unwrappedPaneText(window, 'claude')).not.toContain('--continue')
+    const marker = join(sidecarDir(configDir, child.id), 'launched')
+    expect(existsSync(marker), 'a launch nobody typed into marked the worktree').toBe(false)
+
+    await focusPane(window, 'claude')
+    await window.keyboard.type('x')
+    await expect.poll(() => existsSync(marker), { timeout: 10_000, message: 'a keystroke did not mark the launch' }).toBe(true)
   } finally {
     await close()
   }

@@ -269,6 +269,7 @@ function open(options: Options = {}): Harness {
       detach: () => {},
       write: () => {},
       writeBinary: () => {},
+      typed: () => {},
       resize: () => {},
       restart: () => Promise.resolve(true),
       setForeground: () => {},

@@ -231,6 +231,7 @@ function stubApi(overrides: {
       detach: () => {},
       write: () => {},
       writeBinary: () => {},
+      typed: () => {},
       resize: () => {},
       restart: () => Promise.resolve(true),
       setForeground: () => {},

@@ -15,7 +15,8 @@ export interface Resolution {
   /** True when a transcript exists for liveSessionID under the encoded cwd. */
   hasTranscript: boolean
   /** The `--continue` test: a transcript exists for this cwd — or, for a wrapped command whose
-   * store cannot be read from here, a claude pane has been launched for this workspace before. */
+   * store cannot be read from here, the reader has typed into a claude pane of this workspace that
+   * ran the wrapped line. */
   hasStoredSession: boolean
   /** A plain worktree, or a workspace one shares its folder with — coarser than the name, since a
    * plain worktree rooted at a sub-folder shares its cwd with nobody. Only read for a wrapped

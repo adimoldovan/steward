@@ -55,13 +55,24 @@ export const DRAIN_TIMEOUT_MS = 3_000
  * makes the parent adopt the child's conversation. It takes a hand-written config or a deleted
  * sidecar to reach, and no filter closes it — a transcript names a cwd, not a workspace.
  */
-export function claudeCommandLine(workspace: Workspace, cwd: string, sharesFolder: boolean): string {
-  const remote = workspace.remoteCommand
+function claudeBaseCommand(workspace: Workspace): string {
   // The app-wide default names a command on *this* machine — `sv claude` is a Mac sandbox tool —
   // and everything a remote workspace runs runs in the VM, where it does not exist. So a remote
   // workspace with no command of its own keeps the plain `claude` it has always had.
-  const claudeBase =
-    workspace.claudeCommand ?? (remote === null ? readDefaultClaudeCommand() : DEFAULT_CLAUDE_COMMAND)
+  return (
+    workspace.claudeCommand ??
+    (workspace.remoteCommand === null ? readDefaultClaudeCommand() : DEFAULT_CLAUDE_COMMAND)
+  )
+}
+
+/** `claudeBase` is taken from the caller so a spawn reads the app-wide default once, not twice. */
+export function claudeCommandLine(
+  workspace: Workspace,
+  cwd: string,
+  sharesFolder: boolean,
+  claudeBase: string = claudeBaseCommand(workspace),
+): string {
+  const remote = workspace.remoteCommand
 
   // No auto-resume for a remote workspace (README): Claude's session store lives in the VM, so a
   // Mac-side transcript says nothing about what runs there, and a pin would set its env var on the
@@ -72,8 +83,8 @@ export function claudeCommandLine(workspace: Workspace, cwd: string, sharesFolde
 
   // A wrapper (`sv claude`) runs Claude under another account, whose transcript store and config
   // directory this process cannot read: no pin, no hook, and no `--continue` test of its own. The
-  // launch marker stands in for that test, and no sidecar is seeded for a session nothing on this
-  // side will ever resume.
+  // launch marker stands in for that test (`SessionManager.typed` writes it), and no sidecar is
+  // seeded for a session nothing on this side will ever resume.
   const wrapped = isWrapped(claudeBase)
   if (!wrapped) {
     if (workspace.plainWorktree) ensureSpace(workspace.id, randomUUID())
@@ -83,14 +94,12 @@ export function claudeCommandLine(workspace: Workspace, cwd: string, sharesFolde
   const live = isSpace ? liveSessionID(workspace.id) : null
   const space = isSpace ? { id: workspace.id, liveSessionID: live, settingsPath: installHook() } : null
 
-  const line = resolveClaudeCommand(claudeBase, space, {
+  return resolveClaudeCommand(claudeBase, space, {
     hasTranscript: live !== null && hasTranscript(cwd, live),
     hasStoredSession: wrapped ? hasLaunched(workspace.id) : hasStoredSession(cwd),
     sharedCwd: workspace.plainWorktree || sharesFolder,
     freshSessionID: randomUUID(),
   })
-  if (wrapped) markLaunched(workspace.id)
-  return line
 }
 
 /**
@@ -113,6 +122,8 @@ interface Pane {
   /** The DEC private modes the running program has turned on, which is how a seed knows the TUI is up. */
   readonly modes: Set<number>
   carry: string
+  /** Set once a wrapped claude line is typed, cleared by the first keystroke that marks the launch. */
+  marksLaunch: boolean
 }
 
 interface Session {
@@ -124,7 +135,15 @@ interface Session {
 }
 
 function newPane(): Pane {
-  return { buffer: new OutputBuffer(), pty: null, generation: 0, sawOutput: false, modes: new Set(), carry: '' }
+  return {
+    buffer: new OutputBuffer(),
+    pty: null,
+    generation: 0,
+    sawOutput: false,
+    modes: new Set(),
+    carry: '',
+    marksLaunch: false,
+  }
 }
 
 function trackModes(pane: Pane, data: string): void {
@@ -298,6 +317,21 @@ export class SessionManager {
     this.seeds.delete(workspaceID)
   }
 
+  /**
+   * A keystroke or paste of the reader's own, as opposed to the mouse, focus and query replies that
+   * also arrive through `write`. The first one after a wrapped claude line ran is what marks the
+   * launch, so a pane opened and left without a word does not make the next one `--continue`. A
+   * dead pane's keys reach no process — its ⏎ is the restart — so they mark nothing.
+   */
+  typed(key: SessionKey): void {
+    const parsed = parseSessionKey(key)
+    if (parsed === null) return
+    const pane = this.pane(key)
+    if (pane === null || pane.pty === null || !pane.marksLaunch) return
+    pane.marksLaunch = false
+    markLaunched(parsed.workspaceID)
+  }
+
   /** For payloads that are bytes rather than text — xterm's X10 mouse reports. */
   writeBinary(key: SessionKey, data: string): void {
     if (typeof data !== 'string') return
@@ -430,6 +464,7 @@ export class SessionManager {
     pane.sawOutput = false
     pane.modes.clear()
     pane.carry = ''
+    pane.marksLaunch = false
     const key = sessionKey(session.workspace.id, kind)
 
     if (!isDirectory(session.cwd)) {
@@ -437,10 +472,13 @@ export class SessionManager {
       return
     }
 
+    const claudeBase = kind === 'claude' ? claudeBaseCommand(session.workspace) : null
     const command =
-      kind === 'claude'
-        ? claudeCommandLine(session.workspace, session.cwd, session.sharesFolder)
+      claudeBase !== null
+        ? claudeCommandLine(session.workspace, session.cwd, session.sharesFolder, claudeBase)
         : shellCommandLine(session.workspace, session.cwd)
+    // Only a wrapped command's marker stands in for the transcript test — see `hasLaunched`.
+    const marks = claudeBase !== null && session.workspace.remoteCommand === null && isWrapped(claudeBase)
 
     let pty: PtyLike
     try {
@@ -477,6 +515,7 @@ export class SessionManager {
         // input"; writing earlier races shell startup.
         pane.sawOutput = true
         if (command !== null) pty.write(`${command}\n`)
+        pane.marksLaunch = marks
       }
       if (kind === 'claude') {
         trackModes(pane, data)

@@ -200,6 +200,7 @@ const sendCases: ReadonlyArray<[string, string, () => void]> = [
   ['lifecycle.ready', 'lifecycle:ready', () => api.lifecycle.ready()],
   ['terminals.write', 'terminals:write', () => api.terminals.write('key', 'data')],
   ['terminals.writeBinary', 'terminals:writeBinary', () => api.terminals.writeBinary('key', 'data')],
+  ['terminals.typed', 'terminals:typed', () => api.terminals.typed('key')],
   ['terminals.resize', 'terminals:resize', () => api.terminals.resize('key', 80, 24)],
   ['terminals.setForeground', 'terminals:setForeground', () => api.terminals.setForeground('w')],
   ['terminals.stop', 'terminals:stop', () => api.terminals.stop('w')],

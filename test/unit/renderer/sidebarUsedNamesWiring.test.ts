@@ -130,6 +130,7 @@ function stubApi(usedNames: () => Promise<string[] | null>, extra: Extra = {}): 
       detach: () => {},
       write: () => {},
       writeBinary: () => {},
+      typed: () => {},
       resize: () => {},
       restart: () => Promise.resolve(true),
       setForeground: () => {},

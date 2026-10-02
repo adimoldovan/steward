@@ -356,9 +356,11 @@ conversation. That has always been the rule; an app-wide field only makes it eas
 
 Whether there is anything to continue can't be read from the wrapper's store either, so StewardX
 records its own launch marker per workspace (`<workspace-id>/launched`, beside the sidecars) and
-continues only after the first launch — which is why a new worktree starts a fresh conversation
-instead of failing with "No conversation found to continue". A launch is not a conversation, so a
-pane opened and closed without a word still marks the workspace. A plain worktree is the one place a wrapped
+continues only after a launch the reader typed into — which is why a new worktree starts a fresh conversation
+instead of failing with "No conversation found to continue". The marker is written by the first
+keystroke typed into the claude pane after the command ran, not by the launch itself: a worktree is
+selected, and so launched, the moment it is created, and a pane left without a word holds nothing to
+continue. It is still a guess — a pane whose only input was `/exit` marks the workspace too. A plain worktree is the one place a wrapped
 command gets nothing — one with a folder of its own included, since the rule is read off the flag
 rather than off the path — and neither does the non-git parent it shares a folder with: both depend
 on the pin, and an unpinned `--continue` in a shared folder would resume whichever pane there ran

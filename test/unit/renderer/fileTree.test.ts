@@ -171,6 +171,7 @@ function stubApi(
       detach: () => {},
       write: () => {},
       writeBinary: () => {},
+      typed: () => {},
       resize: () => {},
       restart: () => Promise.resolve(true),
       setForeground: () => {},

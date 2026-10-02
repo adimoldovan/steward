@@ -243,6 +243,52 @@ describe('the auto-run command', () => {
     expect(shell.writes).toEqual(['orb -m dev-vm\n'])
   })
 
+  it('continues a wrapped command only after a keystroke in a pane that ran it', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const key = sessionKey('a', 'claude')
+    manager.open(workspace({ claudeCommand: 'sv claude' }), [])
+    // Typed before the line ran: that keystroke went to the login shell, not to Claude.
+    manager.typed(key)
+    claudePty(recorded).emit('% ')
+    expect(claudePty(recorded).writes).toEqual(['sv claude\n'])
+
+    // A pane opened and left without a word is no conversation, wherever the wrapper's store is.
+    manager.restart(key)
+    recorded.ptys[2]?.emit('% ')
+    expect(recorded.ptys[2]?.writes).toEqual(['sv claude\n'])
+
+    manager.typed(sessionKey('a', 'shell'))
+    manager.restart(key)
+    recorded.ptys[3]?.emit('% ')
+    expect(recorded.ptys[3]?.writes).toEqual(['sv claude\n'])
+
+    manager.typed(key)
+    manager.restart(key)
+    recorded.ptys[4]?.emit('% ')
+    expect(recorded.ptys[4]?.writes).toEqual(['sv claude -- --continue\n'])
+  })
+
+  it('marks nothing from a key pressed in a stopped pane, whose ⏎ is the restart', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const key = sessionKey('a', 'claude')
+    manager.open(workspace({ claudeCommand: 'sv claude' }), [])
+    claudePty(recorded).emit('% ')
+
+    manager.stop('a')
+    manager.typed(key)
+    manager.restart(key)
+    recorded.ptys[2]?.emit('% ')
+    expect(recorded.ptys[2]?.writes).toEqual(['sv claude\n'])
+
+    // The positive control: the same keystroke in the live pane does mark.
+    manager.typed(key)
+    manager.restart(key)
+    recorded.ptys[3]?.emit('% ')
+    expect(recorded.ptys[3]?.writes).toEqual(['sv claude -- --continue\n'])
+  })
+
   it('re-resolves the command line on a restart', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
@@ -316,9 +362,6 @@ describe('command lines', () => {
 
     // Nothing launched here yet, so there is nothing to continue.
     expect(claudeCommandLine(workspace(), temp, false)).toBe('sv claude')
-    // …and the launch that call records is what the next one continues: no transcript is written
-    // here, because the wrapper's own store belongs to another account and cannot be read from here.
-    expect(claudeCommandLine(workspace(), temp, false)).toBe('sv claude -- --continue')
   })
 
   it('never pins a wrapped command, whose sandbox cannot read the hook settings', () => {

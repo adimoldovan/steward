@@ -81,7 +81,11 @@ export class WorkspacePanesView implements View {
       return
     }
     const onTyped = (): void => this.options.onTyped(workspace.id)
-    const claude = new TerminalPaneView(sessionKey(workspace.id, 'claude'), undefined, onTyped)
+    const claudeKey = sessionKey(workspace.id, 'claude')
+    const claude = new TerminalPaneView(claudeKey, undefined, () => {
+      onTyped()
+      window.stewardx.terminals.typed(claudeKey)
+    })
     const shell = new TerminalPaneView(sessionKey(workspace.id, 'shell'), undefined, onTyped)
     this.panes = { claude, shell }
     const commandBar = new CommandBarView(commandList(workspace), {

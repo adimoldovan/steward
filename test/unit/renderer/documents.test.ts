@@ -201,6 +201,7 @@ function stubApi(overrides: Partial<StewardXApi['files']> = {}): StewardXApi {
       detach: () => {},
       write: () => {},
       writeBinary: () => {},
+      typed: () => {},
       resize: () => {},
       restart: () => Promise.resolve(true),
       setForeground: () => {},
