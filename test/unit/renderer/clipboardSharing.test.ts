@@ -69,6 +69,7 @@ function baseApi(): StewardXApi {
       onViewerLoginsChanged: () => () => {},
       recheckPullRequest: () => Promise.resolve(),
       activated: () => {},
+      add: () => {},
       onAutoPullChanged: () => () => {},
       mutate: () => Promise.resolve({ outcome: 'refused' }),
       remove: () => Promise.resolve({ outcome: 'refused' } as const),

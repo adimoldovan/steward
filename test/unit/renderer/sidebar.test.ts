@@ -165,6 +165,7 @@ function stubApi(overrides: {
       onViewerLoginsChanged: (cb: (map: ViewerLoginMap) => void) => subscribe(viewerLoginHandlers, cb),
       recheckPullRequest: overrides.recheckPullRequest ?? (() => Promise.resolve()),
       activated: (id: string) => activatedIDs.push(id),
+      add: () => {},
       onAutoPullChanged: (cb: (statuses: AutoPullStatusMap) => void) => {
         autoPullHandlers.add(cb)
         return () => autoPullHandlers.delete(cb)

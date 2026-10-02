@@ -139,6 +139,13 @@ void app.whenReady().then(async () => {
     readFileTreeVisible(),
     readWordWrap(),
   ])
+  const runAddWorkspace = (target: BrowserWindow | undefined): void => {
+    void addWorkspace(dialog, target, (id) => {
+      if (target !== undefined && !target.isDestroyed()) target.webContents.send('workspaces:select', id)
+    }).catch(reportStartupFailure(dialog, 'Add Workspace failed'))
+  }
+  // Home's Add Workspace button: the same flow as File ▸ Add Workspace…, which main owns because it opens a dialog.
+  ipcMain.on('workspaces:add', (event) => runAddWorkspace(BrowserWindow.fromWebContents(event.sender) ?? undefined))
   // The window the item was clicked in, or any window there is. `getFocusedWindow()` alone is
   // null while the window is minimised — its menu bar still fires ⌃⌘] and ⌘2 — so the shortcuts
   // did nothing at all until the window was restored.
@@ -168,9 +175,7 @@ void app.whenReady().then(async () => {
             return
           }
           if (channel === 'menu:addWorkspace') {
-            void addWorkspace(dialog, target, (id) => {
-              if (target !== undefined && !target.isDestroyed()) target.webContents.send('workspaces:select', id)
-            }).catch(reportStartupFailure(dialog, 'Add Workspace failed'))
+            runAddWorkspace(target)
             return
           }
           if (target !== undefined && !target.isDestroyed()) target.webContents.send(channel, checked)

@@ -558,7 +558,7 @@
   color: var(--fg);
 }
 
-/* Every in-flight ring in the sidebar and its archived modal: the one that replaces a workspace
+/* Every in-flight ring in the sidebar and the archived list: the one that replaces a workspace
    row's "+" while a worktree is being created, the one a worktree row shows while it is archiving or
    being deleted, and the one that stands in for both buttons of an archived row mid-delete. Same
    rotating-ring pattern as `.viewer-spinner` (`viewer.css`), reusing its keyframes rather than
@@ -588,7 +588,7 @@
 .sidebar-alert-backdrop {
   position: fixed;
   inset: 0;
-  /* Above every other overlay in the app (menus/prompts 1000, the archived modal 1100, both sheets
+  /* Above every other overlay in the app (menus/prompts 1000, both sheets
      1200) — a window-wide modal must not paint under one that's already open. */
   z-index: 1300;
   display: flex;
@@ -820,30 +820,6 @@
 
 .settings-prompt__command-error:empty {
   display: none;
-}
-
-.archived-modal {
-  position: fixed;
-  inset: 0;
-  z-index: 1100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--scrim);
-}
-
-.archived-modal__panel {
-  display: flex;
-  flex-direction: column;
-  width: 460px;
-  max-height: 70vh;
-  color: var(--fg);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-modal);
-  /* So the header's square top corners clip to the panel's radius. */
-  overflow: hidden;
 }
 
 .archived-row__action {

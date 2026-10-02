@@ -12,7 +12,7 @@ export function clampToViewport(x: number, y: number, width: number, height: num
 }
 
 /** How many overlays registered here are open — replaces `commandShortcuts.ts`'s old hand-maintained CSS selector,
- * which had already drifted (missed `.file-tree-menu` and the archived-worktrees modal). A counter can't drift. */
+ * which had already drifted (missed `.file-tree-menu` and the old archived-worktrees modal). A counter can't drift. */
 let openOverlays = 0
 
 /** Registers one open overlay. Call the returned function exactly once, when it closes. */
@@ -35,7 +35,7 @@ export function isOverlayOpen(): boolean {
  * each handler used to add a capture listener of its own, and **every one of them ran on a single
  * keydown**.
  *
- * That was not a theoretical stack. `Delete…` exists only in the archived modal, and a failed
+ * That was not a theoretical stack. `Delete…` lived in an archived-worktrees modal, and a failed
  * `git worktree remove` reports into the sidebar's worktree alert, which is z-1300 against the
  * modal's z-1100 — so the error lands over the modal, and one Escape dismissed the message and
  * closed the list under it. A per-pairing guard would need the modal to know the sidebar's alert is
@@ -44,9 +44,8 @@ export function isOverlayOpen(): boolean {
  *
  * **Registration order is not screen order, and nothing here makes it so.** The last handler
  * registered is merely the last, and an overlay mounted under a higher-z scrim would still take the
- * key. Each such pairing has to be closed where it is created: the one this app can produce today
- * — View ▸ Show Archived Worktrees while that alert is up — is refused at its own call site in
- * `main.ts`, rather than mounting a modal the user cannot see.
+ * key. Each such pairing has to be closed where it is created, rather than mounting an overlay the
+ * user cannot see.
  */
 const escapeHandlers: Array<{ readonly close: () => void; readonly shouldClose: () => boolean }> = []
 

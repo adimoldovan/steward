@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { ArchivedWorktreesView, retentionCaption } from '../../../src/renderer/archivedList.ts'
-import { isOverlayOpen, onDocumentEscape } from '../../../src/renderer/overlay.ts'
+import { isOverlayOpen } from '../../../src/renderer/overlay.ts'
 import type { StewardXApi } from '../../../src/preload/preload.ts'
 import type { Mutation, MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
@@ -82,6 +82,7 @@ function stubApi(workspaces: Workspace[]): StewardXApi {
       onViewerLoginsChanged: () => () => {},
       recheckPullRequest: () => Promise.resolve(),
       activated: () => {},
+      add: () => {},
       onAutoPullChanged: () => () => {},
       mutate: (mutation: Mutation) => {
         harness.mutations.push(mutation)
@@ -207,7 +208,7 @@ function stubApi(workspaces: Workspace[]): StewardXApi {
 
 async function openList(workspaces: Workspace[]): Promise<ArchivedWorktreesView> {
   vi.stubGlobal('stewardx', stubApi(workspaces))
-  const view = new ArchivedWorktreesView(() => {})
+  const view = new ArchivedWorktreesView()
   document.body.append(view.el)
   await view.ready
   return view
@@ -379,65 +380,25 @@ describe('ArchivedWorktreesView', () => {
     view.dispose()
   })
 
-  it('closes on Done and on Escape, telling its owner each time', async () => {
-    vi.stubGlobal('stewardx', stubApi([]))
-    const onClose = vi.fn()
-    const done = new ArchivedWorktreesView(onClose)
-    document.body.append(done.el)
-    await done.ready
-
-    done.el.querySelector('.archived-modal__done')!.dispatchEvent(new Event('click', { bubbles: true }))
-    expect(onClose).toHaveBeenCalledTimes(1)
-    expect(document.body.querySelector('.archived-modal')).toBeNull()
-
-    const escaped = new ArchivedWorktreesView(onClose)
-    document.body.append(escaped.el)
-    await escaped.ready
-
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    expect(onClose).toHaveBeenCalledTimes(2)
-    expect(document.body.querySelector('.archived-modal')).toBeNull()
-  })
-
-  // The Escape stack at its entry point; the reasoning lives in `overlay.ts`.
-  it('leaves Escape to an alert opened over it, and takes it back when that alert closes', async () => {
-    vi.stubGlobal('stewardx', stubApi([]))
-    const onClose = vi.fn()
-    const view = new ArchivedWorktreesView(onClose)
-    document.body.append(view.el)
+  it('hands every list it renders to its owner, so Home counts from the same read', async () => {
+    vi.stubGlobal('stewardx', stubApi(fixture))
+    const onRead = vi.fn()
+    const view = new ArchivedWorktreesView(onRead)
     await view.ready
 
-    const dismissAlert = vi.fn()
-    const unbindAlert = onDocumentEscape(dismissAlert)
-
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    expect(dismissAlert).toHaveBeenCalledTimes(1)
-    expect(onClose).not.toHaveBeenCalled()
-    expect(document.body.querySelector('.archived-modal')).not.toBeNull()
-
-    unbindAlert()
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-
-    expect(onClose).toHaveBeenCalledTimes(1)
-    expect(document.body.querySelector('.archived-modal')).toBeNull()
-  })
-
-  // MUTATION: dropping the `registerOverlay()` call leaves this red — without it, a workspace
-  // command's shortcut fires underneath this modal (the same bug .file-tree-menu had, before it
-  // registered too).
-  it('registers with the overlay owner while open, so a shortcut is suppressed underneath it', async () => {
-    vi.stubGlobal('stewardx', stubApi([]))
-    const view = new ArchivedWorktreesView(() => {})
-    document.body.append(view.el)
-    await view.ready
-
-    expect(isOverlayOpen()).toBe(true)
-
+    expect(onRead.mock.calls).toEqual([[fixture]])
     view.dispose()
-    expect(isOverlayOpen()).toBe(false)
   })
 
-  it('stops listening for config:changed once closed', async () => {
+  // A section of Home, not a modal: registering would suppress every workspace shortcut for as long as Home exists.
+  it('does not register as an overlay', async () => {
+    const view = await openList(fixture)
+
+    expect(isOverlayOpen()).toBe(false)
+    view.dispose()
+  })
+
+  it('stops listening for config:changed once disposed', async () => {
     const view = await openList(fixture)
     view.dispose()
 
@@ -445,7 +406,7 @@ describe('ArchivedWorktreesView', () => {
   })
 })
 
-// The modal sits over the sidebar's banner, so it has to answer for its own reads.
+// The sidebar's banner says nothing about this section, so it has to answer for its own reads.
 describe('ArchivedWorktreesView and a failed read', () => {
   const fixture = [
     workspace({ id: 'a', name: 'steward' }),
@@ -469,7 +430,7 @@ describe('ArchivedWorktreesView and a failed read', () => {
   it('says so in the body when the first read fails, instead of showing a blank panel', async () => {
     vi.stubGlobal('stewardx', stubApi(fixture))
     harness.read = () => Promise.resolve({ ok: false as const, error: 'Could not read workspaces.json: boom' })
-    const view = new ArchivedWorktreesView(() => {})
+    const view = new ArchivedWorktreesView()
     document.body.append(view.el)
     await view.ready
 
@@ -484,7 +445,7 @@ describe('ArchivedWorktreesView and a failed read', () => {
   it('replaces the failure line with the rows once a read works', async () => {
     vi.stubGlobal('stewardx', stubApi(fixture))
     harness.read = () => Promise.resolve({ ok: false as const, error: 'boom' })
-    const view = new ArchivedWorktreesView(() => {})
+    const view = new ArchivedWorktreesView()
     document.body.append(view.el)
     await view.ready
     expect(view.el.querySelector('.archived-failure')).not.toBeNull()
@@ -507,7 +468,7 @@ describe('ArchivedWorktreesView overlapping loads', () => {
     vi.stubGlobal('stewardx', stubApi([]))
     const resolvers: Array<(value: Read) => void> = []
     harness.read = () => new Promise<Read>((resolve) => resolvers.push(resolve))
-    const view = new ArchivedWorktreesView(() => {})
+    const view = new ArchivedWorktreesView()
     document.body.append(view.el)
     const second = view.load()
 

@@ -1,12 +1,10 @@
 import { h, type View } from './dom.ts'
-import { dragPanelByHeader } from './dragPanel.ts'
-import { onDocumentEscape, registerOverlay } from './overlay.ts'
 import { ARCHIVE_RETENTION, isArchived, isPurgeableArchive, type Workspace } from '../shared/workspace.ts'
 import type { Mutation } from '../shared/workspaceMutate.ts'
 import { toReferenceDate } from '../shared/configFile.ts'
 
 /**
- * `View ▸ Show Archived Worktrees` — a modal over the sidebar, not an inline section. Unarchive is a plain config mutation; `Delete…` is not — it runs
+ * The home view's Archived Worktrees section, which `View ▸ Show Archived Worktrees` scrolls to. Unarchive is a plain config mutation; `Delete…` is not — it runs
  * `WorktreeFlows.permanentlyDeleteWorktree` through `worktrees:delete`, which confirms and then
  * takes the worktree off disk with a non-force `git worktree remove`. Each row carries the
  * retention caption that says when the auto-purge will do
@@ -82,30 +80,15 @@ export class ArchivedWorktreesView implements View {
   private removingIDs: ReadonlySet<string> = new Set()
   readonly ready: Promise<void>
 
-  constructor(private readonly onClose: () => void) {
+  /** `onRead` gets every list this renders, so the home view's counts come from the same read. */
+  constructor(private readonly onRead: (workspaces: readonly Workspace[]) => void = () => {}) {
     this.listEl = h('div', { class: 'archived-list' })
-    const headerEl = h(
-      'div',
-      { class: 'panel-drag-header' },
-      h('div', { class: 'panel-drag-header__title' }, 'Archived Worktrees'),
+    this.el = h(
+      'section',
+      { class: 'archived-section', 'aria-label': 'Archived Worktrees' },
+      h('h2', { class: 'home-view__heading' }, 'Archived Worktrees'),
+      this.listEl,
     )
-    const panelEl = h(
-      'div',
-      { class: 'archived-modal__panel' },
-      headerEl,
-      h('div', { class: 'panel-body' }, this.listEl),
-      h(
-        'div',
-        { class: 'panel-footer' },
-        h(
-          'button',
-          { class: 'panel-button panel-button--primary archived-modal__done', type: 'button', onClick: () => this.close() },
-          'Done',
-        ),
-      ),
-    )
-    this.el = h('div', { class: 'archived-modal', role: 'dialog', 'aria-label': 'Archived Worktrees' }, panelEl)
-    this.disposers.push(dragPanelByHeader(panelEl, headerEl))
     this.disposers.push(window.stewardx.workspaces.onChanged(() => void this.load()))
     // Disposed on the same path as the rest: a delete started here pushes its in-flight set
     // through this channel, and the rows have to follow it.
@@ -115,14 +98,7 @@ export class ArchivedWorktreesView implements View {
         if (this.rendered) this.render(this.workspaces)
       }),
     )
-    this.disposers.push(registerOverlay())
-    this.disposers.push(onDocumentEscape(() => this.close()))
     this.ready = this.load()
-  }
-
-  private close(): void {
-    this.dispose()
-    this.onClose()
   }
 
   async load(): Promise<void> {
@@ -136,7 +112,7 @@ export class ArchivedWorktreesView implements View {
     }
     // A failed read leaves what is on screen alone: an emptied list would read as "nothing is
     // archived", which is a different claim. With nothing on screen yet there is nothing to keep,
-    // and the sidebar's banner is behind this modal's backdrop — so say it here instead.
+    // and the sidebar's banner says nothing about this section — so say it here instead.
     if (!this.rendered) this.renderFailure(result.error)
   }
 
@@ -146,6 +122,7 @@ export class ArchivedWorktreesView implements View {
 
   private render(workspaces: readonly Workspace[]): void {
     this.workspaces = workspaces
+    this.onRead(workspaces)
     const archived = workspaces.filter(isArchived).sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0))
     this.listEl.replaceChildren(
       ...(archived.length === 0

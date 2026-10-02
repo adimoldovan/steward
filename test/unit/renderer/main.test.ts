@@ -47,6 +47,8 @@ interface Harness {
   writes: Array<{ key: string; data: string }>
   /** Every id `workspaces.activated` was called with — auto-pull's selection trigger. */
   activated: string[]
+  /** How many times Home's Add Workspace button asked main for the folder picker. */
+  adds: number
   /** `menu.on`'s registrations, so a test can fire a menu item the way the main process would. */
   menu: Map<string, (checked: boolean) => void>
   /** Every command File ▸ Default Claude Command… committed. */
@@ -63,7 +65,7 @@ interface Harness {
 let harness: Harness
 
 function stubApi(ws: Workspace): StewardXApi {
-  harness = { writes: [], activated: [], menu: new Map(), claudeCommands: [], lifecycle: {} }
+  harness = { writes: [], activated: [], adds: 0, menu: new Map(), claudeCommands: [], lifecycle: {} }
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
@@ -85,6 +87,9 @@ function stubApi(ws: Workspace): StewardXApi {
       onViewerLoginsChanged: () => () => {},
       recheckPullRequest: () => Promise.resolve(),
       activated: (id) => harness.activated.push(id),
+      add: () => {
+        harness.adds += 1
+      },
       onAutoPullChanged: () => () => {},
       mutate: () => Promise.resolve({ outcome: 'written' as const }),
       remove: () => Promise.resolve({ outcome: 'refused' } as const),
@@ -283,33 +288,46 @@ describe('main.ts wiring', () => {
     expect(document.querySelector('.command-palette')).toBeNull()
   }, 20_000)
 
-  // The archived modal is z-1100 and the sidebar's worktree alert is a full-screen scrim at
-  // z-1300, so opening the modal under one would put it where the user cannot see it *and* register
-  // its Escape handler last, swallowing the key the alert was waiting for. The menu item cannot be
-  // disabled from here, so the click is refused instead.
-  it('refuses View ▸ Show Archived Worktrees while another overlay is up, rather than mounting it under one', async () => {
+  // The archived list is a section of Home, so the menu item clears the selection to show it — but
+  // not from under an open overlay, which would be left editing a workspace no longer on screen.
+  it('View ▸ Show Archived Worktrees opens Home, and is refused while another overlay is up', async () => {
     await boot(workspace([]))
+    const home = document.querySelector<HTMLElement>('.home-view')!
     const showArchived = harness.menu.get('menu:showArchived')
     expect(showArchived, 'expected main.ts to bind menu:showArchived').toBeDefined()
+    expect(home.hidden).toBe(true)
 
-    showArchived!(false)
-    await tick()
-    expect(document.querySelector('.archived-modal')).not.toBeNull()
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    await tick()
-    expect(document.querySelector('.archived-modal')).toBeNull()
-
-    // Now with an overlay already open: the palette stands in for the worktree alert, since both
-    // register with the same owner and that registration is all the gate reads.
+    // The palette stands in for any overlay: all of them register with the same owner.
     press({ key: 'k', metaKey: true })
     await tick()
     expect(document.querySelector('.command-palette')).not.toBeNull()
+    showArchived!(false)
+    await tick()
+    expect(home.hidden).toBe(true)
 
+    press({ key: 'k', metaKey: true })
+    await tick()
+    expect(document.querySelector('.command-palette')).toBeNull()
+    const read = vi.spyOn(window.stewardx.workspaces, 'read')
     showArchived!(false)
     await tick()
 
-    expect(document.querySelector('.archived-modal')).toBeNull()
-    expect(document.querySelector('.command-palette')).not.toBeNull()
+    expect(read, 'Home re-reads on show, so its retention captions are current').toHaveBeenCalled()
+    expect(home.hidden).toBe(false)
+    expect(home.querySelector('.archived-section')).not.toBeNull()
+    expect(document.querySelector('.sidebar-row--selected')).toBeNull()
+
+    read.mockClear()
+    showArchived!(false)
+    expect(read, 'and again when Home is already up').toHaveBeenCalled()
+  }, 20_000)
+
+  it("asks main for the folder picker from Home's Add Workspace button", async () => {
+    await boot(workspace([]))
+
+    document.querySelector('.home-view__add')!.dispatchEvent(new Event('click', { bubbles: true }))
+
+    expect(harness.adds).toBe(1)
   }, 20_000)
 
   // The one wiring nothing else covers: main is what turns the menu item into a prompt, and the

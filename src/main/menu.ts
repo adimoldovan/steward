@@ -120,7 +120,7 @@ export function menuTemplate(
         },
         { label: 'Word Wrap', type: 'checkbox', checked: checks.wordWrap, click: sends('menu:toggleWordWrap') },
         { type: 'separator' },
-        // A renderer command, unlike the File-menu items above: the modal is drawn by the renderer.
+        // A renderer command, unlike the File-menu items above: it opens Home at its archived list.
         { label: 'Show Archived Worktrees', click: sends('menu:showArchived') },
         { type: 'separator' },
         { label: 'Focus Claude', accelerator: 'Cmd+2', click: sends('menu:focusClaude') },

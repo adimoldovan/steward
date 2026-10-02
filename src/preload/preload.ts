@@ -100,6 +100,8 @@ const api = {
     /** The selected workspace became active — auto-pull's selection trigger (f-103). A send: the
      *  renderer wants no answer, and the pull's only result is the status push below. */
     activated: (id: string): void => ipcRenderer.send('workspaces:activated', id),
+    /** Home's Add Workspace button. Main opens the folder picker and answers on `workspaces:select`. */
+    add: (): void => ipcRenderer.send('workspaces:add'),
     /** The whole auto-pull status map, pushed whenever it changes — a missing id means nothing to
      *  show. One payload for every workspace, the way `worktrees:state` pushes the flows' state. */
     onAutoPullChanged: (cb: (statuses: AutoPullStatusMap) => void): (() => void) => {
@@ -161,7 +163,7 @@ const api = {
     /** The dirty-archive confirmation's Archive button: archive past the check that stopped it, and
      *  advance the queue, in one call. Same channel as `archive`, which is the same operation. */
     commitArchive: (id: string): Promise<string | null> => ipcRenderer.invoke('worktrees:archive', id, true),
-    /** The archived modal's `Delete…`: confirmed, then a non-force `git worktree remove`. */
+    /** The archived list's `Delete…`: confirmed, then a non-force `git worktree remove`. */
     delete: (id: string): Promise<string | null> => ipcRenderer.invoke('worktrees:delete', id),
     /** Cancel, Escape and a backdrop click on the dirty-archive confirmation. Idempotent by design. */
     advanceDirtyArchive: (): void => ipcRenderer.send('worktrees:advanceDirtyArchive'),

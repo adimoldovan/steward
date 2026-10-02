@@ -94,11 +94,11 @@ export const ARCHIVE_RETENTION = 7 * 24 * 60 * 60
  * root. Steward's own `archivedWorktrees` (`WorkspaceStore.swift:205`) filters on `isArchived`
  * alone, and this deliberately diverges from it. Archive is offered only on a worktree's row menu
  * (`sidebarMenus.ts`: "a worktree's only way out is Archive"), so a root can be archived only by
- * hand-editing the config — and the purge's licence to force rests on the archived modal stating
+ * hand-editing the config — and the purge's licence to force rests on the archived list stating
  * the deadline per row. Nobody was ever shown that deadline for a root, so the purge has no
  * licence over one.
  *
- * Read by the purge and by the archived modal's caption both, so a row that promises a deletion date
+ * Read by the purge and by the archived list's caption both, so a row that promises a deletion date
  * and a row the purge will actually take are decided by one rule.
  */
 export function isPurgeableArchive(workspace: Workspace): boolean {

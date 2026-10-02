@@ -122,6 +122,7 @@ function stubApi(
       onViewerLoginsChanged: () => () => {},
       recheckPullRequest: (id: string) => spies.recheckPullRequest(id),
       activated: () => {},
+      add: () => {},
       onAutoPullChanged: () => () => {},
       mutate: (mutation: Mutation) => {
         spies.mutations.push(mutation)

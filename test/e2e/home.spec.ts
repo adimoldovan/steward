@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { launchApp, workspaceRow } from './launchApp.ts'
+import { clickMenuItem, launchApp, workspaceRow } from './launchApp.ts'
 
 /** `toBeVisible` passes for an element something else is drawn over, so ask what the columns' centre hits. */
 async function homeIsOnTop(window: Page): Promise<boolean> {
@@ -56,6 +56,35 @@ test('Home shows while nothing is selected, and the settings button opens the se
     await expect(frontendRow).not.toHaveClass(/sidebar-row--selected/)
     await settingsButton.click()
     await expect(items).toHaveCount(2)
+  } finally {
+    await close()
+  }
+})
+
+test('Home counts the workspaces and lists the archived worktrees, and the View menu opens it there', async () => {
+  const { app, window, close } = await launchApp()
+  try {
+    const home = window.locator('.home-view')
+    const stats = window.locator('.home-stat__value')
+    const archivedRows = window.locator('.archived-row__name')
+    await expect(window.locator('.home-stat__label')).toHaveText(['Workspaces', 'Worktrees', 'Parked'])
+    await expect(stats).toHaveText(['5', '2', '0'])
+    await expect(archivedRows).toHaveText(['old-experiment'])
+    await expect(window.locator('.home-view__add')).toHaveText('Add Workspace…')
+
+    await workspaceRow(window, 'frontend').click()
+    await expect(home).toBeHidden()
+    await clickMenuItem(app, ['View', 'Show Archived Worktrees'])
+    await expect(home).toBeVisible()
+    expect(await homeIsOnTop(window)).toBe(true)
+    await expect(window.locator('.archived-section')).toBeInViewport()
+    await expect(window.locator('.archived-modal')).toHaveCount(0)
+
+    await window.locator('.archived-row__action', { hasText: 'Unarchive' }).click()
+    await expect(archivedRows).toHaveCount(0)
+    await expect(window.locator('.archived-empty__title')).toHaveText('No Archived Worktrees')
+    await expect(stats).toHaveText(['5', '3', '0'])
+    await expect(window.locator('.sidebar-row--worktree').filter({ hasText: 'wt-old-experiment' })).toBeVisible()
   } finally {
     await close()
   }

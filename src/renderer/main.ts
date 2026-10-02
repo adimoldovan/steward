@@ -1,5 +1,5 @@
 import { h } from './dom.ts'
-import { ArchivedWorktreesView } from './archivedList.ts'
+import { HomeView } from './home.ts'
 import { openCommandPalette } from './commandPalette.ts'
 import { openContextMenu } from './fileTreeMenu.ts'
 import { bindCommandShortcuts, isBareCommandKeydown } from './commandShortcuts.ts'
@@ -91,22 +91,29 @@ const titleBar = h('div', { class: 'titlebar' }, sidebarToggle, windowTitle)
 
 const homeButton = h(
   'button',
-  { type: 'button', class: 'sidebar-nav-item', title: 'Home', 'aria-current': 'true', onClick: () => sidebar.showHome() },
+  {
+    type: 'button',
+    class: 'sidebar-nav-item',
+    title: 'Home',
+    'aria-current': 'true',
+    onClick: () => {
+      sidebar.showHome()
+      // Again when Home was already up: `showHome` reports nothing then.
+      home.show()
+    },
+  },
   h('i', { class: 'codicon codicon-home' }),
   h('span', { class: 'sidebar-nav-item__label' }, 'Home'),
 )
-const homeView = h(
-  'div',
-  { class: 'home-view' },
-  h('h1', { class: 'home-view__title' }, 'Welcome to StewardX'),
-  h('p', { class: 'home-view__detail' }, 'Pick a workspace in the sidebar to start.'),
-)
+// Never disposed, like `sidebar` and `columns`: it lives as long as the window.
+const home = new HomeView(() => window.stewardx.workspaces.add())
 
 let selectedWorkspace: Workspace | null = null
 const sidebar = new SidebarView((workspace) => {
   selectedWorkspace = workspace
   windowTitle.textContent = workspace?.name ?? 'StewardX'
-  homeView.hidden = workspace !== null
+  home.el.hidden = workspace !== null
+  if (workspace === null) home.show()
   homeButton.setAttribute('aria-current', String(workspace === null))
   columns.show(workspace)
   // Selecting a workspace makes it active: auto-pull's selection trigger (f-103). Main keeps the id
@@ -192,19 +199,12 @@ window.stewardx.lifecycle.onDirtyDocuments((ids) => columns.viewer.dirtyDocument
 window.stewardx.lifecycle.onSaveDocuments((documents) => columns.viewer.saveDocuments(documents))
 window.stewardx.lifecycle.ready()
 
-let archivedWorktrees: ArchivedWorktreesView | null = null
+// The archived list is a section of Home. Not while an overlay is up: switching the workspace out
+// from under an open sheet would leave it editing one that is no longer on screen.
 window.stewardx.menu.on('menu:showArchived', () => {
-  // Refuse rather than mount invisibly. This modal is z-1100, and the sidebar's worktree
-  // alert is a full-screen scrim at z-1300 — opened under one, the modal is unreachable *and*
-  // registers its Escape handler last, so it swallows the key the alert was waiting for. The menu
-  // item can't be disabled (that needs renderer→main plumbing this app hasn't got), so a click that
-  // does nothing, with the alert still in front of the user, is the lesser silent failure.
   if (isOverlayOpen()) return
-  archivedWorktrees?.dispose()
-  archivedWorktrees = new ArchivedWorktreesView(() => {
-    archivedWorktrees = null
-  })
-  document.body.append(archivedWorktrees.el)
+  sidebar.showHome()
+  home.showArchived()
 })
 
 window.stewardx.menu.on('menu:focusClaude', () => panes.focusPane('claude'))
@@ -249,15 +249,14 @@ const sidebarShell = h(
   sidebar.el,
   h('div', { class: 'sidebar-footer' }, settingsButton),
 )
-layout.append(titleBar, sidebarShell, resizer.el, columns.el, homeView)
+layout.append(titleBar, sidebarShell, resizer.el, columns.el, home.el)
 document.getElementById('root')!.append(layout)
 
 // ⌘K toggles the command palette — closed when open, otherwise opened for the selected
-// workspace. Capture phase, like `archivedList.ts`'s own Escape listener, so it reaches this
-// before a focused terminal's own keydown handling does. Bare ⌘K only (`isBareCommandKeydown`):
-// a workspace command can never be bound to bare ⌘K itself (`BARE_COMMAND_RESERVED_KEYS`
-// reserves it), but ⇧⌘K is a legal command shortcut, and this used to open the palette on top
-// of running it.
+// workspace. Capture phase, so it reaches this before a focused terminal's own keydown handling
+// does. Bare ⌘K only (`isBareCommandKeydown`): a workspace command can never be bound to bare ⌘K
+// itself (`BARE_COMMAND_RESERVED_KEYS` reserves it), but ⇧⌘K is a legal command shortcut, and this
+// used to open the palette on top of running it.
 let closePalette: (() => void) | null = null
 document.addEventListener(
   'keydown',

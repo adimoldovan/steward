@@ -214,6 +214,7 @@ const sendCases: ReadonlyArray<[string, string, () => void]> = [
   ['external.openPreviewLink', 'external:openPreviewLink', () => api.external.openPreviewLink('https://example.com')],
   ['browser.routePullRequestLinks', 'browser:routePullRequestLinks', () => api.browser.routePullRequestLinks(7)],
   ['workspaces.activated', 'workspaces:activated', () => api.workspaces.activated('w')],
+  ['workspaces.add', 'workspaces:add', () => api.workspaces.add()],
   ['worktrees.advanceDirtyArchive', 'worktrees:advanceDirtyArchive', () => api.worktrees.advanceDirtyArchive()],
   ['worktrees.dismissError', 'worktrees:dismissError', () => api.worktrees.dismissError()],
 ]
@@ -228,7 +229,7 @@ it.each(sendCases)('%s sends %s', (_name, channel, call) => {
  * Every `ipcRenderer.on` registration in `preload.ts`. Two were once missing, and
  * `worktrees.onStateChanged` was the expensive one: breaking both halves of `'worktrees:state'` left
  * the whole suite green while the renderer received no worktree-flow push at all — no row spinner,
- * no dirty-archive confirmation, no flow error, no archived-modal `removingIDs`. Main pins its half
+ * no dirty-archive confirmation, no flow error, no archived-list `removingIDs`. Main pins its half
  * of the string and every renderer test stubs the other half, so nothing else can see the break.
  *
  * The `it.each` below asserts the **subscribe** channel and the **unsubscribe** channel and listener
