@@ -2650,7 +2650,7 @@ describe('the worktree hover sheet', () => {
         pullRequest: pullRequest(),
         ciStatus: 'passed',
         reviews: [{ author: { login: 'bob' }, state: 'APPROVED', submittedAt: '2026-09-01T10:00:00Z' }],
-        reviewRequests: ['carol'],
+        reviewRequests: [{ name: 'carol', team: false }],
         checkCounts: { passed: 6, running: 0, failed: 0, total: 6 },
       },
     })

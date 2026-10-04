@@ -255,6 +255,13 @@ GitHub reports draftness as a flag on an open PR and not as a fourth state), how
 failed and are still running, and every reviewer at their latest verdict, followed by whoever is
 still being waited on.
 
+A reviewer asked to review again is one of those waited on, whatever they said before. New commits
+and a re-request leave the old review `APPROVED` on GitHub — only a branch rule that dismisses stale
+approvals makes it `DISMISSED` — so the open request is the one sign that the approval no longer
+stands. The row's approval badge follows the same rule, with one exception: a re-requested change
+request still keeps an approval badge off your own PR, because GitHub keeps blocking on it until that
+reviewer answers.
+
 **It asks GitHub for nothing.** Everything on it is already in the window — the branch cache, the
 discovered PR and the CI poll — so sweeping the pointer down a long sidebar costs no `gh` call at
 any speed. The second is there so it never appears by accident on the way past, not to

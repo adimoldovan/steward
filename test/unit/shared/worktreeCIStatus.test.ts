@@ -126,12 +126,12 @@ describe('countChecks', () => {
 
 describe('decodeReviewRequest', () => {
   it('names a user by login and a team by slug', () => {
-    expect(decodeReviewRequest({ __typename: 'User', login: 'alice' })).toBe('alice')
-    expect(decodeReviewRequest({ __typename: 'Team', name: 'Core Team', slug: 'core' })).toBe('core')
+    expect(decodeReviewRequest({ __typename: 'User', login: 'alice' })).toEqual({ name: 'alice', team: false })
+    expect(decodeReviewRequest({ __typename: 'Team', name: 'Core Team', slug: 'core' })).toEqual({ name: 'core', team: true })
   })
 
   it('falls back to a name when there is neither login nor slug, and drops what has none of the three', () => {
-    expect(decodeReviewRequest({ name: 'Core Team' })).toBe('Core Team')
+    expect(decodeReviewRequest({ name: 'Core Team' })).toEqual({ name: 'Core Team', team: true })
     expect(decodeReviewRequest({ login: '' })).toBeNull()
     expect(decodeReviewRequest({ __typename: 'User' })).toBeNull()
     expect(decodeReviewRequest('alice')).toBeNull()
@@ -155,7 +155,7 @@ describe('reviewersOf', () => {
   })
 
   it('appends whoever is still being waited on', () => {
-    const poll = polled({ reviews: [review('alice', 'APPROVED', '2026-09-01T10:00:00Z')], reviewRequests: ['bob', 'core'] })
+    const poll = polled({ reviews: [review('alice', 'APPROVED', '2026-09-01T10:00:00Z')], reviewRequests: ['bob'], teamRequests: ['core'] })
 
     expect(reviewersOf(poll)).toEqual([
       { login: 'alice', state: 'APPROVED' },
@@ -164,12 +164,34 @@ describe('reviewersOf', () => {
     ])
   })
 
-  // A re-request after a review puts the same login in both lists. The verdict is the more
-  // informative of the two, so the reviewer must not also appear as pending.
-  it('shows a re-requested reviewer once, at their verdict', () => {
+  // A re-request after a review puts the same login in both lists, and the old review keeps its
+  // state. The request is newer, so the reviewer is waited on again and appears once.
+  it('shows a re-requested reviewer once, as pending', () => {
+    const poll = polled({
+      reviews: [review('Alice', 'APPROVED', '2026-09-01T10:00:00Z'), review('bob', 'APPROVED', '2026-09-01T10:00:00Z')],
+      reviewRequests: ['alice'],
+    })
+
+    expect(reviewersOf(poll)).toEqual([
+      { login: 'bob', state: 'APPROVED' },
+      { login: 'alice', state: 'PENDING' },
+    ])
+  })
+
+  it('shows a re-requested change request as pending', () => {
     const poll = polled({ reviews: [review('Alice', 'CHANGES_REQUESTED', '2026-09-01T10:00:00Z')], reviewRequests: ['alice'] })
 
-    expect(reviewersOf(poll)).toEqual([{ login: 'Alice', state: 'CHANGES_REQUESTED' }])
+    expect(reviewersOf(poll)).toEqual([{ login: 'alice', state: 'PENDING' }])
+  })
+
+  // A team slug can equal a user's login; asking the team asks nobody in particular.
+  it('keeps a verdict when only a team of the same name is requested', () => {
+    const poll = polled({ reviews: [review('core', 'APPROVED', '2026-09-01T10:00:00Z')], teamRequests: ['core'] })
+
+    expect(reviewersOf(poll)).toEqual([
+      { login: 'core', state: 'APPROVED' },
+      { login: 'core', state: 'PENDING' },
+    ])
   })
 
   it('drops a ghost reviewer rather than naming an empty login', () => {
@@ -323,7 +345,7 @@ describe('parseCIPoll', () => {
       },
       ciStatus: 'passed',
       reviews: [{ author: { login: 'reviewer' }, state: 'APPROVED', submittedAt: '2026-09-01T11:00:00Z' }],
-      reviewRequests: ['pending'],
+      reviewRequests: [{ name: 'pending', team: false }],
       checkCounts: { passed: 1, running: 0, failed: 0, total: 1 },
     })
   })
@@ -411,13 +433,16 @@ function review(login: string | null, state: string, submittedAt: string): PullR
   return { author: login === null ? null : { login }, state, submittedAt }
 }
 
-function polled(options: { author?: string | null; state?: WorktreePullRequestState; reviews?: PullRequestReview[]; reviewRequests?: string[] } = {}): WorktreeCIPoll {
+function polled(options: { author?: string | null; state?: WorktreePullRequestState; reviews?: PullRequestReview[]; reviewRequests?: string[]; teamRequests?: string[] } = {}): WorktreeCIPoll {
   const author = options.author === undefined ? 'someone' : options.author
   return {
     pullRequest: { number: 1, title: 't', url: 'u', headRefName: 'b', state: options.state ?? 'OPEN', isDraft: false, author: author === null ? null : { login: author } },
     ciStatus: null,
     reviews: options.reviews ?? [],
-    reviewRequests: options.reviewRequests ?? [],
+    reviewRequests: [
+      ...(options.reviewRequests ?? []).map((name) => ({ name, team: false })),
+      ...(options.teamRequests ?? []).map((name) => ({ name, team: true })),
+    ],
     checkCounts: countChecks([]),
   }
 }
@@ -437,6 +462,19 @@ describe('pullRequestApproval — approved by the viewer', () => {
 
   it('is null when my latest review requested changes', () => {
     expect(pullRequestApproval(polled({ reviews: [review('me', 'APPROVED', T1), review('me', 'CHANGES_REQUESTED', T2)] }), 'me')).toBeNull()
+  })
+
+  // New commits and a re-request leave the review APPROVED; only the request says it is stale.
+  it('is null when my review was re-requested after I approved', () => {
+    expect(pullRequestApproval(polled({ reviews: [review('me', 'APPROVED', T1)], reviewRequests: ['other', 'Me'] }), 'mE')).toBeNull()
+  })
+
+  it('is byViewer when only a team named like me is requested', () => {
+    expect(pullRequestApproval(polled({ reviews: [review('me', 'APPROVED', T1)], teamRequests: ['me'] }), 'me')).toBe('byViewer')
+  })
+
+  it('is byViewer when someone else is the one re-requested', () => {
+    expect(pullRequestApproval(polled({ reviews: [review('me', 'APPROVED', T1)], reviewRequests: ['other'] }), 'me')).toBe('byViewer')
   })
 
   it('is null while the viewer login is unknown', () => {
@@ -516,6 +554,22 @@ describe('pullRequestApproval — approval of my pull request', () => {
 
   it('is null when the reviewer’s approval was dismissed', () => {
     expect(pullRequestApproval(polled({ author: 'me', reviews: [review('a', 'APPROVED', T1), review('a', 'DISMISSED', T2)] }), 'me')).toBeNull()
+  })
+
+  // New commits and a re-request leave the approval APPROVED; only the request says it is stale.
+  it('is null when the only approver was re-requested', () => {
+    expect(pullRequestApproval(polled({ author: 'me', reviews: [review('A', 'APPROVED', T1)], reviewRequests: ['a'] }), 'me')).toBeNull()
+  })
+
+  it('approves when another approver still stands beside a re-requested one', () => {
+    const poll = polled({ author: 'me', reviews: [review('a', 'APPROVED', T1), review('b', 'APPROVED', T1)], reviewRequests: ['a'] })
+    expect(pullRequestApproval(poll, 'me')).toBe('ofViewersPullRequest')
+  })
+
+  // GitHub keeps blocking on a change request until that reviewer answers again.
+  it('is null while a re-requested reviewer’s change request stands', () => {
+    const poll = polled({ author: 'me', reviews: [review('a', 'APPROVED', T1), review('b', 'CHANGES_REQUESTED', T2)], reviewRequests: ['b'] })
+    expect(pullRequestApproval(poll, 'me')).toBeNull()
   })
 
   it('approves when one reviewer approved and another’s review was dismissed', () => {

@@ -34,8 +34,8 @@ export interface WorktreeCIPoll {
   readonly pullRequest: WorktreePullRequest
   readonly ciStatus: WorktreeCIStatus | null
   readonly reviews: readonly PullRequestReview[]
-  /** Reviewers asked but yet to answer, by display name. A team is its slug, not its members. */
-  readonly reviewRequests: readonly string[]
+  /** Reviewers asked but yet to answer. A team is its slug, not its members. */
+  readonly reviewRequests: readonly ReviewRequest[]
   /**
    * The tally behind `ciStatus`, for the worktree hover sheet. Same fold, so the two agree.
    *
@@ -118,16 +118,26 @@ export function decodePullRequestReview(raw: unknown): PullRequestReview | null 
 }
 
 /**
- * One `reviewRequests` element's display name. `gh` emits a user as `{login}` and a team as
- * `{name, slug}`, so both shapes are read here rather than fanning a team out to its members — a
- * membership lookup is a second API call for a line of text.
+ * `team` keeps a team's slug from ever matching a user's login: only a user's request can take
+ * that user's verdict back to pending.
  */
-export function decodeReviewRequest(raw: unknown): string | null {
+export interface ReviewRequest {
+  readonly name: string
+  readonly team: boolean
+}
+
+/**
+ * One `reviewRequests` element. `gh` emits a user as `{login}` and a team as `{name, slug}`, so
+ * both shapes are read here rather than fanning a team out to its members — a membership lookup is
+ * a second API call for a line of text.
+ */
+export function decodeReviewRequest(raw: unknown): ReviewRequest | null {
   if (typeof raw !== 'object' || raw === null) return null
   const value = raw as Record<string, unknown>
-  for (const key of ['login', 'slug', 'name']) {
+  if (typeof value.login === 'string' && value.login !== '') return { name: value.login, team: false }
+  for (const key of ['slug', 'name']) {
     const candidate = value[key]
-    if (typeof candidate === 'string' && candidate !== '') return candidate
+    if (typeof candidate === 'string' && candidate !== '') return { name: candidate, team: true }
   }
   return null
 }
@@ -305,43 +315,60 @@ function latestVerdicts(reviews: readonly PullRequestReview[]): Map<string, Pull
 }
 
 /**
+ * Users only, lower-cased. GitHub drops a review request once that reviewer answers, so a login here that also
+ * has a verdict was asked again after it. A re-request after new commits leaves the old review as it
+ * was — only a branch rule that dismisses stale approvals turns it `DISMISSED` — so the request is
+ * the one sign the verdict no longer stands.
+ */
+function rerequested(poll: WorktreeCIPoll): Set<string> {
+  return new Set(poll.reviewRequests.filter((request) => !request.team).map((request) => request.name.toLowerCase()))
+}
+
+/**
  * Everyone with an opinion on the PR, each at their latest verdict, then everyone still being
  * waited on. Derived rather than stored: `reviews` already crosses IPC for the approval badge, and
  * a second copy of it on the poll is one more thing to keep in step.
  *
- * GitHub drops a review request once that reviewer answers, but re-requesting after a review puts
- * the same login in both lists — the verdict is the more informative of the two, so it wins.
+ * A re-requested reviewer is `PENDING`, as on GitHub, whatever their last verdict was.
  */
 export function reviewersOf(poll: WorktreeCIPoll): PullRequestReviewer[] {
   const reviewers: PullRequestReviewer[] = []
-  const seen = new Set<string>()
+  const seen = rerequested(poll)
   for (const review of latestVerdicts(poll.reviews).values()) {
-    if (review.author === null) continue
-    seen.add(review.author.login.toLowerCase())
+    if (review.author === null || seen.has(review.author.login.toLowerCase())) continue
     reviewers.push({ login: review.author.login, state: review.state as ReviewerState })
   }
-  for (const name of poll.reviewRequests) {
+  const pending = new Set<string>()
+  for (const { name } of poll.reviewRequests) {
     const key = name.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
+    if (pending.has(key)) continue
+    pending.add(key)
     reviewers.push({ login: name, state: 'PENDING' })
   }
   return reviewers
 }
 
 /**
- * `byViewer`: my own latest verdict on the PR is an approval. `ofViewersPullRequest`: I wrote it,
- * some reviewer's latest verdict approves and none requests changes. `null` for a PR that is not
- * open, or while the viewer's login is unknown.
+ * `byViewer`: my own latest verdict on the PR is an approval and nobody has asked me to review it
+ * again. `ofViewersPullRequest`: I wrote it, some reviewer's latest verdict approves and was not
+ * re-requested, and none requests changes. `null` for a PR that is not open, or while the viewer's
+ * login is unknown.
+ *
+ * A re-request takes an approval out but leaves a change request in: GitHub keeps blocking on it
+ * until that reviewer answers, and the badge must never claim more than GitHub would.
  */
 export function pullRequestApproval(poll: WorktreeCIPoll, viewerLogin: string | null): PullRequestApproval | null {
   if (poll.pullRequest.state !== 'OPEN' || viewerLogin === null) return null
   const login = viewerLogin.toLowerCase()
   const verdicts = latestVerdicts(poll.reviews)
-  if (verdicts.get(login)?.state === 'APPROVED') return 'byViewer'
+  const waiting = rerequested(poll)
+  const approves = (reviewer: string): boolean => verdicts.get(reviewer)?.state === 'APPROVED' && !waiting.has(reviewer)
+  if (approves(login)) return 'byViewer'
   if (poll.pullRequest.author?.login.toLowerCase() !== login) return null
-  const states = [...verdicts.values()].map((review) => review.state)
-  return states.includes('APPROVED') && !states.includes('CHANGES_REQUESTED') ? 'ofViewersPullRequest' : null
+  const reviewers = [...verdicts.keys()]
+  return reviewers.some(approves) && !reviewers.some((reviewer) => verdicts.get(reviewer)!.state === 'CHANGES_REQUESTED')
+    ? 'ofViewersPullRequest'
+    : null
 }
 
 /** What the poll reads for one worktree. */

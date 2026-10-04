@@ -203,6 +203,13 @@ describe('the approval auto-clear', () => {
     expect(t.cleared).toEqual([])
   })
 
+  it('clears nothing once I am asked to review again after approving', async () => {
+    const t = wired({ list: [workspace({ id: 'w1', workStatus: 'waitingForAuthorReply' })], logins: LOGINS })
+    t.publishPolls({ w1: { ...poll(pr(1), approvedByMe), reviewRequests: [{ name: 'me', team: false }] } })
+    await flush()
+    expect(t.cleared).toEqual([])
+  })
+
   it('clears nothing for an approval of my own pull request', async () => {
     const t = wired({ list: [workspace({ id: 'w1', workStatus: 'waitingForCI' })], logins: LOGINS })
     const reviews: PullRequestReview[] = [{ author: { login: 'reviewer' }, state: 'APPROVED', submittedAt: '2026-09-01T10:00:00Z' }]
