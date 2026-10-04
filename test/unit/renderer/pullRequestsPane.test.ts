@@ -19,7 +19,7 @@ let bridge: {
   pullCalls: unknown[][]
   browseCalls: unknown[][]
   opened: string[]
-  creates: Array<[string, NewWorktreeSource, string]>
+  creates: Array<[string, NewWorktreeSource, string, boolean]>
   refusal: string | null
   pulls: GitHubPullRequest[]
 }
@@ -40,8 +40,8 @@ beforeEach(() => {
     },
     external: { openURL: (url: string) => bridge.opened.push(url) },
     worktrees: {
-      create: (parentID: string, source: NewWorktreeSource, folder: string) => {
-        bridge.creates.push([parentID, source, folder])
+      create: (parentID: string, source: NewWorktreeSource, folder: string, background: boolean) => {
+        bridge.creates.push([parentID, source, folder, background])
         return Promise.resolve(bridge.refusal)
       },
     },
@@ -61,7 +61,8 @@ function actions(): PullRequestRowActions & { log: string[] } {
     log,
     openURL: (url) => log.push(`open ${url}`),
     copy: (text) => log.push(`copy ${text}`),
-    openInWorktree: (pullRequest: WorktreePullRequest) => log.push(`worktree ${pullRequest.number} ${pullRequest.worktreeName}`),
+    openInWorktree: (pullRequest: WorktreePullRequest, background: boolean) =>
+      log.push(`worktree ${pullRequest.number} ${pullRequest.worktreeName}${background ? ' background' : ''}`),
   }
 }
 
@@ -214,6 +215,7 @@ describe('the row', () => {
       'Copy ID',
       '---',
       'Open in New Worktree',
+      'Open in New Worktree in Background',
     ])
   })
 
@@ -222,6 +224,7 @@ describe('the row', () => {
     ['Copy URL', 'copy https://github.com/o/r/pull/76'],
     ['Copy ID', 'copy #76'],
     ['Open in New Worktree', 'worktree 76 pr-76'],
+    ['Open in New Worktree in Background', 'worktree 76 pr-76 background'],
   ])('runs %s', (label, expected) => {
     const rowActions = actions()
     menuFor(pull(), rowActions)
@@ -241,10 +244,10 @@ describe('PullRequestsPaneView', () => {
     return { pane, refusals }
   }
 
-  function openInNewWorktree(pane: PullRequestsPaneView): void {
+  function openInNewWorktree(pane: PullRequestsPaneView, label = 'Open in New Worktree'): void {
     pane.el.querySelector<HTMLElement>('[data-testid="github-pr-76"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
     ;[...document.querySelectorAll<HTMLElement>('.file-tree-menu__item')]
-      .find((el) => el.textContent === 'Open in New Worktree')!
+      .find((el) => el.textContent === label)!
       .dispatchEvent(new MouseEvent('click', { bubbles: true }))
   }
 
@@ -252,7 +255,15 @@ describe('PullRequestsPaneView', () => {
     bridge.pulls = [pull()]
     const { pane } = await shown(workspace())
     openInNewWorktree(pane)
-    expect(bridge.creates).toEqual([['w1', { kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '']])
+    expect(bridge.creates).toEqual([['w1', { kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '', false]])
+    pane.dispose()
+  })
+
+  it('sends the background item with the background flag set', async () => {
+    bridge.pulls = [pull()]
+    const { pane } = await shown(workspace())
+    openInNewWorktree(pane, 'Open in New Worktree in Background')
+    expect(bridge.creates).toEqual([['w1', { kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '', true]])
     pane.dispose()
   })
 

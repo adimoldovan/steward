@@ -267,7 +267,7 @@ export interface RemoteListRowParts {
   readonly secondLine: HTMLElement | null
   openURL(url: string): void
   copy(text: string): void
-  openInWorktree(): void
+  openInWorktree(background: boolean): void
 }
 
 export function remoteListRow(parts: RemoteListRowParts): HTMLElement {
@@ -287,7 +287,8 @@ export function remoteListRow(parts: RemoteListRowParts): HTMLElement {
           { label: 'Copy URL', run: () => parts.copy(parts.url) },
           { label: 'Copy ID', run: () => parts.copy(parts.reference) },
           'separator',
-          { label: 'Open in New Worktree', run: () => parts.openInWorktree() },
+          { label: 'Open in New Worktree', run: () => parts.openInWorktree(false) },
+          { label: 'Open in New Worktree in Background', run: () => parts.openInWorktree(true) },
         ])
       },
     },

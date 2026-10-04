@@ -8,7 +8,8 @@ import type { WorktreePullRequest } from '../shared/worktreeFlows.ts'
 export interface PullRequestRowActions {
   openURL(url: string): void
   copy(text: string): void
-  openInWorktree(pullRequest: WorktreePullRequest): void
+  /** `background` leaves the selection alone. */
+  openInWorktree(pullRequest: WorktreePullRequest, background: boolean): void
 }
 
 interface PullRequestsSourceArgs {
@@ -94,8 +95,8 @@ function pullRequestRow(pullRequest: GitHubPullRequest, actions: PullRequestRowA
     secondLine: pieces.length === 0 ? null : h('div', { class: 'remote-list-row__labels' }, ...pieces),
     openURL: actions.openURL,
     copy: actions.copy,
-    openInWorktree: () =>
-      actions.openInWorktree({ number: pullRequest.number, worktreeName: pullRequestWorktreeName(pullRequest) }),
+    openInWorktree: (background) =>
+      actions.openInWorktree({ number: pullRequest.number, worktreeName: pullRequestWorktreeName(pullRequest) }, background),
   })
 }
 
@@ -130,9 +131,9 @@ export class PullRequestsPaneView implements View {
         actions: {
           openURL: (url) => window.stewardx.external.openURL(url),
           copy: copyToClipboard,
-          openInWorktree: (pullRequest) => {
+          openInWorktree: (pullRequest, background) => {
             void window.stewardx.worktrees
-              .create(parentID, { kind: 'pullRequest', pullRequest }, '')
+              .create(parentID, { kind: 'pullRequest', pullRequest }, '', background)
               .then((refusal) => {
                 if (refusal !== null) this.onWorktreeRefusal(refusal)
               })

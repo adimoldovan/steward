@@ -478,9 +478,21 @@ describe('worktrees:create', () => {
     registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const create = handlers.get('worktrees:create')!
 
-    const refusal = await create({}, 'parent', { kind: 'blank' }, '')
+    const refusal = await create({}, 'parent', { kind: 'blank' }, '', false)
 
     expect(refusal).toBe("Can't create a worktree: invalid request.")
+    expect(gitFns.addWorktree).not.toHaveBeenCalled()
+  })
+
+  it('refuses a background flag that is not a boolean', async () => {
+    await writeWorkspaces([{ id: 'parent', name: 'repo', path: join(home, 'repo') }])
+    await mkdir(join(home, 'repo', '.git'), { recursive: true })
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
+    const create = handlers.get('worktrees:create')!
+
+    expect(await create({}, 'parent', { kind: 'blank', name: 'ember' }, '', 'yes')).toBe(
+      "Can't create a worktree: invalid request.",
+    )
     expect(gitFns.addWorktree).not.toHaveBeenCalled()
   })
 
@@ -490,7 +502,7 @@ describe('worktrees:create', () => {
     const flows = registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const create = handlers.get('worktrees:create')!
 
-    expect(await create({}, 'parent', { kind: 'pullRequest', pullRequest: { number: 7, worktreeName: 'pr-7' } }, '')).toBeNull()
+    expect(await create({}, 'parent', { kind: 'pullRequest', pullRequest: { number: 7, worktreeName: 'pr-7' } }, '', false)).toBeNull()
 
     expect(gitFns.addPullRequestWorktree).toHaveBeenCalledWith(7, join(home, 'repo-worktrees', 'pr-7'), join(home, 'repo'), 'ghe', null)
     expect(flows.errors).toEqual([])
@@ -500,12 +512,33 @@ describe('worktrees:create', () => {
     expect(stored.workspaces.find((w) => w.name === 'pr-7')?.ghCommand).toBe(' ghe ')
   })
 
+  it.each([
+    [true, []],
+    [false, ['pr-7']],
+  ])('with background %s, selects %j', async (background, selected) => {
+    await writeWorkspaces([{ id: 'parent', name: 'repo', path: join(home, 'repo') }])
+    await mkdir(join(home, 'repo', '.git'), { recursive: true })
+    const broadcasts: unknown[][] = []
+    registerWorktreeHandlers(fakeSessions(), async () => {}, (...args) => broadcasts.push(args), unsaved)
+    const create = handlers.get('worktrees:create')!
+
+    expect(
+      await create({}, 'parent', { kind: 'pullRequest', pullRequest: { number: 7, worktreeName: 'pr-7' } }, '', background),
+    ).toBeNull()
+
+    const stored = JSON.parse(await readFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
+      workspaces: Array<{ id: string; name: string }>
+    }
+    const selectedIDs = broadcasts.filter(([channel]) => channel === 'workspaces:select').map(([, id]) => id)
+    expect(selectedIDs.map((id) => stored.workspaces.find((w) => w.id === id)?.name)).toEqual(selected)
+  })
+
   it('refuses an unknown parent id', async () => {
     await writeWorkspaces([])
     registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const create = handlers.get('worktrees:create')!
 
-    expect(await create({}, 'nope', { kind: 'blank', name: 'ember' }, '')).toBe(
+    expect(await create({}, 'nope', { kind: 'blank', name: 'ember' }, '', false)).toBe(
       "Can't create a worktree: unknown workspace.",
     )
   })
@@ -515,7 +548,7 @@ describe('worktrees:create', () => {
     registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const create = handlers.get('worktrees:create')!
 
-    const refusal = await create({}, 'parent', { kind: 'blank', name: 'ember' }, '')
+    const refusal = await create({}, 'parent', { kind: 'blank', name: 'ember' }, '', false)
 
     expect(refusal).toContain('workspaces.json')
   })

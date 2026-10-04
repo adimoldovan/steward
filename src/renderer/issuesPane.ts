@@ -9,8 +9,8 @@ import { resolvedGhCommand, resolvedIssueSource, type Workspace } from '../share
 export interface IssueRowActions {
   openURL(url: string): void
   copy(text: string): void
-  /** `worktreeName` is the fixed `issue-gh-<n>` / `card-fz-<n>`. */
-  openInWorktree(worktreeName: string): void
+  /** `worktreeName` is the fixed `issue-gh-<n>` / `card-fz-<n>`. `background` leaves the selection alone. */
+  openInWorktree(worktreeName: string, background: boolean): void
 }
 
 /** `IssuesView.Source`: the shell's source plus the row's own id forms. */
@@ -154,7 +154,7 @@ function issueRow(
     secondLine: issue.labels.length === 0 ? null : h('div', { class: 'remote-list-row__labels' }, ...issue.labels.map(labelChip)),
     openURL: actions.openURL,
     copy: actions.copy,
-    openInWorktree: () => actions.openInWorktree(worktreeName),
+    openInWorktree: (background) => actions.openInWorktree(worktreeName, background),
   })
 }
 
@@ -183,9 +183,9 @@ export class IssuesPaneView implements View {
       issuesSourceFor(workspace, {
         openURL: (url) => window.stewardx.external.openURL(url),
         copy: copyToClipboard,
-        openInWorktree: (worktreeName) => {
+        openInWorktree: (worktreeName, background) => {
           void window.stewardx.worktrees
-            .create(parentID, { kind: 'issue', issue: { worktreeName } }, '')
+            .create(parentID, { kind: 'issue', issue: { worktreeName } }, '', background)
             .then((refusal) => {
               if (refusal !== null) this.onWorktreeRefusal(refusal)
             })

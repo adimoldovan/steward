@@ -174,8 +174,10 @@ it('passes the sheet channels exactly their own arguments', () => {
  * affirmative button on a destructive prompt would do nothing, for ever.
  */
 const worktreeInvokeCases: ReadonlyArray<[string, string, unknown[], () => unknown]> = [
-  ['worktrees.create', 'worktrees:create', ['p', { kind: 'blank', name: 'n' }, ''], () =>
+  ['worktrees.create', 'worktrees:create', ['p', { kind: 'blank', name: 'n' }, '', false], () =>
     api.worktrees.create('p', { kind: 'blank', name: 'n' }, '')],
+  ['worktrees.create in the background', 'worktrees:create', ['p', { kind: 'blank', name: 'n' }, '', true], () =>
+    api.worktrees.create('p', { kind: 'blank', name: 'n' }, '', true)],
   ['worktrees.quickCreate', 'worktrees:quickCreate', ['p'], () => api.worktrees.quickCreate('p')],
   ['worktrees.rename', 'worktrees:rename', ['w', 'new-name'], () => api.worktrees.rename('w', 'new-name')],
   ['worktrees.usedNames', 'worktrees:usedNames', ['p'], () => api.worktrees.usedNames('p')],

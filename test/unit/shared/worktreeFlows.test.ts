@@ -1387,6 +1387,78 @@ describe('openIssueInWorktree', () => {
   })
 })
 
+describe('createWorktree in the background', () => {
+  const repo = workspace({ id: 'repo' })
+
+  it.each([
+    ['an issue', { kind: 'issue', issue: { worktreeName: 'issue-gh-7' } }, 'issue-gh-7'],
+    ['a pull request', { kind: 'pullRequest', pullRequest: { number: 12, worktreeName: 'pr-12' } }, 'pr-12'],
+  ] as const)('adds the worktree for %s without selecting it', async (_label, source, name) => {
+    const { flows, rec, store } = harness([repo], { gitPaths: ['/Users/me/repo'] })
+
+    await flows.createWorktree(source, '', repo, true)
+
+    expect(store.list.some((candidate) => candidate.name === name)).toBe(true)
+    expect(rec.selected).toEqual([])
+    // Positive control: the same source in the foreground does select.
+    await flows.createWorktree(source, '', repo)
+    expect(rec.selected).toHaveLength(1)
+  })
+
+  it.each([
+    ['an issue', { kind: 'issue', issue: { worktreeName: 'issue-gh-7' } }, 'issue-gh-7'],
+    ['a pull request', { kind: 'pullRequest', pullRequest: { number: 12, worktreeName: 'pr-12' } }, 'pr-12'],
+  ] as const)('leaves the worktree %s already has unselected', async (_label, source, name) => {
+    const existing = workspace({ id: 'wt', name, parentID: 'repo' })
+    const { flows, rec } = harness([repo, existing], { gitPaths: ['/Users/me/repo'] })
+
+    await flows.createWorktree(source, '', repo, true)
+    expect(rec.selected).toEqual([])
+
+    await flows.createWorktree(source, '', repo)
+    expect(rec.selected).toEqual(['wt'])
+  })
+
+  it('adds a plain worktree for a card without selecting it, and leaves it unselected when re-picked', async () => {
+    const { flows, rec, store } = harness([repo])
+    const card = { kind: 'issue', issue: { worktreeName: 'card-fz-3' } } as const
+
+    await flows.createWorktree(card, '', repo, true)
+    expect(store.list.some((candidate) => candidate.name === 'card-fz-3')).toBe(true)
+    await flows.createWorktree(card, '', repo, true)
+    expect(rec.selected).toEqual([])
+
+    await flows.createWorktree(card, '', repo)
+    expect(rec.selected).toHaveLength(1)
+  })
+
+  it.each([
+    ['blank', { kind: 'blank', name: 'ember' }],
+    ['prompt', { kind: 'prompt', name: 'ember', contents: 'hi' }],
+  ] as const)('honours the flag for a %s source too', async (_label, source) => {
+    const { flows, rec, store } = harness([repo], { gitPaths: ['/Users/me/repo'] })
+
+    await flows.createWorktree(source, '', repo, true)
+
+    expect(store.list.some((candidate) => candidate.name === 'ember')).toBe(true)
+    expect(rec.selected).toEqual([])
+  })
+
+  it('adopts an existing worktree without selecting it, and leaves it unselected when re-picked', async () => {
+    const directory = '/Users/me/repo-worktrees/alpha'
+    const { flows, rec, store } = harness([repo], { gitPaths: ['/Users/me/repo', directory] })
+    const source = { kind: 'existing', worktree: { path: directory, branch: 'alpha' } } as const
+
+    await flows.createWorktree(source, '', repo, true)
+    expect(store.list).toHaveLength(2)
+    await flows.createWorktree(source, '', repo, true)
+    expect(rec.selected).toEqual([])
+
+    await flows.createWorktree(source, '', repo)
+    expect(rec.selected).toHaveLength(1)
+  })
+})
+
 describe('openPullRequestInWorktree', () => {
   const repo = workspace({ id: 'repo' })
 

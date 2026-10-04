@@ -144,9 +144,10 @@ const api = {
    *  run in the main process, reached only through this surface. */
   worktrees: {
     /** `null` on success, the refusal to show otherwise — an invalid payload, an unreadable
-     *  config, or an id that names no workspace. Never silent. */
-    create: (parentID: string, source: NewWorktreeSource, folder: string): Promise<string | null> =>
-      ipcRenderer.invoke('worktrees:create', parentID, source, folder),
+     *  config, or an id that names no workspace. Never silent. `background` adds it without
+     *  selecting it. */
+    create: (parentID: string, source: NewWorktreeSource, folder: string, background = false): Promise<string | null> =>
+      ipcRenderer.invoke('worktrees:create', parentID, source, folder, background),
     /** The ⇧-click "+": main generates the name and creates, so the renderer only decides
      *  sheet-or-not. `null` on success, the refusal otherwise — same convention as `create`. */
     quickCreate: (parentID: string): Promise<string | null> => ipcRenderer.invoke('worktrees:quickCreate', parentID),

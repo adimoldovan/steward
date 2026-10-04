@@ -340,15 +340,23 @@ export function registerWorktreeHandlers(
   // silent: the renderer has a message to show instead of a button that appears to do nothing.
   ipcMain.handle(
     'worktrees:create',
-    async (_event, parentID: unknown, sourceRaw: unknown, folder: unknown): Promise<string | null> => {
-      if (typeof parentID !== 'string' || typeof folder !== 'string') return "Can't create a worktree: invalid request."
+    async (
+      _event,
+      parentID: unknown,
+      sourceRaw: unknown,
+      folder: unknown,
+      background: unknown,
+    ): Promise<string | null> => {
+      if (typeof parentID !== 'string' || typeof folder !== 'string' || typeof background !== 'boolean') {
+        return "Can't create a worktree: invalid request."
+      }
       const source = validateNewWorktreeSource(sourceRaw)
       if (source === null) return "Can't create a worktree: invalid request."
       const result = await readWorkspaces()
       if (!result.ok) return CONFIG_UNREADABLE
       const parent = result.workspaces.find((candidate) => candidate.id === parentID)
       if (parent === undefined) return "Can't create a worktree: unknown workspace."
-      await flows.createWorktree(source, folder, parent)
+      await flows.createWorktree(source, folder, parent, background)
       return null
     },
   )
