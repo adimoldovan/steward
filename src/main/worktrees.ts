@@ -364,20 +364,32 @@ export function registerWorktreeHandlers(
   // The whole ⇧-click quick-create path lives here, behind one channel, not split across the IPC
   // boundary: the generator needs the used-name set, which needs a git call, so the renderer keeps
   // only the sheet-or-not decision and pays no round trip for names it does nothing else with.
+  // A second ⇧-click on one parent while the first is still running is dropped, not queued: it
+  // would make a second worktree nobody asked for.
+  const quickCreating = new Set<string>()
   ipcMain.handle('worktrees:quickCreate', async (_event, parentID: unknown): Promise<string | null> => {
     if (typeof parentID !== 'string') return "Can't create a worktree: invalid request."
-    const result = await readWorkspaces()
-    if (!result.ok) return CONFIG_UNREADABLE
-    const parent = result.workspaces.find((candidate) => candidate.id === parentID)
-    if (parent === undefined) return "Can't create a worktree: unknown workspace."
-    const parentPath = expandTilde(parent.path, home)
-    if (await hasDotGit(parentPath)) {
-      const used = await usedNamesForRepo(result.workspaces, parent, parentPath)
-      await flows.createBlankWorktree(generate(used), parent)
-    } else {
-      await flows.quickCreatePlainWorktree(parent)
+    if (quickCreating.has(parentID)) return null
+    quickCreating.add(parentID)
+    try {
+      const result = await readWorkspaces()
+      if (!result.ok) return CONFIG_UNREADABLE
+      const parent = result.workspaces.find((candidate) => candidate.id === parentID)
+      if (parent === undefined) return "Can't create a worktree: unknown workspace."
+      const parentPath = expandTilde(parent.path, home)
+      if (await hasDotGit(parentPath)) {
+        await flows.createBlankWorktree(async (queued) => {
+          const fresh = await readWorkspaces()
+          const list = fresh.ok ? fresh.workspaces : result.workspaces
+          return generate(await usedNamesForRepo(list, queued, expandTilde(queued.path, home)))
+        }, parent)
+      } else {
+        await flows.quickCreatePlainWorktree(parent)
+      }
+      return null
+    } finally {
+      quickCreating.delete(parentID)
     }
-    return null
   })
 
   ipcMain.handle('worktrees:rename', async (_event, id: unknown, newName: unknown): Promise<string | null> => {

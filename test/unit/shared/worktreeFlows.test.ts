@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { until } from '../helpers/wait.ts'
 import type { GitWriteOutcome } from '../../../src/shared/gitNetwork.ts'
 import { relativeTo, standardize } from '../../../src/shared/filePath.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
@@ -83,6 +84,9 @@ class FakeStore implements WorktreeStore {
 
 interface GitKnobs {
   addResult?: GitWriteOutcome
+  /** A branch whose `addWorktree` throws rather than returning an outcome. */
+  throwOnAdd?: string
+  holdAdd?: Promise<void>
   pullRequestResult?: GitWriteOutcome
   holdPullRequest?: Promise<void>
   removeResult?: GitWriteOutcome
@@ -173,6 +177,8 @@ function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
       async addWorktree(branch, path, repo, newBranch) {
         rec.addWorktree.push({ branch, path, repo, newBranch })
         events.push('git.addWorktree')
+        if (branch === git.throwOnAdd) throw new Error('git crashed')
+        await git.holdAdd
         return git.addResult ?? { ok: true }
       },
       async addPullRequestWorktree(number, path, repo, gh, remote) {
@@ -360,8 +366,8 @@ describe('worktreeContainer', () => {
 
 // MARK: - The in-flight gates
 
-describe('the creation gate', () => {
-  it('collapses two creations for one parent and lets two parents through', async () => {
+describe('the creation queue', () => {
+  it('runs two creations for one parent in order and lets another parent through', async () => {
     const one = workspace({ id: 'repo' })
     const two = workspace({ id: 'other' })
     const { flows, rec } = harness([one, two], { gitPaths: ['/Users/me/repo', '/Users/me/other'] })
@@ -372,7 +378,163 @@ describe('the creation gate', () => {
       flows.createBlankWorktree('gamma', two),
     ])
 
-    expect(rec.addWorktree.map((call) => call.branch)).toEqual(['alpha', 'gamma'])
+    expect(rec.addWorktree.map((call) => call.branch)).toEqual(['alpha', 'gamma', 'beta'])
+    expect(flows.creatingParentIDs.size).toBe(0)
+  })
+
+  it('starts the second creation only after the first finishes, and spins until both are done', async () => {
+    const hold = deferred<void>()
+    const repo = workspace({ id: 'repo' })
+    const { flows, rec } = harness([repo], { git: { holdPullRequest: hold.promise } })
+
+    const first = flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo, true)
+    const second = flows.openPullRequestInWorktree({ number: 13, worktreeName: 'pr-13' }, repo, true)
+    await until(() => rec.addPullRequestWorktree.length === 1)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(rec.addPullRequestWorktree.map((call) => call.number)).toEqual([12])
+
+    hold.resolve()
+    await first
+    expect(flows.creatingParentIDs.has('repo')).toBe(true)
+    await second
+
+    expect(rec.addPullRequestWorktree.map((call) => call.number)).toEqual([12, 13])
+    expect(flows.creatingParentIDs.size).toBe(0)
+  })
+
+  it('opens a queued duplicate on the worktree the first creation made', async () => {
+    const hold = deferred<void>()
+    const repo = workspace({ id: 'repo' })
+    const { flows, store, rec } = harness([repo], { git: { holdPullRequest: hold.promise } })
+
+    const first = flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo)
+    const second = flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo)
+    hold.resolve()
+    await Promise.all([first, second])
+
+    expect(rec.addPullRequestWorktree.map((call) => call.number)).toEqual([12])
+    expect(store.list).toHaveLength(2)
+    const child = store.list.find((w) => w.name === 'pr-12')
+    expect(rec.selected).toEqual([child?.id, child?.id])
+    expect(flows.errors).toEqual([])
+  })
+
+  it('opens a queued duplicate issue on the worktree the first creation made', async () => {
+    const hold = deferred<void>()
+    const repo = workspace({ id: 'repo' })
+    const { flows, store, rec } = harness([repo], { git: { holdAdd: hold.promise } })
+
+    const issue = { worktreeName: 'issue-7' }
+    const first = flows.openIssueInWorktree(issue, repo)
+    const second = flows.openIssueInWorktree(issue, repo)
+    hold.resolve()
+    await Promise.all([first, second])
+
+    expect(rec.addWorktree.map((call) => call.branch)).toEqual(['issue-7'])
+    const child = store.list.find((w) => w.name === 'issue-7')
+    expect(rec.selected).toEqual([child?.id, child?.id])
+    expect(flows.errors).toEqual([])
+  })
+
+  it('pushes the spinner on when the queue starts and off only when it is empty', async () => {
+    const hold = deferred<void>()
+    const repo = workspace({ id: 'repo' })
+    const { flows, rec } = harness([repo], { git: { holdPullRequest: hold.promise } })
+    const pushed: string[][] = []
+    flows.onChange(() => pushed.push([...flows.creatingParentIDs]))
+
+    const first = flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo, true)
+    const second = flows.openPullRequestInWorktree({ number: 13, worktreeName: 'pr-13' }, repo, true)
+    await until(() => rec.addPullRequestWorktree.length === 1)
+    hold.resolve()
+    await Promise.all([first, second])
+
+    expect(pushed[0]).toEqual(['repo'])
+    expect(pushed.at(-1)).toEqual([])
+    expect(pushed.slice(0, -1).every((ids) => ids.length === 1)).toBe(true)
+  })
+
+  it('skips a queued creation whose parent was removed while it waited', async () => {
+    const hold = deferred<void>()
+    const repo = workspace({ id: 'repo' })
+    const { flows, store, rec } = harness([repo], { git: { holdPullRequest: hold.promise } })
+
+    const first = flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo)
+    const second = flows.openPullRequestInWorktree({ number: 13, worktreeName: 'pr-13' }, repo)
+    await until(() => rec.addPullRequestWorktree.length === 1)
+    store.list = []
+    hold.resolve()
+    await Promise.all([first, second])
+
+    expect(rec.addPullRequestWorktree.map((call) => call.number)).toEqual([12])
+  })
+
+  it('picks a generated name only once the creation ahead of it is done', async () => {
+    const hold = deferred<void>()
+    const repo = workspace({ id: 'repo' })
+    const { flows, rec } = harness([repo], { gitPaths: ['/Users/me/repo'], git: { holdAdd: hold.promise } })
+    const pickedAfter: number[] = []
+
+    const first = flows.createBlankWorktree('alpha', repo)
+    const second = flows.createBlankWorktree(async () => {
+      pickedAfter.push(rec.addWorktree.length)
+      return 'beta'
+    }, repo)
+    await until(() => rec.addWorktree.length === 1)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(pickedAfter).toEqual([])
+    hold.resolve()
+    await Promise.all([first, second])
+
+    expect(pickedAfter).toEqual([1])
+    expect(rec.addWorktree.map((call) => call.branch)).toEqual(['alpha', 'beta'])
+  })
+
+  it('runs a queued checkout with the settings its parent has when it starts, not when it was queued', async () => {
+    const hold = deferred<void>()
+    const repo = workspace({ id: 'repo' })
+    const { flows, store, rec } = harness([repo], { git: { holdPullRequest: hold.promise } })
+
+    const first = flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo)
+    const second = flows.openPullRequestInWorktree({ number: 13, worktreeName: 'pr-13' }, repo)
+    await until(() => rec.addPullRequestWorktree.length === 1)
+    store.list = store.list.map((w) => (w.id === 'repo' ? { ...w, remoteCommand: 'orb -m vm' } : w))
+    hold.resolve()
+    await Promise.all([first, second])
+
+    expect(rec.addPullRequestWorktree.map((call) => [call.number, call.remote])).toEqual([
+      [12, null],
+      [13, 'orb -m vm'],
+    ])
+    expect(rec.bridgeChecks.map((check) => check.remote)).toEqual(['orb -m vm'])
+  })
+
+  it('keeps the remote command it probed when the parent gains one during the checkout', async () => {
+    const hold = deferred<void>()
+    const repo = workspace({ id: 'repo' })
+    const { flows, store, rec } = harness([repo], { git: { holdPullRequest: hold.promise } })
+
+    const run = flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo)
+    await until(() => rec.addPullRequestWorktree.length === 1)
+    store.list = store.list.map((w) => (w.id === 'repo' ? { ...w, remoteCommand: 'orb -m vm' } : w))
+    hold.resolve()
+    await run
+
+    expect(store.list.find((w) => w.name === 'pr-12')?.remoteCommand).toBeNull()
+    expect(rec.bridgeChecks).toEqual([])
+  })
+
+  it('runs a queued creation after the one before it throws, and still reports the throw to its caller', async () => {
+    const repo = workspace({ id: 'repo' })
+    const { flows, rec } = harness([repo], { gitPaths: ['/Users/me/repo'], git: { throwOnAdd: 'alpha' } })
+
+    const failing = flows.createBlankWorktree('alpha', repo)
+    const queued = flows.createBlankWorktree('beta', repo)
+
+    await expect(failing).rejects.toThrow('git crashed')
+    await queued
+    expect(rec.addWorktree.map((call) => call.branch)).toEqual(['alpha', 'beta'])
+    expect(flows.creatingParentIDs.size).toBe(0)
   })
 
   it('releases once the creation finishes', async () => {
@@ -927,7 +1089,7 @@ describe('addPlainWorktree ordering', () => {
     expect(rec.selected).toEqual(['archived'])
   })
 
-  it('never takes the creation gate: there is no git to wait for, so no spinner', async () => {
+  it('never joins the creation queue: there is no git to wait for, so no spinner', async () => {
     const hold = deferred<void>()
     const { flows, rec } = harness([notes], { holdCreateDirectory: hold.promise })
 
@@ -1547,20 +1709,6 @@ describe('openPullRequestInWorktree', () => {
     expect(rec.selected).toEqual([])
   })
 
-  it('runs under the creation gate: a second checkout for the same parent while one is in flight does nothing', async () => {
-    const hold = deferred<void>()
-    const { flows, rec } = harness([repo], { git: { holdPullRequest: hold.promise } })
-
-    const first = flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo)
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(flows.creatingParentIDs.has('repo')).toBe(true)
-    await flows.openPullRequestInWorktree({ number: 13, worktreeName: 'pr-13' }, repo)
-    hold.resolve()
-    await first
-
-    expect(rec.addPullRequestWorktree.map((call) => call.number)).toEqual([12])
-  })
-
   it('is refused by the remote bridge check before anything runs', async () => {
     const remote = workspace({ id: 'repo', path: '~/OrbStack/vm/repo', remoteCommand: 'orb -m vm' })
     const { flows, rec } = harness([remote], { bridgeRefusal: 'sudo ln -sfn / …' })
@@ -1631,18 +1779,21 @@ describe("the creation flows' claudeCommand snapshot", () => {
     ])
   })
 
-  it('keeps the path and remote command the flow checked, whatever the store holds at insert time', async () => {
+  it('gives the child the path and remote command the flow checked', async () => {
     const repo = workspace({ id: 'repo', remoteCommand: 'orb -m vm' })
     const notes = workspace({ id: 'notes', path: '~/notes-moved' })
-    const { flows, store } = harness([repo, notes], { gitPaths: ['/Users/me/repo', '/elsewhere/wt'] })
+    const { flows, store, rec } = harness([repo, notes], { gitPaths: ['/Users/me/repo', '/elsewhere/wt'] })
 
+    // A queued git flow re-reads its parent and probes the bridge with that copy, so the store's
+    // remote command is the one checked. A plain worktree is never queued and keeps the one handed.
     await flows.createBlankWorktree('fix', { ...repo, remoteCommand: null })
     await flows.openExistingWorktree({ path: '/elsewhere/wt', branch: 'wt' }, { ...repo, remoteCommand: null })
     await flows.createWorktree(blank('drafting'), '', { ...notes, path: '~/notes' })
 
+    expect(rec.bridgeChecks.map((check) => check.remote)).toEqual(['orb -m vm', 'orb -m vm'])
     expect(store.list.filter((w) => w.parentID !== null).map((w) => [w.name, w.path, w.remoteCommand])).toEqual([
-      ['fix', expect.any(String), null],
-      ['wt', '/elsewhere/wt', null],
+      ['fix', expect.any(String), 'orb -m vm'],
+      ['wt', '/elsewhere/wt', 'orb -m vm'],
       ['drafting', '~/notes', null],
     ])
   })

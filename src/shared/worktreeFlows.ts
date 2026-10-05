@@ -262,9 +262,10 @@ function current(fresh: readonly Workspace[], parent: Workspace): Workspace {
 const MAX_ERRORS = 20
 
 export class WorktreeFlows {
-  /** Keyed by **parent** id, not by child: there is no child id yet, and what this stops is a double
-   *  click (or two quick right-clicks) on one repo spawning duplicates. */
-  private readonly creating = new Set<string>()
+  /** The tail of each parent's creation queue, keyed by **parent** id: there is no child id yet. A
+   *  flow checks for an existing name or branch and then acts on it across several awaits, so a
+   *  second creation running beside it could pass the same check. It waits for the first instead. */
+  private readonly creationQueues = new Map<string, Promise<void>>()
   private readonly renaming = new Set<string>()
   /** Held while the "is it dirty?" check runs, *before* the archive itself, so the row spins for it. */
   private readonly archiving = new Set<string>()
@@ -283,7 +284,7 @@ export class WorktreeFlows {
   // MARK: Observable state
 
   get creatingParentIDs(): ReadonlySet<string> {
-    return this.creating
+    return new Set(this.creationQueues.keys())
   }
 
   get renamingIDs(): ReadonlySet<string> {
@@ -418,10 +419,15 @@ export class WorktreeFlows {
     if (child !== null && source.kind === 'prompt') this.deps.seedClaudeInput(child, source.contents)
   }
 
-  /** The sheet's Blank tab, and the ⇧-click quick path with a generated name. */
-  async createBlankWorktree(name: string, parent: Workspace, background = false): Promise<void> {
-    await this.runWorktreeCreation(parent, async () => {
-      await this.addGitWorktree(name, parent, true, background)
+  /** The sheet's Blank tab, and the ⇧-click quick path with a generated name. A generated name is
+   *  picked inside the queue, after the creations ahead of it have taken theirs. */
+  async createBlankWorktree(
+    name: string | ((parent: Workspace) => Promise<string>),
+    parent: Workspace,
+    background = false,
+  ): Promise<void> {
+    await this.runWorktreeCreation(parent, async (parent) => {
+      await this.addGitWorktree(typeof name === 'string' ? name : await name(parent), parent, true, background)
     })
   }
 
@@ -436,7 +442,7 @@ export class WorktreeFlows {
     parent: Workspace,
     background = false,
   ): Promise<void> {
-    await this.runWorktreeCreation(parent, async () => {
+    await this.runWorktreeCreation(parent, async (parent) => {
       const child = await this.addGitWorktree(name, parent, true, background)
       if (child !== null) this.deps.seedClaudeInput(child, contents)
     })
@@ -449,17 +455,11 @@ export class WorktreeFlows {
    * left behind, or a branch made outside the app; otherwise a fresh branch and worktree.
    */
   async openIssueInWorktree(issue: WorktreeIssue, parent: Workspace, background = false): Promise<void> {
-    const list = await this.deps.store.read()
-    if (list === null) return
     const name = issue.worktreeName
+    if (await this.selectExistingWorktree(name, parent, background)) return
 
-    const existing = worktreesOf(list, parent.id).find((child) => child.name === name)
-    if (existing !== undefined) {
-      if (!background) this.deps.onSelect(existing.id)
-      return
-    }
-
-    await this.runWorktreeCreation(parent, async () => {
+    await this.runWorktreeCreation(parent, async (parent) => {
+      if (await this.selectExistingWorktree(name, parent, background)) return
       const branchExists = (await this.deps.git.existingBranchNames(this.expanded(parent))).has(name)
       await this.addGitWorktree(name, parent, !branchExists, background)
     })
@@ -478,19 +478,13 @@ export class WorktreeFlows {
     parent: Workspace,
     background = false,
   ): Promise<void> {
-    const list = await this.deps.store.read()
-    if (list === null) return
     const name = pullRequest.worktreeName
-
     // Selected, not flagged: only a worktree this call creates is known to have a PR. One that
     // already exists may have lost it — branch renamed, PR closed — and the flag has no expiry.
-    const existing = worktreesOf(list, parent.id).find((child) => child.name === name)
-    if (existing !== undefined) {
-      if (!background) this.deps.onSelect(existing.id)
-      return
-    }
+    if (await this.selectExistingWorktree(name, parent, background)) return
 
-    await this.runWorktreeCreation(parent, async () => {
+    await this.runWorktreeCreation(parent, async (parent) => {
+      if (await this.selectExistingWorktree(name, parent, background)) return
       const repo = this.expanded(parent)
       const worktreePath = `${containerFor(parent, repo, await this.deps.worktreesFolder())}/${name}`
       const result = await this.deps.git.addPullRequestWorktree(
@@ -505,8 +499,23 @@ export class WorktreeFlows {
   }
 
   /**
+   * Select the parent's worktree named `name`, if there is one, and say whether there was — true
+   * also when the config is unreadable, since nothing can be created then either. Checked once
+   * before queueing, so an existing one opens at once, and again inside the queue, because the
+   * creation queued ahead may be the one that made it.
+   */
+  private async selectExistingWorktree(name: string, parent: Workspace, background: boolean): Promise<boolean> {
+    const list = await this.deps.store.read()
+    if (list === null) return true
+    const existing = worktreesOf(list, parent.id).find((child) => child.name === name)
+    if (existing === undefined) return false
+    if (!background) this.deps.onSelect(existing.id)
+    return true
+  }
+
+  /**
    * Adopt a worktree that already exists on disk (the sheet's Existing tab). Nothing is created,
-   * but it runs under the same gate for the remote bridge check: a VM missing the symlink leaves
+   * but it runs in the same queue for the remote bridge check: a VM missing the symlink leaves
    * an adopted worktree just as dead in its panes as a freshly created one.
    *
    * Two staleness checks, since the sheet can sit open for minutes over a list that was true when
@@ -521,8 +530,8 @@ export class WorktreeFlows {
    *    meanwhile would otherwise leave a row whose every pane is rooted at nothing.
    *
    * Check 1 is more than check-then-act only because nothing between the lookup and the write
-   * awaits; the in-flight gate cannot stand in for it, since each window has its own flows object
-   * over one shared store. The lookup and the insert therefore live inside `mutate`'s synchronous
+   * awaits; the creation queue cannot stand in for it, since it is per parent and cannot stop
+   * another parent, or a write outside this flow, from claiming the same directory. The lookup and the insert therefore live inside `mutate`'s synchronous
    * `apply`, the `.git` stat is hoisted above it, and the path resolver is synchronous. Put an
    * `await` back in that gap and two windows get the same directory and two rows on it — two
    * Claude panes cross-loading one cwd, and either row's purge `git worktree remove --force`-ing
@@ -535,7 +544,7 @@ export class WorktreeFlows {
   ): Promise<void> {
     const list = await this.deps.store.read()
     if (list === null) return
-    await this.runWorktreeCreation(parent, async () => {
+    await this.runWorktreeCreation(parent, async (parent) => {
       const looksLikeWorktree = await this.deps.hasDotGit(worktree.path)
       const name = displayName(worktree.path)
       const decision: { error: string | null; selected: string | null; child: Workspace | null } = {
@@ -610,7 +619,7 @@ export class WorktreeFlows {
    * Add a plain worktree and select it, returning the worktree to work in — or null when there is
    * none to give. There is no branch or `git worktree` to make: it is a second, independent
    * terminal/files/browser session sharing the parent's folder, so it never goes through the
-   * creation gate — nothing to await, so no spinner.
+   * creation queue — nothing to await, so no spinner.
    *
    * **The ordering below is the design.** Each step names what breaks when it moves.
    */
@@ -707,38 +716,59 @@ export class WorktreeFlows {
   }
 
   /**
-   * Run a creation `body` under the parent's spinner gate: a no-op if a creation is already in
-   * flight for this repo, otherwise mark it in flight, run, and clear the gate in a `finally`.
+   * Run a creation `body` after every creation already queued for this parent, and hold the
+   * parent's spinner until the queue is empty. Each creation waits for the one before it, so a
+   * second issue or PR opened while the first is still checking out runs next instead of racing it.
    *
    * For a **remote** parent the VM's bridge symlink is checked first — here rather than in each
    * creation flow, since they all pass through this. A worktree created without it looks fine on the
    * Mac and is broken inside the VM, so the creation is refused with the fix instead.
    *
-   * The gate is taken before the first `await`, so two calls in one turn collapse to one.
+   * The queue is joined before the first `await` here, so creations run in the order they reach it.
+   * Every public flow awaits something first, such as a `.git` stat or a store read, so that is not
+   * always the order of the clicks.
    */
-  private async runWorktreeCreation(parent: Workspace, body: () => Promise<void>): Promise<void> {
-    if (this.creating.has(parent.id)) return
-    this.creating.add(parent.id)
-    this.notify()
+  private async runWorktreeCreation(parent: Workspace, body: (parent: Workspace) => Promise<void>): Promise<void> {
+    const previous = this.creationQueues.get(parent.id)
+    // A failed creation must not stop the ones queued behind it; its own caller still sees the error.
+    const run = (previous ?? Promise.resolve()).catch(() => undefined).then(() => this.createUnderBridgeCheck(parent, body))
+    this.creationQueues.set(parent.id, run)
+    if (previous === undefined) this.notify()
     try {
-      const remote = resolveCommand(parent.remoteCommand)
-      if (remote !== null) {
-        const refusal = await this.deps.remoteBridgeRefusal(parent.name, this.expanded(parent), remote)
-        if (refusal !== null) {
-          this.report(refusal)
-          return
-        }
-      }
-      await body()
+      await run
     } finally {
-      this.creating.delete(parent.id)
-      this.notify()
+      if (this.creationQueues.get(parent.id) === run) {
+        this.creationQueues.delete(parent.id)
+        this.notify()
+      }
     }
+  }
+
+  /** A queued creation can wait for minutes behind slow checkouts, so its parent is looked up
+   *  again and `body` gets that copy: one removed meanwhile would only leave a folder no row points
+   *  at, and one given a remote command meanwhile must not run `gh` on the Mac. */
+  private async createUnderBridgeCheck(
+    queued: Workspace,
+    body: (parent: Workspace) => Promise<void>,
+  ): Promise<void> {
+    const list = await this.deps.store.read()
+    if (list === null) return
+    const parent = list.find((candidate) => candidate.id === queued.id)
+    if (parent === undefined) return
+    const remote = resolveCommand(parent.remoteCommand)
+    if (remote !== null) {
+      const refusal = await this.deps.remoteBridgeRefusal(parent.name, this.expanded(parent), remote)
+      if (refusal !== null) {
+        this.report(refusal)
+        return
+      }
+    }
+    await body(parent)
   }
 
   /**
    * `git worktree add` — creating branch `name` when `newBranch`, else attaching the already-existing
-   * branch of that name — at `<container>/<name>`, then the shared tail. Callers own the gate.
+   * branch of that name — at `<container>/<name>`, then the shared tail. Callers run it inside `runWorktreeCreation`.
    */
   private async addGitWorktree(
     name: string,

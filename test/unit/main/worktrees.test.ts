@@ -570,6 +570,25 @@ describe('worktrees:quickCreate', () => {
 
     expect(await quickCreate({}, 'parent')).toContain('workspaces.json')
   })
+
+  it('drops a second click on one parent while the first is running, and takes the next one after', async () => {
+    await mkdir(join(home, 'proj'), { recursive: true })
+    await writeWorkspaces([{ id: 'parent', name: 'proj', path: join(home, 'proj') }])
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
+    const quickCreate = handlers.get('worktrees:quickCreate')!
+    const children = async (): Promise<number> => {
+      const stored = JSON.parse(await readFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
+        workspaces: { parentID?: string }[]
+      }
+      return stored.workspaces.filter((w) => w.parentID === 'parent').length
+    }
+
+    expect(await Promise.all([quickCreate({}, 'parent'), quickCreate({}, 'parent')])).toEqual([null, null])
+    expect(await children()).toBe(1)
+
+    await quickCreate({}, 'parent')
+    expect(await children()).toBe(2)
+  })
 })
 
 describe('worktrees:rename — refusal paths', () => {
