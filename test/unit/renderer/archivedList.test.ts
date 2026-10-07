@@ -505,6 +505,11 @@ describe('retentionCaption', () => {
     expect(retentionCaption(now - 2 * day + 0.4, now, true)).toBe('Archived 2 days ago · deletes in 5 days')
   })
 
+  it('says the deletion is pending once the deadline has passed', () => {
+    expect(retentionCaption(now - 8 * day, now, true)).toBe('Archived 1 week ago · deletion pending')
+    expect(retentionCaption(now - 7 * day, now, true)).toBe('Archived 1 week ago · deletion pending')
+  })
+
   // A caption must not promise a deletion that will not happen. A row the purge will never
   // take — an archived root, reachable only by hand-editing the config — shows its age and no
   // deadline.

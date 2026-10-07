@@ -87,8 +87,8 @@ export interface WorktreeStore {
 
 /**
  * The git commands the flows run, injected so no test shells out. Signatures match `gitWorktree.ts`.
- * Every implementation must wrap its call in `gitQueue.run(...)`, or concurrent writes on one repo
- * collide on `.git/index.lock`.
+ * Every implementation but `removeWorktree` must wrap its call in `gitQueue.run(...)`, or concurrent
+ * writes on one repo collide on `.git/index.lock` (`queuedWorktreeGit` says why the remove is not).
  */
 export interface WorktreeGit {
   addWorktree(branch: string, worktreePath: string, repo: string, newBranch: boolean): Promise<GitWriteOutcome>

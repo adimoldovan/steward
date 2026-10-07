@@ -12,7 +12,7 @@ import type { Spawn } from '../../../src/main/externalApps.ts'
 
 const { runGitCalls, runGitMock } = vi.hoisted(() => {
   const runGitCalls: Array<{ args: string[]; cwd: string }> = []
-  const runGitMock = vi.fn(async (args: readonly string[], cwd: string) => {
+  const runGitMock = vi.fn(async (args: readonly string[], cwd: string, _options?: unknown) => {
     runGitCalls.push({ args: [...args], cwd })
     return { status: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), timedOut: false }
   })
@@ -29,7 +29,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...actual, mkdir: vi.fn(async () => undefined), realpath: vi.fn(async (p: string) => p) }
 })
 
-const { addPullRequestWorktree, addWorktree, existingBranchNames, existingWorktrees, hasUncommittedChanges, readBranch, removeWorktree, renameBranch } =
+const { addPullRequestWorktree, addWorktree, existingBranchNames, existingWorktrees, hasUncommittedChanges, readBranch, removeWorktree, renameBranch, REMOVE_TIMEOUT_MS } =
   await import('../../../src/main/gitWorktree.ts')
 
 beforeEach(() => {
@@ -51,6 +51,14 @@ describe('gitWorktree argv (whole-array assertions)', () => {
   it('removeWorktree, force: worktree remove --force <path>', async () => {
     await removeWorktree('/repo-worktrees/feature', '/repo', true)
     expect(runGitCalls).toEqual([{ args: ['worktree', 'remove', '--force', '/repo-worktrees/feature'], cwd: '/repo' }])
+  })
+
+  // MUTATION: dropping the option puts the remove back on the 30 s default, which a monorepo's
+  // node_modules outlasts.
+  it('removeWorktree: runs with the long remove timeout, not the read default', async () => {
+    await removeWorktree('/repo-worktrees/feature', '/repo', true)
+    expect(runGitMock.mock.lastCall?.[2]).toEqual({ timeoutMs: REMOVE_TIMEOUT_MS })
+    expect(REMOVE_TIMEOUT_MS).toBeGreaterThan(60_000)
   })
 
   it('removeWorktree, non-force: worktree remove <path>, no --force', async () => {

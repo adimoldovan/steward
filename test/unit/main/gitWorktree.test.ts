@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { chmod, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -261,6 +261,94 @@ describe(
 
       expect(outcome).toEqual({ ok: true })
       await expect(stat(path)).rejects.toThrow()
+    })
+
+    // MUTATION: without the `.git` restore git refuses this one on every retry, and the purge
+    // leaves the row in the archive for good.
+    it('removeWorktree with force finishes a worktree a killed remove left without its .git file', async () => {
+      makeRepoWithCommit(repo)
+      const path = worktreePath('feature-a')
+      cleanupDirs.push(dirname(path))
+      await addWorktree('feature-a', path, repo)
+      await writeFile(join(path, 'left-behind.txt'), 'x\n')
+      await rm(join(path, '.git'))
+
+      const outcome = await removeWorktree(path, repo, true)
+
+      expect(outcome).toEqual({ ok: true })
+      await expect(stat(path)).rejects.toThrow()
+      expect(git(['worktree', 'list', '--porcelain'])).not.toContain('feature-a')
+    })
+
+    it('removeWorktree with force leaves a locked worktree without its .git file alone', async () => {
+      makeRepoWithCommit(repo)
+      const path = worktreePath('feature-a')
+      cleanupDirs.push(dirname(path))
+      await addWorktree('feature-a', path, repo)
+      git(['worktree', 'lock', path])
+      await rm(join(path, '.git'))
+
+      const outcome = await removeWorktree(path, repo, true)
+
+      expect(outcome.ok).toBe(false)
+      expect((await stat(path)).isDirectory()).toBe(true)
+      // Git would refuse the locked remove anyway; the guard is that nothing was written into it.
+      await expect(stat(join(path, '.git'))).rejects.toThrow()
+    })
+
+    it('removeWorktree with force writes nothing into a folder no worktree record names', async () => {
+      makeRepoWithCommit(repo)
+      const path = worktreePath('feature-a')
+      const stranger = worktreePath('stranger')
+      cleanupDirs.push(dirname(path))
+      await addWorktree('feature-a', path, repo)
+      await mkdir(stranger, { recursive: true })
+      await writeFile(join(stranger, 'keep.txt'), 'x\n')
+
+      const outcome = await removeWorktree(stranger, repo, true)
+
+      expect(outcome.ok).toBe(false)
+      expect((await stat(join(stranger, 'keep.txt'))).isFile()).toBe(true)
+      await expect(stat(join(stranger, '.git'))).rejects.toThrow()
+    })
+
+    it('removeWorktree with force refuses the main worktree and leaves it whole', async () => {
+      makeRepoWithCommit(repo)
+
+      const outcome = await removeWorktree(repo, repo, true)
+
+      expect(outcome.ok).toBe(false)
+      expect((await stat(join(repo, '.git'))).isDirectory()).toBe(true)
+    })
+
+    // `git worktree prune` would take every record whose folder git can't see — a worktree made
+    // inside an OrbStack VM, or on an unmounted volume — not just the one being removed.
+    it('removeWorktree with force keeps the record of another worktree git cannot see', async () => {
+      makeRepoWithCommit(repo)
+      const path = worktreePath('feature-a')
+      const elsewhere = worktreePath('feature-b')
+      cleanupDirs.push(dirname(path))
+      await addWorktree('feature-a', path, repo)
+      await addWorktree('feature-b', elsewhere, repo)
+      await rm(elsewhere, { recursive: true })
+      await rm(join(path, '.git'))
+
+      expect(await removeWorktree(path, repo, true)).toEqual({ ok: true })
+
+      expect(git(['worktree', 'list', '--porcelain'])).toContain('feature-b')
+    })
+
+    it('removeWorktree without force leaves a worktree without its .git file alone', async () => {
+      makeRepoWithCommit(repo)
+      const path = worktreePath('feature-a')
+      cleanupDirs.push(dirname(path))
+      await addWorktree('feature-a', path, repo)
+      await rm(join(path, '.git'))
+
+      const outcome = await removeWorktree(path, repo, false)
+
+      expect(outcome.ok).toBe(false)
+      expect((await stat(path)).isDirectory()).toBe(true)
     })
 
     it('hasUncommittedChanges is false on a clean worktree and true once it is dirtied', async () => {

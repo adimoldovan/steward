@@ -1,5 +1,5 @@
-import { mkdir, readdir, realpath, rmdir, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { mkdir, readdir, readFile, realpath, rmdir, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
 import type { GitWriteOutcome } from '../shared/gitNetwork.ts'
 import type { ExistingWorktreeEntry, ExistingWorktreesResult } from '../shared/gitWorktree.ts'
 import { firstNonEmptyLine, type GhCliOutcome } from '../shared/githubCliResult.ts'
@@ -14,8 +14,9 @@ import { gitFailureMessage, runGit } from './git.ts'
  * The git layer for worktrees. Decides no policy: it runs the commands, reports what happened,
  * and parses `worktree list --porcelain`.
  *
- * `addWorktree`/`removeWorktree`/`renameBranch` mutate the repo, so callers must serialize them on
- * `git.ts`'s `gitQueue`; this module just runs the command it is asked for.
+ * `addWorktree`/`renameBranch` mutate the repo, so callers must serialize them on `git.ts`'s
+ * `gitQueue`; `removeWorktree` is the exception `queuedWorktreeGit` explains. This module just runs
+ * the command it is asked for.
  */
 
 /** Remove the container directory (`worktreeContainer`'s) if it's empty, else leave it alone. */
@@ -111,10 +112,14 @@ export async function addPullRequestWorktree(
   const line = workspaceCommandLine(pullRequestCheckoutCommand(number, gh), remoteCommand, worktreePath)
   const failure = pullRequestCheckoutFailure(number, await runCli(line, worktreePath, options))
   if (failure === null) return { ok: true }
-  await runGit(['worktree', 'remove', '--force', worktreePath], repo)
+  await removeWorktree(worktreePath, repo, true)
   await removeContainerIfEmpty(container)
   return { ok: false, message: failure }
 }
+
+/** A remove deletes every file in the worktree; one holding a JS monorepo's `node_modules` takes
+ *  minutes, far past `runGit`'s 30 s default. */
+export const REMOVE_TIMEOUT_MS = 10 * 60_000
 
 /**
  * Remove the worktree at `worktreePath` (`git worktree remove [--force] <path>`, run in `repo`).
@@ -125,9 +130,59 @@ export async function addPullRequestWorktree(
  */
 export async function removeWorktree(worktreePath: string, repo: string, force = false): Promise<GitWriteOutcome> {
   const args = force ? ['worktree', 'remove', '--force', worktreePath] : ['worktree', 'remove', worktreePath]
-  const result = await runGit(args, repo)
+  const result = await runGit(args, repo, { timeoutMs: REMOVE_TIMEOUT_MS })
   const message = gitFailureMessage(result, 'Could not remove worktree')
-  return message === null ? { ok: true } : { ok: false, message }
+  if (message === null) return { ok: true }
+  if (force && (await restoreDotGit(worktreePath, repo))) {
+    const retried = await runGit(args, repo, { timeoutMs: REMOVE_TIMEOUT_MS })
+    if (gitFailureMessage(retried, 'Could not remove worktree') === null) return { ok: true }
+  }
+  return { ok: false, message }
+}
+
+/**
+ * A remove killed partway can take the worktree's `.git` file before the rest of the folder, and
+ * git then refuses every later `remove --force` of it ("'<path>/.git' does not exist"). This writes
+ * the file back from the worktree's own record in `<common-dir>/worktrees/`, so the retried remove
+ * has git delete the folder and only that record. Nothing is written unless a record names this
+ * exact path, and never for a locked worktree, which git keeps on purpose. A folder made anew at a
+ * dead worktree's path is deleted with it — the same promise the archive's deadline already made.
+ */
+async function restoreDotGit(worktreePath: string, repo: string): Promise<boolean> {
+  const resolved = await realpath(worktreePath).catch(() => null)
+  if (resolved === null) return false
+  const dotGit = join(resolved, '.git')
+  if (await exists(dotGit)) return false
+  const common = await runGit(['rev-parse', '--git-common-dir'], repo)
+  if (common.status !== 0) return false
+  // Real, so a relative record resolves from where git resolves it, not through a symlinked `repo`.
+  const commonDir = await realpath(resolve(repo, common.stdout.toString('utf8').trim())).catch(() => null)
+  if (commonDir === null) return false
+  const records = join(commonDir, 'worktrees')
+  for (const id of await readdir(records).catch(() => [])) {
+    const record = join(records, id)
+    const gitdir = await readFile(join(record, 'gitdir'), 'utf8').catch(() => null)
+    if (gitdir === null) continue
+    // Resolved rather than compared as text: git stores the path in the case it was given, and
+    // relative to the record under `worktree.useRelativePaths`.
+    const named = resolve(record, gitdir.trim())
+    if (basename(named) !== '.git' || (await realpath(dirname(named)).catch(() => null)) !== resolved) continue
+    if (await exists(join(record, 'locked'))) return false
+    try {
+      await writeFile(dotGit, `gitdir: ${record}\n`, { flag: 'wx' })
+      return true
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
+async function exists(path: string): Promise<boolean> {
+  return stat(path).then(
+    () => true,
+    () => false,
+  )
 }
 
 /**

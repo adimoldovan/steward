@@ -148,9 +148,9 @@ export function worktreeStore(): WorktreeStore {
 }
 
 /**
- * Every `git.*` call handed to `WorktreeFlows` wrapped in `gitQueue.run`, per `WorktreeGit`'s own
- * doc comment: a worktree add or remove racing a stage, a discard or a pull would otherwise contend
- * on the same `.git/index.lock` and fail with a message the user has no way to act on.
+ * Every `git.*` call handed to `WorktreeFlows` but the remove wrapped in `gitQueue.run`, per
+ * `WorktreeGit`'s own doc comment: a worktree add racing a stage, a discard or a pull would otherwise
+ * contend on the same `.git/index.lock` and fail with a message the user has no way to act on.
  */
 export function queuedWorktreeGit(): WorktreeGit {
   return {
@@ -160,7 +160,11 @@ export function queuedWorktreeGit(): WorktreeGit {
     // the same class of write `ipc.ts` already queues for fetch and pull.
     addPullRequestWorktree: (number, worktreePath, repo, gh, remoteCommand) =>
       gitQueue.run(() => addPullRequestWorktree(number, worktreePath, repo, gh, remoteCommand)),
-    removeWorktree: (worktreePath, repo, force) => gitQueue.run(() => removeWorktree(worktreePath, repo, force)),
+    // Not queued: a remove can run for minutes (`REMOVE_TIMEOUT_MS`), and every other write in the
+    // app would wait behind it. It never takes the shared `.git/index.lock` — it deletes the
+    // worktree's folder and its own `.git/worktrees/<name>` — and nothing else writes to a worktree
+    // being archived away or rolled back.
+    removeWorktree: (worktreePath, repo, force) => removeWorktree(worktreePath, repo, force),
     hasUncommittedChanges: (worktreePath) => gitQueue.run(() => hasUncommittedChanges(worktreePath)),
     existingBranchNames: (repo) => gitQueue.run(() => existingBranchNames(repo)),
     renameBranch: (oldName, newName, repo) => gitQueue.run(() => renameBranch(oldName, newName, repo)),

@@ -344,15 +344,15 @@ describe('queuedWorktreeGit', () => {
       order.push('add:end')
       return { ok: true }
     })
-    gitFns.removeWorktree.mockImplementation(async () => {
-      order.push('remove:start')
-      order.push('remove:end')
+    gitFns.renameBranch.mockImplementation(async () => {
+      order.push('rename:start')
+      order.push('rename:end')
       return { ok: true }
     })
 
     const git = queuedWorktreeGit()
     const first = git.addWorktree('branch', '/tmp/wt', '/tmp/repo', true)
-    const second = git.removeWorktree('/tmp/wt2', '/tmp/repo', false)
+    const second = git.renameBranch('old', 'new', '/tmp/repo')
 
     // Let every microtask that *can* run without the first call settling actually run.
     await Promise.resolve()
@@ -363,7 +363,28 @@ describe('queuedWorktreeGit', () => {
     await first
     await second
 
-    expect(order).toEqual(['add:start', 'add:end', 'remove:start', 'remove:end'])
+    expect(order).toEqual(['add:start', 'add:end', 'rename:start', 'rename:end'])
+  })
+
+  // MUTATION: queueing the remove again puts every stage, pull and "+" behind a delete that can run
+  // for minutes.
+  it('runs a remove beside a queued write rather than behind it', async () => {
+    let releaseFirst: (() => void) | null = null
+    gitFns.addWorktree.mockImplementation(async () => {
+      await new Promise<void>((resolve) => {
+        releaseFirst = resolve
+      })
+      return { ok: true }
+    })
+    gitFns.removeWorktree.mockImplementation(async () => ({ ok: true }))
+
+    const git = queuedWorktreeGit()
+    const first = git.addWorktree('branch', '/tmp/wt', '/tmp/repo', true)
+    await Promise.resolve()
+    await expect(git.removeWorktree('/tmp/wt2', '/tmp/repo', true)).resolves.toEqual({ ok: true })
+
+    releaseFirst!()
+    await first
   })
 })
 
@@ -371,12 +392,12 @@ describe('queuedWorktreeGit.addPullRequestWorktree', () => {
   it('waits on the shared gitQueue behind a write already in flight', async () => {
     const order: string[] = []
     let releaseFirst: (() => void) | null = null
-    gitFns.removeWorktree.mockImplementation(async () => {
-      order.push('remove:start')
+    gitFns.addWorktree.mockImplementation(async () => {
+      order.push('add:start')
       await new Promise<void>((resolve) => {
         releaseFirst = resolve
       })
-      order.push('remove:end')
+      order.push('add:end')
       return { ok: true }
     })
     gitFns.addPullRequestWorktree.mockImplementation(async () => {
@@ -385,18 +406,18 @@ describe('queuedWorktreeGit.addPullRequestWorktree', () => {
     })
 
     const git = queuedWorktreeGit()
-    const first = git.removeWorktree('/tmp/wt', '/tmp/repo', false)
+    const first = git.addWorktree('branch', '/tmp/wt', '/tmp/repo', true)
     const second = git.addPullRequestWorktree(7, '/tmp/repo-worktrees/pr-7', '/tmp/repo', 'gh', null)
 
     await Promise.resolve()
     await Promise.resolve()
-    expect(order).toEqual(['remove:start'])
+    expect(order).toEqual(['add:start'])
 
     releaseFirst!()
     await first
     await second
 
-    expect(order).toEqual(['remove:start', 'remove:end', 'checkout:start'])
+    expect(order).toEqual(['add:start', 'add:end', 'checkout:start'])
   })
 })
 

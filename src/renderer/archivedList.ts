@@ -58,7 +58,10 @@ export function retentionCaption(
   retention: number = ARCHIVE_RETENTION,
 ): string {
   const archived = `Archived ${relative(archivedAt - now)}`
-  return purgeable ? `${archived} · deletes ${relative(archivedAt + retention - now)}` : archived
+  if (!purgeable) return archived
+  const remaining = archivedAt + retention - now
+  // Past the deadline the next purge pass takes it; "deletes 2 hours ago" would read as done.
+  return remaining > 0 ? `${archived} · deletes ${relative(remaining)}` : `${archived} · deletion pending`
 }
 
 function failureRow(message: string): HTMLElement {
