@@ -107,6 +107,11 @@
   background: var(--fill-hover);
 }
 
+/* Opacity rather than a colour, so the title, the icon and the chips all fade together. */
+.remote-list-row--muted {
+  opacity: 0.5;
+}
+
 .remote-list-row__state {
   flex: none;
   padding-top: 2px;

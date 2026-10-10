@@ -1,5 +1,6 @@
 import { h, type View } from './dom.ts'
 import { IssuesPaneView } from './issuesPane.ts'
+import type { PullRequestMapSource } from './pullRequestMaps.ts'
 import { PullRequestsPaneView } from './pullRequestsPane.ts'
 import { SplitterView } from './splitter.ts'
 import { resolvedPullRequestsFilter, showsIssues, type Workspace } from '../shared/workspace.ts'
@@ -22,9 +23,9 @@ export class RemoteListsRowView implements View {
   private split: SplitterView | null = null
   private ratio = DEFAULT_ISSUES_RATIO
 
-  constructor(onWorktreeRefusal?: (message: string) => void) {
+  constructor(onWorktreeRefusal?: (message: string) => void, pullRequests?: PullRequestMapSource) {
     this.issues = new IssuesPaneView(onWorktreeRefusal)
-    this.pullRequests = new PullRequestsPaneView(onWorktreeRefusal)
+    this.pullRequests = new PullRequestsPaneView(onWorktreeRefusal, undefined, pullRequests)
     this.el = h('div', { class: 'remote-lists-row' })
   }
 

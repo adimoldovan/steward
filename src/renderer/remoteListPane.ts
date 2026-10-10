@@ -36,6 +36,8 @@ export interface RemoteListSource<T> {
   readonly fetch: (() => Promise<RemoteListRead<T>>) | null
   readonly browseURL: (() => Promise<string | null>) | null
   readonly row: (item: T) => HTMLElement
+  /** The rows' order, applied at every render. Absent keeps the fetched order. */
+  readonly order?: (items: readonly T[]) => readonly T[]
 }
 
 /**
@@ -247,7 +249,7 @@ export class RemoteListPaneView<T> implements View {
     } else if (this.result.items.length === 0) {
       this.contentEl.replaceChildren(remoteListMessage(presentation.emptyState))
     } else {
-      this.contentEl.replaceChildren(h('div', { class: 'remote-list__rows' }, ...this.result.items.map(source.row)))
+      this.contentEl.replaceChildren(h('div', { class: 'remote-list__rows' }, ...(source.order?.(this.result.items) ?? this.result.items).map(source.row)))
     }
   }
 }
@@ -265,6 +267,8 @@ export interface RemoteListRowParts {
   readonly title: string
   /** Absent rather than empty when there is nothing to show, so the row collapses to its title. */
   readonly secondLine: HTMLElement | null
+  /** Greys the row out. */
+  readonly muted?: boolean
   openURL(url: string): void
   copy(text: string): void
   openInWorktree(background: boolean): void
@@ -274,7 +278,7 @@ export function remoteListRow(parts: RemoteListRowParts): HTMLElement {
   return h(
     'div',
     {
-      class: 'remote-list-row',
+      class: parts.muted === true ? 'remote-list-row remote-list-row--muted' : 'remote-list-row',
       'data-testid': parts.testID,
       title: parts.tooltip,
       onClick: () => parts.openURL(parts.url),

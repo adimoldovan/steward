@@ -8,10 +8,12 @@ class FakeResizeObserver {
 }
 
 let calls: { issues: string[]; pullRequests: string[] }
+let pulls: unknown[]
 let refresh: Array<() => void>
 
 beforeEach(() => {
   calls = { issues: [], pullRequests: [] }
+  pulls = []
   refresh = []
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   vi.stubGlobal('stewardx', {
@@ -23,7 +25,7 @@ beforeEach(() => {
       issuesBrowseURL: () => Promise.resolve(null),
       pullRequests: (id: string) => {
         calls.pullRequests.push(id)
-        return Promise.resolve({ status: 'ok', items: [] })
+        return Promise.resolve({ status: 'ok', items: pulls })
       },
       pullRequestsBrowseURL: () => Promise.resolve(null),
       searchPullRequests: () => Promise.resolve({ status: 'ok', items: [] }),
@@ -62,6 +64,21 @@ function mounted(): RemoteListsRowView {
 }
 
 describe('RemoteListsRowView', () => {
+  it('hands the PR map to the Pull Requests pane, which greys out a pull request a worktree has', async () => {
+    const url = 'https://github.com/o/r/pull/7'
+    pulls = [{ number: 7, title: 'T', url, author: null, isDraft: false, updatedAt: '2026-09-01T00:00:00Z', reviewRequested: false }]
+    const store = {
+      value: { wt: { number: 7, title: 'T', url, headRefName: 'b', state: 'OPEN' as const, isDraft: false, author: null } },
+      subscribe: () => () => {},
+    }
+    const row = new RemoteListsRowView(undefined, store)
+    document.body.append(row.el)
+    row.show(workspace(), true)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(row.el.querySelector('[data-testid="github-pr-7"]')?.classList.contains('remote-list-row--muted')).toBe(true)
+    row.dispose()
+  })
+
   it('shows Issues and Pull Requests side by side, Issues first, with a column splitter between them', () => {
     const row = mounted()
     expect(row.show(workspace(), true)).toBe(true)

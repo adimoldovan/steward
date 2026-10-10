@@ -1,9 +1,11 @@
 import { copyToClipboard } from './clipboard.ts'
 import { h, type View } from './dom.ts'
+import type { PullRequestMapSource } from './pullRequestMaps.ts'
 import { RemoteListPaneView, remoteListRow, type RemoteListCache, type RemoteListSource } from './remoteListPane.ts'
 import { PR_LIST_LIMIT, type GitHubPullRequest, type PullRequestFilter } from '../shared/githubPullRequest.ts'
 import { resolvedGhCommand, resolvedPullRequestsFilter, type Workspace } from '../shared/workspace.ts'
 import type { WorktreePullRequest } from '../shared/worktreeFlows.ts'
+import type { PullRequestMap } from '../shared/worktreePullRequest.ts'
 
 export interface PullRequestRowActions {
   openURL(url: string): void
@@ -21,6 +23,8 @@ interface PullRequestsSourceArgs {
   /** Part of the identity only, like `root`: a settings change resets the pane. */
   readonly gh?: string
   readonly actions: PullRequestRowActions
+  /** The URLs of the pull requests a live worktree already has: those rows grey out and sink to the end. */
+  readonly worktreeURLs?: ReadonlySet<string>
 }
 
 /** `GitHubPullRequestsView.countLabel`: `100+` once the list holds the fetch limit. */
@@ -31,6 +35,14 @@ export function pullRequestCountLabel(count: number): string {
 /** `pr-<n>`: fixed, so opening the same pull request twice names the same worktree. */
 export function pullRequestWorktreeName(pullRequest: GitHubPullRequest): string {
   return `pr-${pullRequest.number}`
+}
+
+/**
+ * By URL rather than number, since the map spans every repository's worktrees and a URL names the
+ * repository too.
+ */
+export function worktreePullRequestURLs(map: PullRequestMap): ReadonlySet<string> {
+  return new Set(Object.values(map).map((pullRequest) => pullRequest.url))
 }
 
 /** The row's tooltip. Draft is shown only as a badge, never here. */
@@ -48,6 +60,8 @@ export function pullRequestTooltip(pullRequest: GitHubPullRequest): string {
 export function githubPullRequestsSource(args: PullRequestsSourceArgs): RemoteListSource<GitHubPullRequest> {
   const gh = args.gh ?? 'gh'
   const api = window.stewardx.remoteLists
+  const worktreeURLs = args.worktreeURLs ?? new Set<string>()
+  const hasWorktree = (pullRequest: GitHubPullRequest): boolean => worktreeURLs.has(pullRequest.url)
   return {
     presentation: {
       icon: 'git-pull-request',
@@ -70,7 +84,11 @@ export function githubPullRequestsSource(args: PullRequestsSourceArgs): RemoteLi
     },
     fetch: () => api.pullRequests(args.workspaceID),
     browseURL: () => api.pullRequestsBrowseURL(args.workspaceID),
-    row: (pullRequest) => pullRequestRow(pullRequest, args.actions),
+    row: (pullRequest) => pullRequestRow(pullRequest, args.actions, hasWorktree(pullRequest)),
+    order: (pullRequests) => [
+      ...pullRequests.filter((pullRequest) => !hasWorktree(pullRequest)),
+      ...pullRequests.filter(hasWorktree),
+    ],
   }
 }
 
@@ -78,11 +96,12 @@ function badge(text: string, modifier: string): HTMLElement {
   return h('span', { class: `remote-list-chip remote-list-chip--${modifier}` }, text)
 }
 
-function pullRequestRow(pullRequest: GitHubPullRequest, actions: PullRequestRowActions): HTMLElement {
+function pullRequestRow(pullRequest: GitHubPullRequest, actions: PullRequestRowActions, hasWorktree: boolean): HTMLElement {
   const pieces = [
     pullRequest.author === null ? null : h('span', { class: 'remote-list-row__author' }, pullRequest.author.login),
     pullRequest.isDraft ? badge('Draft', 'neutral') : null,
     pullRequest.reviewRequested ? badge('Review', 'review') : null,
+    hasWorktree ? badge('Worktree', 'neutral') : null,
   ].filter((piece) => piece !== null)
   return remoteListRow({
     testID: `github-pr-${pullRequest.number}`,
@@ -93,6 +112,7 @@ function pullRequestRow(pullRequest: GitHubPullRequest, actions: PullRequestRowA
     stateClass: `codicon-git-pull-request remote-list-row__state--${pullRequest.isDraft ? 'draft' : 'open'}`,
     title: `#${pullRequest.number} ${pullRequest.title}`,
     secondLine: pieces.length === 0 ? null : h('div', { class: 'remote-list-row__labels' }, ...pieces),
+    muted: hasWorktree,
     openURL: actions.openURL,
     copy: actions.copy,
     openInWorktree: (background) =>
@@ -103,12 +123,17 @@ function pullRequestRow(pullRequest: GitHubPullRequest, actions: PullRequestRowA
 /** The Pull Requests pane. The row decides whether it shows; this only builds the source for a workspace. */
 export class PullRequestsPaneView implements View {
   private readonly shell: RemoteListPaneView<GitHubPullRequest>
+  private workspace: Workspace | null = null
+  private readonly disposeOnPullRequests: () => void
 
   constructor(
     private readonly onWorktreeRefusal: (message: string) => void = () => undefined,
     cache?: RemoteListCache,
+    private readonly pullRequests?: PullRequestMapSource,
   ) {
     this.shell = new RemoteListPaneView<GitHubPullRequest>(cache)
+    // The same identity, so the shell only re-renders: no refetch.
+    this.disposeOnPullRequests = pullRequests?.subscribe(() => this.show(this.workspace)) ?? (() => undefined)
   }
 
   get el(): HTMLElement {
@@ -116,6 +141,7 @@ export class PullRequestsPaneView implements View {
   }
 
   show(workspace: Workspace | null): void {
+    this.workspace = workspace
     if (workspace === null) {
       this.shell.show(null)
       return
@@ -128,6 +154,7 @@ export class PullRequestsPaneView implements View {
         remote: workspace.remoteCommand,
         filter: resolvedPullRequestsFilter(workspace),
         gh: resolvedGhCommand(workspace),
+        worktreeURLs: worktreePullRequestURLs(this.pullRequests?.value ?? {}),
         actions: {
           openURL: (url) => window.stewardx.external.openURL(url),
           copy: copyToClipboard,
@@ -144,6 +171,7 @@ export class PullRequestsPaneView implements View {
   }
 
   dispose(): void {
+    this.disposeOnPullRequests()
     this.shell.dispose()
   }
 }

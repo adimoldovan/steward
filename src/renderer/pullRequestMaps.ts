@@ -1,6 +1,12 @@
 import type { CIPollMap, ViewerLoginMap } from '../shared/worktreeCIStatus.ts'
 import type { PullRequestMap } from '../shared/worktreePullRequest.ts'
 
+/** What a consumer of the PR map reads: a `PushedMapStore`, or a test's stand-in. */
+export interface PullRequestMapSource {
+  readonly value: PullRequestMap
+  subscribe(listener: (map: PullRequestMap) => void): () => void
+}
+
 /**
  * A renderer mirror of one map main publishes: one read at construction, then every push. The same
  * shape as `BranchStore`, for the PR detectors' three maps.

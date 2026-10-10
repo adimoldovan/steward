@@ -10,6 +10,7 @@ import { RemoteListCache } from '../../../src/renderer/remoteListPane.ts'
 import type { GitHubPullRequest, PullRequestFilter } from '../../../src/shared/githubPullRequest.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { NewWorktreeSource, WorktreePullRequest } from '../../../src/shared/worktreeFlows.ts'
+import type { PullRequestMap } from '../../../src/shared/worktreePullRequest.ts'
 
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
@@ -337,4 +338,42 @@ describe('PullRequestsPaneView', () => {
     expect(bridge.opened).toEqual(['https://github.com/o/r/pulls'])
     pane.dispose()
   })
+
+  it('greys out the pull requests a worktree has and moves them to the end, then follows the map', async () => {
+    bridge.pulls = [
+      pull({ number: 3, url: 'https://github.com/o/r/pull/3' }),
+      pull({ number: 2, url: 'https://github.com/o/r/pull/2' }),
+      pull({ number: 1, url: 'https://github.com/o/r/pull/1' }),
+    ]
+    const listeners = new Set<(map: PullRequestMap) => void>()
+    const store = {
+      value: { wt: worktreePull(3) } as PullRequestMap,
+      subscribe: (listener: (map: PullRequestMap) => void) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+    }
+    const pane = new PullRequestsPaneView(undefined, new RemoteListCache(), store)
+    pane.show(workspace())
+    await tick()
+    const rows = (): string[] =>
+      [...pane.el.querySelectorAll<HTMLElement>('.remote-list-row')].map(
+        (row) => `${row.dataset.testid}${row.classList.contains('remote-list-row--muted') ? ' muted' : ''}`,
+      )
+    expect(rows()).toEqual(['github-pr-2', 'github-pr-1', 'github-pr-3 muted'])
+    expect(pane.el.querySelector('[data-testid="github-pr-3"] .remote-list-chip')?.textContent).toBe('Worktree')
+
+    store.value = { wt: worktreePull(1), other: { ...worktreePull(2), url: 'https://github.com/x/y/pull/2' } }
+    for (const listener of listeners) listener(store.value)
+    expect(rows()).toEqual(['github-pr-3', 'github-pr-2', 'github-pr-1 muted'])
+    expect(bridge.pullCalls).toEqual([['w1']])
+    pane.dispose()
+    expect(listeners.size).toBe(0)
+  })
 })
+
+function worktreePull(number: number): PullRequestMap[string] {
+  return {
+    number, title: 't', url: `https://github.com/o/r/pull/${number}`, headRefName: 'b', state: 'OPEN', isDraft: false, author: null,
+  }
+}

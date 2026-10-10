@@ -43,6 +43,7 @@ import {
 import type { PathKind } from '../shared/fileSystem.ts'
 import { resolvedBrowserURL, type Workspace } from '../shared/workspace.ts'
 import type { PullRequestMap } from '../shared/worktreePullRequest.ts'
+import type { PullRequestMapSource } from './pullRequestMaps.ts'
 import { BrowserController, syncPullRequestBrowser, type BrowserGuest, type GuestEvents } from './browserController.ts'
 import { BrowserPaneView, WebviewGuest } from './browserPane.ts'
 import { MarkdownPreviewView } from './markdownPreview.ts'
@@ -168,10 +169,7 @@ export interface FileViewerOptions {
    */
   readonly onTabsChanged?: (snapshot: TabsSnapshot) => void
   /** The detected PR per worktree, which decides the Pull Request chip. Absent means no worktree has one. */
-  readonly pullRequests?: {
-    readonly value: PullRequestMap
-    subscribe(listener: (map: PullRequestMap) => void): () => void
-  }
+  readonly pullRequests?: PullRequestMapSource
   /** The browser views' guest. Defaults to a `<webview>`; a test injects one it can watch. */
   /** `routesLinksOut` is set for the Pull Request view's guest, whose links that leave the PR open in the default browser. */
   readonly createGuest?: (events: GuestEvents, routesLinksOut: boolean) => BrowserGuest

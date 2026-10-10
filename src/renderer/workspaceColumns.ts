@@ -138,7 +138,7 @@ export class WorkspaceColumnsView implements View {
       onTabsChanged: this.onTabsChanged,
       revealInFileBrowser: (path) => this.revealInFileBrowser(path),
     })
-    this.remoteLists = new RemoteListsRowView(options.onWorktreeRefusal)
+    this.remoteLists = new RemoteListsRowView(options.onWorktreeRefusal, options.viewer.pullRequests)
     this.remoteListsSplit = new SplitterView(
       this.viewer.el,
       this.remoteLists.el,
