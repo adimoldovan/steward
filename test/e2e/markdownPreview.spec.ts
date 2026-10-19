@@ -1220,7 +1220,7 @@ test('the preview copies its rendered HTML through the Edit menu roles, ⌘A and
     const { app, window, workspaces, close } = await launchApp()
     const workspace = fixtureWorkspace(workspaces)
     const path = join(workspace.path, 'copy.md')
-    writeFileSync(path, '# COPY-HEADING\n\nCopy body words with **bold** text.\n', 'utf8')
+    writeFileSync(path, '# COPY-HEADING\n\nCopy body words with **bold** text and [a link](https://example.invalid/copied), [a jump](#copy-heading) and [a file](my%20notes.md).\n', 'utf8')
 
     try {
       await saveClipboard(app)
@@ -1261,6 +1261,10 @@ test('the preview copies its rendered HTML through the Edit menu roles, ⌘A and
       const byRole = await eventually(() => clipboardContents(app), copiedDocument, 5_000)
       expect(copiedDocument(byRole), `webContents.copy() did not put the rendered document on the clipboard; clipboard ${JSON.stringify(byRole)}`).toBe(true)
       expect(copiedSource(byRole), `webContents.copy() copied the markdown source; clipboard ${JSON.stringify(byRole)}`).toBe(false)
+      expect(byRole.html, 'a copied link lost its target').toContain('href="https://example.invalid/copied"')
+      expect(byRole.html, 'a copied link points at the app page').not.toContain('index.html')
+      expect(byRole.html, 'a copied in-page link lost its document').toContain(`href="${pathToFileURL(path).href}#copy-heading"`)
+      expect(byRole.html, 'a copied file link lost its target').toContain(`href="${pathToFileURL(join(workspace.path, 'my notes.md')).href}"`)
 
       // The keys as Playwright sends them: Chromium's editing commands in the renderer's focused frame. A second real path,
       // so it is checked softly and the menu cases still run if it fails.

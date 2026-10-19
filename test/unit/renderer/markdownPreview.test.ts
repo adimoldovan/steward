@@ -282,23 +282,24 @@ describe('inertRewrite: links', () => {
     return { target: links.get(anchor), href: anchor.getAttribute('href') }
   }
 
-  it.each<[string, string, PreviewLink, string]>([
-    ['an in-page anchor', '#install-it', { kind: 'fragment', fragment: 'install-it' }, '#install-it'],
-    ['an encoded anchor', '#caf%C3%A9', { kind: 'fragment', fragment: 'caf%C3%A9' }, '#caf%C3%A9'],
-    ['an empty anchor', '#', { kind: 'fragment', fragment: '' }, '#'],
-    ['a project file', 'other.md', { kind: 'file', path: '/Users/me/repo/docs/other.md' }, '#'],
-    ['a project file with an anchor', '../AGENTS.md#rules', { kind: 'file', path: '/Users/me/repo/AGENTS.md' }, '#'],
-    ['a web link', 'https://example.com/a', { kind: 'external', url: 'https://example.com/a' }, '#'],
-    ['an http link', 'http://example.com/', { kind: 'external', url: 'http://example.com/' }, '#'],
-    ['a mail link', 'mailto:me@example.com', { kind: 'external', url: 'mailto:me@example.com' }, '#'],
-    ['a file outside the workspace', '../../../../etc/hosts', { kind: 'none' }, '#'],
-    ['an absolute path', '/etc/hosts', { kind: 'none' }, '#'],
-    ['another workspace', 'stewardx-markdown://local/Other-B2/Users/me/other/a.md', { kind: 'none' }, '#'],
-    ['another workspace under the same folder', 'stewardx-markdown://local/Other-B2/Users/me/repo/a.md', { kind: 'none' }, '#'],
-    ['javascript', 'javascript:alert(1)', { kind: 'none' }, '#'],
-    ['file', 'file:///etc/hosts', { kind: 'none' }, '#'],
-    ['data', 'data:text/html,x', { kind: 'none' }, '#'],
-    ['ftp', 'ftp://example.com/', { kind: 'none' }, '#'],
+  it.each<[string, string, PreviewLink, string | null]>([
+    ['an in-page anchor', '#install-it', { kind: 'fragment', fragment: 'install-it' }, 'file:///Users/me/repo/docs/README.md#install-it'],
+    ['an encoded anchor', '#caf%C3%A9', { kind: 'fragment', fragment: 'caf%C3%A9' }, 'file:///Users/me/repo/docs/README.md#caf%C3%A9'],
+    ['an empty anchor', '#', { kind: 'fragment', fragment: '' }, 'file:///Users/me/repo/docs/README.md'],
+    ['a project file', 'other.md', { kind: 'file', path: '/Users/me/repo/docs/other.md' }, 'file:///Users/me/repo/docs/other.md'],
+    ['a project file with an anchor', '../AGENTS.md#rules', { kind: 'file', path: '/Users/me/repo/AGENTS.md' }, 'file:///Users/me/repo/AGENTS.md#rules'],
+    ['a web link', 'https://example.com/a', { kind: 'external', url: 'https://example.com/a' }, 'https://example.com/a'],
+    ['an http link', 'http://example.com/', { kind: 'external', url: 'http://example.com/' }, 'http://example.com/'],
+    ['a mail link', 'mailto:me@example.com', { kind: 'external', url: 'mailto:me@example.com' }, 'mailto:me@example.com'],
+    ['a file outside the workspace', '../../../../etc/hosts', { kind: 'none' }, null],
+    ['an absolute path', '/etc/hosts', { kind: 'none' }, null],
+    ['another workspace', 'stewardx-markdown://local/Other-B2/Users/me/other/a.md', { kind: 'none' }, null],
+    ['another workspace under the same folder', 'stewardx-markdown://local/Other-B2/Users/me/repo/a.md', { kind: 'none' }, null],
+    ['javascript', 'javascript:alert(1)', { kind: 'none' }, null],
+    ['file', 'file:///etc/hosts', { kind: 'none' }, null],
+    ['data', 'data:text/html,x', { kind: 'none' }, null],
+    ['ftp', 'ftp://example.com/', { kind: 'none' }, null],
+    ['a file with a space', 'my%20notes.md', { kind: 'file', path: '/Users/me/repo/docs/my notes.md' }, 'file:///Users/me/repo/docs/my%20notes.md'],
   ])('routes %s', (_name, href, expected, rendered) => {
     const result = link(href)
     expect(result.target).toEqual(expected)

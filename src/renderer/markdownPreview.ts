@@ -199,8 +199,8 @@ const EXTERNAL_SCHEMES = new Set(['http:', 'https:', 'mailto:'])
 
 /**
  * Makes a parsed document safe to move into the frame, and returns where each link goes. The document must come
- * from `DOMParser`, which loads nothing. The link targets live in the returned map, not in an attribute, so a
- * document cannot write its own.
+ * from `DOMParser`, which loads nothing. A click is routed by the returned map, never by an attribute, so a
+ * document cannot pick its own route. The `href` carries the same target only for a copy or a drag.
  */
 export function inertRewrite(doc: Document, place: PreviewPlace): Map<Element, PreviewLink> {
   const base = markdownBaseURL(place.workspaceID, place.documentPath) ?? undefined
@@ -232,12 +232,26 @@ export function inertRewrite(doc: Document, place: PreviewPlace): Map<Element, P
     if (name === 'a' || name === 'area') {
       const link = routeLink(href, base, place)
       links.set(element, link)
-      dom.setAttribute(element, 'href', link.kind === 'fragment' ? `#${link.fragment}` : '#')
+      const target = linkHref(link, resolve(href, base)?.hash ?? '', place)
+      if (target === null) dom.removeAttribute(element, 'href')
+      else dom.setAttribute(element, 'href', target)
     } else if (!href.startsWith('#')) {
       dom.removeAttribute(element, 'href')
     }
   }
   return links
+}
+
+/**
+ * The target a link carries in the frame, for a copy or a drag. Always absolute: Chromium's copy resolves a relative
+ * `href`, `#x` included, against the app's own page. The frame never follows it: the app's `frame-src` and main's
+ * request rule both refuse a navigation there.
+ */
+function linkHref(link: PreviewLink, hash: string, place: PreviewPlace): string | null {
+  if (link.kind === 'none') return null
+  if (link.kind === 'external') return link.url
+  const path = link.kind === 'file' ? link.path : place.documentPath
+  return `file://${path.split('/').map(encodeURIComponent).join('/')}${hash}`
 }
 
 function resolve(raw: string, base: string | undefined): URL | null {
