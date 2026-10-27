@@ -23,22 +23,22 @@
     "verify:monaco": "electron scripts/verify-monaco.mjs"
   },
   "devDependencies": {
-    "@electron/rebuild": "4.2.0",
+    "@electron/rebuild": "4.2.1",
     "@playwright/test": "1.63.0",
-    "electron": "44.3.0",
-    "electron-builder": "26.15.3",
+    "electron": "44.9.3",
+    "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
-    "happy-dom": "20.14.0",
-    "oxlint": "1.85.0",
+    "happy-dom": "20.14.6",
+    "oxlint": "1.90.0",
     "typescript": "7.0.2",
-    "vitest": "5.0.0"
+    "vitest": "5.0.5"
   },
   "dependencies": {
     "@vscode/codicons": "0.0.46-24",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/addon-webgl": "0.19.0",
     "@xterm/xterm": "6.0.0",
-    "markdown-it": "15.0.2",
+    "markdown-it": "15.0.3",
     "markdown-it-footnote": "4.0.0",
     "mermaid": "12.2.0",
     "monaco-editor": "0.56.0",
