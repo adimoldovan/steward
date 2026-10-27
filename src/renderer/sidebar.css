@@ -42,6 +42,17 @@
 .titlebar__sidebar-toggle {
   position: absolute;
   left: 96px;
+}
+
+.titlebar__tools {
+  position: absolute;
+  right: 8px;
+  display: flex;
+  gap: 4px;
+}
+
+.titlebar__sidebar-toggle,
+.titlebar__button {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -56,9 +67,15 @@
   -webkit-app-region: no-drag;
 }
 
-.titlebar__sidebar-toggle:hover {
+.titlebar__sidebar-toggle:hover,
+.titlebar__button:hover:enabled {
   color: var(--fg);
   background: var(--fill-hover);
+}
+
+.titlebar__button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 /* Drawn exactly like `.splitter__divider` (`panes.css`): a 6px grab track with a 1px line down

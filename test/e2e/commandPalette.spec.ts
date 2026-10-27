@@ -89,3 +89,32 @@ test('a file result opens and pins it, the same path as the file browser double-
     await close()
   }
 })
+
+test('the title bar search button opens the palette, and is disabled until a workspace is selected', async () => {
+  const { window, close } = await launchApp()
+
+  try {
+    const search = window.getByRole('button', { name: 'Search', exact: true })
+    await expect(search).toBeDisabled()
+
+    await workspaceRow(window, 'frontend').click()
+    await expect(search).toBeEnabled()
+    await search.click()
+    const palette = window.locator('.command-palette')
+    await expect(palette).toBeVisible()
+    await expect(palette.locator('.command-palette__field')).toBeFocused()
+
+    await window.keyboard.press('Escape')
+    await expect(palette).toBeHidden()
+    // The button and ⌘K share one opener, so ⌘K still opens it after a button-opened palette closed.
+    await window.keyboard.press('Meta+K')
+    await expect(palette).toBeVisible()
+
+    await window.keyboard.press('Escape')
+    await expect(palette).toBeHidden()
+    await window.locator('.sidebar-nav .sidebar-nav-item').click()
+    await expect(search).toBeDisabled()
+  } finally {
+    await close()
+  }
+})

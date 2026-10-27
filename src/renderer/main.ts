@@ -87,7 +87,25 @@ const sidebarToggle = h(
   },
   sidebarToggleIcon,
 )
-const titleBar = h('div', { class: 'titlebar' }, sidebarToggle, windowTitle)
+const searchButton = h(
+  'button',
+  {
+    class: 'titlebar__button',
+    type: 'button',
+    title: 'Search (⌘K)',
+    'aria-label': 'Search',
+    disabled: true,
+    onClick: () => openPalette(),
+  },
+  h('span', { class: 'codicon codicon-search' }),
+)
+const titleBar = h(
+  'div',
+  { class: 'titlebar' },
+  sidebarToggle,
+  windowTitle,
+  h('div', { class: 'titlebar__tools' }, searchButton),
+)
 
 const homeButton = h(
   'button',
@@ -112,6 +130,7 @@ let selectedWorkspace: Workspace | null = null
 const sidebar = new SidebarView((workspace) => {
   selectedWorkspace = workspace
   windowTitle.textContent = workspace?.name ?? 'StewardX'
+  searchButton.disabled = workspace === null
   home.el.hidden = workspace !== null
   if (workspace === null) home.show()
   homeButton.setAttribute('aria-current', String(workspace === null))
@@ -258,22 +277,22 @@ document.getElementById('root')!.append(layout)
 // itself (`BARE_COMMAND_RESERVED_KEYS` reserves it), but ⇧⌘K is a legal command shortcut, and this
 // used to open the palette on top of running it.
 let closePalette: (() => void) | null = null
+function openPalette(): void {
+  if (closePalette !== null || selectedWorkspace === null) return
+  closePalette = openCommandPalette(selectedWorkspace, {
+    onOpenFile: (path) => columns.viewer.openPinned(path),
+    onClose: () => {
+      closePalette = null
+    },
+  })
+}
 document.addEventListener(
   'keydown',
   (event) => {
     if (!isBareCommandKeydown(event, 'k')) return
     event.preventDefault()
-    if (closePalette !== null) {
-      closePalette()
-      return
-    }
-    if (selectedWorkspace === null) return
-    closePalette = openCommandPalette(selectedWorkspace, {
-      onOpenFile: (path) => columns.viewer.openPinned(path),
-      onClose: () => {
-        closePalette = null
-      },
-    })
+    if (closePalette !== null) closePalette()
+    else openPalette()
   },
   true,
 )
