@@ -77,7 +77,7 @@ import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts
 import { defaultSpawn } from './pty.ts'
 import type { SpawnPty } from './pty.ts'
 import { showMessageBoxIn, showOpenDialogIn } from './dialog.ts'
-import { removeSpace } from './claudeSpaces.ts'
+import { clearLaunched, removeSpace } from './claudeSpaces.ts'
 import { guardGate, RendererRequests, unsavedIn, type UnsavedDeps } from './quitGuard.ts'
 import { RefreshOnActivation } from './refreshOnActivation.ts'
 import { SessionManager } from './sessions.ts'
@@ -413,6 +413,7 @@ export function registerHandlers(
     void pullRequests.settingsChanged(result.pullRequestIDs ?? [])
     for (const id of result.changedIDs ?? []) {
       sessions.evictWorkspace(id)
+      clearLaunched(id)
       // The one id (if any) the renderer is currently looking at: left dead, its two panes would
       // show no exit notice and no restart affordance (`evictWorkspace`'s doc) — this is the
       // foreground case of the ordinary open-on-select path, run immediately rather than waiting

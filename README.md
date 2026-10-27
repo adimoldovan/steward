@@ -212,8 +212,10 @@ All under `~/.config/steward/claude-sessions/` (alongside `workspaces.json`):
   on-disk copy differs — which is what repoints it after the config directory moves. Its inline hook reads the payload on stdin, pulls `session_id`,
   and writes it to the sidecar keyed by `$STEWARDX_SPACE_ID` (a no-op when that env var is unset, e.g.
   running `claude` by hand in the free shell pane).
-- `<workspace-id>/launched` — the marker a wrapped command's `--continue` is decided by (see The
-  Claude command, and wrapped ones). Empty; only its existence is read.
+- `<workspace-id>/launched` — the marker a wrapped or remote command's `--continue` is decided by
+  (see The Claude command, and wrapped ones). Empty; only its existence is read. Removed when the
+  workspace settings change its Claude command or remote command, since the new line may read
+  another store. A hand edit of `workspaces.json` leaves it.
 - `<workspace-id>/live-session` — the per-space sidecar holding that space's current session id. Seeded
   at worktree creation, updated by the hook, and removed when the worktree is permanently deleted. The
   shared transcript store (`~/.claude/projects/…`) is read, never written.
@@ -444,8 +446,15 @@ Deliberate limits: auto-pull is disabled for remote workspaces (it would run Mac
 Mac's credentials, against the VM's repo over the bridge), the branch menu's Fetch/Pull/Push still run
 Mac-side git (push/pull from the VM shell instead), plain worktrees (the non-git "+", above) stay off —
 they share their parent's folder and depend on Claude session pinning, which a prefixed command drops,
-so each spawn would open a fresh conversation with no way back to the last one — and there is no
-auto-resume, since Claude's session store lives in the VM: use `/resume` in-pane.
+so each pane's `--continue` would resume whichever conversation in that folder ran last.
+
+Claude's session store lives in the VM, so the Mac cannot see whether there is a conversation to
+resume. A remote claude pane uses the same launch marker as a wrapped command (see The Claude
+command, and wrapped ones): after you type into it once, the next launch adds `--continue` inside
+the VM. The marker outlives an `orb delete`, and a keystroke after a launch that failed still
+makes one, so a pane can print "No conversation found to continue" at every launch. When it does,
+press ↑ in the pane, delete `--continue` from the line, and press ⏎. Do not type `claude` there:
+the pane is a Mac shell, so that runs the Mac's Claude against the VM's project.
 
 **The plain-worktree limit is enforced in the config reader**, because a hand-written
 `workspaces.json` can pair the two in either direction and neither pairing fails visibly. A workspace

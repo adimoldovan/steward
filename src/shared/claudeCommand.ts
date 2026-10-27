@@ -14,9 +14,9 @@ export interface Space {
 export interface Resolution {
   /** True when a transcript exists for liveSessionID under the encoded cwd. */
   hasTranscript: boolean
-  /** The `--continue` test: a transcript exists for this cwd — or, for a wrapped command whose
-   * store cannot be read from here, the reader has typed into a claude pane of this workspace that
-   * ran the wrapped line. */
+  /** The `--continue` test: a transcript exists for this cwd — or, for a wrapped or remote command
+   * whose store cannot be read from here, the reader has typed into a claude pane of this workspace
+   * that ran the line. */
   hasStoredSession: boolean
   /** A plain worktree, or a workspace one shares its folder with — coarser than the name, since a
    * plain worktree rooted at a sub-folder shares its cwd with nobody. Only read for a wrapped
@@ -65,8 +65,8 @@ export function isWrapped(base: string): boolean {
  * `Steward/Terminal/ClaudeSessionStore.swift:114-141`. A command that names no `claude` at all, or
  * that already carries a session/resume flag, is returned verbatim — the user's own line wins.
  *
- * A remote workspace never reaches this function — `claudeCommandLine` returns first — and must not,
- * since its bridge-less fallback (`orb -m dev-vm claude`) reads here as an ordinary wrapped command.
+ * A remote workspace passes only the body that runs in the VM, never the prefixed line: its
+ * bridge-less fallback (`orb -m dev-vm claude`) reads here as an ordinary wrapped command.
  */
 export function resolveClaudeCommand(base: string, space: Space | null, resolution: Resolution): string {
   const tokens = words(base)

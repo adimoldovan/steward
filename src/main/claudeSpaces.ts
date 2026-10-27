@@ -78,8 +78,8 @@ export function seedSpace(id: string, sessionID: string): void {
 /**
  * Drop `id`'s sidecar directory, so the space stops resuming a session it no longer owns. The undo
  * of `seedSpace`: the creation rollback when a child loses the race to be added, and the permanent
- * delete of a plain worktree. Best-effort, and a no-op for a git-backed worktree, which has no
- * sidecar. Claude Code's own transcript store under `~/.claude/projects/` is never touched — the
+ * delete of a plain worktree. Best-effort. The directory also holds the `launched` marker, which a
+ * git-backed worktree may have too, and that goes with it. Claude Code's own transcript store under `~/.claude/projects/` is never touched — the
  * conversation outlives the pinning.
  */
 export function removeSpace(id: string): void {
@@ -119,18 +119,30 @@ export function installHook(): string | null {
 }
 
 /**
- * Whether the reader has typed into this workspace's claude pane after a wrapped line ran
- * (`SessionManager.typed`). It stands in for
- * `hasStoredSession` when the command runs under a wrapper (`sv claude`), whose transcript store
- * belongs to another account and cannot be read from here.
+ * Forget the launch, for a workspace whose command or remote changed: the marker says a
+ * conversation exists in the store the old line read, which need not be the one the new line reads.
+ */
+export function clearLaunched(id: string): void {
+  try {
+    rmSync(launchedFile(id), { force: true })
+  } catch {
+    // Best-effort: a marker that can't be removed only costs one failed `--continue`.
+  }
+}
+
+/**
+ * Whether the reader has typed into this workspace's claude pane after a wrapped or remote line
+ * ran (`SessionManager.typed`). It stands in for `hasStoredSession` when the transcript store
+ * cannot be read from here: a wrapper's (`sv claude`) belongs to another account, and a remote
+ * workspace's lives in the VM — which is also why a rebuilt VM still reads as launched.
  *
  * ponytail: the mark is made by the reader's first keystroke in the claude pane after the line ran
  * (`SessionManager.typed`), which is a guess at a conversation, not proof of one — a lone `/exit`
  * still marks, and the next launch's `--continue` then prints "No conversation found to continue".
  * The line is typed into a login shell that outlives it, so the pane is still there to run the
- * command again. Nothing on this side of the sandbox can see the conversation itself; the upgrade
- * path is a hook that writes back from inside the wrapper, which needs a config directory both
- * accounts can reach.
+ * command again. Nothing on this side of the sandbox or the VM can see the conversation itself;
+ * the upgrade path is a hook that writes back from inside the wrapper, which needs a config
+ * directory both accounts can reach, or a transcript check run in the VM through `orb`.
  */
 export function hasLaunched(id: string): boolean {
   try {
@@ -141,8 +153,8 @@ export function hasLaunched(id: string): boolean {
 }
 
 /**
- * Record that the reader typed into this workspace's claude pane after a wrapped line ran.
- * Best-effort, like `seedSpace`.
+ * Record that the reader typed into this workspace's claude pane after a wrapped or remote line
+ * ran. Best-effort, like `seedSpace`.
  */
 export function markLaunched(id: string): void {
   try {

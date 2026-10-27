@@ -269,6 +269,31 @@ describe('session eviction after setWorkspaceSettings', () => {
     expect(recordedPtys).toHaveLength(4)
   })
 
+  // A marker left by the old line would hand the new one `--continue` against a store with
+  // nothing in it — a VM's, after a local `sv claude`, or the reverse.
+  it('forgets a launch whose command line changed, and keeps one whose line did not', async () => {
+    const path = join(home, 'a')
+    await mkdir(path, { recursive: true })
+    await writeWorkspacesFile([
+      { id: 'a', name: 'Alpha', path, remoteCommand: null },
+      { id: 'b', name: 'Beta', path, remoteCommand: null },
+    ])
+    const marker = (id: string): string => join(configDir, 'claude-sessions', id, 'launched')
+    for (const id of ['a', 'b']) {
+      await mkdir(join(configDir, 'claude-sessions', id), { recursive: true })
+      await writeFile(marker(id), '')
+    }
+
+    await mutate({
+      op: 'setWorkspaceSettings',
+      id: 'a',
+      settings: { claudeCommand: null, remoteCommand: 'orb -m dev-vm', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+    })
+
+    await expect(readFile(marker('a'))).rejects.toThrow()
+    await expect(readFile(marker('b'), 'utf8')).resolves.toBe('')
+  })
+
   it('evicts nothing for a mutation that never sets changedIDs', async () => {
     await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: join(home, 'a') }])
     await mkdir(join(home, 'a'), { recursive: true })

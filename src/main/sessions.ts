@@ -74,12 +74,20 @@ export function claudeCommandLine(
 ): string {
   const remote = workspace.remoteCommand
 
-  // No auto-resume for a remote workspace (README): Claude's session store lives in the VM, so a
-  // Mac-side transcript says nothing about what runs there, and a pin would set its env var on the
-  // Mac side of `orb`. Use `/resume` in the pane. This return is what enforces that, and nothing
-  // downstream repeats it: the bridge-less fallback is `orb -m dev-vm claude`, which
-  // `resolveClaudeCommand` would read as a wrapped command and hand `-- --continue`.
-  if (remote !== null) return vmCommand(claudeBase, remote, cwd)
+  // Claude's session store for a remote workspace lives in the VM, so a Mac-side transcript says
+  // nothing about what runs there, and a pin would set its env var on the Mac side of `orb`. The
+  // launch marker stands in for the transcript test, as it does for a wrapped command. Only the
+  // body is resolved, never the prefixed line: the bridge-less fallback `orb -m dev-vm claude`
+  // would read as a wrapped command and take `-- --continue` on the Mac side of `orb`.
+  if (remote !== null) {
+    const body = resolveClaudeCommand(claudeBase, null, {
+      hasTranscript: false,
+      hasStoredSession: hasLaunched(workspace.id),
+      sharedCwd: false,
+      freshSessionID: '',
+    })
+    return vmCommand(body, remote, cwd)
+  }
 
   // A wrapper (`sv claude`) runs Claude under another account, whose transcript store and config
   // directory this process cannot read: no pin, no hook, and no `--continue` test of its own. The
@@ -122,7 +130,7 @@ interface Pane {
   /** The DEC private modes the running program has turned on, which is how a seed knows the TUI is up. */
   readonly modes: Set<number>
   carry: string
-  /** Set once a wrapped claude line is typed, cleared by the first keystroke that marks the launch. */
+  /** Set once a wrapped or remote claude line is typed, cleared by the first keystroke that marks the launch. */
   marksLaunch: boolean
 }
 
@@ -319,7 +327,7 @@ export class SessionManager {
 
   /**
    * A keystroke or paste of the reader's own, as opposed to the mouse, focus and query replies that
-   * also arrive through `write`. The first one after a wrapped claude line ran is what marks the
+   * also arrive through `write`. The first one after a wrapped or remote claude line ran is what marks the
    * launch, so a pane opened and left without a word does not make the next one `--continue`. A
    * dead pane's keys reach no process — its ⏎ is the restart — so they mark nothing.
    */
@@ -477,8 +485,8 @@ export class SessionManager {
       claudeBase !== null
         ? claudeCommandLine(session.workspace, session.cwd, session.sharesFolder, claudeBase)
         : shellCommandLine(session.workspace, session.cwd)
-    // Only a wrapped command's marker stands in for the transcript test — see `hasLaunched`.
-    const marks = claudeBase !== null && session.workspace.remoteCommand === null && isWrapped(claudeBase)
+    // Only a wrapped or remote command's marker stands in for the transcript test — see `hasLaunched`.
+    const marks = claudeBase !== null && (session.workspace.remoteCommand !== null || isWrapped(claudeBase))
 
     let pty: PtyLike
     try {

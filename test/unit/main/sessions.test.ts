@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { seedSpace } from '../../../src/main/claudeSpaces.ts'
+import { markLaunched, seedSpace } from '../../../src/main/claudeSpaces.ts'
 import { claudeCommandLine, SessionManager, shellCommandLine } from '../../../src/main/sessions.ts'
 import type { PtyLike, SpawnPty } from '../../../src/main/pty.ts'
 import { MODE_RESET } from '../../../src/main/terminalModes.ts'
@@ -269,6 +269,20 @@ describe('the auto-run command', () => {
     expect(recorded.ptys[4]?.writes).toEqual(['sv claude -- --continue\n'])
   })
 
+  it('continues a remote pane after a keystroke in it', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const key = sessionKey('a', 'claude')
+    manager.open(workspace({ remoteCommand: 'orb -m dev-vm' }), [])
+    claudePty(recorded).emit('% ')
+    expect(claudePty(recorded).writes).toEqual(['orb -m dev-vm claude\n'])
+
+    manager.typed(key)
+    manager.restart(key)
+    recorded.ptys[2]?.emit('% ')
+    expect(recorded.ptys[2]?.writes).toEqual(['orb -m dev-vm claude --continue\n'])
+  })
+
   it('marks nothing from a key pressed in a stopped pane, whose ⏎ is the restart', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
@@ -328,15 +342,45 @@ describe('command lines', () => {
   })
 
   // The cwd holds a transcript here, which is what makes this case worth asserting: a local pane
-  // on the same cwd takes `--continue` (see "continues an existing conversation" above). Claude's
-  // session store for a remote workspace lives in the VM, so the Mac-side transcript says nothing
-  // about it, and `/resume` in the pane is the way back to a conversation (README).
-  it('never resumes a remote pane, although the cwd has a transcript', () => {
+  // on the same cwd takes `--continue`. Claude's session store for a remote workspace lives in the
+  // VM, so the Mac-side transcript says nothing about it; only the launch marker does.
+  it('resumes a remote pane on the launch marker, not on a Mac-side transcript', () => {
     transcript(bridge, SESSION_ID)
+    const remote = workspace({ remoteCommand: 'orb -m dev-vm', path: bridge })
 
-    expect(claudeCommandLine(workspace({ remoteCommand: 'orb -m dev-vm', path: bridge }), bridge, false)).toBe(
+    expect(claudeCommandLine(remote, bridge, false)).toBe(
       "orb -m dev-vm sh -c 'cd '\\''/home/x/proj'\\'' && exec claude'",
     )
+    markLaunched(remote.id)
+    expect(claudeCommandLine(remote, bridge, false)).toBe(
+      "orb -m dev-vm sh -c 'cd '\\''/home/x/proj'\\'' && exec claude --continue'",
+    )
+  })
+
+  it('continues a wrapper inside the VM after its separator', () => {
+    const remote = workspace({ remoteCommand: 'orb -m dev-vm', claudeCommand: 'sv claude', path: bridge })
+    markLaunched(remote.id)
+
+    expect(claudeCommandLine(remote, bridge, false)).toBe(
+      "orb -m dev-vm sh -c 'cd '\\''/home/x/proj'\\'' && exec sv claude -- --continue'",
+    )
+  })
+
+  it('leaves a remote line with its own resume flag, or no claude word, as written', () => {
+    for (const claudeCommand of ['claude --resume x', '/usr/bin/claude']) {
+      const remote = workspace({ remoteCommand: 'orb -m dev-vm', claudeCommand, path: bridge })
+      markLaunched(remote.id)
+      expect(claudeCommandLine(remote, bridge, false)).toBe(
+        `orb -m dev-vm sh -c 'cd '\\''/home/x/proj'\\'' && exec ${claudeCommand}'`,
+      )
+    }
+  })
+
+  it('continues inside the VM, never on the Mac side of a bridge-less prefix', () => {
+    const remote = workspace({ remoteCommand: 'orb -m dev-vm' })
+    markLaunched(remote.id)
+
+    expect(claudeCommandLine(remote, temp, false)).toBe('orb -m dev-vm claude --continue')
   })
 
 
