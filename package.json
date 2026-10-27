@@ -43,5 +43,8 @@
     "mermaid": "12.2.0",
     "monaco-editor": "0.57.0",
     "node-pty": "1.1.0"
+  },
+  "overrides": {
+    "dompurify": "3.4.17"
   }
 }
