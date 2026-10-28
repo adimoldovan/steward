@@ -255,6 +255,28 @@ test('a guest marked as a pull request opens links that leave the PR in the defa
     const runs = `http://127.0.0.1:${port}/owner/repo/actions/runs/1`
     await expect.poll(opened, { timeout: 20_000 }).toEqual([runs, runs, runs])
     expect(await inGuest(app, 'location.href')).toBe(`${pullRequest}/files`)
+
+    // Off a PR page, as on a sign-in step, the same click follows the link in place.
+    // A click before the router is back would follow the link whatever the rule, so wait for it:
+    // main's own dom-ready listener runs first, and the world runs its scripts in order.
+    const login = `http://127.0.0.1:${port}/login`
+    await app.evaluate(({ webContents }) => {
+      const state = globalThis as { routed?: string }
+      state.routed = 'waiting'
+      const guest = webContents.getAllWebContents().find((contents) => contents.getType() === 'webview')!
+      guest.once('dom-ready', () =>
+        void guest.executeJavaScriptInIsolatedWorld(1001, [{ code: '0' }]).then(
+          () => (state.routed = 'routed'),
+          (error: unknown) => (state.routed = String(error)),
+        ),
+      )
+    })
+    await go(window, login)
+    await expect.poll(() => app.evaluate(() => (globalThis as { routed?: string }).routed), { timeout: 20_000 }).toBe('routed')
+    expect(await inGuest(app, 'location.href')).toBe(login)
+    await clickInGuest(app, '#out')
+    await expect.poll(() => inGuest(app, 'location.href'), { timeout: 20_000 }).toBe(runs)
+    expect(await opened()).toEqual([runs, runs, runs])
   } finally {
     await closeApp()
     await close(server)

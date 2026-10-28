@@ -177,6 +177,16 @@ describe('routePullRequestLinks', () => {
     expect(guest.loads).toEqual([`${PR}/files`])
   })
 
+  it('loads every web popup in place off a PR page, as on a sign-in step, with no gesture behind it', () => {
+    const guest = pullRequestGuest()
+    guest.url = 'https://ghe.example.com/sessions/two-factor/webauthn'
+    const opened: string[] = []
+    routePullRequestLinks(guest, (url) => opened.push(url), () => 0)
+    expect(guest.openHandler!({ url: 'https://idp.example.com/sso' })).toEqual({ action: 'deny' })
+    expect(guest.loads).toEqual(['https://idp.example.com/sso'])
+    expect(opened).toEqual([])
+  })
+
   it('opens outside only within a second of a click or key press, and once per gesture', () => {
     const guest = pullRequestGuest()
     const opened: string[] = []

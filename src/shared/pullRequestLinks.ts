@@ -1,7 +1,7 @@
 /**
- * The Pull Request view keeps its own PR and sends every other link to the default browser. GitHub
- * follows most links by `fetch` and `pushState`, which no `will-navigate` sees, so the click itself
- * is taken, in the guest, by a script main injects into an isolated world (`routePullRequestLinks`).
+ * The Pull Request view keeps its own PR and sends every other link from it to the default browser.
+ * GitHub follows most links by `fetch` and `pushState`, which no `will-navigate` sees, so the click
+ * itself is taken, in the guest, by a script main injects into an isolated world (`routePullRequestLinks`).
  */
 
 /** Whether a click on `target`, from the page at `page`, leaves this pull request for the web. */
@@ -16,9 +16,11 @@ export function opensOutside(target: string, page: string): boolean {
   }
   // Anything else is left to the guest, whose navigation guard refuses it.
   if (to.protocol !== 'http:' && to.protocol !== 'https:') return false
-  if (to.origin !== from.origin) return true
   const pullRequest = /^\/[^/]+\/[^/]+\/pull\/\d+/.exec(from.pathname)?.[0]
-  if (pullRequest === undefined) return to.pathname !== from.pathname || to.search !== from.search
+  // Off a PR page, such as a sign-in or 2FA step, links stay in the pane: the default browser
+  // does not have its session.
+  if (pullRequest === undefined) return false
+  if (to.origin !== from.origin) return true
   return to.pathname !== pullRequest && !to.pathname.startsWith(`${pullRequest}/`)
 }
 

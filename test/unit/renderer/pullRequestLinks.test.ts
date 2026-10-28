@@ -29,10 +29,11 @@ describe('opensOutside', () => {
     expect(opensOutside('https://example.com/', 'not a url')).toBe(false)
   })
 
-  it('keeps only same-document links on a page that is not a pull request', () => {
-    const page = 'https://github.com/login?return_to=x'
-    expect(opensOutside('#main', page)).toBe(false)
-    expect(opensOutside('/signup', page)).toBe(true)
+  it('keeps every link in the pane on a page that is not a pull request, so a sign-in can finish', () => {
+    const page = 'https://ghe.example.com/sessions/two-factor/webauthn'
+    for (const target of ['#main', '/signup', '/sessions/two-factor/app', 'https://idp.example.com/sso?x=1']) {
+      expect(opensOutside(target, page), target).toBe(false)
+    }
   })
 })
 
