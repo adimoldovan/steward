@@ -330,6 +330,85 @@ describe('the four states', () => {
     view.dispose()
   })
 
+  it('keeps keyboard focus on the same commit row and section header across a redraw', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status({ unstaged: [file()] })))
+    const commit = { subject: 's', message: 's', author: 'me', date: '2026-01-01T00:00:00Z', pushed: true, tags: [], branchOnly: false }
+    stubs.logAnswer = { commits: [{ ...commit, hash: 'a'.repeat(40) }, { ...commit, hash: 'b'.repeat(40) }], hasMore: false, upstream: null, base: null }
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
+    document.body.append(view.el)
+    view.show(workspace())
+    await tick()
+
+    const before = view.el.querySelector<HTMLElement>(`[data-commit="${'b'.repeat(40)}"]`)!
+    before.focus()
+    fireChanged('a')
+    await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 50))
+    const after = view.el.querySelector(`[data-commit="${'b'.repeat(40)}"]`)
+    expect(after).not.toBe(before)
+    expect(document.activeElement).toBe(after)
+
+    const header = view.el.querySelector<HTMLElement>('.changed-files-section__header')!
+    header.focus()
+    header.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    const newHeader = view.el.querySelector('.changed-files-section__header')
+    expect(newHeader?.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(newHeader)
+
+    const historyHeader = view.el.querySelector<HTMLElement>('[data-focus="section:history"]')!
+    historyHeader.focus()
+    historyHeader.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    expect(document.activeElement).not.toBe(historyHeader)
+    expect(document.activeElement).toBe(view.el.querySelector('[data-focus="section:history"]'))
+
+    view.dispose()
+  })
+
+  it('focuses the row now in its place when the focused one is not drawn again', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status()))
+    const commit = { subject: 's', message: 's', author: 'me', date: '2026-01-01T00:00:00Z', pushed: true, tags: [], branchOnly: false }
+    stubs.logAnswer = { commits: [{ ...commit, hash: 'a'.repeat(40) }], hasMore: true, upstream: null, base: null }
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
+    document.body.append(view.el)
+    view.show(workspace())
+    await tick()
+
+    // The last page: Load more is gone, and the commit before it takes focus.
+    stubs.logAnswer = { commits: [{ ...commit, hash: 'a'.repeat(40) }, { ...commit, hash: 'b'.repeat(40) }], hasMore: false, upstream: null, base: null }
+    const more = view.el.querySelector<HTMLElement>('[data-focus="more"]')!
+    more.focus()
+    more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await tick()
+    expect(view.el.querySelector('[data-focus="more"]')).toBeNull()
+    expect(document.activeElement).toBe(view.el.querySelector(`[data-commit="${'b'.repeat(40)}"]`))
+
+    // An amended commit: a new hash in the same place.
+    stubs.logAnswer = { commits: [{ ...commit, hash: 'a'.repeat(40) }, { ...commit, hash: 'c'.repeat(40) }], hasMore: false, upstream: null, base: null }
+    fireChanged('a')
+    await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 50))
+    expect(document.activeElement).toBe(view.el.querySelector(`[data-commit="${'c'.repeat(40)}"]`))
+
+    view.dispose()
+  })
+
+  it('does not put focus back on a row under an open alert', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status({ unstaged: [file()] })))
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
+    document.body.append(view.el)
+    view.show(workspace())
+    await tick()
+
+    view.el.querySelector<HTMLElement>('[data-focus="section:unstaged"]')!.focus()
+    openMenu(view, 'a.txt', false)
+    clickMenuItem('Discard Changes…')
+    expect(view.el.querySelector('.viewer-alert')).not.toBeNull()
+    expect(view.el.contains(document.activeElement)).toBe(false)
+
+    view.dispose()
+  })
+
   it('shows No Changes for a clean tree', async () => {
     const stubs = makeStubs(() => Promise.resolve(status()))
     vi.stubGlobal('stewardx', stubApi(stubs))

@@ -233,9 +233,27 @@ export class ChangedFilesView implements View {
 
   private render(): void {
     if (this.disposed) return
+    const focused = document.activeElement
+    const focusIndex = this.focusable().findIndex((el) => el === focused)
+    const focusKey = focusIndex === -1 ? undefined : (focused as HTMLElement).dataset.focus
     this.contentEl.replaceChildren()
     this.renderHeader()
     this.renderAlert()
+    this.renderContent()
+    // The rows are new elements, so the one that had focus is gone; focus its replacement, or the row
+    // now in its place when it is gone for good (an amended commit, the last page loaded). Not under
+    // an alert: its backdrop stops the mouse but not the keyboard.
+    if (focusKey === undefined || this.alert !== null) return
+    const rows = this.focusable()
+    const target = rows.find((el) => el.dataset.focus === focusKey) ?? rows[Math.min(focusIndex, rows.length - 1)]
+    target?.focus({ preventScroll: true })
+  }
+
+  private focusable(): HTMLElement[] {
+    return [...this.contentEl.querySelectorAll<HTMLElement>('[data-focus]')]
+  }
+
+  private renderContent(): void {
     // Blank, not a spinner: the single frame before the first read for this workspace lands.
     if (!this.loaded || this.result === null) return
 
@@ -393,6 +411,7 @@ export class ChangedFilesView implements View {
       'div',
       {
         class: 'changed-files-section__header',
+        'data-focus': `section:${side}`,
         role: 'button',
         tabindex: 0,
         'aria-expanded': String(expanded),

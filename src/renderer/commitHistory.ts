@@ -80,6 +80,7 @@ export class CommitHistory {
       'div',
       {
         class: 'changed-files-section__header',
+        'data-focus': 'section:history',
         role: 'button',
         tabindex: 0,
         'aria-expanded': String(expanded),
@@ -134,6 +135,7 @@ export class CommitHistory {
       {
         class: `commit-row${inherited ? ' commit-row--inherited' : ''}`,
         'data-commit': commit.hash,
+        'data-focus': `commit:${commit.hash}`,
         role: 'button',
         tabindex: 0,
         'aria-expanded': String(this.expanded.has(commit.hash)),
@@ -228,7 +230,7 @@ export class CommitHistory {
     }
     return h(
       'div',
-      { class: 'commit-history__more', role: 'button', tabindex: 0, onClick: more, onKeydown: onEnterOrSpace(more) },
+      { class: 'commit-history__more', 'data-focus': 'more', role: 'button', tabindex: 0, onClick: more, onKeydown: onEnterOrSpace(more) },
       'Load more',
     )
   }
