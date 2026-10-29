@@ -1,7 +1,7 @@
 import { h, onEnterOrSpace, onlyMouse } from './dom.ts'
 import { formatRelative } from './relativeTime.ts'
 import { openContextMenu, type MenuItem } from './fileTreeMenu.ts'
-import { BADGE_CLASS, BADGE_LETTER, secondaryLine } from './changedFiles.ts'
+import { BADGE_CLASS, BADGE_LETTER, secondaryLine } from './changedFileRow.ts'
 import { COMMIT_PAGE_SIZE, MAX_COMMIT_LIMIT, type GitCommit, type GitLog } from '../shared/gitLog.ts'
 import { displayName, isDiffViewable, isOpenable, type GitFileStatus } from '../shared/gitStatus.ts'
 
