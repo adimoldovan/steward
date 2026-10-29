@@ -59,6 +59,66 @@ afterEach(async () => {
 })
 
 describe('readGitLog', () => {
+  it('feature branch that merged main: branch-only marks, base pill on main\'s tip, tags read', async () => {
+    await commit('root')
+    withOrigin()
+    git(['remote', 'set-head', 'origin', 'main'])
+    git(['switch', '-q', '-c', 'feat'])
+    await commit('mine', 'm.txt')
+    git(['switch', '-q', 'main'])
+    const mainTip = await commit('trunk work', 't.txt')
+    git(['tag', 'v1'])
+    git(['push', '-q', 'origin', 'main'])
+    git(['switch', '-q', 'feat'])
+    git(['merge', '-q', '--no-edit', 'main'])
+    const log = await readGitLog(repo, repo, 50)
+    const bySubject = Object.fromEntries(log.commits.map((c) => [c.subject.split(' ')[0], c]))
+    expect(bySubject['mine']?.branchOnly).toBe(true)
+    expect(bySubject['Merge']?.branchOnly).toBe(true)
+    expect(bySubject['trunk']?.branchOnly).toBe(false)
+    expect(bySubject['root']?.branchOnly).toBe(false)
+    expect(bySubject['trunk']?.tags).toEqual(['v1'])
+    expect(log.base).toEqual({ name: 'origin/main', hash: mainTip })
+    expect(runs.filter((r) => r.status !== 0)).toEqual([])
+  })
+
+  it('a feature branch tracking origin/main still gets the base', async () => {
+    const one = await commit('one')
+    withOrigin()
+    git(['switch', '-q', '-c', 'feat', 'origin/main'])
+    await commit('mine', 'm.txt')
+    const log = await readGitLog(repo, repo, 50)
+    expect(log.base).toEqual({ name: 'origin/main', hash: one })
+    expect(log.commits.map((c) => c.branchOnly)).toEqual([true, false])
+  })
+
+  it('log.decorate=full in config still gives short tag names', async () => {
+    await commit('one')
+    git(['tag', 'v1'])
+    git(['config', 'log.decorate', 'full'])
+    const log = await readGitLog(repo, repo, 50)
+    expect(log.commits[0]?.tags).toEqual(['v1'])
+  })
+
+  it('on the base branch itself: no base, nothing branch-only', async () => {
+    await commit('one')
+    withOrigin()
+    git(['remote', 'set-head', 'origin', 'main'])
+    await commit('two')
+    const log = await readGitLog(repo, repo, 50)
+    expect(log.base).toBeNull()
+    expect(log.commits.every((c) => !c.branchOnly)).toBe(true)
+  })
+
+  it('no remote: a local main is the base of another branch', async () => {
+    const root = await commit('one')
+    git(['switch', '-q', '-c', 'feat'])
+    await commit('two')
+    const log = await readGitLog(repo, repo, 50)
+    expect(log.base).toEqual({ name: 'main', hash: root })
+    expect(log.commits.map((c) => c.branchOnly)).toEqual([true, false])
+  })
+
   it('a message containing separator bytes stays one commit', async () => {
     const message = 'Sneaky\x1e' + 'd'.repeat(40) + '\x1fEve\x1f2026-01-01T00:00:00Z\x1ffake'
     await writeFile(join(repo, 'f.txt'), 'x\n')

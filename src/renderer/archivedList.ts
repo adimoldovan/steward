@@ -1,3 +1,4 @@
+import { formatRelative } from './relativeTime.ts'
 import { h, type View } from './dom.ts'
 import { ARCHIVE_RETENTION, isArchived, isPurgeableArchive, type Workspace } from '../shared/workspace.ts'
 import type { Mutation } from '../shared/workspaceMutate.ts'
@@ -18,34 +19,10 @@ import { toReferenceDate } from '../shared/configFile.ts'
  *
  * Built into the runtime, not a date library; the shipped-dependency budget is five and
  * full. The wording can drift a little from `RelativeDateTimeFormatter`'s and that is accepted.
- */
-const RELATIVE_UNITS: ReadonlyArray<readonly [Intl.RelativeTimeFormatUnit, number]> = [
-  ['year', 365 * 24 * 60 * 60],
-  ['month', 30 * 24 * 60 * 60],
-  ['week', 7 * 24 * 60 * 60],
-  ['day', 24 * 60 * 60],
-  ['hour', 60 * 60],
-  ['minute', 60],
-]
-
-/** `numeric: 'always'` so a day out reads "in 1 day" rather than "tomorrow": the caption is a
- *  deadline, and "tomorrow" alongside "Archived 6 days ago" reads as a different kind of claim. */
+ *
+ * `numeric: 'always'` so a day out reads "in 1 day" rather than "tomorrow": the caption is a
+ * deadline, and "tomorrow" alongside "Archived 6 days ago" reads as a different kind of claim. */
 const RELATIVE = new Intl.RelativeTimeFormat(undefined, { numeric: 'always', style: 'long' })
-
-/**
- * `seconds` relative to now — negative for the past — in the largest unit that fits. Rounded, not
- * truncated, as `RelativeDateTimeFormatter` is: a deadline seven days out read a millisecond late
- * truncates to "in 6 days", which is a different promise from the one the archive warning made.
- */
-function relative(seconds: number): string {
-  for (const [unit, size] of RELATIVE_UNITS) {
-    if (Math.abs(seconds) >= size) return RELATIVE.format(Math.round(seconds / size), unit)
-  }
-  // `-0`, not `0`, for a delta that rounds to nothing: `Intl` reads `+0` as the future, so a
-  // worktree archived a moment ago would otherwise be captioned "Archived in 0 seconds".
-  const rounded = Math.round(seconds)
-  return RELATIVE.format(rounded === 0 ? -0 : rounded, 'second')
-}
 
 /**
  * `purgeable` is `isPurgeableArchive`'s answer for the same row. A row the purge will never
@@ -57,11 +34,11 @@ export function retentionCaption(
   purgeable: boolean,
   retention: number = ARCHIVE_RETENTION,
 ): string {
-  const archived = `Archived ${relative(archivedAt - now)}`
+  const archived = `Archived ${formatRelative(archivedAt - now, RELATIVE)}`
   if (!purgeable) return archived
   const remaining = archivedAt + retention - now
   // Past the deadline the next purge pass takes it; "deletes 2 hours ago" would read as done.
-  return remaining > 0 ? `${archived} · deletes ${relative(remaining)}` : `${archived} · deletion pending`
+  return remaining > 0 ? `${archived} · deletes ${formatRelative(remaining, RELATIVE)}` : `${archived} · deletion pending`
 }
 
 function failureRow(message: string): HTMLElement {

@@ -1,4 +1,5 @@
 import { h, onEnterOrSpace, onlyMouse } from './dom.ts'
+import { formatRelative } from './relativeTime.ts'
 import { openContextMenu, type MenuItem } from './fileTreeMenu.ts'
 import { BADGE_CLASS, BADGE_LETTER, secondaryLine } from './changedFiles.ts'
 import { COMMIT_PAGE_SIZE, MAX_COMMIT_LIMIT, type GitCommit, type GitLog } from '../shared/gitLog.ts'
@@ -13,11 +14,24 @@ export interface CommitHistoryOptions {
 }
 
 function tooltip(commit: GitCommit): string {
-  return `${commit.hash}\n${commit.author}, ${new Date(commit.date).toLocaleString()}\n\n${commit.message}`
+  const only = commit.branchOnly ? '\nOnly on this branch' : ''
+  return `${commit.hash}\n${commit.author}, ${new Date(commit.date).toLocaleString()}${only}\n\n${commit.message}`
+}
+
+const RELATIVE = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto', style: 'short' })
+
+/** "3 hr. ago". The exact time is in the row's tooltip. */
+export function relativeTime(date: string, now = Date.now(), format = RELATIVE): string {
+  const ms = Date.parse(date) - now
+  return Number.isNaN(ms) ? '' : formatRelative(ms / 1000, format)
+}
+
+function pill(kind: 'upstream' | 'base' | 'tag', text: string): HTMLElement {
+  return h('span', { class: `commit-row__tag commit-row__tag--${kind}` }, text)
 }
 
 /**
- * The Commits section under the changed files: the branch's recent commits, a click on one lists
+ * The Commit history section under the changed files: the branch's recent commits, a click on one lists
  * its files, a click on a file opens that commit's diff. Commit text is untrusted, so it only ever
  * reaches the DOM as text nodes.
  */
@@ -73,12 +87,12 @@ export class CommitHistory {
         onKeydown: onEnterOrSpace(toggle),
       },
       h('i', { class: `codicon codicon-chevron-${expanded ? 'down' : 'right'} changed-files-section__chevron` }),
-      h('span', {}, `Commits (${log.commits.length})`),
+      h('span', {}, `Commit history (${log.commits.length})`),
     )
     const rows: HTMLElement[] = []
     if (expanded) {
       for (const commit of log.commits) {
-        rows.push(this.commitRow(commit, log.upstream))
+        rows.push(this.commitRow(commit, log))
         if (this.expanded.has(commit.hash)) rows.push(...this.fileRows(commit.hash))
       }
       if (log.hasMore && this.limit + COMMIT_PAGE_SIZE <= MAX_COMMIT_LIMIT) rows.push(this.moreRow())
@@ -110,12 +124,15 @@ export class CommitHistory {
       })
   }
 
-  private commitRow(commit: GitCommit, upstream: GitLog['upstream']): HTMLElement {
+  private commitRow(commit: GitCommit, log: GitLog): HTMLElement {
     const toggle = (): void => this.toggleCommit(commit.hash)
+    const dot = ['commit-row__dot', commit.pushed ? '' : 'commit-row__dot--unpushed', commit.branchOnly ? 'commit-row__dot--branch' : '']
+    // With a base, the commits it already holds are the ones to look past.
+    const inherited = log.base !== null && !commit.branchOnly
     return h(
       'div',
       {
-        class: 'commit-row',
+        class: `commit-row${inherited ? ' commit-row--inherited' : ''}`,
         'data-commit': commit.hash,
         role: 'button',
         tabindex: 0,
@@ -124,12 +141,25 @@ export class CommitHistory {
         onClick: toggle,
         onKeydown: onEnterOrSpace(toggle),
       },
-      h('span', { class: `commit-row__dot${commit.pushed ? '' : ' commit-row__dot--unpushed'}` }),
-      h('span', { class: 'commit-row__subject' }, commit.subject),
-      upstream !== null && upstream.hash === commit.hash
-        ? h('span', { class: 'commit-row__tag' }, upstream.name)
-        : null,
-      h('span', { class: 'commit-row__author' }, commit.author),
+      h('span', { class: dot.filter((c) => c !== '').join(' ') }),
+      h(
+        'div',
+        { class: 'commit-row__line' },
+        h('span', { class: 'commit-row__subject' }, commit.subject),
+        log.upstream?.hash === commit.hash ? pill('upstream', log.upstream.name) : null,
+        // A branch that tracks its base (`git switch -c feat origin/main`) would show the same name twice.
+        log.base?.hash === commit.hash && log.base.name !== log.upstream?.name ? pill('base', log.base.name) : null,
+        ...commit.tags.map((tag) => pill('tag', tag)),
+      ),
+      h(
+        'div',
+        { class: 'commit-row__meta' },
+        h('span', { class: 'commit-row__author' }, commit.author),
+        h('span', {}, '·'),
+        h('span', { class: 'commit-row__time' }, relativeTime(commit.date)),
+        h('span', {}, '·'),
+        h('span', { class: 'commit-row__hash' }, commit.hash.slice(0, 7)),
+      ),
     )
   }
 

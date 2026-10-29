@@ -193,7 +193,7 @@ function stubApi(ws: Workspace): StewardXApi {
       unstage: () => Promise.resolve({ ok: true as const }),
       discard: () => Promise.resolve({ ok: true as const }),
       diff: () => Promise.resolve({ kind: 'empty' as const }),
-      log: () => Promise.resolve({ commits: [], hasMore: false, upstream: null }),
+      log: () => Promise.resolve({ commits: [], hasMore: false, upstream: null, base: null }),
       commitFiles: () => Promise.resolve(null),
       commitDiff: () => Promise.resolve({ kind: 'empty' as const }),
       fetch: () => Promise.resolve({ ok: true as const }),

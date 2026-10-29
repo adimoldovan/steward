@@ -323,7 +323,7 @@ function open(options: Options = {}): Harness {
         diffCalls.push({ status, side })
         return options.diff?.(status, side) ?? Promise.resolve({ kind: 'empty' as const })
       },
-      log: () => Promise.resolve({ commits: [], hasMore: false, upstream: null }),
+      log: () => Promise.resolve({ commits: [], hasMore: false, upstream: null, base: null }),
       commitFiles: () => Promise.resolve(null),
       commitDiff: (id, commit, path) => {
         commitDiffCalls.push([id, commit, path])

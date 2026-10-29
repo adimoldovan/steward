@@ -79,7 +79,7 @@ async function openRepo(app: LaunchedApp): Promise<void> {
   await expect(app.window.locator('.changed-files')).toBeVisible()
   await expect(app.window.locator('.changed-file-row')).toHaveCount(3)
   await expect(app.window.locator('.commit-history .changed-files-section__header span').first()).toHaveText(
-    'Commits (1)',
+    'Commit history (1)',
   )
 }
 
@@ -93,7 +93,7 @@ test('the pane lists the staged, unstaged and untracked changes under the right 
       'Unstaged (2)',
       '  M fold.js',
       '  ? fresh.txt',
-      'Commits (1)',
+      'Commit history (1)',
     ])
     // The branch header, on the repository the rows above came from.
     await expect(app.window.locator('.changed-files-branch__name')).toHaveText('main')
@@ -238,7 +238,7 @@ test('Stage on a row’s context menu moves it from Unstaged to Staged', async (
       '  M staged.txt',
       'Unstaged (1)',
       '  M fold.js',
-      'Commits (1)',
+      'Commit history (1)',
     ])
   } finally {
     await app.close()
@@ -268,7 +268,7 @@ test('the Commits section marks the unpushed commit and opens a commit file’s 
     const short = git(repo, 'rev-parse', '--short', 'HEAD')
 
     const header = window.locator('.changed-files-section.commit-history .changed-files-section__header span').first()
-    await expect(header, 'the Commits header never reached 2').toHaveText('Commits (2)')
+    await expect(header, 'the Commits header never reached 2').toHaveText('Commit history (2)')
 
     const unpushed = window.locator('.commit-row', { hasText: 'Unpushed change' })
     const base = window.locator('.commit-row', { hasText: 'base' })
@@ -321,11 +321,11 @@ test('committing in a linked worktree adds the commit to the Commits section whi
   try {
     await window.locator('.sidebar-row--worktree[title="feature"]').click()
     const header = window.locator('.changed-files-section.commit-history .changed-files-section__header span').first()
-    await expect(header, 'the Commits header never reached 1').toHaveText('Commits (1)')
+    await expect(header, 'the Commits header never reached 1').toHaveText('Commit history (1)')
 
     run(worktree, 'commit', '-q', '-m', 'ship')
 
-    await expect(header, 'the worktree pane never saw the commit').toHaveText('Commits (2)', { timeout: 10_000 })
+    await expect(header, 'the worktree pane never saw the commit').toHaveText('Commit history (2)', { timeout: 10_000 })
     await expect(window.locator('.commit-row', { hasText: 'ship' })).toHaveCount(1)
   } finally {
     await app.close()

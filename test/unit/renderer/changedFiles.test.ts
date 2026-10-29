@@ -202,7 +202,7 @@ function stubApi(stubs: Stubs): StewardXApi {
       diff: () => Promise.resolve({ kind: 'empty' as const }),
       log: (_id, limit) => {
         stubs.logLimits?.push(limit)
-        return Promise.resolve(stubs.logAnswer ?? { commits: [], hasMore: false, upstream: null })
+        return Promise.resolve(stubs.logAnswer ?? { commits: [], hasMore: false, upstream: null, base: null })
       },
       commitFiles: () => Promise.resolve(null),
       commitDiff: () => Promise.resolve({ kind: 'empty' as const }),
@@ -297,9 +297,10 @@ describe('the four states', () => {
   it('shows the Commits section under No Changes', async () => {
     const stubs = makeStubs(() => Promise.resolve(status()))
     stubs.logAnswer = {
-      commits: [{ hash: 'a'.repeat(40), subject: 's', message: 's', author: 'me', date: '2026-01-01T00:00:00Z', pushed: true }],
+      commits: [{ hash: 'a'.repeat(40), subject: 's', message: 's', author: 'me', date: '2026-01-01T00:00:00Z', pushed: true, tags: [], branchOnly: false }],
       hasMore: false,
       upstream: null,
+      base: null,
     }
     vi.stubGlobal('stewardx', stubApi(stubs))
     const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })

@@ -175,11 +175,12 @@
 }
 
 .commit-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr);
+  grid-template-rows: 20px 16px;
   align-items: center;
-  height: 24px;
-  gap: 6px;
-  padding: 0 10px 0 26px;
+  column-gap: 8px;
+  padding: 2px 10px 2px 26px;
   cursor: pointer;
 }
 
@@ -188,7 +189,6 @@
 }
 
 .commit-row__dot {
-  flex: none;
   box-sizing: border-box;
   width: 8px;
   height: 8px;
@@ -197,8 +197,29 @@
   background: var(--fg-muted);
 }
 
+.commit-row__dot--branch {
+  border-color: var(--commit-branch);
+  background: var(--commit-branch);
+}
+
 .commit-row__dot--unpushed {
   background: transparent;
+}
+
+.commit-row__line,
+.commit-row__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.commit-row__meta {
+  grid-column: 2;
+  font-size: var(--text-2xs);
+  color: var(--fg-muted);
+  white-space: nowrap;
 }
 
 .commit-row__subject {
@@ -210,24 +231,50 @@
   white-space: nowrap;
 }
 
-.commit-row__tag {
-  flex: none;
-  padding: 0 4px;
-  border-radius: var(--radius-sm);
-  background: var(--fill-selected);
-  color: var(--fg);
-  font-size: var(--text-2xs);
-  white-space: nowrap;
+.commit-row--inherited .commit-row__subject {
+  color: var(--fg-muted);
 }
 
-.commit-row__author {
-  flex: 1 1 0;
-  min-width: 0;
+.commit-row__tag {
+  flex: none;
+  max-width: 50%;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
   font-size: var(--text-2xs);
-  color: var(--fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.commit-row__tag--upstream {
+  background: var(--ref-upstream-bg);
+  color: var(--ref-upstream);
+}
+
+.commit-row__tag--base {
+  background: var(--ref-base-bg);
+  color: var(--ref-base);
+}
+
+.commit-row__tag--tag {
+  background: var(--ref-tag-bg);
+  color: var(--ref-tag);
+}
+
+.commit-row__author {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.commit-row__time,
+.commit-row__hash {
+  flex: none;
+}
+
+.commit-row__hash {
+  font-family: var(--font-mono);
 }
 
 .commit-history__more {

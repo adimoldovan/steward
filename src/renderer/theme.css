@@ -54,6 +54,15 @@
   --hue-green: #5fb37f;
   --hue-purple: #c678dd;
 
+  /* The commit list's ref pills and the dot of a commit only this branch holds. */
+  --ref-upstream: var(--hue-green);
+  --ref-upstream-bg: color-mix(in oklab, var(--hue-green) 20%, transparent);
+  --ref-base: var(--hue-blue);
+  --ref-base-bg: color-mix(in oklab, var(--hue-blue) 20%, transparent);
+  --ref-tag: var(--hue-yellow);
+  --ref-tag-bg: color-mix(in oklab, var(--hue-yellow) 20%, transparent);
+  --commit-branch: var(--hue-purple);
+
   /* Selected text, in the terminal and the editor alike. Eight-digit hex rather than a `color-mix`
      on the accent, because xterm and Monaco parse this value themselves and understand only a
      literal colour — the same reason the sixteen ANSI slots below are spelled out. */
