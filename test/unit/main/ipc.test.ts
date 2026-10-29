@@ -780,8 +780,8 @@ describe('a change under a repo’s .git', () => {
     await vi.waitFor(() => expect(sentEvents.filter((sent) => sent.channel === 'files:changed')).toHaveLength(2))
 
     expect(sentEvents.filter((sent) => sent.channel === 'files:changed').map((sent) => sent.args)).toEqual([
-      ['repo', { paths: [], treeChanged: false, statusChanged: true }],
-      ['wt', { paths: [], treeChanged: false, statusChanged: true }],
+      ['repo', { paths: [], treeChanged: false, statusChanged: true, refsChanged: true }],
+      ['wt', { paths: [], treeChanged: false, statusChanged: true, refsChanged: true }],
     ])
   })
 })

@@ -8,6 +8,7 @@ import {
   affectsStatus,
   affectsTree,
   batchSignal,
+  movesRef,
   FileWatchers,
   isConflict,
   isContained,
@@ -507,6 +508,17 @@ describe('affectsTree', () => {
   })
 })
 
+describe('movesRef', () => {
+  it.each(['.git/HEAD', '.git/packed-refs', '.git/config', '.git/refs/heads/main', '.git/refs/remotes/origin/main', '.git/refs/tags/v1', '.git/worktrees/wt/HEAD'])(
+    'is true for %s',
+    (path) => expect(movesRef(path)).toBe(true),
+  )
+
+  it.each(['.git/index', '.git/modules/dep/config', 'HEAD', 'src/refs/a.ts', 'docs/packed-refs'])('is false for %s', (path) =>
+    expect(movesRef(path)).toBe(false),
+  )
+})
+
 describe('batchSignal', () => {
   const root = '/work/project'
 
@@ -515,6 +527,7 @@ describe('batchSignal', () => {
       paths: ['/work/project/src/a.ts', '/work/project/b.txt'],
       treeChanged: true,
       statusChanged: true,
+      refsChanged: false,
     })
   })
 
@@ -523,6 +536,7 @@ describe('batchSignal', () => {
       paths: ['/work/project/.git/index'],
       treeChanged: false,
       statusChanged: true,
+      refsChanged: false,
     })
   })
 
@@ -538,6 +552,7 @@ describe('batchSignal', () => {
       paths: ['/work/project/project'],
       treeChanged: true,
       statusChanged: true,
+      refsChanged: false,
     })
   })
 
@@ -546,6 +561,7 @@ describe('batchSignal', () => {
       paths: ['/work/project/visible.txt'],
       treeChanged: true,
       statusChanged: true,
+      refsChanged: false,
     })
   })
 
@@ -554,7 +570,14 @@ describe('batchSignal', () => {
       paths: ['/work/project/.git/HEAD'],
       treeChanged: false,
       statusChanged: true,
+      refsChanged: true,
     })
+  })
+
+  it('reports every status change as a possible ref change when the root holds no .git directory', () => {
+    expect(batchSignal(root, ['src/a.ts'], false)?.refsChanged).toBe(true)
+    expect(batchSignal(root, ['node_modules/x.js'], false)?.refsChanged).toBe(false)
+    expect(batchSignal(root, ['src/a.ts'])?.refsChanged).toBe(false)
   })
 
   it('reports no status change for a batch that only touches what the browser hides', () => {
@@ -562,6 +585,7 @@ describe('batchSignal', () => {
       paths: ['/work/project/node_modules/pkg/index.js', '/work/project/sub/.venv/lib/x.py'],
       treeChanged: false,
       statusChanged: false,
+      refsChanged: false,
     })
   })
 
@@ -570,13 +594,13 @@ describe('batchSignal', () => {
   })
 
   it('gives up the path set for an unknown filename, because it can no longer be trusted', () => {
-    expect(batchSignal(root, [null])).toEqual({ paths: null, treeChanged: true, statusChanged: true })
-    expect(batchSignal(root, ['a.txt', null])).toEqual({ paths: null, treeChanged: true, statusChanged: true })
+    expect(batchSignal(root, [null])).toEqual({ paths: null, treeChanged: true, statusChanged: true, refsChanged: true })
+    expect(batchSignal(root, ['a.txt', null])).toEqual({ paths: null, treeChanged: true, statusChanged: true, refsChanged: true })
   })
 
   it('calls the tree changed for an unknown filename even beside nothing but ignored paths', () => {
     // Failing safe: one wasted re-list beats a browser showing a tree that is gone.
-    expect(batchSignal(root, ['.git/index', null])).toEqual({ paths: null, treeChanged: true, statusChanged: true })
+    expect(batchSignal(root, ['.git/index', null])).toEqual({ paths: null, treeChanged: true, statusChanged: true, refsChanged: true })
   })
 
   it('reports nothing for an empty batch', () => {
@@ -659,12 +683,26 @@ describe('FileWatchers lifetime', () => {
     expect(watchers.isWatching('w1')).toBe(false)
   })
 
+  it.each([
+    { gitDir: true, elsewhere: false, refsChanged: false },
+    { gitDir: false, elsewhere: false, refsChanged: true },
+    { gitDir: false, elsewhere: true, refsChanged: false },
+  ])('reports a saved file as a ref change only when nothing watches the refs (%o)', async ({ gitDir, elsewhere, refsChanged }) => {
+    await (gitDir ? mkdir(join(root, '.git')) : writeFile(join(root, '.git'), 'gitdir: /elsewhere\n'))
+    await watchers.start('w1', root, elsewhere)
+    started[0]!.emit('change', 'change', 'src/a.ts')
+    await until(() => signals.length > 0)
+
+    expect(signals[0]?.signal.statusChanged).toBe(true)
+    expect(signals[0]?.signal.refsChanged).toBe(refsChanged)
+  })
+
   it('passes an unknown filename through as one', async () => {
     await watchers.start('w1', root)
     started[0]!.emit('change', 'rename', null)
     await until(() => signals.length > 0)
 
-    expect(signals).toEqual([{ workspaceID: 'w1', signal: { paths: null, treeChanged: true, statusChanged: true } }])
+    expect(signals).toEqual([{ workspaceID: 'w1', signal: { paths: null, treeChanged: true, statusChanged: true, refsChanged: true } }])
   })
 })
 

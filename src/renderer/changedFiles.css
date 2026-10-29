@@ -290,3 +290,18 @@
 .commit-history__more:hover {
   background: var(--fill-hover);
 }
+
+.changed-files-branch__refresh {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.changed-files-branch__refresh:hover {
+  color: var(--fg);
+}

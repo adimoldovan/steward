@@ -592,11 +592,11 @@ describe('WorktreeBranchWatcher .git change wiring', () => {
     expect(seen).toEqual(['repo'])
   })
 
-  it('tells repo-change listeners about a fetch, without re-reading any branch', async () => {
+  it.each(['refs/remotes/origin/main', 'refs/tags/v1', 'config'])('tells repo-change listeners about %s, without re-reading any branch', async (path) => {
     await warm()
     const seen: string[] = []
     watcher.onRepoChange((id) => seen.push(id))
-    started[0]!.emit('change', 'change', 'refs/remotes/origin/main')
+    started[0]!.emit('change', 'change', path)
     await vi.advanceTimersByTimeAsync(200)
 
     expect(seen).toEqual(['repo'])

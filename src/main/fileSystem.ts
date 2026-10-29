@@ -336,24 +336,43 @@ export function affectsStatus(root: string, relativePath: string): boolean {
 }
 
 /**
+ * Whether one reported path could change what the commit history reads: a ref, `HEAD`,
+ * `packed-refs`, or the repository's `config`, which holds each branch's upstream.
+ */
+export function movesRef(relativePath: string): boolean {
+  const components = relativePath.split('/')
+  const index = components.indexOf('.git')
+  if (index < 0) return false
+  const below = components.slice(index + 1)
+  const base = below.at(-1)
+  return base === 'HEAD' || base === 'packed-refs' || below.includes('refs') || below.join('/') === 'config'
+}
+
+/**
  * The whole batch-to-signal decision, pure so it can be tested without a clock. `null` means the
  * batch is nothing but object-store churn and earns no signal at all.
+ *
+ * `refsVisible` is whether the root holds its repository's `.git` directory. When it does not — a
+ * workspace in a repo's subfolder, or one whose `.git` is a file — a ref moves outside the watch,
+ * so every status change is reported as a possible ref change too.
  *
  * An unknown filename — node's docs allow one, and it is the only thing FSEvents' bare-root report
  * becomes here — poisons the whole batch: the path set cannot be trusted, and the tree is assumed
  * changed. Failing safe costs one `readdir` per expanded folder; failing unsafe leaves the browser
  * showing a tree that no longer exists until something else happens to fire.
  */
-export function batchSignal(root: string, batch: readonly (string | null)[]): WatchSignal | null {
+export function batchSignal(root: string, batch: readonly (string | null)[], refsVisible = true): WatchSignal | null {
   const surviving = batch.filter((path) => path === null || !isHighChurnGitInternal(path))
   if (surviving.length === 0) return null
-  if (surviving.includes(null)) return { paths: null, treeChanged: true, statusChanged: true }
+  if (surviving.includes(null)) return { paths: null, treeChanged: true, statusChanged: true, refsChanged: true }
 
   const known = surviving.filter((path): path is string => path !== null)
+  const statusChanged = known.some((path) => affectsStatus(root, path))
   return {
     paths: [...new Set(known.map((path) => join(root, path)))],
     treeChanged: known.some((path) => affectsTree(root, path)),
-    statusChanged: known.some((path) => affectsStatus(root, path)),
+    statusChanged,
+    refsChanged: refsVisible ? known.some(movesRef) : statusChanged,
   }
 }
 
@@ -369,6 +388,7 @@ export type StartWatch = (root: string) => WatchHandle
 interface Watch {
   readonly watcher: WatchHandle
   readonly root: string
+  readonly refsVisible: boolean
   pending: (string | null)[]
   timer: NodeJS.Timeout | null
 }
@@ -400,10 +420,23 @@ export class FileWatchers {
    * recorded before that settles and re-checked after, so a `stop` arriving in between wins: without
    * it a workspace closed during the lookup would leave a recursive watch over its whole tree that
    * nothing ever stops, still broadcasting at a renderer that has moved on.
+   *
+   * `refsWatchedElsewhere` is for a workspace whose refs another watcher already reports — a git
+   * worktree's live in its parent's `.git` — so a root without a `.git` directory need not treat
+   * every status change as a ref change. It is read once, here: if that other watch fails later,
+   * the commit history goes stale until the pane's Refresh button or a workspace switch.
    */
-  async start(workspaceID: string, root: string | Promise<string | null>): Promise<void> {
+  async start(
+    workspaceID: string,
+    root: string | Promise<string | null>,
+    refsWatchedElsewhere: boolean | Promise<boolean> = false,
+  ): Promise<void> {
     this.wanted.add(workspaceID)
     const resolved = await root
+    if (this.watches.has(workspaceID)) return
+    const refsVisible =
+      resolved !== null &&
+      ((await refsWatchedElsewhere) || (await stat(join(resolved, '.git')).then((s) => s.isDirectory(), () => false)))
     if (!this.wanted.has(workspaceID) || this.watches.has(workspaceID)) return
     if (resolved === null) {
       this.wanted.delete(workspaceID)
@@ -417,7 +450,7 @@ export class FileWatchers {
       this.wanted.delete(workspaceID)
       return
     }
-    const entry: Watch = { watcher, root: resolved, pending: [], timer: null }
+    const entry: Watch = { watcher, root: resolved, refsVisible, pending: [], timer: null }
     this.watches.set(workspaceID, entry)
     watcher.on('change', (_type, filename) => {
       entry.pending.push(typeof filename === 'string' ? filename : null)
@@ -446,7 +479,7 @@ export class FileWatchers {
     entry.timer = null
     const batch = entry.pending
     entry.pending = []
-    const signal = batchSignal(entry.root, batch)
+    const signal = batchSignal(entry.root, batch, entry.refsVisible)
     if (signal !== null) this.emit(workspaceID, signal)
   }
 }

@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
 import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename } from 'node:path'
+import { basename, join } from 'node:path'
 import { toReferenceDate } from '../shared/configFile.ts'
 import { notARepositoryStatus } from '../shared/gitStatus.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
@@ -13,7 +13,7 @@ import { confirmRemoveWorkspace } from './confirmRemoveWorkspace.ts'
 import { FILE_TREE_MENU_ITEM_ID, SIDEBAR_MENU_ITEM_ID } from './menu.ts'
 import type { MenuChannel } from '../shared/menu.ts'
 import type { MutateOutcome } from '../shared/workspaceMutate.ts'
-import { expandTilde, type Workspace } from '../shared/workspace.ts'
+import { expandTilde, isLiveGitWorktree, type Workspace } from '../shared/workspace.ts'
 import {
   evictWorktreeState,
   mutateWorkspacesDetailed,
@@ -297,7 +297,7 @@ export function registerHandlers(
       if (!result.ok) return
       for (const workspace of result.workspaces) {
         if (workspace.id !== parentID && workspace.parentID !== parentID) continue
-        broadcast('files:changed', workspace.id, { paths: [], treeChanged: false, statusChanged: true })
+        broadcast('files:changed', workspace.id, { paths: [], treeChanged: false, statusChanged: true, refsChanged: true })
       }
     })
   })
@@ -612,7 +612,23 @@ export function registerHandlers(
   // The root is still resolving when this returns; `start` re-checks the intent once it has, so an
   // `unwatch` in the same tick wins.
   ipcMain.on('files:watch', (_event, workspaceID: unknown) => {
-    if (typeof workspaceID === 'string') void watchers.start(workspaceID, workspaceRoot(workspaceID))
+    if (typeof workspaceID !== 'string') return
+    const workspaces = readWorkspaces().then((result) => (result.ok ? result.workspaces : []))
+    const workspace = workspaces.then((all) => all.find((candidate) => candidate.id === workspaceID))
+    // A live git worktree's refs are reported by `branchWatcher`'s watch over its parent's `.git`,
+    // which watches no other kind of workspace, and sees refs only when that `.git` is a directory.
+    const refsWatchedElsewhere = workspaces.then(async (all) => {
+      const found = all.find((candidate) => candidate.id === workspaceID)
+      if (found === undefined || !isLiveGitWorktree(found)) return false
+      const parent = all.find((candidate) => candidate.id === found.parentID)
+      if (parent === undefined) return false
+      return stat(join(expandTilde(parent.path, homedir()), '.git')).then((s) => s.isDirectory(), () => false)
+    })
+    void watchers.start(
+      workspaceID,
+      workspace.then((found) => (found === undefined ? null : expandTilde(found.path, homedir()))),
+      refsWatchedElsewhere,
+    )
   })
   ipcMain.on('files:unwatch', (_event, workspaceID: unknown) => {
     if (typeof workspaceID === 'string') watchers.stop(workspaceID)

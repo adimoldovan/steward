@@ -572,7 +572,7 @@ describe('external reload', () => {
     const store = await loaded()
     disk.set('/root/a.txt', 'rewritten by an agent')
 
-    store.reconcile({ paths: ['/root/a.txt'], treeChanged: false, statusChanged: true })
+    store.reconcile({ paths: ['/root/a.txt'], treeChanged: false, statusChanged: true, refsChanged: false })
     await tick()
 
     expect(store.get('/root/a.txt')?.text).toBe('rewritten by an agent')
@@ -587,11 +587,11 @@ describe('external reload', () => {
     const store = await loaded()
     disk.set('/root/a.txt', 'changed')
 
-    store.reconcile({ paths: ['/root/b.txt'], treeChanged: true, statusChanged: true })
+    store.reconcile({ paths: ['/root/b.txt'], treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
     expect(store.get('/root/a.txt')?.text).toBe('one\ntwo')
 
-    store.reconcile({ paths: ['/root'], treeChanged: true, statusChanged: true })
+    store.reconcile({ paths: ['/root'], treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
     expect(store.get('/root/a.txt')?.text).toBe('changed')
     store.dispose()
@@ -601,7 +601,7 @@ describe('external reload', () => {
     const store = await loaded()
     disk.set('/root/a.txt', 'changed')
 
-    store.reconcile({ paths: null, treeChanged: false, statusChanged: true })
+    store.reconcile({ paths: null, treeChanged: false, statusChanged: true, refsChanged: false })
     await tick()
 
     expect(store.get('/root/a.txt')?.text).toBe('changed')
@@ -614,7 +614,7 @@ describe('external reload', () => {
     disk.set('/root/a.txt', 'changed on disk')
     const readsBefore = disk.reads.length
 
-    store.reconcile({ paths: ['/root/a.txt'], treeChanged: false, statusChanged: true })
+    store.reconcile({ paths: ['/root/a.txt'], treeChanged: false, statusChanged: true, refsChanged: false })
     await tick()
 
     expect(disk.reads.length).toBe(readsBefore)
@@ -628,7 +628,7 @@ describe('external reload', () => {
     disk.set('/root/a.txt', 'changed on disk')
     disk.holdReads = true
 
-    store.reconcile({ paths: ['/root/a.txt'], treeChanged: false, statusChanged: true })
+    store.reconcile({ paths: ['/root/a.txt'], treeChanged: false, statusChanged: true, refsChanged: false })
     await tick()
     bufferAt('/root/a.txt').type('!')
     disk.releaseReads()
@@ -646,7 +646,7 @@ describe('external reload', () => {
     const changed: string[] = []
     store.onChange((document) => changed.push(document.path))
 
-    store.reconcile({ paths: ['/root'], treeChanged: true, statusChanged: true })
+    store.reconcile({ paths: ['/root'], treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
 
     expect(disk.reads).toEqual(['/root/a.txt', '/root/a.txt'])
@@ -659,7 +659,7 @@ describe('external reload', () => {
     const store = await loaded()
     disk.remove('/root/a.txt')
 
-    store.reconcile({ paths: ['/root/a.txt'], treeChanged: true, statusChanged: true })
+    store.reconcile({ paths: ['/root/a.txt'], treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
 
     expect(store.get('/root/a.txt')?.text).toBe('one\ntwo')
@@ -670,7 +670,7 @@ describe('external reload', () => {
   it('does not let a read that a save overtook write the pre-save text back', async () => {
     const store = await loaded()
     disk.holdReads = true
-    store.reconcile({ paths: ['/root/a.txt'], treeChanged: false, statusChanged: true })
+    store.reconcile({ paths: ['/root/a.txt'], treeChanged: false, statusChanged: true, refsChanged: false })
     await tick()
 
     bufferAt('/root/a.txt').type('!')
@@ -706,7 +706,7 @@ describe('external reload', () => {
     disk.set('/root/a.txt', 'changed')
     const readsBefore = disk.reads.length
 
-    store.reconcile({ paths: null, treeChanged: false, statusChanged: true })
+    store.reconcile({ paths: null, treeChanged: false, statusChanged: true, refsChanged: false })
     await tick()
 
     expect(disk.reads.length).toBe(readsBefore)

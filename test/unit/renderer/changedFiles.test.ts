@@ -56,7 +56,7 @@ function file(overrides: Partial<GitFileStatus> = {}): GitFileStatus {
 
 let changedHandlers: Set<(workspaceID: string, signal: WatchSignal) => void>
 
-function fireChanged(workspaceID: string, signal: WatchSignal = { paths: null, treeChanged: false, statusChanged: true }): void {
+function fireChanged(workspaceID: string, signal: WatchSignal = { paths: null, treeChanged: false, statusChanged: true, refsChanged: true }): void {
   for (const handler of [...changedHandlers]) handler(workspaceID, signal)
 }
 
@@ -314,7 +314,7 @@ describe('the four states', () => {
     view.dispose()
   })
 
-  it('reads the log again with the same limit when status changes', async () => {
+  it('reads the log again with the same limit when a ref moves, and not for a change that moves none', async () => {
     const stubs = makeStubs(() => Promise.resolve(status()))
     stubs.logLimits = []
     vi.stubGlobal('stewardx', stubApi(stubs))
@@ -323,9 +323,109 @@ describe('the four states', () => {
     await tick()
     expect(stubs.logLimits).toEqual([50])
 
+    fireChanged('a', { paths: ['/root/src/a.ts'], treeChanged: false, statusChanged: true, refsChanged: false })
+    await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 50))
+    expect(stubs.calls).toEqual(['a', 'a'])
+    expect(stubs.logLimits).toEqual([50])
+
     fireChanged('a')
     await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 50))
     expect(stubs.logLimits).toEqual([50, 50])
+
+    view.dispose()
+  })
+
+  it('reads status and the log for a ref move that reports no status change', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status()))
+    stubs.logLimits = []
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    fireChanged('a', { paths: [], treeChanged: false, statusChanged: false, refsChanged: true })
+    await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 50))
+    expect(stubs.calls).toEqual(['a', 'a'])
+    expect(stubs.logLimits).toEqual([50, 50])
+
+    view.dispose()
+  })
+
+  it('keeps a ref move from a burst whose last signal moved none', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status()))
+    stubs.logLimits = []
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    fireChanged('a')
+    fireChanged('a', { paths: ['/root/src/a.ts'], treeChanged: false, statusChanged: true, refsChanged: false })
+    await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 50))
+    expect(stubs.logLimits).toEqual([50, 50])
+
+    view.dispose()
+  })
+
+  it('re-reads status and the log from the branch header refresh button', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status({ branch: { type: 'named', name: 'main' } })))
+    stubs.logLimits = []
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace({ id: 'a' }))
+    await tick()
+
+    view.el.querySelector<HTMLButtonElement>('.changed-files-branch button[aria-label="Refresh"]')!.click()
+    await tick()
+    expect(stubs.calls).toEqual(['a', 'a'])
+    expect(stubs.logLimits).toEqual([50, 50])
+
+    view.dispose()
+  })
+
+  it('reads the log again after a fetch lands', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status({ branch: { type: 'named', name: 'main' } })))
+    stubs.logLimits = []
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace({ id: 'a' }))
+    await tick()
+
+    openBranchMenu(view)
+    clickMenuItem('Fetch')
+    await tick()
+    expect(stubs.logLimits).toEqual([50, 50])
+
+    view.dispose()
+  })
+
+  it('keeps keyboard focus on the refresh button across the redraw it starts', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status({ branch: { type: 'named', name: 'main' } })))
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
+    document.body.append(view.el)
+    view.show(workspace({ id: 'a' }))
+    await tick()
+
+    const before = view.el.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!
+    before.focus()
+    before.click()
+    await tick()
+    const after = view.el.querySelector('button[aria-label="Refresh"]')
+    expect(after).not.toBe(before)
+    expect(document.activeElement).toBe(after)
+
+    view.dispose()
+  })
+
+  it('shows no refresh button when there is no branch header', async () => {
+    const stubs = makeStubs(() => Promise.resolve(status()))
+    vi.stubGlobal('stewardx', stubApi(stubs))
+    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
+    view.show(workspace())
+    await tick()
+
+    expect(view.el.querySelector('button[aria-label="Refresh"]')).toBeNull()
 
     view.dispose()
   })
@@ -1114,11 +1214,11 @@ describe('refresh', () => {
     view.show(workspace({ id: 'a' }))
     await vi.advanceTimersByTimeAsync(0)
 
-    fireChanged('a', { paths: ['/root/node_modules/x.js'], treeChanged: false, statusChanged: false })
+    fireChanged('a', { paths: ['/root/node_modules/x.js'], treeChanged: false, statusChanged: false, refsChanged: false })
     await vi.advanceTimersByTimeAsync(150)
     expect(stubs.calls).toEqual(['a'])
 
-    fireChanged('a', { paths: ['/root/src/a.ts'], treeChanged: false, statusChanged: true })
+    fireChanged('a', { paths: ['/root/src/a.ts'], treeChanged: false, statusChanged: true, refsChanged: false })
     await vi.advanceTimersByTimeAsync(150)
     expect(stubs.calls).toEqual(['a', 'a'])
 

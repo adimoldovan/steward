@@ -352,7 +352,7 @@ describe('FileTreeView row rendering', () => {
     expect(view.el.querySelector('.file-row')).toBeNull()
 
     tree['/root'] = [{ path: '/root/a.txt', name: 'a.txt', isDirectory: false }]
-    fireChanged('a', { paths: null, treeChanged: true, statusChanged: true })
+    fireChanged('a', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
 
     expect(view.el.querySelector('.file-tree-message')).toBeNull()
@@ -460,7 +460,7 @@ describe('FileTreeView reveal', () => {
     expect(scrolled).toEqual([row])
 
     // A later render must not scroll the reader back to it.
-    fireChanged('a', { paths: null, treeChanged: true, statusChanged: true })
+    fireChanged('a', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
     expect(rowFor(view, '/root/src/lib/deep.ts')?.classList.contains('file-row--selected')).toBe(true)
     expect(scrolled).toHaveLength(1)
@@ -483,7 +483,7 @@ describe('FileTreeView reveal', () => {
     expect(scrollIntoView).not.toHaveBeenCalled()
 
     tree['/root/src/lib'] = [{ path: '/root/src/lib/deep.ts', name: 'deep.ts', isDirectory: false }]
-    fireChanged('a', { paths: null, treeChanged: true, statusChanged: true })
+    fireChanged('a', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
     expect(rowFor(view, '/root/src/lib/deep.ts')).not.toBeNull()
     expect(scrollIntoView).not.toHaveBeenCalled()
@@ -504,7 +504,7 @@ describe('FileTreeView reveal', () => {
     await tick()
     expect(moveCalls).toEqual([['a', '/root/a.txt', '/root/src']])
     // The fixture still lists the old path, so a stale selection would light that row up again.
-    fireChanged('a', { paths: null, treeChanged: true, statusChanged: true })
+    fireChanged('a', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
     expect(view.el.querySelector('.file-row--selected')).toBeNull()
     view.dispose()
@@ -797,7 +797,7 @@ describe('FileTreeView tree-change signal', () => {
     if (srcEntries !== undefined && srcEntries !== 'unavailable') {
       srcEntries.push({ path: '/root/src/new.ts', name: 'new.ts', isDirectory: false })
     }
-    fireChanged('w1', { paths: null, treeChanged: true, statusChanged: true })
+    fireChanged('w1', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
 
     expect(rowFor(view, '/root/src')!.querySelector('.codicon-chevron-down')).not.toBeNull()
@@ -817,8 +817,8 @@ describe('FileTreeView tree-change signal', () => {
       ...(tree['/root'] as DirectoryEntry[]),
       { path: '/root/new.txt', name: 'new.txt', isDirectory: false },
     ]
-    fireChanged('other-workspace', { paths: null, treeChanged: true, statusChanged: true })
-    fireChanged('w1', { paths: ['/root/a.txt'], treeChanged: false, statusChanged: true })
+    fireChanged('other-workspace', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
+    fireChanged('w1', { paths: ['/root/a.txt'], treeChanged: false, statusChanged: true, refsChanged: false })
     await tick()
 
     expect(rowFor(view, '/root/new.txt')).toBeNull()
@@ -851,7 +851,7 @@ describe('FileTreeView tree-change signal', () => {
     settle('/root', 0, dirs)
     await tick() // peeks both directories: the stale loads
 
-    fireChanged('w1', { paths: null, treeChanged: true, statusChanged: true }) // clears the cache and the pending set
+    fireChanged('w1', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false }) // clears the cache and the pending set
     settle('/root', 1, dirs)
     await tick() // peeks both again: the fresh loads, which now own both pending slots
 
@@ -876,7 +876,7 @@ describe('FileTreeView tree-change signal', () => {
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' })) // starts the stale root load
 
-    fireChanged('w1', { paths: null, treeChanged: true, statusChanged: true }) // starts the fresh root load
+    fireChanged('w1', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false }) // starts the fresh root load
     expect(resolvers).toHaveLength(2)
 
     // The fresh load (from the tree-change signal) settles first, as a real listing plausibly
@@ -996,7 +996,7 @@ describe('FileTreeView create', () => {
     await tick()
 
     // A tree-change signal lands while the create is still awaiting its bridge result.
-    fireChanged('w1', { paths: null, treeChanged: true, statusChanged: true })
+    fireChanged('w1', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
 
     resolveCreate?.({ kind: 'created', path: '/root/new.txt' })

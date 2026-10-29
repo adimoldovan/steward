@@ -51,4 +51,6 @@ export interface WatchSignal {
   readonly treeChanged: boolean
   /** Whether `git status` could read differently, which a batch under only `node_modules` and the like cannot. */
   readonly statusChanged: boolean
+  /** Whether the commit history could read differently: a ref, `HEAD` or an upstream may have moved. */
+  readonly refsChanged: boolean
 }

@@ -99,7 +99,8 @@ function discardConfirmAlert(
 /**
  * The changed-files pane below the file tree: a Staged and an Unstaged section, each shown only
  * when non-empty, then the Commits section (`CommitHistory`), all independently collapsible with the count in the header text, refreshed on
- * `files:changed` — debounced 150ms after the first, undebounced read for a workspace. Leaves an empty slot at the top for the branch header.
+ * `files:changed` — debounced 150ms after the first, undebounced read for a workspace. The Commits section reloads only when
+ * the signal says a ref moved, since a saved file cannot change it. The branch header's refresh button re-reads both.
  *
  * Also the write side: stage/unstage run on click, discard confirms first. Every
  * write is serialised on the main process's single `gitQueue`; this view's own job after a write
@@ -122,6 +123,8 @@ export class ChangedFilesView implements View {
    */
   private readSeq = 0
   private debounceTimer: ReturnType<typeof setTimeout> | null = null
+  /** A ref moved since the last read, so the next one reloads the commit history too. */
+  private historyStale = false
   private readonly collapsed = new Set<DiffSide>()
   private readonly history: CommitHistory
   private readonly disposers: Array<() => void> = []
@@ -169,6 +172,7 @@ export class ChangedFilesView implements View {
     this.loaded = false
     this.result = null
     this.readSeq += 1
+    this.historyStale = false
     this.history.show(id)
     // A fetch/pull/push in flight for the workspace switched away from must not carry its spinner
     // and disabled menu onto the one switched into — `gitQueue` is app-wide, so the new workspace's
@@ -189,7 +193,8 @@ export class ChangedFilesView implements View {
   }
 
   private readonly onFilesChanged = (workspaceID: string, signal: WatchSignal): void => {
-    if (workspaceID !== this.workspaceID || !signal.statusChanged) return
+    if (workspaceID !== this.workspaceID || !(signal.statusChanged || signal.refsChanged)) return
+    if (signal.refsChanged) this.historyStale = true
     this.scheduleRead()
   }
 
@@ -217,7 +222,10 @@ export class ChangedFilesView implements View {
   private startRead(id: string): void {
     this.readSeq += 1
     const seq = this.readSeq
-    if (this.loaded) this.history.reload()
+    if (this.historyStale) {
+      this.historyStale = false
+      this.history.reload()
+    }
     window.stewardx.git
       .status(id)
       .then((result) => {
@@ -250,7 +258,7 @@ export class ChangedFilesView implements View {
   }
 
   private focusable(): HTMLElement[] {
-    return [...this.contentEl.querySelectorAll<HTMLElement>('[data-focus]')]
+    return [...this.el.querySelectorAll<HTMLElement>('[data-focus]')]
   }
 
   private renderContent(): void {
@@ -325,6 +333,18 @@ export class ChangedFilesView implements View {
               'aria-label': 'Working',
             })
           : this.branchBadges(result.aheadCount, result.behindCount),
+        h(
+          'button',
+          {
+            class: 'changed-files-branch__refresh',
+            type: 'button',
+            'data-focus': 'branch:refresh',
+            title: 'Refresh',
+            'aria-label': 'Refresh',
+            onClick: () => this.refresh(),
+          },
+          h('i', { class: 'codicon codicon-refresh' }),
+        ),
       ),
     )
   }
@@ -398,7 +418,17 @@ export class ChangedFilesView implements View {
     }
     this.render()
     // Explicit refresh, same reasoning as `afterWrite`: picks up the fresh ahead/behind counts too.
-    if (id === this.workspaceID) this.startRead(id)
+    if (id !== this.workspaceID) return
+    this.historyStale = true
+    this.startRead(id)
+  }
+
+  private refresh(): void {
+    const id = this.workspaceID
+    if (id === null) return
+    this.cancelDebounce()
+    this.historyStale = true
+    this.startRead(id)
   }
 
   private message(title: string): HTMLElement {
