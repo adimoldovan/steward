@@ -36,6 +36,12 @@ function terminalTheme(): NonNullable<ConstructorParameters<typeof Terminal>[0]>
 const EXIT_NOTICE = '\r\n[process exited — press ⏎ to restart]\r\n'
 /** ESC then CR. */
 const SHIFT_RETURN = '\x1b\r'
+/**
+ * How long a replayed pane stays one row short. Node reads the size when its loop gets to the
+ * signal, not when the signal lands, so a restore it has not read yet makes both resizes invisible.
+ * A guess: a Claude Code loop busy for longer misses the repaint.
+ */
+const REPAINT_SHRINK_MS = 100
 
 /** One xterm view over one pty. The pty outlives it: this is the half that gets thrown away. */
 export class TerminalPaneView implements View {
@@ -45,9 +51,11 @@ export class TerminalPaneView implements View {
   private readonly observer: ResizeObserver
   private readonly disposers: Array<() => void> = []
   private frame: number | null = null
+  private repaintTimer: ReturnType<typeof setTimeout> | null = null
   private exited = false
   private restarting = false
   private replaying = 0
+  private repaintOnFit = false
   private disposed = false
 
   constructor(
@@ -151,6 +159,7 @@ export class TerminalPaneView implements View {
     // affordance has to be reachable from a pty that never existed, not only from one that died.
     if (!snapshot.alive || heldExit) this.markExited()
     // The replayed buffer can leave a full-screen program mid-repaint; SIGWINCH is what redraws it.
+    this.repaintOnFit = snapshot.buffered !== ''
     this.fitNow()
   }
 
@@ -273,7 +282,22 @@ export class TerminalPaneView implements View {
     const { width, height } = this.el.getBoundingClientRect()
     if (width === 0 || height === 0) return
     this.fit.fit()
-    window.stewardx.terminals.resize(this.key, this.term.cols, this.term.rows)
+    // Any other fit inside the shrink would restore the size early; the timer's own fit sends it.
+    if (this.repaintTimer !== null) return
+    const { cols, rows } = this.term
+    // The kernel sends SIGWINCH only when the size changes, and a re-selected pane is usually the
+    // size it was, so a replay is repaired through a size it is not.
+    if (this.repaintOnFit && rows > 1) {
+      this.repaintOnFit = false
+      window.stewardx.terminals.resize(this.key, cols, rows - 1)
+      this.repaintTimer = setTimeout(() => {
+        this.repaintTimer = null
+        if (!this.disposed) this.fitNow()
+      }, REPAINT_SHRINK_MS)
+      return
+    }
+    this.repaintOnFit = false
+    window.stewardx.terminals.resize(this.key, cols, rows)
   }
 
   dispose(): void {
@@ -281,6 +305,7 @@ export class TerminalPaneView implements View {
     // Main-side too, not only the local listener: an unattached key's output is never forwarded.
     window.stewardx.terminals.detach(this.key)
     if (this.frame !== null) cancelAnimationFrame(this.frame)
+    if (this.repaintTimer !== null) clearTimeout(this.repaintTimer)
     this.observer.disconnect()
     for (const dispose of this.disposers) dispose()
     this.disposers.length = 0

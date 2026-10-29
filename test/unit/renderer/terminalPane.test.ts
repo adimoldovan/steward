@@ -20,6 +20,7 @@ function flushWrites(pane: TerminalPaneView): Promise<void> {
 describe('TerminalPaneView', () => {
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.useRealTimers()
   })
 
   it('detaches its key on dispose', () => {
@@ -114,6 +115,55 @@ describe('TerminalPaneView', () => {
     for (const listener of listeners) listener(key, '\u001b[c')
     await flushWrites(pane)
     expect(write.mock.calls.map((call) => call[1])).toEqual(['\u001b[0n', '\u001b[?1;2c'])
+    pane.dispose()
+  })
+
+  /**
+   * The resize after a replay is what makes Claude Code redraw a screen the replay got wrong, but
+   * the kernel sends SIGWINCH only on a change, and a re-selected pane is usually the size it was.
+   * The restore waits, because Node reads the size late and two back-to-back resizes look like none.
+   * The second case is the control: with nothing replayed there is nothing to repair. A fit inside
+   * the shrink, as the ResizeObserver's first one can be, must not restore early, the restore must
+   * send the size the pane has by then rather than the one it had at the shrink, and the fit after
+   * the timer checks the shrink happens once, not on every later fit.
+   */
+  it.each([
+    ['repaints through another size after a replay', 'scrollback\r\n', [23], [23], [23, 30], [23, 30, 30]],
+    ['does not shrink when nothing was replayed', '', [24], [24, 30], [24, 30], [24, 30, 30]],
+  ])('%s', async (_name, buffered, beforeTimer, duringShrink, afterTimer, afterRefit) => {
+    vi.useFakeTimers()
+    const key = sessionKey('a', 'claude')
+    vi.spyOn(Terminal.prototype, 'write').mockImplementation(
+      (_data: string | Uint8Array, done?: () => void) => done?.(),
+    )
+    const resize = vi.fn()
+    Object.defineProperty(window, 'stewardx', {
+      configurable: true,
+      value: {
+        terminals: {
+          detach: vi.fn(),
+          resize,
+          onData: () => () => {},
+          onExit: () => () => {},
+          attach: () => Promise.resolve({ buffered, alive: true }),
+        },
+      },
+    })
+    const rowsSent = (): number[] => resize.mock.calls.map((call) => call[2] as number)
+
+    const pane = new TerminalPaneView(key)
+    vi.spyOn(pane.el, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100))
+    vi.spyOn((pane as unknown as { fit: { fit: () => void } }).fit, 'fit').mockImplementation(() => {})
+    termOf(pane).resize(80, 24)
+    await pane.start()
+    expect(rowsSent()).toEqual(beforeTimer)
+    termOf(pane).resize(80, 30)
+    ;(pane as unknown as { fitNow: () => void }).fitNow()
+    expect(rowsSent()).toEqual(duringShrink)
+    vi.advanceTimersByTime(1000)
+    expect(rowsSent()).toEqual(afterTimer)
+    ;(pane as unknown as { fitNow: () => void }).fitNow()
+    expect(rowsSent()).toEqual(afterRefit)
     pane.dispose()
   })
 
