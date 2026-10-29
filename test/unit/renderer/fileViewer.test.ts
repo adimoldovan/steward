@@ -111,8 +111,6 @@ const cleanStatus: WorkspaceGitStatus = {
   staged: [],
   unstaged: [],
   statusUnreadable: false,
-  committed: [],
-  baseRef: null,
 }
 
 interface Options {
@@ -143,6 +141,7 @@ interface Harness {
   /** Every path the store asked to read — a diff url appearing here means one reached `DocumentStore`. */
   readonly readCalls: string[]
   readonly statusCalls: string[]
+  readonly commitDiffCalls: Array<[string, string, string]>
   readonly diffCalls: Array<{ status: GitFileStatus; side: DiffSide }>
   readonly wordWraps: boolean[]
   readonly closeWindowCalls: { count: number }
@@ -169,6 +168,7 @@ function open(options: Options = {}): Harness {
   const diffWordWraps: boolean[] = []
   const readCalls: string[] = []
   const statusCalls: string[] = []
+  const commitDiffCalls: Array<[string, string, string]> = []
   const diffCalls: Array<{ status: GitFileStatus; side: DiffSide }> = []
   const wordWraps: boolean[] = []
   const closeWindowCalls = { count: 0 }
@@ -323,6 +323,12 @@ function open(options: Options = {}): Harness {
         diffCalls.push({ status, side })
         return options.diff?.(status, side) ?? Promise.resolve({ kind: 'empty' as const })
       },
+      log: () => Promise.resolve({ commits: [], hasMore: false, upstream: null }),
+      commitFiles: () => Promise.resolve(null),
+      commitDiff: (id, commit, path) => {
+        commitDiffCalls.push([id, commit, path])
+        return Promise.resolve({ kind: 'empty' as const })
+      },
       fetch: () => Promise.resolve({ ok: true }),
       pull: () => Promise.resolve({ ok: true }),
       push: () => Promise.resolve({ ok: true }),
@@ -377,6 +383,7 @@ function open(options: Options = {}): Harness {
     readCalls,
     statusCalls,
     diffCalls,
+    commitDiffCalls,
     wordWraps,
     closeWindowCalls,
     revealCalls,
@@ -1359,6 +1366,33 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 const oneUnstaged = () => Promise.resolve(statusWith('unstaged', [entry()]))
 
 describe('FileViewerView diff tabs', () => {
+  it('opens a commit diff as one tab, read through commitDiff with no status read', async () => {
+    const hash = 'a'.repeat(40)
+    const h = open({})
+    h.view.show(workspace())
+    h.view.openCommitDiff(hash, 'a.ts')
+    await tick()
+
+    expect(titles(h.view)).toEqual([`a.ts (${hash.slice(0, 7)})`])
+    expect(h.commitDiffCalls).toEqual([['w1', hash, 'a.ts']])
+    expect(h.diffCalls).toEqual([])
+    expect(h.statusCalls).toEqual([])
+  })
+
+  it('does not re-read a commit diff on a change batch', async () => {
+    vi.useFakeTimers()
+    const hash = 'a'.repeat(40)
+    const h = open({})
+    h.view.show(workspace())
+    h.view.openCommitDiff(hash, 'a.ts')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.commitDiffCalls).toHaveLength(1)
+
+    h.fireChanged('w1', { paths: ['/root/other.ts'], treeChanged: false, statusChanged: true })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(h.commitDiffCalls).toHaveLength(1)
+  })
+
   it('opens a diff as its own tab, titled with the side, without opening a document for it', async () => {
     const h = open({ status: oneUnstaged, diff: () => Promise.resolve(loadedDiff) })
     h.view.show(workspace())
@@ -1371,7 +1405,7 @@ describe('FileViewerView diff tabs', () => {
     expect(h.diffEditors[0]?.shown).toEqual({
       workspaceID: 'w1',
       path: 'src/a.ts',
-      side: 'unstaged',
+      source: 'unstaged',
       original: { title: 'HEAD', text: 'old' },
       modified: { title: 'index', text: 'new' },
     })
@@ -1549,15 +1583,6 @@ describe('FileViewerView diff tabs', () => {
     h.view.openDiff('src/a.ts', 'staged')
     await tick()
     expect(h.diffCalls[0]?.side).toBe('staged')
-  })
-
-  it('looks a committed diff up among the branch’s committed files', async () => {
-    const h = open({ status: () => Promise.resolve({ ...cleanStatus, unstaged: [entry()], committed: [entry({ kind: 'added' })] }) })
-    h.view.show(workspace())
-    h.view.openDiff('src/a.ts', 'committed')
-    await tick()
-    expect(titles(h.view)).toEqual(['a.ts (committed)'])
-    expect(h.diffCalls).toEqual([{ status: entry({ kind: 'added' }), side: 'committed' }])
   })
 
   it('shows the no-changes state, and asks for no diff, once the path leaves that side', async () => {

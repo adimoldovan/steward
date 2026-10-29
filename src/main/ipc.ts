@@ -66,13 +66,16 @@ import { activityKey, activityLog } from './activityLog.ts'
 import type { ActivityEntry } from '../shared/activityLog.ts'
 import { showExternalAppFailure } from './externalAppFailureDialog.ts'
 import { openInITerm, openInVSCode, openWebURL } from './externalApps.ts'
-import { buildDiff } from './gitDiff.ts'
+import { buildCommitDiff, buildDiff } from './gitDiff.ts'
+import { readCommitFiles, readGitLog } from './gitLog.ts'
 import { gitQueue, repositoryRoot } from './git.ts'
 import { readWorkspaceLogos, repoURL } from './githubRemote.ts'
 import { fetchBranch, pullBranch, pushBranch } from './gitNetwork.ts'
 import { readGitStatus, RepositoryRootCache } from './gitStatus.ts'
 import { discard, stage, unstage } from './gitWrite.ts'
 import type { DiffSide, GitDiffResult } from '../shared/gitDiff.ts'
+import { EMPTY_LOG, MAX_COMMIT_LIMIT, isCommitHash } from '../shared/gitLog.ts'
+import type { GitLog } from '../shared/gitLog.ts'
 import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts'
 import { defaultSpawn } from './pty.ts'
 import type { SpawnPty } from './pty.ts'
@@ -147,7 +150,7 @@ function isGitFileStatus(value: unknown): value is GitFileStatus {
 }
 
 function isDiffSide(value: unknown): value is DiffSide {
-  return value === 'staged' || value === 'unstaged' || value === 'committed'
+  return value === 'staged' || value === 'unstaged'
 }
 
 /**
@@ -866,6 +869,34 @@ export function registerHandlers(
       const resolved = await resolveRepoRoot(workspaceID)
       if (resolved === null) return { kind: 'error', message: 'Could not read diff: not a git repository.' }
       return buildDiff(status, side, resolved.repo, resolved.root)
+    },
+  )
+
+  // Read-only like `git:diff`.
+  ipcMain.handle('git:log', async (_event, workspaceID: unknown, limit: unknown): Promise<GitLog> => {
+    if (typeof workspaceID !== 'string' || !Number.isInteger(limit) || (limit as number) < 1 || (limit as number) > MAX_COMMIT_LIMIT) {
+      return EMPTY_LOG
+    }
+    const resolved = await resolveRepoRoot(workspaceID)
+    if (resolved === null) return EMPTY_LOG
+    return readGitLog(resolved.repo, resolved.root, limit as number)
+  })
+  // `commit` reaches an argv, so it must be a full hash, never a ref or something that parses as an option.
+  ipcMain.handle('git:commitFiles', async (_event, workspaceID: unknown, commit: unknown) => {
+    if (typeof workspaceID !== 'string' || !isCommitHash(commit)) return null
+    const resolved = await resolveRepoRoot(workspaceID)
+    if (resolved === null) return null
+    return readCommitFiles(resolved.repo, resolved.root, commit)
+  })
+  ipcMain.handle(
+    'git:commitDiff',
+    async (_event, workspaceID: unknown, commit: unknown, path: unknown): Promise<GitDiffResult> => {
+      if (typeof workspaceID !== 'string' || !isCommitHash(commit) || typeof path !== 'string' || path === '') {
+        return { kind: 'error', message: 'Could not read diff: invalid request.' }
+      }
+      const resolved = await resolveRepoRoot(workspaceID)
+      if (resolved === null) return { kind: 'error', message: 'Could not read diff: not a git repository.' }
+      return buildCommitDiff(commit, path, resolved.repo, resolved.root)
     },
   )
 

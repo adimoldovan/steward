@@ -67,14 +67,6 @@ export interface WorkspaceGitStatus extends GitStatusResult {
    * before treating empty `staged`/`unstaged` as a clean tree — both are empty in this state too.
    */
   readonly statusUnreadable: boolean
-  /**
-   * What this branch has committed since it left `baseRef` (`git diff <baseRef>...HEAD`) — the
-   * files a pull request would show, readable before there is one. Empty when there is no base or
-   * the read failed; a failure here never marks the whole status unreadable.
-   */
-  readonly committed: readonly GitFileStatus[]
-  /** The default branch `committed` is measured against (`origin/main`, say), or `null` when none was found. */
-  readonly baseRef: string | null
 }
 
 /** The result for a workspace that isn't inside any git repository (`GitStatusResult.notARepository`). */
@@ -86,8 +78,6 @@ export const notARepositoryStatus: WorkspaceGitStatus = {
   staged: [],
   unstaged: [],
   statusUnreadable: false,
-  committed: [],
-  baseRef: null,
 }
 
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true })
@@ -343,6 +333,6 @@ export type GitStatusPaneState = 'notARepository' | 'statusUnreadable' | 'empty'
 export function paneState(result: WorkspaceGitStatus): GitStatusPaneState {
   if (result.repositoryRoot === null) return 'notARepository'
   if (result.statusUnreadable) return 'statusUnreadable'
-  if (result.staged.length === 0 && result.unstaged.length === 0 && result.committed.length === 0) return 'empty'
+  if (result.staged.length === 0 && result.unstaged.length === 0) return 'empty'
   return 'populated'
 }

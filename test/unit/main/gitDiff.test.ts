@@ -2,10 +2,24 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { buildDiff } from '../../../src/main/gitDiff.ts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildCommitDiff, buildDiff } from '../../../src/main/gitDiff.ts'
 import { MAX_EDITABLE_BYTES } from '../../../src/shared/fileTree.ts'
 import type { GitFileStatus } from '../../../src/shared/gitStatus.ts'
+
+const runs: Array<{ args: readonly string[]; status: number | null }> = []
+
+vi.mock('../../../src/main/git.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/main/git.ts')>()
+  return {
+    ...actual,
+    runGit: async (...args: Parameters<typeof actual.runGit>) => {
+      const result = await actual.runGit(...args)
+      runs.push({ args: args[0], status: result.status })
+      return result
+    },
+  }
+})
 
 /**
  * Real-temp-repository outcome tests, one per diff case, plus binary/identical/
@@ -314,52 +328,122 @@ describe('buildDiff — cross-cutting cases', () => {
   })
 })
 
-describe('buildDiff — branch', () => {
-  async function onFeatureBranch(): Promise<void> {
-    git(['checkout', '-q', '-b', 'feature'])
-    await write('tracked.txt', 'baseline\ncommitted\n')
-    git(['commit', '-qam', 'feature'])
+describe('buildCommitDiff', () => {
+  function hermetic(args: string[]): string {
+    return execFileSync('/usr/bin/git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], {
+      cwd: repo,
+      encoding: 'utf8',
+    }).trim()
+  }
+  async function commitAll(message: string): Promise<string> {
+    hermetic(['add', '-A'])
+    hermetic(['commit', '-qm', message])
+    return hermetic(['rev-parse', 'HEAD'])
   }
 
-  // The worktree and main both hold content of their own, so reading either in place of the
-  // merge base or `HEAD` reddens this.
-  it('merge base against HEAD, never the worktree or main’s own tip', async () => {
-    await onFeatureBranch()
-    git(['checkout', '-q', 'main'])
-    await write('tracked.txt', 'baseline\nmain moved\n')
-    git(['commit', '-qam', 'main moves on'])
-    git(['checkout', '-q', 'feature'])
-    await write('tracked.txt', 'baseline\ncommitted\nuncommitted\n')
+  beforeEach(async () => {
+    runs.length = 0
+    await rm(repo, { recursive: true, force: true })
+    repo = await mkdtemp(join(tmpdir(), 'stewardx-commitdiff-repo-'))
+    hermetic(['init', '-q', '-b', 'main'])
+  })
 
-    const result = await buildDiff(fileStatus(), 'committed', repo)
-
-    expect(result).toEqual({
+  it('modified: left is the parent text, right the commit text', async () => {
+    await write('a.txt', 'one\n')
+    await commitAll('first')
+    await write('a.txt', 'one\ntwo\n')
+    const sha = await commitAll('second')
+    expect(await buildCommitDiff(sha, 'a.txt', repo)).toEqual({
       kind: 'diff',
-      original: { title: 'merge base with main', text: 'baseline\n' },
-      modified: { title: 'HEAD', text: 'baseline\ncommitted\n' },
+      original: { title: `${sha.slice(0, 7)}^`, text: 'one\n' },
+      modified: { title: sha.slice(0, 7), text: 'one\ntwo\n' },
     })
   })
 
-  it('reads a committed rename from its original path', async () => {
-    git(['checkout', '-q', '-b', 'feature'])
-    git(['mv', 'tracked.txt', 'moved.txt'])
-    await write('moved.txt', 'baseline\nedited\n')
-    git(['commit', '-qam', 'move'])
+  it('added: left is empty', async () => {
+    await write('a.txt', 'one\n')
+    await commitAll('first')
+    await write('b.txt', 'new\n')
+    const sha = await commitAll('add')
+    const result = await buildCommitDiff(sha, 'b.txt', repo)
+    expect(result).toMatchObject({ kind: 'diff', original: { text: '' }, modified: { text: 'new\n' } })
+  })
 
-    const result = await buildDiff(fileStatus({ kind: 'renamed', path: 'moved.txt', originalPath: 'tracked.txt' }), 'committed', repo)
+  it('deleted: right is empty', async () => {
+    await write('a.txt', 'one\n')
+    await write('b.txt', 'gone\n')
+    await commitAll('first')
+    await rm(join(repo, 'b.txt'))
+    const sha = await commitAll('del')
+    const result = await buildCommitDiff(sha, 'b.txt', repo)
+    expect(result).toMatchObject({ kind: 'diff', original: { text: 'gone\n' }, modified: { text: '' } })
+  })
 
-    expect(result).toEqual({
+  it('rename: left text comes from the old path', async () => {
+    await write('old.txt', 'a\nb\nc\nd\n')
+    await commitAll('first')
+    hermetic(['mv', 'old.txt', 'new.txt'])
+    await write('new.txt', 'a\nb\nc\nd\ne\n')
+    const sha = await commitAll('rename')
+    expect(await buildCommitDiff(sha, 'new.txt', repo)).toEqual({
       kind: 'diff',
-      original: { title: 'tracked.txt', text: 'baseline\n' },
-      modified: { title: 'HEAD', text: 'baseline\nedited\n' },
+      original: { title: `${sha.slice(0, 7)}^`, text: 'a\nb\nc\nd\n' },
+      modified: { title: sha.slice(0, 7), text: 'a\nb\nc\nd\ne\n' },
     })
   })
 
-  it('reports an error rather than an empty diff when there is no default branch', async () => {
-    git(['branch', '-m', 'trunk'])
+  it('root commit: left is empty', async () => {
+    await write('a.txt', 'one\n')
+    const sha = await commitAll('root')
+    expect(await buildCommitDiff(sha, 'a.txt', repo)).toMatchObject({ kind: 'diff', original: { text: '' }, modified: { text: 'one\n' } })
+  })
 
-    const result = await buildDiff(fileStatus(), 'committed', repo)
+  it('merge commit: left is the first parent', async () => {
+    await write('a.txt', 'base\n')
+    await commitAll('base')
+    hermetic(['checkout', '-q', '-b', 'side'])
+    await write('s.txt', 'side\n')
+    await commitAll('side')
+    hermetic(['checkout', '-q', 'main'])
+    await write('a.txt', 'main\n')
+    await commitAll('main change')
+    hermetic(['merge', '-q', '--no-ff', '-m', 'merge', 'side'])
+    const sha = hermetic(['rev-parse', 'HEAD'])
+    expect(await buildCommitDiff(sha, 's.txt', repo)).toMatchObject({ kind: 'diff', original: { text: '' }, modified: { text: 'side\n' } })
+    expect(await buildCommitDiff(sha, 'a.txt', repo)).toEqual({ kind: 'empty' })
+  })
 
-    expect(result).toEqual({ kind: 'error', message: 'Could not read diff: no default branch to compare against.' })
+  it('binary file', async () => {
+    await write('a.txt', 'one\n')
+    await commitAll('first')
+    await write('img.bin', Buffer.from([0, 1, 2, 0, 255, 0]))
+    const sha = await commitAll('bin')
+    expect(await buildCommitDiff(sha, 'img.bin', repo)).toEqual({ kind: 'binary' })
+  })
+
+  it('path not in the commit is empty', async () => {
+    await write('a.txt', 'one\n')
+    const sha = await commitAll('first')
+    expect(await buildCommitDiff(sha, 'nope.txt', repo)).toEqual({ kind: 'empty' })
+  })
+
+  it('added, deleted and root-commit files run no failing git command', async () => {
+    await write('a.txt', 'one\n')
+    const root = await commitAll('root')
+    await write('b.txt', 'new\n')
+    const added = await commitAll('add')
+    await rm(join(repo, 'b.txt'))
+    const deleted = await commitAll('del')
+    for (const [sha, file] of [[root, 'a.txt'], [added, 'b.txt'], [deleted, 'b.txt']] as const) {
+      runs.length = 0
+      expect((await buildCommitDiff(sha, file, repo)).kind).toBe('diff')
+      expect(runs.length).toBeGreaterThan(0)
+      expect(runs.filter((r) => r.status !== 0)).toEqual([])
+    }
+  })
+
+  it('a non-hash commit is an error', async () => {
+    const result = await buildCommitDiff('HEAD', 'a.txt', repo)
+    expect(result).toMatchObject({ kind: 'error' })
   })
 })

@@ -1,4 +1,5 @@
 import { h, onEnterOrSpace, onlyMouse, type View } from './dom.ts'
+import { CommitHistory } from './commitHistory.ts'
 import { openContextMenu, type MenuItem } from './fileTreeMenu.ts'
 import { alertElement, type AlertSpec } from './viewerAlerts.ts'
 import {
@@ -24,11 +25,13 @@ export const DEBOUNCE_MS = 150
 export interface ChangedFilesOptions {
   /** The renderer names a path and a side; the main process's diff opener is wired to this. */
   readonly onOpenDiff: (path: string, side: DiffSide) => void
+  /** A file of a listed commit: the viewer opens that commit's diff of it. */
+  readonly onOpenCommitDiff: (commit: string, path: string) => void
   /** "Open Source" — not a git call, opens the row's own file in the viewer. */
   readonly onOpenSource: (path: string) => void
 }
 
-const BADGE_LETTER: Record<GitFileKind, string> = {
+export const BADGE_LETTER: Record<GitFileKind, string> = {
   modified: 'M',
   added: 'A',
   deleted: 'D',
@@ -40,7 +43,7 @@ const BADGE_LETTER: Record<GitFileKind, string> = {
 }
 
 /** `ChangedFileRow.swift` badge colors: orange/green/red/blue/secondary, folded onto the four we draw. */
-const BADGE_CLASS: Record<GitFileKind, string> = {
+export const BADGE_CLASS: Record<GitFileKind, string> = {
   modified: 'changed-file-row__badge--modified',
   typeChanged: 'changed-file-row__badge--modified',
   added: 'changed-file-row__badge--added',
@@ -52,7 +55,7 @@ const BADGE_CLASS: Record<GitFileKind, string> = {
 }
 
 /** `"← <originalPath>"` for a rename/copy, otherwise the containing directory (or nothing at the repo root). */
-function secondaryLine(status: GitFileStatus): string | null {
+export function secondaryLine(status: GitFileStatus): string | null {
   if ((status.kind === 'renamed' || status.kind === 'copied') && status.originalPath !== null) {
     return `← ${status.originalPath}`
   }
@@ -126,9 +129,8 @@ function discardConfirmAlert(
 }
 
 /**
- * The changed-files pane below the file tree: a Staged, an Unstaged and a Committed section — the
- * last being what the branch has committed since it left the default branch — each shown only
- * when non-empty and independently collapsible with the count in the header text, refreshed on
+ * The changed-files pane below the file tree: a Staged and an Unstaged section, each shown only
+ * when non-empty, then the Commits section (`CommitHistory`), all independently collapsible with the count in the header text, refreshed on
  * `files:changed` — debounced 150ms after the first, undebounced read for a workspace. Leaves an empty slot at the top for the branch header.
  *
  * Also the write side: stage/unstage run on click, discard confirms first. Every
@@ -153,6 +155,7 @@ export class ChangedFilesView implements View {
   private readSeq = 0
   private debounceTimer: ReturnType<typeof setTimeout> | null = null
   private readonly collapsed = new Set<DiffSide>()
+  private readonly history: CommitHistory
   private readonly disposers: Array<() => void> = []
   private disposed = false
   /** The row context menu lives in `document.body` (`openContextMenu`), never row-local DOM, so a
@@ -166,6 +169,15 @@ export class ChangedFilesView implements View {
     this.headerEl = h('div', { class: 'changed-files__header' })
     this.contentEl = h('div', { class: 'changed-files__content' })
     this.el = h('div', { class: 'changed-files' }, this.headerEl, this.contentEl)
+    this.history = new CommitHistory({
+      onChange: () => this.render(),
+      onOpenCommitDiff: (commit, path) => callbacks.onOpenCommitDiff(commit, path),
+      onOpenSource: (path) => {
+        const root = this.result?.repositoryRoot
+        if (root === null || root === undefined) return
+        callbacks.onOpenSource(absolutePath({ kind: 'modified', path, originalPath: null, pathIsValid: true }, root))
+      },
+    })
     this.disposers.push(window.stewardx.files.onChanged(this.onFilesChanged))
     document.addEventListener('keydown', this.onKeyDown)
     this.disposers.push(() => document.removeEventListener('keydown', this.onKeyDown))
@@ -189,6 +201,7 @@ export class ChangedFilesView implements View {
     this.loaded = false
     this.result = null
     this.readSeq += 1
+    this.history.show(id)
     // A fetch/pull/push in flight for the workspace switched away from must not carry its spinner
     // and disabled menu onto the one switched into — `gitQueue` is app-wide, so the new workspace's
     // own action would queue behind it anyway; this only affects what the header shows meanwhile.
@@ -199,6 +212,7 @@ export class ChangedFilesView implements View {
 
   dispose(): void {
     this.disposed = true
+    this.history.dispose()
     this.cancelDebounce()
     this.closeContextMenu()
     for (const dispose of this.disposers) dispose()
@@ -235,6 +249,7 @@ export class ChangedFilesView implements View {
   private startRead(id: string): void {
     this.readSeq += 1
     const seq = this.readSeq
+    if (this.loaded) this.history.reload()
     window.stewardx.git
       .status(id)
       .then((result) => {
@@ -266,16 +281,18 @@ export class ChangedFilesView implements View {
         return
       case 'empty':
         this.contentEl.append(this.message('No Changes'))
+        this.appendHistory()
         return
       case 'populated':
         if (result.staged.length > 0) this.contentEl.append(this.section('Staged', result.staged, 'staged'))
         if (result.unstaged.length > 0) this.contentEl.append(this.section('Unstaged', result.unstaged, 'unstaged'))
-        if (result.committed.length > 0) {
-          const committed = this.section('Committed', result.committed, 'committed')
-          committed.title = `Committed on this branch since it left ${result.baseRef ?? 'the default branch'}`
-          this.contentEl.append(committed)
-        }
+        this.appendHistory()
     }
+  }
+
+  private appendHistory(): void {
+    const el = this.history.element()
+    if (el !== null) this.contentEl.append(el)
   }
 
   /** The alert backdrop covers the whole pane, appended to `this.el` (not `contentEl`) so a status
@@ -459,16 +476,13 @@ export class ChangedFilesView implements View {
     if (isOpenable(status)) {
       items.push({ label: 'Open Source', run: () => this.openSource(status) })
     }
-    // A committed change has nothing in the index or the worktree to stage or discard.
-    if (side !== 'committed') {
-      const staged = side === 'staged'
-      items.push(
-        staged
-          ? { label: 'Unstage', run: () => this.performUnstage(status) }
-          : { label: 'Stage', run: () => this.performStage(status) },
-      )
-      items.push({ label: 'Discard Changes…', run: () => this.confirmDiscard(status, staged) })
-    }
+    const staged = side === 'staged'
+    items.push(
+      staged
+        ? { label: 'Unstage', run: () => this.performUnstage(status) }
+        : { label: 'Stage', run: () => this.performStage(status) },
+    )
+    items.push({ label: 'Discard Changes…', run: () => this.confirmDiscard(status, staged) })
     if (items.length > 0) this.closeMenu = openContextMenu(event, items)
   }
 

@@ -8,6 +8,7 @@ import type { CreateOutcome, MoveOutcome, RenameOutcome } from '../shared/fileOp
 import type { TabsSnapshot } from '../shared/fileTabs.ts'
 import type { FileContents, ListResult, PathKind, WatchSignal, WriteResult } from '../shared/fileSystem.ts'
 import type { DiffSide, GitDiffResult } from '../shared/gitDiff.ts'
+import type { GitLog } from '../shared/gitLog.ts'
 import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import type { MenuChannel } from '../shared/menu.ts'
@@ -349,6 +350,11 @@ const api = {
      */
     diff: (workspaceID: string, status: GitFileStatus, side: DiffSide): Promise<GitDiffResult> =>
       ipcRenderer.invoke('git:diff', workspaceID, status, side),
+    log: (workspaceID: string, limit: number): Promise<GitLog> => ipcRenderer.invoke('git:log', workspaceID, limit),
+    commitFiles: (workspaceID: string, commit: string): Promise<readonly GitFileStatus[] | null> =>
+      ipcRenderer.invoke('git:commitFiles', workspaceID, commit),
+    commitDiff: (workspaceID: string, commit: string, path: string): Promise<GitDiffResult> =>
+      ipcRenderer.invoke('git:commitDiff', workspaceID, commit, path),
     /**
      * The branch header's Fetch/Pull/Push. Read-only ahead/behind counts come from `status` above —
      * these never trigger a fetch of their own; the behind count is only as fresh as the last one.

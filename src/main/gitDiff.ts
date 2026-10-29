@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { attributedToOptions, gitFailureMessage, runGit } from './git.ts'
-import { branchBase } from './gitStatus.ts'
+import { readCommitFiles } from './gitLog.ts'
 import { MAX_EDITABLE_BYTES } from '../shared/fileTree.ts'
 import type { DiffSide, GitDiffResult } from '../shared/gitDiff.ts'
 import type { GitFileStatus } from '../shared/gitStatus.ts'
@@ -24,14 +24,7 @@ export async function buildDiff(
   repo: string,
   workspaceRoot: string = repo,
 ): Promise<GitDiffResult> {
-  let plan: DiffPlan
-  if (side === 'committed') {
-    const base = await branchBase(repo, attributedToOptions(repo, workspaceRoot))
-    if (base === null) return { kind: 'error', message: 'Could not read diff: no default branch to compare against.' }
-    plan = branchPlan(status, base.name, base.commit)
-  } else {
-    plan = planFor(status, side === 'staged')
-  }
+  const plan = planFor(status, side === 'staged')
 
   const numstat = await runGit(plan.numstatArgs, repo, attributedToOptions(repo, workspaceRoot))
   // 128 (a rev:path side that doesn't resolve — e.g. a stale rename whose recorded originalPath no
@@ -68,6 +61,58 @@ export async function buildDiff(
     kind: 'diff',
     original: { title: plan.original.title, text: originalText },
     modified: { title: plan.modified.title, text: modifiedText },
+  }
+}
+
+/**
+ * The two texts for one file in one commit (a merge against its first parent). The numstat is
+ * plumbing `diff-tree`, so user config such as `log.showRoot` cannot change it; the side that does not
+ * exist (root commit or added file on the left, deleted file on the right) is never read, since `git show` would exit 128.
+ */
+export async function buildCommitDiff(
+  commit: string,
+  path: string,
+  repo: string,
+  workspaceRoot: string = repo,
+): Promise<GitDiffResult> {
+  const files = await readCommitFiles(repo, workspaceRoot, commit)
+  if (files === null) return { kind: 'error', message: 'Could not read diff: git failed to list the commit\'s files.' }
+  const entry = files.find((f) => f.path === path)
+  if (entry === undefined) return { kind: 'empty' }
+
+  const options = attributedToOptions(repo, workspaceRoot)
+  const pathspec = entry.originalPath === null ? [path] : [entry.originalPath, path]
+  const numstat = await runGit(
+    ['diff-tree', '--numstat', '-r', '-M', '--no-commit-id', '--root', '--diff-merges=first-parent', commit, '--', ...pathspec],
+    repo,
+    options,
+  )
+  if (numstat.status !== 0) {
+    return { kind: 'error', message: gitFailureMessage(numstat, 'Could not read diff') ?? 'Could not read diff.' }
+  }
+  if (numstat.stdout.toString('utf8').startsWith('-\t-')) return { kind: 'binary' }
+
+  const short = commit.slice(0, 7)
+  const originalPath = entry.originalPath ?? path
+  const [original, modified] = await Promise.all([
+    readSide(
+      entry.kind === 'added' ? { kind: 'empty', title: `${short}^` } : { kind: 'blob', rev: `${commit}^`, path: originalPath, title: `${short}^` },
+      repo,
+      workspaceRoot,
+    ),
+    readSide(entry.kind === 'deleted' ? { kind: 'empty', title: short } : { kind: 'blob', rev: commit, path, title: short }, repo, workspaceRoot),
+  ])
+  for (const side of [original, modified]) {
+    if (side.kind === 'error') return { kind: 'error', message: side.message }
+    if (side.kind === 'tooLarge') return { kind: 'tooLarge' }
+  }
+  const originalText = toText(original)
+  const modifiedText = toText(modified)
+  if (originalText === modifiedText) return { kind: 'empty' }
+  return {
+    kind: 'diff',
+    original: { title: `${short}^`, text: originalText },
+    modified: { title: short, text: modifiedText },
   }
 }
 
@@ -135,26 +180,6 @@ function planFor(status: GitFileStatus, staged: boolean): DiffPlan {
     numstatArgs: ['diff', '--cached', '--numstat', '--', path],
     original: status.kind === 'added' ? { kind: 'empty', title: 'HEAD' } : { kind: 'blob', rev: 'HEAD', path, title: 'HEAD' },
     modified: status.kind === 'deleted' ? { kind: 'empty', title: 'index' } : { kind: 'blob', rev: '', path, title: 'index' },
-  }
-}
-
-/**
- * The branch's committed change to one file: the merge base's blob against `HEAD`'s. A rename
- * diffs the two blobs directly, for the same reason the staged rename above does.
- */
-function branchPlan(status: GitFileStatus, ref: string, base: string): DiffPlan {
-  const path = status.path
-  const originalPath = status.originalPath ?? path
-  return {
-    numstatArgs:
-      status.originalPath !== null
-        ? ['diff', '--numstat', `${base}:./${status.originalPath}`, `HEAD:./${path}`]
-        : ['diff', '--numstat', base, 'HEAD', '--', path],
-    original:
-      status.kind === 'added'
-        ? { kind: 'empty', title: `merge base with ${ref}` }
-        : { kind: 'blob', rev: base, path: originalPath, title: status.originalPath ?? `merge base with ${ref}` },
-    modified: status.kind === 'deleted' ? { kind: 'empty', title: 'HEAD' } : { kind: 'blob', rev: 'HEAD', path, title: 'HEAD' },
   }
 }
 

@@ -1,6 +1,6 @@
 import { copyToClipboard } from './clipboard.ts'
 import { h, type View } from './dom.ts'
-import { diffTabURL, isDiffTab, parseDiffTab } from '../shared/diffTab.ts'
+import { commitDiffTabURL, diffSourceKey, diffTabURL, isDiffTab, parseDiffTab } from '../shared/diffTab.ts'
 import { displayName, isWithin, standardize } from '../shared/filePath.ts'
 import { imageTypeFor, MAX_EDITABLE_BYTES } from '../shared/fileTree.ts'
 import { isMarkdown } from '../shared/markdownHTML.ts'
@@ -432,9 +432,18 @@ export class FileViewerView implements View {
    * but nothing here opens a document: a diff tab never reaches the store, so it can never be dirty.
    */
   openDiff(path: string, side: DiffSide): void {
+    this.openDiffTab(diffTabURL(path, side))
+  }
+
+  /** One file in one commit, in the same preview slot. Read-only like every diff tab. */
+  openCommitDiff(commit: string, path: string): void {
+    this.openDiffTab(commitDiffTabURL(commit, path))
+  }
+
+  private openDiffTab(url: string): void {
     const store = this.store
     if (store === null || this.alert !== null) return
-    const { state, displaced } = replacePreview(this.tabs, diffTabURL(path, side), (url) => store.isDirty(url))
+    const { state, displaced } = replacePreview(this.tabs, url, (candidate) => store.isDirty(candidate))
     this.setSpecial(null)
     this.tabs = state
     if (displaced !== null) store.forget(displaced)
@@ -906,7 +915,8 @@ export class FileViewerView implements View {
    * Starts the read for the active diff tab. A **change of source** — a different file, or the other
    * side of the index — resets to the loading state. The **same** source again does not:
    * `files:changed` fires constantly because git rewrites `.git/` on every operation, and blanking
-   * the pane on each one would flash it.
+   * the pane on each one would flash it. A commit diff that already has a result (an error is retried) is not read
+   * again, since a commit cannot change.
    */
   private syncDiff(url: string, workspaceID: string | null): void {
     const generation = ++this.diffGeneration
@@ -919,6 +929,8 @@ export class FileViewerView implements View {
     if (source !== this.diffSource) {
       this.diffSource = source
       this.diffResult = null
+    } else if (this.diffResult !== null && this.diffResult.kind !== 'error' && parseDiffTab(url)?.side === 'commit') {
+      return
     }
     void this.loadDiff(url, workspaceID, generation)
   }
@@ -931,6 +943,14 @@ export class FileViewerView implements View {
   private async loadDiff(url: string, workspaceID: string, generation: number): Promise<void> {
     const ref = parseDiffTab(url)
     if (ref === null) return
+    if (ref.side === 'commit') {
+      const result = await window.stewardx.git
+        .commitDiff(workspaceID, ref.commit, ref.path)
+        .catch((): GitDiffResult => ({ kind: 'error', message: 'Could not read diff: the request failed.' }))
+      if (this.disposed || generation !== this.diffGeneration) return
+      this.setDiffResult(result)
+      return
+    }
     const status = await window.stewardx.git.status(workspaceID).catch(() => null)
     if (this.disposed || generation !== this.diffGeneration) return
     // A failed read is not a clean tree: both report empty groups, and only checking this first
@@ -939,7 +959,7 @@ export class FileViewerView implements View {
       this.setDiffResult({ kind: 'error', message: 'Could not read diff: git status failed.' })
       return
     }
-    const entries = ref.side === 'staged' ? status.staged : ref.side === 'unstaged' ? status.unstaged : status.committed
+    const entries = ref.side === 'staged' ? status.staged : status.unstaged
     const entry = entries.find((candidate) => candidate.path === ref.path)
     // Staged, unstaged or discarded since the tab was opened: there is no diff on this side any
     // more, and the last one read would be a lie.
@@ -1153,7 +1173,7 @@ export class FileViewerView implements View {
     return {
       workspaceID,
       path: ref.path,
-      side: ref.side,
+      source: diffSourceKey(ref),
       original: result.original,
       modified: result.modified,
     }
@@ -1163,6 +1183,7 @@ export class FileViewerView implements View {
     const ref = parseDiffTab(next.url)
     const name = ref === null ? next.url : displayName(ref.path)
     const side = ref?.side ?? 'unstaged'
+    const noChanges = side === 'commit' ? `${name} has no changes in this commit.` : `${name} has no ${side} changes.`
     const result = next.result
     if (result === null) return this.loadingPane()
     switch (result.kind) {
@@ -1174,7 +1195,7 @@ export class FileViewerView implements View {
       }
       // `DiffPane.swift:119-124`, verbatim.
       case 'empty':
-        return staticPane(messagePane('No Changes', `${name} has no ${side} changes.`))
+        return staticPane(messagePane('No Changes', noChanges))
       case 'binary':
         return staticPane(messagePane('Binary File', `${name} is binary, so there is no text diff to show.`))
       case 'tooLarge':

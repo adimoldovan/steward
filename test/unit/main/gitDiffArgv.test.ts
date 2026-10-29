@@ -36,7 +36,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...actual, stat: statMock, readFile: readFileMock }
 })
 
-const { buildDiff } = await import('../../../src/main/gitDiff.ts')
+const { buildCommitDiff, buildDiff } = await import('../../../src/main/gitDiff.ts')
 
 function fileStatus(overrides: Partial<GitFileStatus> = {}): GitFileStatus {
   return { kind: 'modified', path: 'a.txt', originalPath: null, pathIsValid: true, ...overrides }
@@ -271,5 +271,24 @@ describe('gitDiff argv (whole-array assertions)', () => {
       { args: ['show', 'HEAD:./-old.txt'], cwd: '/repo' },
       { args: ['show', ':./-new.txt'], cwd: '/repo' },
     ])
+  })
+})
+
+describe('buildCommitDiff argv', () => {
+  const sha = 'abcdef1234567890abcdef1234567890abcdef12'
+  it('rename: name-status lookup, plumbing numstat with both paths, then the two blobs', async () => {
+    runGitMock.mockImplementation(async (args: readonly string[], cwd: string) => {
+      runGitCalls.push({ args: [...args], cwd })
+      const stdout = args.includes('--name-status') ? Buffer.from('R100\0old.txt\0new.txt\0') : Buffer.alloc(0)
+      return { status: 0, stdout, stderr: Buffer.alloc(0), timedOut: false }
+    })
+    await buildCommitDiff(sha, 'new.txt', '/repo')
+    expect(runGitCalls.map((c) => c.args)).toEqual([
+      ['diff-tree', '-r', '-z', '-M', '--name-status', '--no-commit-id', '--root', '--diff-merges=first-parent', sha, '--'],
+      ['diff-tree', '--numstat', '-r', '-M', '--no-commit-id', '--root', '--diff-merges=first-parent', sha, '--', 'old.txt', 'new.txt'],
+      ['show', `${sha}^:./old.txt`],
+      ['show', `${sha}:./new.txt`],
+    ])
+    expect(runGitCalls.every((c) => c.cwd === '/repo')).toBe(true)
   })
 })

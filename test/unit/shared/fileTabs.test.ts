@@ -205,7 +205,6 @@ describe('displayTitle', () => {
   it('names the side a diff tab shows', () => {
     expect(displayTitle(diffTabURL('src/a.txt', 'staged'), [])).toBe('a.txt (staged)')
     expect(displayTitle(diffTabURL('src/a.txt', 'unstaged'), [])).toBe('a.txt (unstaged)')
-    expect(displayTitle(diffTabURL('src/a.txt', 'committed'), [])).toBe('a.txt (committed)')
   })
 
   // The suffix already tells the diff apart from the file, so pulling the file tab's parent

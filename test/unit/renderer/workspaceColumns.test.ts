@@ -130,8 +130,6 @@ function makeStubs(): Stubs {
       staged: [],
       unstaged: [],
       statusUnreadable: false,
-      committed: [],
-      baseRef: null,
     },
     diffCalls: [],
     issuesCalls: [],
@@ -292,6 +290,9 @@ function stubApi(stubs: Stubs): StewardXApi {
           modified: { title: 'worktree', text: 'new' },
         })
       },
+      log: () => Promise.resolve({ commits: [], hasMore: false, upstream: null }),
+      commitFiles: () => Promise.resolve(null),
+      commitDiff: () => Promise.resolve({ kind: 'empty' as const }),
       fetch: () => Promise.resolve({ ok: true }),
       pull: () => Promise.resolve({ ok: true }),
       push: () => Promise.resolve({ ok: true }),
@@ -1060,8 +1061,6 @@ describe('Reveal in File Browser', () => {
       staged: [],
       unstaged: [{ kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }],
       statusUnreadable: false,
-      committed: [],
-      baseRef: null,
     }
     vi.stubGlobal('stewardx', stubApi(stubs))
     const view = mount(stubs)
@@ -1091,8 +1090,6 @@ describe('Reveal in File Browser', () => {
       staged: [],
       unstaged: [{ kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }],
       statusUnreadable: false,
-      committed: [],
-      baseRef: null,
     }
     vi.stubGlobal('stewardx', stubApi(stubs))
     const view = mount(stubs)
@@ -1127,8 +1124,6 @@ describe('the changed-files pane and the viewer', () => {
       staged: [],
       unstaged: [{ kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }],
       statusUnreadable: false,
-      committed: [],
-      baseRef: null,
     }
     vi.stubGlobal('stewardx', stubApi(stubs))
     const view = mount(stubs)

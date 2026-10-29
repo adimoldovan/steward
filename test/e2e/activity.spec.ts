@@ -16,7 +16,7 @@ test('opening a git workspace records a runGit call the Activity pane can show',
 
     await app.window.locator('.activity-pane__header').click()
     await expect(app.window.locator('.activity-row')).not.toHaveCount(0)
-    await expect(app.window.locator('.activity-row__command').first()).toContainText('status')
+    await expect(app.window.locator('.activity-row__command', { hasText: 'status' }).first()).toBeVisible()
   } finally {
     await app.close()
   }

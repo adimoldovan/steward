@@ -1,14 +1,15 @@
 import { monaco } from './monaco.ts'
 import { h, type View } from './dom.ts'
 import { bufferURI, editorOptions } from './editor.ts'
-import type { DiffSide, GitDiffText } from '../shared/gitDiff.ts'
+import type { GitDiffText } from '../shared/gitDiff.ts'
 
 /** One diff on screen: which file, which side, and the two full texts. */
 export interface DiffDisplay {
   readonly workspaceID: string
   /** Repo-root-relative, as the tab url carries it. Names the models, so it also picks the language. */
   readonly path: string
-  readonly side: DiffSide
+  /** `diffSourceKey` of the tab: the side, or `commit-<hash>`. */
+  readonly source: string
   readonly original: GitDiffText
   readonly modified: GitDiffText
 }
@@ -25,7 +26,7 @@ export interface DiffModels {
  * buffer are different models rather than one Monaco refuses to create twice.
  */
 export function diffModelURI(diff: DiffDisplay, side: 'original' | 'modified'): monaco.Uri {
-  return bufferURI(diff.path, `${diff.workspaceID}&diff=${diff.side}&side=${side}`)
+  return bufferURI(diff.path, `${diff.workspaceID}&diff=${diff.source}&side=${side}`)
 }
 
 function sourceKey(diff: DiffDisplay): string {

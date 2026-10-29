@@ -311,6 +311,7 @@ export class WorkspaceColumnsView implements View {
     if (isRepo) {
       const changedFiles = new ChangedFilesView({
         onOpenDiff: (path, side) => this.viewer.openDiff(path, side),
+        onOpenCommitDiff: (commit, path) => this.viewer.openCommitDiff(commit, path),
         onOpenSource: (path) => this.viewer.open(path),
       })
       this.changedFiles = changedFiles

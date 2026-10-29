@@ -13,7 +13,7 @@ function display(overrides: Partial<DiffDisplay> = {}): DiffDisplay {
   return {
     workspaceID: 'w1',
     path: 'src/a.ts',
-    side: 'staged',
+    source: 'staged',
     original: { title: 'HEAD', text: 'old' },
     modified: { title: 'index', text: 'new' },
     ...overrides,
@@ -30,10 +30,10 @@ afterEach(() => {
 describe('the diff editor’s models', () => {
   it('keys the two sides apart, and both apart from the file editor’s own buffer', () => {
     const keys = [
-      diffModelURI(display({ side: 'staged' }), 'original').toString(),
-      diffModelURI(display({ side: 'staged' }), 'modified').toString(),
-      diffModelURI(display({ side: 'unstaged' }), 'original').toString(),
-      diffModelURI(display({ side: 'unstaged' }), 'modified').toString(),
+      diffModelURI(display({ source: 'staged' }), 'original').toString(),
+      diffModelURI(display({ source: 'staged' }), 'modified').toString(),
+      diffModelURI(display({ source: 'unstaged' }), 'original').toString(),
+      diffModelURI(display({ source: 'unstaged' }), 'modified').toString(),
       bufferURI('src/a.ts', 'w1').toString(),
     ]
     expect(new Set(keys).size).toBe(keys.length)
@@ -84,7 +84,7 @@ describe('the diff editor’s models', () => {
     const store = new DiffModelStore()
     store.create(display())
     expect(store.reuse(display({ path: 'src/b.ts' }))).toBeNull()
-    expect(store.reuse(display({ side: 'unstaged' }))).toBeNull()
+    expect(store.reuse(display({ source: 'unstaged' }))).toBeNull()
     expect(store.reuse(display({ workspaceID: 'w2' }))).toBeNull()
     store.dispose()
   })

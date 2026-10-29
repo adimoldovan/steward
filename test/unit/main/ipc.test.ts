@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReadResult } from '../../../src/shared/configStore.ts'
 import type { ListResult } from '../../../src/shared/fileSystem.ts'
 import type { GitDiffResult } from '../../../src/shared/gitDiff.ts'
+import { EMPTY_LOG } from '../../../src/shared/gitLog.ts'
+import type { GitLog } from '../../../src/shared/gitLog.ts'
 import type { GitNetworkOutcome, GitWriteOutcome } from '../../../src/shared/gitNetwork.ts'
 import { notARepositoryStatus } from '../../../src/shared/gitStatus.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../../../src/shared/gitStatus.ts'
@@ -893,6 +895,68 @@ describe('git:diff', () => {
     expect(runSpy).toHaveBeenCalledTimes(1)
 
     runSpy.mockRestore()
+  })
+})
+
+describe('git:log / git:commitFiles / git:commitDiff', () => {
+  async function makeRepo(dir: string): Promise<string> {
+    await mkdir(dir, { recursive: true })
+    const git = (args: string[]): string => execFileSync('/usr/bin/git', args, { cwd: dir }).toString().trim()
+    git(['init', '-q'])
+    git(['config', 'user.email', 'test@example.com'])
+    git(['config', 'user.name', 'Test'])
+    await writeFile(join(dir, 'a.txt'), 'one\n')
+    git(['add', '-A'])
+    git(['commit', '-qm', 'init'])
+    return git(['rev-parse', 'HEAD'])
+  }
+
+  const REFUSAL = { kind: 'error', message: 'Could not read diff: invalid request.' }
+
+  it.each(['--output=/tmp/x', 'HEAD', 'abc', 42])('refuses %j as a commit hash without running git', async (bad) => {
+    const repo = join(home, 'repo')
+    await makeRepo(repo)
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+    const before = activityLog.entries(await activityKey(repo)).length
+
+    expect(await handlers.get('git:commitFiles')!({}, 'w1', bad)).toBeNull()
+    expect(await handlers.get('git:commitDiff')!({}, 'w1', bad, 'a.txt')).toEqual(REFUSAL)
+    expect(activityLog.entries(await activityKey(repo)).length).toBe(before)
+  })
+
+  it('refuses a missing or empty path for commitDiff', async () => {
+    const repo = join(home, 'repo')
+    const hash = await makeRepo(repo)
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+    expect(await handlers.get('git:commitDiff')!({}, 'w1', hash, '')).toEqual(REFUSAL)
+    expect(await handlers.get('git:commitDiff')!({}, 'w1', hash, 7)).toEqual(REFUSAL)
+  })
+
+  it.each([-1, 0, 1.5, '50', 10001, NaN])('returns the empty log for limit %j', async (bad) => {
+    const repo = join(home, 'repo')
+    await makeRepo(repo)
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+    expect(await handlers.get('git:log')!({}, 'w1', bad)).toEqual(EMPTY_LOG)
+  })
+
+  it('reads the log, a commit\'s files and its diff through the resolved root', async () => {
+    const repo = join(home, 'repo')
+    const hash = await makeRepo(repo)
+    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+
+    const log = (await handlers.get('git:log')!({}, 'w1', 10)) as GitLog
+    expect(log.commits.map((c) => c.hash)).toEqual([hash])
+    const files = (await handlers.get('git:commitFiles')!({}, 'w1', hash)) as GitFileStatus[]
+    expect(files.map((f) => f.path)).toEqual(['a.txt'])
+    const diff = (await handlers.get('git:commitDiff')!({}, 'w1', hash, 'a.txt')) as GitDiffResult
+    expect(diff.kind).toBe('diff')
+  })
+
+  it('answers for an unknown workspace without throwing', async () => {
+    expect(await handlers.get('git:log')!({}, 'nope', 10)).toEqual(EMPTY_LOG)
+    expect(await handlers.get('git:commitFiles')!({}, 'nope', 'a'.repeat(40))).toBeNull()
+    const r = (await handlers.get('git:commitDiff')!({}, 'nope', 'a'.repeat(40), 'a.txt')) as GitDiffResult
+    expect(r.kind).toBe('error')
   })
 })
 

@@ -78,6 +78,9 @@ async function openRepo(app: LaunchedApp): Promise<void> {
   await workspaceRow(app.window, WORKSPACE.name).click()
   await expect(app.window.locator('.changed-files')).toBeVisible()
   await expect(app.window.locator('.changed-file-row')).toHaveCount(3)
+  await expect(app.window.locator('.commit-history .changed-files-section__header span').first()).toHaveText(
+    'Commits (1)',
+  )
 }
 
 test('the pane lists the staged, unstaged and untracked changes under the right sections', async () => {
@@ -90,99 +93,12 @@ test('the pane lists the staged, unstaged and untracked changes under the right 
       'Unstaged (2)',
       '  M fold.js',
       '  ? fresh.txt',
+      'Commits (1)',
     ])
     // The branch header, on the repository the rows above came from.
     await expect(app.window.locator('.changed-files-branch__name')).toHaveText('main')
   } finally {
     await app.close()
-  }
-})
-
-/**
- * The case the section exists for: a branch with commits and no pull request yet. The commit takes
- * only its own path, so the uncommitted rows stay where they were and cannot be mistaken for it.
- */
-test('a committed file on a feature branch is listed under Committed and opens its diff against main', async () => {
-  const app = await launchApp()
-  const { window } = app
-  try {
-    const repo = repoPath(app.workspaces, '.')
-    const git = (...args: string[]): void => {
-      execFileSync('/usr/bin/git', ['-c', 'user.name=StewardX Fixture', '-c', 'user.email=fixture@stewardx.invalid', '-c', 'commit.gpgsign=false', ...args], {
-        cwd: repo,
-        stdio: 'ignore',
-      })
-    }
-    git('checkout', '-q', '-b', 'feature')
-    writeFileSync(join(repo, 'shipped.txt'), 'SHIPPED-ON-FEATURE\n')
-    git('add', 'shipped.txt')
-    git('commit', '-q', '-m', 'ship', '--', 'shipped.txt')
-
-    await workspaceRow(window, WORKSPACE.name).click()
-    await expect(window.locator('.changed-file-row')).toHaveCount(4)
-    expect(await paneRows(window)).toEqual([
-      'Staged (1)',
-      '  M staged.txt',
-      'Unstaged (2)',
-      '  M fold.js',
-      '  ? fresh.txt',
-      'Committed (1)',
-      '  A shipped.txt',
-    ])
-
-    await window.locator('.changed-file-row[data-path="shipped.txt"][data-side="committed"]').click()
-    expect(await tabPaths(window)).toEqual(['stewardx-diff:committed:shipped.txt'])
-    await expect(window.locator('.tab__title')).toHaveText('shipped.txt (committed)')
-    await expect
-      .poll(() => sideText(window, 'modified'), { message: 'the modified side never drew the committed text' })
-      .toBe('SHIPPED-ON-FEATURE\n')
-    expect(await sideText(window, 'original')).toBe('')
-  } finally {
-    await app.close()
-  }
-})
-
-/**
- * A commit in a linked worktree writes only under its parent's `.git`, outside the worktree's own
- * root. The file is staged before the launch and only committed after, so nothing under the
- * worktree changes at all and the pane can learn of the commit from nowhere but the repo's watcher.
- */
-test('committing in a linked worktree moves the file from Staged to Committed while the pane is open', async () => {
-  const outer = realpathSync(mkdtempSync(join(tmpdir(), 'stewardx-e2e-worktree-')))
-  const repo = join(outer, 'repo')
-  const worktree = join(outer, 'repo-feature')
-  const git = (cwd: string, ...args: string[]): void => {
-    execFileSync('/usr/bin/git', ['-c', 'user.name=StewardX Fixture', '-c', 'user.email=fixture@stewardx.invalid', '-c', 'commit.gpgsign=false', ...args], {
-      cwd,
-      stdio: 'ignore',
-    })
-  }
-  execFileSync('/bin/mkdir', [repo])
-  git(repo, 'init', '-q', '-b', 'main')
-  writeFileSync(join(repo, 'base.txt'), 'base\n')
-  git(repo, 'add', '-A')
-  git(repo, 'commit', '-q', '-m', 'base')
-  git(repo, 'worktree', 'add', '-q', '-b', 'feature', worktree)
-  writeFileSync(join(worktree, 'shipped.txt'), 'shipped\n')
-  git(worktree, 'add', 'shipped.txt')
-
-  const app = await launchApp({
-    extraWorkspaces: [
-      { id: 'wt-repo', name: 'wt-repo', path: repo },
-      { id: 'wt-feature', name: 'wt-feature', path: worktree, settings: { parentID: 'wt-repo' } },
-    ],
-  })
-  const { window } = app
-  try {
-    await window.locator('.sidebar-row--worktree[title="feature"]').click()
-    await expect.poll(() => paneRows(window)).toEqual(['Staged (1)', '  A shipped.txt'])
-
-    git(worktree, 'commit', '-q', '-m', 'ship')
-
-    await expect.poll(() => paneRows(window), { timeout: 10_000 }).toEqual(['Committed (1)', '  A shipped.txt'])
-  } finally {
-    await app.close()
-    rmSync(outer, { recursive: true, force: true })
   }
 })
 
@@ -322,8 +238,97 @@ test('Stage on a row’s context menu moves it from Unstaged to Staged', async (
       '  M staged.txt',
       'Unstaged (1)',
       '  M fold.js',
+      'Commits (1)',
     ])
   } finally {
     await app.close()
+  }
+})
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync(
+    'git',
+    ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.invalid', '-c', 'commit.gpgsign=false', ...args],
+    { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' } },
+  ).trim()
+}
+
+test('the Commits section marks the unpushed commit and opens a commit file’s diff', async () => {
+  const app = await launchApp()
+  const { window } = app
+  const originDir = mkdtempSync(join(tmpdir(), 'stewardx-origin-'))
+  try {
+    await openRepo(app)
+    const repo = repoPath(app.workspaces, '')
+    git(originDir, 'init', '--bare', '--initial-branch=main')
+    git(repo, 'remote', 'add', 'origin', originDir)
+    git(repo, 'push', '-u', 'origin', 'main')
+    git(repo, 'add', 'fold.js')
+    git(repo, 'commit', '-m', 'Unpushed change', '--', 'fold.js')
+    const short = git(repo, 'rev-parse', '--short', 'HEAD')
+
+    const header = window.locator('.changed-files-section.commit-history .changed-files-section__header span').first()
+    await expect(header, 'the Commits header never reached 2').toHaveText('Commits (2)')
+
+    const unpushed = window.locator('.commit-row', { hasText: 'Unpushed change' })
+    const base = window.locator('.commit-row', { hasText: 'base' })
+    await expect(unpushed.locator('.commit-row__dot')).toHaveClass(/commit-row__dot--unpushed/)
+    await expect(base.locator('.commit-row__dot')).not.toHaveClass(/commit-row__dot--unpushed/)
+    await expect(base.locator('.commit-row__tag')).toHaveText('origin/main')
+
+    await unpushed.click()
+    await window.locator('.changed-file-row[data-side="commit"][data-path="fold.js"]').click()
+    await expect(window.locator('.tab__title', { hasText: `fold.js (${short})` })).toHaveCount(1)
+    await expect.poll(() => sideText(window, 'original')).toBe(FOLD_HEAD_TEXT)
+    expect(await sideText(window, 'modified')).toBe(FOLD_WORKTREE_TEXT)
+  } finally {
+    await app.close()
+    rmSync(originDir, { recursive: true, force: true })
+  }
+})
+
+/**
+ * A commit in a linked worktree writes only under its parent's `.git`, outside the worktree's own
+ * root. The file is staged before the launch and only committed after, so nothing under the
+ * worktree changes at all and the pane can learn of the commit from nowhere but the repo's watcher.
+ */
+test('committing in a linked worktree adds the commit to the Commits section while the pane is open', async () => {
+  const outer = realpathSync(mkdtempSync(join(tmpdir(), 'stewardx-e2e-worktree-')))
+  const repo = join(outer, 'repo')
+  const worktree = join(outer, 'repo-feature')
+  const run = (cwd: string, ...args: string[]): void => {
+    execFileSync('/usr/bin/git', ['-c', 'user.name=StewardX Fixture', '-c', 'user.email=fixture@stewardx.invalid', '-c', 'commit.gpgsign=false', ...args], {
+      cwd,
+      stdio: 'ignore',
+    })
+  }
+  execFileSync('/bin/mkdir', [repo])
+  run(repo, 'init', '-q', '-b', 'main')
+  writeFileSync(join(repo, 'base.txt'), 'base\n')
+  run(repo, 'add', '-A')
+  run(repo, 'commit', '-q', '-m', 'base')
+  run(repo, 'worktree', 'add', '-q', '-b', 'feature', worktree)
+  writeFileSync(join(worktree, 'shipped.txt'), 'shipped\n')
+  run(worktree, 'add', 'shipped.txt')
+
+  const app = await launchApp({
+    extraWorkspaces: [
+      { id: 'wt-repo', name: 'wt-repo', path: repo },
+      { id: 'wt-feature', name: 'wt-feature', path: worktree, settings: { parentID: 'wt-repo' } },
+    ],
+  })
+  const { window } = app
+  try {
+    await window.locator('.sidebar-row--worktree[title="feature"]').click()
+    const header = window.locator('.changed-files-section.commit-history .changed-files-section__header span').first()
+    await expect(header, 'the Commits header never reached 1').toHaveText('Commits (1)')
+
+    run(worktree, 'commit', '-q', '-m', 'ship')
+
+    await expect(header, 'the worktree pane never saw the commit').toHaveText('Commits (2)', { timeout: 10_000 })
+    await expect(window.locator('.commit-row', { hasText: 'ship' })).toHaveCount(1)
+  } finally {
+    await app.close()
+    rmSync(outer, { recursive: true, force: true })
   }
 })

@@ -209,8 +209,8 @@ export class WorktreeBranchWatcher {
       // rather than dropped — the no-op-publish skip in `run` makes an unnecessary rescan free,
       // where ignoring a real branch change would leave the cache stale until the next unrelated tick.
       const branchRelevant = filename === null || isBranchRelevantGitPath(filename)
-      // A fetch moves only `refs/remotes/`: no branch of ours, but possibly the default branch a
-      // Committed list is measured against.
+      // A fetch or push moves only `refs/remotes/`: no branch of ours, but it changes which commits
+      // count as pushed and where the upstream tag sits.
       if (!branchRelevant && !filename.includes('refs/remotes/')) return
       if (branchRelevant) entry.branchRelevant = true
       if (entry.timer !== null) return
