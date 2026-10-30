@@ -20,6 +20,7 @@ import {
   mostRecentSessionID,
 } from './claudeSpaces.ts'
 import { readDefaultClaudeCommand } from './configStore.ts'
+import { runGit } from './git.ts'
 import type { PtyLike, SpawnPty } from './pty.ts'
 import { defaultSpawn, OutputBuffer } from './pty.ts'
 import { MODE_RESET } from './terminalModes.ts'
@@ -188,6 +189,35 @@ function isDimension(value: number): boolean {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
 }
 
+const HANDOVER_FILE = 'handover.md'
+
+/** An inherited repository override would point both reads below at some other repository. */
+const OWN_REPOSITORY = {
+  env: {
+    GIT_DIR: undefined,
+    GIT_WORK_TREE: undefined,
+    GIT_INDEX_FILE: undefined,
+    GIT_COMMON_DIR: undefined,
+    GIT_OBJECT_DIRECTORY: undefined,
+  },
+}
+
+/**
+ * Whether `cwd`'s `handover.md` is a file only this machine wrote. A copy that came with the branch
+ * is someone else's words, so it is refused whether the index lists it or HEAD's commit holds it —
+ * the second because `git worktree add` writes the index last, and until then every file reads as
+ * untracked. Both matches ignore case, as macOS does: a tracked `HANDOVER.md` is the same file to
+ * `existsSync`. "Not a repository", no commit yet, a timeout and any other failure answer no.
+ */
+export async function isLocalHandover(cwd: string): Promise<boolean> {
+  const [index, head] = await Promise.all([
+    runGit(['--icase-pathspecs', 'ls-files', '--error-unmatch', '--', HANDOVER_FILE], cwd, OWN_REPOSITORY),
+    runGit(['ls-tree', '--name-only', '-z', 'HEAD'], cwd, OWN_REPOSITORY),
+  ])
+  if (index.status !== 1 || head.status !== 0) return false
+  return !head.stdout.toString('utf8').split('\0').some((name) => name.toLowerCase() === HANDOVER_FILE)
+}
+
 /** `realpath`, falling back to its argument: a folder removed since the spawn's own check must not throw. */
 function realPath(path: string): string {
   try {
@@ -208,6 +238,8 @@ export class SessionManager {
   private readonly seeds = new Map<string, { text: string; submit: boolean }>()
   /** Real paths of adopted worktrees whose `handover.md` is still to be picked up — see `expectHandover`. */
   private readonly handovers = new Set<string>()
+  /** Workspaces whose handover check is still running; `forgetSeed` cancels one. */
+  private readonly pendingHandovers = new Set<string>()
   /**
    * Keys some view is currently showing. Output for anything else stays in its buffer: with N warm
    * workspaces and two mounted panes, forwarding all of it would serialize 2N−2 streams across the
@@ -231,6 +263,7 @@ export class SessionManager {
   constructor(
     private readonly spawn: SpawnPty = defaultSpawn,
     private readonly publish: (state: TerminalState) => void,
+    private readonly isUntrackedHandover: (cwd: string) => Promise<boolean> = isLocalHandover,
   ) {}
 
   onData(listener: (key: SessionKey, data: string) => void): void {
@@ -335,9 +368,9 @@ export class SessionManager {
   /**
    * Arms the handover pickup for the worktree at `realPath`, which the app adopted rather than made.
    * The first claude pane spawned there uses the arm up, and is sent `/handover-pickup` if the folder
-   * holds a `handover.md` — so a file that turns up later, in a conversation already under way, is
-   * never acted on. Only adopted worktrees are armed: the file is a prompt, and a repository you clone could
-   * carry one of its own.
+   * holds a `handover.md` that git does not track — so a file that turns up later, in a conversation
+   * already under way, is never acted on. The file is a prompt, so only adopted worktrees are armed,
+   * and a tracked one is refused: it came with the branch, from whoever wrote the branch.
    */
   expectHandover(realPath: string): void {
     this.handovers.add(realPath)
@@ -346,19 +379,27 @@ export class SessionManager {
   /** For a workspace that has left the sidebar, archived or removed, whose prompt must not come back with it. */
   forgetSeed(workspaceID: string): void {
     this.seeds.delete(workspaceID)
+    this.pendingHandovers.delete(workspaceID)
   }
 
   /**
    * A keystroke or paste of the reader's own, as opposed to the mouse, focus and query replies that
    * also arrive through `write`. The first one after a wrapped or remote claude line ran is what marks the
    * launch, so a pane opened and left without a word does not make the next one `--continue`. A
-   * dead pane's keys reach no process — its ⏎ is the restart — so they mark nothing.
+   * dead pane's keys reach no process — its ⏎ is the restart — so they mark nothing, and call off
+   * nothing. A live claude pane's key also calls off a handover pickup not yet sent: the reader has
+   * started talking, and a submit would send their half-typed line with it.
    */
   typed(key: SessionKey): void {
     const parsed = parseSessionKey(key)
     if (parsed === null) return
     const pane = this.pane(key)
-    if (pane === null || pane.pty === null || !pane.marksLaunch) return
+    if (pane === null || pane.pty === null) return
+    if (parsed.pane === 'claude') {
+      this.pendingHandovers.delete(parsed.workspaceID)
+      if (this.seeds.get(parsed.workspaceID)?.submit === true) this.seeds.delete(parsed.workspaceID)
+    }
+    if (!pane.marksLaunch) return
     pane.marksLaunch = false
     markLaunched(parsed.workspaceID)
   }
@@ -525,7 +566,17 @@ export class SessionManager {
     }
     pane.pty = pty
     if (kind === 'claude' && this.handovers.size > 0 && this.handovers.delete(realPath(session.cwd))) {
-      if (existsSync(join(session.cwd, 'handover.md'))) this.seed(session.workspace.id, '/handover-pickup', true)
+      if (existsSync(join(session.cwd, HANDOVER_FILE))) {
+        // The seed waits for the TUI anyway, which takes longer than these git calls.
+        const id = session.workspace.id
+        this.pendingHandovers.add(id)
+        this.isUntrackedHandover(session.cwd).then(
+          (untracked) => {
+            if (this.pendingHandovers.delete(id) && untracked) this.seed(id, '/handover-pickup', true)
+          },
+          () => this.pendingHandovers.delete(id),
+        )
+      }
     }
     // Not the first spawn attempt, so something ran — or tried to — in this buffer before. The
     // generation cannot say that on its own: `evictWorkspace` drops the record, so the respawn a

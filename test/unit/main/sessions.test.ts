@@ -1,9 +1,10 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { markLaunched, seedSpace } from '../../../src/main/claudeSpaces.ts'
-import { claudeCommandLine, SessionManager, shellCommandLine } from '../../../src/main/sessions.ts'
+import { claudeCommandLine, isLocalHandover, SessionManager, shellCommandLine } from '../../../src/main/sessions.ts'
 import type { PtyLike, SpawnPty } from '../../../src/main/pty.ts'
 import { MODE_RESET } from '../../../src/main/terminalModes.ts'
 import { encodeProjectPath } from '../../../src/shared/claudeCommand.ts'
@@ -1228,29 +1229,120 @@ describe('seeding a prompt', () => {
     expect(claudePty(recorded).writes).toEqual(['claude\n', `${pasted('/help')}\r`])
   })
 
-  it('submits /handover-pickup once in an adopted worktree holding a handover.md, and never in one it did not adopt', () => {
+  /** Lets the handover's git check settle; the fake answers at once. */
+  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+  it('submits /handover-pickup once in an adopted worktree holding a handover.md, and never in one it did not adopt', async () => {
     const recorded = spawns()
-    const manager = new SessionManager(recorded.spawn, () => {})
+    const manager = new SessionManager(recorded.spawn, () => {}, () => Promise.resolve(true))
     writeFileSync(join(temp, 'handover.md'), '# Handover\n')
     manager.open(workspace(), [])
+    await settle()
     claudePty(recorded).emit(`% ${READY}`)
     expect(claudePty(recorded).writes).toEqual(['claude\n'])
 
     manager.expectHandover(realpathSync(temp))
     manager.evictWorkspace('a')
     manager.open(workspace(), [])
+    await settle()
     recorded.ptys[2]?.emit(`% ${READY}`)
     expect(recorded.ptys[2]?.writes).toEqual(['claude\n', `${pasted('/handover-pickup')}\r`])
 
     manager.evictWorkspace('a')
     manager.open(workspace(), [])
+    await settle()
     recorded.ptys[4]?.emit(`% ${READY}`)
     expect(recorded.ptys[4]?.writes).toEqual(['claude\n'])
   })
 
-  it('spends the arm on the first spawn, so a handover.md that turns up later is not acted on', () => {
+  it('refuses a handover.md that git tracks, since it came with the branch', async () => {
     const recorded = spawns()
-    const manager = new SessionManager(recorded.spawn, () => {})
+    const asked: string[] = []
+    const manager = new SessionManager(recorded.spawn, () => {}, (cwd) => (asked.push(cwd), Promise.resolve(false)))
+    writeFileSync(join(temp, 'handover.md'), '# Handover\n')
+    manager.expectHandover(realpathSync(temp))
+    manager.open(workspace(), [])
+    await settle()
+    claudePty(recorded).emit(`% ${READY}`)
+
+    expect(asked).toEqual([temp])
+    expect(claudePty(recorded).writes).toEqual(['claude\n'])
+  })
+
+  it('drops a handover whose check was still running when the workspace was forgotten', async () => {
+    const recorded = spawns()
+    let answer: (untracked: boolean) => void = () => {}
+    const manager = new SessionManager(recorded.spawn, () => {}, () => new Promise((resolve) => (answer = resolve)))
+    writeFileSync(join(temp, 'handover.md'), '# Handover\n')
+    manager.expectHandover(realpathSync(temp))
+    manager.open(workspace(), [])
+    manager.forgetSeed('a')
+    answer(true)
+    await settle()
+    manager.evictWorkspace('a')
+    manager.open(workspace(), [])
+    recorded.ptys[2]?.emit(`% ${READY}`)
+    expect(recorded.ptys[2]?.writes).toEqual(['claude\n'])
+  })
+
+  it('calls off a pickup whose check returns after the reader typed into the pane', async () => {
+    const recorded = spawns()
+    let answer: (untracked: boolean) => void = () => {}
+    const manager = new SessionManager(recorded.spawn, () => {}, () => new Promise((resolve) => (answer = resolve)))
+    writeFileSync(join(temp, 'handover.md'), '# Handover\n')
+    manager.expectHandover(realpathSync(temp))
+    manager.open(workspace(), [])
+    claudePty(recorded).emit(`% ${READY}`)
+    manager.typed(sessionKey('a', 'shell'))
+    manager.typed(sessionKey('a', 'claude'))
+    answer(true)
+    await settle()
+    expect(claudePty(recorded).writes).toEqual(['claude\n'])
+  })
+
+  it('calls off a pickup already waiting for the TUI when the reader types first', async () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {}, () => Promise.resolve(true))
+    writeFileSync(join(temp, 'handover.md'), '# Handover\n')
+    manager.expectHandover(realpathSync(temp))
+    manager.open(workspace(), [])
+    await settle()
+    manager.typed(sessionKey('a', 'claude'))
+    claudePty(recorded).emit(`% ${READY}`)
+    expect(claudePty(recorded).writes).toEqual(['claude\n'])
+  })
+
+  it('keeps the pickup through the ⏎ that restarts a dead claude pane', async () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {}, () => Promise.resolve(true))
+    writeFileSync(join(temp, 'handover.md'), '# Handover\n')
+    manager.expectHandover(realpathSync(temp))
+    manager.open(workspace(), [])
+    await settle()
+    claudePty(recorded).finish(1)
+    manager.typed(sessionKey('a', 'claude'))
+    manager.restart(sessionKey('a', 'claude'))
+    recorded.ptys[2]?.emit(`% ${READY}`)
+    expect(recorded.ptys[2]?.writes).toEqual(['claude\n', `${pasted('/handover-pickup')}\r`])
+  })
+
+  it('still sends a pickup whose check returns before the reader types', async () => {
+    const recorded = spawns()
+    let answer: (untracked: boolean) => void = () => {}
+    const manager = new SessionManager(recorded.spawn, () => {}, () => new Promise((resolve) => (answer = resolve)))
+    writeFileSync(join(temp, 'handover.md'), '# Handover\n')
+    manager.expectHandover(realpathSync(temp))
+    manager.open(workspace(), [])
+    claudePty(recorded).emit(`% ${READY}`)
+    manager.typed(sessionKey('a', 'shell'))
+    answer(true)
+    await settle()
+    expect(claudePty(recorded).writes).toEqual(['claude\n', `${pasted('/handover-pickup')}\r`])
+  })
+
+  it('spends the arm on the first spawn, so a handover.md that turns up later is not acted on', async () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {}, () => Promise.resolve(true))
     manager.expectHandover(realpathSync(temp))
     manager.open(workspace(), [])
     claudePty(recorded).emit(`% ${READY}`)
@@ -1258,6 +1350,7 @@ describe('seeding a prompt', () => {
     writeFileSync(join(temp, 'handover.md'), '# Handover\n')
     manager.evictWorkspace('a')
     manager.open(workspace(), [])
+    await settle()
     recorded.ptys[2]?.emit(`% ${READY}`)
 
     expect(claudePty(recorded).writes).toEqual(['claude\n'])
@@ -1271,5 +1364,54 @@ describe('seeding a prompt', () => {
     manager.open(workspace(), [])
     claudePty(recorded).emit(`% ${READY}`)
     expect(claudePty(recorded).writes).toEqual(['claude\n'])
+  })
+})
+
+describe('isLocalHandover', () => {
+  const git = (cwd: string, ...args: string[]): void => {
+    execFileSync('/usr/bin/git', ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], {
+      cwd,
+      env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' },
+      stdio: 'pipe',
+    })
+  }
+  function repo(): string {
+    const path = join(temp, 'repo')
+    mkdirSync(path)
+    git(path, 'init')
+    writeFileSync(join(path, 'README.md'), 'x\n')
+    git(path, 'add', '.')
+    git(path, 'commit', '-m', 'init')
+    return path
+  }
+
+  it('answers yes for an untracked handover.md, an excluded one included', async () => {
+    const path = repo()
+    writeFileSync(join(path, 'handover.md'), '# Handover\n')
+    expect(await isLocalHandover(path)).toBe(true)
+    writeFileSync(join(path, '.git', 'info', 'exclude'), '/handover.md\n')
+    expect(await isLocalHandover(path)).toBe(true)
+  })
+
+  it('answers no for one the branch carries, in any case, even before the index is written', async () => {
+    const path = repo()
+    writeFileSync(join(path, 'Handover.md'), '# Not yours\n')
+    git(path, 'add', 'Handover.md')
+    git(path, 'commit', '-m', 'carry')
+    expect(await isLocalHandover(path)).toBe(false)
+    rmSync(join(path, '.git', 'index'))
+    expect(await isLocalHandover(path)).toBe(false)
+  })
+
+  it('answers no for one staged but not committed', async () => {
+    const path = repo()
+    writeFileSync(join(path, 'Handover.md'), '# Staged\n')
+    git(path, 'add', 'Handover.md')
+    expect(await isLocalHandover(path)).toBe(false)
+  })
+
+  it('answers no outside a repository', async () => {
+    writeFileSync(join(temp, 'handover.md'), '# Handover\n')
+    expect(await isLocalHandover(temp)).toBe(false)
   })
 })
