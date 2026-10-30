@@ -346,15 +346,19 @@ export class WorktreeFlows {
    * at. It means nothing for a repo, whose worktrees go in `worktreeContainer`'s folder.
    *
    * `background` leaves the selection where it is: the worktree is added, or found, but not opened.
+   *
+   * `onCreated` hears about an issue or pull request worktree this call made, and not about one it
+   * found already there.
    */
   async createWorktree(
     source: NewWorktreeSource,
     folder: string,
     parent: Workspace,
     background = false,
+    onCreated?: (child: Workspace) => void,
   ): Promise<void> {
     if (!(await this.deps.hasDotGit(this.expanded(parent)))) {
-      await this.createPlainWorktree(source, folder, parent, background)
+      await this.createPlainWorktree(source, folder, parent, background, onCreated)
       return
     }
     switch (source.kind) {
@@ -365,10 +369,10 @@ export class WorktreeFlows {
         await this.openPromptInWorktree(source.name, source.contents, parent, background)
         return
       case 'issue':
-        await this.openIssueInWorktree(source.issue, parent, background)
+        await this.openIssueInWorktree(source.issue, parent, background, onCreated)
         return
       case 'pullRequest':
-        await this.openPullRequestInWorktree(source.pullRequest, parent, background)
+        await this.openPullRequestInWorktree(source.pullRequest, parent, background, onCreated)
         return
       case 'existing':
         await this.openExistingWorktree(source.worktree, parent, background)
@@ -393,6 +397,7 @@ export class WorktreeFlows {
     folder: string,
     parent: Workspace,
     background: boolean,
+    onCreated?: (child: Workspace) => void,
   ): Promise<void> {
     let name: string
     switch (source.kind) {
@@ -415,7 +420,7 @@ export class WorktreeFlows {
         return unhandled
       }
     }
-    const child = await this.addPlainWorktree(name, folder, parent, background)
+    const child = await this.addPlainWorktree(name, folder, parent, background, source.kind === 'issue' ? onCreated : undefined)
     if (child !== null && source.kind === 'prompt') this.deps.seedClaudeInput(child, source.contents)
   }
 
@@ -454,14 +459,20 @@ export class WorktreeFlows {
    * worktree is attached (`git worktree add`, no `-b`) — a prior worktree removed but its branch
    * left behind, or a branch made outside the app; otherwise a fresh branch and worktree.
    */
-  async openIssueInWorktree(issue: WorktreeIssue, parent: Workspace, background = false): Promise<void> {
+  async openIssueInWorktree(
+    issue: WorktreeIssue,
+    parent: Workspace,
+    background = false,
+    onCreated?: (child: Workspace) => void,
+  ): Promise<void> {
     const name = issue.worktreeName
     if (await this.selectExistingWorktree(name, parent, background)) return
 
     await this.runWorktreeCreation(parent, async (parent) => {
       if (await this.selectExistingWorktree(name, parent, background)) return
       const branchExists = (await this.deps.git.existingBranchNames(this.expanded(parent))).has(name)
-      await this.addGitWorktree(name, parent, !branchExists, background)
+      const child = await this.addGitWorktree(name, parent, !branchExists, background)
+      if (child !== null) onCreated?.(child)
     })
   }
 
@@ -477,6 +488,7 @@ export class WorktreeFlows {
     pullRequest: WorktreePullRequest,
     parent: Workspace,
     background = false,
+    onCreated?: (child: Workspace) => void,
   ): Promise<void> {
     const name = pullRequest.worktreeName
     // Selected, not flagged: only a worktree this call creates is known to have a PR. One that
@@ -494,7 +506,8 @@ export class WorktreeFlows {
         resolvedGhCommand(parent),
         resolveCommand(parent.remoteCommand),
       )
-      await this.insertWorktree(result, name, parent, worktreePath, true, background)
+      const child = await this.insertWorktree(result, name, parent, worktreePath, true, background)
+      if (child !== null) onCreated?.(child)
     })
   }
 
@@ -635,6 +648,7 @@ export class WorktreeFlows {
     folder: string,
     parent: Workspace,
     background = false,
+    onCreated?: (child: Workspace) => void,
   ): Promise<Workspace | null> {
     // Guards, in order: the config is mutable, the parent is top-level, the parent is not a git
     // repo (a live stat, not a cached detector), the parent is not remote.
@@ -719,6 +733,7 @@ export class WorktreeFlows {
       return null
     }
     if (!background) this.deps.onSelect(child.id)
+    onCreated?.(child)
     return child
   }
 

@@ -23,17 +23,19 @@ import {
 import { generate, isValid as isValidWorktreeName } from '../shared/worktreeName.ts'
 import { CONFIG_ERROR_HINT, toReferenceDate } from '../shared/configFile.ts'
 import { bridgeRoot } from '../shared/remoteShell.ts'
+import { issueIDForWorktree, startCommand } from '../shared/startCommands.ts'
 import {
   allWorktreesOf,
   expandTilde,
   expiredArchivedIDs,
+  isArchived,
   isGitBackedWorktree,
   isPurgeableArchive,
   worktreesOf,
   type Workspace,
 } from '../shared/workspace.ts'
 import type { ExistingWorktreesResult } from '../shared/gitWorktree.ts'
-import { mutateWorkspaces, readWorkspaces, readWorktreesFolder, evictWorktreeState } from './configStore.ts'
+import { mutateWorkspaces, readStartCommands, readWorkspaces, readWorktreesFolder, evictWorktreeState } from './configStore.ts'
 import { confirmPermanentWorktreeDelete } from './confirmRemoveWorkspace.ts'
 import { guardGate, type UnsavedDeps } from './quitGuard.ts'
 import { gitQueue } from './git.ts'
@@ -320,6 +322,26 @@ export async function adoptNewWorktree(
   if (await flows.openExistingWorktree({ path, branch: null }, parent, true, true)) expectHandover(resolvePath(path))
 }
 
+function startName(source: NewWorktreeSource): string {
+  if (source.kind === 'issue') return source.issue.worktreeName
+  return source.kind === 'pullRequest' ? source.pullRequest.worktreeName : ''
+}
+
+/** Archived rows count: git would refuse their folder all the same. */
+async function hasWorktreeNamed(parentID: string, name: string): Promise<boolean> {
+  const result = await readWorkspaces()
+  return result.ok && allWorktreesOf(result.workspaces, parentID).some((child) => child.name === name)
+}
+
+/** The start command and its id, typed into a new issue or PR worktree's Claude and submitted. */
+async function startLine(source: NewWorktreeSource): Promise<string | null> {
+  const commands = await readStartCommands()
+  if (source.kind === 'pullRequest') return `${startCommand(commands, 'pullRequest')} ${source.pullRequest.number}`
+  if (source.kind !== 'issue') return null
+  const id = issueIDForWorktree(source.issue.worktreeName)
+  return id === null ? null : `${startCommand(commands, 'issue')} ${id}`
+}
+
 /**
  * Build the deps object, construct `WorktreeFlows`, and register its IPC surface: eight channels
  * (`worktrees:create`, `worktrees:quickCreate`, `worktrees:rename`, `worktrees:usedNames`,
@@ -386,8 +408,14 @@ export function registerWorktreeHandlers(
       sourceRaw: unknown,
       folder: unknown,
       background: unknown,
+      start: unknown,
     ): Promise<string | null> => {
-      if (typeof parentID !== 'string' || typeof folder !== 'string' || typeof background !== 'boolean') {
+      if (
+        typeof parentID !== 'string' ||
+        typeof folder !== 'string' ||
+        typeof background !== 'boolean' ||
+        (start !== undefined && typeof start !== 'boolean')
+      ) {
         return "Can't create a worktree: invalid request."
       }
       const source = validateNewWorktreeSource(sourceRaw)
@@ -396,7 +424,31 @@ export function registerWorktreeHandlers(
       if (!result.ok) return CONFIG_UNREADABLE
       const parent = result.workspaces.find((candidate) => candidate.id === parentID)
       if (parent === undefined) return "Can't create a worktree: unknown workspace."
-      await flows.createWorktree(source, folder, parent, background)
+      const line = start === true ? await startLine(source) : null
+      // Sent only to a worktree this click makes: one already there may hold a conversation under way.
+      if (line !== null && (await hasWorktreeNamed(parent.id, startName(source)))) {
+        return `${startName(source)} already has a worktree, so nothing was sent to Claude.`
+      }
+      // A background worktree spawns nothing until it is selected, so its panes are opened here.
+      let created = false
+      const onCreated =
+        line === null
+          ? undefined
+          : (child: Workspace): void => {
+              created = true
+              void readWorkspaces().then((fresh) => {
+                if (!fresh.ok) return
+                const current = fresh.workspaces.find((candidate) => candidate.id === child.id)
+                if (current === undefined || isArchived(current)) return
+                sessions.open(current, fresh.workspaces)
+                sessions.seed(current.id, line, true)
+              })
+            }
+      await flows.createWorktree(source, folder, parent, background, onCreated)
+      // A click queued behind another creation of the same name finds that one's worktree instead.
+      if (line !== null && !created && (await hasWorktreeNamed(parent.id, startName(source)))) {
+        return `${startName(source)} already has a worktree, so nothing was sent to Claude.`
+      }
       return null
     },
   )

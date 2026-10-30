@@ -22,7 +22,7 @@ let bridge: {
   issuesCalls: unknown[][]
   browseCalls: unknown[][]
   opened: string[]
-  creates: Array<[string, NewWorktreeSource, string, boolean]>
+  creates: Array<[string, NewWorktreeSource, string, boolean, boolean]>
   refusal: string | null
   issues: RemoteIssue[]
 }
@@ -43,8 +43,8 @@ beforeEach(() => {
     },
     external: { openURL: (url: string) => bridge.opened.push(url) },
     worktrees: {
-      create: (parentID: string, source: NewWorktreeSource, folder: string, background: boolean) => {
-        bridge.creates.push([parentID, source, folder, background])
+      create: (parentID: string, source: NewWorktreeSource, folder: string, background: boolean, start: boolean) => {
+        bridge.creates.push([parentID, source, folder, background, start])
         return Promise.resolve(bridge.refusal)
       },
     },
@@ -65,6 +65,7 @@ function actions(): IssueRowActions & { log: string[] } {
     openURL: (url) => log.push(`open ${url}`),
     copy: (text) => log.push(`copy ${text}`),
     openInWorktree: (name, background) => log.push(`worktree ${name}${background ? ' background' : ''}`),
+    implementInWorktree: (name) => log.push(`implement ${name}`),
   }
 }
 
@@ -268,7 +269,7 @@ describe('the row', () => {
     return [...document.querySelectorAll<HTMLElement>('.file-tree-menu > *')]
   }
 
-  it('offers the four menu items, grouped by separators', () => {
+  it('offers the five menu items, grouped by separators', () => {
     const entries = menuFor('github', issue(), actions())
     expect(entries.map((el) => (el.getAttribute('role') === 'separator' ? '---' : el.textContent))).toEqual([
       'Open in Browser',
@@ -278,6 +279,7 @@ describe('the row', () => {
       '---',
       'Open in New Worktree',
       'Open in New Worktree in Background',
+      'Implement in New Worktree',
     ])
   })
 
@@ -287,6 +289,7 @@ describe('the row', () => {
     ['Copy ID', 'copy #34'],
     ['Open in New Worktree', 'worktree issue-gh-34'],
     ['Open in New Worktree in Background', 'worktree issue-gh-34 background'],
+    ['Implement in New Worktree', 'implement issue-gh-34'],
   ])('runs %s', (label, expected) => {
     const rowActions = actions()
     const item = menuFor('github', issue(), rowActions).find((el) => el.textContent === label)!
@@ -323,7 +326,18 @@ describe('IssuesPaneView', () => {
     ;[...document.querySelectorAll<HTMLElement>('.file-tree-menu__item')]
       .find((el) => el.textContent === 'Open in New Worktree')!
       .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(bridge.creates).toEqual([['w1', { kind: 'issue', issue: { worktreeName: 'issue-gh-34' } }, '', false]])
+    expect(bridge.creates).toEqual([['w1', { kind: 'issue', issue: { worktreeName: 'issue-gh-34' } }, '', false, false]])
+    pane.dispose()
+  })
+
+  it('sends Implement in New Worktree in the background with the start flag set', async () => {
+    bridge.issues = [issue()]
+    const { pane } = await paneWithRow(workspace())
+    pane.el.querySelector<HTMLElement>('[data-testid="github-issue-34"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+    ;[...document.querySelectorAll<HTMLElement>('.file-tree-menu__item')]
+      .find((el) => el.textContent === 'Implement in New Worktree')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(bridge.creates).toEqual([['w1', { kind: 'issue', issue: { worktreeName: 'issue-gh-34' } }, '', true, true]])
     pane.dispose()
   })
 
@@ -334,7 +348,7 @@ describe('IssuesPaneView', () => {
     ;[...document.querySelectorAll<HTMLElement>('.file-tree-menu__item')]
       .find((el) => el.textContent === 'Open in New Worktree in Background')!
       .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(bridge.creates).toEqual([['w1', { kind: 'issue', issue: { worktreeName: 'issue-gh-34' } }, '', true]])
+    expect(bridge.creates).toEqual([['w1', { kind: 'issue', issue: { worktreeName: 'issue-gh-34' } }, '', true, false]])
     pane.dispose()
   })
 

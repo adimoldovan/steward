@@ -20,7 +20,7 @@ let bridge: {
   pullCalls: unknown[][]
   browseCalls: unknown[][]
   opened: string[]
-  creates: Array<[string, NewWorktreeSource, string, boolean]>
+  creates: Array<[string, NewWorktreeSource, string, boolean, boolean]>
   refusal: string | null
   pulls: GitHubPullRequest[]
 }
@@ -41,8 +41,8 @@ beforeEach(() => {
     },
     external: { openURL: (url: string) => bridge.opened.push(url) },
     worktrees: {
-      create: (parentID: string, source: NewWorktreeSource, folder: string, background: boolean) => {
-        bridge.creates.push([parentID, source, folder, background])
+      create: (parentID: string, source: NewWorktreeSource, folder: string, background: boolean, start: boolean) => {
+        bridge.creates.push([parentID, source, folder, background, start])
         return Promise.resolve(bridge.refusal)
       },
     },
@@ -64,6 +64,7 @@ function actions(): PullRequestRowActions & { log: string[] } {
     copy: (text) => log.push(`copy ${text}`),
     openInWorktree: (pullRequest: WorktreePullRequest, background: boolean) =>
       log.push(`worktree ${pullRequest.number} ${pullRequest.worktreeName}${background ? ' background' : ''}`),
+    reviewInWorktree: (pullRequest: WorktreePullRequest) => log.push(`review ${pullRequest.number} ${pullRequest.worktreeName}`),
   }
 }
 
@@ -208,7 +209,7 @@ describe('the row', () => {
     return [...document.querySelectorAll<HTMLElement>('.file-tree-menu > *')]
   }
 
-  it('offers the four menu items, grouped by separators', () => {
+  it('offers the five menu items, grouped by separators', () => {
     expect(menuFor(pull(), actions()).map((el) => (el.getAttribute('role') === 'separator' ? '---' : el.textContent))).toEqual([
       'Open in Browser',
       '---',
@@ -217,6 +218,7 @@ describe('the row', () => {
       '---',
       'Open in New Worktree',
       'Open in New Worktree in Background',
+      'Review in New Worktree',
     ])
   })
 
@@ -226,6 +228,7 @@ describe('the row', () => {
     ['Copy ID', 'copy #76'],
     ['Open in New Worktree', 'worktree 76 pr-76'],
     ['Open in New Worktree in Background', 'worktree 76 pr-76 background'],
+    ['Review in New Worktree', 'review 76 pr-76'],
   ])('runs %s', (label, expected) => {
     const rowActions = actions()
     menuFor(pull(), rowActions)
@@ -256,7 +259,18 @@ describe('PullRequestsPaneView', () => {
     bridge.pulls = [pull()]
     const { pane } = await shown(workspace())
     openInNewWorktree(pane)
-    expect(bridge.creates).toEqual([['w1', { kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '', false]])
+    expect(bridge.creates).toEqual([['w1', { kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '', false, false]])
+    pane.dispose()
+  })
+
+  it('sends Review in New Worktree in the background with the start flag set', async () => {
+    bridge.pulls = [pull()]
+    const { pane } = await shown(workspace())
+    pane.el.querySelector<HTMLElement>('[data-testid="github-pr-76"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+    ;[...document.querySelectorAll<HTMLElement>('.file-tree-menu__item')]
+      .find((el) => el.textContent === 'Review in New Worktree')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(bridge.creates).toEqual([['w1', { kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '', true, true]])
     pane.dispose()
   })
 
@@ -264,7 +278,7 @@ describe('PullRequestsPaneView', () => {
     bridge.pulls = [pull()]
     const { pane } = await shown(workspace())
     openInNewWorktree(pane, 'Open in New Worktree in Background')
-    expect(bridge.creates).toEqual([['w1', { kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '', true]])
+    expect(bridge.creates).toEqual([['w1', { kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '', true, false]])
     pane.dispose()
   })
 

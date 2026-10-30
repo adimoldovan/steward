@@ -1300,16 +1300,79 @@ describe('seeding a prompt', () => {
     expect(claudePty(recorded).writes).toEqual(['claude\n'])
   })
 
-  it('calls off a pickup already waiting for the TUI when the reader types first', async () => {
+  // The Enter that accepts Claude's folder trust dialog, which comes up before the main screen.
+  it('keeps a pickup already waiting for the TUI through a key typed before it is up', async () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {}, () => Promise.resolve(true))
     writeFileSync(join(temp, 'handover.md'), '# Handover\n')
     manager.expectHandover(realpathSync(temp))
     manager.open(workspace(), [])
     await settle()
-    manager.typed(sessionKey('a', 'claude'))
-    claudePty(recorded).emit(`% ${READY}`)
+    claudePty(recorded).emit('% \u001b[?2004h')
+    manager.typed(sessionKey('a', 'claude'), '\r')
+    claudePty(recorded).emit(READY)
+    expect(claudePty(recorded).writes).toEqual(['claude\n', `${pasted('/handover-pickup')}\r`])
+  })
+
+  it.each(['\u001b[B', '\u001bOA', '1'])('keeps a submitted seed through the trust-dialog key %j', (data) => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    claudePty(recorded).emit('% \u001b[?2004h')
+    manager.seed('a', '/implement g-1', true)
+    manager.typed(sessionKey('a', 'claude'), data)
+    claudePty(recorded).emit(READY)
+    expect(claudePty(recorded).writes).toEqual(['claude\n', `${pasted('/implement g-1')}\r`])
+  })
+
+  it('keeps a running handover check through the Enter that answers the trust dialog', async () => {
+    const recorded = spawns()
+    let answer: (untracked: boolean) => void = () => {}
+    const manager = new SessionManager(recorded.spawn, () => {}, () => new Promise((resolve) => (answer = resolve)))
+    writeFileSync(join(temp, 'handover.md'), '# Handover\n')
+    manager.expectHandover(realpathSync(temp))
+    manager.open(workspace(), [])
+    claudePty(recorded).emit('% \u001b[?2004h')
+    manager.typed(sessionKey('a', 'claude'), '\r')
+    answer(true)
+    await settle()
+    claudePty(recorded).emit(READY)
+    expect(claudePty(recorded).writes).toEqual(['claude\n', `${pasted('/handover-pickup')}\r`])
+  })
+
+  it('calls off a submitted seed on any other key typed before the TUI is up', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    claudePty(recorded).emit('% \u001b[?2004h')
+    manager.seed('a', '/implement g-1', true)
+    manager.typed(sessionKey('a', 'claude'), 'c')
+    claudePty(recorded).emit(READY)
     expect(claudePty(recorded).writes).toEqual(['claude\n'])
+  })
+
+  it('marks a wrapped launch when it submits a seed, so the next launch continues that conversation', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const key = sessionKey('a', 'claude')
+    manager.open(workspace({ claudeCommand: 'sv claude' }), [])
+    claudePty(recorded).emit(`% ${READY}`)
+    manager.seed('a', '/implement g-1', true)
+    manager.restart(key)
+    recorded.ptys[2]?.emit('% ')
+    expect(recorded.ptys[2]?.writes).toEqual(['sv claude -- --continue\n'])
+  })
+
+  it('does not mark a wrapped launch for a seed it only pastes', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    const key = sessionKey('a', 'claude')
+    manager.open(workspace({ claudeCommand: 'sv claude' }), [])
+    claudePty(recorded).emit(`% ${READY}`)
+    manager.seed('a', 'draft')
+    manager.restart(key)
+    recorded.ptys[2]?.emit('% ')
+    expect(recorded.ptys[2]?.writes).toEqual(['sv claude\n'])
   })
 
   it('keeps the pickup through the ⏎ that restarts a dead claude pane', async () => {

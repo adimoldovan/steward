@@ -272,6 +272,8 @@ export interface RemoteListRowParts {
   openURL(url: string): void
   copy(text: string): void
   openInWorktree(background: boolean): void
+  /** A menu item that creates the worktree in the background and sends its Claude the start command. */
+  readonly start: { readonly label: string; run(): void }
 }
 
 export function remoteListRow(parts: RemoteListRowParts): HTMLElement {
@@ -293,6 +295,7 @@ export function remoteListRow(parts: RemoteListRowParts): HTMLElement {
           'separator',
           { label: 'Open in New Worktree', run: () => parts.openInWorktree(false) },
           { label: 'Open in New Worktree in Background', run: () => parts.openInWorktree(true) },
+          { label: parts.start.label, run: () => parts.start.run() },
         ])
       },
     },

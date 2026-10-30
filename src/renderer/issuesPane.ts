@@ -11,6 +11,8 @@ export interface IssueRowActions {
   copy(text: string): void
   /** `worktreeName` is the fixed `issue-gh-<n>` / `card-fz-<n>`. `background` leaves the selection alone. */
   openInWorktree(worktreeName: string, background: boolean): void
+  /** Creates it in the background and sends its Claude the issue start command. */
+  implementInWorktree(worktreeName: string): void
 }
 
 /** `IssuesView.Source`: the shell's source plus the row's own id forms. */
@@ -155,6 +157,7 @@ function issueRow(
     openURL: actions.openURL,
     copy: actions.copy,
     openInWorktree: (background) => actions.openInWorktree(worktreeName, background),
+    start: { label: 'Implement in New Worktree', run: () => actions.implementInWorktree(worktreeName) },
   })
 }
 
@@ -179,17 +182,19 @@ export class IssuesPaneView implements View {
       return
     }
     const parentID = workspace.id
+    const create = (worktreeName: string, background: boolean, start: boolean): void => {
+      void window.stewardx.worktrees
+        .create(parentID, { kind: 'issue', issue: { worktreeName } }, '', background, start)
+        .then((refusal) => {
+          if (refusal !== null) this.onWorktreeRefusal(refusal)
+        })
+    }
     this.shell.show(
       issuesSourceFor(workspace, {
         openURL: (url) => window.stewardx.external.openURL(url),
         copy: copyToClipboard,
-        openInWorktree: (worktreeName, background) => {
-          void window.stewardx.worktrees
-            .create(parentID, { kind: 'issue', issue: { worktreeName } }, '', background)
-            .then((refusal) => {
-              if (refusal !== null) this.onWorktreeRefusal(refusal)
-            })
-        },
+        openInWorktree: (worktreeName, background) => create(worktreeName, background, false),
+        implementInWorktree: (worktreeName) => create(worktreeName, true, true),
       }),
     )
   }

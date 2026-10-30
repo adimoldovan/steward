@@ -115,7 +115,7 @@ function opts(overrides: Record<string, unknown> = {}): NewWorktreeSheetOptions 
   }
 }
 
-const NO_ACTIONS = { openURL: () => {}, copy: () => {}, openInWorktree: () => {} }
+const NO_ACTIONS = { openURL: () => {}, copy: () => {}, openInWorktree: () => {}, implementInWorktree: () => {} }
 
 function sheetWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   return {

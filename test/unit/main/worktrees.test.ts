@@ -132,7 +132,7 @@ function unsaved(): UnsavedDeps {
 }
 
 function fakeSessions(): SessionManager {
-  return { evictWorkspace: () => {}, forgetSeed: () => {}, seed: () => {} } as unknown as SessionManager
+  return { evictWorkspace: () => {}, forgetSeed: () => {}, seed: () => {}, open: () => {} } as unknown as SessionManager
 }
 
 describe('composeRemoteBridgeRefusal', () => {
@@ -554,6 +554,88 @@ describe('worktrees:create', () => {
     }
     const selectedIDs = broadcasts.filter(([channel]) => channel === 'workspaces:select').map(([, id]) => id)
     expect(selectedIDs.map((id) => stored.workspaces.find((w) => w.id === id)?.name)).toEqual(selected)
+  })
+
+  it('opens a new worktree it started and sends it the start command, with Enter', async () => {
+    await writeWorkspaces([{ id: 'parent', name: 'repo', path: join(home, 'repo') }])
+    await mkdir(join(home, 'repo', '.git'), { recursive: true })
+    await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'start-commands.json'), JSON.stringify({ issue: '/fix', pullRequest: '' }))
+    const opened: string[] = []
+    const seeds: unknown[][] = []
+    const sessions = {
+      ...fakeSessions(),
+      open: (workspace: Workspace) => opened.push(workspace.name),
+      seed: (...args: unknown[]) => seeds.push(args),
+    } as unknown as SessionManager
+    registerWorktreeHandlers(sessions, async () => {}, () => {}, unsaved)
+    const create = handlers.get('worktrees:create')!
+
+    await create({}, 'parent', { kind: 'issue', issue: { worktreeName: 'card-fz-113' } }, '', true, true)
+    await create({}, 'parent', { kind: 'pullRequest', pullRequest: { number: 7, worktreeName: 'pr-7' } }, '', true, true)
+    await vi.waitFor(() => expect(seeds).toHaveLength(2))
+
+    expect(opened).toEqual(['card-fz-113', 'pr-7'])
+    expect(seeds.map(([, text, submit]) => [text, submit])).toEqual([
+      ['/fix f-113', true],
+      ['/read-only-review 7', true],
+    ])
+
+    // A worktree already there is not sent the command again, and the click says so.
+    expect(
+      await create({}, 'parent', { kind: 'pullRequest', pullRequest: { number: 7, worktreeName: 'pr-7' } }, '', true, true),
+    ).toBe('pr-7 already has a worktree, so nothing was sent to Claude.')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(seeds).toHaveLength(2)
+  })
+
+  it('refuses a name an archived worktree holds, and sends nothing', async () => {
+    await writeWorkspaces([
+      { id: 'parent', name: 'repo', path: join(home, 'repo') },
+      { id: 'old', name: 'issue-gh-34', path: join(home, 'repo-worktrees', 'issue-gh-34'), parentID: 'parent', archivedAt: 800_000_000 },
+    ])
+    await mkdir(join(home, 'repo', '.git'), { recursive: true })
+    const seed = vi.fn()
+    registerWorktreeHandlers({ ...fakeSessions(), seed } as unknown as SessionManager, async () => {}, () => {}, unsaved)
+
+    expect(
+      await handlers.get('worktrees:create')!({}, 'parent', { kind: 'issue', issue: { worktreeName: 'issue-gh-34' } }, '', true, true),
+    ).toBe('issue-gh-34 already has a worktree, so nothing was sent to Claude.')
+    expect(gitFns.addWorktree).not.toHaveBeenCalled()
+    expect(seed).not.toHaveBeenCalled()
+  })
+
+  it('says so when a click queued behind the same name finds that worktree instead', async () => {
+    await writeWorkspaces([{ id: 'parent', name: 'repo', path: join(home, 'repo') }])
+    await mkdir(join(home, 'repo', '.git'), { recursive: true })
+    let release: () => void = () => {}
+    gitFns.addWorktree.mockImplementationOnce(() => new Promise((resolve) => (release = () => resolve({ ok: true }))))
+    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
+    const create = handlers.get('worktrees:create')!
+    const source = { kind: 'issue', issue: { worktreeName: 'issue-gh-34' } }
+
+    const first = create({}, 'parent', source, '', true, true)
+    const second = create({}, 'parent', source, '', true, true)
+    await vi.waitFor(() => expect(gitFns.addWorktree).toHaveBeenCalled())
+    release()
+
+    // Either click can reach the queue first: one creates, the other is told.
+    expect((await Promise.all([first, second])).sort()).toEqual([
+      'issue-gh-34 already has a worktree, so nothing was sent to Claude.',
+      null,
+    ])
+  })
+
+  it('sends nothing without the start flag', async () => {
+    await writeWorkspaces([{ id: 'parent', name: 'repo', path: join(home, 'repo') }])
+    await mkdir(join(home, 'repo', '.git'), { recursive: true })
+    const seed = vi.fn()
+    registerWorktreeHandlers({ ...fakeSessions(), seed } as unknown as SessionManager, async () => {}, () => {}, unsaved)
+    const create = handlers.get('worktrees:create')!
+
+    expect(await create({}, 'parent', { kind: 'issue', issue: { worktreeName: 'issue-gh-34' } }, '', true)).toBeNull()
+    expect(gitFns.addWorktree).toHaveBeenCalled()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(seed).not.toHaveBeenCalled()
   })
 
   it('refuses an unknown parent id', async () => {

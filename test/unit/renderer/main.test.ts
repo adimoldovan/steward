@@ -51,8 +51,9 @@ interface Harness {
   adds: number
   /** `menu.on`'s registrations, so a test can fire a menu item the way the main process would. */
   menu: Map<string, (checked: boolean) => void>
-  /** Every command File ▸ Default Claude Command… committed. */
+  /** Every command StewardX Settings committed. */
   claudeCommands: string[]
+  startCommands: Array<{ issue: string; pullRequest: string }>
   /** The two lifecycle handlers main.ts registers, so a test can ask them what main would. */
   lifecycle: {
     /** How many lifecycle handlers were registered when the renderer said it was ready, or null before it did. */
@@ -65,7 +66,7 @@ interface Harness {
 let harness: Harness
 
 function stubApi(ws: Workspace): StewardXApi {
-  harness = { writes: [], activated: [], adds: 0, menu: new Map(), claudeCommands: [], lifecycle: {} }
+  harness = { writes: [], activated: [], adds: 0, menu: new Map(), claudeCommands: [], startCommands: [], lifecycle: {} }
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
@@ -122,6 +123,11 @@ function stubApi(ws: Workspace): StewardXApi {
       setMarkdownPreviewRatio: () => Promise.resolve(),
       setSplitRatio: () => Promise.resolve(),
       // Not `DEFAULT_CLAUDE_COMMAND`: the seeding test would read green off the fallback.
+      startCommands: () => Promise.resolve({ issue: '/implement-and-review-fix-loop', pullRequest: '/read-only-review' }),
+      setStartCommands: (commands) => {
+        harness.startCommands.push(commands)
+        return Promise.resolve()
+      },
       defaultClaudeCommand: () => Promise.resolve('sv claude'),
       setDefaultClaudeCommand: (command: string) => {
         harness.claudeCommands.push(command)
@@ -334,34 +340,36 @@ describe('main.ts wiring', () => {
 
   // The one wiring nothing else covers: main is what turns the menu item into a prompt, and the
   // prompt's text into the app-wide setting.
-  it('commits File ▸ Default Claude Command… to the app-wide setting, seeded with the current one', async () => {
+  it('commits StewardX Settings to the app-wide settings, seeded with the current ones', async () => {
     await boot(workspace([]))
-    const openPrompt = harness.menu.get('menu:defaultClaudeCommand')
-    expect(openPrompt, 'expected main.ts to bind menu:defaultClaudeCommand').toBeDefined()
+    const openPrompt = harness.menu.get('menu:appSettings')
+    expect(openPrompt, 'expected main.ts to bind menu:appSettings').toBeDefined()
 
     openPrompt!(false)
     await tick()
-    const field = document.querySelector<HTMLInputElement>('.name-prompt__field')
-    expect(field?.value).toBe('sv claude')
+    const [claude, issue, pullRequest] = [...document.querySelectorAll<HTMLInputElement>('[aria-label="StewardX Settings"] input')]
+    expect([claude?.value, issue?.value, pullRequest?.value]).toEqual(['sv claude', '/implement-and-review-fix-loop', '/read-only-review'])
 
-    field!.value = 'sv claude --model opus'
-    field!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    claude!.value = 'sv claude --model opus'
+    issue!.value = '/fix'
+    pullRequest!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await tick()
 
     expect(harness.claudeCommands).toEqual(['sv claude --model opus'])
-    expect(document.querySelector('.name-prompt')).toBeNull()
+    expect(harness.startCommands).toEqual([{ issue: '/fix', pullRequest: '/read-only-review' }])
+    expect(document.querySelector('[aria-label="StewardX Settings"]')).toBeNull()
   }, 20_000)
 
   // The read is awaited, so the guard has to run again after it: two menu clicks in that window
   // would otherwise mount two prompts, and only the second could ever be closed.
   it('refuses to open its prompt over an overlay that appears while the setting is read', async () => {
     await boot(workspace([]))
-    const openPrompt = harness.menu.get('menu:defaultClaudeCommand')!
+    const openPrompt = harness.menu.get('menu:appSettings')!
 
     // Positive control: with nothing up, it opens.
     openPrompt(false)
     await tick()
-    expect(document.querySelector('.name-prompt')).not.toBeNull()
+    expect(document.querySelector('[aria-label="StewardX Settings"]')).not.toBeNull()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await tick()
 
@@ -372,7 +380,7 @@ describe('main.ts wiring', () => {
     await tick()
 
     expect(document.querySelector('.command-palette')).not.toBeNull()
-    expect(document.querySelector('.name-prompt')).toBeNull()
+    expect(document.querySelector('[aria-label="StewardX Settings"]')).toBeNull()
   }, 20_000)
 
   // `overlay.ts`: a pairing it cannot order by z-index has to be closed where it is created, and
@@ -380,15 +388,15 @@ describe('main.ts wiring', () => {
   it('closes its own prompt before File ▸ Workspace Settings… opens a sheet over it', async () => {
     await boot(workspace([]))
 
-    harness.menu.get('menu:defaultClaudeCommand')!(false)
+    harness.menu.get('menu:appSettings')!(false)
     await tick()
-    expect(document.querySelector('.name-prompt')).not.toBeNull()
+    expect(document.querySelector('[aria-label="StewardX Settings"]')).not.toBeNull()
 
     harness.menu.get('menu:openSettings')!(false)
     await tick()
 
-    expect(document.querySelector('.name-prompt')).toBeNull()
-    expect(document.querySelector('.settings-prompt')).not.toBeNull()
+    expect(document.querySelector('[aria-label="StewardX Settings"]')).toBeNull()
+    expect(document.querySelector('[aria-label="Workspace Settings"]')).not.toBeNull()
   }, 20_000)
 
   // The sidebar's own prompt is closed rather than counted as an overlay in the way, as it was

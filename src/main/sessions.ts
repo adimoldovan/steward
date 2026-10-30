@@ -191,6 +191,9 @@ function isDimension(value: number): boolean {
 
 const HANDOVER_FILE = 'handover.md'
 
+/** Enter, the arrows in either cursor mode, and `1`: what accepts Claude's folder trust dialog. */
+const TRUST_DIALOG_KEYS = new Set(['\r', '\u001b[A', '\u001b[B', '\u001bOA', '\u001bOB', '1'])
+
 /** An inherited repository override would point both reads below at some other repository. */
 const OWN_REPOSITORY = {
   env: {
@@ -387,17 +390,21 @@ export class SessionManager {
    * also arrive through `write`. The first one after a wrapped or remote claude line ran is what marks the
    * launch, so a pane opened and left without a word does not make the next one `--continue`. A
    * dead pane's keys reach no process — its ⏎ is the restart — so they mark nothing, and call off
-   * nothing. A live claude pane's key also calls off a handover pickup not yet sent: the reader has
-   * started talking, and a submit would send their half-typed line with it.
+   * nothing. A live claude pane's key also calls off a handover check still running, and a submitted
+   * seed not yet sent: the reader has started talking, and a submit would send their half-typed line
+   * with it. The one exception is a key that answers Claude's folder trust dialog — Enter, ↑, ↓ or
+   * `1` — since that is how the reader lets the seed through. `data` is the key's text.
    */
-  typed(key: SessionKey): void {
+  typed(key: SessionKey, data = ''): void {
     const parsed = parseSessionKey(key)
     if (parsed === null) return
     const pane = this.pane(key)
     if (pane === null || pane.pty === null) return
     if (parsed.pane === 'claude') {
-      this.pendingHandovers.delete(parsed.workspaceID)
-      if (this.seeds.get(parsed.workspaceID)?.submit === true) this.seeds.delete(parsed.workspaceID)
+      if (!TRUST_DIALOG_KEYS.has(data)) {
+        this.pendingHandovers.delete(parsed.workspaceID)
+        if (this.seeds.get(parsed.workspaceID)?.submit === true) this.seeds.delete(parsed.workspaceID)
+      }
     }
     if (!pane.marksLaunch) return
     pane.marksLaunch = false
@@ -527,6 +534,11 @@ export class SessionManager {
     if (seed === undefined || pane.pty === null || !isTUIReady(pane)) return
     this.seeds.delete(workspaceID)
     pane.pty.write(`\u001b[200~${seed.text}\u001b[201~${seed.submit ? '\r' : ''}`)
+    // A submitted seed starts a conversation as surely as a keystroke does.
+    if (seed.submit && pane.marksLaunch) {
+      pane.marksLaunch = false
+      markLaunched(workspaceID)
+    }
   }
 
   private spawnPane(session: Session, kind: PaneKind): void {

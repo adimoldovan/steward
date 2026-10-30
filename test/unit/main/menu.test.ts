@@ -35,6 +35,7 @@ describe('menuTemplate', () => {
     }
 
     expect(Object.fromEntries(bound)).toEqual({
+      'Cmd+,': 'menu:appSettings',
       'Ctrl+Cmd+[': 'menu:selectPrevious',
       'Ctrl+Cmd+]': 'menu:selectNext',
       'Cmd+2': 'menu:focusClaude',
@@ -241,15 +242,14 @@ describe('menuTemplate', () => {
   })
 
   // The renderer opens the prompt (`renderer/main.ts`); this item is the only thing that asks it to.
-  it('offers File ▸ Default Claude Command…, unbound to any key, that sends its channel', () => {
+  it('offers StewardX ▸ Settings… on ⌘, that sends its channel', () => {
     const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
-    const item = submenuOf(menuTemplate(send), 'File').find((entry) => entry.label === 'Default Claude Command…')
+    const item = submenuOf(menuTemplate(send), 'StewardX').find((entry) => entry.label === 'Settings…')
 
-    expect(item).toBeDefined()
-    expect(item?.accelerator).toBeUndefined()
+    expect(item?.accelerator).toBe('Cmd+,')
 
     invoke(item!)
-    expect(send).toHaveBeenCalledWith('menu:defaultClaudeCommand', undefined, false)
+    expect(send).toHaveBeenCalledWith('menu:appSettings', undefined, false)
   })
 
   it('shows the sidebar and the left column, and wraps nothing, when nothing has been persisted yet', () => {

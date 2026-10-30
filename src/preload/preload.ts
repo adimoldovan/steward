@@ -24,6 +24,7 @@ import type { ExistingWorktreesResult } from '../shared/gitWorktree.ts'
 import type { NewWorktreeSource, WorktreeFlowsState } from '../shared/worktreeFlows.ts'
 import type { Mutation, MutateOutcome } from '../shared/workspaceMutate.ts'
 import type { DirtyDocument, SaveDocumentsResult } from '../shared/unsavedChanges.ts'
+import type { StartCommands } from '../shared/startCommands.ts'
 
 /**
  * Main asks, the renderer answers: the reply goes back on `lifecycle:reply` with the request's id. A
@@ -146,9 +147,10 @@ const api = {
   worktrees: {
     /** `null` on success, the refusal to show otherwise — an invalid payload, an unreadable
      *  config, or an id that names no workspace. Never silent. `background` adds it without
-     *  selecting it. */
-    create: (parentID: string, source: NewWorktreeSource, folder: string, background = false): Promise<string | null> =>
-      ipcRenderer.invoke('worktrees:create', parentID, source, folder, background),
+     *  selecting it. `start` sends a new issue or PR worktree's Claude the matching start command
+     *  (`shared/startCommands.ts`). */
+    create: (parentID: string, source: NewWorktreeSource, folder: string, background = false, start = false): Promise<string | null> =>
+      ipcRenderer.invoke('worktrees:create', parentID, source, folder, background, start),
     /** The ⇧-click "+": main generates the name and creates, so the renderer only decides
      *  sheet-or-not. `null` on success, the refusal otherwise — same convention as `create`. */
     quickCreate: (parentID: string): Promise<string | null> => ipcRenderer.invoke('worktrees:quickCreate', parentID),
@@ -196,11 +198,14 @@ const api = {
     /** App-wide editor word wrap, off unless it was turned on. */
     wordWrap: (): Promise<boolean> => ipcRenderer.invoke('uiState:wordWrap'),
     setWordWrap: (wrap: boolean): Promise<void> => ipcRenderer.invoke('uiState:setWordWrap', wrap),
-    /** The claude command a workspace with none of its own runs, app-wide — File ▸ Default Claude
-        Command…. Empty clears it, which reads back as `claude`. */
+    /** The claude command a workspace with none of its own runs, app-wide — StewardX
+        Settings. Empty clears it, which reads back as `claude`. */
     defaultClaudeCommand: (): Promise<string> => ipcRenderer.invoke('uiState:defaultClaudeCommand'),
     setDefaultClaudeCommand: (command: string): Promise<void> =>
       ipcRenderer.invoke('uiState:setDefaultClaudeCommand', command),
+    /** The commands the Implement and Review menu items send, blank where unset — main sends the default then. */
+    startCommands: (): Promise<StartCommands> => ipcRenderer.invoke('uiState:startCommands'),
+    setStartCommands: (commands: StartCommands): Promise<void> => ipcRenderer.invoke('uiState:setStartCommands', commands),
     /** App-wide, like word wrap: one answer for every workspace. Shown unless it was hidden. */
     fileTreeVisible: (): Promise<boolean> => ipcRenderer.invoke('uiState:fileTreeVisible'),
     /** Goes through main for the same reason as `setSidebarVisible`, and echoes on `menu:toggleFileTree`. */
@@ -246,7 +251,7 @@ const api = {
     // send, not invoke: these run on every keystroke and every drag frame.
     write: (key: SessionKey, data: string): void => ipcRenderer.send('terminals:write', key, data),
     /** A keystroke or paste of the reader's own, which is what marks a wrapped Claude launch. */
-    typed: (key: SessionKey): void => ipcRenderer.send('terminals:typed', key),
+    typed: (key: SessionKey, data = ''): void => ipcRenderer.send('terminals:typed', key, data),
     // Bytes, not text: the main side writes them to the pty without a utf-8 encode.
     writeBinary: (key: SessionKey, data: string): void => ipcRenderer.send('terminals:writeBinary', key, data),
     resize: (key: SessionKey, cols: number, rows: number): void =>

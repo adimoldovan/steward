@@ -60,7 +60,7 @@ import type { Mutation } from '../shared/workspaceMutate.ts'
 import { CONFIG_ERROR_HINT } from '../shared/configFile.ts'
 
 /** The sheet builds its own rows from an issue source; the pane's row actions are never reached. */
-const NO_ROW_ACTIONS: IssueRowActions = { openURL: () => {}, copy: () => {}, openInWorktree: () => {} }
+const NO_ROW_ACTIONS: IssueRowActions = { openURL: () => {}, copy: () => {}, openInWorktree: () => {}, implementInWorktree: () => {} }
 
 /** Trim, blank→null — the settings prompt's own resolve, ahead of `setWorkspaceSettings`'s
  * identical one. */

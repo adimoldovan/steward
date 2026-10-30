@@ -124,8 +124,8 @@ archived worktrees. The counts are what the sidebar can draw: top-level workspac
 and how many carry the parked mark. Archived worktrees are not counted. The archived list is where a
 worktree is unarchived or deleted for good, and View ▸ Show Archived Worktrees opens Home at it.
 
-The settings button opens a menu with Workspace Settings… and Default Claude Command…, the same
-handlers as the File menu items. Worktrees Folder… is not in it yet, because that dialog is opened by
+The settings button opens a menu with Workspace Settings… and StewardX Settings…, the same
+handlers as File ▸ Workspace Settings… and StewardX ▸ Settings… (⌘,). Worktrees Folder… is not in it yet, because that dialog is opened by
 main. Proved end to end in `test/e2e/home.spec.ts`.
 
 ## Where git worktrees go
@@ -323,7 +323,8 @@ parked workspace on screen. Typing in such a worktree asks to unpark the workspa
 
 **Every workspace starts idle.** A launch spawns nothing: a workspace starts its sessions when you
 select it. A quit is no signal of what you will work on next, and a dozen `claude` and shell startups at
-launch cost time for workspaces you may not open that day.
+launch cost time for workspaces you may not open that day. The one exception is a worktree made by
+Implement or Review in New Worktree (below), which starts so that its Claude can run the command.
 
 The sidebar's filter button opens a checklist of the three states. At each launch Active and Idle are
 checked, so parked workspaces are hidden; the choice is not saved. The row holding the selection is
@@ -337,7 +338,7 @@ terminals, killing every pty and waiting for its exit. Proved end to end in `tes
 ## The Claude command, and wrapped ones
 
 A workspace runs whatever its settings name, and a workspace that names nothing runs the **app-wide
-default** — `File ▸ Default Claude Command…`, kept in `claude-command.json` under
+default** — the Default Claude Command field of `StewardX ▸ Settings…`, kept in `claude-command.json` under
 `~/.config/steward/`, and `claude` when it is unset or unreadable. It is read at every spawn, so an
 edit applies to the next pane rather than the next launch, and the settings sheet shows it as the
 placeholder of a workspace's own empty field. It exists for a machine whose repositories are
@@ -374,6 +375,26 @@ command gets nothing — one with a folder of its own included, since the rule i
 rather than off the path — and neither does the non-git parent it shares a folder with: both depend
 on the pin, and an unpinned `--continue` in a shared folder would resume whichever pane there ran
 last.
+
+## Start a worktree from an issue or a pull request
+
+An issue row's right-click menu has **Implement in New Worktree**, and a pull request row's has
+**Review in New Worktree**. Each one creates the worktree in the background, as Open in New Worktree
+in Background does, starts its panes, and sends its Claude a command followed by Enter:
+`/implement-and-review-fix-loop <id>` for an issue, where the id is `g-34` for a GitHub issue and
+`f-113` for a Fizzy card, and `/read-only-review <number>` for a pull request. StewardX ▸ Settings…
+changes both commands; they are kept in `start-commands.json` under `~/.config/steward/`, and a blank
+field reads as the default.
+
+The command goes only to a worktree the click made. If the worktree is already there, archived
+included, the click changes nothing and says so, because the command would land in a conversation
+already under way. One case gets through: with an unwrapped local Claude command, a worktree
+deleted for good and made again at the same folder resumes that folder's last conversation, and the
+command goes there. A wrapped or remote command starts a new conversation instead, because its
+launch marker belonged to the deleted worktree. The command waits for Claude's main screen, as a Prompt-tab seed does, so the
+keys that answer Claude's folder trust dialog — Enter, ↑, ↓ or `1` — let it through. Any
+other key typed into that pane first calls it off. For a wrapped or remote command,
+sending it counts as the first keystroke, so the next launch continues that conversation.
 
 ## Remote workspaces (OrbStack VMs)
 

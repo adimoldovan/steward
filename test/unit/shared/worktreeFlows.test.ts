@@ -436,6 +436,21 @@ describe('the creation queue', () => {
     expect(flows.errors).toEqual([])
   })
 
+  it('tells onCreated about a queued duplicate issue only once, for the worktree it made', async () => {
+    const hold = deferred<void>()
+    const repo = workspace({ id: 'repo' })
+    const { flows, store } = harness([repo], { git: { holdAdd: hold.promise } })
+    const created: string[] = []
+    const issue: NewWorktreeSource = { kind: 'issue', issue: { worktreeName: 'issue-7' } }
+
+    const first = flows.createWorktree(issue, '', repo, true, (child) => created.push(child.id))
+    const second = flows.createWorktree(issue, '', repo, true, (child) => created.push(child.id))
+    hold.resolve()
+    await Promise.all([first, second])
+
+    expect(created).toEqual([store.list.find((w) => w.name === 'issue-7')?.id])
+  })
+
   it('pushes the spinner on when the queue starts and off only when it is empty', async () => {
     const hold = deferred<void>()
     const repo = workspace({ id: 'repo' })
@@ -863,6 +878,18 @@ describe('createWorktree', () => {
 
     expect(store.list).toHaveLength(2)
     expect(rec.selected).toEqual([child.id, child.id])
+  })
+
+  it('tells onCreated about a new plain issue worktree, and not about a reused one', async () => {
+    const notes = workspace({ id: 'notes' })
+    const source: NewWorktreeSource = { kind: 'issue', issue: { worktreeName: 'card-fz-7' } }
+    const { flows, store } = harness([notes])
+    const created: string[] = []
+
+    await flows.createWorktree(source, '', notes, true, (child) => created.push(child.id))
+    await flows.createWorktree(source, '', notes, true, (child) => created.push(child.id))
+
+    expect(created).toEqual([store.list[1]?.id])
   })
 
   it('seeds the prompt into a reused plain worktree rather than dropping what was typed', async () => {

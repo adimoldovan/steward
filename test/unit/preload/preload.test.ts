@@ -104,6 +104,12 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
     'uiState:setDefaultClaudeCommand',
     () => api.uiState.setDefaultClaudeCommand('sv claude'),
   ],
+  ['uiState.startCommands', 'uiState:startCommands', () => api.uiState.startCommands()],
+  [
+    'uiState.setStartCommands',
+    'uiState:setStartCommands',
+    () => api.uiState.setStartCommands({ issue: '/fix', pullRequest: '/review' }),
+  ],
   ['uiState.wordWrap', 'uiState:wordWrap', () => api.uiState.wordWrap()],
   ['uiState.setWordWrap', 'uiState:setWordWrap', () => api.uiState.setWordWrap(true)],
   ['uiState.fileTreeVisible', 'uiState:fileTreeVisible', () => api.uiState.fileTreeVisible()],
@@ -177,10 +183,12 @@ it('passes the sheet channels exactly their own arguments', () => {
  * affirmative button on a destructive prompt would do nothing, for ever.
  */
 const worktreeInvokeCases: ReadonlyArray<[string, string, unknown[], () => unknown]> = [
-  ['worktrees.create', 'worktrees:create', ['p', { kind: 'blank', name: 'n' }, '', false], () =>
+  ['worktrees.create', 'worktrees:create', ['p', { kind: 'blank', name: 'n' }, '', false, false], () =>
     api.worktrees.create('p', { kind: 'blank', name: 'n' }, '')],
-  ['worktrees.create in the background', 'worktrees:create', ['p', { kind: 'blank', name: 'n' }, '', true], () =>
+  ['worktrees.create in the background', 'worktrees:create', ['p', { kind: 'blank', name: 'n' }, '', true, false], () =>
     api.worktrees.create('p', { kind: 'blank', name: 'n' }, '', true)],
+  ['worktrees.create with the start command', 'worktrees:create', ['p', { kind: 'issue', issue: { worktreeName: 'issue-gh-1' } }, '', true, true], () =>
+    api.worktrees.create('p', { kind: 'issue', issue: { worktreeName: 'issue-gh-1' } }, '', true, true)],
   ['worktrees.quickCreate', 'worktrees:quickCreate', ['p'], () => api.worktrees.quickCreate('p')],
   ['worktrees.rename', 'worktrees:rename', ['w', 'new-name'], () => api.worktrees.rename('w', 'new-name')],
   ['worktrees.usedNames', 'worktrees:usedNames', ['p'], () => api.worktrees.usedNames('p')],

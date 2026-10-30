@@ -278,14 +278,20 @@ describe('TerminalPaneView', () => {
     expect(write.mock.calls.map((call) => call[1])).toEqual(expect.arrayContaining(['\u001b[?1;2c', '\u001b[I']))
     expect(onTyped).not.toHaveBeenCalled()
 
+    // The key's text goes with it: Enter is what lets a seed through Claude's trust dialog.
     textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', keyCode: 65, bubbles: true }))
     expect(onTyped).toHaveBeenCalledTimes(1)
+    expect(onTyped).toHaveBeenLastCalledWith('a')
     textarea.dispatchEvent(new Event('paste', { bubbles: true }))
     expect(onTyped).toHaveBeenCalledTimes(2)
+    expect(onTyped).toHaveBeenLastCalledWith('')
     // Shift+Enter is written by the pane's own key handler, past xterm's `onKey`.
     textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: true, bubbles: true }))
     expect(write).toHaveBeenLastCalledWith(key, '\u001b\r')
     expect(onTyped).toHaveBeenCalledTimes(3)
+    expect(onTyped).toHaveBeenLastCalledWith('\u001b\r')
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }))
+    expect(onTyped).toHaveBeenLastCalledWith('\r')
     pane.dispose()
   })
 

@@ -22,7 +22,7 @@ test('Home shows while nothing is selected, and the settings button opens the se
     await expect(homeButton).toHaveAttribute('aria-current', 'true')
 
     await settingsButton.click()
-    await expect(items).toHaveText(['Workspace Settings…', 'Default Claude Command…'])
+    await expect(items).toHaveText(['Workspace Settings…', 'StewardX Settings…'])
     await expect(items.first()).toHaveAttribute('aria-disabled', 'true')
     expect(await window.evaluate(() => {
       const box = document.querySelector('.sidebar-footer [aria-label="Settings"]')!.getBoundingClientRect()
@@ -30,9 +30,9 @@ test('Home shows while nothing is selected, and the settings button opens the se
     }), 'the menu leaves the gear uncovered').toBe(true)
     await items.nth(1).click()
     await expect(window.locator('.file-tree-menu')).toHaveCount(0)
-    await expect(window.locator('.name-prompt__field')).toBeVisible()
+    await expect(window.locator('[aria-label="StewardX Settings"]')).toBeVisible()
     await window.keyboard.press('Escape')
-    await expect(window.locator('.name-prompt__field')).toHaveCount(0)
+    await expect(window.locator('[aria-label="StewardX Settings"]')).toHaveCount(0)
 
     const frontendRow = workspaceRow(window, 'frontend')
     await frontendRow.click()

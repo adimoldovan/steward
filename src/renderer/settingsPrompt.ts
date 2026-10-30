@@ -60,8 +60,8 @@ export interface SettingsPromptOptions {
    * for the same reason). The claude-command field is unaffected.
    */
   readonly showRemoteCommand: boolean
-  /** What an empty claude field falls back to — the app-wide default (File ▸ Default Claude
-   * Command…), which is `claude` unless it has been set. */
+  /** What an empty claude field falls back to — the app-wide default (StewardX ▸
+   * Settings…), which is `claude` unless it has been set. */
   readonly claudePlaceholder: string
   /** The raw field text for both fields, plus the finished command list. Trimming and collapsing
    * blank to null are the caller's, same division of labor as `namePrompt.ts`. When the remote

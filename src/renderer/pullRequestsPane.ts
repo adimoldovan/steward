@@ -12,6 +12,8 @@ export interface PullRequestRowActions {
   copy(text: string): void
   /** `background` leaves the selection alone. */
   openInWorktree(pullRequest: WorktreePullRequest, background: boolean): void
+  /** Creates it in the background and sends its Claude the pull request start command. */
+  reviewInWorktree(pullRequest: WorktreePullRequest): void
 }
 
 interface PullRequestsSourceArgs {
@@ -117,6 +119,10 @@ function pullRequestRow(pullRequest: GitHubPullRequest, actions: PullRequestRowA
     copy: actions.copy,
     openInWorktree: (background) =>
       actions.openInWorktree({ number: pullRequest.number, worktreeName: pullRequestWorktreeName(pullRequest) }, background),
+    start: {
+      label: 'Review in New Worktree',
+      run: () => actions.reviewInWorktree({ number: pullRequest.number, worktreeName: pullRequestWorktreeName(pullRequest) }),
+    },
   })
 }
 
@@ -147,6 +153,13 @@ export class PullRequestsPaneView implements View {
       return
     }
     const parentID = workspace.id
+    const create = (pullRequest: WorktreePullRequest, background: boolean, start: boolean): void => {
+      void window.stewardx.worktrees
+        .create(parentID, { kind: 'pullRequest', pullRequest }, '', background, start)
+        .then((refusal) => {
+          if (refusal !== null) this.onWorktreeRefusal(refusal)
+        })
+    }
     this.shell.show(
       githubPullRequestsSource({
         workspaceID: workspace.id,
@@ -158,13 +171,8 @@ export class PullRequestsPaneView implements View {
         actions: {
           openURL: (url) => window.stewardx.external.openURL(url),
           copy: copyToClipboard,
-          openInWorktree: (pullRequest, background) => {
-            void window.stewardx.worktrees
-              .create(parentID, { kind: 'pullRequest', pullRequest }, '', background)
-              .then((refusal) => {
-                if (refusal !== null) this.onWorktreeRefusal(refusal)
-              })
-          },
+          openInWorktree: (pullRequest, background) => create(pullRequest, background, false),
+          reviewInWorktree: (pullRequest) => create(pullRequest, true, true),
         },
       }),
     )

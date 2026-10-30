@@ -13,6 +13,7 @@ import type { MutateOutcome, MutationResult } from '../shared/workspaceMutate.ts
 import type { Workspace } from '../shared/workspace.ts'
 import { expandTilde, isArchived } from '../shared/workspace.ts'
 import { standardize } from '../shared/filePath.ts'
+import { decodeStartCommands, type StartCommands } from '../shared/startCommands.ts'
 import { configDir } from './paths.ts'
 import { SerialQueue } from './serialQueue.ts'
 
@@ -30,6 +31,7 @@ const FILE_TREE_VISIBLE_FILE = 'file-tree-visible.json'
 const SIDEBAR_VISIBLE_FILE = 'sidebar-visible.json'
 const WORKTREES_FOLDER_FILE = 'worktrees-folder.json'
 const CLAUDE_COMMAND_FILE = 'claude-command.json'
+const START_COMMANDS_FILE = 'start-commands.json'
 const LAYOUT_FILE = 'layout.json'
 const OPEN_FILES_FILE = 'open-files.json'
 
@@ -374,6 +376,29 @@ export async function writeDefaultClaudeCommand(command: string): Promise<void> 
     try {
       await writeFile(tempPath, JSON.stringify(command.trim()), 'utf8')
       await rename(tempPath, join(dir, CLAUDE_COMMAND_FILE))
+    } finally {
+      await rm(tempPath, { force: true })
+    }
+  })
+}
+
+/** The commands an Implement or Review menu item sends, blank where unset; a missing or broken file reads as all blank. */
+export async function readStartCommands(): Promise<StartCommands> {
+  try {
+    return decodeStartCommands(JSON.parse(await readFile(join(configDir(), START_COMMANDS_FILE), 'utf8')))
+  } catch {
+    return decodeStartCommands(null)
+  }
+}
+
+export async function writeStartCommands(commands: StartCommands): Promise<void> {
+  await flagQueue.run(async () => {
+    const dir = configDir()
+    const tempPath = join(dir, `.${START_COMMANDS_FILE}.${process.pid}.${randomUUID()}.tmp`)
+    await mkdir(dir, { recursive: true })
+    try {
+      await writeFile(tempPath, JSON.stringify({ issue: commands.issue.trim(), pullRequest: commands.pullRequest.trim() }), 'utf8')
+      await rename(tempPath, join(dir, START_COMMANDS_FILE))
     } finally {
       await rm(tempPath, { force: true })
     }

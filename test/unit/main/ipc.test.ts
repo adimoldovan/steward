@@ -314,6 +314,24 @@ describe('files:enumerate', () => {
   })
 })
 
+describe('uiState:startCommands', () => {
+  it('round-trips both commands, reads unset ones as blank, and ignores a malformed payload', async () => {
+    const read = handlers.get('uiState:startCommands')!
+    const write = handlers.get('uiState:setStartCommands')!
+
+    expect(await read({})).toEqual({ issue: '', pullRequest: '' })
+
+    await write({}, { issue: ' /fix ', pullRequest: '/review' })
+    expect(await read({})).toEqual({ issue: '/fix', pullRequest: '/review' })
+
+    await write({}, { issue: 42, pullRequest: '/other' })
+    expect(await read({})).toEqual({ issue: '/fix', pullRequest: '/review' })
+
+    await write({}, { issue: '', pullRequest: ' ' })
+    expect(await read({})).toEqual({ issue: '', pullRequest: '' })
+  })
+})
+
 describe('uiState:defaultClaudeCommand', () => {
   it('round-trips the command, reads an unset one as claude, and ignores a payload that is not a string', async () => {
     const read = handlers.get('uiState:defaultClaudeCommand')!

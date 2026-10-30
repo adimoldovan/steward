@@ -6,14 +6,13 @@ import { bindCommandShortcuts, isBareCommandKeydown } from './commandShortcuts.t
 import { DiffEditorView } from './diffEditor.ts'
 import { createMonacoBuffer, EditorView } from './editor.ts'
 import { GitRepoIDStore } from './gitRepoIDs.ts'
-import { openNamePrompt } from './namePrompt.ts'
+import { openAppSettingsPrompt } from './appSettingsPrompt.ts'
 import { isOverlayOpen } from './overlay.ts'
 import { pullRequestStore } from './pullRequestMaps.ts'
 import { SidebarView } from './sidebar.ts'
 import { sidebarResizer } from './sidebarResizer.ts'
 import { WorkspaceColumnsView } from './workspaceColumns.ts'
 import { WorkspacePanesView } from './workspacePanes.ts'
-import { DEFAULT_CLAUDE_COMMAND } from '../shared/claudeCommand.ts'
 import type { Workspace } from '../shared/workspace.ts'
 import './theme.css'
 import './sidebar.css'
@@ -147,14 +146,10 @@ window.stewardx.workspaces.onSelect((id, opensPullRequest) => {
   if (opensPullRequest) columns.viewer.showPullRequestWhenDetected(id)
 })
 
-/** The app-wide claude prompt's close, kept so File ▸ Workspace Settings… cannot mount its sheet on
- * top of a live one — the pairing `overlay.ts` asks to be closed where it is created. Idempotent, so
- * a handle left behind by a prompt that already closed costs nothing. */
-let closeClaudeCommandPrompt: (() => void) | null = null
-
-/** Wide enough for a command line with a flag or two, where `.name-prompt__panel`'s own 320px is sized for
- * a worktree name. */
-const COMMAND_PROMPT_WIDTH_PX = 420
+/** StewardX Settings' close, kept so File ▸ Workspace Settings… cannot mount its sheet on top of a
+ * live one — the pairing `overlay.ts` asks to be closed where it is created. Idempotent, so a handle
+ * left behind by a sheet that already closed costs nothing. */
+let closeAppSettings: (() => void) | null = null
 
 /** The gear's menu. Both settings handlers close it first: they refuse while any overlay is up, and
  * a File-menu pick sends no click that would close it on its own. */
@@ -162,7 +157,7 @@ let closeSettingsMenu: (() => void) | null = null
 
 const openWorkspaceSettings = (): void => {
   closeSettingsMenu?.()
-  closeClaudeCommandPrompt?.()
+  closeAppSettings?.()
   sidebar.closeCurrentOverlay()
   // A file-tree prompt may still be up, and a second scrim over it would take both down on one click.
   if (isOverlayOpen()) return
@@ -170,26 +165,26 @@ const openWorkspaceSettings = (): void => {
 }
 window.stewardx.menu.on('menu:openSettings', openWorkspaceSettings)
 
-// File ▸ Default Claude Command…: the app-wide command a workspace with none of its own runs.
-const openDefaultClaudeCommand = (): void => {
+// StewardX ▸ Settings…: the app-wide settings.
+const openAppSettings = (): void => {
   closeSettingsMenu?.()
   if (isOverlayOpen()) return
-  void window.stewardx.uiState.defaultClaudeCommand().then((current) => {
+  const { uiState } = window.stewardx
+  void Promise.all([uiState.defaultClaudeCommand(), uiState.startCommands()]).then(([claudeCommand, start]) => {
     if (isOverlayOpen()) return
-    closeClaudeCommandPrompt = openNamePrompt({
-      initial: current,
-      placeholder: DEFAULT_CLAUDE_COMMAND,
-      width: COMMAND_PROMPT_WIDTH_PX,
-      onCommit: (value) => {
-        void window.stewardx.uiState
-          .setDefaultClaudeCommand(value)
+    closeAppSettings = openAppSettingsPrompt(
+      { claudeCommand, issueCommand: start.issue, pullRequestCommand: start.pullRequest },
+      (values) => {
+        void uiState
+          .setDefaultClaudeCommand(values.claudeCommand)
           .then(() => sidebar.load())
           .catch(() => {})
+        void uiState.setStartCommands({ issue: values.issueCommand, pullRequest: values.pullRequestCommand }).catch(() => {})
       },
-    })
+    )
   }).catch(() => {})
 }
-window.stewardx.menu.on('menu:defaultClaudeCommand', openDefaultClaudeCommand)
+window.stewardx.menu.on('menu:appSettings', openAppSettings)
 
 const settingsButton: HTMLElement = h(
   'button',
@@ -205,7 +200,7 @@ const settingsButton: HTMLElement = h(
       const { right, top } = settingsButton.getBoundingClientRect()
       closeSettingsMenu = openContextMenu(new MouseEvent('click', { clientX: right + 4, clientY: top }), [
         { label: 'Workspace Settings…', disabled: selectedWorkspace === null, run: openWorkspaceSettings },
-        { label: 'Default Claude Command…', run: openDefaultClaudeCommand },
+        { label: 'StewardX Settings…', run: openAppSettings },
       ])
     },
   },

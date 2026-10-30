@@ -22,6 +22,7 @@ import {
   readFoldedWorktrees,
   readColumnRatios,
   readDefaultClaudeCommand,
+  readStartCommands,
   readFileTreeVisible,
   readSidebarVisible,
   readGitRepoIDs,
@@ -34,6 +35,7 @@ import {
   readWorkspaces,
   writeCollapsedGroups,
   writeDefaultClaudeCommand,
+  writeStartCommands,
   writeFoldedWorktrees,
   writeSidebarVisible,
   writeFileTreeVisible,
@@ -518,6 +520,12 @@ export function registerHandlers(
   ipcMain.handle('uiState:setDefaultClaudeCommand', (_event, command: unknown) => {
     if (typeof command === 'string') return writeDefaultClaudeCommand(command)
   })
+  ipcMain.handle('uiState:startCommands', () => readStartCommands())
+  ipcMain.handle('uiState:setStartCommands', (_event, commands: unknown) => {
+    if (typeof commands !== 'object' || commands === null) return
+    const { issue, pullRequest } = commands as Record<string, unknown>
+    if (typeof issue === 'string' && typeof pullRequest === 'string') return writeStartCommands({ issue, pullRequest })
+  })
   ipcMain.handle('uiState:fileTreeVisible', () => readFileTreeVisible())
   ipcMain.handle('uiState:sidebarVisible', () => readSidebarVisible())
   // The title bar's toggle button, routed through main so the View-menu checkbox, the file on disk
@@ -593,8 +601,8 @@ export function registerHandlers(
   ipcMain.on('terminals:write', (_event, key: unknown, data: unknown) => {
     if (validKey(key)) sessions.write(key, data as string)
   })
-  ipcMain.on('terminals:typed', (_event, key: unknown) => {
-    if (validKey(key)) sessions.typed(key)
+  ipcMain.on('terminals:typed', (_event, key: unknown, data: unknown) => {
+    if (validKey(key)) sessions.typed(key, typeof data === 'string' ? data : '')
   })
   ipcMain.on('terminals:writeBinary', (_event, key: unknown, data: unknown) => {
     if (validKey(key)) sessions.writeBinary(key, data as string)
