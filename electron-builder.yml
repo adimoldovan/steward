@@ -10,6 +10,19 @@ files:
 # `dlopen` cannot read a `.node` out of an asar archive, and node-pty is the one native module.
 asarUnpack:
   - node_modules/node-pty/**
+# Flipped in the Electron binary before signing, so a local process cannot use the signed app as a
+# Node interpreter or a debug target. `grantFileProtocolExtraPrivileges` stays on: the window loads
+# from `file://`, and its module scripts and Monaco's worker need it.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableCookieEncryption: true
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  # Flipping a fuse breaks Electron's ad-hoc signature, and a build whose identity is missing skips
+  # signing with only a warning. Without this, that build would not launch on Apple Silicon.
+  resetAdHocDarwinSignature: true
 mac:
   category: public.app-category.developer-tools
   icon: assets/icon.icns
