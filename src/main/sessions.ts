@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { statSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { DEFAULT_CLAUDE_COMMAND, isWrapped, resolveClaudeCommand } from '../shared/claudeCommand.ts'
 import { rooted, vmCommand, vmWorkspaceRoot } from '../shared/remoteShell.ts'
 import type { PaneKind, SessionKey, TerminalState } from '../shared/session.ts'
@@ -187,6 +188,15 @@ function isDimension(value: number): boolean {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
 }
 
+/** `realpath`, falling back to its argument: a folder removed since the spawn's own check must not throw. */
+function realPath(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
 /**
  * Owns every pty. Keyed by workspace id, never by path: two workspaces may share a path (plain
  * worktrees) and must still get independent sessions.
@@ -195,7 +205,9 @@ export class SessionManager {
   private readonly sessions = new Map<string, Session>()
   private readonly attention = new Set<string>()
   /** Prompts waiting for their workspace's Claude TUI, keyed by workspace id — see `seed`. */
-  private readonly seeds = new Map<string, string>()
+  private readonly seeds = new Map<string, { text: string; submit: boolean }>()
+  /** Real paths of adopted worktrees whose `handover.md` is still to be picked up — see `expectHandover`. */
+  private readonly handovers = new Set<string>()
   /**
    * Keys some view is currently showing. Output for anything else stays in its buffer: with N warm
    * workspaces and two mounted panes, forwarding all of it would serialize 2N−2 streams across the
@@ -307,17 +319,28 @@ export class SessionManager {
    * and a restart or an `evictWorkspace` before delivery delivers it to the next pane — a settings
    * change evicts and respawns. Only `forgetSeed` drops it. It goes in as a bracketed paste, so the
    * prompt's own newlines insert rather than submit, and its control characters are stripped so it
-   * cannot end that paste early and type keys of its own.
+   * cannot end that paste early and type keys of its own. `submit` presses Enter after it.
    */
-  seed(workspaceID: string, text: string): void {
+  seed(workspaceID: string, text: string, submit = false): void {
     const cleaned = text
       .replace(/\r\n?/g, '\n')
       .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
       .replace(/\n+$/, '')
     if (cleaned.trim() === '') return
-    this.seeds.set(workspaceID, cleaned)
+    this.seeds.set(workspaceID, { text: cleaned, submit })
     const pane = this.sessions.get(workspaceID)?.panes.claude
     if (pane !== undefined) this.deliverSeed(workspaceID, pane)
+  }
+
+  /**
+   * Arms the handover pickup for the worktree at `realPath`, which the app adopted rather than made.
+   * The first claude pane spawned there uses the arm up, and is sent `/handover-pickup` if the folder
+   * holds a `handover.md` — so a file that turns up later, in a conversation already under way, is
+   * never acted on. Only adopted worktrees are armed: the file is a prompt, and a repository you clone could
+   * carry one of its own.
+   */
+  expectHandover(realPath: string): void {
+    this.handovers.add(realPath)
   }
 
   /** For a workspace that has left the sidebar, archived or removed, whose prompt must not come back with it. */
@@ -459,10 +482,10 @@ export class SessionManager {
   }
 
   private deliverSeed(workspaceID: string, pane: Pane): void {
-    const text = this.seeds.get(workspaceID)
-    if (text === undefined || pane.pty === null || !isTUIReady(pane)) return
+    const seed = this.seeds.get(workspaceID)
+    if (seed === undefined || pane.pty === null || !isTUIReady(pane)) return
     this.seeds.delete(workspaceID)
-    pane.pty.write(`\u001b[200~${text}\u001b[201~`)
+    pane.pty.write(`\u001b[200~${seed.text}\u001b[201~${seed.submit ? '\r' : ''}`)
   }
 
   private spawnPane(session: Session, kind: PaneKind): void {
@@ -501,6 +524,9 @@ export class SessionManager {
       return
     }
     pane.pty = pty
+    if (kind === 'claude' && this.handovers.size > 0 && this.handovers.delete(realPath(session.cwd))) {
+      if (existsSync(join(session.cwd, 'handover.md'))) this.seed(session.workspace.id, '/handover-pickup', true)
+    }
     // Not the first spawn attempt, so something ran — or tried to — in this buffer before. The
     // generation cannot say that on its own: `evictWorkspace` drops the record, so the respawn a
     // settings change makes (`ipc.ts`) starts a pane at generation 1 while the view it feeds is

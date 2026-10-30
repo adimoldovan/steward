@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -1217,6 +1217,51 @@ describe('seeding a prompt', () => {
     claudePty(recorded).emit(`% ${READY}`)
     manager.seed('a', 'one\r\ntwo\u001b[201~\r\tthree\r\n')
     expect(claudePty(recorded).writes).toEqual(['claude\n', pasted('one\ntwo[201~\n\tthree')])
+  })
+
+  it('presses Enter after the paste when asked to submit', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    claudePty(recorded).emit(`% ${READY}`)
+    manager.seed('a', '/help', true)
+    expect(claudePty(recorded).writes).toEqual(['claude\n', `${pasted('/help')}\r`])
+  })
+
+  it('submits /handover-pickup once in an adopted worktree holding a handover.md, and never in one it did not adopt', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    writeFileSync(join(temp, 'handover.md'), '# Handover\n')
+    manager.open(workspace(), [])
+    claudePty(recorded).emit(`% ${READY}`)
+    expect(claudePty(recorded).writes).toEqual(['claude\n'])
+
+    manager.expectHandover(realpathSync(temp))
+    manager.evictWorkspace('a')
+    manager.open(workspace(), [])
+    recorded.ptys[2]?.emit(`% ${READY}`)
+    expect(recorded.ptys[2]?.writes).toEqual(['claude\n', `${pasted('/handover-pickup')}\r`])
+
+    manager.evictWorkspace('a')
+    manager.open(workspace(), [])
+    recorded.ptys[4]?.emit(`% ${READY}`)
+    expect(recorded.ptys[4]?.writes).toEqual(['claude\n'])
+  })
+
+  it('spends the arm on the first spawn, so a handover.md that turns up later is not acted on', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.expectHandover(realpathSync(temp))
+    manager.open(workspace(), [])
+    claudePty(recorded).emit(`% ${READY}`)
+
+    writeFileSync(join(temp, 'handover.md'), '# Handover\n')
+    manager.evictWorkspace('a')
+    manager.open(workspace(), [])
+    recorded.ptys[2]?.emit(`% ${READY}`)
+
+    expect(claudePty(recorded).writes).toEqual(['claude\n'])
+    expect(recorded.ptys[2]?.writes).toEqual(['claude\n'])
   })
 
   it('ignores a prompt with nothing in it', () => {

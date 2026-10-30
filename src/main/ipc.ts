@@ -97,7 +97,7 @@ import { wireLinear } from './linearIpc.ts'
 import { readFizzyCards } from './fizzyCards.ts'
 import { readFizzyBoardURL } from './fizzyBoardURL.ts'
 import type { BranchMap } from '../shared/worktreeBranches.ts'
-import { registerWorktreeHandlers, runArchivePurge } from './worktrees.ts'
+import { adoptNewWorktree, registerWorktreeHandlers, runArchivePurge } from './worktrees.ts'
 
 /** `dialog:chooseTextFile`'s cap — comfortably past any prompt a person would type or paste, well
  *  short of what would stall the renderer shipping it across IPC into a `<textarea>`. */
@@ -323,6 +323,11 @@ export function registerHandlers(
   const worktreeFlows = registerWorktreeHandlers(sessions, refreshBranches, broadcast, unsaved)
   // The launch half of the archive auto-purge; the foreground half rides the refresher below.
   void runArchivePurge(worktreeFlows)
+  branchWatcher.onNewWorktree((parentID, path) => {
+    adoptNewWorktree(worktreeFlows, (adopted) => sessions.expectHandover(adopted), parentID, path).catch((error: unknown) => {
+      console.error('Could not adopt a new worktree', path, error)
+    })
+  })
 
   // Auto-pull on activate (f-103/f-171). The policy is `autoPull.ts`; what's bound here is the real
   // pull, the workspace lookup and the one git-repository predicate. Its two triggers are the

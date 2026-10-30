@@ -536,14 +536,18 @@ export class WorktreeFlows {
    * `await` back in that gap and two windows get the same directory and two rows on it — two
    * Claude panes cross-loading one cwd, and either row's purge `git worktree remove --force`-ing
    * the other's folder.
+   *
+   * Resolves `true` only when this call added the row.
    */
   async openExistingWorktree(
     worktree: ExistingWorktreeChoice,
     parent: Workspace,
     background = false,
-  ): Promise<void> {
+    quiet = false,
+  ): Promise<boolean> {
     const list = await this.deps.store.read()
-    if (list === null) return
+    if (list === null) return false
+    let added = false
     await this.runWorktreeCreation(parent, async (parent) => {
       const looksLikeWorktree = await this.deps.hasDotGit(worktree.path)
       const name = displayName(worktree.path)
@@ -584,7 +588,7 @@ export class WorktreeFlows {
       })
 
       if (decision.error !== null) {
-        this.report(decision.error)
+        if (!quiet) this.report(decision.error)
         return
       }
       if (decision.selected !== null) {
@@ -594,13 +598,16 @@ export class WorktreeFlows {
       const child: Workspace | null = decision.child
       if (child === null) return
       if (outcome !== 'written') {
+        if (quiet) return
         this.report(
           `Couldn't add the worktree at ${worktree.path} to the sidebar (the workspace list changed).`,
         )
         return
       }
+      added = true
       if (!background) this.deps.onSelect(child.id)
     })
+    return added
   }
 
   /**

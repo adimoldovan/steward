@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -62,6 +63,7 @@ vi.mock('../../../src/main/gitWorktree.ts', async (importOriginal) => {
 })
 
 const {
+  adoptNewWorktree,
   composeRemoteBridgeRefusal,
   pushPayload,
   queuedWorktreeGit,
@@ -990,6 +992,110 @@ describe('the archive, delete and dismiss channels', () => {
 
     expect(await handlers.get('worktrees:archive')!({}, 'child', false)).toContain("Couldn't read the workspace list.")
     expect(await handlers.get('worktrees:delete')!({}, 'child')).toContain("Couldn't read the workspace list.")
+  })
+})
+
+describe('adoptNewWorktree', () => {
+  /** `addsRow` is what the real flow resolves: `false` when the app's own creation, queued ahead, made the row. */
+  function fakeFlows(addsRow = true): {
+    adopted: string[]
+    armed: string[]
+    expectHandover: (path: string) => void
+    openExistingWorktree: (worktree: { path: string }, parent: { id: string }, background: boolean, quiet: boolean) => Promise<boolean>
+  } {
+    const adopted: string[] = []
+    const armed: string[] = []
+    return {
+      adopted,
+      armed,
+      expectHandover: (path) => void armed.push(path),
+      openExistingWorktree: async (worktree, parent, background, quiet) => {
+        adopted.push(`${parent.id}:${worktree.path}:${background}:${quiet}`)
+        return addsRow
+      },
+    }
+  }
+
+  async function worktreeAt(path: string): Promise<string> {
+    await mkdir(path, { recursive: true })
+    await writeFile(join(path, '.git'), 'gitdir: elsewhere\n')
+    return realpathSync(path)
+  }
+
+  it('adopts a worktree with no row, in the background and quietly, and arms its handover', async () => {
+    await writeWorkspaces([{ id: 'parent', name: 'repo', path: join(home, 'repo') }])
+    const path = await worktreeAt(join(home, 'repo-handed'))
+    const flows = fakeFlows()
+
+    await adoptNewWorktree(flows, flows.expectHandover, 'parent', path)
+
+    expect(flows.adopted).toEqual([`parent:${path}:true:true`])
+    expect(flows.armed).toEqual([path])
+  })
+
+  it('does not arm the handover when the flow found the row already made', async () => {
+    await writeWorkspaces([{ id: 'parent', name: 'repo', path: join(home, 'repo') }])
+    const path = await worktreeAt(join(home, 'repo-made'))
+    const flows = fakeFlows(false)
+
+    await adoptNewWorktree(flows, flows.expectHandover, 'parent', path)
+
+    expect(flows.adopted).toHaveLength(1)
+    expect(flows.armed).toEqual([])
+  })
+
+  it('adopts worktrees of a repo kept under a hidden directory, and of a hidden repo', async () => {
+    await mkdir(join(home, '.dotfiles', 'repo'), { recursive: true })
+    await writeWorkspaces([
+      { id: 'parent', name: 'repo', path: join(home, '.dotfiles', 'repo') },
+      { id: 'hidden', name: '.dotfiles', path: join(home, '.dotfiles') },
+    ])
+    const nested = await worktreeAt(join(home, '.dotfiles', 'repo-wt'))
+    const beside = await worktreeAt(join(home, '.dotfiles-worktrees', 'foo'))
+    const flows = fakeFlows()
+
+    await adoptNewWorktree(flows, flows.expectHandover, 'parent', nested)
+    await adoptNewWorktree(flows, flows.expectHandover, 'hidden', beside)
+
+    expect(flows.adopted).toEqual([`parent:${nested}:true:true`, `hidden:${beside}:true:true`])
+  })
+
+  it('leaves alone a path that already has a row, an archived one included', async () => {
+    const old = await worktreeAt(join(home, 'repo-old'))
+    const fresh = await worktreeAt(join(home, 'repo-fresh'))
+    await writeWorkspaces([
+      { id: 'parent', name: 'repo', path: join(home, 'repo') },
+      { id: 'old', name: 'old', path: old, parentID: 'parent', archivedAt: 800_000_000 },
+    ])
+    const flows = fakeFlows()
+
+    await adoptNewWorktree(flows, flows.expectHandover, 'parent', old)
+    expect(flows.adopted).toEqual([])
+    expect(flows.armed).toEqual([])
+
+    // Positive control: a row-less sibling is adopted.
+    await adoptNewWorktree(flows, flows.expectHandover, 'parent', fresh)
+    expect(flows.adopted).toEqual([`parent:${fresh}:true:true`])
+  })
+
+  it('skips a worktree under a hidden directory, one with no .git, and any under a remote parent', async () => {
+    await writeWorkspaces([
+      { id: 'parent', name: 'repo', path: join(home, 'repo') },
+      { id: 'vm', name: 'vm', path: join(home, 'vm-repo'), remoteCommand: 'orb -m dev' },
+    ])
+    const agent = await worktreeAt(join(home, 'repo', '.claude', 'worktrees', 'agent-1'))
+    const vmWorktree = await worktreeAt(join(home, 'vm-repo-wt'))
+    const flows = fakeFlows()
+
+    await adoptNewWorktree(flows, flows.expectHandover, 'parent', agent)
+    await adoptNewWorktree(flows, flows.expectHandover, 'parent', join(home, 'gone'))
+    await adoptNewWorktree(flows, flows.expectHandover, 'vm', vmWorktree)
+    expect(flows.adopted).toEqual([])
+
+    // Positive control: an ordinary worktree beside them is adopted.
+    const real = await worktreeAt(join(home, 'repo-real'))
+    await adoptNewWorktree(flows, flows.expectHandover, 'parent', real)
+    expect(flows.adopted).toEqual([`parent:${real}:true:true`])
   })
 })
 

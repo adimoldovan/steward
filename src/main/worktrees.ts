@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, stat } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { ipcMain } from 'electron'
 import {
   WorktreeFlows,
@@ -282,6 +282,42 @@ export async function runArchivePurge(
   const expired = expiredArchivedIDs(result.workspaces, now)
   if (expired.length === 0) return
   await flows.purgeExpiredArchives(expired)
+}
+
+/**
+ * Give a worktree made outside the app — by `git worktree add` in a terminal, or by an agent's
+ * handover — a row under `parentID`, in the background and without an error dialog, as the
+ * Existing tab would. A path that already has a row, archived ones included, is left alone, so an
+ * archived worktree is not unarchived behind the user's back. Skipped too: a path under a hidden
+ * directory, where tools such as Claude Code and Codex keep throwaway agent worktrees that would
+ * leave dead rows behind, and a remote parent, whose VM-side worktrees hold VM paths the Mac cannot
+ * open. Only a hidden directory below the folder that holds the repo counts, and not the
+ * worktree's own folder beside the repo, so `~/.dotfiles` and a repo kept under it still have their
+ * worktrees adopted. `expectHandover` is told the path only when this
+ * call added the row — not when the app's own creation, queued ahead, made it — so only an adopted
+ * worktree's `handover.md` is ever picked up.
+ */
+export async function adoptNewWorktree(
+  flows: {
+    openExistingWorktree(worktree: ExistingWorktreeChoice, parent: Workspace, background: boolean, quiet: boolean): Promise<boolean>
+  },
+  expectHandover: (path: string) => void,
+  parentID: string,
+  path: string,
+): Promise<void> {
+  const result = await readWorkspaces()
+  if (!result.ok) return
+  const parent = result.workspaces.find((candidate) => candidate.id === parentID)
+  if (parent === undefined || parent.remoteCommand !== null) return
+  const home = homedir()
+  const repo = resolvePath(expandTilde(parent.path, home))
+  const above = dirname(repo)
+  let segments = (path.startsWith(`${above}/`) ? path.slice(above.length) : path).split('/')
+  if (segments[1]?.startsWith(basename(repo))) segments = segments.slice(2)
+  if (segments.some((segment) => segment.startsWith('.')) || !(await hasDotGit(path))) return
+  const unadded = unaddedWorktrees({ type: 'worktrees', worktrees: [{ path, branch: null }] }, result.workspaces, home, resolvePath)
+  if (unadded.type !== 'worktrees' || unadded.worktrees.length === 0) return
+  if (await flows.openExistingWorktree({ path, branch: null }, parent, true, true)) expectHandover(resolvePath(path))
 }
 
 /**

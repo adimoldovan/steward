@@ -25,7 +25,7 @@ describe('WorktreeBranchWatcher.refresh', () => {
 
   function newWatcher(): WorktreeBranchWatcher {
     started = []
-    const deps: WorktreeBranchWatcherDeps = {
+    const deps: Partial<WorktreeBranchWatcherDeps> = {
       readBranch: (worktreePath) => Promise.resolve(reads.get(worktreePath) ?? { type: 'absent' }),
       startWatch: (gitDir) => {
         const watch = new FakeWatch()
@@ -154,14 +154,15 @@ describe('WorktreeBranchWatcher.refresh', () => {
     expect(started[0]!.watch.closed).toBe(false)
   })
 
-  it('stops the watcher for a repo with no live worktree left', async () => {
+  // A repo with no worktree row is still watched, so its first worktree made outside the app is seen.
+  it('watches a repo with no live worktree, and stops once the repo leaves the list', async () => {
     const w = newWatcher()
     const repo = workspace({ id: 'repo', path: '~/repo' })
-    const live = workspace({ id: 'w1', path: '~/repo-worktrees/w1', parentID: 'repo' })
-    await refreshWith(w, [repo, live])
+    await refreshWith(w, [repo])
+    expect(started).toHaveLength(1)
     expect(started[0]!.watch.closed).toBe(false)
 
-    await refreshWith(w, [repo])
+    await refreshWith(w, [])
 
     expect(started[0]!.watch.closed).toBe(true)
   })
@@ -525,6 +526,8 @@ describe('WorktreeBranchWatcher .git change wiring', () => {
         started.push(fake)
         return fake
       },
+      listWorktreeNames: () => Promise.resolve(['w1']),
+      readWorktreePath: (_gitDir, name) => Promise.resolve(`/Users/me/repo-worktrees/${name}`),
     })
   })
 
@@ -614,10 +617,106 @@ describe('WorktreeBranchWatcher .git change wiring', () => {
     expect(readBranch).toHaveBeenCalledTimes(1)
   })
 
+  it('tells new-worktree listeners the parent id and path of a worktree made after the watch started, once', async () => {
+    await warm()
+    const seen: [string, string][] = []
+    watcher.onNewWorktree((id, path) => seen.push([id, path]))
+    started[0]!.emit('change', 'change', 'worktrees/handed/HEAD')
+    started[0]!.emit('change', 'change', 'worktrees/handed/HEAD')
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(seen).toEqual([['repo', '/Users/me/repo-worktrees/handed']])
+  })
+
+  it('does not treat a worktree that existed when the watch started as new', async () => {
+    await warm()
+    const seen: string[] = []
+    watcher.onNewWorktree((_id, path) => seen.push(path))
+    started[0]!.emit('change', 'change', 'worktrees/w1/HEAD')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(seen).toEqual([])
+
+    // Positive control: a name not in the snapshot does fire.
+    started[0]!.emit('change', 'change', 'worktrees/other/HEAD')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(seen).toEqual(['/Users/me/repo-worktrees/other'])
+  })
+
   it('closes the repo watch once it errors, rather than leaving a dead one behind', async () => {
     await warm()
     started[0]!.emit('error', new Error('EMFILE'))
 
     expect(started[0]!.closed).toBe(true)
+  })
+})
+
+describe('WorktreeBranchWatcher on a repo with no worktree row', () => {
+  it('reports a new worktree, but neither re-reads branches nor tells repo-change listeners', async () => {
+    vi.useFakeTimers()
+    const started: FakeWatch[] = []
+    const readBranch = vi.fn<WorktreeBranchWatcherDeps['readBranch']>(() => Promise.resolve({ type: 'absent' }))
+    const watcher = new WorktreeBranchWatcher(() => Promise.resolve([workspace({ id: 'repo', path: '~/repo' })]), HOME, {
+      readBranch,
+      startWatch: () => {
+        const fake = new FakeWatch()
+        started.push(fake)
+        return fake
+      },
+      listWorktreeNames: () => Promise.resolve([]),
+      readWorktreePath: (_gitDir, name) => Promise.resolve(`/Users/me/repo-worktrees/${name}`),
+    })
+    await watcher.refresh()
+    const repoChanges: string[] = []
+    const created: string[] = []
+    watcher.onRepoChange((id) => repoChanges.push(id))
+    watcher.onNewWorktree((_id, path) => created.push(path))
+
+    started[0]!.emit('change', 'change', 'refs/heads/main')
+    started[0]!.emit('change', 'change', 'worktrees/first/HEAD')
+    await vi.advanceTimersByTimeAsync(200)
+
+    expect(created).toEqual(['/Users/me/repo-worktrees/first'])
+    expect(repoChanges).toEqual([])
+    expect(readBranch).not.toHaveBeenCalled()
+    watcher.dispose()
+    vi.useRealTimers()
+  })
+})
+
+describe('WorktreeBranchWatcher snapshot and repo set', () => {
+  function build(list: readonly Workspace[], names: readonly string[] | null) {
+    const started: { gitDir: string; watch: FakeWatch }[] = []
+    const watcher = new WorktreeBranchWatcher(() => Promise.resolve(list), HOME, {
+      readBranch: () => Promise.resolve({ type: 'absent' }),
+      startWatch: (gitDir) => {
+        const watch = new FakeWatch()
+        started.push({ gitDir, watch })
+        return watch
+      },
+      listWorktreeNames: () => Promise.resolve(names),
+      readWorktreePath: (_gitDir, name) => Promise.resolve(`/Users/me/wt/${name}`),
+    })
+    return { watcher, started }
+  }
+
+  it('reports nothing new when the snapshot could not be read', async () => {
+    const { watcher, started } = build([workspace({ id: 'repo', path: '~/repo' })], null)
+    await watcher.refresh()
+    const created: string[] = []
+    watcher.onNewWorktree((_id, path) => created.push(path))
+    started[0]!.watch.emit('change', 'change', 'worktrees/x/HEAD')
+    await new Promise((settle) => setTimeout(settle, 0))
+    expect(created).toEqual([])
+    watcher.dispose()
+  })
+
+  it('does not watch a remote workspace with no worktree rows, but does watch a local one', async () => {
+    const { watcher, started } = build(
+      [workspace({ id: 'vm', path: '~/vm', remoteCommand: 'orb -m dev' }), workspace({ id: 'local', path: '~/local' })],
+      [],
+    )
+    await watcher.refresh()
+    expect(started.map((entry) => entry.gitDir)).toEqual([join('/Users/me/local', '.git')])
+    watcher.dispose()
   })
 })

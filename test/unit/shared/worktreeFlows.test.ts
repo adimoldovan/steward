@@ -974,6 +974,23 @@ describe('openExistingWorktree', () => {
     expect(flows.errors[0]).toContain(`There's no worktree at ${directory}`)
   })
 
+  it('reports nothing for a quiet adoption of a folder that is gone', async () => {
+    const { flows, store } = harness([repo], { gitPaths: [] })
+
+    expect(await flows.openExistingWorktree({ path: directory, branch: null }, repo, true, true)).toBe(false)
+
+    expect(store.list).toHaveLength(1)
+    expect(flows.errors).toEqual([])
+  })
+
+  it('resolves true only for the call that added the row', async () => {
+    const { flows, store } = harness([repo], { gitPaths: [directory] })
+
+    expect(await flows.openExistingWorktree({ path: directory, branch: null }, repo, true, true)).toBe(true)
+    expect(await flows.openExistingWorktree({ path: directory, branch: null }, repo, true, true)).toBe(false)
+    expect(store.list).toHaveLength(2)
+  })
+
   it('reports when the list refuses the row, without the remove line it never created', async () => {
     const { flows, store } = harness([repo], { gitPaths: [directory] })
     store.writeOutcome = 'refused'
