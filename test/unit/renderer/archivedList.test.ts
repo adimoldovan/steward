@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { ArchivedWorktreesView, retentionCaption } from '../../../src/renderer/archivedList.ts'
+import { ARCHIVED_PAGE_SIZE, ArchivedWorktreesView, retentionCaption } from '../../../src/renderer/archivedList.ts'
 import { isOverlayOpen } from '../../../src/renderer/overlay.ts'
 import type { StewardXApi } from '../../../src/preload/preload.ts'
 import type { Mutation, MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
@@ -267,6 +267,34 @@ describe('ArchivedWorktreesView', () => {
     expect(view.el.textContent).not.toContain('live-worktree')
     // Each row names its parent workspace.
     expect(view.el.querySelector('.archived-row__parent')?.textContent).toBe('steward')
+    view.dispose()
+  })
+
+  it('shows the newest ten, and each Load More adds ten until none are left', async () => {
+    const archived = Array.from({ length: 25 }, (_, i) =>
+      workspace({ id: `w${i}`, name: `wt-${i}`, parentID: 'a', archivedAt: 1000 - i }),
+    )
+    const view = await openList([workspace({ id: 'a' }), ...archived])
+    const more = (): HTMLElement | null => view.el.querySelector('.archived-more')
+
+    expect(ARCHIVED_PAGE_SIZE).toBe(10)
+    expect(rowNames(view)).toEqual(archived.slice(0, 10).map((w) => w.name))
+    expect(more()?.textContent).toBe('Load More (15 left)')
+
+    more()!.click()
+    expect(rowNames(view)).toHaveLength(20)
+    expect(more()?.textContent).toBe('Load More (5 left)')
+    expect(document.activeElement, 'focus stays on Load More').toBe(more())
+
+    more()!.click()
+    expect(rowNames(view)).toHaveLength(25)
+    expect(more()).toBeNull()
+    expect(document.activeElement, 'then moves to the first new row').toBe(buttonIn(view, 20, 'Unarchive'))
+
+    // A config:changed redraw keeps what was loaded.
+    fireConfigChanged()
+    await tick()
+    expect(rowNames(view)).toHaveLength(25)
     view.dispose()
   })
 

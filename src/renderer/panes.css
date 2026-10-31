@@ -43,7 +43,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 24px;
-  max-width: 560px;
+  max-width: 1040px;
   margin: 0 auto;
   padding: 48px 16px;
 }
@@ -96,6 +96,31 @@
 
 .archived-section {
   width: 100%;
+  min-width: 0;
+}
+
+/* Settings beside the archived list, one above the other when there is no room for both. */
+.home-view__columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  align-items: start;
+  gap: 32px;
+  width: 100%;
+}
+
+.app-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.app-settings .settings-prompt__checkbox-footer {
+  margin-bottom: 10px;
+}
+
+.archived-more {
+  margin-top: 8px;
 }
 
 .panes-empty {

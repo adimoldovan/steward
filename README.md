@@ -119,13 +119,16 @@ Home, and after the selected workspace is removed. The home view is drawn over t
 rather than in their place, because taking the columns out of the page would kill the file viewer's
 webviews.
 
-Home holds an Add Workspace… button (the same flow as File ▸ Add Workspace…), three counts and the
-archived worktrees. The counts are what the sidebar can draw: top-level workspaces, their worktrees,
-and how many carry the parked mark. Archived worktrees are not counted. The archived list is where a
-worktree is unarchived or deleted for good, and View ▸ Show Archived Worktrees opens Home at it.
+Home holds an Add Workspace… button (the same flow as File ▸ Add Workspace…), three counts, and
+below them two columns: the app-wide settings and the archived worktrees. The counts are what the
+sidebar can draw: top-level workspaces, their worktrees, and how many carry the parked mark.
+Archived worktrees are not counted. The archived list is where a worktree is unarchived or deleted
+for good; it shows the ten most recently archived, and Load More adds ten at a time. View ▸ Show
+Archived Worktrees opens Home at it. A settings field saves when it changes — on Return, or when
+focus leaves it — and StewardX ▸ Settings… (⌘,) opens Home at the settings.
 
 The settings button opens a menu with Workspace Settings… and StewardX Settings…, the same
-handlers as File ▸ Workspace Settings… and StewardX ▸ Settings… (⌘,). Worktrees Folder… is not in it yet, because that dialog is opened by
+handlers as File ▸ Workspace Settings… and StewardX ▸ Settings…. Worktrees Folder… is not in it yet, because that dialog is opened by
 main. Proved end to end in `test/e2e/home.spec.ts`.
 
 ## Where git worktrees go

@@ -338,65 +338,165 @@ describe('main.ts wiring', () => {
     expect(harness.adds).toBe(1)
   }, 20_000)
 
-  // The one wiring nothing else covers: main is what turns the menu item into a prompt, and the
-  // prompt's text into the app-wide setting.
-  it('commits StewardX Settings to the app-wide settings, seeded with the current ones', async () => {
+  // The one wiring nothing else covers: main is what turns the menu item into Home's settings
+  // section, and a field's text into the app-wide setting.
+  it('StewardX ▸ Settings… opens Home at its settings, seeded with the current ones, and a change saves', async () => {
     await boot(workspace([]))
-    const openPrompt = harness.menu.get('menu:appSettings')
-    expect(openPrompt, 'expected main.ts to bind menu:appSettings').toBeDefined()
+    const home = document.querySelector<HTMLElement>('.home-view')!
+    const openSettings = harness.menu.get('menu:appSettings')
+    expect(openSettings, 'expected main.ts to bind menu:appSettings').toBeDefined()
+    expect(home.hidden).toBe(true)
 
-    openPrompt!(false)
+    openSettings!(false)
     await tick()
+    expect(home.hidden).toBe(false)
     const [claude, issue, pullRequest] = [...document.querySelectorAll<HTMLInputElement>('[aria-label="StewardX Settings"] input')]
+    expect(document.activeElement, 'the first field takes focus').toBe(claude)
     expect([claude?.value, issue?.value, pullRequest?.value]).toEqual(['sv claude', '/implement-and-review-fix-loop', '/read-only-review'])
 
     claude!.value = 'sv claude --model opus'
+    claude!.dispatchEvent(new Event('change', { bubbles: true }))
     issue!.value = '/fix'
-    pullRequest!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    issue!.dispatchEvent(new Event('change', { bubbles: true }))
     await tick()
 
     expect(harness.claudeCommands).toEqual(['sv claude --model opus'])
     expect(harness.startCommands).toEqual([{ issue: '/fix', pullRequest: '/read-only-review' }])
-    expect(document.querySelector('[aria-label="StewardX Settings"]')).toBeNull()
   }, 20_000)
 
-  // The read is awaited, so the guard has to run again after it: two menu clicks in that window
-  // would otherwise mount two prompts, and only the second could ever be closed.
-  it('refuses to open its prompt over an overlay that appears while the setting is read', async () => {
+  // Main's read does not queue behind its writes, so a read sent during a save could return the old
+  // file and put it back in a field that has just lost focus.
+  it('waits for a save before re-reading the settings, and leaves a focused field alone', async () => {
     await boot(workspace([]))
-    const openPrompt = harness.menu.get('menu:appSettings')!
-
-    // Positive control: with nothing up, it opens.
-    openPrompt(false)
+    harness.menu.get('menu:appSettings')!(false)
     await tick()
-    expect(document.querySelector('[aria-label="StewardX Settings"]')).not.toBeNull()
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    const [, issue, pullRequest] = [...document.querySelectorAll<HTMLInputElement>('[aria-label="StewardX Settings"] input')]
+    const { uiState } = window.stewardx
+    let finishSave = (): void => {}
+    let saved = { issue: '/implement-and-review-fix-loop', pullRequest: '/read-only-review' }
+    vi.spyOn(uiState, 'setStartCommands').mockImplementation(
+      (commands) => new Promise<void>((resolve) => (finishSave = () => ((saved = commands), resolve()))),
+    )
+    vi.spyOn(uiState, 'startCommands').mockImplementation(() => Promise.resolve(saved))
+
+    issue!.value = '/fix'
+    issue!.dispatchEvent(new Event('change', { bubbles: true }))
+    pullRequest!.focus()
+    pullRequest!.value = '/typing'
+    const homeButton = document.querySelector<HTMLElement>('.sidebar-nav .sidebar-nav-item')!
+    homeButton.click()
+    await tick()
+    expect(issue!.value, 'the read waits for the save').toBe('/fix')
+
+    finishSave()
+    await tick()
+    await tick()
+    expect(issue!.value).toBe('/fix')
+    expect(pullRequest!.value, 'a focused field keeps what is typed').toBe('/typing')
+
+    // Positive control: a field without focus does take the value from disk.
+    pullRequest!.blur()
+    saved = { issue: '/from-disk', pullRequest: '/read-only-review' }
+    homeButton.click()
+    await tick()
+    await tick()
+    expect(issue!.value).toBe('/from-disk')
+    expect(pullRequest!.value).toBe('/read-only-review')
+  }, 20_000)
+
+  it('drops a re-read that a save overtook, rather than putting the old value back', async () => {
+    await boot(workspace([]))
+    harness.menu.get('menu:appSettings')!(false)
+    await tick()
+    const issue = document.querySelectorAll<HTMLInputElement>('[aria-label="StewardX Settings"] input')[1]!
+    let answerRead = (): void => {}
+    vi.spyOn(window.stewardx.uiState, 'startCommands').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answerRead = () => resolve({ issue: '/implement-and-review-fix-loop', pullRequest: '/read-only-review' })
+        }),
+    )
+
+    document.querySelector<HTMLElement>('.sidebar-nav .sidebar-nav-item')!.click()
+    await tick()
+    issue.value = '/fix'
+    issue.dispatchEvent(new Event('change', { bubbles: true }))
+    const stale = answerRead
+    stale()
     await tick()
 
-    // An overlay opened *while* the setting is being read: the menu click lands first, the palette
-    // second, and the guard that catches it is the one after the await.
-    openPrompt(false)
+    expect(issue.value).toBe('/fix')
+    expect(harness.startCommands.at(-1)).toEqual({ issue: '/fix', pullRequest: '/read-only-review' })
+    expect(answerRead, 'and reads again, after the save').not.toBe(stale)
+  }, 20_000)
+
+  it('keeps the settings fields disabled until a read works, so a save cannot blank the other command', async () => {
+    let failRead = true
+    await boot(workspace([]))
+    const inputs = [...document.querySelectorAll<HTMLInputElement>('[aria-label="StewardX Settings"] input')]
+    vi.spyOn(window.stewardx.uiState, 'startCommands').mockImplementation(() =>
+      failRead ? Promise.reject(new Error('no handler')) : Promise.resolve({ issue: '/i', pullRequest: '/custom' }),
+    )
+    harness.menu.get('menu:appSettings')!(false)
+    await tick()
+    expect(inputs.every((input) => input.disabled)).toBe(true)
+
+    failRead = false
+    harness.menu.get('menu:appSettings')!(false)
+    await tick()
+    expect(inputs.some((input) => input.disabled)).toBe(false)
+    expect(inputs[2]!.value).toBe('/custom')
+  }, 20_000)
+
+  it('saves a focused settings field when main asks for unsaved work before a quit', async () => {
+    await boot(workspace([]))
+    harness.menu.get('menu:appSettings')!(false)
+    await tick()
+    const claude = document.querySelector<HTMLInputElement>('[aria-label="StewardX Settings"] input')!
+    expect(document.activeElement).toBe(claude)
+    claude.addEventListener('blur', () => claude.dispatchEvent(new Event('change')))
+    claude.value = 'sv claude --model opus'
+
+    harness.lifecycle.dirtyDocuments!(null)
+    await tick()
+
+    expect(harness.claudeCommands).toEqual(['sv claude --model opus'])
+  }, 20_000)
+
+  it('saves a settings field that is being typed in when a shortcut selects a workspace', async () => {
+    await boot(workspace([]))
+    harness.menu.get('menu:appSettings')!(false)
+    await tick()
+    const claude = document.querySelector<HTMLInputElement>('[aria-label="StewardX Settings"] input')!
+    expect(document.activeElement).toBe(claude)
+    // Chromium fires `change` when an edited field loses focus; happy-dom does not, so stand in for it.
+    claude.addEventListener('blur', () => claude.dispatchEvent(new Event('change')))
+    claude.value = 'sv claude --model opus'
+
+    harness.menu.get('menu:selectNext')!(false)
+    await tick()
+
+    expect(document.querySelector<HTMLElement>('.home-view')!.hidden).toBe(true)
+    expect(harness.claudeCommands).toEqual(['sv claude --model opus'])
+  }, 20_000)
+
+  it('StewardX ▸ Settings… is refused while another overlay is up', async () => {
+    await boot(workspace([]))
+    const home = document.querySelector<HTMLElement>('.home-view')!
     press({ key: 'k', metaKey: true })
     await tick()
-
     expect(document.querySelector('.command-palette')).not.toBeNull()
-    expect(document.querySelector('[aria-label="StewardX Settings"]')).toBeNull()
-  }, 20_000)
-
-  // `overlay.ts`: a pairing it cannot order by z-index has to be closed where it is created, and
-  // this prompt is the only overlay main.ts creates itself.
-  it('closes its own prompt before File ▸ Workspace Settings… opens a sheet over it', async () => {
-    await boot(workspace([]))
 
     harness.menu.get('menu:appSettings')!(false)
     await tick()
-    expect(document.querySelector('[aria-label="StewardX Settings"]')).not.toBeNull()
+    expect(home.hidden).toBe(true)
 
-    harness.menu.get('menu:openSettings')!(false)
+    // Positive control: with the palette gone, it opens.
+    press({ key: 'k', metaKey: true })
     await tick()
-
-    expect(document.querySelector('[aria-label="StewardX Settings"]')).toBeNull()
-    expect(document.querySelector('[aria-label="Workspace Settings"]')).not.toBeNull()
+    harness.menu.get('menu:appSettings')!(false)
+    await tick()
+    expect(home.hidden).toBe(false)
   }, 20_000)
 
   // The sidebar's own prompt is closed rather than counted as an overlay in the way, as it was

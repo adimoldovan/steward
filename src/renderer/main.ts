@@ -6,7 +6,6 @@ import { bindCommandShortcuts, isBareCommandKeydown } from './commandShortcuts.t
 import { DiffEditorView } from './diffEditor.ts'
 import { createMonacoBuffer, EditorView } from './editor.ts'
 import { GitRepoIDStore } from './gitRepoIDs.ts'
-import { openAppSettingsPrompt } from './appSettingsPrompt.ts'
 import { isOverlayOpen } from './overlay.ts'
 import { pullRequestStore } from './pullRequestMaps.ts'
 import { SidebarView } from './sidebar.ts'
@@ -123,13 +122,17 @@ const homeButton = h(
   h('span', { class: 'sidebar-nav-item__label' }, 'Home'),
 )
 // Never disposed, like `sidebar` and `columns`: it lives as long as the window.
-const home = new HomeView(() => window.stewardx.workspaces.add())
+const home = new HomeView(
+  () => window.stewardx.workspaces.add(),
+  () => void sidebar.load(),
+)
 
 let selectedWorkspace: Workspace | null = null
 const sidebar = new SidebarView((workspace) => {
   selectedWorkspace = workspace
   windowTitle.textContent = workspace?.name ?? 'StewardX'
   searchButton.disabled = workspace === null
+  if (workspace !== null) home.commitEdits()
   home.el.hidden = workspace !== null
   if (workspace === null) home.show()
   homeButton.setAttribute('aria-current', String(workspace === null))
@@ -146,18 +149,12 @@ window.stewardx.workspaces.onSelect((id, opensPullRequest) => {
   if (opensPullRequest) columns.viewer.showPullRequestWhenDetected(id)
 })
 
-/** StewardX Settings' close, kept so File ▸ Workspace Settings… cannot mount its sheet on top of a
- * live one — the pairing `overlay.ts` asks to be closed where it is created. Idempotent, so a handle
- * left behind by a sheet that already closed costs nothing. */
-let closeAppSettings: (() => void) | null = null
-
 /** The gear's menu. Both settings handlers close it first: they refuse while any overlay is up, and
  * a File-menu pick sends no click that would close it on its own. */
 let closeSettingsMenu: (() => void) | null = null
 
 const openWorkspaceSettings = (): void => {
   closeSettingsMenu?.()
-  closeAppSettings?.()
   sidebar.closeCurrentOverlay()
   // A file-tree prompt may still be up, and a second scrim over it would take both down on one click.
   if (isOverlayOpen()) return
@@ -165,24 +162,13 @@ const openWorkspaceSettings = (): void => {
 }
 window.stewardx.menu.on('menu:openSettings', openWorkspaceSettings)
 
-// StewardX ▸ Settings…: the app-wide settings.
+// StewardX ▸ Settings…: the app-wide settings are a section of Home. Not while an overlay is up,
+// for the reason Show Archived Worktrees gives below.
 const openAppSettings = (): void => {
   closeSettingsMenu?.()
   if (isOverlayOpen()) return
-  const { uiState } = window.stewardx
-  void Promise.all([uiState.defaultClaudeCommand(), uiState.startCommands()]).then(([claudeCommand, start]) => {
-    if (isOverlayOpen()) return
-    closeAppSettings = openAppSettingsPrompt(
-      { claudeCommand, issueCommand: start.issue, pullRequestCommand: start.pullRequest },
-      (values) => {
-        void uiState
-          .setDefaultClaudeCommand(values.claudeCommand)
-          .then(() => sidebar.load())
-          .catch(() => {})
-        void uiState.setStartCommands({ issue: values.issueCommand, pullRequest: values.pullRequestCommand }).catch(() => {})
-      },
-    )
-  }).catch(() => {})
+  sidebar.showHome()
+  home.showSettings()
 }
 window.stewardx.menu.on('menu:appSettings', openAppSettings)
 
@@ -209,7 +195,10 @@ const settingsButton: HTMLElement = h(
 
 // The quit guard in main asks about the buffers only the viewer holds.
 window.stewardx.workspaces.onEvicted((id) => columns.viewer.evict(id))
-window.stewardx.lifecycle.onDirtyDocuments((ids) => columns.viewer.dirtyDocuments(ids))
+window.stewardx.lifecycle.onDirtyDocuments((ids) => {
+  home.commitEdits()
+  return columns.viewer.dirtyDocuments(ids)
+})
 window.stewardx.lifecycle.onSaveDocuments((documents) => columns.viewer.saveDocuments(documents))
 window.stewardx.lifecycle.ready()
 

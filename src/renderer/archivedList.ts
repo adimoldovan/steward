@@ -41,6 +41,9 @@ export function retentionCaption(
   return remaining > 0 ? `${archived} · deletes ${formatRelative(remaining, RELATIVE)}` : `${archived} · deletion pending`
 }
 
+/** How many archived rows show at first, and how many more each Load More adds. */
+export const ARCHIVED_PAGE_SIZE = 10
+
 function failureRow(message: string): HTMLElement {
   return h('div', { class: 'archived-failure' }, h('i', { class: 'codicon codicon-warning' }), h('span', {}, message))
 }
@@ -58,6 +61,8 @@ export class ArchivedWorktreesView implements View {
   private workspaces: readonly Workspace[] = []
   /** Mirrors `WorktreeFlowsState.removingIDs` — the rows whose two buttons are a spinner instead. */
   private removingIDs: ReadonlySet<string> = new Set()
+  /** How many of the newest archived rows render; Load More raises it. */
+  private limit = ARCHIVED_PAGE_SIZE
   readonly ready: Promise<void>
 
   /** `onRead` gets every list this renders, so the home view's counts come from the same read. */
@@ -114,7 +119,30 @@ export class ArchivedWorktreesView implements View {
               h('div', { class: 'archived-empty__detail' }, 'Archive a worktree from the sidebar to keep it here.'),
             ),
           ]
-        : archived.map((worktree) => this.row(worktree, workspaces))),
+        : archived.slice(0, this.limit).map((worktree) => this.row(worktree, workspaces))),
+      ...(archived.length > this.limit
+        ? [h(
+            'button',
+            {
+              class: 'panel-button archived-more',
+              type: 'button',
+              onClick: () => {
+                const firstNew = this.limit
+                this.limit += ARCHIVED_PAGE_SIZE
+                this.render(this.workspaces)
+                // The render replaced the focused button; keep a keyboard user's place.
+                const next =
+                  this.listEl.querySelector<HTMLElement>('.archived-more') ??
+                  [...this.listEl.querySelectorAll('.archived-row')]
+                    .slice(firstNew)
+                    .map((row) => row.querySelector<HTMLElement>('button'))
+                    .find((button) => button !== null)
+                next?.focus()
+              },
+            },
+            `Load More (${archived.length - this.limit} left)`,
+          )]
+        : []),
     )
   }
 

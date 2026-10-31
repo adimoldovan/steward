@@ -30,9 +30,8 @@ test('Home shows while nothing is selected, and the settings button opens the se
     }), 'the menu leaves the gear uncovered').toBe(true)
     await items.nth(1).click()
     await expect(window.locator('.file-tree-menu')).toHaveCount(0)
-    await expect(window.locator('[aria-label="StewardX Settings"]')).toBeVisible()
-    await window.keyboard.press('Escape')
-    await expect(window.locator('[aria-label="StewardX Settings"]')).toHaveCount(0)
+    await expect(window.locator('.app-settings input').first()).toBeFocused()
+    await expect(window.locator('.app-settings')).toBeInViewport()
 
     const frontendRow = workspaceRow(window, 'frontend')
     await frontendRow.click()
