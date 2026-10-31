@@ -113,7 +113,7 @@ export class CommitHistory {
     if (id === null) return
     this.seq += 1
     const seq = this.seq
-    window.stewardx.git
+    window.steward.git
       .log(id, this.limit)
       .then((log) => {
         if (this.disposed || seq !== this.seq) return
@@ -175,7 +175,7 @@ export class CommitHistory {
     const id = this.workspaceID
     if (id === null || this.files.has(hash)) return
     const seq = this.fileSeq
-    window.stewardx.git
+    window.steward.git
       .commitFiles(id, hash)
       .then((files) => {
         if (this.disposed || seq !== this.fileSeq) return

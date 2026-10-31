@@ -127,7 +127,7 @@ describe('searchGitHubPullRequests', () => {
 
   // A stand-in `gh` that prints each argument it receives NUL-terminated, so a real `/bin/sh` shows
   // how the command line splits. No real `gh` runs.
-  const bin = mkdtempSync(join(realpathSync(tmpdir()), 'stewardx-search-argv-'))
+  const bin = mkdtempSync(join(realpathSync(tmpdir()), 'steward-search-argv-'))
   const fakeGh = join(bin, 'gh')
   writeFileSync(fakeGh, '#!/bin/sh\nfor a in "$@"; do printf \'%s\\0\' "$a"; done\n')
   chmodSync(fakeGh, 0o755)

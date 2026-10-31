@@ -119,7 +119,7 @@ describe(
     }
 
     beforeEach(async () => {
-      repo = await mkdtemp(join(tmpdir(), 'stewardx-gitworktree-repo-'))
+      repo = await mkdtemp(join(tmpdir(), 'steward-gitworktree-repo-'))
       cleanupDirs = [repo]
     })
 
@@ -462,7 +462,7 @@ describe(
     })
 
     it('existingWorktrees reports failure with git\'s own message rather than an empty list', async () => {
-      const notARepo = await mkdtemp(join(tmpdir(), 'stewardx-gitworktree-notrepo-'))
+      const notARepo = await mkdtemp(join(tmpdir(), 'steward-gitworktree-notrepo-'))
       cleanupDirs.push(notARepo)
 
       const result = await existingWorktrees(notARepo)
@@ -504,7 +504,7 @@ describe(
       await addWorktree('feature-a', pathA, repo)
       await addWorktree('feature-b', pathB, repo)
 
-      const link = join(tmpdir(), `stewardx-gitworktree-symlink-${process.pid}-${Date.now()}`)
+      const link = join(tmpdir(), `steward-gitworktree-symlink-${process.pid}-${Date.now()}`)
       await symlink(pathA, link)
       cleanupDirs.push(link)
 

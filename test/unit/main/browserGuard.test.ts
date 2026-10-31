@@ -54,9 +54,9 @@ describe('hardenWebviewAttach', () => {
       webSecurity: false,
       allowRunningInsecureContent: true,
       webviewTag: true,
-      partition: 'persist:stewardx-browser',
+      partition: 'persist:steward-browser',
     }
-    const params: Record<string, unknown> = { src: 'http://localhost:3000/', partition: 'persist:stewardx-browser' }
+    const params: Record<string, unknown> = { src: 'http://localhost:3000/', partition: 'persist:steward-browser' }
     const e = event()
     hardenWebviewAttach(e, prefs, params)
     expect(prefs).toEqual({
@@ -67,7 +67,7 @@ describe('hardenWebviewAttach', () => {
       webSecurity: true,
       allowRunningInsecureContent: false,
       webviewTag: false,
-      partition: 'persist:stewardx-browser',
+      partition: 'persist:steward-browser',
     })
     expect(e.prevented).toBe(false)
   })
@@ -76,7 +76,7 @@ describe('hardenWebviewAttach', () => {
     for (const [prefs, params] of [
       [{}, { src: 'http://a.test/', partition: 'persist:preview' }],
       [{}, { src: 'http://a.test/' }],
-      [{ partition: 'persist:preview' }, { src: 'http://a.test/', partition: 'persist:stewardx-browser' }],
+      [{ partition: 'persist:preview' }, { src: 'http://a.test/', partition: 'persist:steward-browser' }],
     ] as Array<[Record<string, unknown>, Record<string, unknown>]>) {
       const asked = [prefs.partition, params.partition]
       const e = event()
@@ -89,7 +89,7 @@ describe('hardenWebviewAttach', () => {
   it('admits http, https and about:blank sources', () => {
     for (const src of ['http://a.test/', 'https://a.test/', 'about:blank']) {
       const e = event()
-      hardenWebviewAttach(e, {}, { src, partition: 'persist:stewardx-browser' })
+      hardenWebviewAttach(e, {}, { src, partition: 'persist:steward-browser' })
       expect(e.prevented, src).toBe(false)
     }
   })
@@ -97,7 +97,7 @@ describe('hardenWebviewAttach', () => {
   it('refuses a file, javascript, data or missing source', () => {
     for (const src of ['file:///etc/hosts', 'javascript:alert(1)', 'data:text/html,hi', '', undefined]) {
       const e = event()
-      hardenWebviewAttach(e, {}, { src, partition: 'persist:stewardx-browser' })
+      hardenWebviewAttach(e, {}, { src, partition: 'persist:steward-browser' })
       expect(e.prevented, String(src)).toBe(true)
     }
   })

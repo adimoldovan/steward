@@ -1,5 +1,5 @@
 {
-  "name": "stewardx",
+  "name": "steward",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -8,7 +8,7 @@
     "build": "node esbuild.mjs",
     "build:icons": "node scripts/build-icons.mjs",
     "package": "npm run build && electron-builder --mac --dir",
-    "install:app": "npm run package && rm -rf /Applications/StewardX.app && cp -R dist/mac-arm64/StewardX.app /Applications/ && open -a /Applications/StewardX.app",
+    "install:app": "npm run package && rm -rf /Applications/Steward.app && cp -R dist/mac-arm64/Steward.app /Applications/ && open -a /Applications/Steward.app",
     "dev": "node esbuild.mjs --watch",
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit",

@@ -21,6 +21,7 @@ import { allowsRequest, markdownResourceHandler } from './markdownResources.ts'
 import { showMessageBoxIn } from './dialog.ts'
 import { confirmUnsaved, QuitGuard, registerQuitHandlers, RendererRequests, unsavedIn } from './quitGuard.ts'
 import { watchBundles } from './devReload.ts'
+import { migrateUserData } from './migrateUserData.ts'
 
 // This file is bundled to CJS, where __dirname is native. esbuild.mjs defines only
 // `import.meta.url`, so the ESM spellings of this are not available to substitute.
@@ -38,7 +39,8 @@ function reportStartupFailure(dialog: Pick<Dialog, 'showErrorBox'>, label: strin
   }
 }
 
-app.setName(isDev ? 'StewardX Dev' : 'StewardX')
+app.setName(isDev ? 'Steward Dev' : 'Steward')
+migrateUserData(app.getPath('userData'))
 
 /**
  * The e2e harness launches and quits the app dozens of times in a row. A *regular* app's AppKit
@@ -47,18 +49,18 @@ app.setName(isDev ? 'StewardX Dev' : 'StewardX')
  * and that rapid cycle wedges the service: every launch after the first blocks ~9s in `mach_msg`
  * waiting for a reply, which a `sample` of a stalled launch shows as 3696 of 3737 samples. An
  * accessory app never registers as a foreground app, so it never makes the call, and a launch costs
- * ~130ms instead of ~9.3s. Only the harness sets `STEWARDX_HIDE_WINDOW`, so a normal launch keeps
+ * ~130ms instead of ~9.3s. Only the harness sets `STEWARD_HIDE_WINDOW`, so a normal launch keeps
  * its Dock icon and its menu bar. The menu is still built and still clickable: `clickMenuItem`
  * calls `MenuItem.click` in main rather than going through the menu bar.
  */
-if (process.env.STEWARDX_HIDE_WINDOW === '1') app.setActivationPolicy('accessory')
+if (process.env.STEWARD_HIDE_WINDOW === '1') app.setActivationPolicy('accessory')
 
 function createWindow(): BrowserWindow {
   // The e2e suite drives the app through CDP, which needs the window to exist and lay out, not to
   // be seen. Off screen as well as hidden, because sidebar.spec minimises and restores the window,
   // and macOS cannot put one in the Dock and take it back out without ordering it in. Only the
   // harness sets this, so a normal launch is unchanged.
-  const offScreen = process.env.STEWARDX_HIDE_WINDOW === '1'
+  const offScreen = process.env.STEWARD_HIDE_WINDOW === '1'
 
   const window = new BrowserWindow({
     width: 1600,
@@ -124,7 +126,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: MARKDOWN_SCHEME, privileges: { s
 
 void app.whenReady().then(async () => {
   // A packaged app takes its icon from the bundle; an unpackaged one shows Electron's own, so the
-  // Dock is told about `assets/icon.png` (`out/main` → `stewardx`).
+  // Dock is told about `assets/icon.png` (`out/main` → `steward`).
   if (isDev) app.dock?.setIcon(join(here, '..', '..', 'assets', 'icon.png'))
   guardBrowserSession(session.fromPartition(BROWSER_PARTITION) as unknown as Parameters<typeof guardBrowserSession>[0])
   // The default session only: the browser partition must never reach a workspace file.
@@ -192,11 +194,11 @@ void app.whenReady().then(async () => {
   // `watch.sh` only: never in a normal `run.sh` launch, and never packaged. Last, and guarded:
   // `fs.watch` throws `ENOENT` on a half-cleaned `out/`, and the env var is settable by hand, so
   // an unguarded call here would cost the window and the dock icon with nothing printed.
-  if (isDev && process.env.STEWARDX_WATCH === '1') {
+  if (isDev && process.env.STEWARD_WATCH === '1') {
     try {
       watchBundles(join(here, '..'), { windows: () => BrowserWindow.getAllWindows(), restart: () => quitGuard.restart() })
     } catch (error) {
-      console.warn('STEWARDX_WATCH: bundle watch not started', error)
+      console.warn('STEWARD_WATCH: bundle watch not started', error)
     }
   }
 

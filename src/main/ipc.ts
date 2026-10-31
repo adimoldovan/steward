@@ -451,7 +451,7 @@ export function registerHandlers(
   }
 
   /**
-   * `Remove from StewardX…`, confirmation and write in one call. Two channels
+   * `Remove from Steward…`, confirmation and write in one call. Two channels
    * read the list twice, and a worktree created while the prompt was open joined the cascade
    * unasked: its buffers were never checked and its name was never in the sentence. So the cascade
    * is computed once, and the write refuses if the list no longer gives the same set. The prompt is

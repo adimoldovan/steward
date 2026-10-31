@@ -51,7 +51,7 @@ export class WebviewGuest implements BrowserGuest {
     const on = (name: string, handler: (event: Record<string, unknown>) => void): void =>
       this.el.addEventListener(name, (event) => handler(event as unknown as Record<string, unknown>))
     on('dom-ready', () => {
-      if (routesLinksOut && !this.ready) window.stewardx.browser.routePullRequestLinks(this.el.getWebContentsId())
+      if (routesLinksOut && !this.ready) window.steward.browser.routePullRequestLinks(this.el.getWebContentsId())
       this.ready = true
       const pending = this.pendingUserAgent
       if (pending === undefined) return

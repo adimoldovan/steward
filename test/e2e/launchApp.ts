@@ -39,7 +39,7 @@ const NO_REMOTE_LISTS = { issuesEnabled: false, pullRequestsFilter: 'none', ghCo
  * can prove the shim actually ran instead of silently falling through to the real `claude` this
  * machine has installed.
  */
-export const CLAUDE_SHIM_MARKER = 'STEWARDX-E2E-CLAUDE-SHIM'
+export const CLAUDE_SHIM_MARKER = 'STEWARD-E2E-CLAUDE-SHIM'
 
 interface FixtureShape {
   id: string
@@ -129,7 +129,7 @@ function buildGitRepository(path: string): void {
   const git = (...args: string[]): void => {
     execFileSync(
       '/usr/bin/git',
-      ['-c', 'user.name=StewardX Fixture', '-c', 'user.email=fixture@stewardx.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.excludesFile=/dev/null', ...args],
+      ['-c', 'user.name=Steward Fixture', '-c', 'user.email=fixture@steward.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.excludesFile=/dev/null', ...args],
       { cwd: path, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' }, stdio: 'pipe' },
     )
   }
@@ -162,14 +162,14 @@ interface OpenedApp {
  * Chromium's own sandbox cannot initialize inside an agent's macOS Seatbelt sandbox: every helper
  * dies with `sandbox initialization failed: Operation not permitted`, the GPU process is restarted
  * six times, and the browser then aborts with `GPU process isn't usable. Goodbye.` — so the renderer
- * never loads and every spec fails waiting for a navigation that cannot finish. `STEWARDX_E2E_NO_SANDBOX=1`
+ * never loads and every spec fails waiting for a navigation that cannot finish. `STEWARD_E2E_NO_SANDBOX=1`
  * drops Chromium's sandbox so the suite can run there. It is off by default, and CI must never set
  * it: a run without the sandbox is not the configuration the app ships in.
  */
-export const UNSANDBOXED = process.env.STEWARDX_E2E_NO_SANDBOX === '1'
+export const UNSANDBOXED = process.env.STEWARD_E2E_NO_SANDBOX === '1'
 
 if (UNSANDBOXED && process.env.CI) {
-  throw new Error('STEWARDX_E2E_NO_SANDBOX drops Chromium\'s sandbox and skips an assertion. CI must not set it.')
+  throw new Error('STEWARD_E2E_NO_SANDBOX drops Chromium\'s sandbox and skips an assertion. CI must not set it.')
 }
 
 const SANDBOX_ARGS: readonly string[] = UNSANDBOXED ? ['--no-sandbox'] : []
@@ -183,24 +183,24 @@ async function launchOnce(
 ): Promise<OpenedApp> {
   const app = await electron.launch({
     // Its own Chromium profile, so a run leaves nothing in the real
-    // ~/Library/Application Support/StewardX Dev that a hand-started dev app also uses.
+    // ~/Library/Application Support/Steward Dev that a hand-started dev app also uses.
     // `-ApplePersistenceIgnoreState YES` lands in NSUserDefaults' argument domain for this process only:
     // it suppresses the crash-history "reopen windows?" alert described at `openApp`, without writing
     // the developer's defaults. It must follow the app path, or Electron would take `YES` as the app.
     args: [...SANDBOX_ARGS, `--user-data-dir=${join(root, 'chromium')}`, '.', '-ApplePersistenceIgnoreState', 'YES'],
     env: {
       ...process.env,
-      STEWARDX_CONFIG_DIR: configDir,
-      STEWARDX_HIDE_WINDOW: '1',
+      STEWARD_CONFIG_DIR: configDir,
+      STEWARD_HIDE_WINDOW: '1',
       // `paneText` reads `.xterm-rows`, which only the DOM renderer draws. `webglTerminal` turns
       // this off for the spec that proves a real launch gets the WebGL renderer.
-      STEWARDX_TERMINAL_RENDERER: 'dom',
+      STEWARD_TERMINAL_RENDERER: 'dom',
       // `idle.spec.ts` is the only spec that turns the policy on, and so the only one this reaches:
       // the timer exists only while `idleEviction` is enabled, and that spec would otherwise sit
       // through a real 30 s to watch one sweep land. Lowering this cannot sweep the workspace the
       // spec is about to watch, because `isIdle` exempts whichever workspace is in the foreground —
       // the cadence does not enter that decision at all. See `sweepIntervalMs`.
-      STEWARDX_IDLE_SWEEP_MS: '1000',
+      STEWARD_IDLE_SWEEP_MS: '1000',
       ...extraEnv,
     },
   })
@@ -237,7 +237,7 @@ async function openApp(
   try {
     return await launchOnce(root, configDir, 45_000, extraEnv)
   } catch (error) {
-    console.warn('The StewardX window never opened; relaunching once.', error)
+    console.warn('The Steward window never opened; relaunching once.', error)
     return await launchOnce(root, configDir, 30_000, extraEnv)
   }
 }
@@ -299,13 +299,13 @@ export interface LaunchAppOptions {
 }
 
 /**
- * Launches StewardX against a fixture built for this run: a temporary directory per workspace,
+ * Launches Steward against a fixture built for this run: a temporary directory per workspace,
  * a `workspaces.json` pointing at them, and its own config directory — so a spec only ever spawns a
  * shell somewhere it created, and the real `~/.config/steward` is untouched.
  */
 export async function launchApp(options: LaunchAppOptions = {}): Promise<LaunchedApp> {
   // Resolved through /private, so a shell's `pwd -P` matches what the test expects.
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'stewardx-e2e-')))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'steward-e2e-')))
   const configDir = join(root, 'config')
   mkdirSync(configDir)
 
@@ -325,7 +325,7 @@ export async function launchApp(options: LaunchAppOptions = {}): Promise<Launche
     // function above — meaningless to any other shell — is what actually runs.
     extraEnv = { ZDOTDIR: zdotdir, SHELL: '/bin/zsh' }
   }
-  if (options.webglTerminal === true) extraEnv.STEWARDX_TERMINAL_RENDERER = ''
+  if (options.webglTerminal === true) extraEnv.STEWARD_TERMINAL_RENDERER = ''
 
   const workspaces: FixtureWorkspace[] = FIXTURE.map((shape) => ({
     id: shape.id,
@@ -457,11 +457,11 @@ export async function expectCleanExit(app: ElectronApplication): Promise<void> {
  */
 export async function answerMessageBoxes(app: ElectronApplication, labels: readonly string[]): Promise<void> {
   await app.evaluate(({ dialog }, answers) => {
-    const record = globalThis as unknown as { stewardxMessageBoxes?: string[] }
-    record.stewardxMessageBoxes = []
+    const record = globalThis as unknown as { stewardMessageBoxes?: string[] }
+    record.stewardMessageBoxes = []
     const answer = async (...args: unknown[]) => {
       const options = args.at(-1) as { message: string; buttons?: string[]; cancelId?: number }
-      record.stewardxMessageBoxes?.push(options.message)
+      record.stewardMessageBoxes?.push(options.message)
       const index = (options.buttons ?? []).findIndex((button) => answers.includes(button))
       return { response: index >= 0 ? index : (options.cancelId ?? 0), checkboxChecked: false }
     }
@@ -471,7 +471,7 @@ export async function answerMessageBoxes(app: ElectronApplication, labels: reado
 
 /** The messages the stubbed `showMessageBox` was asked to show since `answerMessageBoxes`. */
 export async function answeredMessageBoxes(app: ElectronApplication): Promise<string[]> {
-  return await app.evaluate(() => (globalThis as unknown as { stewardxMessageBoxes?: string[] }).stewardxMessageBoxes ?? [])
+  return await app.evaluate(() => (globalThis as unknown as { stewardMessageBoxes?: string[] }).stewardMessageBoxes ?? [])
 }
 
 /**
@@ -495,7 +495,7 @@ export async function answeredMessageBoxes(app: ElectronApplication): Promise<st
  * - The release removes the lock only while this worker's own marker is still inside it, so a
  *   holder that was wrongly broken open cannot take its successor's lock down with it.
  */
-const CLIPBOARD_LOCK = join(tmpdir(), 'stewardx-e2e-clipboard.lock')
+const CLIPBOARD_LOCK = join(tmpdir(), 'steward-e2e-clipboard.lock')
 const LOCK_HEARTBEAT_MS = 2_000
 const LOCK_STALE_MS = 10_000
 const LOCK_MAX_HOLD_MS = 120_000

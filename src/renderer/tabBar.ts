@@ -14,7 +14,7 @@ export interface TabBarCallbacks {
   readonly onReveal: (url: string) => void
   /** Same url rule as `onCopyPath`. */
   readonly onRevealInFileBrowser: (url: string) => void
-  /** `url` for a diff tab is its `stewardx-diff:` key, not a path — resolving it to the real file
+  /** `url` for a diff tab is its `steward-diff:` key, not a path — resolving it to the real file
    * path (or leaving a file tab's own url alone) is the caller's job, same as `onReveal`'s. */
   readonly onCopyPath: (url: string) => void
   readonly copyToClipboard: (text: string) => void
@@ -126,7 +126,7 @@ export class TabBarView implements View {
     return element
   }
 
-  /** Steward's order. Copy Path is the absolute path there, so there is no relative twin. */
+  /** The Swift app's order. Copy Path is the absolute path there, so there is no relative twin. */
   private showContextMenu(event: MouseEvent, url: string): void {
     this.closeContextMenu()
     const openURLs = this.openURLs

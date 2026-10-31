@@ -5,7 +5,7 @@ const ID = 'Ws-A1'
 
 describe('markdownResourceURL', () => {
   it('carries the workspace id and the file path under the scheme', () => {
-    expect(markdownResourceURL(ID, '/Users/me/repo/a.png')).toBe('stewardx-markdown://local/Ws-A1/Users/me/repo/a.png')
+    expect(markdownResourceURL(ID, '/Users/me/repo/a.png')).toBe('steward-markdown://local/Ws-A1/Users/me/repo/a.png')
   })
 
   it('refuses a relative path', () => {
@@ -34,18 +34,18 @@ describe('markdownResourceURL', () => {
 
   it('standardises `..` out of the path it is given', () => {
     expect(markdownResourceURL(ID, '/Users/me/repo/docs/../a.png')).toBe(
-      'stewardx-markdown://local/Ws-A1/Users/me/repo/a.png',
+      'steward-markdown://local/Ws-A1/Users/me/repo/a.png',
     )
   })
 })
 
 describe('markdownBaseURL', () => {
   it('is the document folder with a trailing slash', () => {
-    expect(markdownBaseURL(ID, '/Users/me/repo/README.md')).toBe('stewardx-markdown://local/Ws-A1/Users/me/repo/')
+    expect(markdownBaseURL(ID, '/Users/me/repo/README.md')).toBe('steward-markdown://local/Ws-A1/Users/me/repo/')
   })
 
   it('has one trailing slash for a document at the filesystem root', () => {
-    expect(markdownBaseURL(ID, '/README.md')).toBe('stewardx-markdown://local/Ws-A1/')
+    expect(markdownBaseURL(ID, '/README.md')).toBe('steward-markdown://local/Ws-A1/')
   })
 
   it('resolves a relative src inside the folder, through the parser', () => {
@@ -80,15 +80,15 @@ describe('parseMarkdownResourceURL', () => {
   it.each([
     ['another scheme', 'https://example.com/Ws-A1/a.png'],
     ['another scheme on the same host', 'https://local/Ws-A1/a.png'],
-    ['a relative URL', 'stewardx-markdown:a.png'],
-    ['another host', 'stewardx-markdown://remote/Ws-A1/a.png'],
-    ['no path after the id', 'stewardx-markdown://local/Ws-A1'],
-    ['an empty path', 'stewardx-markdown://local/Ws-A1/'],
-    ['a path that climbs to nothing', 'stewardx-markdown://local/Ws-A1/..'],
-    ['an empty id', 'stewardx-markdown://local//a.png'],
-    ['a NUL in the path', 'stewardx-markdown://local/Ws-A1/a%00.png'],
-    ['a NUL in the id', 'stewardx-markdown://local/W%00s/a.png'],
-    ['malformed percent-encoding', 'stewardx-markdown://local/Ws-A1/a%E0%A4.png'],
+    ['a relative URL', 'steward-markdown:a.png'],
+    ['another host', 'steward-markdown://remote/Ws-A1/a.png'],
+    ['no path after the id', 'steward-markdown://local/Ws-A1'],
+    ['an empty path', 'steward-markdown://local/Ws-A1/'],
+    ['a path that climbs to nothing', 'steward-markdown://local/Ws-A1/..'],
+    ['an empty id', 'steward-markdown://local//a.png'],
+    ['a NUL in the path', 'steward-markdown://local/Ws-A1/a%00.png'],
+    ['a NUL in the id', 'steward-markdown://local/W%00s/a.png'],
+    ['malformed percent-encoding', 'steward-markdown://local/Ws-A1/a%E0%A4.png'],
     ['not a URL', 'not a url'],
   ])('refuses %s', (_label, url) => {
     expect(parseMarkdownResourceURL(url)).toBeNull()

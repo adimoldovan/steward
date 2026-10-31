@@ -253,7 +253,7 @@ export async function writeFileContents(
   }
 
   const original = await stat(filePath).catch(() => null)
-  const temp = join(dirname(filePath), `.stewardx-${randomUUID()}.tmp`)
+  const temp = join(dirname(filePath), `.steward-${randomUUID()}.tmp`)
   try {
     const handle = await open(temp, 'w')
     try {

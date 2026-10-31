@@ -10,7 +10,7 @@ import { isCommitHash } from './gitLog.ts'
  * unstaged tab looks its status up again from a fresh `git status` on every load. A commit tab has no
  * status to look up; its files come from `diff-tree`.
  */
-const PREFIX = 'stewardx-diff:'
+const PREFIX = 'steward-diff:'
 
 export type DiffTabRef =
   | {

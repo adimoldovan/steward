@@ -44,7 +44,7 @@ function fileStatus(overrides: Partial<GitFileStatus> = {}): GitFileStatus {
 }
 
 beforeEach(async () => {
-  repo = await mkdtemp(join(tmpdir(), 'stewardx-gitwrite-repo-'))
+  repo = await mkdtemp(join(tmpdir(), 'steward-gitwrite-repo-'))
   git(['init', '-q'])
   git(['config', 'user.email', 'test@example.com'])
   git(['config', 'user.name', 'Test'])
@@ -88,7 +88,7 @@ describe('stage', () => {
   })
 
   it('fails with a "Could not stage file" message outside a repository', async () => {
-    const plain = await mkdtemp(join(tmpdir(), 'stewardx-gitwrite-plain-'))
+    const plain = await mkdtemp(join(tmpdir(), 'steward-gitwrite-plain-'))
     try {
       const outcome = await stage('whatever.txt', plain)
       expect(outcome.ok).toBe(false)
@@ -245,7 +245,7 @@ describe('discard — staged', () => {
 
 describe('discard — failure', () => {
   it('fails with a "Could not discard changes" message outside a repository', async () => {
-    const plain = await mkdtemp(join(tmpdir(), 'stewardx-gitwrite-plain-'))
+    const plain = await mkdtemp(join(tmpdir(), 'steward-gitwrite-plain-'))
     try {
       const outcome = await discard(fileStatus({ path: 'whatever.txt' }), false, plain)
       expect(outcome.ok).toBe(false)

@@ -740,8 +740,7 @@ describe('serializeConfig — merge by difference, not by overwrite', () => {
   })
 
   // The tri-state must not collapse in either direction on an unchanged save — an absent
-  // key turning into an explicit "true" would be invisible until someone hand-edited the file,
-  // since Steward and StewardX read each other's workspaces.json.
+  // key turning into an explicit "true" would be invisible until someone hand-edited the file.
   it('round-trips autoPullOnActivate unchanged: absent stays absent', () => {
     const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a" } ] }')
     const output = JSON.parse(serializeConfig(document, document.workspaces)) as {

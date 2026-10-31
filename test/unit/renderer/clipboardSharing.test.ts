@@ -17,7 +17,7 @@ import { FileViewerView } from '../../../src/renderer/fileViewer.ts'
 import { GitRepoIDStore } from '../../../src/renderer/gitRepoIDs.ts'
 import { SidebarView } from '../../../src/renderer/sidebar.ts'
 import { TerminalPaneView } from '../../../src/renderer/terminalPane.ts'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 import { sessionKey } from '../../../src/shared/session.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 
@@ -47,7 +47,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
   }
 }
 
-function baseApi(): StewardXApi {
+function baseApi(): StewardApi {
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
@@ -206,7 +206,7 @@ async function triggerFileTreeDefault(): Promise<void> {
     Promise.resolve(
       dirPath === '/root' ? { kind: 'ok', entries: [{ path: '/root/a.txt', name: 'a.txt', isDirectory: false }] } : { kind: 'unavailable' },
     )
-  vi.stubGlobal('stewardx', api)
+  vi.stubGlobal('steward', api)
   const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
   document.body.append(view.el)
   disposers.push(() => view.dispose())
@@ -221,7 +221,7 @@ async function triggerFileViewerDefault(): Promise<void> {
   const api = baseApi()
   api.files.pathKind = () => Promise.resolve('file')
   api.files.read = () => Promise.resolve({ kind: 'text', text: 'one' })
-  vi.stubGlobal('stewardx', api)
+  vi.stubGlobal('steward', api)
   const view = new FileViewerView({
     createEditor: () => ({ el: document.createElement('div'), show: () => {}, dispose: () => {} }),
     createDiffEditor: () => ({ el: document.createElement('div'), show: () => {}, dispose: () => {} }),
@@ -245,7 +245,7 @@ async function triggerFileViewerDefault(): Promise<void> {
 
 function triggerTerminalPaneDefault(): void {
   const original = Object.getOwnPropertyDescriptor(Terminal.prototype, 'onSelectionChange')
-  vi.stubGlobal('stewardx', { terminals: { detach: () => {} } })
+  vi.stubGlobal('steward', { terminals: { detach: () => {} } })
   vi.spyOn(Terminal.prototype, 'getSelection').mockReturnValue('selected text')
   let listener: (() => void) | null = null
   Object.defineProperty(Terminal.prototype, 'onSelectionChange', {
@@ -278,7 +278,7 @@ function triggerCommandBarDefault(): void {
 async function triggerSidebarDefault(): Promise<void> {
   const api = baseApi()
   api.workspaces.read = () => Promise.resolve({ ok: true, workspaces: [workspace({ path: '/code/steward' })] })
-  vi.stubGlobal('stewardx', api)
+  vi.stubGlobal('steward', api)
   const store = new GitRepoIDStore()
   disposers.push(() => store.dispose())
   const sidebar = new SidebarView(() => {}, store)

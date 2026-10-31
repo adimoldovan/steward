@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# watch.sh — launch StewardX Dev and keep rebuilding as the sources change.
+# watch.sh — launch Steward Dev and keep rebuilding as the sources change.
 #
 # The window reloads itself on a renderer change, and the app restarts itself on a main-process
 # one (src/main/devReload.ts). A reload throws the terminals' scrollback away, so use run.sh for
@@ -29,4 +29,4 @@ done
 # if the app ever restarts by itself right after it opens.
 sleep 2
 
-STEWARDX_WATCH=1 npx electron .
+STEWARD_WATCH=1 npx electron .

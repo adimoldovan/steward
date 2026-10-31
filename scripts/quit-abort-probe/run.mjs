@@ -1,5 +1,5 @@
 // Runs probe.mjs PROBE_RUNS times (default 10) per configuration and prints a table of aborts.
-// Run from stewardx/: node scripts/quit-abort-probe/run.mjs
+// Run from steward/: node scripts/quit-abort-probe/run.mjs
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'

@@ -48,7 +48,7 @@ export class HomeView implements View {
       h(
         'div',
         { class: 'home-view__content' },
-        h('h1', { class: 'home-view__title' }, 'Welcome to StewardX'),
+        h('h1', { class: 'home-view__title' }, 'Welcome to Steward'),
         h(
           'button',
           { type: 'button', class: 'panel-button panel-button--primary home-view__add', onClick: onAddWorkspace },

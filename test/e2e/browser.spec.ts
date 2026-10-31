@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { pathToFileURL } from 'node:url'
 import { clickMenuItem, launchApp, workspaceRow } from './launchApp.ts'
 
-const MARKER = 'STEWARDX-BROWSER-PAGE'
+const MARKER = 'STEWARD-BROWSER-PAGE'
 /** Pure blue, so a pixel read over the guest can tell the page from anything the embedder draws. */
 const PAGE = `<!doctype html><html><body style="margin:0;background:rgb(0,0,255);height:100vh"><p style="color:rgb(0,0,255)">${MARKER}</p><script>window.keys = []; addEventListener('keydown', (event) => window.keys.push(event.key))</script></body></html>`
 
@@ -112,7 +112,7 @@ test('the Browser view loads a local page in a locked-down guest, under DOM over
 
     // main refuses file: whatever starts the load — here the guest's own loadURL, past the renderer's normaliser.
     const localFile = testInfo.outputPath('local-file.txt')
-    const localFileText = 'stewardx-local-file-sentinel'
+    const localFileText = 'steward-local-file-sentinel'
     mkdirSync(testInfo.outputDir, { recursive: true })
     writeFileSync(localFile, localFileText)
     await app.evaluate(async ({ webContents }, url) => {
@@ -146,7 +146,7 @@ test('the Browser view loads a local page in a locked-down guest, under DOM over
 
     await go(window, 'file:///etc/hosts')
     await expect(visiblePane(window).locator('.browser-pane__failure-title')).toHaveText('Not a Valid Address')
-    await expect(visiblePane(window).locator('.browser-pane__failure-message')).toHaveText('StewardX can’t open “file:///etc/hosts”.')
+    await expect(visiblePane(window).locator('.browser-pane__failure-message')).toHaveText('Steward can’t open “file:///etc/hosts”.')
     await visiblePane(window).locator('.browser-pane__dismiss').click()
 
     await go(window, `127.0.0.1:${port}`)
@@ -227,7 +227,7 @@ test('a guest marked as a pull request opens links that leave the PR in the defa
     const before = await domReadyListeners()
     await visiblePane(window).locator('webview').evaluate((element) => {
       const webview = element as HTMLElement & { getWebContentsId(): number }
-      globalThis.window.stewardx.browser.routePullRequestLinks(webview.getWebContentsId())
+      globalThis.window.steward.browser.routePullRequestLinks(webview.getWebContentsId())
     })
     // Main has routed the guest once its dom-ready listener is on, and the router is in once a later
     // script in the same world has run, since a world runs its scripts in order.

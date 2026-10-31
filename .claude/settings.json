@@ -8,7 +8,7 @@
       "Bash(npx electron-rebuild *)",
       "Bash(codesign -dv *)",
       "Bash(codesign --verify *)",
-      "Read(//Applications/StewardX.app/**)"
+      "Read(//Applications/Steward.app/**)"
     ]
   }
 }

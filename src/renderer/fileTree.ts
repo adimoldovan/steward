@@ -108,7 +108,7 @@ export class FileTreeView implements View {
       this.el.removeEventListener('dragleave', this.onListDragleave)
       this.el.removeEventListener('drop', this.onListDrop)
     })
-    this.disposers.push(window.stewardx.files.onChanged(this.onFilesChanged))
+    this.disposers.push(window.steward.files.onChanged(this.onFilesChanged))
     document.addEventListener('keydown', this.onKeyDown)
     this.disposers.push(() => document.removeEventListener('keydown', this.onKeyDown))
   }
@@ -216,7 +216,7 @@ export class FileTreeView implements View {
     const workspaceID = this.workspaceID
     if (workspaceID === null || this.pending.has(path)) return
     this.pending.add(path)
-    const result = await window.stewardx.files
+    const result = await window.steward.files
       .list(workspaceID, path)
       .catch((): ListResult => ({ kind: 'unavailable' }))
     // A stale load (its generation superseded while it was in flight) must not clear `pending`
@@ -386,7 +386,7 @@ export class FileTreeView implements View {
       {
         label: 'Reveal in Finder',
         run: () => {
-          if (workspaceID !== null) window.stewardx.files.reveal(workspaceID, entry.path)
+          if (workspaceID !== null) window.steward.files.reveal(workspaceID, entry.path)
         },
       },
       'separator',
@@ -453,7 +453,7 @@ export class FileTreeView implements View {
   private async commitCreate(kind: CreateKind, directory: string, name: string): Promise<void> {
     const workspaceID = this.workspaceID
     if (workspaceID === null) return
-    const result = await window.stewardx.files.create(workspaceID, directory, kind, name)
+    const result = await window.steward.files.create(workspaceID, directory, kind, name)
     if (this.disposed) return
     if (result.kind === 'created') {
       this.expanded().add(directory)
@@ -491,7 +491,7 @@ export class FileTreeView implements View {
       this.showFailureAlert(`Save your changes to “${entry.name}” before renaming it.`)
       return
     }
-    const result = await window.stewardx.files.rename(workspaceID, entry.path, newName)
+    const result = await window.steward.files.rename(workspaceID, entry.path, newName)
     if (this.disposed) return
     if (result.kind === 'renamed') {
       this.closeTabsUnder(entry.path)
@@ -510,7 +510,7 @@ export class FileTreeView implements View {
     const workspaceID = this.workspaceID
     const root = this.root
     if (workspaceID === null || root === null) return
-    // A second screen behind the drag's own MIME type: a drag from another StewardX window's tree
+    // A second screen behind the drag's own MIME type: a drag from another Steward window's tree
     // carries the same type but a foreign path, so anything not under `root` is dropped silently —
     // no alert (`FileBrowserView.swift`'s `isSelfOrDescendant(source, of: root)` guard).
     if (!isWithin(source, root)) return
@@ -519,7 +519,7 @@ export class FileTreeView implements View {
       this.showFailureAlert(`Save your changes to “${name}” before moving it.`)
       return
     }
-    const result = await window.stewardx.files.move(workspaceID, source, directory)
+    const result = await window.steward.files.move(workspaceID, source, directory)
     if (this.disposed) return
     if (result.kind === 'moved') {
       this.expanded().add(directory)
@@ -560,7 +560,7 @@ export class FileTreeView implements View {
   private async commitTrash(entry: FlatEntry): Promise<void> {
     const workspaceID = this.workspaceID
     if (workspaceID === null) return
-    const message = await window.stewardx.files.trash(workspaceID, entry.path)
+    const message = await window.steward.files.trash(workspaceID, entry.path)
     if (this.disposed) return
     if (message === null) {
       this.closeTabsUnder(entry.path)

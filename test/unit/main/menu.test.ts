@@ -135,14 +135,14 @@ describe('menuTemplate', () => {
   })
 
   it('keeps the app menu, with quit', () => {
-    expect(rolesOf(submenuOf(menuTemplate(vi.fn()), 'StewardX'))).toContain('quit')
+    expect(rolesOf(submenuOf(menuTemplate(vi.fn()), 'Steward'))).toContain('quit')
   })
 
   // No key equivalent, never disabled; main runs it through the quit guard.
-  it('offers Restart StewardX right above Quit, sending menu:restart', () => {
+  it('offers Restart Steward right above Quit, sending menu:restart', () => {
     const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
-    const app = submenuOf(menuTemplate(send), 'StewardX')
-    const index = app.findIndex((item) => item.label === 'Restart StewardX')
+    const app = submenuOf(menuTemplate(send), 'Steward')
+    const index = app.findIndex((item) => item.label === 'Restart Steward')
     const item = app[index]!
     expect(app[index + 1]?.role).toBe('quit')
     expect(item.accelerator).toBeUndefined()
@@ -166,7 +166,7 @@ describe('menuTemplate', () => {
     expect(file.filter((item) => item.accelerator === 'Cmd+W').map((item) => item.label)).toEqual(['Close Tab'])
   })
 
-  // The default View menu went with the default menu. Devtools is the one that bites: StewardX runs
+  // The default View menu went with the default menu. Devtools is the one that bites: Steward runs
   // unpackaged in dev, and there would be no keyboard route to the inspector.
   it('keeps the standard View roles, but not reload', () => {
     const roles = rolesOf(submenuOf(menuTemplate(vi.fn()), 'View'))
@@ -177,7 +177,7 @@ describe('menuTemplate', () => {
     expect(rolesOf(flatten(menuTemplate(vi.fn())))).not.toContain('reload')
   })
 
-  // ⌘1 is Steward's Focus Editor, which StewardX has no equivalent of.
+  // ⌘1 is the Swift app's Focus Editor, which Steward has no equivalent of.
   it('leaves Cmd+1 unregistered', () => {
     const accelerators = flatten(menuTemplate(vi.fn())).map((item) => item.accelerator)
     expect(accelerators).not.toContain('Cmd+1')
@@ -242,9 +242,9 @@ describe('menuTemplate', () => {
   })
 
   // The renderer opens the prompt (`renderer/main.ts`); this item is the only thing that asks it to.
-  it('offers StewardX ▸ Settings… on ⌘, that sends its channel', () => {
+  it('offers Steward ▸ Settings… on ⌘, that sends its channel', () => {
     const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
-    const item = submenuOf(menuTemplate(send), 'StewardX').find((entry) => entry.label === 'Settings…')
+    const item = submenuOf(menuTemplate(send), 'Steward').find((entry) => entry.label === 'Settings…')
 
     expect(item?.accelerator).toBe('Cmd+,')
 

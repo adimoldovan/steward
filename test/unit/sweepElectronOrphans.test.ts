@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { parseProcessLine, selectOwnE2EOrphans } from '../../scripts/sweep-electron-orphans.mjs'
 
-const ELECTRON_PREFIX = '/Users/me/code/steward/stewardx/node_modules/electron/dist/Electron.app/'
-const PLAYWRIGHT_PREFIX = '/Users/me/code/steward/stewardx/node_modules/playwright/'
+const ELECTRON_PREFIX = '/Users/me/code/steward/steward/node_modules/electron/dist/Electron.app/'
+const PLAYWRIGHT_PREFIX = '/Users/me/code/steward/steward/node_modules/playwright/'
 const OWN_PID = 999
 
 function select(processes: { pid: number; ppid: number; command: string }[]) {

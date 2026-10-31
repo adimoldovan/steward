@@ -20,7 +20,7 @@ export class BranchStore {
 
   constructor() {
     this.ready = this.load()
-    this.disposeOnChanged = window.stewardx.workspaces.onBranchesChanged((map) => {
+    this.disposeOnChanged = window.steward.workspaces.onBranchesChanged((map) => {
       if (this.disposed) return
       this.pushed = true
       this.map = map
@@ -45,7 +45,7 @@ export class BranchStore {
   }
 
   private async load(): Promise<void> {
-    const map = await window.stewardx.workspaces.branches().catch(() => EMPTY_BRANCH_MAP)
+    const map = await window.steward.workspaces.branches().catch(() => EMPTY_BRANCH_MAP)
     if (this.disposed || this.pushed) return
     this.map = map
   }

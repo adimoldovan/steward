@@ -6,7 +6,7 @@ import {
   WorkspaceColumnsView,
   type TerminalsColumn,
 } from '../../../src/renderer/workspaceColumns.ts'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { ColumnRatios } from '../../../src/shared/configStore.ts'
 import type { TabsSnapshot } from '../../../src/shared/fileTabs.ts'
 import type { DirectoryEntry, WatchSignal } from '../../../src/shared/fileSystem.ts'
@@ -138,7 +138,7 @@ function makeStubs(): Stubs {
   return stubs
 }
 
-function stubApi(stubs: Stubs): StewardXApi {
+function stubApi(stubs: Stubs): StewardApi {
   const changed = new Set<(workspaceID: string, signal: WatchSignal) => void>()
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
@@ -325,7 +325,7 @@ function stubApi(stubs: Stubs): StewardXApi {
       entries: () => Promise.resolve([]),
       onRefresh: () => () => {},
     },
-  } satisfies StewardXApi
+  } satisfies StewardApi
 }
 
 class FakeEditor {
@@ -459,7 +459,7 @@ afterEach(() => {
 describe('the three columns', () => {
   it('nests the tree outside a terminals-over-viewer split rather than making one splitter of three', async () => {
     const stubs = makeStubs()
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     await tick()
 
@@ -485,7 +485,7 @@ describe('the three columns', () => {
 
   it('starts at weights 1 : 2 : 2', async () => {
     const stubs = makeStubs()
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     await tick()
 
@@ -500,7 +500,7 @@ describe('the three columns', () => {
 
   it('keeps the terminals column above its 360px minimum however far the divider is dragged', async () => {
     const stubs = makeStubs()
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     view.show(workspace('a', '/a'))
     await tick()
@@ -525,7 +525,7 @@ describe('the three columns', () => {
 describe('what the columns remember', () => {
   it('saves the dragged ratio against the workspace it was dragged in', async () => {
     const stubs = makeStubs()
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     view.show(workspace('a', '/a'))
     await tick()
@@ -552,7 +552,7 @@ describe('what the columns remember', () => {
   it('brings each workspace back to its own ratios across a switch, and to the defaults for one with none', async () => {
     const stubs = makeStubs()
     stubs.ratios.set('a', { tree: 0.3, viewer: 0.4 })
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
 
     view.show(workspace('a', '/a'))
@@ -576,7 +576,7 @@ describe('what the columns remember', () => {
   it('brings the ratios back on a fresh launch', async () => {
     const stubs = makeStubs()
     stubs.ratios.set('a', { tree: 0.3, viewer: 0.4 })
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
 
     const relaunched = mount(stubs)
     relaunched.show(workspace('a', '/a'))
@@ -590,7 +590,7 @@ describe('what the columns remember', () => {
 
   it('brings the open tabs back across a switch and on a fresh launch, in order and with the preview flag', async () => {
     const stubs = makeStubs()
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     view.show(workspace('a', '/a'))
     await tick()
@@ -633,7 +633,7 @@ describe('what the columns remember', () => {
       ],
       activeURL: null,
     })
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
 
     view.show(workspace('a', '/a'))
@@ -651,7 +651,7 @@ describe('what the columns remember', () => {
     stubs.openFiles.set('a', { openFiles: [{ url: '/a/one.txt', isPreview: false }], activeURL: '/a/one.txt' })
     // What the main side answers for a corrupt file, and for one whose every path has gone.
     stubs.openFilesAnswer = () => null
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
 
     view.show(workspace('a', '/a'))
@@ -668,7 +668,7 @@ describe('what the columns remember', () => {
   it('persists a file opened before the restore landed, which made the restore a no-op', async () => {
     const stubs = makeStubs()
     stubs.openFiles.set('a', { openFiles: [{ url: '/a/two.txt', isPreview: true }], activeURL: '/a/two.txt' })
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
 
     view.show(workspace('a', '/a'))
@@ -688,7 +688,7 @@ describe('what the columns remember', () => {
   it('does not write the empty set a workspace shows while its own restore is still in flight', async () => {
     const stubs = makeStubs()
     stubs.openFiles.set('a', { openFiles: [{ url: '/a/one.txt', isPreview: true }], activeURL: '/a/one.txt' })
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
 
     view.show(workspace('a', '/a'))
@@ -704,7 +704,7 @@ describe('what the columns remember', () => {
 describe('the tree and the viewer', () => {
   it('opens a preview tab on one click and pins it on two', async () => {
     const stubs = makeStubs()
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     view.show(workspace('a', '/a'))
     await tick()
@@ -737,7 +737,7 @@ describe('a read that lands after the reader has already acted', () => {
     const stubs = makeStubs()
     stubs.ratios.set('a', { tree: 0.3, viewer: 0.4 })
     stubs.holdRatios = true
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     view.show(workspace('a', '/a'))
     await tick()
@@ -761,7 +761,7 @@ describe('a read that lands after the reader has already acted', () => {
     const stubs = makeStubs()
     stubs.fileTreeVisible = false
     stubs.holdTreeVisible = true
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     view.show(workspace('a', '/a'))
     await tick()
@@ -784,7 +784,7 @@ describe('unsaved edits across a workspace switch', () => {
   // only the tab's dirty dot as a warning — and it disappears with the tab.
   it('keeps a dirty buffer, its edits and its dot when the reader switches away and back', async () => {
     const stubs = makeStubs()
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const buffers = new Map<string, FakeBuffer>()
     const created: string[] = []
     const view = mount(stubs, [], buffers, created)
@@ -821,7 +821,7 @@ describe('the conflict alert', () => {
   // has to be closed by hand — otherwise a click there would change the tab a prompt names.
   it('refuses to open a tree row into a column with a prompt up', async () => {
     const stubs = makeStubs()
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const buffers = new Map<string, FakeBuffer>()
     const view = mount(stubs, [], buffers)
     view.show(workspace('a', '/a'))
@@ -849,7 +849,7 @@ describe('the conflict alert', () => {
 describe('hiding the left column', () => {
   it('renders no tree at all, and brings the rows back when the column returns', async () => {
     const stubs = makeStubs()
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     view.show(workspace('a', '/a'))
     await tick()
@@ -882,7 +882,7 @@ describe('hiding the left column', () => {
   // off external reload and the deleted-file notice, silently.
   it('keeps watching the workspace while the tree is hidden', async () => {
     const stubs = makeStubs()
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     view.show(workspace('a', '/a'))
     await tick()
@@ -901,7 +901,7 @@ describe('hiding the left column', () => {
   it('watches a workspace shown while the column is hidden, and stops on switch and on teardown', async () => {
     const stubs = makeStubs()
     stubs.fileTreeVisible = false
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     await tick()
 
@@ -923,7 +923,7 @@ describe('hiding the left column', () => {
     const stubs = makeStubs()
     stubs.ratios.set('a', { tree: 0.3, viewer: 0.4 })
     stubs.openFiles.set('a', { openFiles: [{ url: '/a/one.txt', isPreview: false }], activeURL: '/a/one.txt' })
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     view.show(workspace('a', '/a'))
     await tick()
@@ -944,7 +944,7 @@ describe('the changed-files pane', () => {
   it('splits the left column into tree over changes only for a workspace the gitRepos set names', async () => {
     const stubs = makeStubs()
     stubs.gitRepoIDs = ['a']
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     view.show({ ...workspace('a', '/a'), issuesEnabled: false, pullRequestsFilter: 'noPullRequests' })
     await tick()
@@ -964,7 +964,7 @@ describe('the changed-files pane', () => {
   it('mounts no changed-files pane, and no inner split, for a workspace outside the gitRepos set', async () => {
     const stubs = makeStubs()
     stubs.gitRepoIDs = ['some-other-workspace']
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     view.show(workspace('a', '/a'))
     await tick()
@@ -980,7 +980,7 @@ describe('the changed-files pane', () => {
     const stubs = makeStubs()
     stubs.gitRepoIDs = ['a']
     stubs.holdGitRepos = true
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     view.show({ ...workspace('a', '/a'), issuesEnabled: false, pullRequestsFilter: 'noPullRequests' })
     await tick()
@@ -1001,7 +1001,7 @@ describe('the changed-files pane', () => {
   it('remounts across a switch that crosses the repo/non-repo line, in either direction', async () => {
     const stubs = makeStubs()
     stubs.gitRepoIDs = ['a']
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
 
     view.show(workspace('a', '/a'))
@@ -1034,7 +1034,7 @@ describe('Reveal in File Browser', () => {
 
   it('shows a hidden tree through main, then selects the tab’s file in it', async () => {
     const stubs = makeStubs()
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     view.show(workspace('a', '/a'))
     await tick()
@@ -1064,7 +1064,7 @@ describe('Reveal in File Browser', () => {
       unstaged: [{ kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }],
       statusUnreadable: false,
     }
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     await tick()
     view.show(workspace('a', '/a'))
@@ -1093,7 +1093,7 @@ describe('Reveal in File Browser', () => {
       unstaged: [{ kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }],
       statusUnreadable: false,
     }
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     await tick()
     view.show(workspace('a', '/a'))
@@ -1127,7 +1127,7 @@ describe('the changed-files pane and the viewer', () => {
       unstaged: [{ kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }],
       statusUnreadable: false,
     }
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     await tick()
     view.show(workspace('a', '/a'))
@@ -1168,7 +1168,7 @@ describe('the remote-list row under the viewer', () => {
   async function shownFor(target: Workspace, gitRepoIDs: string[]): Promise<{ shown: boolean; stubs: Stubs; view: WorkspaceColumnsView }> {
     const stubs = makeStubs()
     stubs.gitRepoIDs = gitRepoIDs
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     await tick()
     view.show(target)
@@ -1180,7 +1180,7 @@ describe('the remote-list row under the viewer', () => {
     const stubs = makeStubs()
     stubs.gitRepoIDs = ['a']
     stubs.holdGitRepos = true
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     view.show(repo())
     await tick()
@@ -1206,7 +1206,7 @@ describe('the remote-list row under the viewer', () => {
   // first workspace was picked.
   it('starts collapsed, before any workspace is shown', () => {
     const stubs = makeStubs()
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     expect(viewerColumn(view).querySelector(':scope > .splitter')!.className).toContain('splitter--collapsed')
     view.dispose()
@@ -1278,7 +1278,7 @@ describe('the remote-list row under the viewer', () => {
 describe('the Browser view’s Default URL', () => {
   it('reaches the viewer on a re-selection, seeding an unloaded Browser and never replacing a loaded one', async () => {
     const stubs = makeStubs()
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const { guests, create } = fakeGuests()
     const view = mount(stubs, [], new Map(), [], create)
     const target = workspace('a', '/a')

@@ -2,7 +2,7 @@ import { spawn as nodeSpawn } from 'node:child_process'
 import { singleQuoted } from '../shared/shellQuoting.ts'
 
 /**
- * The "jump out to another app" bridges (Steward's `ExternalApps.swift`), ported onto the sidebar
+ * The "jump out to another app" bridges (the Swift app's `ExternalApps.swift`), ported onto the sidebar
  * row menu. Split the same way: pure command builders below, the
  * side-effecting launcher at the bottom. Never routed through `runGit`/the activity log — these
  * pass no attribution directory, so a port that logged them would file every VS Code launch under

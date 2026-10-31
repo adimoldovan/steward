@@ -15,7 +15,7 @@ import {
 import { runCli } from './cli.ts'
 import type { RunCliOptions } from './cli.ts'
 
-/** How long a definitive answer for a branch stays fresh. Steward reads this from its settings file; StewardX has none. */
+/** How long a definitive answer for a branch stays fresh. The Swift app reads this from its settings file; Steward has none. */
 export const WORKTREE_SCAN_FRESHNESS_MS = 60_000
 
 export interface PullRequestQuery {

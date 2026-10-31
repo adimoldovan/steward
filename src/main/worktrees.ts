@@ -130,7 +130,7 @@ async function usedNamesForRepo(list: readonly Workspace[], parent: Workspace, r
 }
 
 /**
- * `WorktreeFlowDeps.store`, bound to StewardX's own `configStore.ts`. `read` collapses a parse
+ * `WorktreeFlowDeps.store`, bound to Steward's own `configStore.ts`. `read` collapses a parse
  * failure to `null` rather than `[]` — an empty list reads as "no workspaces" and would let a
  * mutation write over a config it couldn't actually parse. `mutate` carries only `.outcome`
  * through: `'refused'` (the mutation itself declined) and `'failed'` (the config couldn't be

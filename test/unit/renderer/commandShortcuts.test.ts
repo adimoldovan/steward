@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindCommandShortcuts, isBareCommandKeydown } from '../../../src/renderer/commandShortcuts.ts'
 import { openContextMenu } from '../../../src/renderer/fileTreeMenu.ts'
 import { registerOverlay } from '../../../src/renderer/overlay.ts'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 import { sessionKey } from '../../../src/shared/session.ts'
 import type { Workspace, WorkspaceCommand } from '../../../src/shared/workspace.ts'
 
@@ -39,9 +39,9 @@ let writes: Array<{ key: string; data: string }>
 
 function stubTerminalsWrite(): void {
   writes = []
-  vi.stubGlobal('stewardx', {
+  vi.stubGlobal('steward', {
     terminals: { write: (key: string, data: string) => writes.push({ key, data }) },
-  } as unknown as StewardXApi)
+  } as unknown as StewardApi)
 }
 
 /** A real `KeyboardEvent`, `code` included — happy-dom supports the init dict member, and

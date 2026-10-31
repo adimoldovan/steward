@@ -18,7 +18,7 @@ let root: string
 let outside: string
 
 beforeEach(async () => {
-  tempDir = await mkdtemp(join(tmpdir(), 'stewardx-md-'))
+  tempDir = await mkdtemp(join(tmpdir(), 'steward-md-'))
   root = join(tempDir, 'repo')
   outside = join(tempDir, 'outside')
   await mkdir(root)
@@ -85,7 +85,7 @@ describe('markdownResourceHandler', () => {
     })
 
     it('a malformed URL', async () => {
-      await expectRefused(await get('stewardx-markdown://local/Ws-A1/a%E0%A4.png'))
+      await expectRefused(await get('steward-markdown://local/Ws-A1/a%E0%A4.png'))
     })
 
     it('a path outside the root', async () => {
@@ -181,14 +181,14 @@ describe('allowsRequest', () => {
     ['subFrame', 'https://example.com/', false],
     ['subFrame', 'http://127.0.0.1:3000/', false],
     ['subFrame', 'file:///etc/hosts', false],
-    ['subFrame', 'stewardx-markdown://local/Ws-A1/a.png', false],
+    ['subFrame', 'steward-markdown://local/Ws-A1/a.png', false],
     ['subFrame', 'blob:https://example.com/6f1c1a52-0000-4000-8000-000000000000', false],
     ['subFrame', 'blob:file://evil/6f1c1a52', false],
     ['subFrame', 'blob:null/6f1c1a52-0000-4000-8000-000000000000', false],
     ['subFrame', 'data:text/html,hi', false],
     ['subFrame', '', false],
     ['mainFrame', 'file:///app/out/renderer/index.html', true],
-    ['image', 'stewardx-markdown://local/Ws-A1/a.png', true],
+    ['image', 'steward-markdown://local/Ws-A1/a.png', true],
     ['image', 'https://example.com/badge.svg', true],
     ['script', 'file:///app/out/renderer/main.js', true],
   ])('%s %s → %s', (resourceType, url, allowed) => {
@@ -210,7 +210,7 @@ describe('the preview scheme', () => {
       .flatMap((name) =>
         readFileSync(join(MAIN, name), 'utf8')
           .split('\n')
-          .filter((line) => /MARKDOWN_SCHEME|stewardx-markdown/.test(line) && /\.handle\(/.test(line))
+          .filter((line) => /MARKDOWN_SCHEME|steward-markdown/.test(line) && /\.handle\(/.test(line))
           .map((line) => `${name}: ${line.trim()}`),
       )
     expect(calls).toEqual([
@@ -241,7 +241,7 @@ describe('previewLinkURL', () => {
     ['javascript:alert(1)', null],
     ['data:text/html,x', null],
     ['blob:file:///x', null],
-    ['stewardx-markdown://local/w/a.png', null],
+    ['steward-markdown://local/w/a.png', null],
     ['ftp://example.com', null],
     ['about:blank', null],
     ['', null],

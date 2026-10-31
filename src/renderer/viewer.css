@@ -80,7 +80,7 @@
   box-shadow: inset 0 2px 0 0 var(--accent);
 }
 
-/* A preview tab is the one reusable slot; italic is how VS Code and Steward both say so. */
+/* A preview tab is the one reusable slot; italic is how VS Code and the Swift app both say so. */
 .tab--preview {
   font-style: italic;
 }

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 /**
  * `main.ts` sets `sandbox: true`, so the preload runs with no Node core-module `require` — a value
  * import from a `node:` module throws at module load, `contextBridge.exposeInMainWorld` never runs,
- * and `window.stewardx` is silently never defined. `npm test` cannot see that: it runs the preload
+ * and `window.steward` is silently never defined. `npm test` cannot see that: it runs the preload
  * under Vitest's Node environment, which has no sandbox and happily resolves `node:os`. Only a real
  * `npm run test:e2e` catches the dead bridge — this is the static guard so the mistake cannot land
  * again unnoticed between e2e runs. `import type` from a `node:` module is erased at build and is

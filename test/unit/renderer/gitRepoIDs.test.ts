@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GitRepoIDStore } from '../../../src/renderer/gitRepoIDs.ts'
 import { SidebarView } from '../../../src/renderer/sidebar.ts'
 import { WorkspaceColumnsView, type TerminalsColumn } from '../../../src/renderer/workspaceColumns.ts'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 
 function tick(): Promise<void> {
@@ -41,7 +41,7 @@ interface Stubs {
   configChanged?: Set<() => void>
 }
 
-function stubApi(stubs: Stubs): StewardXApi {
+function stubApi(stubs: Stubs): StewardApi {
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
@@ -261,7 +261,7 @@ afterEach(() => {
 describe('GitRepoIDStore', () => {
   it('loads the ids once at construction and exposes them via `ids`', async () => {
     const stubs: Stubs = { callCount: 0, ids: ['a'] }
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const store = newStore()
     await store.ready
 
@@ -271,7 +271,7 @@ describe('GitRepoIDStore', () => {
 
   it('notifies a subscriber of a later change, not the answer already loaded at subscribe time', async () => {
     const stubs: Stubs = { callCount: 0, ids: ['a'] }
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const store = newStore()
     await store.ready
 
@@ -288,7 +288,7 @@ describe('GitRepoIDStore', () => {
 
   it('refreshes on a window focus event', async () => {
     const stubs: Stubs = { callCount: 0, ids: [] }
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const store = newStore()
     await store.ready
     expect(stubs.callCount).toBe(1)
@@ -301,7 +301,7 @@ describe('GitRepoIDStore', () => {
 
   it('refreshes on config:changed, not just on window focus', async () => {
     const stubs: Stubs = { callCount: 0, ids: [] }
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const store = newStore()
     await store.ready
     expect(stubs.callCount).toBe(1)
@@ -316,7 +316,7 @@ describe('GitRepoIDStore', () => {
 
   it('stops refreshing on config:changed once disposed', async () => {
     const stubs: Stubs = { callCount: 0, ids: [] }
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const store = newStore()
     await store.ready
     store.dispose()
@@ -329,12 +329,12 @@ describe('GitRepoIDStore', () => {
 
   it('keeps the previous answer, rather than clearing it, when a refresh fails', async () => {
     const stubs: Stubs = { callCount: 0, ids: ['a'] }
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const store = newStore()
     await store.ready
     expect([...store.ids]).toEqual(['a'])
 
-    vi.stubGlobal('stewardx', {
+    vi.stubGlobal('steward', {
       ...stubApi(stubs),
       workspaces: {
         read: () => Promise.resolve({ ok: true, workspaces: [] }),
@@ -361,7 +361,7 @@ describe('GitRepoIDStore', () => {
         onSelect: () => () => {},
         onChanged: () => () => {},
       },
-    } satisfies StewardXApi)
+    } satisfies StewardApi)
     window.dispatchEvent(new Event('focus'))
     await tick()
 
@@ -374,13 +374,13 @@ describe('GitRepoIDStore', () => {
   // guard apart from its absence — a disposed store must not adopt an answer that lands later.
   it('adopts nothing and notifies nobody when disposed while a refresh is in flight', async () => {
     const stubs: Stubs = { callCount: 0, ids: ['a'] }
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const store = newStore()
     await store.ready
     expect([...store.ids]).toEqual(['a'])
 
     let resolveIDs!: (ids: string[]) => void
-    vi.stubGlobal('stewardx', {
+    vi.stubGlobal('steward', {
       ...stubApi(stubs),
       workspaces: {
         read: () => Promise.resolve({ ok: true, workspaces: [] }),
@@ -407,7 +407,7 @@ describe('GitRepoIDStore', () => {
         onSelect: () => () => {},
         onChanged: () => () => {},
       },
-    } satisfies StewardXApi)
+    } satisfies StewardApi)
 
     const seen: string[][] = []
     store.subscribe((ids) => seen.push([...ids]))
@@ -422,7 +422,7 @@ describe('GitRepoIDStore', () => {
 
   it('stops refreshing once disposed, and a later focus event does not throw', async () => {
     const stubs: Stubs = { callCount: 0, ids: [] }
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const store = newStore()
     await store.ready
     store.dispose()
@@ -437,7 +437,7 @@ describe('GitRepoIDStore', () => {
 describe('sharing one store between the sidebar and the changed-files pane', () => {
   it('reads workspaces:gitRepos exactly once for both consumers, and both agree on the answer', async () => {
     const stubs: Stubs = { callCount: 0, ids: ['a'] }
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const store = newStore()
 
     const sidebar = new SidebarView(() => {}, store)
@@ -460,7 +460,7 @@ describe('sharing one store between the sidebar and the changed-files pane', () 
 
   it('refreshes both consumers from one read on a window focus event', async () => {
     const stubs: Stubs = { callCount: 0, ids: [] }
-    vi.stubGlobal('stewardx', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs))
     const store = newStore()
 
     const sidebar = new SidebarView(() => {}, store)

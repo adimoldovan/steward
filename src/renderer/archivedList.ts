@@ -74,11 +74,11 @@ export class ArchivedWorktreesView implements View {
       h('h2', { class: 'home-view__heading' }, 'Archived Worktrees'),
       this.listEl,
     )
-    this.disposers.push(window.stewardx.workspaces.onChanged(() => void this.load()))
+    this.disposers.push(window.steward.workspaces.onChanged(() => void this.load()))
     // Disposed on the same path as the rest: a delete started here pushes its in-flight set
     // through this channel, and the rows have to follow it.
     this.disposers.push(
-      window.stewardx.worktrees.onStateChanged((state) => {
+      window.steward.worktrees.onStateChanged((state) => {
         this.removingIDs = new Set(state.removingIDs)
         if (this.rendered) this.render(this.workspaces)
       }),
@@ -88,7 +88,7 @@ export class ArchivedWorktreesView implements View {
 
   async load(): Promise<void> {
     const generation = (this.loadGeneration += 1)
-    const result = await window.stewardx.workspaces.read()
+    const result = await window.steward.workspaces.read()
     if (this.disposed || generation !== this.loadGeneration) return
     if (result.ok) {
       this.rendered = true
@@ -202,13 +202,13 @@ export class ArchivedWorktreesView implements View {
    *  replacing them with one error line would make a claim about the archive that isn't. The next
    *  successful read clears it. */
   private async delete(worktree: Workspace): Promise<void> {
-    const refusal = await window.stewardx.worktrees.delete(worktree.id)
+    const refusal = await window.steward.worktrees.delete(worktree.id)
     if (refusal === null || this.disposed) return
     this.listEl.prepend(failureRow(refusal))
   }
 
   private mutate(mutation: Mutation): void {
-    void window.stewardx.workspaces.mutate(mutation).catch((error: unknown) => {
+    void window.steward.workspaces.mutate(mutation).catch((error: unknown) => {
       console.warn('Workspace mutation failed', error)
     })
   }

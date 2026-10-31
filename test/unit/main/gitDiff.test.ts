@@ -42,7 +42,7 @@ function fileStatus(overrides: Partial<GitFileStatus> = {}): GitFileStatus {
 }
 
 beforeEach(async () => {
-  repo = await mkdtemp(join(tmpdir(), 'stewardx-gitdiff-repo-'))
+  repo = await mkdtemp(join(tmpdir(), 'steward-gitdiff-repo-'))
   git(['init', '-q'])
   git(['config', 'user.email', 'test@example.com'])
   git(['config', 'user.name', 'Test'])
@@ -317,7 +317,7 @@ describe('buildDiff — cross-cutting cases', () => {
   })
 
   it('a genuine git failure (not a repository) carries git\'s own message', async () => {
-    const plain = await mkdtemp(join(tmpdir(), 'stewardx-gitdiff-plain-'))
+    const plain = await mkdtemp(join(tmpdir(), 'steward-gitdiff-plain-'))
     try {
       const result = await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', plain)
       expect(result.kind).toBe('error')
@@ -344,7 +344,7 @@ describe('buildCommitDiff', () => {
   beforeEach(async () => {
     runs.length = 0
     await rm(repo, { recursive: true, force: true })
-    repo = await mkdtemp(join(tmpdir(), 'stewardx-commitdiff-repo-'))
+    repo = await mkdtemp(join(tmpdir(), 'steward-commitdiff-repo-'))
     hermetic(['init', '-q', '-b', 'main'])
   })
 

@@ -1,6 +1,6 @@
-# StewardX
+# Steward
 
-StewardX is a command center for AI-assisted projects. Each project opens as a single
+Steward is a command center for AI-assisted projects. Each project opens as a single
 **workspace** window that brings together everything you'd otherwise juggle across separate
 apps — the AI agent's terminal, a shell, a file browser, and a code/text viewer — all rooted
 at the project path. On top of that it adds its own instruments: workspace-defined actions
@@ -125,10 +125,10 @@ sidebar can draw: top-level workspaces, their worktrees, and how many carry the 
 Archived worktrees are not counted. The archived list is where a worktree is unarchived or deleted
 for good; it shows the ten most recently archived, and Load More adds ten at a time. View ▸ Show
 Archived Worktrees opens Home at it. A settings field saves when it changes — on Return, or when
-focus leaves it — and StewardX ▸ Settings… (⌘,) opens Home at the settings.
+focus leaves it — and Steward ▸ Settings… (⌘,) opens Home at the settings.
 
-The settings button opens a menu with Workspace Settings… and StewardX Settings…, the same
-handlers as File ▸ Workspace Settings… and StewardX ▸ Settings…. Worktrees Folder… is not in it yet, because that dialog is opened by
+The settings button opens a menu with Workspace Settings… and Steward Settings…, the same
+handlers as File ▸ Workspace Settings… and Steward ▸ Settings…. Worktrees Folder… is not in it yet, because that dialog is opened by
 main. Proved end to end in `test/e2e/home.spec.ts`.
 
 ## Where git worktrees go
@@ -184,7 +184,7 @@ changing the cwd, each pane is pinned to its **own** session id (`main/claudeSpa
   workspace `id`. Its claude pane launches, from the *real* shared folder, as:
 
   ```sh
-  STEWARDX_SPACE_ID='<workspace-id>' claude --settings '<hook-settings.json>' --resume <session-id>
+  STEWARD_SPACE_ID='<workspace-id>' claude --settings '<hook-settings.json>' --resume <session-id>
   # ...or --session-id <fresh-uuid> on first run (Claude errors if --session-id names an existing session)
   ```
 
@@ -202,7 +202,7 @@ changing the cwd, each pane is pinned to its **own** session id (`main/claudeSpa
   parent's conversation.
 
 The hook is a single **inline `/bin/sh` pipeline** embedded directly in the settings file (Claude runs
-hook commands through a shell, so `$HOME`/`$STEWARDX_SPACE_ID`/pipes expand) — so the settings content is
+hook commands through a shell, so `$HOME`/`$STEWARD_SPACE_ID`/pipes expand) — so the settings content is
 built in one place (`shared/claudeHook.ts`) with no generated script — the sidecar directory is the
 only thing interpolated into it, which is why the file is rewritten whenever it no longer matches. Proved end to end in
 `test/e2e/claudeSessions.spec.ts`.
@@ -213,7 +213,7 @@ All under `~/.config/steward/claude-sessions/` (alongside `workspaces.json`):
 
 - `hook-settings.json` — the `--settings` file passed to `claude`. Written idempotently, only when the
   on-disk copy differs — which is what repoints it after the config directory moves. Its inline hook reads the payload on stdin, pulls `session_id`,
-  and writes it to the sidecar keyed by `$STEWARDX_SPACE_ID` (a no-op when that env var is unset, e.g.
+  and writes it to the sidecar keyed by `$STEWARD_SPACE_ID` (a no-op when that env var is unset, e.g.
   running `claude` by hand in the free shell pane).
 - `<workspace-id>/launched` — the marker a wrapped or remote command's `--continue` is decided by
   (see The Claude command, and wrapped ones). Empty; only its existence is read. Removed when the
@@ -341,7 +341,7 @@ terminals, killing every pty and waiting for its exit. Proved end to end in `tes
 ## The Claude command, and wrapped ones
 
 A workspace runs whatever its settings name, and a workspace that names nothing runs the **app-wide
-default** — the Default Claude Command field of `StewardX ▸ Settings…`, kept in `claude-command.json` under
+default** — the Default Claude Command field of `Steward ▸ Settings…`, kept in `claude-command.json` under
 `~/.config/steward/`, and `claude` when it is unset or unreadable. It is read at every spawn, so an
 edit applies to the next pane rather than the next launch, and the settings sheet shows it as the
 placeholder of a workspace's own empty field. It exists for a machine whose repositories are
@@ -349,8 +349,8 @@ sandboxed: set `sv claude` once instead of typing it into every workspace.
 
 A **wrapped** command — `sv claude`, or anything else that takes `claude` as an argument rather than
 being it — runs Claude as another account. That account's transcript store (`~/.claude/projects/…`)
-and StewardX's own config directory are unreadable from here, so none of the session pinning above
-can work: no `--settings`, no `STEWARDX_SPACE_ID`, no session id. A wrapped command gets exactly one
+and Steward's own config directory are unreadable from here, so none of the session pinning above
+can work: no `--settings`, no `STEWARD_SPACE_ID`, no session id. A wrapped command gets exactly one
 thing added, `--continue`, and it goes after `--` (one is added when the line has none). A leading
 `NAME=value` is read as claude's own environment, not as a wrapper, so `FOO=1 claude` is still
 pinned, and a flag before the `claude` token is the wrapper's own — `sv -r claude` rebuilds the
@@ -367,7 +367,7 @@ A command that names no `claude` token at all — a path, `/opt/homebrew/bin/cla
 untouched too, so it is never pinned and never continued, and every pane it opens starts a fresh
 conversation. That has always been the rule; an app-wide field only makes it easier to reach.
 
-Whether there is anything to continue can't be read from the wrapper's store either, so StewardX
+Whether there is anything to continue can't be read from the wrapper's store either, so Steward
 records its own launch marker per workspace (`<workspace-id>/launched`, beside the sidecars) and
 continues only after a launch the reader typed into — which is why a new worktree starts a fresh conversation
 instead of failing with "No conversation found to continue". The marker is written by the first
@@ -385,7 +385,7 @@ An issue row's right-click menu has **Implement in New Worktree**, and a pull re
 **Review in New Worktree**. Each one creates the worktree in the background, as Open in New Worktree
 in Background does, starts its panes, and sends its Claude a command followed by Enter:
 `/implement-and-review-fix-loop <id>` for an issue, where the id is `g-34` for a GitHub issue and
-`f-113` for a Fizzy card, and `/read-only-review <number>` for a pull request. StewardX ▸ Settings…
+`f-113` for a Fizzy card, and `/read-only-review <number>` for a pull request. Steward ▸ Settings…
 changes both commands; they are kept in `start-commands.json` under `~/.config/steward/`, and a blank
 field reads as the default.
 
@@ -454,7 +454,7 @@ the VM and 2.50.1 on the Mac). It's a plain symlink: no mount, no performance co
 `extensions.relativeWorktrees` repository extension that git before 2.48 refuses *the whole repository*
 over, and Debian bookworm ships 2.39.5.
 
-StewardX doesn't create the symlink (it's root-owned inside the VM, and a `sudo` spawned from the app
+Steward doesn't create the symlink (it's root-owned inside the VM, and a `sudo` spawned from the app
 has no terminal to ask for a password on). It checks for it instead: creating a worktree of a remote
 workspace first probes whether the Mac-side path resolves in the VM, and if it doesn't, the creation
 is refused with the two commands above — pre-filled with that workspace's user and machine — rather
@@ -514,7 +514,7 @@ what the rendered document is *not* allowed to do. Four things are worth knowing
   anchor scrolls, a web link goes to the browser, a link to a project file opens as a tab. Main
   cancels every subframe request except the PDF preview's, and an `about:` URL makes no request, so
   the view puts the document back after one loads.
-- **Local images are served by the app**, through a `stewardx-markdown:` scheme handler in main,
+- **Local images are served by the app**, through a `steward-markdown:` scheme handler in main,
   because the frame cannot read `file:` subresources and the usual workaround would mean granting it
   read access to most of the disk.
 - **Nothing outside the workspace is reachable.** The handler serves only image files under the

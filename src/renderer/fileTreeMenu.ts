@@ -1,7 +1,7 @@
 import { h, onlyMouse } from './dom.ts'
 import { clampToViewport, mountOverlay } from './overlay.ts'
 
-/** No ported constants — Steward's context menu is a native `Menu`, sized by AppKit. These match `fileTree.css`'s `.file-tree-menu` rule closely enough to keep a menu opened near an edge on screen. */
+/** No ported constants — the Swift app's context menu is a native `Menu`, sized by AppKit. These match `fileTree.css`'s `.file-tree-menu` rule closely enough to keep a menu opened near an edge on screen. */
 const MENU_WIDTH_PX = 180
 const MENU_ITEM_HEIGHT_PX = 24
 const MENU_PADDING_PX = 8
@@ -16,7 +16,7 @@ export interface MenuItem {
   readonly checked?: boolean
 }
 
-/** A divider line. Steward's menus group their items with `Divider()`; this is that, as a value. */
+/** A divider line. The Swift app's menus group their items with `Divider()`; this is that, as a value. */
 export type MenuEntry = MenuItem | 'separator'
 
 /** The menu's estimated box, rather than measuring the real one after layout, so the math is the

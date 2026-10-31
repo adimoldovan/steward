@@ -208,7 +208,7 @@ describe('activityKey', () => {
   let root: string
 
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'stewardx-activity-key-'))
+    root = mkdtempSync(join(tmpdir(), 'steward-activity-key-'))
   })
 
   afterEach(async () => {
@@ -298,7 +298,7 @@ describe('redact', () => {
 })
 
 describe('the recorded command line', () => {
-  const dir = '/tmp/stewardx-activity-redact-test'
+  const dir = '/tmp/steward-activity-redact-test'
   const run = { directory: dir, startedAt: Date.now(), status: 0, timedOut: false, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), launchErrorMessage: '' }
 
   beforeEach(() => {
@@ -315,7 +315,7 @@ describe('the recorded command line', () => {
 })
 
 describe('recordGitRun', () => {
-  const dir = '/tmp/stewardx-activity-record-test'
+  const dir = '/tmp/steward-activity-record-test'
 
   beforeEach(() => {
     activityLog.removeAll()
@@ -538,7 +538,7 @@ describe('recordGitRun', () => {
   })
 
   it('collapses two genuinely different spellings of one directory — a symlink and its target — into one ring', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'stewardx-activity-symlink-'))
+    const root = mkdtempSync(join(tmpdir(), 'steward-activity-symlink-'))
     try {
       const real = join(root, 'real')
       const link = join(root, 'link')

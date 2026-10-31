@@ -67,11 +67,11 @@ let originalHome: string | undefined
 beforeEach(async () => {
   vi.resetModules()
   originalHome = process.env.HOME
-  home = await mkdtemp(join(tmpdir(), 'stewardx-ipc-workspaces-home-'))
+  home = await mkdtemp(join(tmpdir(), 'steward-ipc-workspaces-home-'))
   configDir = join(home, 'config')
   await mkdir(configDir, { recursive: true })
   process.env.HOME = home
-  process.env.STEWARDX_CONFIG_DIR = configDir
+  process.env.STEWARD_CONFIG_DIR = configDir
   handlers.clear()
   windows.length = 0
   dialog.showMessageBox.mockReset()
@@ -87,7 +87,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
   if (originalHome === undefined) delete process.env.HOME
   else process.env.HOME = originalHome
-  delete process.env.STEWARDX_CONFIG_DIR
+  delete process.env.STEWARD_CONFIG_DIR
   await rm(home, { recursive: true, force: true })
 })
 
@@ -531,7 +531,7 @@ describe('workspaces:remove', () => {
     expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
     const call = dialog.showMessageBox.mock.calls[0]!
     const options = call[call.length - 1] as { message: string; buttons: string[] }
-    expect(options.message).toBe('Remove workspace “Alpha” and its worktree from StewardX?')
+    expect(options.message).toBe('Remove workspace “Alpha” and its worktree from Steward?')
     expect(options.buttons).toEqual(['Remove', 'Cancel'])
     expect(await remainingIDs()).toEqual(['a', 'a1', 'b'])
   })

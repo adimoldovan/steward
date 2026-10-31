@@ -20,7 +20,7 @@ const UUID = new RegExp(`^${UUID_SOURCE}$`)
 // joining rows with no separator, so a wrap that happens to land on the space between the flag and
 // its quoted value deletes that space. Where the wrap falls depends on the run's `mkdtemp` path
 // length, so a pattern requiring exactly one space is green by luck, not by proof. This still can't
-// match `STEWARDX_SPACE_ID='<uuid>'` — that value has no `--resume`/`--session-id` prefix before it.
+// match `STEWARD_SPACE_ID='<uuid>'` — that value has no `--resume`/`--session-id` prefix before it.
 const SESSION_ID_FLAG = new RegExp(`--(?:resume|session-id) *'(${UUID_SOURCE})'`)
 
 interface WorkspaceRecord {
@@ -33,7 +33,7 @@ function readWorkspaces(configDir: string): readonly WorkspaceRecord[] {
   return (JSON.parse(text) as { workspaces: WorkspaceRecord[] }).workspaces
 }
 
-/** Polls StewardX's own config for a newly written child of `parentID`, added by the create flow. */
+/** Polls Steward's own config for a newly written child of `parentID`, added by the create flow. */
 async function waitForChild(
   configDir: string,
   parentID: string,
@@ -73,7 +73,7 @@ function extractSessionID(paneText: string): string | null {
  * enough to capture and return.
  *
  * `needle` has to be something only the *target* pane can satisfy, such as this workspace's own
- * `STEWARDX_SPACE_ID='<id>'`. A weaker gate — "the text changed", or "the text contains the literal
+ * `STEWARD_SPACE_ID='<id>'`. A weaker gate — "the text changed", or "the text contains the literal
  * word `claude`" — is not enough: the previously selected pane keeps producing output after this
  * function's caller has already moved past it (the shim marker, in particular, lands after the
  * caller reads the pane and moves on), so the *old* pane's still-growing text can satisfy a weak
@@ -138,8 +138,8 @@ test('creating a plain worktree launches its Claude pane with a session id diffe
     const gitPaneText = await waitForPaneReady(window, 'claude', false)
     expect(
       gitPaneText,
-      'the git worktree’s claude pane line carries STEWARDX_SPACE_ID, but a git-backed worktree has a cwd of its own and needs no pinning',
-    ).not.toContain('STEWARDX_SPACE_ID')
+      'the git worktree’s claude pane line carries STEWARD_SPACE_ID, but a git-backed worktree has a cwd of its own and needs no pinning',
+    ).not.toContain('STEWARD_SPACE_ID')
     // Guard the very first `claude` this run launches, not just the two selected later.
     await expectPaneTextUnwrapped(window, 'claude', CLAUDE_SHIM_MARKER)
 
@@ -163,15 +163,15 @@ test('creating a plain worktree launches its Claude pane with a session id diffe
     const parentSessionAtCreation = readSidecar(configDir, PARENT_ID)
     const childSessionAtCreation = readSidecar(configDir, plainChild.id)
 
-    // Each pane launches carrying its own STEWARDX_SPACE_ID and its own
+    // Each pane launches carrying its own STEWARD_SPACE_ID and its own
     // session id, and the two session ids differ.
 
     // `addPlainWorktree` already selected the child as part of creating it.
-    const childPaneText = await waitForPaneReady(window, `STEWARDX_SPACE_ID='${plainChild.id}'`, true)
+    const childPaneText = await waitForPaneReady(window, `STEWARD_SPACE_ID='${plainChild.id}'`, true)
     await expectPaneTextUnwrapped(window, 'claude', CLAUDE_SHIM_MARKER)
 
     await workspaceRow(window, 'billing-worker').click()
-    const parentPaneText = await waitForPaneReady(window, `STEWARDX_SPACE_ID='${PARENT_ID}'`, true)
+    const parentPaneText = await waitForPaneReady(window, `STEWARD_SPACE_ID='${PARENT_ID}'`, true)
     await expectPaneTextUnwrapped(window, 'claude', CLAUDE_SHIM_MARKER)
 
     const childPaneSessionID = extractSessionID(childPaneText)

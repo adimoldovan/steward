@@ -4,7 +4,7 @@ import { COPY_RESET_MS, FILE_DRAG_TYPE } from '../../../src/renderer/fileTreeRow
 import type { DirectoryEntry, ListResult, WatchSignal } from '../../../src/shared/fileSystem.ts'
 import type { CreateOutcome, MoveOutcome, RenameOutcome } from '../../../src/shared/fileOperations.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 
 /** Finds a `.file-tree-menu__item` by its exact label and clicks it — the menu is a flat list, so
  * a label is a stabler handle than a positional index once items reorder. */
@@ -96,7 +96,7 @@ function stubApi(
   tree: Tree,
   list?: (workspaceID: string, dirPath: string) => Promise<ListResult>,
   fileOps: FileOps = {},
-): StewardXApi {
+): StewardApi {
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
@@ -307,7 +307,7 @@ function dragEvent(type: string, transfer: DataTransfer): Event {
 
 describe('FileTreeView row rendering', () => {
   it('renders one row per entry, sorted directories-first, and indents children one step deeper', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -331,7 +331,7 @@ describe('FileTreeView row rendering', () => {
   })
 
   it('shows a twisty for a directory with a child, and none for an empty directory', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -345,7 +345,7 @@ describe('FileTreeView row rendering', () => {
 
   it('shows an Empty Folder message for a root with no entries, and clears it once a tree-change signal brings one in', async () => {
     const tree: Tree = { '/root': [] }
-    vi.stubGlobal('stewardx', stubApi(tree))
+    vi.stubGlobal('steward', stubApi(tree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -364,7 +364,7 @@ describe('FileTreeView row rendering', () => {
   })
 
   it('shows Folder Unavailable, with the root path, for a root that is missing or not a directory — distinct from an empty one', async () => {
-    vi.stubGlobal('stewardx', stubApi({ '/dead-mount': 'unavailable' }))
+    vi.stubGlobal('steward', stubApi({ '/dead-mount': 'unavailable' }))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ path: '/dead-mount' }))
     await tick()
@@ -381,7 +381,7 @@ describe('FileTreeView row rendering', () => {
       '/root': [{ path: '/root/gone', name: 'gone', isDirectory: true }],
       '/root/gone': 'unavailable',
     }
-    vi.stubGlobal('stewardx', stubApi(tree))
+    vi.stubGlobal('steward', stubApi(tree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -395,7 +395,7 @@ describe('FileTreeView row rendering', () => {
 
 describe('FileTreeView expansion', () => {
   it('toggles a directory open and shut by its exact listed path, without touching unrelated rows', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -416,7 +416,7 @@ describe('FileTreeView expansion', () => {
 
   it("remembers a workspace's expansion across a switch away and back, in memory only", async () => {
     const otherTree: Tree = { '/other': [] }
-    vi.stubGlobal('stewardx', stubApi({ ...basicTree, ...otherTree }))
+    vi.stubGlobal('steward', stubApi({ ...basicTree, ...otherTree }))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' }))
     await tick()
@@ -443,7 +443,7 @@ describe('FileTreeView reveal', () => {
   }
 
   it('expands every folder above the file, then selects its row and scrolls it into view once it is drawn', async () => {
-    vi.stubGlobal('stewardx', stubApi(deepTree))
+    vi.stubGlobal('steward', stubApi(deepTree))
     const scrolled: Element[] = []
     const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
       scrolled.push(this)
@@ -473,7 +473,7 @@ describe('FileTreeView reveal', () => {
 
   it('forgets a scroll whose row never turns up, so the file appearing later does not jump the tree', async () => {
     const tree: Tree = { ...deepTree, '/root/src/lib': [] }
-    vi.stubGlobal('stewardx', stubApi(tree))
+    vi.stubGlobal('steward', stubApi(tree))
     const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
@@ -495,7 +495,7 @@ describe('FileTreeView reveal', () => {
   })
 
   it('drops the selection when the selected file is moved away', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -513,7 +513,7 @@ describe('FileTreeView reveal', () => {
   })
 
   it('moves the selection to a file the reader clicks, without rebuilding the row', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -529,7 +529,7 @@ describe('FileTreeView reveal', () => {
   })
 
   it('drops the selection on a switch to another workspace', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' }))
     await tick()
@@ -546,7 +546,7 @@ describe('FileTreeView reveal', () => {
 
 describe('FileTreeView row identity', () => {
   it("keeps an unaffected row's own DOM element across a render triggered elsewhere, so a click sequence on it can't be interrupted mid-gesture", async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' }))
     await tick()
@@ -566,7 +566,7 @@ describe('FileTreeView row identity', () => {
 
 describe('FileTreeView clicks', () => {
   it('fires onOpen on a single click and additionally onOpenPinned on the second click of a double click', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const onOpen = vi.fn()
     const onOpenPinned = vi.fn()
     const view = new FileTreeView({ onOpen, onOpenPinned })
@@ -588,7 +588,7 @@ describe('FileTreeView clicks', () => {
   })
 
   it('does nothing on a directory click, single or double', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const onOpen = vi.fn()
     const onOpenPinned = vi.fn()
     const view = new FileTreeView({ onOpen, onOpenPinned })
@@ -607,7 +607,7 @@ describe('FileTreeView clicks', () => {
 
 describe('FileTreeView copy button', () => {
   it('copies the relative path on a plain click and the absolute path on a shift click', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const copyToClipboard = vi.fn()
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, copyToClipboard })
     view.show(workspace())
@@ -624,7 +624,7 @@ describe('FileTreeView copy button', () => {
   })
 
   it('does not select or open the file when the copy button is clicked', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const onOpen = vi.fn()
     const view = new FileTreeView({ onOpen, onOpenPinned: () => {}, copyToClipboard: () => {} })
     view.show(workspace())
@@ -638,7 +638,7 @@ describe('FileTreeView copy button', () => {
 
   it('reverts to the copy icon only once COPY_RESET_MS has actually elapsed, not before', async () => {
     vi.useFakeTimers()
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, copyToClipboard: () => {} })
     view.show(workspace())
     await vi.advanceTimersByTimeAsync(0)
@@ -659,8 +659,8 @@ describe('FileTreeView copy button', () => {
 })
 
 describe('FileTreeView context menu', () => {
-  it("follows Steward's order — create, then rename/reveal, then copy, then trash — with separators between each group", async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+  it("follows the Swift app's order — create, then rename/reveal, then copy, then trash — with separators between each group", async () => {
+    vi.stubGlobal('steward', stubApi(basicTree))
     const copyToClipboard = vi.fn()
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, copyToClipboard })
     view.show(workspace())
@@ -696,7 +696,7 @@ describe('FileTreeView context menu', () => {
   })
 
   it('copies the file name from Copy Name and closes the menu', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const copyToClipboard = vi.fn()
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, copyToClipboard })
     view.show(workspace())
@@ -711,7 +711,7 @@ describe('FileTreeView context menu', () => {
   })
 
   it("sends the workspace id and path through to the bridge's reveal call", async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' }))
     await tick()
@@ -724,7 +724,7 @@ describe('FileTreeView context menu', () => {
   })
 
   it('closes a menu left open in one workspace when the view switches to another', async () => {
-    vi.stubGlobal('stewardx', stubApi({ ...basicTree, '/other': [] }))
+    vi.stubGlobal('steward', stubApi({ ...basicTree, '/other': [] }))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' }))
     await tick()
@@ -744,7 +744,7 @@ describe('FileTreeView context menu', () => {
     Object.defineProperty(window, 'innerWidth', { value: 300, configurable: true })
     Object.defineProperty(window, 'innerHeight', { value: 200, configurable: true })
     try {
-      vi.stubGlobal('stewardx', stubApi(basicTree))
+      vi.stubGlobal('steward', stubApi(basicTree))
       const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
       view.show(workspace())
       await tick()
@@ -774,7 +774,7 @@ describe('FileTreeView context menu', () => {
 // `WorkspaceColumnsView` owns it — see `workspaceColumns.test.ts`.
 describe('FileTreeView watcher lifetime', () => {
   it('neither starts nor stops a watch of its own', () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' }))
     view.show(workspace({ id: 'w2' }))
@@ -788,7 +788,7 @@ describe('FileTreeView watcher lifetime', () => {
 describe('FileTreeView tree-change signal', () => {
   it('rebuilds from the root on a treeChanged signal, keeping the expansion set', async () => {
     const tree = structuredClone(basicTree)
-    vi.stubGlobal('stewardx', stubApi(tree))
+    vi.stubGlobal('steward', stubApi(tree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' }))
     await tick()
@@ -810,7 +810,7 @@ describe('FileTreeView tree-change signal', () => {
 
   it('ignores a signal for another workspace or one with treeChanged false, even when the underlying tree actually changed', async () => {
     const tree = structuredClone(basicTree)
-    vi.stubGlobal('stewardx', stubApi(tree))
+    vi.stubGlobal('steward', stubApi(tree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' }))
     await tick()
@@ -846,7 +846,7 @@ describe('FileTreeView tree-change signal', () => {
       { path: '/root/src', name: 'src', isDirectory: true },
       { path: '/root/lib', name: 'lib', isDirectory: true },
     ]
-    vi.stubGlobal('stewardx', stubApi({}, list))
+    vi.stubGlobal('steward', stubApi({}, list))
 
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' }))
@@ -873,7 +873,7 @@ describe('FileTreeView tree-change signal', () => {
       if (dirPath !== '/root') return Promise.resolve(listResultFor(basicTree, dirPath))
       return new Promise((resolve) => resolvers.push(resolve))
     }
-    vi.stubGlobal('stewardx', stubApi(basicTree, list))
+    vi.stubGlobal('steward', stubApi(basicTree, list))
 
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' })) // starts the stale root load
@@ -899,7 +899,7 @@ describe('FileTreeView tree-change signal', () => {
 
 describe('FileTreeView create at the root', () => {
   it('offers New File…/New Folder… targeting the root when the right-click lands on the background, not a row', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -917,7 +917,7 @@ describe('FileTreeView create at the root', () => {
   })
 
   it('does not open the root menu for a right-click that landed on a row', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -934,7 +934,7 @@ describe('FileTreeView create at the root', () => {
 
 describe('FileTreeView create', () => {
   it("targets a directory row's own path, and a file row's parent", async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -955,7 +955,7 @@ describe('FileTreeView create', () => {
   })
 
   it('on success, expands the target directory and opens a new file (but not a new folder) in the preview tab', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const onOpen = vi.fn()
     const view = new FileTreeView({ onOpen, onOpenPinned: () => {} })
     view.show(workspace())
@@ -986,7 +986,7 @@ describe('FileTreeView create', () => {
       new Promise((resolve) => {
         resolveCreate = resolve
       })
-    vi.stubGlobal('stewardx', stubApi(basicTree, undefined, { create }))
+    vi.stubGlobal('steward', stubApi(basicTree, undefined, { create }))
     const onOpen = vi.fn()
     const view = new FileTreeView({ onOpen, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' }))
@@ -1011,7 +1011,7 @@ describe('FileTreeView create', () => {
 
   it('surfaces a create failure in the tree\'s own "Operation Failed" alert', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi(basicTree, undefined, {
         create: () => Promise.resolve({ kind: 'failed', message: '“new.txt” already exists in this folder.' }),
       }),
@@ -1032,7 +1032,7 @@ describe('FileTreeView create', () => {
   })
 
   it('blocks Return on an invalid name, inline, instead of committing and failing after the fact', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -1051,7 +1051,7 @@ describe('FileTreeView create', () => {
 
 describe('FileTreeView rename', () => {
   it('seeds the prompt with the current basename', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -1065,7 +1065,7 @@ describe('FileTreeView rename', () => {
 
   // `beginCreate` wires `validate`; nothing pinned that `beginRename` does too.
   it('blocks Return on an invalid new name, inline, instead of committing and failing after the fact', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -1082,7 +1082,7 @@ describe('FileTreeView rename', () => {
   })
 
   it('refuses a rename with the exact message when an open tab under the path is dirty, and never calls the bridge', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({
       onOpen: () => {},
       onOpenPinned: () => {},
@@ -1107,7 +1107,7 @@ describe('FileTreeView rename', () => {
 
   it('on success, closes tabs at and under the OLD path — not the new one the bridge hands back', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       // A rename outcome whose `path` genuinely differs from the source, so a call with the new
       // path reads differently from a call with the old one — the default stub echoes the
       // input path, which can't tell the two apart.
@@ -1136,7 +1136,7 @@ describe('FileTreeView rename', () => {
 
   it('an "unchanged" outcome closes no tabs and shows no alert', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi(basicTree, undefined, { rename: () => Promise.resolve({ kind: 'unchanged' }) }),
     )
     const closed: string[] = []
@@ -1158,7 +1158,7 @@ describe('FileTreeView rename', () => {
 
 describe('FileTreeView drag and drop', () => {
   it("dragstart sets FILE_DRAG_TYPE to the row's path", async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -1173,7 +1173,7 @@ describe('FileTreeView drag and drop', () => {
   })
 
   it('dragover carrying FILE_DRAG_TYPE over a folder row calls preventDefault and lights that row, and only that row', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -1193,7 +1193,7 @@ describe('FileTreeView drag and drop', () => {
   })
 
   it('dragover carrying only Files (a Finder drag) does not call preventDefault and lights nothing', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -1208,7 +1208,7 @@ describe('FileTreeView drag and drop', () => {
   })
 
   it("drop on a file row calls files.move with that file's parent directory", async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -1223,7 +1223,7 @@ describe('FileTreeView drag and drop', () => {
   })
 
   it('drop on the list background calls files.move with the workspace root', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -1238,7 +1238,7 @@ describe('FileTreeView drag and drop', () => {
   })
 
   it('a drop with no FILE_DRAG_TYPE payload still calls preventDefault, so the browser takes no default action', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -1254,7 +1254,7 @@ describe('FileTreeView drag and drop', () => {
   })
 
   it('dragleave to a row still inside the list keeps the root drop-target lit', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -1278,7 +1278,7 @@ describe('FileTreeView drag and drop', () => {
   })
 
   it('a drop whose source is outside the root calls files.move not at all and shows no alert', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -1294,7 +1294,7 @@ describe('FileTreeView drag and drop', () => {
   })
 
   it('a drop whose source has unsaved edits shows the alert and calls files.move not at all', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({
       onOpen: () => {},
       onOpenPinned: () => {},
@@ -1318,7 +1318,7 @@ describe('FileTreeView drag and drop', () => {
 
   it('a "moved" result expands the destination and calls closeTabsUnder(source)', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi(basicTree, undefined, { move: () => Promise.resolve({ kind: 'moved', path: '/root/src/a.txt' }) }),
     )
     const closed: string[] = []
@@ -1344,7 +1344,7 @@ describe('FileTreeView drag and drop', () => {
 
   it('a "failed" result shows the "Operation Failed" alert', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi(basicTree, undefined, {
         move: () => Promise.resolve({ kind: 'failed', message: '“a.txt” already exists in “src”.' }),
       }),
@@ -1370,7 +1370,7 @@ describe('FileTreeView trash', () => {
       '/root': [{ path: '/root/src', name: 'src', isDirectory: true }],
       '/root/src': [],
     }
-    vi.stubGlobal('stewardx', stubApi(tree))
+    vi.stubGlobal('steward', stubApi(tree))
     const closed: string[] = []
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, closeTabsUnder: (path) => closed.push(path) })
     view.show(workspace())
@@ -1399,7 +1399,7 @@ describe('FileTreeView trash', () => {
   // matches `FileViewerView.onKeyDown`/`ChangedFilesView.onKeyDown`, and the Trash confirmation is
   // the one alert here that must never trap the user.
   it('cancels the trash confirmation on Escape, matching FileViewerView/ChangedFilesView', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -1421,7 +1421,7 @@ describe('FileTreeView trash', () => {
       '/root': [{ path: '/root/link', name: 'link', isDirectory: true, isSymlink: true }],
       '/root/link': [],
     }
-    vi.stubGlobal('stewardx', stubApi(tree))
+    vi.stubGlobal('steward', stubApi(tree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -1439,7 +1439,7 @@ describe('FileTreeView trash', () => {
   // !entry.isSymlink` from plain `!entry.isSymlink` — both are directories. A plain file is the one
   // row that distinguishes them: `!entry.isSymlink` alone would announce it as having a subtree too.
   it('drops the subtree wording for a plain file', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace())
     await tick()
@@ -1454,7 +1454,7 @@ describe('FileTreeView trash', () => {
   })
 
   it('on confirm, calls trash and closes tabs at and under the path', async () => {
-    vi.stubGlobal('stewardx', stubApi(basicTree))
+    vi.stubGlobal('steward', stubApi(basicTree))
     const closed: string[] = []
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, closeTabsUnder: (path) => closed.push(path) })
     view.show(workspace({ id: 'w1' }))
@@ -1473,7 +1473,7 @@ describe('FileTreeView trash', () => {
 
   it('surfaces a trash failure in the "Operation Failed" alert', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi(basicTree, undefined, { trash: () => Promise.resolve('Couldn’t move a.txt to the Trash: permission denied') }),
     )
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })

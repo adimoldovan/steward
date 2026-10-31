@@ -40,7 +40,7 @@ export function menuTemplate(
       // Spelled out rather than left to `role: 'appMenu'`/`'editMenu'`: replacing the default menu
       // is what takes ⌘Q, ⌘C and ⌘V away from the whole app, and a terminal you cannot copy out of
       // is not usable.
-      label: 'StewardX',
+      label: 'Steward',
       submenu: [
         { role: 'about' },
         { type: 'separator' },
@@ -54,7 +54,7 @@ export function menuTemplate(
         { role: 'unhide' },
         { type: 'separator' },
         // Handled entirely in the main process, through the quit guard — see `main.ts`.
-        { label: 'Restart StewardX', click: sends('menu:restart') },
+        { label: 'Restart Steward', click: sends('menu:restart') },
         { role: 'quit' },
       ],
     },

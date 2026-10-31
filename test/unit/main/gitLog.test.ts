@@ -48,7 +48,7 @@ function withOrigin(): void {
 
 beforeEach(async () => {
   runs.length = 0
-  root = await mkdtemp(join(tmpdir(), 'stewardx-gitlog-'))
+  root = await mkdtemp(join(tmpdir(), 'steward-gitlog-'))
   repo = join(root, 'repo')
   origin = join(root, 'origin.git')
   git(['init', '-q', '-b', 'main', repo], root)

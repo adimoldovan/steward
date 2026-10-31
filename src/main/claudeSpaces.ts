@@ -6,7 +6,7 @@ import { hookSettings } from '../shared/claudeHook.ts'
 import { configDir } from './paths.ts'
 
 /**
- * The filesystem half of Claude session pinning. Sidecars live under StewardX's own
+ * The filesystem half of Claude session pinning. Sidecars live under Steward's own
  * config directory; Claude Code's transcript store under `~/.claude/projects/` is read, never
  * written.
  */

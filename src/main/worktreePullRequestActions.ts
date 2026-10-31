@@ -52,7 +52,7 @@ export interface PullRequestActionsWiring {
   readonly branchWatcher: { readonly branches: BranchMap }
   /** The list as each action runs, or `null` when it could not be read. */
   readWorkspaces(): Promise<readonly Workspace[] | null>
-  /** Sets the stored work status to `null`. Writes only StewardX's own config. */
+  /** Sets the stored work status to `null`. Writes only Steward's own config. */
   clearWorkStatus(id: string): Promise<unknown>
   openExternal(url: string): Promise<void>
   handle(channel: string, handler: (...args: unknown[]) => unknown): void

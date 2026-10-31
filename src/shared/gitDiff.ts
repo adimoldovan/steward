@@ -21,6 +21,6 @@ export type GitDiffResult =
   | { readonly kind: 'binary' }
   /** Either side's content is over `MAX_EDITABLE_BYTES`. */
   | { readonly kind: 'tooLarge' }
-  /** Both sides read identical — Steward's "No Changes on this side" state (`DiffPane.swift:119-124`). */
+  /** Both sides read identical — the Swift app's "No Changes on this side" state (`DiffPane.swift:119-124`). */
   | { readonly kind: 'empty' }
   | { readonly kind: 'error'; readonly message: string }

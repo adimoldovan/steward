@@ -43,7 +43,7 @@ beforeEach(() => {
     log: vi.fn(() => Promise.resolve(EMPTY_LOG)),
     commitFiles: vi.fn(() => Promise.resolve([file('src/a.ts')])),
   }
-  vi.stubGlobal('stewardx', { git: fake })
+  vi.stubGlobal('steward', { git: fake })
   onChange = vi.fn<() => void>()
   onOpenCommitDiff = vi.fn<(commit: string, path: string) => void>()
   history = new CommitHistory({ onChange, onOpenCommitDiff, onOpenSource: () => {} })

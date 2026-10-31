@@ -18,16 +18,16 @@ describe('config paths', () => {
 
 describe('config path overrides', () => {
   afterEach(() => {
-    delete process.env.STEWARDX_CONFIG_DIR
+    delete process.env.STEWARD_CONFIG_DIR
   })
 
-  it('prefers STEWARDX_CONFIG_DIR when set', () => {
-    process.env.STEWARDX_CONFIG_DIR = '/tmp/fixture-config'
+  it('prefers STEWARD_CONFIG_DIR when set', () => {
+    process.env.STEWARD_CONFIG_DIR = '/tmp/fixture-config'
     expect(configDir()).toBe('/tmp/fixture-config')
   })
 
   it('falls back to the real config dir when the override is empty', () => {
-    process.env.STEWARDX_CONFIG_DIR = ''
+    process.env.STEWARD_CONFIG_DIR = ''
     expect(configDir()).toMatch(/\/\.config\/steward$/)
   })
 })

@@ -88,7 +88,7 @@ describe('the three map stores', () => {
     ['viewerLoginStore', viewerLoginStore, 'viewerLogins', 'onViewerLoginsChanged'],
   ] as const)('%s reads %s and subscribes to %s', async (_name, create, read, onChanged) => {
     const b = bridge(() => Promise.resolve({ w1: 'from-read' }))
-    vi.stubGlobal('stewardx', { workspaces: { [read]: b.read, [onChanged]: b.onChanged } })
+    vi.stubGlobal('steward', { workspaces: { [read]: b.read, [onChanged]: b.onChanged } })
     const store = create() as unknown as PushedMapStore<Snapshot>
     stores.push(store)
     await store.ready

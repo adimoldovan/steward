@@ -29,8 +29,8 @@ let root: string
 let outside: string
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'stewardx-fs-root-'))
-  outside = await mkdtemp(join(tmpdir(), 'stewardx-fs-out-'))
+  root = await mkdtemp(join(tmpdir(), 'steward-fs-root-'))
+  outside = await mkdtemp(join(tmpdir(), 'steward-fs-out-'))
 })
 
 afterEach(async () => {

@@ -60,7 +60,7 @@ export class WorkspacePanesView implements View {
   show(workspace: Workspace | null): void {
     const id = workspace?.id ?? null
     // Attention is defined against the foreground workspace, so every selection change reports one.
-    window.stewardx.terminals.setForeground(id)
+    window.steward.terminals.setForeground(id)
     if (id === this.workspaceID) {
       // A re-select of the workspace already showing, with fresh data — a command added, edited or
       // removed since. Only the bar's own content refreshes; the terminals and the splitter's saved
@@ -84,7 +84,7 @@ export class WorkspacePanesView implements View {
     const claudeKey = sessionKey(workspace.id, 'claude')
     const claude = new TerminalPaneView(claudeKey, undefined, (data) => {
       onTyped()
-      window.stewardx.terminals.typed(claudeKey, data)
+      window.steward.terminals.typed(claudeKey, data)
     })
     const shell = new TerminalPaneView(sessionKey(workspace.id, 'shell'), undefined, onTyped)
     this.panes = { claude, shell }
@@ -120,20 +120,20 @@ export class WorkspacePanesView implements View {
   }
 
   private async start(workspaceID: string, generation: number): Promise<void> {
-    await window.stewardx.terminals.open(workspaceID)
+    await window.steward.terminals.open(workspaceID)
     const panes = this.panes
     if (generation !== this.generation || panes === null) return
     await Promise.all([panes.claude.start(), panes.shell.start()])
   }
 
-  private readonly onWindowBlur = (): void => window.stewardx.terminals.setForeground(null)
+  private readonly onWindowBlur = (): void => window.steward.terminals.setForeground(null)
 
-  private readonly onWindowFocus = (): void => window.stewardx.terminals.setForeground(this.workspaceID)
+  private readonly onWindowFocus = (): void => window.steward.terminals.setForeground(this.workspaceID)
 
   private async loadRatio(): Promise<void> {
     let ratio: number
     try {
-      ratio = await window.stewardx.uiState.splitRatio()
+      ratio = await window.steward.uiState.splitRatio()
     } catch (error) {
       console.warn('Failed to read the split ratio', error)
       return
@@ -145,7 +145,7 @@ export class WorkspacePanesView implements View {
 
   private saveRatio(ratio: number): void {
     this.ratio = ratio
-    window.stewardx.uiState.setSplitRatio(ratio).catch((error: unknown) => {
+    window.steward.uiState.setSplitRatio(ratio).catch((error: unknown) => {
       console.warn('Failed to save the split ratio', error)
     })
   }

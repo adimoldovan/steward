@@ -61,7 +61,7 @@ export function pullRequestTooltip(pullRequest: GitHubPullRequest): string {
  */
 export function githubPullRequestsSource(args: PullRequestsSourceArgs): RemoteListSource<GitHubPullRequest> {
   const gh = args.gh ?? 'gh'
-  const api = window.stewardx.remoteLists
+  const api = window.steward.remoteLists
   const worktreeURLs = args.worktreeURLs ?? new Set<string>()
   const hasWorktree = (pullRequest: GitHubPullRequest): boolean => worktreeURLs.has(pullRequest.url)
   return {
@@ -154,7 +154,7 @@ export class PullRequestsPaneView implements View {
     }
     const parentID = workspace.id
     const create = (pullRequest: WorktreePullRequest, background: boolean, start: boolean): void => {
-      void window.stewardx.worktrees
+      void window.steward.worktrees
         .create(parentID, { kind: 'pullRequest', pullRequest }, '', background, start)
         .then((refusal) => {
           if (refusal !== null) this.onWorktreeRefusal(refusal)
@@ -169,7 +169,7 @@ export class PullRequestsPaneView implements View {
         gh: resolvedGhCommand(workspace),
         worktreeURLs: worktreePullRequestURLs(this.pullRequests?.value ?? {}),
         actions: {
-          openURL: (url) => window.stewardx.external.openURL(url),
+          openURL: (url) => window.steward.external.openURL(url),
           copy: copyToClipboard,
           openInWorktree: (pullRequest, background) => create(pullRequest, background, false),
           reviewInWorktree: (pullRequest) => create(pullRequest, true, true),

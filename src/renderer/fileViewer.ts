@@ -314,7 +314,7 @@ export class FileViewerView implements View {
       onClose: (url) => this.requestCloseTab(url),
       onCloseMany: (urls) => this.requestCloseTabs(urls),
       onReveal: (url) => this.reveal(url),
-      // A diff tab's url is its `stewardx-diff:` key, not a path — resolve it to the real file
+      // A diff tab's url is its `steward-diff:` key, not a path — resolve it to the real file
       // path first, the same way `absolutePathFor` already does for closing a renamed tab.
       onCopyPath: (url) => this.copyToClipboard(this.absolutePathFor(url) ?? url),
       onRevealInFileBrowser: (url) => options.revealInFileBrowser?.(this.absolutePathFor(url) ?? url),
@@ -328,11 +328,11 @@ export class FileViewerView implements View {
       this.disposers.push(options.pullRequests.subscribe((map) => this.onPullRequests(map)))
     }
 
-    this.disposers.push(window.stewardx.menu.on('menu:save', () => void this.saveActive()))
-    this.disposers.push(window.stewardx.menu.on('menu:closeTab', () => this.closeActiveTabOrWindow()))
-    this.disposers.push(window.stewardx.menu.on('menu:focusAddressBar', () => this.activeSpecialPane()?.focusAddressBar()))
+    this.disposers.push(window.steward.menu.on('menu:save', () => void this.saveActive()))
+    this.disposers.push(window.steward.menu.on('menu:closeTab', () => this.closeActiveTabOrWindow()))
+    this.disposers.push(window.steward.menu.on('menu:focusAddressBar', () => this.activeSpecialPane()?.focusAddressBar()))
     this.disposers.push(
-      window.stewardx.files.onChanged((workspaceID, signal) => {
+      window.steward.files.onChanged((workspaceID, signal) => {
         // Deliberately every batch, not only a tree-changing one: the stat this re-runs is what
         // notices a file deleted out from under an open tab.
         if (workspaceID === this.workspace?.id) this.scheduleStatRefresh()
@@ -348,7 +348,7 @@ export class FileViewerView implements View {
 
     // The editor is built once, after the persisted setting arrives, and lives as long as this
     // view: rebuilding it per file would throw away the per-tab caret and scroll it holds.
-    void window.stewardx.uiState
+    void window.steward.uiState
       .wordWrap()
       .catch((): boolean => false)
       .then((wordWrap) => {
@@ -357,7 +357,7 @@ export class FileViewerView implements View {
         this.diffEditor = this.options.createDiffEditor(wordWrap)
         this.render()
       })
-    void window.stewardx.uiState
+    void window.steward.uiState
       .markdownPreviewRatio()
       .catch((): number => EVEN_SPLIT)
       .then((ratio) => {
@@ -893,7 +893,7 @@ export class FileViewerView implements View {
     }
     this.resetDiff()
     if (path !== null && workspaceID !== null) {
-      void window.stewardx.files
+      void window.steward.files
         .pathKind(workspaceID, path)
         .catch((): PathKind => 'missing')
         .then((kind) => {
@@ -948,14 +948,14 @@ export class FileViewerView implements View {
     const ref = parseDiffTab(url)
     if (ref === null) return
     if (ref.side === 'commit') {
-      const result = await window.stewardx.git
+      const result = await window.steward.git
         .commitDiff(workspaceID, ref.commit, ref.path)
         .catch((): GitDiffResult => ({ kind: 'error', message: 'Could not read diff: the request failed.' }))
       if (this.disposed || generation !== this.diffGeneration) return
       this.setDiffResult(result)
       return
     }
-    const status = await window.stewardx.git.status(workspaceID).catch(() => null)
+    const status = await window.steward.git.status(workspaceID).catch(() => null)
     if (this.disposed || generation !== this.diffGeneration) return
     // A failed read is not a clean tree: both report empty groups, and only checking this first
     // tells them apart.
@@ -971,7 +971,7 @@ export class FileViewerView implements View {
       this.setDiffResult({ kind: 'empty' })
       return
     }
-    const result = await window.stewardx.git
+    const result = await window.steward.git
       .diff(workspaceID, entry, ref.side)
       .catch((): GitDiffResult => ({ kind: 'error', message: 'Could not read diff: the request failed.' }))
     if (this.disposed || generation !== this.diffGeneration) return
@@ -985,7 +985,7 @@ export class FileViewerView implements View {
 
   private reveal(url: string): void {
     const workspaceID = this.workspace?.id ?? null
-    if (workspaceID !== null) window.stewardx.files.reveal(workspaceID, url)
+    if (workspaceID !== null) window.steward.files.reveal(workspaceID, url)
   }
 
   private render(): void {
@@ -1112,7 +1112,7 @@ export class FileViewerView implements View {
       workspaceRoot: workspace.path,
       documentPath: path,
       openFile: (target) => this.open(target),
-      openExternal: (url) => window.stewardx.external.openPreviewLink(url),
+      openExternal: (url) => window.steward.external.openPreviewLink(url),
     })
     const split = new SplitterView(
       editor.el,
@@ -1120,7 +1120,7 @@ export class FileViewerView implements View {
       this.previewRatio,
       (ratio) => {
         this.previewRatio = ratio
-        void window.stewardx.uiState.setMarkdownPreviewRatio(ratio).catch(() => undefined)
+        void window.steward.uiState.setMarkdownPreviewRatio(ratio).catch(() => undefined)
       },
       { axis: 'columns', minStart: MARKDOWN_PREVIEW_MIN_PX, minEnd: MARKDOWN_PREVIEW_MIN_PX, resetRatio: EVEN_SPLIT },
     )
@@ -1273,7 +1273,7 @@ export class FileViewerView implements View {
     const workspaceID = this.workspace?.id ?? null
     const generation = ++this.previewGeneration
     if (workspaceID !== null) {
-      void window.stewardx.files
+      void window.steward.files
         .bytes(workspaceID, path)
         .catch((): Uint8Array<ArrayBuffer> | null => null)
         .then((bytes) => {

@@ -4,7 +4,7 @@ import type { Spawn } from './externalApps.ts'
 import { Semaphore } from './semaphore.ts'
 
 /**
- * The one place StewardX spawns an external CLI — `gh`, `fizzy`, and the OrbStack bridge probe
+ * The one place Steward spawns an external CLI — `gh`, `fizzy`, and the OrbStack bridge probe
  * (port of `LoginShellCLI.swift`). A sibling of `runGit`, not a generalization of it:
  * `runGit` spawns `/usr/bin/git` as plain argv with `shell: false`, where a metacharacter
  * is always a literal argument. This runner cannot. It takes a **command line**, re-parsed by a

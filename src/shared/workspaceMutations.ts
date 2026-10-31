@@ -136,7 +136,7 @@ export function unarchive(list: readonly Workspace[], id: string): Workspace[] |
   return list.map((w) => (w.id === id ? { ...w, archivedAt: null } : w))
 }
 
-/** No Steward counterpart — invented for the row context menu. */
+/** No Swift app counterpart — invented for the row context menu. */
 export function rename(list: readonly Workspace[], id: string, name: string): Workspace[] | null {
   const trimmed = name.trim()
   const index = list.findIndex((w) => w.id === id)
@@ -220,8 +220,8 @@ export function resolveCommand(value: string | null): string | null {
 }
 
 /**
- * `WorkspaceStore.swift:412-459`, narrowed from Steward's
- * seven-field settings sheet to the two fields StewardX honours; `claudeCommand` and
+ * `WorkspaceStore.swift:412-459`, narrowed from the Swift app's
+ * seven-field settings sheet to the two fields Steward honours; `claudeCommand` and
  * `remoteCommand` are each resolved (trimmed, blank→null) before being written, matching how
  * `remoteCommand` is already resolved at decode time.
  *

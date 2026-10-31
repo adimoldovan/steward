@@ -21,16 +21,16 @@ let files: string
  */
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  configDir = await mkdtemp(join(tmpdir(), 'stewardx-uistate-'))
-  files = await mkdtemp(join(tmpdir(), 'stewardx-uistate-files-'))
-  process.env.STEWARDX_CONFIG_DIR = configDir
+  configDir = await mkdtemp(join(tmpdir(), 'steward-uistate-'))
+  files = await mkdtemp(join(tmpdir(), 'steward-uistate-files-'))
+  process.env.STEWARD_CONFIG_DIR = configDir
 })
 
 afterEach(async () => {
   // Drains the coalescing window, so a write queued here cannot land in the next test's directory.
   vi.runOnlyPendingTimers()
   vi.useRealTimers()
-  delete process.env.STEWARDX_CONFIG_DIR
+  delete process.env.STEWARD_CONFIG_DIR
   await rm(configDir, { recursive: true, force: true })
   await rm(files, { recursive: true, force: true })
 })

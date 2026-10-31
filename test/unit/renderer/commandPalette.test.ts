@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openCommandPalette } from '../../../src/renderer/commandPalette.ts'
 import type { PaletteFileMatch } from '../../../src/shared/commandPalette.ts'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 import { sessionKey } from '../../../src/shared/session.ts'
 import type { Workspace, WorkspaceCommand } from '../../../src/shared/workspace.ts'
 
@@ -48,7 +48,7 @@ interface Harness {
 
 let harness: Harness
 
-function stubApi(): StewardXApi {
+function stubApi(): StewardApi {
   harness = { writes: [], enumerateCalls: [], files: [] }
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
@@ -229,7 +229,7 @@ afterEach(() => {
 
 describe('openCommandPalette', () => {
   it('opens on the full command list, in input order, with no files and row 0 highlighted', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     harness.files = [{ path: '/repo/Main.swift', relativePath: 'Main.swift' }]
     const ws = workspace({ commands: [command('test', 'swift test'), command('build', 'make build')] })
 
@@ -242,7 +242,7 @@ describe('openCommandPalette', () => {
   })
 
   it('enumerates files once per opening and only re-filters the cached list on each keystroke', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     harness.files = [
       { path: '/repo/Main.swift', relativePath: 'Main.swift' },
       { path: '/repo/other.txt', relativePath: 'other.txt' },
@@ -263,7 +263,7 @@ describe('openCommandPalette', () => {
   })
 
   it('lists commands before files, each under its own header', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     harness.files = [{ path: '/repo/build.sh', relativePath: 'build.sh' }]
     const ws = workspace({ commands: [command('build', 'make build')] })
 
@@ -277,7 +277,7 @@ describe('openCommandPalette', () => {
   })
 
   it('clamps the highlight at both ends instead of wrapping', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const ws = workspace({ commands: [command('a', 'echo a'), command('b', 'echo b')] })
 
     openCommandPalette(ws, { onOpenFile: () => {}, onClose: () => {} })
@@ -297,7 +297,7 @@ describe('openCommandPalette', () => {
   // not just `selectedIndex()`, is the point — a regressed hover handler could still move the
   // class to the right row while replacing every element to do it.
   it('hovering a row toggles the selected class on the existing elements, without rebuilding the list', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const ws = workspace({ commands: [command('a', 'echo a'), command('b', 'echo b')] })
 
     openCommandPalette(ws, { onOpenFile: () => {}, onClose: () => {} })
@@ -318,7 +318,7 @@ describe('openCommandPalette', () => {
   })
 
   it('resets the highlight to row 0 on every keystroke, not just when the palette opens', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const ws = workspace({ commands: [command('alpha', 'echo a'), command('beta', 'echo b')] })
 
     openCommandPalette(ws, { onOpenFile: () => {}, onClose: () => {} })
@@ -335,7 +335,7 @@ describe('openCommandPalette', () => {
   })
 
   it('runs the highlighted command in the shell pane as a cd-scoped line, then closes', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const ws = workspace({ id: 'ws-9', path: "/Users/adi/o'brien", commands: [command('build', 'make build')] })
     const onClose = vi.fn()
 
@@ -351,7 +351,7 @@ describe('openCommandPalette', () => {
   })
 
   it('routes a remote workspace command to its translated VM root', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const ws = workspace({
       remoteCommand: 'orb -m dev-vm',
       path: '/Users/adi/OrbStack/dev-vm/srv/app',
@@ -366,7 +366,7 @@ describe('openCommandPalette', () => {
   })
 
   it('opens and pins the highlighted file, the same as the browser double-click, then closes', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     harness.files = [{ path: '/repo/notes.txt', relativePath: 'notes.txt' }]
     const ws = workspace({ commands: [] })
     const onOpenFile = vi.fn()
@@ -383,7 +383,7 @@ describe('openCommandPalette', () => {
   })
 
   it('does nothing on Enter when there are no rows', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const ws = workspace({ commands: [] })
     const onOpenFile = vi.fn()
     const onClose = vi.fn()
@@ -401,7 +401,7 @@ describe('openCommandPalette', () => {
   })
 
   it('closes on Escape and on an outside click, telling its owner each time', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const onClose = vi.fn()
     openCommandPalette(workspace({ commands: [] }), { onOpenFile: () => {}, onClose })
     await tick()
@@ -420,7 +420,7 @@ describe('openCommandPalette', () => {
   // MUTATION: binding Escape to the search field alone (as this used to) instead of the document
   // leaves this red — once focus leaves the field, Escape must still close the palette.
   it('closes on Escape even after focus has left the search field', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const onClose = vi.fn()
     openCommandPalette(workspace({ commands: [] }), { onOpenFile: () => {}, onClose })
     await tick()
@@ -433,7 +433,7 @@ describe('openCommandPalette', () => {
   })
 
   it('shows a command row its parsed shortcut', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const ws = workspace({ commands: [command('build', 'make build', 'cmd+shift+b')] })
 
     openCommandPalette(ws, { onOpenFile: () => {}, onClose: () => {} })
@@ -443,7 +443,7 @@ describe('openCommandPalette', () => {
   })
 
   it('the returned closer is idempotent and callable directly, as the ⌘K toggle uses it', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const onClose = vi.fn()
     const close = openCommandPalette(workspace({ commands: [] }), { onOpenFile: () => {}, onClose })
     await tick()

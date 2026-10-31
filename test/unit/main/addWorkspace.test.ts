@@ -62,23 +62,23 @@ beforeEach(async () => {
   // Through `realpath`: on macOS `/var` is a symlink to `/private/var`, and the duplicate check
   // resolves both sides — so an unresolved temp root would make every fixture path a "different"
   // folder from the one the picker returns.
-  home = await realpath(await mkdtemp(join(tmpdir(), 'stewardx-add-')))
-  configDir = join(home, '.config', 'stewardx')
+  home = await realpath(await mkdtemp(join(tmpdir(), 'steward-add-')))
+  configDir = join(home, '.config', 'steward')
   originalHome = process.env.HOME
   // `os.homedir()` reads $HOME on POSIX, which is what makes `~`-abbreviation testable here.
   process.env.HOME = home
-  process.env.STEWARDX_CONFIG_DIR = configDir
+  process.env.STEWARD_CONFIG_DIR = configDir
 })
 
 afterEach(async () => {
   if (originalHome === undefined) delete process.env.HOME
   else process.env.HOME = originalHome
-  delete process.env.STEWARDX_CONFIG_DIR
+  delete process.env.STEWARD_CONFIG_DIR
   await rm(home, { recursive: true, force: true })
 })
 
 describe('addWorkspace', () => {
-  it('asks for a directory with Steward’s own prompt and message', async () => {
+  it('asks for a directory with the Swift app’s own prompt and message', async () => {
     const dialog = fakePicker({ canceled: true, filePaths: [] })
 
     await addWorkspace(dialog, undefined, vi.fn())

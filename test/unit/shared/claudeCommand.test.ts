@@ -11,7 +11,7 @@ function resolution(overrides: Partial<Resolution> = {}): Resolution {
   }
 }
 
-// StewardTests/ClaudeSessionStoreTests.swift:142,158,173,189, STEWARD_ -> STEWARDX_
+// StewardTests/ClaudeSessionStoreTests.swift:142,158,173,189
 describe('resolveClaudeCommand', () => {
   it('returns bare claude when there is no stored session and no space', () => {
     expect(resolveClaudeCommand('claude', null, resolution({ hasStoredSession: false }))).toBe('claude')
@@ -71,28 +71,28 @@ describe('resolveClaudeCommand', () => {
   it('resumes the pinned id when its transcript exists', () => {
     const space = { id: 'wt1', liveSessionID: '<uuid>', settingsPath: '/cfg/hook.json' }
     expect(resolveClaudeCommand('claude', space, resolution({ hasTranscript: true }))).toBe(
-      "STEWARDX_SPACE_ID='wt1' claude --settings '/cfg/hook.json' --resume '<uuid>'",
+      "STEWARD_SPACE_ID='wt1' claude --settings '/cfg/hook.json' --resume '<uuid>'",
     )
   })
 
   it('starts the pinned id when its transcript is absent', () => {
     const space = { id: 'wt1', liveSessionID: '<uuid>', settingsPath: '/cfg/hook.json' }
     expect(resolveClaudeCommand('claude', space, resolution({ hasTranscript: false }))).toBe(
-      "STEWARDX_SPACE_ID='wt1' claude --settings '/cfg/hook.json' --session-id '<uuid>'",
+      "STEWARD_SPACE_ID='wt1' claude --settings '/cfg/hook.json' --session-id '<uuid>'",
     )
   })
 
   it('starts a fresh session when the space has no pinned id', () => {
     const space = { id: 'wt1', liveSessionID: null, settingsPath: '/cfg/hook.json' }
     expect(resolveClaudeCommand('claude', space, resolution({ freshSessionID: '<fresh>' }))).toBe(
-      "STEWARDX_SPACE_ID='wt1' claude --settings '/cfg/hook.json' --session-id '<fresh>'",
+      "STEWARD_SPACE_ID='wt1' claude --settings '/cfg/hook.json' --session-id '<fresh>'",
     )
   })
 
   it('omits --settings when the hook install failed', () => {
     const space = { id: 'wt1', liveSessionID: '<uuid>', settingsPath: null }
     expect(resolveClaudeCommand('claude', space, resolution({ hasTranscript: true }))).toBe(
-      "STEWARDX_SPACE_ID='wt1' claude --resume '<uuid>'",
+      "STEWARD_SPACE_ID='wt1' claude --resume '<uuid>'",
     )
   })
 

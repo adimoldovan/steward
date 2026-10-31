@@ -1,6 +1,6 @@
 /**
  * The Claude commands sent to a worktree that an issue's or a pull request's "Implement" or "Review"
- * menu item creates. App-wide, set in StewardX Settings, kept in `start-commands.json`.
+ * menu item creates. App-wide, set in Steward Settings, kept in `start-commands.json`.
  */
 export interface StartCommands {
   readonly issue: string

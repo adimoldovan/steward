@@ -65,11 +65,11 @@ let previousHome: string | undefined
 let previousConfigDir: string | undefined
 
 beforeEach(() => {
-  temp = mkdtempSync(join(tmpdir(), 'stewardx-quit-'))
+  temp = mkdtempSync(join(tmpdir(), 'steward-quit-'))
   previousHome = process.env.HOME
-  previousConfigDir = process.env.STEWARDX_CONFIG_DIR
+  previousConfigDir = process.env.STEWARD_CONFIG_DIR
   process.env.HOME = join(temp, 'home')
-  process.env.STEWARDX_CONFIG_DIR = join(temp, 'config')
+  process.env.STEWARD_CONFIG_DIR = join(temp, 'config')
   mkdirSync(join(temp, 'home'), { recursive: true })
 })
 
@@ -77,8 +77,8 @@ afterEach(() => {
   vi.useRealTimers()
   if (previousHome === undefined) delete process.env.HOME
   else process.env.HOME = previousHome
-  if (previousConfigDir === undefined) delete process.env.STEWARDX_CONFIG_DIR
-  else process.env.STEWARDX_CONFIG_DIR = previousConfigDir
+  if (previousConfigDir === undefined) delete process.env.STEWARD_CONFIG_DIR
+  else process.env.STEWARD_CONFIG_DIR = previousConfigDir
   rmSync(temp, { recursive: true, force: true })
 })
 

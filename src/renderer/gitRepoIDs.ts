@@ -23,7 +23,7 @@ export class GitRepoIDStore {
   constructor() {
     this.ready = this.refresh()
     window.addEventListener('focus', this.onFocus)
-    this.disposeOnConfigChanged = window.stewardx.workspaces.onChanged(() => void this.refresh())
+    this.disposeOnConfigChanged = window.steward.workspaces.onChanged(() => void this.refresh())
   }
 
   get ids(): ReadonlySet<string> {
@@ -48,7 +48,7 @@ export class GitRepoIDStore {
   }
 
   private refresh(): Promise<void> {
-    return window.stewardx.workspaces
+    return window.steward.workspaces
       .gitRepos()
       .catch((): string[] => [...this.idsSet])
       .then((ids) => {

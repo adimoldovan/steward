@@ -7,7 +7,7 @@ import { defineConfig } from 'vitest/config'
 /**
  * A throwaway `HOME` for the whole suite.
  *
- * Tests that touch config set `STEWARDX_CONFIG_DIR` themselves, but `configDir()` falls back to
+ * Tests that touch config set `STEWARD_CONFIG_DIR` themselves, but `configDir()` falls back to
  * `homedir()` when it is unset — and a write that outlives its own test's `afterEach` finds it
  * unset. One did: an archive-purge chain nobody awaited flushed an `ipc.test.ts` fixture over a
  * real `~/.config/steward/workspaces.json`, replacing the user's workspace list with a temp path.
@@ -16,7 +16,7 @@ import { defineConfig } from 'vitest/config'
  * instead of guarding the one chain that reached it. Reused rather than `mkdtemp`'d so runs don't
  * leave a directory each; two suites running at once would share it, which this repo never does.
  */
-const HOME_SINK = join(tmpdir(), 'stewardx-vitest-home')
+const HOME_SINK = join(tmpdir(), 'steward-vitest-home')
 rmSync(HOME_SINK, { recursive: true, force: true })
 mkdirSync(HOME_SINK, { recursive: true })
 

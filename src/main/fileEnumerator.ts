@@ -90,7 +90,7 @@ export async function enumerateWorkspaceFiles(
   limit = DEFAULT_LIMIT,
 ): Promise<PaletteFileMatch[]> {
   // The git tier always uses the same `/usr/bin/git` shim as the rest of the app (`GIT` in
-  // `git.ts`), not a PATH search — one source of truth for "how StewardX runs git".
+  // `git.ts`), not a PATH search — one source of truth for "how Steward runs git".
   return scan(root, { ripgrep: discoveredRipgrep(), git: GIT, ignoredNames, limit })
 }
 

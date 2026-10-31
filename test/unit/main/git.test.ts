@@ -24,11 +24,11 @@ let repo: string
 let bare: string
 
 beforeEach(async () => {
-  repo = await mkdtemp(join(tmpdir(), 'stewardx-git-repo-'))
+  repo = await mkdtemp(join(tmpdir(), 'steward-git-repo-'))
   execFileSync('/usr/bin/git', ['init', '--quiet'], { cwd: repo })
   execFileSync('/usr/bin/git', ['config', 'user.email', 'a@example.com'], { cwd: repo })
   execFileSync('/usr/bin/git', ['config', 'user.name', 'Test'], { cwd: repo })
-  bare = await mkdtemp(join(tmpdir(), 'stewardx-git-plain-'))
+  bare = await mkdtemp(join(tmpdir(), 'steward-git-plain-'))
 })
 
 afterEach(async () => {
@@ -112,7 +112,7 @@ describe('runGit', () => {
   })
 
   it('uses the absolute /usr/bin/git path, never a PATH lookup', async () => {
-    const fakeBinDir = await mkdtemp(join(tmpdir(), 'stewardx-git-fakebin-'))
+    const fakeBinDir = await mkdtemp(join(tmpdir(), 'steward-git-fakebin-'))
     try {
       const fakeGit = join(fakeBinDir, 'git')
       await writeFile(fakeGit, '#!/bin/sh\necho FAKE_GIT_MARKER\nexit 0\n')

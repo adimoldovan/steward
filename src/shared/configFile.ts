@@ -13,7 +13,7 @@ import type { Workspace } from './workspace.ts'
 export const CONFIG_ERROR_HINT = 'Fix ~/.config/steward/workspaces.json — the app will pick it up.'
 
 /**
- * `WorkStatus`'s Codable raw values (`Steward/Models/Workspace.swift:493-496`) — Steward's own
+ * `WorkStatus`'s Codable raw values (`Steward/Models/Workspace.swift:493-496`) — the Swift app's own
  * on-disk tokens, kept exactly as spelled there, plus `waiting-for-review` in that same style. The
  * TS union (`workspace.ts`) favors camelCase identifiers instead, so decode and encode translate
  * between the two; nothing else in this file should touch these strings directly.
@@ -434,7 +434,7 @@ function mergeWorkspace(rawEntry: Record<string, unknown> | undefined, workspace
 }
 
 /**
- * Never delete a field StewardX does not model. Each workspace is merged by id onto a
+ * Never delete a field Steward does not model. Each workspace is merged by id onto a
  * copy of its raw entry (index alignment breaks on reorder/delete/add), and every other
  * top-level key of `document.raw` — e.g. `idleEviction` — survives untouched. A raw entry whose
  * id is absent from the new list is simply never visited, which is what a delete is.

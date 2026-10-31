@@ -30,7 +30,7 @@ afterEach(() => {
 // for a canvas it does not have. What the editor does with these options is checked for real by
 // `npm run verify:monaco`; this pins the options themselves.
 describe('editorOptions', () => {
-  it('sets Steward’s choices and nothing else', () => {
+  it('sets the Swift app’s choices and nothing else', () => {
     expect(editorOptions(false)).toEqual({
       theme: EDITOR_THEME,
       fontFamily: editorFont,

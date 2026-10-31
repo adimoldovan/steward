@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { ARCHIVED_PAGE_SIZE, ArchivedWorktreesView, retentionCaption } from '../../../src/renderer/archivedList.ts'
 import { isOverlayOpen } from '../../../src/renderer/overlay.ts'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { Mutation, MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { WorktreeFlowsState } from '../../../src/shared/worktreeFlows.ts'
@@ -40,7 +40,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
 interface Harness {
   workspaces: Workspace[]
   /** What the next `read` answers. A failure case swaps this rather than the whole bridge. */
-  read: () => Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>
+  read: () => Promise<Awaited<ReturnType<StewardApi['workspaces']['read']>>>
   mutations: Mutation[]
   remove: Mock<(id: string) => Promise<MutateOutcome>>
   /** `worktrees:delete`'s stub — the archived modal's `Delete…` calls it and nothing else. */
@@ -51,7 +51,7 @@ interface Harness {
 
 let harness: Harness
 
-function stubApi(workspaces: Workspace[]): StewardXApi {
+function stubApi(workspaces: Workspace[]): StewardApi {
   harness = {
     workspaces,
     read: () => Promise.resolve({ ok: true as const, workspaces: harness.workspaces }),
@@ -211,7 +211,7 @@ function stubApi(workspaces: Workspace[]): StewardXApi {
 }
 
 async function openList(workspaces: Workspace[]): Promise<ArchivedWorktreesView> {
-  vi.stubGlobal('stewardx', stubApi(workspaces))
+  vi.stubGlobal('steward', stubApi(workspaces))
   const view = new ArchivedWorktreesView()
   document.body.append(view.el)
   await view.ready
@@ -327,14 +327,14 @@ describe('ArchivedWorktreesView', () => {
     view.dispose()
   })
 
-  // `Delete…` replaces `Remove from StewardX…` rather than joining it — it goes through
+  // `Delete…` replaces `Remove from Steward…` rather than joining it — it goes through
   // `worktrees:delete`, whose flow confirms in main and then takes the worktree off disk. The
   // config-only `{ op: 'remove' }` this row used to send is gone.
   it('deletes through the worktree flows, and no longer offers a config-only remove', async () => {
     const view = await openList(fixture)
 
     expect([...view.el.querySelectorAll('button')].map((b) => b.textContent)).not.toContain(
-      'Remove from StewardX…',
+      'Remove from Steward…',
     )
     buttonIn(view, 0, 'Delete…').dispatchEvent(new Event('click', { bubbles: true }))
     await tick()
@@ -413,7 +413,7 @@ describe('ArchivedWorktreesView', () => {
   })
 
   it('hands every list it renders to its owner, so Home counts from the same read', async () => {
-    vi.stubGlobal('stewardx', stubApi(fixture))
+    vi.stubGlobal('steward', stubApi(fixture))
     const onRead = vi.fn()
     const view = new ArchivedWorktreesView(onRead)
     await view.ready
@@ -460,7 +460,7 @@ describe('ArchivedWorktreesView and a failed read', () => {
   })
 
   it('says so in the body when the first read fails, instead of showing a blank panel', async () => {
-    vi.stubGlobal('stewardx', stubApi(fixture))
+    vi.stubGlobal('steward', stubApi(fixture))
     harness.read = () => Promise.resolve({ ok: false as const, error: 'Could not read workspaces.json: boom' })
     const view = new ArchivedWorktreesView()
     document.body.append(view.el)
@@ -475,7 +475,7 @@ describe('ArchivedWorktreesView and a failed read', () => {
   })
 
   it('replaces the failure line with the rows once a read works', async () => {
-    vi.stubGlobal('stewardx', stubApi(fixture))
+    vi.stubGlobal('steward', stubApi(fixture))
     harness.read = () => Promise.resolve({ ok: false as const, error: 'boom' })
     const view = new ArchivedWorktreesView()
     document.body.append(view.el)
@@ -494,10 +494,10 @@ describe('ArchivedWorktreesView and a failed read', () => {
 // The same hazard `SidebarView` has a counter for: the modal listens to the same
 // broadcast, so two events in a row start two reads and the first can resolve last.
 describe('ArchivedWorktreesView overlapping loads', () => {
-  type Read = Awaited<ReturnType<StewardXApi['workspaces']['read']>>
+  type Read = Awaited<ReturnType<StewardApi['workspaces']['read']>>
 
   it('renders the newer snapshot when the older read resolves last', async () => {
-    vi.stubGlobal('stewardx', stubApi([]))
+    vi.stubGlobal('steward', stubApi([]))
     const resolvers: Array<(value: Read) => void> = []
     harness.read = () => new Promise<Read>((resolve) => resolvers.push(resolve))
     const view = new ArchivedWorktreesView()

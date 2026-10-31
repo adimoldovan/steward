@@ -263,7 +263,7 @@ describe('confirmUnsaved', () => {
     expect(quit.asked).toEqual([
       {
         type: 'warning',
-        message: 'StewardX couldn’t check for unsaved changes. Quit anyway?',
+        message: 'Steward couldn’t check for unsaved changes. Quit anyway?',
         buttons: ['Quit', 'Cancel'],
         defaultId: 1,
         cancelId: 1,
@@ -276,7 +276,7 @@ describe('confirmUnsaved', () => {
     const close = asking([0])
     expect(await confirmUnsaved({ dirtyDocuments: async () => null, saveDocuments: vi.fn(), ask: close.ask }, 'close')).toBe(true)
     expect(close.asked[0]).toMatchObject({
-      message: 'StewardX couldn’t check for unsaved changes. Close the window anyway?',
+      message: 'Steward couldn’t check for unsaved changes. Close the window anyway?',
       buttons: ['Close', 'Cancel'],
     })
   })

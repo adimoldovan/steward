@@ -40,7 +40,7 @@ export function statusLabel(outcome: ActivityOutcome): string {
  * Unlike `ChangedFilesView`, there's no live push on every recorded command: the in-memory log
  * never goes stale on its own, so the pane re-fetches only when there's a reason to look —
  * switching workspace while expanded, expanding, and the app's return to the foreground
- * (`window.stewardx.activity.onRefresh`) — rather than on every command recorded
+ * (`window.steward.activity.onRefresh`) — rather than on every command recorded
  * anywhere in the app.
  */
 export class ActivityPaneView implements View {
@@ -75,7 +75,7 @@ export class ActivityPaneView implements View {
     this.contentEl = h('div', { class: 'activity-pane__content', hidden: true })
     this.el = h('div', { class: 'activity-pane' }, this.headerEl, this.contentEl)
     this.disposers.push(
-      window.stewardx.activity.onRefresh(() => {
+      window.steward.activity.onRefresh(() => {
         if (this.expanded && this.workspaceID !== null) this.startRead(this.workspaceID)
       }),
     )
@@ -108,7 +108,7 @@ export class ActivityPaneView implements View {
   private startRead(id: string): void {
     this.readSeq += 1
     const seq = this.readSeq
-    window.stewardx.activity
+    window.steward.activity
       .entries(id)
       .then((entries) => {
         if (this.disposed || seq !== this.readSeq || id !== this.workspaceID) return

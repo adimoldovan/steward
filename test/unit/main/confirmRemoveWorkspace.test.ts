@@ -55,17 +55,17 @@ function deps(
 const doc = (name: string, workspaceID = 'a'): DirtyDocument => ({ path: `/w/${name}`, name, workspaceID })
 
 describe('removalMessage', () => {
-  it('varies the worktree count exactly as Steward does', () => {
+  it('varies the worktree count exactly as the Swift app does', () => {
     const root = workspace({ id: 'a', name: 'steward' })
     const one = workspace({ id: 'a1', name: 'fix', parentID: 'a' })
     const two = workspace({ id: 'a2', name: 'other', parentID: 'a' })
 
-    expect(removalMessage([root], 'a')).toBe('Remove workspace “steward” from StewardX?')
+    expect(removalMessage([root], 'a')).toBe('Remove workspace “steward” from Steward?')
     expect(removalMessage([root, one], 'a')).toBe(
-      'Remove workspace “steward” and its worktree from StewardX?',
+      'Remove workspace “steward” and its worktree from Steward?',
     )
     expect(removalMessage([root, one, two], 'a')).toBe(
-      'Remove workspace “steward” and its 2 worktrees from StewardX?',
+      'Remove workspace “steward” and its 2 worktrees from Steward?',
     )
   })
 
@@ -78,7 +78,7 @@ describe('removalMessage', () => {
       workspace({ id: 'a2', name: 'old', parentID: 'a', archivedAt: 1 }),
     ]
 
-    expect(removalMessage(list, 'a')).toBe('Remove workspace “steward” and its 2 worktrees from StewardX?')
+    expect(removalMessage(list, 'a')).toBe('Remove workspace “steward” and its 2 worktrees from Steward?')
   })
 
   it('is null for an id that is not in the list', () => {
@@ -99,7 +99,7 @@ describe('confirmRemoveWorkspace', () => {
     expect(d.asked).toEqual([
       {
         type: 'warning',
-        message: 'Remove workspace “steward” from StewardX?',
+        message: 'Remove workspace “steward” from Steward?',
         detail: 'This closes the running sessions and open tabs. The folders, files, and any git worktrees stay on disk.',
         buttons: ['Remove', 'Cancel'],
         defaultId: 1,
@@ -193,7 +193,7 @@ describe('confirmRemoveWorkspace', () => {
     expect(remove.asked).toEqual([
       {
         type: 'warning',
-        message: 'StewardX couldn’t check for unsaved changes. Remove anyway?',
+        message: 'Steward couldn’t check for unsaved changes. Remove anyway?',
         buttons: ['Remove', 'Cancel'],
         defaultId: 1,
         cancelId: 1,
@@ -232,7 +232,7 @@ describe('confirmPermanentWorktreeDelete', () => {
 
     expect(git.asked[0]?.detail).toBe('This removes the worktree from disk with git worktree remove. It can’t be undone.')
     expect(plain.asked[0]?.detail).toBe(
-      'This removes the worktree from StewardX. The folder it shares with its parent stays on disk.',
+      'This removes the worktree from Steward. The folder it shares with its parent stays on disk.',
     )
     // Same title and buttons for both: only the sentence about the disk differs.
     expect(plain.asked[0]?.message).toBe(git.asked[0]?.message)
@@ -255,7 +255,7 @@ describe('confirmPermanentWorktreeDelete', () => {
     const d = deps([1], null)
     await expect(confirmPermanentWorktreeDelete(d.unsaved, 'wt', true)).resolves.toBe(false)
     expect(d.asked[0]).toMatchObject({
-      message: 'StewardX couldn’t check for unsaved changes. Delete this worktree anyway?',
+      message: 'Steward couldn’t check for unsaved changes. Delete this worktree anyway?',
       buttons: ['Delete', 'Cancel'],
     })
   })

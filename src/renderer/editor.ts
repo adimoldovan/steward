@@ -141,7 +141,7 @@ export class EditorView implements View {
   readonly editor: monaco.editor.IStandaloneCodeEditor
   private current: FileDocument | null = null
 
-  /** `wordWrap` is the app-wide setting, `window.stewardx.uiState.wordWrap()`, not a per-file one. */
+  /** `wordWrap` is the app-wide setting, `window.steward.uiState.wordWrap()`, not a per-file one. */
   constructor(wordWrap: boolean) {
     this.el = h('div', { class: 'editor-pane' })
     this.editor = monaco.editor.create(this.el, editorOptions(wordWrap))

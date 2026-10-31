@@ -2,7 +2,7 @@ import { singleQuoted } from './shellQuoting.ts'
 
 /** A shared-cwd "space" (a plain worktree, or the non-git parent it shares a folder with). */
 export interface Space {
-  /** The workspace id, used as STEWARDX_SPACE_ID. */
+  /** The workspace id, used as STEWARD_SPACE_ID. */
   id: string
   /** Session id from the sidecar, or null when absent/empty/corrupt. */
   liveSessionID: string | null
@@ -93,7 +93,7 @@ export function resolveClaudeCommand(base: string, space: Space | null, resoluti
         : `--session-id ${singleQuoted(space.liveSessionID)}`
       : `--session-id ${singleQuoted(resolution.freshSessionID)}`
   const settings = space.settingsPath !== null ? ` --settings ${singleQuoted(space.settingsPath)}` : ''
-  return `STEWARDX_SPACE_ID=${singleQuoted(space.id)} ${base}${settings} ${idFlag}`
+  return `STEWARD_SPACE_ID=${singleQuoted(space.id)} ${base}${settings} ${idFlag}`
 }
 
 /**

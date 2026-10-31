@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 import { sessionKey } from '../../../src/shared/session.ts'
 import type { Workspace, WorkspaceCommand } from '../../../src/shared/workspace.ts'
 
 /**
- * Imports the real `main.ts` under a full `StewardXApi` stub and drives it through a real
+ * Imports the real `main.ts` under a full `StewardApi` stub and drives it through a real
  * `keydown` on `document` — the only way to prove the two rules that live *only* in that file's
  * own wiring: that its ⌘K listener uses `isBareCommandKeydown`
  * (not a bare `event.metaKey` check), and that `bindCommandShortcuts` is actually called, not
@@ -51,21 +51,21 @@ interface Harness {
   adds: number
   /** `menu.on`'s registrations, so a test can fire a menu item the way the main process would. */
   menu: Map<string, (checked: boolean) => void>
-  /** Every command StewardX Settings committed. */
+  /** Every command Steward Settings committed. */
   claudeCommands: string[]
   startCommands: Array<{ issue: string; pullRequest: string }>
   /** The two lifecycle handlers main.ts registers, so a test can ask them what main would. */
   lifecycle: {
     /** How many lifecycle handlers were registered when the renderer said it was ready, or null before it did. */
     readyAfter?: number | null
-    dirtyDocuments?: Parameters<StewardXApi['lifecycle']['onDirtyDocuments']>[0]
-    saveDocuments?: Parameters<StewardXApi['lifecycle']['onSaveDocuments']>[0]
+    dirtyDocuments?: Parameters<StewardApi['lifecycle']['onDirtyDocuments']>[0]
+    saveDocuments?: Parameters<StewardApi['lifecycle']['onSaveDocuments']>[0]
   }
 }
 
 let harness: Harness
 
-function stubApi(ws: Workspace): StewardXApi {
+function stubApi(ws: Workspace): StewardApi {
   harness = { writes: [], activated: [], adds: 0, menu: new Map(), claudeCommands: [], startCommands: [], lifecycle: {} }
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
@@ -238,7 +238,7 @@ function press(init: KeyboardEventInit): void {
 
 async function boot(ws: Workspace): Promise<void> {
   document.body.innerHTML = '<div id="root"></div>'
-  vi.stubGlobal('stewardx', stubApi(ws))
+  vi.stubGlobal('steward', stubApi(ws))
   vi.resetModules()
   await import('../../../src/renderer/main.ts')
   await tick()
@@ -316,7 +316,7 @@ describe('main.ts wiring', () => {
     press({ key: 'k', metaKey: true })
     await tick()
     expect(document.querySelector('.command-palette')).toBeNull()
-    const read = vi.spyOn(window.stewardx.workspaces, 'read')
+    const read = vi.spyOn(window.steward.workspaces, 'read')
     showArchived!(false)
     await tick()
 
@@ -340,7 +340,7 @@ describe('main.ts wiring', () => {
 
   // The one wiring nothing else covers: main is what turns the menu item into Home's settings
   // section, and a field's text into the app-wide setting.
-  it('StewardX ▸ Settings… opens Home at its settings, seeded with the current ones, and a change saves', async () => {
+  it('Steward ▸ Settings… opens Home at its settings, seeded with the current ones, and a change saves', async () => {
     await boot(workspace([]))
     const home = document.querySelector<HTMLElement>('.home-view')!
     const openSettings = harness.menu.get('menu:appSettings')
@@ -350,7 +350,7 @@ describe('main.ts wiring', () => {
     openSettings!(false)
     await tick()
     expect(home.hidden).toBe(false)
-    const [claude, issue, pullRequest] = [...document.querySelectorAll<HTMLInputElement>('[aria-label="StewardX Settings"] input')]
+    const [claude, issue, pullRequest] = [...document.querySelectorAll<HTMLInputElement>('[aria-label="Steward Settings"] input')]
     expect(document.activeElement, 'the first field takes focus').toBe(claude)
     expect([claude?.value, issue?.value, pullRequest?.value]).toEqual(['sv claude', '/implement-and-review-fix-loop', '/read-only-review'])
 
@@ -370,8 +370,8 @@ describe('main.ts wiring', () => {
     await boot(workspace([]))
     harness.menu.get('menu:appSettings')!(false)
     await tick()
-    const [, issue, pullRequest] = [...document.querySelectorAll<HTMLInputElement>('[aria-label="StewardX Settings"] input')]
-    const { uiState } = window.stewardx
+    const [, issue, pullRequest] = [...document.querySelectorAll<HTMLInputElement>('[aria-label="Steward Settings"] input')]
+    const { uiState } = window.steward
     let finishSave = (): void => {}
     let saved = { issue: '/implement-and-review-fix-loop', pullRequest: '/read-only-review' }
     vi.spyOn(uiState, 'setStartCommands').mockImplementation(
@@ -408,9 +408,9 @@ describe('main.ts wiring', () => {
     await boot(workspace([]))
     harness.menu.get('menu:appSettings')!(false)
     await tick()
-    const issue = document.querySelectorAll<HTMLInputElement>('[aria-label="StewardX Settings"] input')[1]!
+    const issue = document.querySelectorAll<HTMLInputElement>('[aria-label="Steward Settings"] input')[1]!
     let answerRead = (): void => {}
-    vi.spyOn(window.stewardx.uiState, 'startCommands').mockImplementation(
+    vi.spyOn(window.steward.uiState, 'startCommands').mockImplementation(
       () =>
         new Promise((resolve) => {
           answerRead = () => resolve({ issue: '/implement-and-review-fix-loop', pullRequest: '/read-only-review' })
@@ -433,8 +433,8 @@ describe('main.ts wiring', () => {
   it('keeps the settings fields disabled until a read works, so a save cannot blank the other command', async () => {
     let failRead = true
     await boot(workspace([]))
-    const inputs = [...document.querySelectorAll<HTMLInputElement>('[aria-label="StewardX Settings"] input')]
-    vi.spyOn(window.stewardx.uiState, 'startCommands').mockImplementation(() =>
+    const inputs = [...document.querySelectorAll<HTMLInputElement>('[aria-label="Steward Settings"] input')]
+    vi.spyOn(window.steward.uiState, 'startCommands').mockImplementation(() =>
       failRead ? Promise.reject(new Error('no handler')) : Promise.resolve({ issue: '/i', pullRequest: '/custom' }),
     )
     harness.menu.get('menu:appSettings')!(false)
@@ -452,7 +452,7 @@ describe('main.ts wiring', () => {
     await boot(workspace([]))
     harness.menu.get('menu:appSettings')!(false)
     await tick()
-    const claude = document.querySelector<HTMLInputElement>('[aria-label="StewardX Settings"] input')!
+    const claude = document.querySelector<HTMLInputElement>('[aria-label="Steward Settings"] input')!
     expect(document.activeElement).toBe(claude)
     claude.addEventListener('blur', () => claude.dispatchEvent(new Event('change')))
     claude.value = 'sv claude --model opus'
@@ -467,7 +467,7 @@ describe('main.ts wiring', () => {
     await boot(workspace([]))
     harness.menu.get('menu:appSettings')!(false)
     await tick()
-    const claude = document.querySelector<HTMLInputElement>('[aria-label="StewardX Settings"] input')!
+    const claude = document.querySelector<HTMLInputElement>('[aria-label="Steward Settings"] input')!
     expect(document.activeElement).toBe(claude)
     // Chromium fires `change` when an edited field loses focus; happy-dom does not, so stand in for it.
     claude.addEventListener('blur', () => claude.dispatchEvent(new Event('change')))
@@ -480,7 +480,7 @@ describe('main.ts wiring', () => {
     expect(harness.claudeCommands).toEqual(['sv claude --model opus'])
   }, 20_000)
 
-  it('StewardX ▸ Settings… is refused while another overlay is up', async () => {
+  it('Steward ▸ Settings… is refused while another overlay is up', async () => {
     await boot(workspace([]))
     const home = document.querySelector<HTMLElement>('.home-view')!
     press({ key: 'k', metaKey: true })

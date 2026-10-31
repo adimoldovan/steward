@@ -49,17 +49,17 @@ function projectDir(cwd: string): string {
 }
 
 beforeEach(() => {
-  temp = mkdtempSync(join(tmpdir(), 'stewardx-spaces-'))
-  previousConfigDir = process.env.STEWARDX_CONFIG_DIR
+  temp = mkdtempSync(join(tmpdir(), 'steward-spaces-'))
+  previousConfigDir = process.env.STEWARD_CONFIG_DIR
   previousHome = process.env.HOME
-  process.env.STEWARDX_CONFIG_DIR = join(temp, 'config')
+  process.env.STEWARD_CONFIG_DIR = join(temp, 'config')
   process.env.HOME = join(temp, 'home')
   mkdirSync(join(temp, 'home'), { recursive: true })
 })
 
 afterEach(() => {
-  if (previousConfigDir === undefined) delete process.env.STEWARDX_CONFIG_DIR
-  else process.env.STEWARDX_CONFIG_DIR = previousConfigDir
+  if (previousConfigDir === undefined) delete process.env.STEWARD_CONFIG_DIR
+  else process.env.STEWARD_CONFIG_DIR = previousConfigDir
   if (previousHome === undefined) delete process.env.HOME
   else process.env.HOME = previousHome
   rmSync(temp, { recursive: true, force: true })

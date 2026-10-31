@@ -26,7 +26,7 @@ let directory: string
 const spies: Array<{ name: string; spy: { mock: { calls: unknown[][] } } }> = []
 
 beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'stewardx-linear-leak-'))
+  directory = await mkdtemp(join(tmpdir(), 'steward-linear-leak-'))
   activityLog.removeAll()
   for (const name of Object.keys(console) as Array<keyof Console>) {
     if (typeof console[name] === 'function') spies.push({ name: `console.${name}`, spy: vi.spyOn(console, name as 'log').mockImplementation(() => {}) })

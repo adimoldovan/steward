@@ -75,7 +75,7 @@ const api = {
      *  of it read inline per render. */
     branches: (): Promise<BranchMap> => ipcRenderer.invoke('workspaces:branches'),
     mutate: (mutation: Mutation): Promise<MutateOutcome> => ipcRenderer.invoke('workspaces:mutate', mutation),
-    /** `Remove from StewardX…`: main confirms and removes in one call, so the cascade is read once. */
+    /** `Remove from Steward…`: main confirms and removes in one call, so the cascade is read once. */
     remove: (id: string): Promise<MutateOutcome> => ipcRenderer.invoke('workspaces:remove', id),
     /** A workspace that left the list: the viewer drops its buffers, its name and its browser guests. */
     onEvicted: (cb: (id: string) => void): (() => void) => {
@@ -198,7 +198,7 @@ const api = {
     /** App-wide editor word wrap, off unless it was turned on. */
     wordWrap: (): Promise<boolean> => ipcRenderer.invoke('uiState:wordWrap'),
     setWordWrap: (wrap: boolean): Promise<void> => ipcRenderer.invoke('uiState:setWordWrap', wrap),
-    /** The claude command a workspace with none of its own runs, app-wide — StewardX
+    /** The claude command a workspace with none of its own runs, app-wide — Steward
         Settings. Empty clears it, which reads back as `claude`. */
     defaultClaudeCommand: (): Promise<string> => ipcRenderer.invoke('uiState:defaultClaudeCommand'),
     setDefaultClaudeCommand: (command: string): Promise<void> =>
@@ -240,7 +240,7 @@ const api = {
   },
   terminals: {
     /** The e2e harness reads text off the DOM renderer's rows, which the WebGL renderer does not draw. */
-    domRenderer: process.env.STEWARDX_TERMINAL_RENDERER === 'dom',
+    domRenderer: process.env.STEWARD_TERMINAL_RENDERER === 'dom',
     open: (workspaceID: string): Promise<void> => ipcRenderer.invoke('terminals:open', workspaceID),
     /** The current state, for a subscriber that may have missed the pushes before it. */
     state: (): Promise<TerminalState> => ipcRenderer.invoke('terminals:state'),
@@ -422,7 +422,7 @@ const api = {
     /** After both handlers are registered: until then main counts this renderer as holding nothing unsaved. */
     ready: (): void => ipcRenderer.send('lifecycle:ready'),
   },
-  /** The Activity pane: a read-only, in-memory log of every git command StewardX ran. */
+  /** The Activity pane: a read-only, in-memory log of every git command Steward ran. */
   activity: {
     entries: (workspaceID: string): Promise<readonly ActivityEntry[]> => ipcRenderer.invoke('activity:entries', workspaceID),
     /** The app's return to the foreground — the pane re-fetches when this fires. */
@@ -434,12 +434,12 @@ const api = {
   },
 }
 
-export type StewardXApi = typeof api
+export type StewardApi = typeof api
 
-contextBridge.exposeInMainWorld('stewardx', api)
+contextBridge.exposeInMainWorld('steward', api)
 
 declare global {
   interface Window {
-    stewardx: StewardXApi
+    steward: StewardApi
   }
 }

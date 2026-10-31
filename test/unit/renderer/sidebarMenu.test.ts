@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { GitRepoIDStore } from '../../../src/renderer/gitRepoIDs.ts'
 import { SidebarView } from '../../../src/renderer/sidebar.ts'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { BranchMap } from '../../../src/shared/worktreeBranches.ts'
 import { countChecks, type CIPollMap, type ViewerLoginMap } from '../../../src/shared/worktreeCIStatus.ts'
 import type { PullRequestMap, WorktreePullRequest } from '../../../src/shared/worktreePullRequest.ts'
@@ -74,11 +74,11 @@ interface PullRequestMaps {
 const stores: GitRepoIDStore[] = []
 
 function stubApi(
-  read: () => Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>,
+  read: () => Promise<Awaited<ReturnType<StewardApi['workspaces']['read']>>>,
   gitRepoIDs: readonly string[] = [],
   branches: BranchMap = {},
   maps: PullRequestMaps = {},
-): StewardXApi {
+): StewardApi {
   spies = {
     mutations: [],
     outcome: { outcome: 'written' },
@@ -253,7 +253,7 @@ async function sidebarFor(
   branches: BranchMap = {},
   maps: PullRequestMaps = {},
 ): Promise<SidebarView> {
-  vi.stubGlobal('stewardx', stubApi(() => Promise.resolve({ ok: true as const, workspaces }), gitRepoIDs, branches, maps))
+  vi.stubGlobal('steward', stubApi(() => Promise.resolve({ ok: true as const, workspaces }), gitRepoIDs, branches, maps))
   const store = new GitRepoIDStore()
   stores.push(store)
   const sidebar = new SidebarView(() => {}, store)
@@ -324,7 +324,7 @@ describe('the workspace row menu', () => {
       'Copy Path',
       'Reveal in Finder',
       '—',
-      'Remove from StewardX…',
+      'Remove from Steward…',
     ])
     sidebar.dispose()
   })
@@ -350,7 +350,7 @@ describe('the workspace row menu', () => {
       'Copy Path',
       'Reveal in Finder',
       '—',
-      'Remove from StewardX…',
+      'Remove from Steward…',
     ])
     sidebar.dispose()
   })
@@ -473,7 +473,7 @@ describe('the worktree row menu', () => {
       '—',
       'Archive',
     ])
-    expect(menuEntries()).not.toContain('Remove from StewardX…')
+    expect(menuEntries()).not.toContain('Remove from Steward…')
     expect(menuEntries()).not.toContain('Group ▸')
     expect(menuEntries()).not.toContain('Open on GitHub')
     sidebar.dispose()
@@ -669,10 +669,10 @@ describe('worktree row Rename…', () => {
 // behind stay on screen, so both menus are still reachable.
 describe('a failed read', () => {
   async function failNextRead(sidebar: SidebarView): Promise<void> {
-    vi.stubGlobal('stewardx', {
-      ...window.stewardx,
+    vi.stubGlobal('steward', {
+      ...window.steward,
       workspaces: {
-        ...window.stewardx.workspaces,
+        ...window.steward.workspaces,
         read: () => Promise.resolve({ ok: false as const, error: 'Could not read workspaces.json: boom' }),
       },
     })
@@ -1251,10 +1251,10 @@ describe('openSettingsForWorkspace and canMutateNow', () => {
     const sidebar = await sidebarFor([workspace()])
     expect(sidebar.canMutateNow).toBe(true)
 
-    vi.stubGlobal('stewardx', {
-      ...window.stewardx,
+    vi.stubGlobal('steward', {
+      ...window.steward,
       workspaces: {
-        ...window.stewardx.workspaces,
+        ...window.steward.workspaces,
         read: () => Promise.resolve({ ok: false as const, error: 'Could not read workspaces.json: boom' }),
       },
     })
@@ -1267,12 +1267,12 @@ describe('openSettingsForWorkspace and canMutateNow', () => {
 
 // One channel — main confirms and removes, so the renderer sends no `remove` mutation of
 // its own and no worktree can join the cascade between the two calls.
-describe('Remove from StewardX…', () => {
+describe('Remove from Steward…', () => {
   it('asks main to remove the row, and sends no mutation of its own', async () => {
     const sidebar = await sidebarFor([workspace()])
 
     rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
-    pick('Remove from StewardX…')
+    pick('Remove from Steward…')
     await tick()
 
     expect(spies.remove).toHaveBeenCalledWith('a')
@@ -1285,7 +1285,7 @@ describe('Remove from StewardX…', () => {
     spies.remove.mockResolvedValue({ outcome: 'failed', error: 'the config changed' })
 
     rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
-    pick('Remove from StewardX…')
+    pick('Remove from Steward…')
     await tick()
 
     expect(sidebar.el.querySelector('.sidebar-banner')?.textContent).toContain('the config changed')
@@ -1441,10 +1441,10 @@ describe('a failed write', () => {
 describe('a rejected read', () => {
   it('leaves the row menu with the read-only items alone', async () => {
     const sidebar = await sidebarFor([workspace()])
-    vi.stubGlobal('stewardx', {
-      ...window.stewardx,
+    vi.stubGlobal('steward', {
+      ...window.steward,
       workspaces: {
-        ...window.stewardx.workspaces,
+        ...window.steward.workspaces,
         read: () => Promise.reject(new Error('workspaces:read is not registered')),
       },
     })

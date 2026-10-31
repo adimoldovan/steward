@@ -119,7 +119,7 @@ test('clicking a changed row opens a diff tab beside, not instead of, the file�
 
     await changedFileRow(window, 'fold.js', false).click()
     const paths = await tabPaths(window)
-    expect(paths).toEqual([source, 'stewardx-diff:unstaged:fold.js'])
+    expect(paths).toEqual([source, 'steward-diff:unstaged:fold.js'])
     expect(paths[1], 'the diff tab is keyed by the file path, so it is the file tab').not.toBe(source)
   } finally {
     await app.close()
@@ -256,7 +256,7 @@ function git(cwd: string, ...args: string[]): string {
 test('the Commits section marks the unpushed commit and opens a commit file’s diff', async () => {
   const app = await launchApp()
   const { window } = app
-  const originDir = mkdtempSync(join(tmpdir(), 'stewardx-origin-'))
+  const originDir = mkdtempSync(join(tmpdir(), 'steward-origin-'))
   try {
     await openRepo(app)
     const repo = repoPath(app.workspaces, '')
@@ -293,11 +293,11 @@ test('the Commits section marks the unpushed commit and opens a commit file’s 
  * worktree changes at all and the pane can learn of the commit from nowhere but the repo's watcher.
  */
 test('committing in a linked worktree adds the commit to the Commits section while the pane is open', async () => {
-  const outer = realpathSync(mkdtempSync(join(tmpdir(), 'stewardx-e2e-worktree-')))
+  const outer = realpathSync(mkdtempSync(join(tmpdir(), 'steward-e2e-worktree-')))
   const repo = join(outer, 'repo')
   const worktree = join(outer, 'repo-feature')
   const run = (cwd: string, ...args: string[]): void => {
-    execFileSync('/usr/bin/git', ['-c', 'user.name=StewardX Fixture', '-c', 'user.email=fixture@stewardx.invalid', '-c', 'commit.gpgsign=false', ...args], {
+    execFileSync('/usr/bin/git', ['-c', 'user.name=Steward Fixture', '-c', 'user.email=fixture@steward.invalid', '-c', 'commit.gpgsign=false', ...args], {
       cwd,
       stdio: 'ignore',
     })

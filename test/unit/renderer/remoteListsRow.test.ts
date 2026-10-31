@@ -16,7 +16,7 @@ beforeEach(() => {
   pulls = []
   refresh = []
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
-  vi.stubGlobal('stewardx', {
+  vi.stubGlobal('steward', {
     remoteLists: {
       issues: (id: string) => {
         calls.issues.push(id)

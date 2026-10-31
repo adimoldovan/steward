@@ -105,9 +105,9 @@ let repo: string
 let bare: string
 
 beforeEach(async () => {
-  repo = await mkdtemp(join(tmpdir(), 'stewardx-githubremote-repo-'))
+  repo = await mkdtemp(join(tmpdir(), 'steward-githubremote-repo-'))
   execFileSync('/usr/bin/git', ['init', '--quiet'], { cwd: repo })
-  bare = await mkdtemp(join(tmpdir(), 'stewardx-githubremote-bare-'))
+  bare = await mkdtemp(join(tmpdir(), 'steward-githubremote-bare-'))
 })
 
 afterEach(async () => {
@@ -152,14 +152,14 @@ describe('readWorkspaceLogos', () => {
   }
 
   beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), 'stewardx-logos-'))
+    root = await mkdtemp(join(tmpdir(), 'steward-logos-'))
     configDir = join(root, 'config')
     await mkdir(configDir, { recursive: true })
-    process.env.STEWARDX_CONFIG_DIR = configDir
+    process.env.STEWARD_CONFIG_DIR = configDir
   })
 
   afterEach(async () => {
-    delete process.env.STEWARDX_CONFIG_DIR
+    delete process.env.STEWARD_CONFIG_DIR
     await rm(root, { recursive: true, force: true })
   })
 

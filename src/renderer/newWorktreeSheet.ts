@@ -132,7 +132,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
   // ---- Folder row (plain worktree only, but built either way — harmless when never appended) ----
 
   function folderIsValid(): boolean {
-    return !options.isPlainWorktree || subpath(folder, options.parentPath, window.stewardx.home) !== null
+    return !options.isPlainWorktree || subpath(folder, options.parentPath, window.steward.home) !== null
   }
 
   const folderErrorEl = h(
@@ -152,9 +152,9 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     },
   })
   async function chooseFolder(): Promise<void> {
-    const picked = await window.stewardx.dialog.chooseFolder(options.parentPath)
+    const picked = await window.steward.dialog.chooseFolder(options.parentPath)
     if (picked === null) return
-    const relative = subpath(picked, options.parentPath, window.stewardx.home)
+    const relative = subpath(picked, options.parentPath, window.steward.home)
     folder = relative ?? picked
     folderInput.value = folder
     // Name the worktree after the picked folder while the name is still the generator's suggestion
@@ -244,7 +244,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     },
   })
   async function choosePromptFile(): Promise<void> {
-    const picked = await window.stewardx.dialog.chooseTextFile()
+    const picked = await window.steward.dialog.chooseTextFile()
     if (picked === null) return
     if (picked === 'unreadable') {
       promptError = "Couldn't read that file as text."

@@ -42,10 +42,10 @@ beforeEach(async () => {
   process.env.GIT_CONFIG_GLOBAL = '/dev/null'
   process.env.GIT_CONFIG_SYSTEM = '/dev/null'
 
-  origin = await mkdtemp(join(tmpdir(), 'stewardx-gitnetwork-origin-'))
+  origin = await mkdtemp(join(tmpdir(), 'steward-gitnetwork-origin-'))
   git(['init', '--bare', '-q'], origin)
 
-  repo = await mkdtemp(join(tmpdir(), 'stewardx-gitnetwork-repo-'))
+  repo = await mkdtemp(join(tmpdir(), 'steward-gitnetwork-repo-'))
   git(['init', '-q'], repo)
   git(['remote', 'add', 'origin', origin])
   git(['config', 'user.email', 'test@example.com'])
@@ -68,7 +68,7 @@ afterEach(async () => {
 
 /** A second clone that pushes straight to `origin`, so `repo` only ever learns about it via fetch/pull. */
 async function pushFromASecondClone(contents: string): Promise<string> {
-  const otherClone = await mkdtemp(join(tmpdir(), 'stewardx-gitnetwork-clone-'))
+  const otherClone = await mkdtemp(join(tmpdir(), 'steward-gitnetwork-clone-'))
   try {
     git(['clone', '-q', origin, otherClone])
     git(['config', 'user.email', 'test@example.com'], otherClone)
@@ -104,7 +104,7 @@ describe('fetchBranch', () => {
   })
 
   it('reports git\'s own failure text for a real, non-repository directory', async () => {
-    const notARepo = await mkdtemp(join(tmpdir(), 'stewardx-gitnetwork-notarepo-'))
+    const notARepo = await mkdtemp(join(tmpdir(), 'steward-gitnetwork-notarepo-'))
     try {
       const outcome = await fetchBranch(notARepo)
       expect(outcome.ok).toBe(false)

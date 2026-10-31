@@ -22,7 +22,7 @@ test('Home shows while nothing is selected, and the settings button opens the se
     await expect(homeButton).toHaveAttribute('aria-current', 'true')
 
     await settingsButton.click()
-    await expect(items).toHaveText(['Workspace Settings…', 'StewardX Settings…'])
+    await expect(items).toHaveText(['Workspace Settings…', 'Steward Settings…'])
     await expect(items.first()).toHaveAttribute('aria-disabled', 'true')
     expect(await window.evaluate(() => {
       const box = document.querySelector('.sidebar-footer [aria-label="Settings"]')!.getBoundingClientRect()

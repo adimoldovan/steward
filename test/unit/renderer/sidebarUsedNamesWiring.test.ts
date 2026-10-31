@@ -17,7 +17,7 @@ vi.mock('../../../src/renderer/newWorktreeSheet.ts', () => ({ openNewWorktreeShe
 import { GitRepoIDStore } from '../../../src/renderer/gitRepoIDs.ts'
 import { SidebarView } from '../../../src/renderer/sidebar.ts'
 import type { NewWorktreeSheetOptions } from '../../../src/renderer/newWorktreeSheet.ts'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
@@ -49,13 +49,13 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
 interface Extra {
   readonly workspace?: Partial<Workspace>
   readonly gitRepos?: string[]
-  readonly create?: StewardXApi['worktrees']['create']
-  readonly onStateChanged?: StewardXApi['worktrees']['onStateChanged']
-  readonly remoteLists?: Partial<StewardXApi['remoteLists']>
-  readonly linear?: Partial<StewardXApi['linear']>
+  readonly create?: StewardApi['worktrees']['create']
+  readonly onStateChanged?: StewardApi['worktrees']['onStateChanged']
+  readonly remoteLists?: Partial<StewardApi['remoteLists']>
+  readonly linear?: Partial<StewardApi['linear']>
 }
 
-function stubApi(usedNames: () => Promise<string[] | null>, extra: Extra = {}): StewardXApi {
+function stubApi(usedNames: () => Promise<string[] | null>, extra: Extra = {}): StewardApi {
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
@@ -199,7 +199,7 @@ afterEach(() => {
 })
 
 async function openSheetWith(usedNames: () => Promise<string[] | null>, extra: Extra = {}): Promise<NewWorktreeSheetOptions> {
-  vi.stubGlobal('stewardx', stubApi(usedNames, extra))
+  vi.stubGlobal('steward', stubApi(usedNames, extra))
   const store = new GitRepoIDStore()
   stores.push(store)
   const sidebar = new SidebarView(() => {}, store)
@@ -268,7 +268,7 @@ describe('the New Worktree sheet’s source tabs wiring', () => {
   })
 
   it("sends a Pull Request tab's Create to worktrees.create and shows the checkout failure the flows push back", async () => {
-    let push: Parameters<StewardXApi['worktrees']['onStateChanged']>[0] = () => {}
+    let push: Parameters<StewardApi['worktrees']['onStateChanged']>[0] = () => {}
     const onStateChanged = (cb: typeof push) => {
       push = cb
       return () => {}

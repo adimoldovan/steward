@@ -43,7 +43,7 @@ const UNAVAILABLE_ICON = 'report'
 /** `gh` feeds the identity only — main resolves its own — so a settings change resets the pane. */
 export function githubIssuesSource(args: SourceArgs & { readonly gh?: string }): IssuesSource {
   const gh = args.gh ?? 'gh'
-  const api = window.stewardx.remoteLists
+  const api = window.steward.remoteLists
   return buildSource(args, {
     worktreeNamePrefix: 'issue-gh-',
     accessibilityPrefix: 'github-issue',
@@ -69,7 +69,7 @@ export function githubIssuesSource(args: SourceArgs & { readonly gh?: string }):
 export function fizzyCardsSource(args: SourceArgs & { readonly boardID: string | null }): IssuesSource {
   const board = args.boardID?.trim() ?? ''
   const configured = board !== ''
-  const api = window.stewardx.remoteLists
+  const api = window.steward.remoteLists
   return buildSource(args, {
     worktreeNamePrefix: 'card-fz-',
     accessibilityPrefix: 'fizzy-card',
@@ -183,7 +183,7 @@ export class IssuesPaneView implements View {
     }
     const parentID = workspace.id
     const create = (worktreeName: string, background: boolean, start: boolean): void => {
-      void window.stewardx.worktrees
+      void window.steward.worktrees
         .create(parentID, { kind: 'issue', issue: { worktreeName } }, '', background, start)
         .then((refusal) => {
           if (refusal !== null) this.onWorktreeRefusal(refusal)
@@ -191,7 +191,7 @@ export class IssuesPaneView implements View {
     }
     this.shell.show(
       issuesSourceFor(workspace, {
-        openURL: (url) => window.stewardx.external.openURL(url),
+        openURL: (url) => window.steward.external.openURL(url),
         copy: copyToClipboard,
         openInWorktree: (worktreeName, background) => create(worktreeName, background, false),
         implementInWorktree: (worktreeName) => create(worktreeName, true, true),

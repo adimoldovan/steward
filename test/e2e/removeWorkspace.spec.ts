@@ -20,7 +20,7 @@ function worktreeRow(window: Page, label: string): Locator {
 
 function terminalState(window: Page): Promise<TerminalState> {
   return window.evaluate(() =>
-    (window as unknown as { stewardx: { terminals: { state(): Promise<TerminalState> } } }).stewardx.terminals.state(),
+    (window as unknown as { steward: { terminals: { state(): Promise<TerminalState> } } }).steward.terminals.state(),
   )
 }
 
@@ -58,7 +58,7 @@ function isAlive(pid: number): boolean {
 
 async function removeFromMenu(window: Page, name: string): Promise<void> {
   await workspaceRow(window, name).click({ button: 'right' })
-  await window.locator('.file-tree-menu__item', { hasText: 'Remove from StewardX…' }).click()
+  await window.locator('.file-tree-menu__item', { hasText: 'Remove from Steward…' }).click()
 }
 
 test('removing a running workspace stops it and its worktree', async () => {
@@ -77,7 +77,7 @@ test('removing a running workspace stops it and its worktree', async () => {
 
     await expect
       .poll(() => answeredMessageBoxes(app), { timeout: 20_000 })
-      .toEqual(['Remove workspace “docs-site” and its 3 worktrees from StewardX?'])
+      .toEqual(['Remove workspace “docs-site” and its 3 worktrees from Steward?'])
     await expect(workspaceRow(window, 'docs-site')).toHaveCount(0)
     await expectRunning(window, ['alpha1'])
     await expect

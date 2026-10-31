@@ -55,7 +55,7 @@ async function requestQuit(app: ElectronApplication): Promise<void> {
 
 function terminalState(window: Page): Promise<TerminalState> {
   return window.evaluate(() =>
-    (window as unknown as { stewardx: { terminals: { state(): Promise<TerminalState> } } }).stewardx.terminals.state(),
+    (window as unknown as { steward: { terminals: { state(): Promise<TerminalState> } } }).steward.terminals.state(),
   )
 }
 
@@ -143,14 +143,14 @@ test('closing the window asks about an edited buffer: Cancel keeps the window, D
  * `app.relaunch` and `app.quit` are replaced in main, so nothing relaunches and the approved restart
  * leaves the app up to be read. `app.quit` still quits until a relaunch was recorded, so the guard runs.
  */
-test('Restart StewardX asks first, and relaunches only once the quit is approved', async () => {
+test('Restart Steward asks first, and relaunches only once the quit is approved', async () => {
   const launched = await launchApp()
   const { app } = launched
-  const order = () => app.evaluate(() => (globalThis as unknown as { stewardxOrder: string[] }).stewardxOrder)
+  const order = () => app.evaluate(() => (globalThis as unknown as { stewardOrder: string[] }).stewardOrder)
   /** Wraps the current message box stub so each prompt lands in the same log as the relaunch. */
   const logPrompts = () =>
     app.evaluate(({ dialog }) => {
-      const log = (globalThis as unknown as { stewardxOrder: string[] }).stewardxOrder
+      const log = (globalThis as unknown as { stewardOrder: string[] }).stewardOrder
       const inner = dialog.showMessageBox
       dialog.showMessageBox = ((...args: Parameters<typeof dialog.showMessageBox>) => {
         log.push('prompt')
@@ -161,9 +161,9 @@ test('Restart StewardX asks first, and relaunches only once the quit is approved
     await editFile(launched)
     await app.evaluate(({ app: electronApp }) => {
       const log: string[] = []
-      ;(globalThis as unknown as { stewardxOrder: string[]; stewardxQuit: () => void }).stewardxOrder = log
+      ;(globalThis as unknown as { stewardOrder: string[]; stewardQuit: () => void }).stewardOrder = log
       const quit = electronApp.quit.bind(electronApp)
-      ;(globalThis as unknown as { stewardxQuit: () => void }).stewardxQuit = quit
+      ;(globalThis as unknown as { stewardQuit: () => void }).stewardQuit = quit
       electronApp.relaunch = () => void log.push('relaunch')
       electronApp.quit = () => {
         log.push('quit')
@@ -173,19 +173,19 @@ test('Restart StewardX asks first, and relaunches only once the quit is approved
 
     await answerMessageBoxes(app, ['Cancel'])
     await logPrompts()
-    await clickMenuItem(app, ['StewardX', 'Restart StewardX'])
+    await clickMenuItem(app, ['Steward', 'Restart Steward'])
     await expect.poll(order, { timeout: 20_000 }).toEqual(['quit', 'prompt'])
     await launched.window.waitForTimeout(1_000)
     expect(await order()).toEqual(['quit', 'prompt'])
 
     await answerMessageBoxes(app, ['Don’t Save'])
     await logPrompts()
-    await clickMenuItem(app, ['StewardX', 'Restart StewardX'])
+    await clickMenuItem(app, ['Steward', 'Restart Steward'])
     await expect.poll(order, { timeout: 20_000 }).toEqual(['quit', 'prompt', 'quit', 'prompt', 'relaunch', 'quit'])
   } finally {
     await app
       .evaluate(({ app: electronApp }) => {
-        const quit = (globalThis as unknown as { stewardxQuit?: () => void }).stewardxQuit
+        const quit = (globalThis as unknown as { stewardQuit?: () => void }).stewardQuit
         if (quit !== undefined) electronApp.quit = quit
       })
       .catch(() => undefined)

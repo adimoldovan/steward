@@ -80,11 +80,11 @@ async function writeWorkspaces(workspaces: Array<{ id: string; name: string; pat
 
 beforeEach(async () => {
   originalHome = process.env.HOME
-  home = await mkdtemp(join(tmpdir(), 'stewardx-ipc-queue-home-'))
+  home = await mkdtemp(join(tmpdir(), 'steward-ipc-queue-home-'))
   configDir = join(home, 'config')
   await mkdir(configDir, { recursive: true })
   process.env.HOME = home
-  process.env.STEWARDX_CONFIG_DIR = configDir
+  process.env.STEWARD_CONFIG_DIR = configDir
   handlers.clear()
   tracking.active = 0
   tracking.maxActive = 0
@@ -95,7 +95,7 @@ beforeEach(async () => {
 afterEach(async () => {
   if (originalHome === undefined) delete process.env.HOME
   else process.env.HOME = originalHome
-  delete process.env.STEWARDX_CONFIG_DIR
+  delete process.env.STEWARD_CONFIG_DIR
   await rm(home, { recursive: true, force: true })
 })
 

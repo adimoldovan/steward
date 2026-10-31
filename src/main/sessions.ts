@@ -684,7 +684,7 @@ const APP_ONLY = ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS']
  * panes would run in the C locale. Every tested path — Vitest, Playwright, `npm start` — inherits a
  * developer shell's `LANG` and hides that.
  *
- * `PATH` is inherited rather than left to the login shell to build. `STEWARDX_SPACE_ID` is
+ * `PATH` is inherited rather than left to the login shell to build. `STEWARD_SPACE_ID` is
  * deliberately absent here — it is a shell assignment typed into the pty as part of the claude
  * command line.
  */
@@ -692,7 +692,7 @@ function paneEnvironment(): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [name, value] of Object.entries(process.env)) {
     if (value === undefined) continue
-    if (APP_ONLY.includes(name) || name.startsWith('STEWARDX_')) continue
+    if (APP_ONLY.includes(name) || name.startsWith('STEWARD_')) continue
     env[name] = value
   }
   env['TERM'] = 'xterm-256color'

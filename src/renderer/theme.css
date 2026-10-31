@@ -160,7 +160,7 @@ textarea:focus-visible,
   background-color: color-mix(in oklab, var(--fg) 25%, transparent);
 }
 
-/* The chrome every sheet, modal and prompt wears, after Steward's own settings sheet: a title bar
+/* The chrome every sheet, modal and prompt wears, after the Swift app's own settings sheet: a title bar
    that is also the drag handle (`dragPanel.ts`), a body that scrolls between, and a footer holding
    the actions. The panel root supplies only its size — the padding belongs to these three. */
 .panel-drag-header {

@@ -56,11 +56,11 @@ const launchers = { openInVSCode: vi.fn(), openInITerm: vi.fn() }
 
 beforeEach(async () => {
   originalHome = process.env.HOME
-  home = await mkdtemp(join(tmpdir(), 'stewardx-ipc-external-home-'))
+  home = await mkdtemp(join(tmpdir(), 'steward-ipc-external-home-'))
   configDir = join(home, 'config')
   await mkdir(configDir, { recursive: true })
   process.env.HOME = home
-  process.env.STEWARDX_CONFIG_DIR = configDir
+  process.env.STEWARD_CONFIG_DIR = configDir
   handlers.clear()
   windows.length = 0
   dialog.showMessageBox.mockClear()
@@ -75,7 +75,7 @@ beforeEach(async () => {
 afterEach(async () => {
   if (originalHome === undefined) delete process.env.HOME
   else process.env.HOME = originalHome
-  delete process.env.STEWARDX_CONFIG_DIR
+  delete process.env.STEWARD_CONFIG_DIR
   await rm(home, { recursive: true, force: true })
 })
 
@@ -180,7 +180,7 @@ describe('external:openOnGitHub', () => {
     expect(entries.some((entry) => entry.command === 'git remote get-url origin')).toBe(true)
   })
 
-  // The exact wording is Steward's own (`WorkspaceListView.swift:1216-1217`) — written out as a
+  // The exact wording is the Swift app's own (`WorkspaceListView.swift:1216-1217`) — written out as a
   // literal here, never imported from production and compared to itself.
   it('reports the exact failure sentence, quoting the workspace name, when no URL resolves', async () => {
     await writeWorkspaces([{ id: 'w1', name: 'project', path: home }])

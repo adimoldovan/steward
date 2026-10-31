@@ -103,7 +103,7 @@ export class RemoteListPaneView<T> implements View {
     this.headerEl = h('div', { class: 'remote-list__header' })
     this.contentEl = h('div', { class: 'remote-list__content' })
     this.el = h('div', { class: 'remote-list' }, this.headerEl, this.contentEl)
-    this.disposers.push(window.stewardx.remoteLists.onRefresh(() => this.refresh()))
+    this.disposers.push(window.steward.remoteLists.onRefresh(() => this.refresh()))
   }
 
   show(source: RemoteListSource<T> | null): void {
@@ -216,7 +216,7 @@ export class RemoteListPaneView<T> implements View {
               type: 'button',
               title: presentation.browseHelp,
               'aria-label': presentation.browseHelp,
-              onClick: () => window.stewardx.external.openURL(browseURL),
+              onClick: () => window.steward.external.openURL(browseURL),
             },
             h('i', { class: 'codicon codicon-link-external' }),
           ),

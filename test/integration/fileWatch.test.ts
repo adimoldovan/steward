@@ -19,7 +19,7 @@ import { sleep, until } from '../unit/helpers/wait.ts'
 let root: string
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'stewardx-live-watch-'))
+  root = await mkdtemp(join(tmpdir(), 'steward-live-watch-'))
 })
 
 afterEach(async () => {

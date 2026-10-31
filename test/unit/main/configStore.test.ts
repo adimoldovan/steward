@@ -35,13 +35,13 @@ let root: string
 let configDir: string
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'stewardx-configstore-'))
+  root = await mkdtemp(join(tmpdir(), 'steward-configstore-'))
   configDir = join(root, 'steward')
-  process.env.STEWARDX_CONFIG_DIR = configDir
+  process.env.STEWARD_CONFIG_DIR = configDir
 })
 
 afterEach(async () => {
-  delete process.env.STEWARDX_CONFIG_DIR
+  delete process.env.STEWARD_CONFIG_DIR
   await rm(root, { recursive: true, force: true })
 })
 
@@ -276,7 +276,7 @@ describe('writeWorkspaces', () => {
       join(configDir, 'workspaces.json'),
       JSON.stringify({
         idleEviction: { enabled: true, minutes: 30 },
-        workspaces: [{ id: 'a', name: 'Repo', path: '/repo', notModeledByStewardX: 'kept anyway' }],
+        workspaces: [{ id: 'a', name: 'Repo', path: '/repo', notModeledBySteward: 'kept anyway' }],
       }),
     )
 
@@ -289,7 +289,7 @@ describe('writeWorkspaces', () => {
 
     const after = JSON.parse(await readFile(join(configDir, 'workspaces.json'), 'utf8'))
     expect(after.idleEviction).toEqual({ enabled: true, minutes: 30 })
-    expect(after.workspaces[0].notModeledByStewardX).toBe('kept anyway')
+    expect(after.workspaces[0].notModeledBySteward).toBe('kept anyway')
     expect(after.workspaces[0].name).toBe('Renamed')
   })
 
@@ -344,7 +344,7 @@ describe('writeWorkspaces', () => {
     const sealed = join(root, 'sealed')
     await mkdir(sealed, { recursive: true })
     await chmod(sealed, 0o555)
-    process.env.STEWARDX_CONFIG_DIR = join(sealed, 'stewardx')
+    process.env.STEWARD_CONFIG_DIR = join(sealed, 'steward')
 
     const result = await writeWorkspaces([workspace()])
     await chmod(sealed, 0o755)
@@ -530,7 +530,7 @@ describe('the markdown preview ratio', () => {
 })
 
 describe('the editor word-wrap setting', () => {
-  it('is off when nothing is stored, matching Steward\u2019s default', async () => {
+  it('is off when nothing is stored, matching the Swift app\u2019s default', async () => {
     expect(await readWordWrap()).toBe(false)
   })
 

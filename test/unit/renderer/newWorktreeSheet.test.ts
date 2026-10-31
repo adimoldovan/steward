@@ -7,7 +7,7 @@ import type { LinearKeyStatus } from '../../../src/shared/linearKey.ts'
 import type { RemoteIssue, RemoteListRead } from '../../../src/shared/remoteList.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { NewWorktreeSource } from '../../../src/shared/worktreeFlows.ts'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { ExistingWorktreesResult } from '../../../src/shared/gitWorktree.ts'
 
 function tick(): Promise<void> {
@@ -27,7 +27,7 @@ interface Harness {
 
 let harness: Harness
 
-function stubApi(overrides: Partial<Harness> = {}): StewardXApi {
+function stubApi(overrides: Partial<Harness> = {}): StewardApi {
   harness = {
     home: '/Users/test',
     chooseFolder: vi.fn(() => Promise.resolve(null)),
@@ -47,7 +47,7 @@ function stubApi(overrides: Partial<Harness> = {}): StewardXApi {
       chooseFolder: (initial: string) => harness.chooseFolder(initial),
       chooseTextFile: () => harness.chooseTextFile(),
     },
-  } as unknown as StewardXApi
+  } as unknown as StewardApi
 }
 
 function panel(): HTMLElement {
@@ -132,7 +132,7 @@ afterEach(() => {
 
 describe('openNewWorktreeSheet — shape', () => {
   it('opens on the Prompt tab by default (f-122)', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts())
     expect(tabButton('Prompt').classList.contains('new-worktree-sheet__tab--active')).toBe(true)
     expect(document.activeElement?.tagName).toBe('TEXTAREA')
@@ -142,7 +142,7 @@ describe('openNewWorktreeSheet — shape', () => {
   // leaves the visible tab's own label empty until the first keystroke — this asserts before any
   // input event fires, so a label populated only by the change handler cannot pass it by accident.
   it("the Prompt tab's name label reads before any input, not only after a keystroke", () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts())
     const hints = Array.from(panel().querySelectorAll<HTMLElement>('.new-worktree-sheet__hint'))
     expect(hints.some((el) => el.textContent === 'Enter a name.')).toBe(true)
@@ -151,7 +151,7 @@ describe('openNewWorktreeSheet — shape', () => {
   // MUTATION: gating the Folder row (or the Existing-tab drop) on the wrong flag, or at the call
   // site instead of one combined condition, leaves one of these red without touching the other.
   it('shows the Folder row and drops the Existing tab for a plain worktree', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts({ isPlainWorktree: true }))
     expect(panel().querySelector('.new-worktree-sheet__folder-row')).not.toBeNull()
     expect(tabButtons().map((el) => el.textContent)).toEqual(['Blank', 'Prompt', 'Linear'])
@@ -161,7 +161,7 @@ describe('openNewWorktreeSheet — shape', () => {
   // this reddens on) leaves the dropped Existing pane in the DOM, un-hidden — a plain worktree then
   // shows two panes at once, one of them advice about a tab it has no way to select.
   it('a plain worktree shows exactly one visible pane, and no Existing-tab content at all', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts({ isPlainWorktree: true }))
     const panes = Array.from(panel().querySelectorAll<HTMLElement>('.new-worktree-sheet__tab-content'))
     const visible = panes.filter((pane) => !pane.hidden)
@@ -170,14 +170,14 @@ describe('openNewWorktreeSheet — shape', () => {
   })
 
   it('hides the Folder row and offers Existing for a repo', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts({ isPlainWorktree: false }))
     expect(panel().querySelector('.new-worktree-sheet__folder-row')).toBeNull()
     expect(tabButtons().map((el) => el.textContent)).toEqual(['Blank', 'Existing', 'Prompt', 'Linear'])
   })
 
   it('a backdrop click closes the sheet while the Prompt tab is empty', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts())
     clickBackdrop()
     expect(document.querySelector('.new-worktree-sheet')).toBeNull()
@@ -186,7 +186,7 @@ describe('openNewWorktreeSheet — shape', () => {
   // MUTATION: passing no `shouldCloseOnOutsideClick` (or one that always returns true) reddens
   // this — the sheet must stay open, not silently discard what was typed.
   it('a backdrop click does not discard a typed prompt — Cancel still does', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts())
     const textarea = document.querySelector('.new-worktree-sheet__textarea') as HTMLTextAreaElement
     type(textarea, 'Fix the login flow')
@@ -200,7 +200,7 @@ describe('openNewWorktreeSheet — shape', () => {
   })
 
   it('Cancel closes without creating anything', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const onCreate = vi.fn()
     openNewWorktreeSheet(opts({ onCreate }))
     cancelButton().click()
@@ -211,7 +211,7 @@ describe('openNewWorktreeSheet — shape', () => {
 
 describe('the Blank tab', () => {
   it('prefills the suggested name and creates a blank source', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const onCreate = vi.fn()
     openNewWorktreeSheet(opts({ onCreate }))
     tabButton('Blank').click()
@@ -227,7 +227,7 @@ describe('the Blank tab', () => {
   // MUTATION: the create gate not re-checking `usedNames` after it loads (e.g. only evaluated once,
   // at open) leaves Create enabled here — it must flip to disabled once the taken set arrives.
   it('disables Create once the loaded taken-name set catches the current name', async () => {
-    vi.stubGlobal('stewardx', stubApi({ usedNames: new Set(['aurora']) }))
+    vi.stubGlobal('steward', stubApi({ usedNames: new Set(['aurora']) }))
     openNewWorktreeSheet(opts())
     tabButton('Blank').click()
     expect(confirmButton().disabled).toBe(false)
@@ -236,7 +236,7 @@ describe('the Blank tab', () => {
   })
 
   it('the suggest button excludes the current field value', async () => {
-    vi.stubGlobal('stewardx', stubApi({ usedNames: new Set() }))
+    vi.stubGlobal('steward', stubApi({ usedNames: new Set() }))
     openNewWorktreeSheet(opts({ suggestedName: 'aurora' }))
     tabButton('Blank').click()
     await tick()
@@ -247,7 +247,7 @@ describe('the Blank tab', () => {
 
 describe('the Prompt tab', () => {
   it('derives the name from typed contents, then preserves an edited name', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts())
     const textarea = document.querySelector('.new-worktree-sheet__textarea') as HTMLTextAreaElement
     const nameInput = document.querySelectorAll('.new-worktree-sheet__field')[
@@ -263,7 +263,7 @@ describe('the Prompt tab', () => {
   })
 
   it('gates Create on non-whitespace contents and a valid, available name', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts())
     const textarea = document.querySelector('.new-worktree-sheet__textarea') as HTMLTextAreaElement
     expect(confirmButton().disabled).toBe(true)
@@ -274,7 +274,7 @@ describe('the Prompt tab', () => {
   })
 
   it('creates a prompt source with the derived name and full contents', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const onCreate = vi.fn()
     openNewWorktreeSheet(opts({ onCreate }))
     const textarea = document.querySelector('.new-worktree-sheet__textarea') as HTMLTextAreaElement
@@ -291,7 +291,7 @@ describe('the Prompt tab', () => {
   // in the box and the input handler would never fire.
   it('loading a file names the worktree after the file, even when the text matches what was already there', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({ chooseTextFile: vi.fn(() => Promise.resolve({ fileName: 'fix-onboarding.md', contents: '' })) }),
     )
     openNewWorktreeSheet(opts())
@@ -305,7 +305,7 @@ describe('the Prompt tab', () => {
   })
 
   it("shows an error when the picked file can't be read", async () => {
-    vi.stubGlobal('stewardx', stubApi({ chooseTextFile: vi.fn(() => Promise.resolve('unreadable' as const)) }))
+    vi.stubGlobal('steward', stubApi({ chooseTextFile: vi.fn(() => Promise.resolve('unreadable' as const)) }))
     openNewWorktreeSheet(opts())
     document.querySelector<HTMLButtonElement>('.new-worktree-sheet__choose')!.click()
     await tick()
@@ -316,7 +316,7 @@ describe('the Prompt tab', () => {
 describe('the Existing tab', () => {
   it('shows the unavailable message and passes it through unfiltered', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({ existingResults: [{ type: 'unavailable', message: 'git could not answer' }] }),
     )
     openNewWorktreeSheet(opts())
@@ -327,7 +327,7 @@ describe('the Existing tab', () => {
 
   // Deliberately not "every worktree already has a row" — see the module doc.
   it('the empty state names the parent, not a generic "nothing to add"', async () => {
-    vi.stubGlobal('stewardx', stubApi({ existingResults: [{ type: 'worktrees', worktrees: [] }] }))
+    vi.stubGlobal('steward', stubApi({ existingResults: [{ type: 'worktrees', worktrees: [] }] }))
     openNewWorktreeSheet(opts({ parentName: 'steward' }))
     tabButton('Existing').click()
     await tick()
@@ -338,7 +338,7 @@ describe('the Existing tab', () => {
   // red — a worktree made in a terminal while the sheet sat open must appear on the next visit.
   it('re-fetches every time the tab is visited, not just the first', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         existingResults: [
           { type: 'worktrees', worktrees: [] },
@@ -359,7 +359,7 @@ describe('the Existing tab', () => {
 
   it('selecting a row enables Add and creating hands back that worktree', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         existingResults: [{ type: 'worktrees', worktrees: [{ path: '/repo-worktrees/one', branch: 'one' }] }],
       }),
@@ -382,7 +382,7 @@ describe('the Existing tab', () => {
 
 describe('the Folder row', () => {
   it('refuses a folder outside the parent and greys out Create', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts({ isPlainWorktree: true, parentPath: '/Users/test/code/steward' }))
     tabButton('Blank').click()
     await tick()
@@ -399,7 +399,7 @@ describe('the Folder row', () => {
   // function the creation path calls, so the greyed-out Create and the refusal cannot drift.
   // This sheet only decides whether to grey out Create, never re-derives the value.
   it('accepts a folder inside the parent and passes the typed text through untouched', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const onCreate = vi.fn()
     openNewWorktreeSheet(opts({ isPlainWorktree: true, parentPath: '/Users/test/code/steward', onCreate }))
     tabButton('Blank').click()
@@ -414,7 +414,7 @@ describe('the Folder row', () => {
   // Picking via the dialog, unlike typing, normalizes to the parent-relative form.
   it('the Choose… picker normalizes a pick inside the parent to a relative path', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({ chooseFolder: vi.fn(() => Promise.resolve('/Users/test/code/steward/projects/dashboard')) }),
     )
     const onCreate = vi.fn()
@@ -469,26 +469,26 @@ function pullRequest(number: number, title: string, isDraft = false): GitHubPull
 
 describe('tab gating', () => {
   it('offers all six tabs, Issues and Pull Request in the Swift order, and still opens on Prompt', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts({ showsIssues: true, showsPullRequests: true }))
     expect(tabLabels()).toEqual(['Blank', 'Existing', 'Issues', 'Pull Request', 'Prompt', 'Linear'])
     expect(tabButton('Prompt').classList.contains('new-worktree-sheet__tab--active')).toBe(true)
   })
 
   it('drops the Issue tab when the Issues pane is off', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts({ showsIssues: false, showsPullRequests: true }))
     expect(tabLabels()).toEqual(['Blank', 'Existing', 'Pull Request', 'Prompt', 'Linear'])
   })
 
   it('drops the Pull Request tab when the filter is none', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts({ showsIssues: true, showsPullRequests: false }))
     expect(tabLabels()).toEqual(['Blank', 'Existing', 'Issues', 'Prompt', 'Linear'])
   })
 
   it('drops the Pull Request tab for a plain worktree even with pull requests on, and labels a Fizzy source Cards', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(
       opts({
         isPlainWorktree: true,
@@ -503,7 +503,7 @@ describe('tab gating', () => {
   it('fetches nothing for a tab until it is shown', () => {
     const loadPullRequests = vi.fn(() => new Promise<RemoteListRead<GitHubPullRequest>>(() => {}))
     const linearKeyStatus = vi.fn(() => Promise.resolve<LinearKeyStatus>('configured'))
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts({ showsIssues: true, showsPullRequests: true, loadPullRequests, linearKeyStatus }))
     expect(harness.issues).not.toHaveBeenCalled()
     expect(loadPullRequests).not.toHaveBeenCalled()
@@ -514,7 +514,7 @@ describe('tab gating', () => {
 describe('the Issue tab', () => {
   function openIssues(read: Promise<RemoteListRead<RemoteIssue>> | (() => Promise<RemoteListRead<RemoteIssue>>), extra: Record<string, unknown> = {}) {
     const issues = vi.fn((_id: string) => (typeof read === 'function' ? read() : read))
-    vi.stubGlobal('stewardx', stubApi({ issues }))
+    vi.stubGlobal('steward', stubApi({ issues }))
     const onCreate = vi.fn()
     openNewWorktreeSheet(opts({ showsIssues: true, onCreate, ...extra }))
     tabButton((extra.issueSource as { presentation: { title: string } } | undefined)?.presentation.title ?? 'Issues').click()
@@ -550,7 +550,7 @@ describe('the Issue tab', () => {
   })
 
   it('shows No Fizzy Board and fetches nothing for a Fizzy source with no board', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const { issues } = openIssues(Promise.resolve({ status: 'ok', items: ISSUES }), {
       issueSource: issuesSourceFor(sheetWorkspace({ issueSource: 'fizzy' }), NO_ACTIONS),
     })
@@ -616,7 +616,7 @@ describe('the Issue tab', () => {
   })
 
   it('creates card-fz-<n> for a Fizzy source', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const { onCreate } = openIssues(Promise.resolve({ status: 'ok', items: [{ ...ISSUES[0]!, number: 113 }] }), {
       issueSource: issuesSourceFor(sheetWorkspace({ issueSource: 'fizzy', fizzyBoardID: 'b1' }), NO_ACTIONS),
     })
@@ -642,7 +642,7 @@ describe('the Pull Request tab', () => {
   })
 
   function openPullRequests(list: RemoteListRead<GitHubPullRequest>, search = vi.fn((_query: string) => new Promise<RemoteListRead<GitHubPullRequest>>(() => {})), extra: Record<string, unknown> = {}) {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const loadPullRequests = vi.fn(() => Promise.resolve(list))
     const onCreate = vi.fn()
     openNewWorktreeSheet(opts({ showsPullRequests: true, loadPullRequests, searchPullRequests: search, onCreate, ...extra }))
@@ -663,7 +663,7 @@ describe('the Pull Request tab', () => {
   })
 
   it('shows No Pull Requests with the message and a Retry, and no search box, when the first load fails', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     let calls = 0
     const loadPullRequests = vi.fn(() => {
       calls += 1
@@ -707,7 +707,7 @@ describe('the Pull Request tab', () => {
   })
 
   it('drops a list that lands after the tab was left, and loads again on the next visit', async () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const first = deferred<RemoteListRead<GitHubPullRequest>>()
     let calls = 0
     const loadPullRequests = vi.fn(() => {
@@ -838,7 +838,7 @@ describe('the Linear tab', () => {
   }
 
   async function openLinear(extra: Record<string, unknown>) {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const onCreate = vi.fn()
     openNewWorktreeSheet(opts({ onCreate, ...extra }))
     tabButton('Linear').click()

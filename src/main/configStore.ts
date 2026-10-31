@@ -62,7 +62,7 @@ export async function readWorkspaces(): Promise<ReadResult> {
   return { ok: true, workspaces: [...result.document.workspaces] }
 }
 
-/** The `idleEviction` block of StewardX's `workspaces.json`. A file that is missing or does not parse reads as disabled. */
+/** The `idleEviction` block of Steward's `workspaces.json`. A file that is missing or does not parse reads as disabled. */
 export async function readIdleEviction(): Promise<IdleEvictionConfig> {
   const path = join(configDir(), WORKSPACES_FILE)
   try {
@@ -292,7 +292,7 @@ export async function writeSidebarWidth(px: number): Promise<void> {
   })
 }
 
-/** The editor's share beside the markdown preview: app-wide, like Steward's. */
+/** The editor's share beside the markdown preview: app-wide, like the Swift app's. */
 export const readMarkdownPreviewRatio = (): Promise<number> => readRatio(MARKDOWN_PREVIEW_RATIO_FILE)
 export const writeMarkdownPreviewRatio = (ratio: number): Promise<void> => writeRatio(MARKDOWN_PREVIEW_RATIO_FILE, ratio)
 
@@ -318,7 +318,7 @@ async function writeFlag(file: string, value: boolean): Promise<void> {
   })
 }
 
-/** App-wide, like Steward's: one setting for the editor, not one per workspace or per file. */
+/** App-wide, like the Swift app's: one setting for the editor, not one per workspace or per file. */
 export const readWordWrap = (): Promise<boolean> => readFlag(WORD_WRAP_FILE, DEFAULT_WORD_WRAP)
 export const writeWordWrap = (wrap: boolean): Promise<void> => writeFlag(WORD_WRAP_FILE, wrap)
 

@@ -53,14 +53,14 @@ describe('WebviewGuest user agent', () => {
 })
 
 describe('WebviewGuest link routing', () => {
-  const bridge = window as unknown as { stewardx?: unknown }
+  const bridge = window as unknown as { steward?: unknown }
   afterEach(() => {
-    delete bridge.stewardx
+    delete bridge.steward
   })
 
   function marks(routesLinksOut: boolean): number[] {
     const sent: number[] = []
-    bridge.stewardx = { browser: { routePullRequestLinks: (id: number) => sent.push(id) } }
+    bridge.steward = { browser: { routePullRequestLinks: (id: number) => sent.push(id) } }
     const guest = new WebviewGuest(noEvents, routesLinksOut)
     Object.assign(guest.el, { getWebContentsId: () => 42 })
     guest.el.dispatchEvent(new Event('dom-ready'))

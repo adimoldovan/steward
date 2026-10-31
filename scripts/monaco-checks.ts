@@ -74,7 +74,7 @@ async function roundTrip(): Promise<string> {
   return `${text.split('\n').length} lines through setValue and back`
 }
 
-// Steward had to turn folding off; this is the assertion that StewardX did not inherit that.
+// The Swift app had to turn folding off; this is the assertion that Steward did not inherit that.
 async function folds(): Promise<string> {
   const editor = editorOn(FOLDABLE)
   const lineCount = FOLDABLE.split('\n').length
@@ -120,7 +120,7 @@ function paneOn(): EditorView {
 }
 
 // The editor the app actually builds, rather than a bare `monaco.editor.create`: what matters is
-// that the options in `editorOptions` reach Monaco, and above all that the three settings Steward
+// that the options in `editorOptions` reach Monaco, and above all that the three settings the Swift app
 // had to turn off to stop its editor crashing are still on here.
 async function configuration(): Promise<string> {
   const view = paneOn()
@@ -149,7 +149,7 @@ async function configuration(): Promise<string> {
   return `folding on, wrap off, ${fontSize}px over ${lineHeight}px, tab ${String(tabSize)}`
 }
 
-// Survey §6.2: Steward turned the matching-bracket highlight off to stop a crash, and StewardX ships
+// Survey §6.2: the Swift app turned the matching-bracket highlight off to stop a crash, and Steward ships
 // it on. It lives in `contrib/bracketMatching`, which `editor.api.js` does not carry, so what has to
 // be checked is that this contribution is loaded and working — not that some adjacent bracket
 // feature answers, since depth colouring lives in the model and is on either way.
@@ -220,7 +220,7 @@ async function aLateLoadReachesTheEditor(): Promise<string> {
 /**
  * Monaco refuses a second model on one URI, and the viewer keeps one document store per workspace,
  * so two workspaces with the same absolute path open have two live models for it. That is a normal
- * arrangement here: a plain worktree shares its parent's folder by design, and Steward's
+ * arrangement here: a plain worktree shares its parent's folder by design, and the Swift app's
  * `workspaces.json` is full of them. Unscoped, the second `createModel` threw inside the document's
  * load — an unhandled rejection, and a tab that spun for ever with nothing on screen to say why.
  *

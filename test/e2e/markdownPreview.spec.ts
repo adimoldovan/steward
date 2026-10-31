@@ -36,7 +36,7 @@ const PNG = Buffer.from(
 const FILLER = Array.from({ length: 80 }, (_, i) => `Filler paragraph ${i + 1}.`).join('\n\n')
 
 /** Written by any payload that runs. Harmless: a string on a window. */
-const RAN = '__stewardxPreviewRan'
+const RAN = '__stewardPreviewRan'
 
 /** `docs-site`, a sibling fixture workspace: only its id is used, to name a file of this one. */
 const OTHER_WORKSPACE_ID = 'alpha2'
@@ -115,19 +115,19 @@ async function expectFrameShows(window: Page, marker: string, when: string, note
 async function watchAddedFrames(window: Page): Promise<void> {
   await window.evaluate(() => {
     const store = window as unknown as Record<string, unknown>
-    ;(store.__stewardxFrameObserver as MutationObserver | undefined)?.disconnect()
-    store.__stewardxAddedFrames = 0
+    ;(store.__stewardFrameObserver as MutationObserver | undefined)?.disconnect()
+    store.__stewardAddedFrames = 0
     const observer = new MutationObserver((records) => {
       for (const record of records) {
         for (const node of Array.from(record.addedNodes)) {
           if (!(node instanceof Element)) continue
           const added = (node.localName === 'iframe' ? 1 : 0) + node.querySelectorAll('iframe').length
-          store.__stewardxAddedFrames = (store.__stewardxAddedFrames as number) + added
+          store.__stewardAddedFrames = (store.__stewardAddedFrames as number) + added
         }
       }
     })
     observer.observe(document.body, { childList: true, subtree: true })
-    store.__stewardxFrameObserver = observer
+    store.__stewardFrameObserver = observer
   })
 }
 
@@ -138,8 +138,8 @@ async function stampFrame(window: Page, token: string): Promise<void> {
       const frame = document.querySelector<HTMLIFrameElement>(selector)
       const doc = frame?.contentDocument
       if (frame === null || frame === undefined || doc === null || doc === undefined) return 'no frame document to stamp'
-      ;(frame as unknown as Record<string, unknown>).__stewardxStamp = value
-      ;(doc as unknown as Record<string, unknown>).__stewardxStamp = value
+      ;(frame as unknown as Record<string, unknown>).__stewardStamp = value
+      ;(doc as unknown as Record<string, unknown>).__stewardStamp = value
       return 'stamped'
     },
     { selector: FRAME, value: token },
@@ -161,7 +161,7 @@ async function stampedFrameState(window: Page): Promise<{
     const frames = document.querySelectorAll<HTMLIFrameElement>(selector)
     const frame = frames[0]
     const store = window as unknown as Record<string, unknown>
-    if (frame === undefined) return { frames: 0, added: store.__stewardxAddedFrames }
+    if (frame === undefined) return { frames: 0, added: store.__stewardAddedFrames }
     let href: string | null = null
     let text: string | null = null
     let documentStamp: unknown = null
@@ -169,18 +169,18 @@ async function stampedFrameState(window: Page): Promise<{
       href = frame.contentWindow?.location.href ?? null
       const doc = frame.contentDocument
       text = doc?.documentElement?.textContent ?? null
-      documentStamp = doc === null ? 'no document' : (doc as unknown as Record<string, unknown>).__stewardxStamp
+      documentStamp = doc === null ? 'no document' : (doc as unknown as Record<string, unknown>).__stewardStamp
     } catch (error) {
       href = `unreadable: ${String(error)}`
     }
     return {
       frames: frames.length,
       connected: frame.isConnected,
-      elementStamp: (frame as unknown as Record<string, unknown>).__stewardxStamp,
+      elementStamp: (frame as unknown as Record<string, unknown>).__stewardStamp,
       documentStamp,
       href,
       text,
-      added: store.__stewardxAddedFrames,
+      added: store.__stewardAddedFrames,
     }
   }, FRAME)
 }
@@ -251,7 +251,7 @@ async function recordNavigations(app: ElectronApplication): Promise<void> {
     const events: unknown[] = []
     const win = BrowserWindow.getAllWindows()[0]!
     const contents = win.webContents
-    ;(globalThis as { __stewardxNavigations?: unknown }).__stewardxNavigations = {
+    ;(globalThis as { __stewardNavigations?: unknown }).__stewardNavigations = {
       attachedTo: { id: contents.id, type: contents.getType(), url: contents.getURL() },
       events,
     }
@@ -293,7 +293,7 @@ async function navigationOutcome(
   prefix: string,
 ): Promise<{ failCodes: number[]; completed: number; committedOK: number }> {
   return await app.evaluate((_electron, prefix) => {
-    const events = (globalThis as { __stewardxNavigations?: { events: Array<Record<string, unknown>> } }).__stewardxNavigations?.events ?? []
+    const events = (globalThis as { __stewardNavigations?: { events: Array<Record<string, unknown>> } }).__stewardNavigations?.events ?? []
     const named = (key: string) => (entry: Record<string, unknown>) => typeof entry[key] === 'string' && (entry[key] as string).startsWith(prefix)
     return {
       failCodes: events
@@ -315,7 +315,7 @@ async function navigationOutcome(
  */
 async function navigationLog(app: ElectronApplication): Promise<{ attachedTo: unknown; all: unknown; events: unknown[] | null }> {
   const seen = await app.evaluate(({ webContents }) => ({
-    record: (globalThis as { __stewardxNavigations?: { attachedTo: unknown; events: Array<Record<string, unknown>> } }).__stewardxNavigations ?? null,
+    record: (globalThis as { __stewardNavigations?: { attachedTo: unknown; events: Array<Record<string, unknown>> } }).__stewardNavigations ?? null,
     all: webContents.getAllWebContents().map((contents) => ({ id: contents.id, type: contents.getType(), url: contents.getURL() })),
   }))
   const events =
@@ -432,10 +432,10 @@ async function setFrameScrollTop(window: Page, top: number): Promise<void> {
 /** Main's `shell.openExternal`, replaced so a followed link is recorded instead of opening the system browser. */
 async function stubOpenExternal(app: ElectronApplication): Promise<void> {
   const replaced = await app.evaluate(({ shell }) => {
-    const store = globalThis as { __stewardxOpened?: string[] }
-    store.__stewardxOpened = []
+    const store = globalThis as { __stewardOpened?: string[] }
+    store.__stewardOpened = []
     const stub = async (url: string): Promise<void> => {
-      store.__stewardxOpened!.push(url)
+      store.__stewardOpened!.push(url)
     }
     ;(shell as { openExternal: unknown }).openExternal = stub
     return shell.openExternal === stub
@@ -444,7 +444,7 @@ async function stubOpenExternal(app: ElectronApplication): Promise<void> {
 }
 
 async function openedExternally(app: ElectronApplication): Promise<string[]> {
-  return await app.evaluate(() => (globalThis as { __stewardxOpened?: string[] }).__stewardxOpened ?? [])
+  return await app.evaluate(() => (globalThis as { __stewardOpened?: string[] }).__stewardOpened ?? [])
 }
 
 /**
@@ -566,14 +566,14 @@ test('the preview renders a document that can do nothing but be looked at', asyn
     // The frame as the running app built it.
     const shape = await window.evaluate((selector) => {
       const frame = document.querySelector<HTMLIFrameElement>(selector)!
-      return { sandbox: frame.sandbox.value, stewardx: typeof (frame.contentWindow as unknown as Record<string, unknown>).stewardx }
+      return { sandbox: frame.sandbox.value, steward: typeof (frame.contentWindow as unknown as Record<string, unknown>).steward }
     }, FRAME)
     expect(shape.sandbox, `the frame's sandbox is "${shape.sandbox}"`).toBe('allow-same-origin')
-    expect(shape.stewardx, 'the preload API is reachable from the frame').toBe('undefined')
+    expect(shape.steward, 'the preload API is reachable from the frame').toBe('undefined')
 
     // A local image loads through the preview scheme.
     const local = await settledImage(window, (candidate) => candidate.alt === 'local', 'local')
-    expect(local.src ?? '', `the local image's src is ${local.src}`).toMatch(/^stewardx-markdown:\/\/local\/alpha1\//)
+    expect(local.src ?? '', `the local image's src is ${local.src}`).toMatch(/^steward-markdown:\/\/local\/alpha1\//)
     expect(local.naturalWidth, `the local image did not load: ${JSON.stringify(local)}`).toBeGreaterThan(0)
 
     // A missing one fails rather than resolving somewhere else.
@@ -656,9 +656,9 @@ test('the preview renders a document that can do nothing but be looked at', asyn
         const frame = document.querySelector<HTMLIFrameElement>(selector)!
         const doc = frame.contentDocument!
         const store = window as unknown as Record<string, unknown>
-        store.__stewardxViolations = []
+        store.__stewardViolations = []
         doc.addEventListener('securitypolicyviolation', (event) => {
-          ;(store.__stewardxViolations as string[]).push(`${event.effectiveDirective} ${event.blockedURI}`)
+          ;(store.__stewardViolations as string[]).push(`${event.effectiveDirective} ${event.blockedURI}`)
         })
         const script = doc.createElement('script')
         script.textContent = `window.parent.${key} = 'injected script'`
@@ -705,7 +705,7 @@ test('the preview renders a document that can do nothing but be looked at', asyn
               decodedBodySize: timing.decodedBodySize,
             }
           })
-        return { entries, violations: [...(window as unknown as { __stewardxViolations: string[] }).__stewardxViolations] }
+        return { entries, violations: [...(window as unknown as { __stewardViolations: string[] }).__stewardViolations] }
       },
       { selector: FRAME, cssURL: cssTarget },
     )
@@ -727,18 +727,18 @@ test('the preview renders a document that can do nothing but be looked at', asyn
       ({ selector, fileURL }) => {
         const doc = document.querySelector<HTMLIFrameElement>(selector)!.contentDocument!
         const store = window as unknown as Record<string, unknown>
-        store.__stewardxFileImage = 'pending'
+        store.__stewardFileImage = 'pending'
         const img = doc.createElement('img')
         img.id = 'injected-file-image'
-        img.addEventListener('load', () => (store.__stewardxFileImage = 'load'))
-        img.addEventListener('error', () => (store.__stewardxFileImage = 'error'))
+        img.addEventListener('load', () => (store.__stewardFileImage = 'load'))
+        img.addEventListener('error', () => (store.__stewardFileImage = 'error'))
         img.src = fileURL
         doc.documentElement.append(img)
       },
       { selector: FRAME, fileURL: cssTarget },
     )
     const fileImageEvent = await eventually(
-      () => window.evaluate(() => (window as unknown as Record<string, unknown>).__stewardxFileImage as string),
+      () => window.evaluate(() => (window as unknown as Record<string, unknown>).__stewardFileImage as string),
       (event) => event !== 'pending',
       10_000,
     )
@@ -871,11 +871,11 @@ test('the preview frame never navigates to content on its own, not by a meta ref
 
     // An about:blank navigation makes no request, so main never sees it and it commits. It carries nothing: no script
     // (sandbox), no network, no text. What matters is that the view puts the document back.
-    await expectFrameShows(window, 'EDITED-REFRESH', 'before sending the frame to about:blank?stewardx-probe', () => navigations(app))
+    await expectFrameShows(window, 'EDITED-REFRESH', 'before sending the frame to about:blank?steward-probe', () => navigations(app))
     await watchAddedFrames(window)
     await stampFrame(window, 'about')
-    await sendFrameTo(window, 'about:blank?stewardx-probe')
-    await expectFrameRecovers(window, 'EDITED-REFRESH', 'the parent sent the frame to about:blank?stewardx-probe', 'about', {
+    await sendFrameTo(window, 'about:blank?steward-probe')
+    await expectFrameRecovers(window, 'EDITED-REFRESH', 'the parent sent the frame to about:blank?steward-probe', 'about', {
       soft: true,
       note: () => navigations(app),
     })
@@ -972,7 +972,7 @@ test('the split drags from either edge of the divider, resets on a double-click,
     return box.width
   }
   const storedRatio = (): Promise<number> =>
-    window.evaluate(() => (window as unknown as { stewardx: { uiState: { markdownPreviewRatio(): Promise<number> } } }).stewardx.uiState.markdownPreviewRatio())
+    window.evaluate(() => (window as unknown as { steward: { uiState: { markdownPreviewRatio(): Promise<number> } } }).steward.uiState.markdownPreviewRatio())
   const drag = async (fromX: number, byX: number): Promise<void> => {
     const box = (await divider.boundingBox())!
     const y = box.y + box.height / 2
@@ -1005,7 +1005,7 @@ test('the split drags from either edge of the divider, resets on a double-click,
     const expected = wider / (splitWidth - 6)
     const dragged = await eventually(storedRatio, (ratio) => Math.abs(ratio - expected) < 0.01, 5_000)
     expect(Math.abs(dragged - expected), `stored ratio ${dragged}, editor share on screen ${expected}`).toBeLessThan(0.01)
-    expect(existsSync(join(configDir, 'markdown-preview-ratio.json')), 'no ratio file in the StewardX config dir').toBe(true)
+    expect(existsSync(join(configDir, 'markdown-preview-ratio.json')), 'no ratio file in the Steward config dir').toBe(true)
 
     await divider.dblclick()
     const reset = await eventually(() => width(editor, 'editor'), (value) => Math.abs(value - (splitWidth - 6) / 2) < 3, 5_000)
@@ -1126,7 +1126,7 @@ async function clipboardContents(app: ElectronApplication): Promise<ClipboardCon
   })
 }
 
-const SAVED_CLIPBOARD = '__stewardxSavedClipboard'
+const SAVED_CLIPBOARD = '__stewardSavedClipboard'
 
 /**
  * Keeps the user's whole clipboard in main — every item, every type, its data as `read()` gave it — so it can be written
@@ -1184,7 +1184,7 @@ async function restoreClipboardAndClose(app: ElectronApplication, close: () => P
   if (failure !== null) throw failure
 }
 
-const CLIPBOARD_SENTINEL = 'STEWARDX-CLIPBOARD-SENTINEL'
+const CLIPBOARD_SENTINEL = 'STEWARD-CLIPBOARD-SENTINEL'
 
 async function setClipboardText(app: ElectronApplication, text: string): Promise<void> {
   await app.evaluate(async ({ clipboard }, value) => await clipboard.writeText(value), text)
@@ -1410,7 +1410,7 @@ test('a mermaid block renders as a styled SVG diagram, one whose CSS could fetch
         styled: svgs.map((svg) => svg.querySelector(':scope > style') !== null),
         code: Array.from(doc.querySelectorAll('pre > code.language-mermaid'), (code) => code.textContent ?? ''),
         // Mermaid draws into the app's own body, and a broken diagram once left its error drawing there.
-        leftInApp: document.querySelectorAll('[id*="stewardx-mermaid"]').length,
+        leftInApp: document.querySelectorAll('[id*="steward-mermaid"]').length,
       }
     }, FRAME)
 

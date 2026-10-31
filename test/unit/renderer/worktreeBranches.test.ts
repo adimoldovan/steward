@@ -43,7 +43,7 @@ afterEach(() => {
 describe('BranchStore', () => {
   it('loads the map once at construction and exposes it via `branches`', async () => {
     const stubs: Stubs = { map: { w1: 'main' }, callCount: 0 }
-    vi.stubGlobal('stewardx', { workspaces: stubBridge(stubs) })
+    vi.stubGlobal('steward', { workspaces: stubBridge(stubs) })
     const store = newStore()
     await store.ready
 
@@ -53,7 +53,7 @@ describe('BranchStore', () => {
 
   it('adopts a later push, not the answer already loaded at subscribe time', async () => {
     const stubs: Stubs = { map: { w1: 'main' }, callCount: 0 }
-    vi.stubGlobal('stewardx', { workspaces: stubBridge(stubs) })
+    vi.stubGlobal('steward', { workspaces: stubBridge(stubs) })
     const store = newStore()
     await store.ready
 
@@ -69,7 +69,7 @@ describe('BranchStore', () => {
 
   it('keeps the previous answer when the initial read fails', async () => {
     const stubs: Stubs = { map: {}, callCount: 0 }
-    vi.stubGlobal('stewardx', {
+    vi.stubGlobal('steward', {
       workspaces: {
         branches: () => Promise.reject(new Error('boom')),
         onBranchesChanged: stubBridge(stubs).onBranchesChanged,
@@ -84,7 +84,7 @@ describe('BranchStore', () => {
   it('does not let a slow initial read overwrite a push that arrived first', async () => {
     const stubs: Stubs = { map: { w1: 'stale-initial' }, callCount: 0 }
     let resolveInitial!: (map: BranchMap) => void
-    vi.stubGlobal('stewardx', {
+    vi.stubGlobal('steward', {
       workspaces: {
         branches: () => new Promise<BranchMap>((resolve) => (resolveInitial = resolve)),
         onBranchesChanged: stubBridge(stubs).onBranchesChanged,
@@ -100,7 +100,7 @@ describe('BranchStore', () => {
 
   it('stops receiving pushes once disposed', async () => {
     const stubs: Stubs = { map: {}, callCount: 0 }
-    vi.stubGlobal('stewardx', { workspaces: stubBridge(stubs) })
+    vi.stubGlobal('steward', { workspaces: stubBridge(stubs) })
     const store = newStore()
     await store.ready
     store.dispose()

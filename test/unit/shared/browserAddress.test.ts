@@ -71,7 +71,7 @@ describe('isLoadableURL', () => {
   })
 
   it('names the one browser partition', () => {
-    expect(BROWSER_PARTITION).toBe('persist:stewardx-browser')
+    expect(BROWSER_PARTITION).toBe('persist:steward-browser')
   })
 })
 
@@ -93,7 +93,7 @@ describe('the Default URL setting', () => {
 
 describe('the address message', () => {
   it('collapses interior whitespace', () => {
-    expect(addressErrorMessage(' foo bar\n\tbaz ')).toBe('StewardX can’t open “foo bar baz”.')
+    expect(addressErrorMessage(' foo bar\n\tbaz ')).toBe('Steward can’t open “foo bar baz”.')
   })
 
   it('caps the address at 80 characters', () => {

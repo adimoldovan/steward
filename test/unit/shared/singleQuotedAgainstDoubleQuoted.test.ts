@@ -35,8 +35,8 @@ const CORPUS = [...generatedCorpus(), ...HAND_PICKED]
 // A PATH/HOME that resolve to nothing, so a double-quoted value that breaks out into command
 // substitution (`$(touch pwned)` is in HAND_PICKED) fails to find the command instead of running it.
 const SANDBOX_ENV = {
-  PATH: '/nonexistent/stewardx-shell-quoting-oracle-sandbox',
-  HOME: '/nonexistent/stewardx-shell-quoting-oracle-sandbox',
+  PATH: '/nonexistent/steward-shell-quoting-oracle-sandbox',
+  HOME: '/nonexistent/steward-shell-quoting-oracle-sandbox',
 }
 
 // A double-quoted value can also break out into an unquoted `>` (both are in METACHARACTERS),
@@ -45,7 +45,7 @@ const SANDBOX_ENV = {
 // spawn below runs from a throwaway directory so that redirection lands there, not in the repo.
 // No corpus value carries a `/`, so a corrupted one cannot name a path outside that directory
 // either. Adding `/` to the alphabet would give up that second half of the containment.
-const sandboxCwd = mkdtempSync(join(tmpdir(), 'stewardx-shell-quoting-oracle-'))
+const sandboxCwd = mkdtempSync(join(tmpdir(), 'steward-shell-quoting-oracle-'))
 afterAll(() => rmSync(sandboxCwd, { recursive: true, force: true }))
 
 function runShellScript(script: string): string[] | null {

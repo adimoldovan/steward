@@ -127,17 +127,17 @@ function shellPty(recorded: Spawns): FakePty {
 }
 
 beforeEach(() => {
-  temp = mkdtempSync(join(tmpdir(), 'stewardx-sessions-'))
-  previousConfigDir = process.env.STEWARDX_CONFIG_DIR
+  temp = mkdtempSync(join(tmpdir(), 'steward-sessions-'))
+  previousConfigDir = process.env.STEWARD_CONFIG_DIR
   previousHome = process.env.HOME
-  process.env.STEWARDX_CONFIG_DIR = join(temp, 'config')
+  process.env.STEWARD_CONFIG_DIR = join(temp, 'config')
   process.env.HOME = join(temp, 'home')
   mkdirSync(join(temp, 'home'), { recursive: true })
 })
 
 afterEach(() => {
-  if (previousConfigDir === undefined) delete process.env.STEWARDX_CONFIG_DIR
-  else process.env.STEWARDX_CONFIG_DIR = previousConfigDir
+  if (previousConfigDir === undefined) delete process.env.STEWARD_CONFIG_DIR
+  else process.env.STEWARD_CONFIG_DIR = previousConfigDir
   if (previousHome === undefined) delete process.env.HOME
   else process.env.HOME = previousHome
   rmSync(temp, { recursive: true, force: true })
@@ -166,7 +166,7 @@ describe('spawning', () => {
   it('sets the terminal environment and drops what belongs to the app', () => {
     process.env.ELECTRON_RUN_AS_NODE = '1'
     process.env.NODE_OPTIONS = '--enable-source-maps'
-    process.env.STEWARDX_HIDE_WINDOW = '1'
+    process.env.STEWARD_HIDE_WINDOW = '1'
     try {
       const recorded = spawns()
       new SessionManager(recorded.spawn, () => {}).open(workspace(), [])
@@ -175,13 +175,13 @@ describe('spawning', () => {
       expect(env?.['COLORTERM']).toBe('truecolor')
       expect(env?.['ELECTRON_RUN_AS_NODE']).toBeUndefined()
       expect(env?.['NODE_OPTIONS']).toBeUndefined()
-      expect(env?.['STEWARDX_HIDE_WINDOW']).toBeUndefined()
-      expect(env?.['STEWARDX_CONFIG_DIR']).toBeUndefined()
-      expect(env?.['STEWARDX_SPACE_ID']).toBeUndefined()
+      expect(env?.['STEWARD_HIDE_WINDOW']).toBeUndefined()
+      expect(env?.['STEWARD_CONFIG_DIR']).toBeUndefined()
+      expect(env?.['STEWARD_SPACE_ID']).toBeUndefined()
     } finally {
       delete process.env.ELECTRON_RUN_AS_NODE
       delete process.env.NODE_OPTIONS
-      delete process.env.STEWARDX_HIDE_WINDOW
+      delete process.env.STEWARD_HIDE_WINDOW
     }
   })
 
@@ -446,7 +446,7 @@ describe('command lines', () => {
     const sidecar = join(temp, 'config', 'claude-sessions', 'wt1', 'live-session')
     const pinned = readFileSync(sidecar, 'utf8')
     const settings = join(temp, 'config', 'claude-sessions', 'hook-settings.json')
-    expect(line).toBe(`STEWARDX_SPACE_ID='wt1' claude --settings '${settings}' --session-id '${pinned}'`)
+    expect(line).toBe(`STEWARD_SPACE_ID='wt1' claude --settings '${settings}' --session-id '${pinned}'`)
   })
 
   it('resumes a plain worktree once its transcript exists', () => {
@@ -456,7 +456,7 @@ describe('command lines', () => {
     transcript(temp, pinned)
     const settings = join(temp, 'config', 'claude-sessions', 'hook-settings.json')
     expect(claudeCommandLine(workspace({ id: 'wt1', plainWorktree: true }), temp, false)).toBe(
-      `STEWARDX_SPACE_ID='wt1' claude --settings '${settings}' --resume '${pinned}'`,
+      `STEWARD_SPACE_ID='wt1' claude --settings '${settings}' --resume '${pinned}'`,
     )
   })
 })
@@ -482,7 +482,7 @@ describe('a non-git parent that shares its folder with a plain worktree', () => 
     const recorded = spawnParent(workspace({ id: 'w', parentID: 'p', plainWorktree: true }))
     const pinned = readFileSync(sidecar('p'), 'utf8')
     expect(claudePty(recorded).writes).toEqual([
-      `STEWARDX_SPACE_ID='p' claude --settings '${settings()}' --session-id '${pinned}'\n`,
+      `STEWARD_SPACE_ID='p' claude --settings '${settings()}' --session-id '${pinned}'\n`,
     ])
   })
 
@@ -491,7 +491,7 @@ describe('a non-git parent that shares its folder with a plain worktree', () => 
     const recorded = spawnParent(workspace({ id: 'w', parentID: 'p', plainWorktree: true }))
     expect(readFileSync(sidecar('p'), 'utf8')).toBe(SESSION_ID)
     expect(claudePty(recorded).writes).toEqual([
-      `STEWARDX_SPACE_ID='p' claude --settings '${settings()}' --resume '${SESSION_ID}'\n`,
+      `STEWARD_SPACE_ID='p' claude --settings '${settings()}' --resume '${SESSION_ID}'\n`,
     ])
   })
 

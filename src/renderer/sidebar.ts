@@ -210,12 +210,12 @@ export class SidebarView implements View {
     )
     this.gitRepoIDs = gitRepos.ids
     this.disposers.push(
-      window.stewardx.menu.on('menu:selectPrevious', () => this.step('previous')),
-      window.stewardx.menu.on('menu:selectNext', () => this.step('next')),
-      window.stewardx.terminals.onState(this.onTerminalState),
-      window.stewardx.workspaces.onChanged(() => void this.load()),
-      window.stewardx.workspaces.onSelect((id) => void this.selectFromMain(id)),
-      window.stewardx.workspaces.onAutoPullChanged((statuses) => {
+      window.steward.menu.on('menu:selectPrevious', () => this.step('previous')),
+      window.steward.menu.on('menu:selectNext', () => this.step('next')),
+      window.steward.terminals.onState(this.onTerminalState),
+      window.steward.workspaces.onChanged(() => void this.load()),
+      window.steward.workspaces.onSelect((id) => void this.selectFromMain(id)),
+      window.steward.workspaces.onAutoPullChanged((statuses) => {
         this.autoPullStatuses = statuses
         this.rebuild()
       }),
@@ -230,7 +230,7 @@ export class SidebarView implements View {
       this.pullRequests.subscribe(() => this.rebuild()),
       this.ciPolls.subscribe(() => this.rebuild()),
       this.viewerLogins.subscribe(() => this.rebuild()),
-      window.stewardx.worktrees.onStateChanged((state) => {
+      window.steward.worktrees.onStateChanged((state) => {
         this.creatingWorktreeParentIDs = new Set(state.creatingParentIDs)
         this.archivingWorktreeIDs = new Set(state.archivingIDs)
         this.removingWorktreeIDs = new Set(state.removingIDs)
@@ -245,7 +245,7 @@ export class SidebarView implements View {
     // was when main read it, so a push that arrived meanwhile is newer and the answer is dropped:
     // `publishIfChanged` sends nothing for a set that has not changed, so a row this answer took
     // back would stay cold until some other change.
-    window.stewardx.terminals
+    window.steward.terminals
       .state()
       .then((state) => {
         if (!this.disposed && !this.sawTerminalPush) this.onTerminalState(state)
@@ -282,10 +282,10 @@ export class SidebarView implements View {
     const generation = (this.loadGeneration += 1)
     try {
       const [workspacesResult, collapsedGroups, foldedWorktrees, defaultClaudeCommand] = await Promise.all([
-        window.stewardx.workspaces.read(),
-        window.stewardx.uiState.collapsedGroups(),
-        window.stewardx.uiState.foldedWorktrees(),
-        window.stewardx.uiState.defaultClaudeCommand(),
+        window.steward.workspaces.read(),
+        window.steward.uiState.collapsedGroups(),
+        window.steward.uiState.foldedWorktrees(),
+        window.steward.uiState.defaultClaudeCommand(),
       ])
       if (generation !== this.loadGeneration) return
       this.defaultClaudeCommand = defaultClaudeCommand
@@ -333,7 +333,7 @@ export class SidebarView implements View {
    */
   private refreshLogos(): void {
     const generation = this.loadGeneration
-    void window.stewardx.workspaces.logos().then(
+    void window.steward.workspaces.logos().then(
       (logos) => {
         if (this.disposed || generation !== this.loadGeneration) return
         this.logos = logos
@@ -405,7 +405,7 @@ export class SidebarView implements View {
     const existing = names(rootWorkspaces(this.workspaces))
     const updated = togglingCollapse(name, [...this.collapsedGroups], existing)
     this.collapsedGroups = new Set(updated)
-    window.stewardx.uiState.setCollapsedGroups(updated).catch((error: unknown) => {
+    window.steward.uiState.setCollapsedGroups(updated).catch((error: unknown) => {
       console.warn('Failed to save collapsed groups', error)
     })
     this.rebuild()
@@ -417,7 +417,7 @@ export class SidebarView implements View {
     const existing = this.workspaces.map((workspace) => workspace.id)
     const updated = togglingCollapse(id, [...this.foldedWorkspaceIDs], existing)
     this.foldedWorkspaceIDs = new Set(updated)
-    window.stewardx.uiState.setFoldedWorktrees(updated).catch((error: unknown) => {
+    window.steward.uiState.setFoldedWorktrees(updated).catch((error: unknown) => {
       console.warn('Failed to save folded worktrees', error)
     })
     this.rebuild()
@@ -556,7 +556,7 @@ export class SidebarView implements View {
    *  never stored. */
   private onAddWorktreeClick(workspace: Workspace, shiftHeld: boolean): void {
     if (shiftHeld) {
-      void window.stewardx.worktrees.quickCreate(workspace.id).then((refusal) => this.showWorktreeRefusal(refusal))
+      void window.steward.worktrees.quickCreate(workspace.id).then((refusal) => this.showWorktreeRefusal(refusal))
       return
     }
     this.openNewWorktreeSheetFor(workspace)
@@ -574,24 +574,24 @@ export class SidebarView implements View {
     const id = workspace.id
     this.closeOverlay = openNewWorktreeSheet({
       parentName: workspace.name,
-      parentPath: expandTilde(workspace.path, window.stewardx.home),
+      parentPath: expandTilde(workspace.path, window.steward.home),
       isPlainWorktree,
       suggestedName: nextSuggestedWorktreeName(new Set(childNames), ''),
       // `null` ("could not tell") passes straight through — `UsedNames` already carries
       // that state, so there is no need to hide it behind a promise that never settles.
       loadUsedNames: () =>
-        window.stewardx.worktrees.usedNames(workspace.id).then((names) => (names === null ? null : new Set(names))),
-      loadExistingWorktrees: () => window.stewardx.worktrees.existing(workspace.id),
+        window.steward.worktrees.usedNames(workspace.id).then((names) => (names === null ? null : new Set(names))),
+      loadExistingWorktrees: () => window.steward.worktrees.existing(workspace.id),
       showsIssues: showsIssueTab(showsIssues(workspace), isPlainWorktree, resolvedIssueSource(workspace)),
       issueSource: issuesSourceFor(workspace, NO_ROW_ACTIONS),
       showsPullRequests: resolvedPullRequestsFilter(workspace) !== 'noPullRequests',
-      loadPullRequests: () => window.stewardx.remoteLists.pullRequests(id),
-      searchPullRequests: (query) => window.stewardx.remoteLists.searchPullRequests(id, query),
-      linearKeyStatus: () => window.stewardx.linear.keyStatus(),
-      saveLinearKey: (key) => window.stewardx.linear.saveKey(key),
-      lookUpLinearIssue: (identifier) => window.stewardx.linear.lookUp(identifier),
+      loadPullRequests: () => window.steward.remoteLists.pullRequests(id),
+      searchPullRequests: (query) => window.steward.remoteLists.searchPullRequests(id, query),
+      linearKeyStatus: () => window.steward.linear.keyStatus(),
+      saveLinearKey: (key) => window.steward.linear.saveKey(key),
+      lookUpLinearIssue: (identifier) => window.steward.linear.lookUp(identifier),
       onCreate: (source, folder) => {
-        void window.stewardx.worktrees
+        void window.steward.worktrees
           .create(workspace.id, source, folder)
           .then((refusal) => this.showWorktreeRefusal(refusal))
       },
@@ -637,7 +637,7 @@ export class SidebarView implements View {
         this.worktreeRefusal = null
         this.renderWorktreeAlert()
       } else {
-        window.stewardx.worktrees.dismissError()
+        window.steward.worktrees.dismissError()
       }
     }
     const spec: AlertSpec = {
@@ -733,7 +733,7 @@ export class SidebarView implements View {
     this.dirtyArchiveAlertEl = null
     if (worktree === null) return
 
-    const advance = (): void => window.stewardx.worktrees.advanceDirtyArchive()
+    const advance = (): void => window.steward.worktrees.advanceDirtyArchive()
     const spec: AlertSpec = {
       title: 'Archive worktree with uncommitted changes?',
       message: dirtyArchiveMessage(worktree.name),
@@ -744,7 +744,7 @@ export class SidebarView implements View {
           // One call, not a commit followed by an advance: the second would race the push that
           // unmounts this overlay, so main does both (`worktrees:archive`'s `commit` argument).
           run: () =>
-            void window.stewardx.worktrees
+            void window.steward.worktrees
               .commitArchive(worktree.id)
               .then((refusal) => this.showWorktreeRefusal(refusal)),
         },
@@ -1002,7 +1002,7 @@ export class SidebarView implements View {
   }
 
   private mutate(mutation: Mutation): void {
-    void window.stewardx.workspaces
+    void window.steward.workspaces
       .mutate(mutation)
       .then((outcome) => {
         // A refused mutation is a no-op the UI already prevents (an unchanged name, a blank
@@ -1072,7 +1072,7 @@ export class SidebarView implements View {
       currentBranch: branch,
       usedNames,
       onRename: (name) => {
-        void window.stewardx.worktrees
+        void window.steward.worktrees
           .rename(workspace.id, name)
           .then((refusal) => this.showWorktreeRefusal(refusal))
       },
@@ -1086,27 +1086,27 @@ export class SidebarView implements View {
       openWorkStatusMenu: (event) => this.openWorkStatusMenu(workspace, event),
       openSettings: () => this.openSettingsForWorkspace(workspace),
       copyPath: () => copyToClipboard(workspace.path),
-      reveal: () => window.stewardx.files.reveal(workspace.id, workspace.path),
+      reveal: () => window.steward.files.reveal(workspace.id, workspace.path),
       remove: () => void this.removeWorkspace(workspace),
       // Through the flows, never the bare `{ op: 'archive' }` mutation: that wrote the stamp and
       // nothing else, so a dirty worktree lost its uncommitted work to the purge with no warning
       // and its session was left running with no row to reach it through. `commitArchive` is what
       // uses the mutation now.
       archive: () =>
-        void window.stewardx.worktrees.archive(workspace.id).then((refusal) => this.showWorktreeRefusal(refusal)),
-      openOnGitHub: () => window.stewardx.external.openOnGitHub(workspace.id),
-      openInVSCode: () => window.stewardx.external.openInVSCode(workspace.id),
-      openInITerm: () => window.stewardx.external.openInITerm(workspace.id),
-      openPullRequest: () => window.stewardx.external.openPullRequest(workspace.id),
+        void window.steward.worktrees.archive(workspace.id).then((refusal) => this.showWorktreeRefusal(refusal)),
+      openOnGitHub: () => window.steward.external.openOnGitHub(workspace.id),
+      openInVSCode: () => window.steward.external.openInVSCode(workspace.id),
+      openInITerm: () => window.steward.external.openInITerm(workspace.id),
+      openPullRequest: () => window.steward.external.openPullRequest(workspace.id),
       copyPullRequestLink: () => {
         const pullRequest = this.shownPullRequestFor(workspace.id)
         if (pullRequest !== null) copyToClipboard(pullRequestMarkdownLink(pullRequest))
       },
       checkPullRequestState: () => void this.checkPullRequestState(workspace.id),
-      setToIdle: () => window.stewardx.terminals.stop(workspace.id),
+      setToIdle: () => window.steward.terminals.stop(workspace.id),
       togglePark: () => {
         if (workspace.parked) this.unparkAskedID = null
-        else window.stewardx.terminals.stop(workspace.id)
+        else window.steward.terminals.stop(workspace.id)
         this.mutate({ op: 'setParked', id: workspace.id, parked: !workspace.parked })
       },
     }
@@ -1126,7 +1126,7 @@ export class SidebarView implements View {
     this.recheckingIDs = new Set([...this.recheckingIDs, id])
     this.rebuild()
     try {
-      await window.stewardx.workspaces.recheckPullRequest(id)
+      await window.steward.workspaces.recheckPullRequest(id)
     } catch {
       // Main never rejects; a broken bridge must still end the spinner.
     } finally {
@@ -1249,7 +1249,7 @@ export class SidebarView implements View {
   /** One call: main confirms and removes, so no worktree can join the cascade while the prompt is open. */
   private async removeWorkspace(workspace: Workspace): Promise<void> {
     try {
-      const outcome = await window.stewardx.workspaces.remove(workspace.id)
+      const outcome = await window.steward.workspaces.remove(workspace.id)
       if (outcome.outcome === 'failed') this.setBanner(outcome.error)
     } catch (error) {
       this.setBanner(error instanceof Error ? error.message : String(error))

@@ -29,7 +29,7 @@ let bridge: {
 
 beforeEach(() => {
   bridge = { issuesCalls: [], browseCalls: [], opened: [], creates: [], refusal: null, issues: [] }
-  vi.stubGlobal('stewardx', {
+  vi.stubGlobal('steward', {
     remoteLists: {
       issues: (...args: unknown[]) => {
         bridge.issuesCalls.push(args)

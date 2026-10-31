@@ -1,7 +1,7 @@
 import { h, type View } from './dom.ts'
 
 export const DIVIDER_PX = 6
-/** Steward's `minThickness` for a terminal pane. */
+/** The Swift app's `minThickness` for a terminal pane. */
 const MIN_PANE_PX = 120
 
 /** `rows` stacks its children, `columns` sits them side by side. The template string is the same either way. */

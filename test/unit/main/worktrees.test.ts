@@ -95,23 +95,23 @@ beforeEach(async () => {
   gitFns.existingBranchNames.mockReset().mockResolvedValue(new Set())
   gitFns.existingWorktrees.mockReset().mockResolvedValue({ type: 'worktrees', worktrees: [] })
   originalHome = process.env.HOME
-  originalConfigDir = process.env.STEWARDX_CONFIG_DIR
-  home = await mkdtemp(join(tmpdir(), 'stewardx-worktrees-'))
+  originalConfigDir = process.env.STEWARD_CONFIG_DIR
+  home = await mkdtemp(join(tmpdir(), 'steward-worktrees-'))
   process.env.HOME = home
-  process.env.STEWARDX_CONFIG_DIR = join(home, 'config')
-  await mkdir(process.env.STEWARDX_CONFIG_DIR, { recursive: true })
+  process.env.STEWARD_CONFIG_DIR = join(home, 'config')
+  await mkdir(process.env.STEWARD_CONFIG_DIR, { recursive: true })
 })
 
 afterEach(async () => {
   if (originalHome === undefined) delete process.env.HOME
   else process.env.HOME = originalHome
-  if (originalConfigDir === undefined) delete process.env.STEWARDX_CONFIG_DIR
-  else process.env.STEWARDX_CONFIG_DIR = originalConfigDir
+  if (originalConfigDir === undefined) delete process.env.STEWARD_CONFIG_DIR
+  else process.env.STEWARD_CONFIG_DIR = originalConfigDir
   await rm(home, { recursive: true, force: true })
 })
 
 async function writeWorkspaces(workspaces: unknown[]): Promise<void> {
-  await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), JSON.stringify({ workspaces }))
+  await writeFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), JSON.stringify({ workspaces }))
 }
 
 /** The renderer's unsaved buffers, as `confirmPermanentDelete` sees them. Each prompt answers `dialogAnswer`. */
@@ -258,7 +258,7 @@ describe('validateNewWorktreeSource', () => {
 
 describe('worktreeStore', () => {
   it('read() is null on an unparseable config, not an empty list', async () => {
-    await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'not json')
+    await writeFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'not json')
 
     expect(await worktreeStore().read()).toBeNull()
   })
@@ -288,7 +288,7 @@ describe('worktreeStore', () => {
   })
 
   it('mutate() reports failed, not refused, when the config cannot be read', async () => {
-    await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'not json')
+    await writeFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'not json')
 
     const outcome = await worktreeStore().mutate((list) => [...list])
 
@@ -529,7 +529,7 @@ describe('worktrees:create', () => {
 
     expect(gitFns.addPullRequestWorktree).toHaveBeenCalledWith(7, join(home, 'repo-worktrees', 'pr-7'), join(home, 'repo'), 'ghe', null)
     expect(flows.errors).toEqual([])
-    const stored = JSON.parse(await readFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
+    const stored = JSON.parse(await readFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
       workspaces: Array<{ name: string; ghCommand?: string }>
     }
     expect(stored.workspaces.find((w) => w.name === 'pr-7')?.ghCommand).toBe(' ghe ')
@@ -549,7 +549,7 @@ describe('worktrees:create', () => {
       await create({}, 'parent', { kind: 'pullRequest', pullRequest: { number: 7, worktreeName: 'pr-7' } }, '', background),
     ).toBeNull()
 
-    const stored = JSON.parse(await readFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
+    const stored = JSON.parse(await readFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
       workspaces: Array<{ id: string; name: string }>
     }
     const selectedIDs = broadcasts.filter(([channel]) => channel === 'workspaces:select').map(([, id]) => id)
@@ -559,7 +559,7 @@ describe('worktrees:create', () => {
   it('opens a new worktree it started and sends it the start command, with Enter', async () => {
     await writeWorkspaces([{ id: 'parent', name: 'repo', path: join(home, 'repo') }])
     await mkdir(join(home, 'repo', '.git'), { recursive: true })
-    await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'start-commands.json'), JSON.stringify({ issue: '/fix', pullRequest: '' }))
+    await writeFile(join(process.env.STEWARD_CONFIG_DIR!, 'start-commands.json'), JSON.stringify({ issue: '/fix', pullRequest: '' }))
     const opened: string[] = []
     const seeds: unknown[][] = []
     const sessions = {
@@ -649,7 +649,7 @@ describe('worktrees:create', () => {
   })
 
   it('refuses, rather than silently no-opping, when the config cannot be read', async () => {
-    await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'not json')
+    await writeFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'not json')
     registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const create = handlers.get('worktrees:create')!
 
@@ -669,7 +669,7 @@ describe('worktrees:quickCreate', () => {
   })
 
   it('refuses, rather than silently no-opping, when the config cannot be read', async () => {
-    await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'not json')
+    await writeFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'not json')
     registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const quickCreate = handlers.get('worktrees:quickCreate')!
 
@@ -682,7 +682,7 @@ describe('worktrees:quickCreate', () => {
     registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const quickCreate = handlers.get('worktrees:quickCreate')!
     const children = async (): Promise<number> => {
-      const stored = JSON.parse(await readFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
+      const stored = JSON.parse(await readFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
         workspaces: { parentID?: string }[]
       }
       return stored.workspaces.filter((w) => w.parentID === 'parent').length
@@ -706,7 +706,7 @@ describe('worktrees:rename — refusal paths', () => {
   })
 
   it('refuses, rather than silently no-opping, when the config cannot be read', async () => {
-    await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'not json')
+    await writeFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'not json')
     registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const rename = handlers.get('worktrees:rename')!
 
@@ -758,7 +758,7 @@ describe('worktrees:usedNames', () => {
   })
 
   it('is null, not [], when the config cannot be read', async () => {
-    await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'not json')
+    await writeFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'not json')
     registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
     const usedNames = handlers.get('worktrees:usedNames')!
 
@@ -822,7 +822,7 @@ describe('the archive, delete and dismiss channels', () => {
     const refusal = await handlers.get('worktrees:archive')!({}, 'child', false)
 
     expect(refusal).toBeNull()
-    const written = JSON.parse(await readFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
+    const written = JSON.parse(await readFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
       workspaces: Array<{ id: string; archivedAt?: number }>
     }
     expect(typeof written.workspaces.find((w) => w.id === 'child')?.archivedAt).toBe('number')
@@ -848,7 +848,7 @@ describe('the archive, delete and dismiss channels', () => {
 
     expect(refusal).toBeNull()
     expect(flows.confirmingDirtyArchive).toBeNull()
-    const written = JSON.parse(await readFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
+    const written = JSON.parse(await readFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
       workspaces: Array<{ id: string; archivedAt?: number }>
     }
     expect(typeof written.workspaces.find((w) => w.id === 'child')?.archivedAt).toBe('number')
@@ -879,7 +879,7 @@ describe('the archive, delete and dismiss channels', () => {
       join(home, 'repo'),
       false,
     )
-    const written = JSON.parse(await readFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
+    const written = JSON.parse(await readFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
       workspaces: Array<{ id: string }>
     }
     expect(written.workspaces.map((entry) => entry.id)).toEqual(['parent'])
@@ -951,7 +951,7 @@ describe('the archive, delete and dismiss channels', () => {
     expect(await handlers.get('worktrees:delete')!({}, 'child')).toBeNull()
 
     expect(renderer.asked[0]?.detail).toBe(
-      'This removes the worktree from StewardX. The folder it shares with its parent stays on disk.',
+      'This removes the worktree from Steward. The folder it shares with its parent stays on disk.',
     )
     expect(gitFns.removeWorktree).not.toHaveBeenCalled()
   })
@@ -1069,7 +1069,7 @@ describe('the archive, delete and dismiss channels', () => {
   })
 
   it('refuses both channels when the config will not parse', async () => {
-    await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), '{ not json')
+    await writeFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), '{ not json')
     registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
 
     expect(await handlers.get('worktrees:archive')!({}, 'child', false)).toContain("Couldn't read the workspace list.")
@@ -1222,7 +1222,7 @@ describe('runArchivePurge', () => {
   })
 
   it('purges nothing when the config will not parse', async () => {
-    await writeFile(join(process.env.STEWARDX_CONFIG_DIR!, 'workspaces.json'), '{ not json')
+    await writeFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), '{ not json')
     const flows = fakeFlows()
 
     await runArchivePurge(flows, stamp)

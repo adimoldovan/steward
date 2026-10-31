@@ -15,7 +15,7 @@ const KEY = 'lin_api_SHEETCANARY_41c7'
 let directory: string
 
 beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'stewardx-linear-ipc-'))
+  directory = await mkdtemp(join(tmpdir(), 'steward-linear-ipc-'))
 })
 
 afterEach(async () => {

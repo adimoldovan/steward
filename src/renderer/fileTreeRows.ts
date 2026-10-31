@@ -4,18 +4,18 @@ import { copyText, parentOf } from '../shared/filePath.ts'
 
 /** `FileBrowserView.swift:953` — the copy button's checkmark reset delay. */
 export const COPY_RESET_MS = 1200
-/** No ported constant for this: Steward's indent comes from a native `DisclosureGroup`, which has
+/** No ported constant for this: the Swift app's indent comes from a native `DisclosureGroup`, which has
  * no fixed px value. Picked to read like a conventional VS Code-style tree. */
 const INDENT_PX = 16
 const ROW_BASE_PADDING_PX = 4
 
 /**
- * A custom MIME type, not a bare `text/plain`, so `dragover` can tell a StewardX file row
+ * A custom MIME type, not a bare `text/plain`, so `dragover` can tell a Steward file row
  * apart from an ordinary Finder file drag (which carries `Files`, never this type) without reading
  * the unreadable-during-dragover payload value — the type list alone is enough, and is all the DnD
  * spec allows at that point.
  */
-export const FILE_DRAG_TYPE = 'application/x-stewardx-file-path'
+export const FILE_DRAG_TYPE = 'application/x-steward-file-path'
 
 /** A file row's drop target is its parent directory — "matching how VS Code's explorer drops onto
  * a file"; a folder row targets itself. */

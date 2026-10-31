@@ -67,7 +67,7 @@ const columns = new WorkspaceColumnsView({
 
 // The window has no native title bar (`titleBarStyle: 'hiddenInset'`), so this row is the only
 // place the window can be dragged from. Its CSS carries `-webkit-app-region: drag`.
-const windowTitle = h('span', { class: 'titlebar__title' }, 'StewardX')
+const windowTitle = h('span', { class: 'titlebar__title' }, 'Steward')
 let sidebarVisible = true
 const sidebarToggleIcon = h('span', { class: 'codicon codicon-layout-sidebar-left' })
 const sidebarToggle = h(
@@ -80,7 +80,7 @@ const sidebarToggle = h(
     onClick: () => {
       // Main owns the answer — it also ticks the View-menu checkbox — and sends it back on
       // `menu:toggleSidebar`, which is where it is applied. Nothing is changed optimistically here.
-      void window.stewardx.uiState.setSidebarVisible(!sidebarVisible).catch(() => {})
+      void window.steward.uiState.setSidebarVisible(!sidebarVisible).catch(() => {})
     },
   },
   sidebarToggleIcon,
@@ -123,14 +123,14 @@ const homeButton = h(
 )
 // Never disposed, like `sidebar` and `columns`: it lives as long as the window.
 const home = new HomeView(
-  () => window.stewardx.workspaces.add(),
+  () => window.steward.workspaces.add(),
   () => void sidebar.load(),
 )
 
 let selectedWorkspace: Workspace | null = null
 const sidebar = new SidebarView((workspace) => {
   selectedWorkspace = workspace
-  windowTitle.textContent = workspace?.name ?? 'StewardX'
+  windowTitle.textContent = workspace?.name ?? 'Steward'
   searchButton.disabled = workspace === null
   if (workspace !== null) home.commitEdits()
   home.el.hidden = workspace !== null
@@ -139,13 +139,13 @@ const sidebar = new SidebarView((workspace) => {
   columns.show(workspace)
   // Selecting a workspace makes it active: auto-pull's selection trigger (f-103). Main keeps the id
   // as the last activated one, so its foreground trigger has something to replay.
-  if (workspace !== null) window.stewardx.workspaces.activated(workspace.id)
+  if (workspace !== null) window.steward.workspaces.activated(workspace.id)
 }, gitRepoIDs)
 
 // A worktree created from a pull request opens on its PR view (#103). Read off the same push the
 // sidebar selects from, rather than through it: the flag is the viewer's business, and the viewer
 // keys it by id, so nothing here depends on which of the two listeners runs first.
-window.stewardx.workspaces.onSelect((id, opensPullRequest) => {
+window.steward.workspaces.onSelect((id, opensPullRequest) => {
   if (opensPullRequest) columns.viewer.showPullRequestWhenDetected(id)
 })
 
@@ -160,9 +160,9 @@ const openWorkspaceSettings = (): void => {
   if (isOverlayOpen()) return
   sidebar.openSettingsForSelected()
 }
-window.stewardx.menu.on('menu:openSettings', openWorkspaceSettings)
+window.steward.menu.on('menu:openSettings', openWorkspaceSettings)
 
-// StewardX ▸ Settings…: the app-wide settings are a section of Home. Not while an overlay is up,
+// Steward ▸ Settings…: the app-wide settings are a section of Home. Not while an overlay is up,
 // for the reason Show Archived Worktrees gives below.
 const openAppSettings = (): void => {
   closeSettingsMenu?.()
@@ -170,7 +170,7 @@ const openAppSettings = (): void => {
   sidebar.showHome()
   home.showSettings()
 }
-window.stewardx.menu.on('menu:appSettings', openAppSettings)
+window.steward.menu.on('menu:appSettings', openAppSettings)
 
 const settingsButton: HTMLElement = h(
   'button',
@@ -186,7 +186,7 @@ const settingsButton: HTMLElement = h(
       const { right, top } = settingsButton.getBoundingClientRect()
       closeSettingsMenu = openContextMenu(new MouseEvent('click', { clientX: right + 4, clientY: top }), [
         { label: 'Workspace Settings…', disabled: selectedWorkspace === null, run: openWorkspaceSettings },
-        { label: 'StewardX Settings…', run: openAppSettings },
+        { label: 'Steward Settings…', run: openAppSettings },
       ])
     },
   },
@@ -194,37 +194,37 @@ const settingsButton: HTMLElement = h(
 )
 
 // The quit guard in main asks about the buffers only the viewer holds.
-window.stewardx.workspaces.onEvicted((id) => columns.viewer.evict(id))
-window.stewardx.lifecycle.onDirtyDocuments((ids) => {
+window.steward.workspaces.onEvicted((id) => columns.viewer.evict(id))
+window.steward.lifecycle.onDirtyDocuments((ids) => {
   home.commitEdits()
   return columns.viewer.dirtyDocuments(ids)
 })
-window.stewardx.lifecycle.onSaveDocuments((documents) => columns.viewer.saveDocuments(documents))
-window.stewardx.lifecycle.ready()
+window.steward.lifecycle.onSaveDocuments((documents) => columns.viewer.saveDocuments(documents))
+window.steward.lifecycle.ready()
 
 // The archived list is a section of Home. Not while an overlay is up: switching the workspace out
 // from under an open sheet would leave it editing one that is no longer on screen.
-window.stewardx.menu.on('menu:showArchived', () => {
+window.steward.menu.on('menu:showArchived', () => {
   if (isOverlayOpen()) return
   sidebar.showHome()
   home.showArchived()
 })
 
-window.stewardx.menu.on('menu:focusClaude', () => panes.focusPane('claude'))
-window.stewardx.menu.on('menu:focusShell', () => panes.focusPane('shell'))
+window.steward.menu.on('menu:focusClaude', () => panes.focusPane('claude'))
+window.steward.menu.on('menu:focusShell', () => panes.focusPane('shell'))
 // App-wide, and the diff pane reads the same setting as the file editor.
-window.stewardx.menu.on('menu:toggleWordWrap', (wrap) => {
+window.steward.menu.on('menu:toggleWordWrap', (wrap) => {
   editor?.setWordWrap(wrap)
   diffEditor?.setWordWrap(wrap)
 })
 
 const layout = h('div', { class: 'app-layout' })
 const resizer = sidebarResizer(layout, (px) => {
-  void window.stewardx.uiState.setSidebarWidth(px)
+  void window.steward.uiState.setSidebarWidth(px)
 })
 // `.catch` because `invoke` rejects when no handler is registered yet — the renderer can reload
 // ahead of main under `watch.sh`. `setWidth` itself ignores an answer that lost a race to a drag.
-void window.stewardx.uiState
+void window.steward.uiState
   .sidebarWidth()
   .then((px) => resizer.setWidth(px))
   .catch(() => {})
@@ -240,8 +240,8 @@ const applySidebarVisible = (visible: boolean): void => {
     ? 'codicon codicon-layout-sidebar-left'
     : 'codicon codicon-layout-sidebar-left-off'
 }
-window.stewardx.menu.on('menu:toggleSidebar', applySidebarVisible)
-void window.stewardx.uiState
+window.steward.menu.on('menu:toggleSidebar', applySidebarVisible)
+void window.steward.uiState
   .sidebarVisible()
   .then(applySidebarVisible)
   .catch(() => {})

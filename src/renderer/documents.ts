@@ -241,7 +241,7 @@ export class DocumentStore {
     const pending = document.text
     const baseline = document.baseline
     const generation = this.bump(path)
-    const result = await window.stewardx.files
+    const result = await window.steward.files
       .write(this.workspaceID, path, pending, { baseline, force })
       .catch((error: unknown): WriteResult => ({ outcome: 'failed', message: messageOf(error) }))
     // A failed or refused write leaves the buffer alone, so the tab stays open and dirty.
@@ -317,7 +317,7 @@ export class DocumentStore {
   }
 
   private async read(path: string): Promise<FileContents> {
-    return window.stewardx.files.read(this.workspaceID, path).catch((): FileContents => ({ kind: 'denied' }))
+    return window.steward.files.read(this.workspaceID, path).catch((): FileContents => ({ kind: 'denied' }))
   }
 
   private bump(path: string): number {

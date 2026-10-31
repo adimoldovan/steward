@@ -1,6 +1,6 @@
 import { parentOf, standardize } from './filePath.ts'
 
-export const MARKDOWN_SCHEME = 'stewardx-markdown'
+export const MARKDOWN_SCHEME = 'steward-markdown'
 
 // The id rides in the path, not the host: a standard scheme's host is lower-cased, and an id is not.
 const HOST = 'local'

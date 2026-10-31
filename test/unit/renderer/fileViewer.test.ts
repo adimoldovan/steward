@@ -15,7 +15,7 @@ import type { DiffSide, GitDiffResult } from '../../../src/shared/gitDiff.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../../../src/shared/gitStatus.ts'
 import type { FileContents, PathKind, WatchSignal, WriteResult } from '../../../src/shared/fileSystem.ts'
 import type { MenuChannel } from '../../../src/shared/menu.ts'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { TabsSnapshot } from '../../../src/shared/fileTabs.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { PullRequestMap } from '../../../src/shared/worktreePullRequest.ts'
@@ -180,7 +180,7 @@ function open(options: Options = {}): Harness {
   const previewRatioWrites: number[] = []
   disposedBuffers.length = 0
 
-  const api: StewardXApi = {
+  const api: StewardApi = {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
     dialog: {
@@ -352,7 +352,7 @@ function open(options: Options = {}): Harness {
     },
   }
 
-  window.stewardx = api
+  window.steward = api
   const view = new FileViewerView({
     createEditor: (wordWrap) => {
       wordWraps.push(wordWrap)
@@ -1435,10 +1435,10 @@ describe('FileViewerView diff tabs', () => {
   })
 
   // Copy Path on a diff tab used to put the tab's raw
-  // `stewardx-diff:` key on the clipboard — silently wrong rather than inert, since it looks like a
+  // `steward-diff:` key on the clipboard — silently wrong rather than inert, since it looks like a
   // path. It must resolve to the real file path, the same way `absolutePathFor` already does for a
   // renamed-tab close.
-  it('Copy Path on a diff tab copies the real file path, not the stewardx-diff: url', async () => {
+  it('Copy Path on a diff tab copies the real file path, not the steward-diff: url', async () => {
     const h = open({ status: oneUnstaged, diff: () => Promise.resolve(loadedDiff) })
     h.view.show(workspace())
     h.view.openDiff('src/a.ts', 'unstaged')
@@ -1711,7 +1711,7 @@ describe('FileViewerView diff tabs', () => {
     const h = open({ status: oneUnstaged, diff: () => Promise.resolve(loadedDiff) })
     h.view.show(workspace())
     h.view.restore('w1', {
-      openFiles: [{ url: 'stewardx-diff:staged:src/a.ts', isPreview: false }],
+      openFiles: [{ url: 'steward-diff:staged:src/a.ts', isPreview: false }],
       activeURL: null,
     })
     await tick()

@@ -2,7 +2,7 @@ import type { PullRequestFilter } from './githubPullRequest.ts'
 
 /**
  * `Steward/Models/Workspace.swift:493-496`'s manual-status enum, plus `waitingForReview`
- * (StewardX #104), which Steward had no case for — so every `Record<WorkStatus, …>` and list
+ * (#104), which the Swift app had no case for — so every `Record<WorkStatus, …>` and list
  * ported from it carries one entry Swift never had. Its on-disk raw values are kebab-case tokens
  * (`"waiting-for-author-reply"`, …) — `configFile.ts` maps between those and these camelCase
  * identifiers at decode/encode time; nothing here writes the wire form.
@@ -91,7 +91,7 @@ export const ARCHIVE_RETENTION = 7 * 24 * 60 * 60
 
 /**
  * Whether the archive auto-purge may ever take this row: an archived **worktree**, never an archived
- * root. Steward's own `archivedWorktrees` (`WorkspaceStore.swift:205`) filters on `isArchived`
+ * root. The Swift app's own `archivedWorktrees` (`WorkspaceStore.swift:205`) filters on `isArchived`
  * alone, and this deliberately diverges from it. Archive is offered only on a worktree's row menu
  * (`sidebarMenus.ts`: "a worktree's only way out is Archive"), so a root can be archived only by
  * hand-editing the config — and the purge's licence to force rests on the archived list stating

@@ -60,7 +60,7 @@ export interface SettingsPromptOptions {
    * for the same reason). The claude-command field is unaffected.
    */
   readonly showRemoteCommand: boolean
-  /** What an empty claude field falls back to — the app-wide default (StewardX ▸
+  /** What an empty claude field falls back to — the app-wide default (Steward ▸
    * Settings…), which is `claude` unless it has been set. */
   readonly claudePlaceholder: string
   /** The raw field text for both fields, plus the finished command list. Trimming and collapsing
@@ -138,7 +138,7 @@ function removeCommand(commands: readonly WorkspaceCommand[], index: number): Wo
 }
 
 /**
- * The workspace settings StewardX honours — the claude command, the OrbStack remote-command prefix,
+ * The workspace settings Steward honours — the claude command, the OrbStack remote-command prefix,
  * the `gh` command, the Browser's default address, auto-pull, the Issues list and its Fizzy board,
  * the Pull Requests filter, and the workspace's command list (f-105). A centred sheet like
  * `openNamePrompt` — Return commits every field, Escape and an outside click cancel — with the

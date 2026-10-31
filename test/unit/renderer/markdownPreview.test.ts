@@ -43,7 +43,7 @@ describe('the shell', () => {
   })
 
   it('allows images from https and the resource scheme only', () => {
-    expect(FRAME_CSP).toContain('img-src https: stewardx-markdown:;')
+    expect(FRAME_CSP).toContain('img-src https: steward-markdown:;')
     expect(FRAME_CSP).not.toMatch(/'self'|data:|blob:|file:/)
   })
 
@@ -251,10 +251,10 @@ describe('inertRewrite: image sources', () => {
     ['a climb to the disk root', '../../../../etc/passwd'],
     ['a climb out of the workspace that keeps the id segment', '../../../outside.png'],
     ['a climb into another workspace', '../../../../../Other-B2/Users/me/other/a.png'],
-    ['a scheme URL into another workspace', 'stewardx-markdown://local/Other-B2/Users/me/other/a.png'],
+    ['a scheme URL into another workspace', 'steward-markdown://local/Other-B2/Users/me/other/a.png'],
     ['a climb into another workspace whose path lies under this root', '../../../../../Other-B2/Users/me/repo/a.png'],
-    ['a scheme URL into another workspace whose path lies under this root', 'stewardx-markdown://local/Other-B2/Users/me/repo/a.png'],
-    ['a scheme URL outside this workspace root', 'stewardx-markdown://local/Ws-A1/Users/me/secret.png'],
+    ['a scheme URL into another workspace whose path lies under this root', 'steward-markdown://local/Other-B2/Users/me/repo/a.png'],
+    ['a scheme URL outside this workspace root', 'steward-markdown://local/Ws-A1/Users/me/secret.png'],
     ['an encoded climb', 'a%2F..%2F..%2F..%2F..%2Fsecret.png'],
     ['an absolute path', '/etc/passwd'],
     ['http', 'http://example.com/a.png'],
@@ -262,7 +262,7 @@ describe('inertRewrite: image sources', () => {
     ['data', 'data:image/png;base64,iVBORw0KGgo='],
     ['file', 'file:///etc/passwd'],
     ['blob', 'blob:file:///x'],
-    ['a malformed scheme URL', 'stewardx-markdown:a.png'],
+    ['a malformed scheme URL', 'steward-markdown:a.png'],
   ])('removes %s', (_name, src) => {
     const { doc } = rewritten(`<img src="${src}">`)
     expect(doc.querySelector('img')!.hasAttribute('src')).toBe(false)
@@ -293,8 +293,8 @@ describe('inertRewrite: links', () => {
     ['a mail link', 'mailto:me@example.com', { kind: 'external', url: 'mailto:me@example.com' }, 'mailto:me@example.com'],
     ['a file outside the workspace', '../../../../etc/hosts', { kind: 'none' }, null],
     ['an absolute path', '/etc/hosts', { kind: 'none' }, null],
-    ['another workspace', 'stewardx-markdown://local/Other-B2/Users/me/other/a.md', { kind: 'none' }, null],
-    ['another workspace under the same folder', 'stewardx-markdown://local/Other-B2/Users/me/repo/a.md', { kind: 'none' }, null],
+    ['another workspace', 'steward-markdown://local/Other-B2/Users/me/other/a.md', { kind: 'none' }, null],
+    ['another workspace under the same folder', 'steward-markdown://local/Other-B2/Users/me/repo/a.md', { kind: 'none' }, null],
     ['javascript', 'javascript:alert(1)', { kind: 'none' }, null],
     ['file', 'file:///etc/hosts', { kind: 'none' }, null],
     ['data', 'data:text/html,x', { kind: 'none' }, null],

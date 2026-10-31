@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 
 app.dock?.hide()
 
-const MARKER = 'stewardx-pty-ok'
+const MARKER = 'steward-pty-ok'
 const TIMEOUT_MS = 5000
 // An X10 mouse report for a click at column 96: `0x80` is what a utf-8 encode would turn into two
 // bytes. node-pty types `write` as string-only and branches on `typeof data === 'string'` inside,

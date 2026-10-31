@@ -98,14 +98,14 @@ function liveTimers(): Timer[] {
 }
 
 beforeEach(() => {
-  temp = mkdtempSync(join(tmpdir(), 'stewardx-idle-'))
+  temp = mkdtempSync(join(tmpdir(), 'steward-idle-'))
   previousHome = process.env.HOME
-  previousConfigDir = process.env.STEWARDX_CONFIG_DIR
-  previousSweepMs = process.env.STEWARDX_IDLE_SWEEP_MS
+  previousConfigDir = process.env.STEWARD_CONFIG_DIR
+  previousSweepMs = process.env.STEWARD_IDLE_SWEEP_MS
   // A developer with the e2e override exported would otherwise read their own shell's cadence here.
-  delete process.env.STEWARDX_IDLE_SWEEP_MS
+  delete process.env.STEWARD_IDLE_SWEEP_MS
   process.env.HOME = join(temp, 'home')
-  process.env.STEWARDX_CONFIG_DIR = join(temp, 'config')
+  process.env.STEWARD_CONFIG_DIR = join(temp, 'config')
   mkdirSync(join(temp, 'home'), { recursive: true })
   now = 1_000_000
   timers = []
@@ -122,10 +122,10 @@ beforeEach(() => {
 afterEach(() => {
   if (previousHome === undefined) delete process.env.HOME
   else process.env.HOME = previousHome
-  if (previousConfigDir === undefined) delete process.env.STEWARDX_CONFIG_DIR
-  else process.env.STEWARDX_CONFIG_DIR = previousConfigDir
-  if (previousSweepMs === undefined) delete process.env.STEWARDX_IDLE_SWEEP_MS
-  else process.env.STEWARDX_IDLE_SWEEP_MS = previousSweepMs
+  if (previousConfigDir === undefined) delete process.env.STEWARD_CONFIG_DIR
+  else process.env.STEWARD_CONFIG_DIR = previousConfigDir
+  if (previousSweepMs === undefined) delete process.env.STEWARD_IDLE_SWEEP_MS
+  else process.env.STEWARD_IDLE_SWEEP_MS = previousSweepMs
   rmSync(temp, { recursive: true, force: true })
 })
 
@@ -260,7 +260,7 @@ describe('evaluate', () => {
 })
 
 describe('eviction', () => {
-  it('forgets the clocks of an evicted workspace, as Steward does', () => {
+  it('forgets the clocks of an evicted workspace, as the Swift app does', () => {
     sweep.setConfig(enabled(0, 0))
     open('a')
     expect(sweep.isIdle('a')).toBe(true)
@@ -328,19 +328,19 @@ describe('the timer', () => {
    * 1, and anything past a signed 32-bit millisecond count alike as 1 ms — a sweep on every tick of
    * the loop.
    */
-  it('takes a positive STEWARDX_IDLE_SWEEP_MS and ignores anything else', () => {
+  it('takes a positive STEWARD_IDLE_SWEEP_MS and ignores anything else', () => {
     for (const junk of ['', 'soon', '0', '-1', '0.001', '1.5', '3000000000', 'NaN', 'Infinity']) {
-      process.env.STEWARDX_IDLE_SWEEP_MS = junk
+      process.env.STEWARD_IDLE_SWEEP_MS = junk
       expect(sweepIntervalMs(), `${JSON.stringify(junk)} was taken as an interval`).toBe(IDLE_SWEEP_INTERVAL_MS)
     }
 
-    process.env.STEWARDX_IDLE_SWEEP_MS = '1000'
+    process.env.STEWARD_IDLE_SWEEP_MS = '1000'
     expect(sweepIntervalMs()).toBe(1_000)
 
     sweep.setConfig(enabled(0, 0))
     expect(liveTimers().map((timer) => timer.ms)).toEqual([1_000])
 
-    delete process.env.STEWARDX_IDLE_SWEEP_MS
+    delete process.env.STEWARD_IDLE_SWEEP_MS
     expect(sweepIntervalMs()).toBe(IDLE_SWEEP_INTERVAL_MS)
   })
 })

@@ -4,7 +4,7 @@ import { bufferURI, createMonacoBuffer } from '../../../src/renderer/editor.ts'
 import { monaco } from '../../../src/renderer/monaco.ts'
 import { isConflict } from '../../../src/main/fileSystem.ts'
 import type { FileContents, WriteResult } from '../../../src/shared/fileSystem.ts'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 
 /** Drains every pending microtask (including chained ones) before the next assertion. */
 function tick(): Promise<void> {
@@ -129,7 +129,7 @@ class FakeDisk {
 
 let disk: FakeDisk
 
-function stubApi(overrides: Partial<StewardXApi['files']> = {}): StewardXApi {
+function stubApi(overrides: Partial<StewardApi['files']> = {}): StewardApi {
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
@@ -275,7 +275,7 @@ beforeEach(() => {
   buffers.clear()
   createdBuffers.length = 0
   disk = new FakeDisk(new Map([['/root/a.txt', { kind: 'text', text: 'one\ntwo' }]]))
-  vi.stubGlobal('stewardx', stubApi())
+  vi.stubGlobal('steward', stubApi())
 })
 
 afterEach(() => {
@@ -535,7 +535,7 @@ describe('save', () => {
 
   it('keeps the tab dirty and the buffer intact when the write fails', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({ write: () => Promise.resolve({ outcome: 'failed', message: 'EACCES: permission denied' }) }),
     )
     const store = await loaded()
@@ -550,7 +550,7 @@ describe('save', () => {
   })
 
   it('reports a bridge that rejected outright as a failure rather than losing the edits', async () => {
-    vi.stubGlobal('stewardx', stubApi({ write: () => Promise.reject(new Error('no handler')) }))
+    vi.stubGlobal('steward', stubApi({ write: () => Promise.reject(new Error('no handler')) }))
     const store = await loaded()
     bufferAt('/root/a.txt').type('!')
 

@@ -197,7 +197,7 @@ export interface WorkspaceRowOptions {
   onContextMenu: (event: MouseEvent) => void
   /** `shiftHeld` read from the click event, not stored. `null` hides the button outright. */
   onAddWorktree: ((shiftHeld: boolean) => void) | null
-  /** While true, a spinner takes the button's place — Steward swaps in a `ProgressView`, not a
+  /** While true, a spinner takes the button's place — the Swift app swaps in a `ProgressView`, not a
    *  disabled button. */
   isCreatingWorktree: boolean
   /** This workspace's auto-pull state, or `null` for nothing to show. */

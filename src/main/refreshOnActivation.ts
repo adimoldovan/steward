@@ -7,7 +7,7 @@
  * dock-click/no-windows case, not a foreground return. This synthesizes the whole-app
  * inactive→active edge from `browser-window-focus`/`browser-window-blur`, which fire per window:
  * tracking how many windows are currently focused turns that into one app-wide signal, so moving
- * between two StewardX windows (focus count 1 → 1, via a blur then a focus) never counts as a
+ * between two Steward windows (focus count 1 → 1, via a blur then a focus) never counts as a
  * return.
  *
  * A window-to-window switch fires `blur` on the old window and `focus` on the new one as two

@@ -167,7 +167,7 @@ export class WorkspaceColumnsView implements View {
     this.el.append(this.outer.el)
     this.mountColumns()
     this.disposers.push(
-      window.stewardx.menu.on('menu:toggleFileTree', (visible) => this.setTreeVisible(visible)),
+      window.steward.menu.on('menu:toggleFileTree', (visible) => this.setTreeVisible(visible)),
       // The shared store's own answer, not a fetch of this view's own — see WorkspaceColumnsOptions.
       // Covers both the answer landing after a workspace already showing turns out to need it, and a
       // later change (e.g. a window-focus refresh finding a workspace freshly `git init`-ed).
@@ -177,7 +177,7 @@ export class WorkspaceColumnsView implements View {
         if (this.treeVisible && this.isRepo(this.workspaceID) !== this.mountedAsRepo) this.mountColumns()
       }),
     )
-    void window.stewardx.uiState
+    void window.steward.uiState
       .fileTreeVisible()
       .catch((): boolean => true)
       .then((visible) => {
@@ -215,7 +215,7 @@ export class WorkspaceColumnsView implements View {
     this.persisted = null
     this.ratiosTouched = false
     this.generation += 1
-    if (id !== null) window.stewardx.files.watch(id)
+    if (id !== null) window.steward.files.watch(id)
     // A remount only when this switch crosses the repo/non-repo line — an ordinary switch between
     // two workspaces of the same kind keeps the tree's expansion state instead of losing it.
     if (this.treeVisible && this.isRepo(id) !== this.mountedAsRepo) {
@@ -247,7 +247,7 @@ export class WorkspaceColumnsView implements View {
     if (this.workspace === null || !isWithin(path, this.workspace.path)) return
     if (!this.treeVisible) {
       this.setTreeVisible(true)
-      void window.stewardx.uiState.setFileTreeVisible(true)
+      void window.steward.uiState.setFileTreeVisible(true)
     }
     this.tree?.reveal(path)
   }
@@ -281,7 +281,7 @@ export class WorkspaceColumnsView implements View {
   }
 
   private stopWatch(): void {
-    if (this.workspaceID !== null) window.stewardx.files.unwatch(this.workspaceID)
+    if (this.workspaceID !== null) window.steward.files.unwatch(this.workspaceID)
   }
 
   private mountColumns(): void {
@@ -335,7 +335,7 @@ export class WorkspaceColumnsView implements View {
     this.ratiosTouched = true
     const id = this.workspaceID
     if (id === null) return
-    window.stewardx.uiState.setColumnRatios(id, {
+    window.steward.uiState.setColumnRatios(id, {
       tree: this.treeRatio,
       viewer: this.viewerRatio,
       changes: this.changesRatio,
@@ -345,7 +345,7 @@ export class WorkspaceColumnsView implements View {
   private applyRatios(id: string | null, generation: number): void {
     this.setRatios(DEFAULT_TREE_RATIO, DEFAULT_VIEWER_RATIO, DEFAULT_CHANGES_RATIO)
     if (id === null) return
-    void window.stewardx.uiState
+    void window.steward.uiState
       .columnRatios(id)
       .catch(() => null)
       .then((ratios) => {
@@ -371,7 +371,7 @@ export class WorkspaceColumnsView implements View {
       this.finishRestore(null)
       return
     }
-    void window.stewardx.uiState
+    void window.steward.uiState
       .openFiles(id)
       .catch((): TabsSnapshot | null => null)
       .then((snapshot) => {
@@ -400,7 +400,7 @@ export class WorkspaceColumnsView implements View {
     const id = this.workspaceID
     if (!this.restored || id === null || this.lastSeen === this.persisted) return
     this.persisted = this.lastSeen
-    window.stewardx.uiState.setOpenFiles(id, snapshot)
+    window.steward.uiState.setOpenFiles(id, snapshot)
   }
 }
 

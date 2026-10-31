@@ -18,7 +18,7 @@ describe('WorktreeBranchWatcher over a live fs.watch', { timeout: 15000 }, () =>
   let root: string
 
   beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), 'stewardx-branch-watcher-'))
+    root = await mkdtemp(join(tmpdir(), 'steward-branch-watcher-'))
   })
 
   afterEach(async () => {

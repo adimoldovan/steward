@@ -15,7 +15,7 @@ import { until } from '../helpers/wait.ts'
 import { NAMES } from '../../../src/shared/worktreeName.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import { ROW_STATES, type RowState } from '../../../src/shared/sidebarItems.ts'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { Mutation, MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
 
 function tick(): Promise<void> {
@@ -66,7 +66,7 @@ function pushWorktreeState(state: Partial<WorktreeFlowsState>): void {
   for (const handler of [...worktreeStateHandlers]) handler(full)
 }
 
-/** `stewardx` must already be stubbed (`vi.stubGlobal`) before this runs — the store reads it at construction. */
+/** `steward` must already be stubbed (`vi.stubGlobal`) before this runs — the store reads it at construction. */
 function newSidebar(onSelect: (workspace: Workspace | null) => void = () => {}): SidebarView {
   const store = new GitRepoIDStore()
   gitRepoStores.push(store)
@@ -119,7 +119,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
 }
 
 function stubApi(overrides: {
-  read?: () => Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>
+  read?: () => Promise<Awaited<ReturnType<StewardApi['workspaces']['read']>>>
   gitRepos?: () => Promise<string[]>
   logos?: () => Promise<Record<string, string>>
   branches?: () => Promise<BranchMap>
@@ -143,7 +143,7 @@ function stubApi(overrides: {
     advanceDirtyArchive?: () => void
     dismissError?: () => void
   }
-}): StewardXApi {
+}): StewardApi {
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
@@ -322,7 +322,7 @@ describe('SidebarView', () => {
       workspace({ id: 'b', name: 'other', path: '~/code/other' }),
     ]
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), gitRepos: () => Promise.resolve(['a']) }),
     )
 
@@ -351,7 +351,7 @@ describe('SidebarView', () => {
   it('renders rows without waiting on the git-repo badge fetch, which can hang', async () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), gitRepos: () => new Promise(() => {}) }),
     )
 
@@ -365,7 +365,7 @@ describe('SidebarView', () => {
 
   it('selects a workspace on click and reports it', async () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
 
     const onSelect = vi.fn()
     const sidebar = newSidebar(onSelect)
@@ -379,7 +379,7 @@ describe('SidebarView', () => {
 
   it('showHome clears the selection and reports null once, and does nothing with nothing selected', async () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
 
     const onSelect = vi.fn()
     const sidebar = newSidebar(onSelect)
@@ -403,7 +403,7 @@ describe('SidebarView', () => {
       workspace({ id: 'a2', name: 'feat', parentID: 'a' }),
     ]
     const setFoldedWorktrees = vi.fn(() => Promise.resolve())
-    vi.stubGlobal('stewardx', stubApi({
+    vi.stubGlobal('steward', stubApi({
       read: () => Promise.resolve({ ok: true, workspaces: fixture }),
       setFoldedWorktrees,
     }))
@@ -427,7 +427,7 @@ describe('SidebarView', () => {
     let changedListener: (() => void) | undefined
     const parent = workspace({ id: 'a', name: 'steward' })
     const state = { workspaces: [parent, workspace({ id: 'a1', name: 'fix', parentID: 'a' })] }
-    vi.stubGlobal('stewardx', stubApi({
+    vi.stubGlobal('steward', stubApi({
       read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }),
       onChanged: (cb) => {
         changedListener = cb
@@ -465,7 +465,7 @@ describe('SidebarView', () => {
       workspace({ id: 'a', name: 'steward' }),
       workspace({ id: 'a1', name: 'fix', parentID: 'a' }),
     ]
-    vi.stubGlobal('stewardx', stubApi({
+    vi.stubGlobal('steward', stubApi({
       read: () => Promise.resolve({ ok: true, workspaces: fixture }),
       foldedWorktrees: () => Promise.resolve(['a']),
     }))
@@ -488,7 +488,7 @@ describe('SidebarView', () => {
       workspace({ id: 'a', name: 'steward' }),
       workspace({ id: 'a1', name: 'fix', parentID: 'a' }),
     ]
-    vi.stubGlobal('stewardx', stubApi({
+    vi.stubGlobal('steward', stubApi({
       read: () => Promise.resolve({ ok: true, workspaces: fixture }),
       foldedWorktrees: () => Promise.resolve(['a']),
     }))
@@ -507,7 +507,7 @@ describe('SidebarView', () => {
     ]
     const setCollapsedGroups = vi.fn(() => Promise.resolve())
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       {
         ...stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }),
         uiState: {
@@ -536,7 +536,7 @@ describe('SidebarView', () => {
       openFiles: () => Promise.resolve(null),
       setOpenFiles: () => {},
         },
-      } satisfies StewardXApi,
+      } satisfies StewardApi,
     )
 
     const sidebar = newSidebar(() => {})
@@ -556,7 +556,7 @@ describe('SidebarView', () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
     let call = 0
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => {
           call += 1
@@ -589,7 +589,7 @@ describe('SidebarView', () => {
   // registerHandlers() registration) must render the banner too, not just a decoded `{ ok: false }`.
   it('renders the banner when the IPC call itself rejects', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({ read: () => Promise.reject(new Error('workspaces:read is not registered')) }),
     )
 
@@ -605,7 +605,7 @@ describe('SidebarView', () => {
     let changedListener: (() => void) | undefined
     const state = { workspaces: [workspace({ id: 'a', name: 'steward' })] }
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }),
         onChanged: (cb) => {
@@ -640,7 +640,7 @@ describe('SidebarView', () => {
       workspaces: [workspace({ id: 'a', name: 'a', group: 'Work' }), workspace({ id: 'b', name: 'b', path: '~/b' })],
     }
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }),
         onChanged: (cb) => {
@@ -667,11 +667,11 @@ describe('SidebarView', () => {
   // Review Minor 3: dispose() while the constructor's own load() is still in flight must stop
   // that load from rebuilding rows into the now-detached element.
   it('does not rebuild into a detached element when disposed before the initial load settles', async () => {
-    let resolveRead: (value: Awaited<ReturnType<StewardXApi['workspaces']['read']>>) => void
-    const pending = new Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>((resolve) => {
+    let resolveRead: (value: Awaited<ReturnType<StewardApi['workspaces']['read']>>) => void
+    const pending = new Promise<Awaited<ReturnType<StewardApi['workspaces']['read']>>>((resolve) => {
       resolveRead = resolve
     })
-    vi.stubGlobal('stewardx', stubApi({ read: () => pending }))
+    vi.stubGlobal('steward', stubApi({ read: () => pending }))
 
     const sidebar = newSidebar(() => {})
     sidebar.dispose()
@@ -685,10 +685,10 @@ describe('SidebarView', () => {
   // that rejects after dispose() inserted a banner into the already-detached element.
   it('does not insert a banner into a detached element when disposed before a rejected load settles', async () => {
     let rejectRead: (error: Error) => void
-    const pending = new Promise<Awaited<ReturnType<StewardXApi['workspaces']['read']>>>((_resolve, reject) => {
+    const pending = new Promise<Awaited<ReturnType<StewardApi['workspaces']['read']>>>((_resolve, reject) => {
       rejectRead = reject
     })
-    vi.stubGlobal('stewardx', stubApi({ read: () => pending }))
+    vi.stubGlobal('steward', stubApi({ read: () => pending }))
 
     const sidebar = newSidebar(() => {})
     sidebar.dispose()
@@ -709,7 +709,7 @@ describe('SidebarView', () => {
 
     async function sidebarWithGroup(onSelect: (workspace: Workspace | null) => void): Promise<SidebarView> {
       vi.stubGlobal(
-        'stewardx',
+        'steward',
         stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixtureWithGroup() }) }),
       )
       const sidebar = newSidebar(onSelect)
@@ -755,7 +755,7 @@ describe('SidebarView', () => {
 
     it('a null neighbor() result (single row, already selected) changes nothing', async () => {
       vi.stubGlobal(
-        'stewardx',
+        'steward',
         stubApi({ read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a' })] }) }),
       )
       const onSelect = vi.fn()
@@ -803,7 +803,7 @@ describe('SidebarView', () => {
     }
 
     async function loaded(): Promise<SidebarView> {
-      vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture() }) }))
+      vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture() }) }))
       const sidebar = newSidebar(() => {})
       await sidebar.ready
       return sidebar
@@ -811,7 +811,7 @@ describe('SidebarView', () => {
 
     it('reads the running state it missed before subscribing', async () => {
       vi.stubGlobal(
-        'stewardx',
+        'steward',
         stubApi({
           read: () => Promise.resolve({ ok: true, workspaces: fixture() }),
           terminalState: () => Promise.resolve({ running: ['a'], attention: [] }),
@@ -830,7 +830,7 @@ describe('SidebarView', () => {
     it('drops the catch-up read once a push has arrived, so an older snapshot cannot take a row back', async () => {
       let answer: (state: TerminalState) => void = () => {}
       vi.stubGlobal(
-        'stewardx',
+        'steward',
         stubApi({
           read: () => Promise.resolve({ ok: true, workspaces: fixture() }),
           terminalState: () => new Promise<TerminalState>((resolve) => (answer = resolve)),
@@ -936,7 +936,7 @@ describe('SidebarView', () => {
 describe('selection reconcile after a reload', () => {
   it('clears the selection, and says so, when the selected workspace leaves the list', async () => {
     const state = { workspaces: [workspace({ id: 'a', name: 'steward' }), workspace({ id: 'b', name: 'other' })] }
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
     const onSelect = vi.fn()
     const sidebar = newSidebar(onSelect)
     await sidebar.ready
@@ -961,7 +961,7 @@ describe('selection reconcile after a reload', () => {
         workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
       ],
     }
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
     const onSelect = vi.fn()
     const sidebar = newSidebar(onSelect)
     await sidebar.ready
@@ -982,7 +982,7 @@ describe('selection reconcile after a reload', () => {
   // text would run. Re-notifying with the fresh object is the fix.
   it('re-notifies with the fresh workspace when the selection survives the reload', async () => {
     const state = { workspaces: [workspace({ id: 'a', name: 'steward' }), workspace({ id: 'b', name: 'other' })] }
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
     const onSelect = vi.fn()
     const sidebar = newSidebar(onSelect)
     await sidebar.ready
@@ -1001,7 +1001,7 @@ describe('selection reconcile after a reload', () => {
 
   it('does not re-notify when nothing is selected', async () => {
     const state = { workspaces: [workspace({ id: 'a', name: 'steward' })] }
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
     const onSelect = vi.fn()
     const sidebar = newSidebar(onSelect)
     await sidebar.ready
@@ -1016,9 +1016,9 @@ describe('selection reconcile after a reload', () => {
 // Two `config:changed` events in quick succession start two loads, and the first
 // can resolve last — which used to leave the older snapshot on screen for good.
 describe('overlapping loads', () => {
-  type Read = Awaited<ReturnType<StewardXApi['workspaces']['read']>>
+  type Read = Awaited<ReturnType<StewardApi['workspaces']['read']>>
 
-  function pendingReads(): { resolvers: Array<(value: Read) => void>; api: StewardXApi } {
+  function pendingReads(): { resolvers: Array<(value: Read) => void>; api: StewardApi } {
     const resolvers: Array<(value: Read) => void> = []
     return {
       resolvers,
@@ -1028,7 +1028,7 @@ describe('overlapping loads', () => {
 
   it('renders the newer snapshot when the older load resolves last', async () => {
     const { resolvers, api } = pendingReads()
-    vi.stubGlobal('stewardx', api)
+    vi.stubGlobal('steward', api)
     const sidebar = newSidebar()
     const second = sidebar.load()
 
@@ -1043,7 +1043,7 @@ describe('overlapping loads', () => {
 
   it('renders the newer snapshot when the older load resolves first', async () => {
     const { resolvers, api } = pendingReads()
-    vi.stubGlobal('stewardx', api)
+    vi.stubGlobal('steward', api)
     const sidebar = newSidebar()
     const second = sidebar.load()
 
@@ -1099,7 +1099,7 @@ async function sidebarWith(
   shownStates: readonly RowState[] | null = ROW_STATES,
 ): Promise<SidebarView> {
   vi.stubGlobal(
-    'stewardx',
+    'steward',
     stubApi({
       read: () => Promise.resolve({ ok: true, workspaces }),
       mutate: (mutation) => {
@@ -1301,7 +1301,7 @@ describe('SidebarView reordering', () => {
     const mutations: Mutation[] = []
     let ok = true
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () =>
           Promise.resolve(ok ? { ok: true as const, workspaces: three } : { ok: false as const, error: 'broken' }),
@@ -1407,7 +1407,7 @@ describe('SidebarView reordering', () => {
     const mutations: Mutation[] = []
     let list = three
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: list }),
         mutate: (mutation) => {
@@ -1439,7 +1439,7 @@ describe('SidebarView reordering', () => {
     const mutations: Mutation[] = []
     let list = three
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: list }),
         mutate: (mutation) => {
@@ -1475,7 +1475,7 @@ describe('SidebarView selection pushed from the main process', () => {
   ): Promise<{ sidebar: SidebarView; push: (id: string) => void }> {
     let handler: ((id: string, opensPullRequest: boolean) => void) | null = null
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces }),
         onSelect: (cb) => {
@@ -1517,7 +1517,7 @@ describe('SidebarView selection pushed from the main process', () => {
     let handler: ((id: string, opensPullRequest: boolean) => void) | null = null
     const onSelect = vi.fn()
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => {
           reads += 1
@@ -1575,7 +1575,7 @@ describe('the sidebar "+" (worktree creation)', () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
     let call = 0
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => {
           call += 1
@@ -1598,7 +1598,7 @@ describe('the sidebar "+" (worktree creation)', () => {
 
   it('is absent for a remote workspace that is not a git repo, present for one that is', async () => {
     const fixture = [workspace({ id: 'a', name: 'steward', remoteCommand: 'orb -m dev-vm' })]
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
     const notGit = newSidebar()
     await notGit.ready
     await notGit.gitRepoIDsReady
@@ -1606,7 +1606,7 @@ describe('the sidebar "+" (worktree creation)', () => {
     notGit.dispose()
 
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: fixture }),
         gitRepos: () => Promise.resolve(['a']),
@@ -1624,7 +1624,7 @@ describe('the sidebar "+" (worktree creation)', () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
     const quickCreate = vi.fn(() => Promise.resolve(null))
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), worktrees: { quickCreate } }),
     )
     const sidebar = newSidebar()
@@ -1665,7 +1665,7 @@ describe('the sidebar "+" (worktree creation)', () => {
         }),
     )
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), worktrees: { quickCreate } }),
     )
     const sidebar = newSidebar()
@@ -1695,7 +1695,7 @@ describe('the sidebar "+" (worktree creation)', () => {
       workspace({ id: 'a', name: 'steward' }),
       workspace({ id: 'b', name: 'other', path: '~/other' }),
     ]
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
     const onSelect = vi.fn()
     const sidebar = newSidebar(onSelect)
     await sidebar.ready
@@ -1718,7 +1718,7 @@ describe('the sidebar "+" (worktree creation)', () => {
       workspace({ id: 'a', name: 'steward' }),
       workspace({ id: 'b', name: 'other', path: '~/other' }),
     ]
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
     const sidebar = newSidebar()
     await sidebar.ready
     expect(sidebar.el.querySelectorAll('.sidebar-add-worktree')).toHaveLength(2)
@@ -1750,7 +1750,7 @@ describe('the sidebar "+" (worktree creation)', () => {
       workspace({ id: `child-${index}`, name, path: `~/code/steward/${name}`, parentID: 'a' }),
     )
     const fixture = [workspace({ id: 'a', name: 'steward' }), ...children]
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
     const sidebar = newSidebar()
     await sidebar.ready
 
@@ -1770,7 +1770,7 @@ describe('the sidebar "+" (worktree creation)', () => {
   // sheet was handed the expanded form, not the raw `~/…` string.
   it('expands parentPath before handing it to the sheet, so a folder under the real parent validates', async () => {
     const fixture = [workspace({ id: 'a', name: 'steward', path: '~/code/steward' })]
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
     const sidebar = newSidebar()
     await sidebar.ready
 
@@ -1789,7 +1789,7 @@ describe('the sidebar "+" (worktree creation)', () => {
   // worktree at) is gated on isPlainWorktree, which the sidebar computes from gitRepoIDs.
   it('shows the Folder row for a non-git parent and hides it for a git repo', async () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
     const plain = newSidebar()
     await plain.ready
     plain.el.querySelector('.sidebar-add-worktree')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -1797,7 +1797,7 @@ describe('the sidebar "+" (worktree creation)', () => {
     plain.dispose()
 
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: fixture }),
         gitRepos: () => Promise.resolve(['a']),
@@ -1823,7 +1823,7 @@ describe('the sidebar "+" (worktree creation)', () => {
       }),
     )
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: fixture }),
         gitRepos: () => Promise.resolve(['a']),
@@ -1856,7 +1856,7 @@ describe('the sidebar "+" (worktree creation)', () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
     const existing = vi.fn(() => Promise.resolve({ type: 'unavailable' as const, message: 'x' }))
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: fixture }),
         gitRepos: () => Promise.resolve(['a']),
@@ -1897,7 +1897,7 @@ describe('the sidebar "+" (worktree creation)', () => {
     const after = [workspace({ id: 'a', name: 'steward', remoteCommand: 'orb -m dev-vm' })]
     let call = 0
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => {
           call += 1
@@ -1926,7 +1926,7 @@ describe('the sidebar "+" (worktree creation)', () => {
 describe('the worktree error alert', () => {
   it('renders a flow error; OK calls dismissError; a second queued error stays visible after the first is dismissed', async () => {
     const dismissError = vi.fn()
-    vi.stubGlobal('stewardx', stubApi({ worktrees: { dismissError } }))
+    vi.stubGlobal('steward', stubApi({ worktrees: { dismissError } }))
     const sidebar = newSidebar()
     await sidebar.ready
 
@@ -1951,7 +1951,7 @@ describe('the worktree error alert', () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
     const quickCreate = vi.fn(() => Promise.resolve('refused: taken'))
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: fixture }),
         worktrees: { quickCreate, dismissError },
@@ -1981,7 +1981,7 @@ describe('the worktree error alert', () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
     const quickCreate = vi.fn(() => Promise.resolve('refused: taken'))
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: fixture }),
         worktrees: { quickCreate, dismissError },
@@ -2009,7 +2009,7 @@ describe('the worktree error alert', () => {
   // `registerOverlay`/`unregister` must balance — a leak here is module state shared across
   // this whole test file, not just this sidebar instance.
   it('balances the alert’s overlay registration: open while shown, closed once dismissed', async () => {
-    vi.stubGlobal('stewardx', stubApi({}))
+    vi.stubGlobal('steward', stubApi({}))
     const sidebar = newSidebar()
     await sidebar.ready
     expect(isOverlayOpen()).toBe(false)
@@ -2036,7 +2036,7 @@ describe('the worktree error alert', () => {
         }),
     )
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), worktrees: { create } }),
     )
     const sidebar = newSidebar()
@@ -2061,7 +2061,7 @@ describe('the worktree error alert', () => {
 
   it('does not dismiss on an outside click; Escape dismisses through the same path OK uses', async () => {
     const dismissError = vi.fn()
-    vi.stubGlobal('stewardx', stubApi({ worktrees: { dismissError } }))
+    vi.stubGlobal('steward', stubApi({ worktrees: { dismissError } }))
     const sidebar = newSidebar()
     await sidebar.ready
     pushWorktreeState({ errors: ['boom'] })
@@ -2078,7 +2078,7 @@ describe('the worktree error alert', () => {
   it('Copy puts the shown message on the clipboard, unconditionally', async () => {
     const writeText = vi.fn(() => Promise.resolve())
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
-    vi.stubGlobal('stewardx', stubApi({}))
+    vi.stubGlobal('steward', stubApi({}))
     const sidebar = newSidebar()
     await sidebar.ready
     pushWorktreeState({ errors: ['run: git worktree remove --force /path'] })
@@ -2095,7 +2095,7 @@ describe('the worktree error alert', () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
     const create = vi.fn(() => Promise.resolve("Can't create a worktree: unknown workspace."))
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), worktrees: { create } }),
     )
     const sidebar = newSidebar()
@@ -2123,7 +2123,7 @@ describe('the worktree error alert', () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
     const quickCreate = vi.fn(() => Promise.resolve("Can't create a worktree: invalid request."))
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), worktrees: { quickCreate } }),
     )
     const sidebar = newSidebar()
@@ -2156,7 +2156,7 @@ describe('the worktree row spinner', () => {
   ]
 
   async function open(): Promise<SidebarView> {
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
     const sidebar = newSidebar()
     await sidebar.ready
     return sidebar
@@ -2205,7 +2205,7 @@ describe('the auto-pull glyph', () => {
   ]
 
   async function open(): Promise<SidebarView> {
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
     const sidebar = newSidebar()
     await sidebar.ready
     return sidebar
@@ -2262,7 +2262,7 @@ describe('the dirty-archive confirmation', () => {
 
   async function open(overrides: Parameters<typeof stubApi>[0]['worktrees'] = {}): Promise<SidebarView> {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), worktrees: overrides }),
     )
     const sidebar = newSidebar()
@@ -2466,7 +2466,7 @@ describe('the worktree row pull request', () => {
   const approvedByMe = [{ author: { login: 'me' }, state: 'APPROVED', submittedAt: '2026-09-01T10:00:00Z' }]
 
   async function open(overrides: Parameters<typeof stubApi>[0] = {}): Promise<SidebarView> {
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), ...overrides }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), ...overrides }))
     const sidebar = newSidebar()
     await sidebar.ready
     await tick()
@@ -2620,7 +2620,7 @@ describe('the worktree hover sheet', () => {
   }
 
   async function open(overrides: Parameters<typeof stubApi>[0] = {}): Promise<SidebarView> {
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), ...overrides }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), ...overrides }))
     const sidebar = newSidebar()
     await sidebar.ready
     await tick()
@@ -2815,7 +2815,7 @@ describe('the worktree hover sheet', () => {
 describe('the rail logo read', () => {
   it('does not gate the first render when it never settles', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a', name: 'steward' })] }),
         logos: () => new Promise<Record<string, string>>(() => {}),
@@ -2831,7 +2831,7 @@ describe('the rail logo read', () => {
   // The positive control for the test above: an answer that *does* land repaints the row with it.
   it('repaints the row once the answer lands', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a', name: 'steward' })] }),
         logos: () => Promise.resolve({ a: 'https://github.com/automattic.png' }),
@@ -2854,7 +2854,7 @@ describe('the rail logo read', () => {
   it('ignores an answer from a load that a newer one has replaced', async () => {
     const releases: Array<(logos: Record<string, string>) => void> = []
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a', name: 'steward' })] }),
         logos: () => new Promise<Record<string, string>>((resolve) => releases.push(resolve)),
@@ -2885,7 +2885,7 @@ describe('the rail logo read', () => {
   // A read that rejects is decoration failing, not the config failing: initials stay, no banner.
   it('keeps the initials and raises no banner when the read rejects', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a', name: 'steward' })] }),
         logos: () => Promise.reject(new Error('no git')),
@@ -2909,7 +2909,7 @@ function unparkPrompt(sidebar: SidebarView): HTMLElement | null {
 describe('SidebarView unpark prompt', () => {
   it('holds a worktree error back while it is open, and shows it once it closes', async () => {
     vi.stubGlobal(
-      'stewardx',
+      'steward',
       stubApi({ read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a', parked: true })] }) }),
     )
     const sidebar = newSidebar()
@@ -2929,7 +2929,7 @@ describe('SidebarView unpark prompt', () => {
 
   it('closes when the selected workspace leaves the list', async () => {
     const state = { workspaces: [workspace({ id: 'a', parked: true }), workspace({ id: 'b', name: 'other' })] }
-    vi.stubGlobal('stewardx', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
     const sidebar = newSidebar()
     await sidebar.ready
     toggleFilter(sidebar, 'Parked')

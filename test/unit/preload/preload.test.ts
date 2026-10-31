@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { GitFileStatus } from '../../../src/shared/gitStatus.ts'
 
 /**
@@ -48,7 +48,7 @@ vi.mock('electron', () => ({
 }))
 
 await import('../../../src/preload/preload.ts')
-const api = exposedApi as unknown as StewardXApi
+const api = exposedApi as unknown as StewardApi
 
 const fileStatus: GitFileStatus = { kind: 'modified', path: 'a.txt', originalPath: null, pathIsValid: true }
 
@@ -61,8 +61,8 @@ beforeEach(() => {
 })
 
 describe('preload bridge', () => {
-  it('exposes itself as window.stewardx', () => {
-    expect(exposedName).toBe('stewardx')
+  it('exposes itself as window.steward', () => {
+    expect(exposedName).toBe('steward')
     expect(api).toBeDefined()
   })
 

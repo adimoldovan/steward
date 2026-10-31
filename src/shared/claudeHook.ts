@@ -4,11 +4,10 @@ const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-
 
 /**
  * The `--settings` JSON registering the SessionStart hook that records the live session id back
- * into a space's sidecar. Ported from `Steward/Terminal/ClaudeSpaceStore.swift:150`, with
- * `STEWARD_SPACE_ID` renamed to `STEWARDX_SPACE_ID`.
+ * into a space's sidecar. Ported from `Steward/Terminal/ClaudeSpaceStore.swift:150`.
  *
  * `root` is the sidecar root the caller reads from, baked in here rather than rebuilt from `$HOME`:
- * StewardX's config directory has an env override, and a hook writing somewhere else than the
+ * Steward's config directory has an env override, and a hook writing somewhere else than the
  * launcher reads would pin a session id nobody ever sees again.
  *
  * The `tr ',{}' '\n\n\n'` split is load-bearing: without it, `grep -oE` would match the UUID
@@ -16,8 +15,8 @@ const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-
  */
 export function hookSettings(root: string): string {
   const command = [
-    '[ -n "$STEWARDX_SPACE_ID" ] || exit 0;',
-    `d=${singleQuoted(root)}"/$STEWARDX_SPACE_ID";`,
+    '[ -n "$STEWARD_SPACE_ID" ] || exit 0;',
+    `d=${singleQuoted(root)}"/$STEWARD_SPACE_ID";`,
     'mkdir -p "$d";',
     String.raw`sid=$(tr ',{}' '\n\n\n' | grep session_id | grep -oE '${UUID}' | head -1);`,
     '[ -n "$sid" ] && printf %s "$sid" > "$d/live-session";',

@@ -96,7 +96,7 @@ export class TerminalPaneView implements View {
   /** Call once the element is in the document: xterm needs a laid-out container to measure a cell. */
   mount(): void {
     this.term.open(this.el)
-    if (!window.stewardx.terminals.domRenderer) this.useWebgl()
+    if (!window.steward.terminals.domRenderer) this.useWebgl()
     this.observer.observe(this.el)
   }
 
@@ -124,12 +124,12 @@ export class TerminalPaneView implements View {
     // snapshot or in the hold and never in both.
     let held: string | null = ''
     let heldExit = false
-    const offData = window.stewardx.terminals.onData((key, data) => {
+    const offData = window.steward.terminals.onData((key, data) => {
       if (key !== this.key) return
       if (held === null) this.term.write(data)
       else held += data
     })
-    const offExit = window.stewardx.terminals.onExit((key) => {
+    const offExit = window.steward.terminals.onExit((key) => {
       if (key !== this.key) return
       // The notice belongs after the replay, not on top of it.
       if (held === null) this.markExited()
@@ -139,7 +139,7 @@ export class TerminalPaneView implements View {
 
     let snapshot: { buffered: string; alive: boolean } | null = null
     try {
-      snapshot = await window.stewardx.terminals.attach(this.key)
+      snapshot = await window.steward.terminals.attach(this.key)
     } catch (error) {
       console.warn('Failed to attach a terminal pane', error)
     }
@@ -202,7 +202,7 @@ export class TerminalPaneView implements View {
     // Below the exit branch on purpose: no reply xterm makes is a bare CR, so a dead pane can
     // still be restarted while its replay parses.
     if (this.replaying > 0) return
-    window.stewardx.terminals.write(this.key, data)
+    window.steward.terminals.write(this.key, data)
   }
 
   private readonly onUserInput = (data = ''): void => {
@@ -211,7 +211,7 @@ export class TerminalPaneView implements View {
 
   /** X10 mouse reports come out here rather than on `onData`, as bytes rather than text. */
   private readonly onBinary = (data: string): void => {
-    if (!this.exited) window.stewardx.terminals.writeBinary(this.key, data)
+    if (!this.exited) window.steward.terminals.writeBinary(this.key, data)
   }
 
   /** Claude Code reads ESC-then-CR as "newline, don't submit"; nothing else produces one. */
@@ -222,7 +222,7 @@ export class TerminalPaneView implements View {
     // still produces the keypress it would have swallowed — and that keypress submits the prompt.
     event.preventDefault()
     this.onUserInput(SHIFT_RETURN)
-    if (!this.exited) window.stewardx.terminals.write(this.key, SHIFT_RETURN)
+    if (!this.exited) window.steward.terminals.write(this.key, SHIFT_RETURN)
     return false
   }
 
@@ -254,7 +254,7 @@ export class TerminalPaneView implements View {
     this.restarting = true
     let alive = false
     try {
-      alive = await window.stewardx.terminals.restart(this.key)
+      alive = await window.steward.terminals.restart(this.key)
     } catch (error) {
       console.warn('Failed to restart a terminal pane', error)
     } finally {
@@ -290,7 +290,7 @@ export class TerminalPaneView implements View {
     // size it was, so a replay is repaired through a size it is not.
     if (this.repaintOnFit && rows > 1) {
       this.repaintOnFit = false
-      window.stewardx.terminals.resize(this.key, cols, rows - 1)
+      window.steward.terminals.resize(this.key, cols, rows - 1)
       this.repaintTimer = setTimeout(() => {
         this.repaintTimer = null
         if (!this.disposed) this.fitNow()
@@ -298,13 +298,13 @@ export class TerminalPaneView implements View {
       return
     }
     this.repaintOnFit = false
-    window.stewardx.terminals.resize(this.key, cols, rows)
+    window.steward.terminals.resize(this.key, cols, rows)
   }
 
   dispose(): void {
     this.disposed = true
     // Main-side too, not only the local listener: an unattached key's output is never forwarded.
-    window.stewardx.terminals.detach(this.key)
+    window.steward.terminals.detach(this.key)
     if (this.frame !== null) cancelAnimationFrame(this.frame)
     if (this.repaintTimer !== null) clearTimeout(this.repaintTimer)
     this.observer.disconnect()

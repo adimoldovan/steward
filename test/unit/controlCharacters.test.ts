@@ -71,7 +71,7 @@ describe('control characters', () => {
     for (const byte of forbidden) expect(isForbiddenControlByte(byte)).toBe(true)
     for (const byte of allowed) expect(isForbiddenControlByte(byte)).toBe(false)
 
-    const root = await mkdtemp(join(tmpdir(), 'stewardx-control-chars-'))
+    const root = await mkdtemp(join(tmpdir(), 'steward-control-chars-'))
     try {
       const nested = join(root, 'a', 'b')
       await mkdir(nested, { recursive: true })

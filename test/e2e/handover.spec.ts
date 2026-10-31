@@ -12,13 +12,13 @@ import { launchApp, paneText, runInPane } from './launchApp.ts'
  * `isTUIReady` waits for, and then echoes its input, so the pane shows what was typed into it.
  */
 test('a worktree made outside the app gets a row, and a handover in it is picked up on open', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'stewardx-handover-')))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'steward-handover-')))
   const repo = join(root, 'repo')
   mkdirSync(repo)
   const git = (...args: string[]): void => {
     execFileSync(
       '/usr/bin/git',
-      ['-c', 'user.name=StewardX Fixture', '-c', 'user.email=fixture@stewardx.invalid', '-c', 'commit.gpgsign=false', ...args],
+      ['-c', 'user.name=Steward Fixture', '-c', 'user.email=fixture@steward.invalid', '-c', 'commit.gpgsign=false', ...args],
       { cwd: repo, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' }, stdio: 'pipe' },
     )
   }

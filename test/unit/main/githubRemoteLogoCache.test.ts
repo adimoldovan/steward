@@ -40,10 +40,10 @@ let root: string
 let path: string
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'stewardx-logo-cache-'))
+  root = await mkdtemp(join(tmpdir(), 'steward-logo-cache-'))
   const configDir = join(root, 'config')
   await mkdir(configDir, { recursive: true })
-  process.env.STEWARDX_CONFIG_DIR = configDir
+  process.env.STEWARD_CONFIG_DIR = configDir
   // A fresh path per test, since the cache under test is module-level and never invalidated.
   path = await mkdtemp(join(root, 'ws-'))
   await mkdir(join(path, '.git'))
@@ -53,7 +53,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  delete process.env.STEWARDX_CONFIG_DIR
+  delete process.env.STEWARD_CONFIG_DIR
   await rm(root, { recursive: true, force: true })
 })
 

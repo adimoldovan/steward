@@ -512,7 +512,7 @@ describe('expiredArchivedIDs', () => {
   })
 })
 
-// Steward's own `archivedWorktrees` (`WorkspaceStore.swift:205`) filters on `isArchived`
+// The Swift app's own `archivedWorktrees` (`WorkspaceStore.swift:205`) filters on `isArchived`
 // alone; this deliberately diverges. Archive is offered only on a worktree's row menu, so a root can
 // be archived only by hand-editing the config — and the purge forces on the strength of a deadline
 // the archived modal states per row, which nobody was ever shown for a root.

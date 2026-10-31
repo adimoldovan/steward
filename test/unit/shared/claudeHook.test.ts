@@ -20,7 +20,7 @@ let home: string
 let root: string
 
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), 'stewardx-hook-'))
+  home = mkdtempSync(join(tmpdir(), 'steward-hook-'))
   expect(home.startsWith(tmpdir())).toBe(true)
   root = join(home, 'config', 'claude-sessions')
 })
@@ -31,11 +31,11 @@ afterEach(() => {
 
 function runHook(payload: string, spaceID: string | undefined): string | null {
   const env: NodeJS.ProcessEnv = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home }
-  if (spaceID !== undefined) env.STEWARDX_SPACE_ID = spaceID
+  if (spaceID !== undefined) env.STEWARD_SPACE_ID = spaceID
   try {
     execFileSync('/bin/sh', ['-c', hookCommand(root)], { input: payload, env })
   } catch (error) {
-    // The hook's first clause exits before anything reads stdin, so with no `STEWARDX_SPACE_ID`
+    // The hook's first clause exits before anything reads stdin, so with no `STEWARD_SPACE_ID`
     // this write is racing a pipe that is already closing. Losing that race is the shell behaving
     // exactly as the test below demands, not a failure. How often it loses is a matter of load:
     // twice in a hundred runs on an idle Linux box, near half of them under the contention a
@@ -82,7 +82,7 @@ describe('the SessionStart hook pipeline', () => {
     expect(runHook(payload, 'wt1')).toBe(sid)
   })
 
-  it('writes nothing and exits 0 when STEWARDX_SPACE_ID is unset', () => {
+  it('writes nothing and exits 0 when STEWARD_SPACE_ID is unset', () => {
     const payload = JSON.stringify({ session_id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' })
     expect(runHook(payload, undefined)).toBeNull()
   })

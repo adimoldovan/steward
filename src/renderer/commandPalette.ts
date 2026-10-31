@@ -204,7 +204,7 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
 
   // Files are enumerated lazily on each open and cached for that one opening — typing re-filters
   // this array in memory, it never re-fetches.
-  void window.stewardx.files
+  void window.steward.files
     .enumerate(workspace.id)
     .catch((): PaletteFileMatch[] => [])
     .then((matches) => {

@@ -628,7 +628,7 @@
 }
 
 /* Auto-pull's passive marker (f-171): beside the name, never pushed to the trailing edge like the
-   row spinners — Steward's indicator sits in the same `HStack` as the name. */
+   row spinners — the Swift app's indicator sits in the same `HStack` as the name. */
 .sidebar-auto-pull-badge {
   flex: none;
 }

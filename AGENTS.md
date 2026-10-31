@@ -2,7 +2,7 @@ Always work in the main branch when on the primary worktree, or in the current b
 
 @README.md
 
-StewardX is an Electron + TypeScript app, and this repo holds nothing else. Build and run it with
+Steward is an Electron + TypeScript app, and this repo holds nothing else. Build and run it with
 `./run.sh`, or `./watch.sh` for UI work — that one rebuilds and reloads on every edit, and a reload
 throws the terminals' scrollback away, so use `run.sh` for anything else. `npm run install:app`
 builds a signed bundle and installs it to `/Applications`.
@@ -17,7 +17,7 @@ in the source cite `Steward/…swift` paths; they resolve there.
 | `monaco-editor` | The editor. One of the two reasons the rewrite happened |
 | `@xterm/xterm` | The terminal. The other reason |
 | `@xterm/addon-fit` | 2 KB. Measures the cell box for `cols`/`rows`. Hand-rolling it is twenty lines that are wrong on fractional pixels |
-| `@xterm/addon-webgl` | The renderer VS Code uses. xterm's DOM renderer rebuilds row elements on every redraw, and a Claude Code status line redraws many times a second, so each redraw cost a style, layout and paint pass. e2e runs set `STEWARDX_TERMINAL_RENDERER=dom`, because `paneText` reads the DOM rows |
+| `@xterm/addon-webgl` | The renderer VS Code uses. xterm's DOM renderer rebuilds row elements on every redraw, and a Claude Code status line redraws many times a second, so each redraw cost a style, layout and paint pass. e2e runs set `STEWARD_TERMINAL_RENDERER=dom`, because `paneText` reads the DOM rows |
 | `node-pty` | The pty. There is no other option on npm |
 | `@vscode/codicons` | A font and a stylesheet, no code. It **is** the VS Code icon set |
 | `markdown-it` | The parser VS Code uses. A hand-rolled CommonMark and GFM parser is a security surface for untrusted READMEs |
@@ -53,7 +53,7 @@ Seatbelt costs the e2e suite too, and worse: Chromium cannot initialize its own 
 agent's, so every helper dies `Operation not permitted`, the GPU process is restarted six times and
 the browser aborts with `GPU process isn't usable. Goodbye.` The renderer never paints, and all 59
 specs fail identically waiting for a navigation that cannot finish — a wall, not a bug in anything
-they cover. `STEWARDX_E2E_NO_SANDBOX=1` drops `--no-sandbox` in and the suite runs. **CI must never
+they cover. `STEWARD_E2E_NO_SANDBOX=1` drops `--no-sandbox` in and the suite runs. **CI must never
 set it**: a run without the sandbox is not the configuration the app ships in, and the flag now also
 skips an assertion. `launchApp.ts` throws when it and `CI` are both set, so that rule is enforced
 rather than merely written down.
@@ -96,13 +96,13 @@ project's output directory, and it is safe there only because each call site pas
 A regular macOS app's AppKit startup makes a **synchronous XPC call to the ViewBridge auxiliary
 service**, and launching the same bundle dozens of times in a row wedges it: every launch after the
 first blocked ~9.3s in `mach_msg`, which was almost the whole of the suite's old 11-minute runtime.
-`main.ts` therefore calls `app.setActivationPolicy('accessory')` when `STEWARDX_HIDE_WINDOW` is set —
+`main.ts` therefore calls `app.setActivationPolicy('accessory')` when `STEWARD_HIDE_WINDOW` is set —
 an accessory app never registers as a foreground app, so it never makes the call, and a launch costs
 ~130ms. If the suite's per-test times ever climb back to ~10s, `sample` a stalled launch and look for
 `_ensureAuxServiceAwareOfHostApp` before suspecting anything of our own.
 
 One wait the suite would otherwise sit through is shortened by the harness rather than by the
-assertion: `STEWARDX_IDLE_SWEEP_MS` (`sweepIntervalMs`) cuts the idle sweep's shipped 30 s cadence to
+assertion: `STEWARD_IDLE_SWEEP_MS` (`sweepIntervalMs`) cuts the idle sweep's shipped 30 s cadence to
 a second, because `idle.spec.ts` has to watch a real sweep land and that single wait was most of what
 was left of the suite's runtime once the launches were fixed. What the spec proves is `isIdle`'s
 policy and the stop that follows, neither of which the cadence enters, and the shipped 30 s stays
@@ -179,9 +179,8 @@ rule's advice would write a bug.
   colour rule in both directions: a `var()` on a token nothing defines, and a literal colour in any
   stylesheet but that one. The rest is convention, and the one standing exception is a glyph size on
   an icon — a resize grip is sized to the box it sits in, not to the type scale.
-- **All config lives in `~/.config/steward/`, or `STEWARDX_CONFIG_DIR`.** One directory, one
+- **All config lives in `~/.config/steward/`, or `STEWARD_CONFIG_DIR`.** One directory, one
   `workspaces.json`. There is no second copy and no import step.
-- The Claude hook env var is `STEWARDX_SPACE_ID`, never `STEWARD_SPACE_ID`.
 - `contextIsolation: true`, `nodeIntegration: false`, a typed preload bridge. Not optional: this app
   renders markdown from repositories you clone. No `node:*` import may reach the renderer.
 - No framework means no imposed structure. A component owns its element and disposes what it made.

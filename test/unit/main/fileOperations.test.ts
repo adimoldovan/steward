@@ -17,7 +17,7 @@ let outside: string
 let counter = 0
 
 beforeAll(async () => {
-  base = await mkdtemp(join(tmpdir(), 'stewardx-fileops-'))
+  base = await mkdtemp(join(tmpdir(), 'steward-fileops-'))
 })
 
 afterAll(async () => {

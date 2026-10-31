@@ -22,7 +22,7 @@ describe('the diff tab url', () => {
   // `includes`/`endsWith` check reads the unstaged url as the staged one.
   it('does not read the unstaged url as staged', () => {
     expect(parseDiffTab(diffTabURL('a.txt', 'unstaged'))?.side).toBe('unstaged')
-    expect(parseDiffTab('stewardx-diff:unstaged:staged:a.txt')).toEqual({ path: 'staged:a.txt', side: 'unstaged' })
+    expect(parseDiffTab('steward-diff:unstaged:staged:a.txt')).toEqual({ path: 'staged:a.txt', side: 'unstaged' })
   })
 
   it('keeps a path with a colon in it whole', () => {
@@ -30,8 +30,8 @@ describe('the diff tab url', () => {
   })
 
   it('refuses a diff url naming no side and one naming no path', () => {
-    expect(parseDiffTab('stewardx-diff:src/a.txt')).toBeNull()
-    expect(parseDiffTab('stewardx-diff:staged:')).toBeNull()
+    expect(parseDiffTab('steward-diff:src/a.txt')).toBeNull()
+    expect(parseDiffTab('steward-diff:staged:')).toBeNull()
   })
 })
 
@@ -39,13 +39,13 @@ describe('the commit diff tab url', () => {
   const hash = 'b'.repeat(40)
 
   it('round-trips a path with a space', () => {
-    expect(commitDiffTabURL(hash, 'src/a b.ts')).toBe(`stewardx-diff:commit:${hash}:src/a b.ts`)
+    expect(commitDiffTabURL(hash, 'src/a b.ts')).toBe(`steward-diff:commit:${hash}:src/a b.ts`)
     expect(parseDiffTab(commitDiffTabURL(hash, 'src/a b.ts'))).toEqual({ path: 'src/a b.ts', side: 'commit', commit: hash })
   })
 
   it('rejects a commit that is not a hash', () => {
-    expect(parseDiffTab('stewardx-diff:commit:HEAD:a.ts')).toBeNull()
-    expect(parseDiffTab(`stewardx-diff:commit:${hash}:`)).toBeNull()
+    expect(parseDiffTab('steward-diff:commit:HEAD:a.ts')).toBeNull()
+    expect(parseDiffTab(`steward-diff:commit:${hash}:`)).toBeNull()
   })
 
   it('keys two commits of one file apart', () => {

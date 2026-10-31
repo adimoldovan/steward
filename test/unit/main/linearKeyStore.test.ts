@@ -17,7 +17,7 @@ vi.mock('electron', () => ({
 let directory: string
 
 beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'stewardx-linear-key-'))
+  directory = await mkdtemp(join(tmpdir(), 'steward-linear-key-'))
 })
 
 afterEach(async () => {
@@ -58,7 +58,7 @@ describe('linearKeyStore', () => {
   })
 
   it('creates the config directory when it does not exist yet', async () => {
-    const nested = join(directory, 'config', 'stewardx')
+    const nested = join(directory, 'config', 'steward')
     const encryption = fakeSafeStorage()
     expect(await saveLinearKey('lin_api_nested', { encryption, directory: nested })).toBe(true)
     expect(await readLinearKey({ encryption, directory: nested })).toEqual({ kind: 'key', key: 'lin_api_nested' })

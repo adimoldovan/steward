@@ -6,7 +6,7 @@
  */
 
 /** Named once: the Browser and Pull Request views of every workspace share it, and nothing else may. */
-export const BROWSER_PARTITION = 'persist:stewardx-browser'
+export const BROWSER_PARTITION = 'persist:steward-browser'
 
 export const BLANK_URL = 'about:blank'
 
@@ -65,5 +65,5 @@ export function quotableAddress(raw: string, limit = 80): string {
 /** `null` for a blank address: emptying the field is how a reader backs out of a rejected one. */
 export function addressErrorMessage(raw: string): string | null {
   const address = quotableAddress(raw)
-  return address === '' ? null : `StewardX can’t open “${address}”.`
+  return address === '' ? null : `Steward can’t open “${address}”.`
 }

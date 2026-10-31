@@ -23,7 +23,7 @@ test('both panes run in the workspace directory, and a live workspace reads runn
     // Behind a marker the prompt cannot supply: a developer's own PS1 may well print the cwd, and
     // then a bare `pwd -P` would pass without ever running.
     //
-    // Skipped under STEWARDX_E2E_NO_SANDBOX, which is the agent sandbox and nowhere else: a `-l -i`
+    // Skipped under STEWARD_E2E_NO_SANDBOX, which is the agent sandbox and nowhere else: a `-l -i`
     // shell there loads a profile that `cd`s on startup whatever directory it was spawned in, so
     // the pane reports the repo root. That is the environment's shell, not the app's cwd.
     if (!UNSANDBOXED) {

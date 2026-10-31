@@ -70,7 +70,7 @@ export async function confirmUnsaved(deps: UnsavedDeps, purpose: GuardPurpose): 
 export async function askAnyway(ask: Ask, question: string, go: string): Promise<boolean> {
   const response = await ask({
     type: 'warning',
-    message: `StewardX couldn’t check for unsaved changes. ${question}`,
+    message: `Steward couldn’t check for unsaved changes. ${question}`,
     buttons: [go, 'Cancel'],
     defaultId: 1,
     cancelId: 1,

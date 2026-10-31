@@ -32,7 +32,7 @@ let opened: string[]
 beforeEach(() => {
   refreshHandlers = new Set()
   opened = []
-  vi.stubGlobal('stewardx', {
+  vi.stubGlobal('steward', {
     remoteLists: {
       onRefresh: (cb: () => void) => {
         refreshHandlers.add(cb)

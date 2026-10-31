@@ -26,7 +26,7 @@ globalThis.MonacoEnvironment = {
 }
 
 /** The name `editorOptions` and `diffEditor.ts` both ask for. */
-export const EDITOR_THEME = 'stewardx-dark'
+export const EDITOR_THEME = 'steward-dark'
 
 /**
  * `vs-dark` over the app's own surfaces: its editor is a lighter grey than anything else in the

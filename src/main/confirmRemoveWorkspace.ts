@@ -14,14 +14,14 @@ export function removalMessage(list: readonly Workspace[], id: string): string |
   const worktrees = idsToRemove(list, id).size - 1
   const subject =
     worktrees === 0 ? '' : worktrees === 1 ? ' and its worktree' : ` and its ${worktrees} worktrees`
-  return `Remove workspace “${workspace.name}”${subject} from StewardX?`
+  return `Remove workspace “${workspace.name}”${subject} from Steward?`
 }
 
 /**
- * `Remove from StewardX…`'s confirmation (`WorkspaceDeletionGuard.confirm`). It always asks: with no
+ * `Remove from Steward…`'s confirmation (`WorkspaceDeletionGuard.confirm`). It always asks: with no
  * unsaved buffer in the workspace or its worktrees, the plain removal prompt; with some, the Save
  * / Cancel / Don’t Save prompt, which is itself the confirmation. Nothing is removed from disk — only
- * StewardX's own config entry, which is what the clean prompt's detail says.
+ * Steward's own config entry, which is what the clean prompt's detail says.
  */
 export async function confirmRemoveWorkspace(
   deps: UnsavedDeps,
@@ -56,7 +56,7 @@ export function permanentDeleteMessage(documents: readonly DirtyDocument[]): str
 export function permanentDeleteDetail(gitBacked: boolean): string {
   return gitBacked
     ? 'This removes the worktree from disk with git worktree remove. It can’t be undone.'
-    : 'This removes the worktree from StewardX. The folder it shares with its parent stays on disk.'
+    : 'This removes the worktree from Steward. The folder it shares with its parent stays on disk.'
 }
 
 /**

@@ -11,5 +11,5 @@ import type { Workspace, WorkspaceCommand } from '../shared/workspace.ts'
 export function runWorkspaceCommand(workspace: Workspace, command: WorkspaceCommand): void {
   const root = commandRoot(workspace.remoteCommand, workspace.path)
   const line = rootedCommand(command.command, root)
-  window.stewardx.terminals.write(sessionKey(workspace.id, 'shell'), `${line}\n`)
+  window.steward.terminals.write(sessionKey(workspace.id, 'shell'), `${line}\n`)
 }

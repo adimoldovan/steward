@@ -57,16 +57,16 @@ export class PushedMapStore<T> {
 }
 
 export function pullRequestStore(): PushedMapStore<PullRequestMap> {
-  const api = window.stewardx.workspaces
+  const api = window.steward.workspaces
   return new PushedMapStore(() => api.pullRequests(), (cb) => api.onPullRequestsChanged(cb), {})
 }
 
 export function ciPollStore(): PushedMapStore<CIPollMap> {
-  const api = window.stewardx.workspaces
+  const api = window.steward.workspaces
   return new PushedMapStore(() => api.ciPolls(), (cb) => api.onCIPollsChanged(cb), {})
 }
 
 export function viewerLoginStore(): PushedMapStore<ViewerLoginMap> {
-  const api = window.stewardx.workspaces
+  const api = window.steward.workspaces
   return new PushedMapStore(() => api.viewerLogins(), (cb) => api.onViewerLoginsChanged(cb), {})
 }

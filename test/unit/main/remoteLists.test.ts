@@ -281,7 +281,7 @@ describe('external:openPreviewLink', () => {
 
   it('opens nothing for file:, javascript:, data:, the preview scheme, a malformed URL or a non-string', () => {
     const { listeners, opened } = wired([])
-    const refused = ['file:///etc/hosts', 'javascript:alert(1)', 'data:text/html,x', 'stewardx-markdown://local/w/a.md', 'ftp://example.com', 'not a url', 42]
+    const refused = ['file:///etc/hosts', 'javascript:alert(1)', 'data:text/html,x', 'steward-markdown://local/w/a.md', 'ftp://example.com', 'not a url', 42]
     for (const url of refused) listeners.get('external:openPreviewLink')!(url)
     expect(opened).toEqual([])
   })

@@ -8,7 +8,7 @@ import { launchApp, workspaceRow } from './launchApp.ts'
  * The live proof, part 3: a real pane against the real `gh`. Parts 1 and 2 are unit
  * tests — the one-spawn-site check and the reader's remote prefix — because neither needs a network.
  * This one does, so it is read-only — a list command only, nothing that creates or edits — and
- * opt-in: it runs only with `STEWARDX_E2E_LIVE=1`, never in the default suite, `ci` or pre-push.
+ * opt-in: it runs only with `STEWARD_E2E_LIVE=1`, never in the default suite, `ci` or pre-push.
  * The Cards pane had a spec of the same shape. It is gone: it needed a board id with an open card,
  * so it failed on the id rather than on the pane, and the Fizzy reader shares the one runner this
  * spec already proves.
@@ -22,8 +22,8 @@ import { launchApp, workspaceRow } from './launchApp.ts'
 const GITHUB_REMOTE = 'https://github.com/atom/atom.git'
 
 /** Live specs read real accounts over the network, so they run only when asked for. */
-const LIVE = process.env.STEWARDX_E2E_LIVE === '1'
-const NOT_LIVE = 'live spec: set STEWARDX_E2E_LIVE=1 to run it against the real gh'
+const LIVE = process.env.STEWARD_E2E_LIVE === '1'
+const NOT_LIVE = 'live spec: set STEWARD_E2E_LIVE=1 to run it against the real gh'
 
 /**
  * The same login-interactive shell the runner spawns, in the same directory, so the spec's answer

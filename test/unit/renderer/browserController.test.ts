@@ -94,7 +94,7 @@ describe('BrowserController load failures', () => {
     expect(c.loadError).toEqual({
       kind: 'address',
       title: 'Not a Valid Address',
-      message: 'StewardX can’t open “file:///etc/hosts”.',
+      message: 'Steward can’t open “file:///etc/hosts”.',
     })
     expect(guests).toHaveLength(0)
   })
@@ -102,9 +102,9 @@ describe('BrowserController load failures', () => {
   it('caps the quoted address at 80 characters and collapses its whitespace', () => {
     const { c } = controller()
     c.load(`${'x'.repeat(500)} y`)
-    expect(c.addressError).toBe(`StewardX can’t open “${'x'.repeat(80)}…”.`)
+    expect(c.addressError).toBe(`Steward can’t open “${'x'.repeat(80)}…”.`)
     c.load(' foo bar\n\tbaz ')
-    expect(c.addressError).toBe('StewardX can’t open “foo bar baz”.')
+    expect(c.addressError).toBe('Steward can’t open “foo bar baz”.')
   })
 
   it('clears the address error on a blank submit rather than reporting one', () => {

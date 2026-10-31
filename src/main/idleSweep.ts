@@ -5,7 +5,7 @@ export const IDLE_SWEEP_INTERVAL_MS = 30_000
 const MAX_TIMER_MS = 2_147_483_647
 
 /**
- * The shipped interval, or the one `STEWARDX_IDLE_SWEEP_MS` names. Only the e2e harness sets it, so
+ * The shipped interval, or the one `STEWARD_IDLE_SWEEP_MS` names. Only the e2e harness sets it, so
  * `idle.spec.ts` need not sit through a real 30 s to watch a sweep land — what that spec proves is
  * `isIdle`'s policy and the stop that follows, neither of which the cadence enters, and the shipped
  * 30 s stays pinned by `idleSweep.test.ts` rather than by the wait. What the guard is for is the set
@@ -15,11 +15,11 @@ const MAX_TIMER_MS = 2_147_483_647
  * a whole number of milliseconds.
  */
 export function sweepIntervalMs(): number {
-  const override = Number(process.env.STEWARDX_IDLE_SWEEP_MS)
+  const override = Number(process.env.STEWARD_IDLE_SWEEP_MS)
   return Number.isInteger(override) && override > 0 && override <= MAX_TIMER_MS ? override : IDLE_SWEEP_INTERVAL_MS
 }
 
-/** A chunk of output inside this window of the last stamp does not restamp it (Steward #56). */
+/** A chunk of output inside this window of the last stamp does not restamp it (Swift app issue #56). */
 export const ACTIVITY_COALESCE_MS = 1_000
 
 const MINUTE_MS = 60_000

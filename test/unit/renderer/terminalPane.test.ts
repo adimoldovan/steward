@@ -25,7 +25,7 @@ describe('TerminalPaneView', () => {
 
   it('detaches its key on dispose', () => {
     const detach = vi.fn()
-    Object.defineProperty(window, 'stewardx', {
+    Object.defineProperty(window, 'steward', {
       configurable: true,
       value: { terminals: { detach } },
     })
@@ -49,7 +49,7 @@ describe('TerminalPaneView', () => {
       .mockImplementation((_data: string | Uint8Array, done?: () => void) => done?.())
     let deliver: ((key: SessionKey, data: string) => void) | null = null
     const detach = vi.fn()
-    Object.defineProperty(window, 'stewardx', {
+    Object.defineProperty(window, 'steward', {
       configurable: true,
       value: {
         terminals: {
@@ -84,7 +84,7 @@ describe('TerminalPaneView', () => {
     const key = sessionKey('a', 'claude')
     const write = vi.fn()
     const listeners: Array<(key: SessionKey, data: string) => void> = []
-    Object.defineProperty(window, 'stewardx', {
+    Object.defineProperty(window, 'steward', {
       configurable: true,
       value: {
         terminals: {
@@ -137,7 +137,7 @@ describe('TerminalPaneView', () => {
       (_data: string | Uint8Array, done?: () => void) => done?.(),
     )
     const resize = vi.fn()
-    Object.defineProperty(window, 'stewardx', {
+    Object.defineProperty(window, 'steward', {
       configurable: true,
       value: {
         terminals: {
@@ -180,7 +180,7 @@ describe('TerminalPaneView', () => {
       })
       .mockImplementation((_data: string | Uint8Array, done?: () => void) => done?.())
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    Object.defineProperty(window, 'stewardx', {
+    Object.defineProperty(window, 'steward', {
       configurable: true,
       value: {
         terminals: {
@@ -213,7 +213,7 @@ describe('TerminalPaneView', () => {
   it('still restarts on ⏎ while a replay is parsing', async () => {
     const key = sessionKey('a', 'claude')
     const restart = vi.fn(() => Promise.resolve(true))
-    Object.defineProperty(window, 'stewardx', {
+    Object.defineProperty(window, 'steward', {
       configurable: true,
       value: {
         terminals: {
@@ -246,7 +246,7 @@ describe('TerminalPaneView', () => {
     const key = sessionKey('a', 'claude')
     const write = vi.fn()
     let deliver: ((key: SessionKey, data: string) => void) | null = null
-    Object.defineProperty(window, 'stewardx', {
+    Object.defineProperty(window, 'steward', {
       configurable: true,
       value: {
         terminals: {
@@ -316,7 +316,7 @@ describe('TerminalPaneView', () => {
       pane: TerminalPaneView
       disposeListener: ReturnType<typeof vi.fn>
     } {
-      Object.defineProperty(window, 'stewardx', {
+      Object.defineProperty(window, 'steward', {
         configurable: true,
         value: { terminals: { detach: vi.fn() } },
       })

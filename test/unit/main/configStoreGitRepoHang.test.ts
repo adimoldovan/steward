@@ -21,14 +21,14 @@ let root: string
 let configDir: string
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'stewardx-configstore-hang-'))
-  configDir = join(root, 'stewardx')
+  root = await mkdtemp(join(tmpdir(), 'steward-configstore-hang-'))
+  configDir = join(root, 'steward')
   await mkdir(configDir, { recursive: true })
-  process.env.STEWARDX_CONFIG_DIR = configDir
+  process.env.STEWARD_CONFIG_DIR = configDir
 })
 
 afterEach(async () => {
-  delete process.env.STEWARDX_CONFIG_DIR
+  delete process.env.STEWARD_CONFIG_DIR
   await rm(root, { recursive: true, force: true })
 })
 

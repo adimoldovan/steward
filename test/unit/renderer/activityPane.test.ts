@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ActivityPaneView, durationLabel, statusLabel, timeLabel } from '../../../src/renderer/activityPane.ts'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { ActivityEntry } from '../../../src/shared/activityLog.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 
@@ -57,7 +57,7 @@ function makeStubs(): Stubs {
   return { entriesByWorkspace: new Map(), entriesCalls: [], refreshHandlers: new Set() }
 }
 
-function stubApi(stubs: Stubs): StewardXApi {
+function stubApi(stubs: Stubs): StewardApi {
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
@@ -216,7 +216,7 @@ let stubs: Stubs
 
 beforeEach(() => {
   stubs = makeStubs()
-  vi.stubGlobal('stewardx', stubApi(stubs))
+  vi.stubGlobal('steward', stubApi(stubs))
 })
 
 afterEach(() => {

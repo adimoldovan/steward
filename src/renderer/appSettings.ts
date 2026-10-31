@@ -3,7 +3,7 @@ import { DEFAULT_CLAUDE_COMMAND } from '../shared/claudeCommand.ts'
 import { DEFAULT_START_COMMANDS } from '../shared/startCommands.ts'
 
 /**
- * The home view's StewardX Settings section: the app-wide settings, as opposed to a workspace's own.
+ * The home view's Steward Settings section: the app-wide settings, as opposed to a workspace's own.
  * A field saves on `change` — Return, or leaving it. Trimming, and reading blank as the default, is main's.
  */
 export class AppSettingsView implements View {
@@ -18,7 +18,7 @@ export class AppSettingsView implements View {
 
   /** `onClaudeCommandSaved` runs once the default Claude command is written, so the sidebar can re-read it. */
   constructor(onClaudeCommandSaved: () => void) {
-    const { uiState } = window.stewardx
+    const { uiState } = window.steward
     const field = (placeholder: string, label: string, save: () => Promise<void>): HTMLInputElement =>
       h('input', {
         class: 'settings-prompt__field',
@@ -45,8 +45,8 @@ export class AppSettingsView implements View {
     const footer = (text: string): HTMLElement => h('div', { class: 'settings-prompt__checkbox-footer' }, text)
     this.el = h(
       'section',
-      { class: 'app-settings', 'aria-label': 'StewardX Settings' },
-      h('h2', { class: 'home-view__heading' }, 'StewardX Settings'),
+      { class: 'app-settings', 'aria-label': 'Steward Settings' },
+      h('h2', { class: 'home-view__heading' }, 'Steward Settings'),
       label('Default Claude Command'),
       this.claudeInput,
       footer('What a workspace with no Claude command of its own runs, e.g. sv claude. Remote workspaces ignore it.'),
@@ -65,7 +65,7 @@ export class AppSettingsView implements View {
     const saves = this.pendingSave
     await saves
     if (generation !== this.loadGeneration) return
-    const { uiState } = window.stewardx
+    const { uiState } = window.steward
     const [claudeCommand, start] = await Promise.all([uiState.defaultClaudeCommand(), uiState.startCommands()])
     if (generation !== this.loadGeneration) return
     // A save queued during the read may have landed after it, so its answer may be older than the fields.

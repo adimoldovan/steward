@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 // Resolved from this file, not from `process.cwd()`: the latter holds only while Vitest is
-// launched from `stewardx/`.
+// launched from `steward/`.
 const here = dirname(fileURLToPath(import.meta.url))
 const css = readFileSync(join(here, '..', '..', '..', 'src', 'renderer', 'panes.css'), 'utf8')
 

@@ -28,9 +28,9 @@ let root: string
 let bin: string
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'stewardx-enum-'))
+  root = await mkdtemp(join(tmpdir(), 'steward-enum-'))
   // Kept outside `root` so a stub script never shows up as a file the scan under test could find.
-  bin = await mkdtemp(join(tmpdir(), 'stewardx-enum-bin-'))
+  bin = await mkdtemp(join(tmpdir(), 'steward-enum-bin-'))
 })
 
 afterEach(async () => {

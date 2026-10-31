@@ -8,12 +8,12 @@ import { chooseWorktreesFolder } from '../../../src/main/worktreesFolder.ts'
 let root: string
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'stewardx-worktrees-folder-'))
-  process.env.STEWARDX_CONFIG_DIR = root
+  root = await mkdtemp(join(tmpdir(), 'steward-worktrees-folder-'))
+  process.env.STEWARD_CONFIG_DIR = root
 })
 
 afterEach(async () => {
-  delete process.env.STEWARDX_CONFIG_DIR
+  delete process.env.STEWARD_CONFIG_DIR
   await rm(root, { recursive: true, force: true })
 })
 

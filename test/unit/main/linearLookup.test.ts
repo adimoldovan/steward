@@ -11,7 +11,7 @@ vi.mock('electron', () => ({ safeStorage: {} }))
 let directory: string
 
 beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'stewardx-linear-lookup-'))
+  directory = await mkdtemp(join(tmpdir(), 'steward-linear-lookup-'))
 })
 
 afterEach(async () => {

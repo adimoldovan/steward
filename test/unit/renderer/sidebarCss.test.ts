@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { WORK_STATUSES } from '../../../src/shared/status.ts'
 
 // Resolved from this file, not from `process.cwd()`: the latter holds only while Vitest is
-// launched from `stewardx/`.
+// launched from `steward/`.
 const here = dirname(fileURLToPath(import.meta.url))
 const css = readFileSync(join(here, '..', '..', '..', 'src', 'renderer', 'sidebar.css'), 'utf8')
 

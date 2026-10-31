@@ -1,5 +1,5 @@
-appId: com.adimoldovan.StewardX
-productName: StewardX
+appId: com.adimoldovan.Steward
+productName: Steward
 directories:
   output: dist
   buildResources: build

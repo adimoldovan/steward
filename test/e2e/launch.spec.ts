@@ -7,7 +7,7 @@ test('the app launches and renders the shell', async () => {
   try {
     await expect(window.locator('#root')).toBeVisible()
     await expect(window.locator('.app-layout')).toBeVisible()
-    expect(await window.title()).toBe('StewardX')
+    expect(await window.title()).toBe('Steward')
 
     const bodyBackground = await window.evaluate(() => getComputedStyle(document.body).backgroundColor)
     expect(bodyBackground).toBe(await tokenColor(window, '--bg'))

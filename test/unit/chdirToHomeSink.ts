@@ -1,7 +1,7 @@
 /**
  * Moves every worker's working directory to the `HOME` sink `vitest.config.ts` makes.
  *
- * A git call that loses its `cwd` runs in Vitest's own directory. That used to be `stewardx/`,
+ * A git call that loses its `cwd` runs in Vitest's own directory. That used to be `steward/`,
  * one level under the checkout, so a `GIT_CEILING_DIRECTORIES` of the repo root kept git from ever
  * seeing `.git`. The tree then moved to the repo root, where the ceiling cannot help:
  * git checks the current directory itself before it walks up, so `.git` is found no matter what the

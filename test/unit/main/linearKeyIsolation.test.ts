@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
  * Gate 1 — Linear's API key cannot reach a spawned process, a log or the disk, and cannot
  * reach a module other than the lookup, by construction.
  *
- * StewardX records every spawned command in `activityLog`, and `cli.ts` feeds it, so the key
+ * Steward records every spawned command in `activityLog`, and `cli.ts` feeds it, so the key
  * staying away from both is an enforced property rather than a convention:
  *
  * 1. No Linear module reaches `main/cli.ts`, `main/activityLog.ts`, `main/pty.ts`, `child_process` or

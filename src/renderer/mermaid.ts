@@ -44,7 +44,7 @@ export async function renderDiagram(source: string): Promise<string | null> {
   try {
     // Inside the `try`: the theme's colours go through Mermaid's colour parser, which throws on a format it lacks.
     if (!initialized) initialize()
-    return (await mermaid.render(`stewardx-mermaid-${crypto.randomUUID()}`, source)).svg
+    return (await mermaid.render(`steward-mermaid-${crypto.randomUUID()}`, source)).svg
   } catch {
     return null
   }

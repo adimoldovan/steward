@@ -167,11 +167,11 @@ beforeEach(async () => {
   messageBox.response = 1
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   originalHome = process.env.HOME
-  home = await mkdtemp(join(tmpdir(), 'stewardx-ipc-home-'))
+  home = await mkdtemp(join(tmpdir(), 'steward-ipc-home-'))
   configDir = join(home, 'config')
   await mkdir(configDir, { recursive: true })
   process.env.HOME = home
-  process.env.STEWARDX_CONFIG_DIR = configDir
+  process.env.STEWARD_CONFIG_DIR = configDir
   handlers.clear()
   appHandlers.clear()
   sentEvents.length = 0
@@ -187,7 +187,7 @@ afterEach(async () => {
   vi.useRealTimers()
   if (originalHome === undefined) delete process.env.HOME
   else process.env.HOME = originalHome
-  delete process.env.STEWARDX_CONFIG_DIR
+  delete process.env.STEWARD_CONFIG_DIR
   await rm(home, { recursive: true, force: true })
 })
 

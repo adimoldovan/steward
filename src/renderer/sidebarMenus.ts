@@ -82,7 +82,7 @@ export function workspaceMenuEntries(
       ]
     : []
   const tail: MenuEntry[] = canMutate
-    ? ['separator', { label: 'Remove from StewardX…', run: actions.remove }]
+    ? ['separator', { label: 'Remove from Steward…', run: actions.remove }]
     : []
   return [
     ...setToIdleEntries(actions, canMutate, isRunning, park),

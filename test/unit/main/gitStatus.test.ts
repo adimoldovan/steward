@@ -29,8 +29,8 @@ function makeRepoWithBaseline(cwd = repo): void {
 }
 
 beforeEach(async () => {
-  repo = await mkdtemp(join(tmpdir(), 'stewardx-gitstatus-repo-'))
-  plain = await mkdtemp(join(tmpdir(), 'stewardx-gitstatus-plain-'))
+  repo = await mkdtemp(join(tmpdir(), 'steward-gitstatus-repo-'))
+  plain = await mkdtemp(join(tmpdir(), 'steward-gitstatus-plain-'))
 })
 
 afterEach(async () => {
@@ -144,7 +144,7 @@ describe('readGitStatus', () => {
     // would supply) that must NOT become the status read's cwd — only its *label*.
     makeRepoWithBaseline(repo)
     await write('onlyInWorkspace.txt', 'a\n')
-    const repoB = await mkdtemp(join(tmpdir(), 'stewardx-gitstatus-repob-'))
+    const repoB = await mkdtemp(join(tmpdir(), 'steward-gitstatus-repob-'))
     try {
       makeRepoWithBaseline(repoB)
       await write('onlyInKnownRoot.txt', 'b\n', repoB)
@@ -222,7 +222,7 @@ describe('readGitStatus', () => {
     git(['add', '-A'])
     git(['commit', '-qm', 'init'])
     git(['branch', '-M', 'main'])
-    const bare = await mkdtemp(join(tmpdir(), 'stewardx-gitstatus-bare-'))
+    const bare = await mkdtemp(join(tmpdir(), 'steward-gitstatus-bare-'))
     try {
       git(['init', '--bare', '-q'], bare)
       git(['remote', 'add', 'origin', bare])
@@ -247,8 +247,8 @@ describe('readGitStatus', () => {
     git(['add', '-A'])
     git(['commit', '-qm', 'init'])
     git(['branch', '-M', 'main'])
-    const bare = await mkdtemp(join(tmpdir(), 'stewardx-gitstatus-bare-'))
-    const otherClone = await mkdtemp(join(tmpdir(), 'stewardx-gitstatus-clone-'))
+    const bare = await mkdtemp(join(tmpdir(), 'steward-gitstatus-bare-'))
+    const otherClone = await mkdtemp(join(tmpdir(), 'steward-gitstatus-clone-'))
     try {
       git(['init', '--bare', '-q'], bare)
       git(['remote', 'add', 'origin', bare])
@@ -291,8 +291,8 @@ describe('readGitStatus', () => {
     git(['add', '-A'])
     git(['commit', '-qm', 'init'])
     git(['branch', '-M', 'main'])
-    const bare = await mkdtemp(join(tmpdir(), 'stewardx-gitstatus-bare-'))
-    const otherClone = await mkdtemp(join(tmpdir(), 'stewardx-gitstatus-clone-'))
+    const bare = await mkdtemp(join(tmpdir(), 'steward-gitstatus-bare-'))
+    const otherClone = await mkdtemp(join(tmpdir(), 'steward-gitstatus-clone-'))
     try {
       git(['init', '--bare', '-q'], bare)
       git(['remote', 'add', 'origin', bare])

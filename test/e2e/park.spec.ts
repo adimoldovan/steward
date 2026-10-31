@@ -6,7 +6,7 @@ import { expectPaneText, launchApp, paneText, runInPane, workspaceRow } from './
 
 function terminalState(window: Page): Promise<TerminalState> {
   return window.evaluate(() =>
-    (window as unknown as { stewardx: { terminals: { state(): Promise<TerminalState> } } }).stewardx.terminals.state(),
+    (window as unknown as { steward: { terminals: { state(): Promise<TerminalState> } } }).steward.terminals.state(),
   )
 }
 

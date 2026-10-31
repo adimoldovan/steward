@@ -58,10 +58,10 @@ let originalHome: string | undefined
 
 beforeEach(async () => {
   originalHome = process.env.HOME
-  home = await mkdtemp(join(tmpdir(), 'stewardx-ipc-pr-actions-home-'))
+  home = await mkdtemp(join(tmpdir(), 'steward-ipc-pr-actions-home-'))
   await mkdir(join(home, 'config'), { recursive: true })
   process.env.HOME = home
-  process.env.STEWARDX_CONFIG_DIR = join(home, 'config')
+  process.env.STEWARD_CONFIG_DIR = join(home, 'config')
   ipcHandlers.clear()
   ipcListeners.clear()
   wirings.length = 0
@@ -73,7 +73,7 @@ beforeEach(async () => {
 afterEach(async () => {
   if (originalHome === undefined) delete process.env.HOME
   else process.env.HOME = originalHome
-  delete process.env.STEWARDX_CONFIG_DIR
+  delete process.env.STEWARD_CONFIG_DIR
   await rm(home, { recursive: true, force: true })
 })
 

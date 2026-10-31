@@ -15,9 +15,9 @@ import { realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const stewardxRoot = dirname(dirname(fileURLToPath(import.meta.url)))
-export const ownElectronPrefix = join(stewardxRoot, 'node_modules', 'electron', 'dist', 'Electron.app') + '/'
-export const ownPlaywrightPrefix = join(stewardxRoot, 'node_modules', 'playwright') + '/'
+const stewardRoot = dirname(dirname(fileURLToPath(import.meta.url)))
+export const ownElectronPrefix = join(stewardRoot, 'node_modules', 'electron', 'dist', 'Electron.app') + '/'
+export const ownPlaywrightPrefix = join(stewardRoot, 'node_modules', 'playwright') + '/'
 const PLAYWRIGHT_MARKER = 'playwright-core'
 
 export function parseProcessLine(line) {

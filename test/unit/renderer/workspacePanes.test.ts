@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkspacePanesView } from '../../../src/renderer/workspacePanes.ts'
-import type { StewardXApi } from '../../../src/preload/preload.ts'
+import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 
 /**
  * Constructs a real `WorkspacePanesView` — no existing test in this suite does, but it needs no
- * more than a `StewardXApi` stub: xterm's `Terminal.open`/`ResizeObserver` both work under
+ * more than a `StewardApi` stub: xterm's `Terminal.open`/`ResizeObserver` both work under
  * happy-dom with nothing special stubbed.
  */
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
@@ -34,7 +34,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
   }
 }
 
-function stubApi(): StewardXApi {
+function stubApi(): StewardApi {
   return {
     terminals: {
       open: () => Promise.resolve(),
@@ -71,7 +71,7 @@ function stubApi(): StewardXApi {
       setSidebarWidth: () => Promise.resolve(),
       setSplitRatio: () => Promise.resolve(),
     },
-  } as unknown as StewardXApi
+  } as unknown as StewardApi
 }
 
 /** Class names of the shell side's direct children, in order. */
@@ -89,7 +89,7 @@ describe('WorkspacePanesView', () => {
   // terminal) leaves this red — the whole claim is that the bar sits above the shell inside
   // the splitter's existing second child, not as a third pane.
   it('mounts the command bar above the shell terminal, inside the splitter\'s shell side', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true, onTyped: () => {} })
     document.body.append(panes.el)
 
@@ -104,7 +104,7 @@ describe('WorkspacePanesView', () => {
   // pins the ternary that joins the two already-tested
   // halves (`CommandBarView` honouring a null callback, `canMutate` tracking the parse).
   it('disables the bar\'s "+" exactly when canMutate() says the config cannot be mutated', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const mutable = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true, onTyped: () => {} })
     document.body.append(mutable.el)
     mutable.show(workspace({ id: 'a' }))
@@ -123,7 +123,7 @@ describe('WorkspacePanesView', () => {
   // data — the shape `sidebar.ts`'s `load()` now produces after an in-app command edit) refreshes
   // the bar's buttons without rebuilding the terminals or the splitter.
   it('refreshes the bar in place on a same-id re-show, rebuilding neither terminal', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true, onTyped: () => {} })
     document.body.append(panes.el)
     panes.show(workspace({ commands: [{ name: 'build', command: 'make build', shortcut: null }] }))
@@ -150,9 +150,9 @@ describe('WorkspacePanesView', () => {
   // — at click time leaves this red. A same-id re-show (the shape a `config:changed` after an edit
   // produces) must hand both callbacks the *new* object, not the one from the original mount.
   it('runs a command against the workspace from the latest same-id re-show, not the mount', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const write = vi.fn()
-    ;(window.stewardx.terminals as unknown as { write: typeof write }).write = write
+    ;(window.steward.terminals as unknown as { write: typeof write }).write = write
     const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true, onTyped: () => {} })
     document.body.append(panes.el)
     panes.show(workspace({ path: '/code/steward' }))
@@ -169,7 +169,7 @@ describe('WorkspacePanesView', () => {
   // Same defect, the settings half: the "+"'s prompt must seed from the edited workspace, not the
   // pre-edit one the bar was first mounted with — the exact data-loss path the review found.
   it('opens settings for the workspace from the latest same-id re-show, not the mount', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     const onOpenSettings = vi.fn()
     const panes = new WorkspacePanesView({ onOpenSettings, canMutate: () => true, onTyped: () => {} })
     document.body.append(panes.el)
@@ -187,7 +187,7 @@ describe('WorkspacePanesView', () => {
   // the re-evaluated `openSettingsHandler()`) leaves this red — the "+" stays enabled after
   // `canMutate()` flips false under an unchanged id, the same bug the row menus rule out elsewhere.
   it('disables the "+" on a same-id re-show once canMutate() turns false', () => {
-    vi.stubGlobal('stewardx', stubApi())
+    vi.stubGlobal('steward', stubApi())
     let mutable = true
     const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => mutable, onTyped: () => {} })
     document.body.append(panes.el)

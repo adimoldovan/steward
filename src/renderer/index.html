@@ -11,11 +11,11 @@
          viewer is a subframe). Missing either one fails as a blank pane. -->
     <!-- https: in img-src has two users: the markdown preview's badges, and the sidebar rail's
          workspace logos (an owner avatar on the host named by the workspace's own git remote).
-         stewardx-markdown: is the preview's workspace images. The preview's srcdoc frame inherits
+         steward-markdown: is the preview's workspace images. The preview's srcdoc frame inherits
          this policy on top of its own, so an image must pass both; the frame's own policy has no
          'self', data: or blob:. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https: stewardx-markdown:; object-src blob:; frame-src blob:;" />
-    <title>StewardX</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https: steward-markdown:; object-src blob:; frame-src blob:;" />
+    <title>Steward</title>
     <link rel="stylesheet" href="./main.css" />
   </head>
   <body>
