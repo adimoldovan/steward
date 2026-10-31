@@ -916,6 +916,23 @@ describe('FileViewerView change signals', () => {
     expect(reads).toEqual(['/root/w1.ts', '/root/w2.ts'])
   })
 
+  // Only the workspace on screen is watched, so an edit made while another one was showing sends no signal.
+  it('re-reads a returning workspace’s tabs, picking up an edit made while it was away', async () => {
+    const disk = new Map([['/root/w1.ts', 'before']])
+    const h = open({ readFn: (path) => Promise.resolve({ kind: 'text', text: disk.get(path) ?? '' }) })
+    h.view.show(workspace('w1'))
+    h.view.openPinned('/root/w1.ts')
+    await tick()
+    h.view.show(workspace('w2'))
+
+    disk.set('/root/w1.ts', 'after')
+    h.view.show(workspace('w1'))
+    h.view.openPinned('/root/w1.ts')
+    await tick()
+
+    expect(h.editors[0]?.shown?.text).toBe('after')
+  })
+
   it('holds one listener however many workspaces it has stores for', async () => {
     // A subscription per store would add one `ipcRenderer` listener per workspace ever visited and
     // fan every batch out across all of them (Node's default max is 10).

@@ -407,7 +407,11 @@ export class FileViewerView implements View {
       // Seed only: a switch back must never reload a page the reader navigated to.
       this.pullRequestURL = this.options.pullRequests?.value[workspace.id]?.url ?? null
       if (this.pullRequestURL !== null) session.pullRequest.controller.updateDefaultURLIfUnloaded(this.pullRequestURL)
-      const store = this.stores.get(workspace.id) ?? new DocumentStore(workspace.id, this.options.createBuffer)
+      const existing = this.stores.get(workspace.id)
+      // Only the workspace on screen is watched, so a returning one's buffers missed every edit made
+      // while it was away. Clean ones re-read; dirty ones are left alone, as on any signal.
+      existing?.reconcile({ paths: null, treeChanged: false, statusChanged: false, refsChanged: false })
+      const store = existing ?? new DocumentStore(workspace.id, this.options.createBuffer)
       this.stores.set(workspace.id, store)
       this.store = store
       this.storeUnsubscribe = store.onChange(() => this.render())
