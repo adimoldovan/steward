@@ -349,7 +349,7 @@
 .sidebar-row--worktree {
   flex-direction: column;
   align-items: stretch;
-  min-height: 36px;
+  justify-content: center;
   padding: 6px 10px;
   /* The workspace text edge: 10px of padding, the 22px box, and the row's 8px gap. A worktree's own
      text lines up under its parent's name rather than under its parent's logo. */
