@@ -21,14 +21,13 @@ const FULL = 'icon.svg'
 const SMALL = 'icon-small.svg'
 
 /**
- * The ICNS slots, in size order — readers index by OSType, so the order in the file is free.
+ * The ICNS slots, in the order `iconutil` writes them: ic12 first, the 16-point slots last. The
+ * order is not free. Some readers take the first chunk and scale it — 1Password's access prompt
+ * stretched icp4 to ~64 points when it led the file, a 16-pixel blur next to every other app.
  * icp4 and ic11 are the two *16-point* slots (ic11 is 16x16@2x, so 32 pixels of a 16-point box)
  * and take the simplified artwork; icp5 is 32x32 at @1x and takes the full drawing.
  */
 const SLOTS = [
-  { type: 'icp4', size: 16, src: SMALL },
-  { type: 'icp5', size: 32, src: FULL },
-  { type: 'ic11', size: 32, src: SMALL },
   { type: 'ic12', size: 64, src: FULL },
   { type: 'ic07', size: 128, src: FULL },
   { type: 'ic13', size: 256, src: FULL },
@@ -36,6 +35,9 @@ const SLOTS = [
   { type: 'ic14', size: 512, src: FULL },
   { type: 'ic09', size: 512, src: FULL },
   { type: 'ic10', size: 1024, src: FULL },
+  { type: 'icp5', size: 32, src: FULL },
+  { type: 'ic11', size: 32, src: SMALL },
+  { type: 'icp4', size: 16, src: SMALL },
 ]
 
 try {

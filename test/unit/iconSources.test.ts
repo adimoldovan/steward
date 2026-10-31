@@ -198,9 +198,11 @@ describe('the icon palette', () => {
  * parses the container the way `iconutil` does, which is the one check independent of the lock.
  */
 describe('assets/icon.icns', () => {
+  // In `iconutil`'s order, which a reader that takes the first chunk depends on — see SLOTS in
+  // scripts/build-icons.mjs. 1Password's prompt drew a stretched 16-pixel icp4 when it led.
   const SLOTS: ReadonlyArray<readonly [string, number]> = [
-    ['icp4', 16], ['icp5', 32], ['ic11', 32], ['ic12', 64], ['ic07', 128],
-    ['ic13', 256], ['ic08', 256], ['ic14', 512], ['ic09', 512], ['ic10', 1024],
+    ['ic12', 64], ['ic07', 128], ['ic13', 256], ['ic08', 256], ['ic14', 512],
+    ['ic09', 512], ['ic10', 1024], ['icp5', 32], ['ic11', 32], ['icp4', 16],
   ]
   const icns = readFileSync(join(assetsDir, 'icon.icns'))
   const png = readFileSync(join(assetsDir, 'icon.png'))
