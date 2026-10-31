@@ -189,12 +189,6 @@
   padding: 6px 0 0 10px;
 }
 
-/* Inset, so the ring does not resize the pane it draws around and force xterm to re-fit. */
-.terminal-pane:focus-within {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
 /* The shell side of the claude/shell splitter (P5-R58): the command bar above, the shell terminal
    taking the rest. The splitter divider still sits between claude and this whole column, so the
    saved ratio now divides claude against (bar + shell) rather than against the bare terminal. */

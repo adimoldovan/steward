@@ -75,6 +75,8 @@ export class TerminalPaneView implements View {
       // Code) takes the drag and the text cannot be selected at all. Mouse reporting stays on;
       // ⌥-drag is the reader's way past it.
       macOptionClickForcesSelection: true,
+      // The hollow cursor in the unfocused pane is the only mark of which pane has focus.
+      cursorInactiveStyle: 'outline',
       fontFamily: themeValue('--font-mono'),
       // xterm's own default is 15px. This matches the Monaco editor beside it.
       fontSize: 12,

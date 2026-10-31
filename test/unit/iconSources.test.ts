@@ -4,7 +4,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-// Resolved from this file, not from `process.cwd()` — the same reason `panesCss.test.ts` gives.
+// Resolved from this file, not from `process.cwd()`: the latter holds only while Vitest is
+// launched from `steward/`.
 const here = dirname(fileURLToPath(import.meta.url))
 const assetsDir = join(here, '..', '..', 'assets')
 const themeCss = join(here, '..', '..', 'src', 'renderer', 'theme.css')
