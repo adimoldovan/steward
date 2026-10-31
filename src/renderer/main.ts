@@ -193,6 +193,27 @@ const settingsButton: HTMLElement = h(
   h('i', { class: 'codicon codicon-settings-gear' }),
 )
 
+const updateButton = h(
+  'button',
+  {
+    type: 'button',
+    class: 'sidebar-nav-item sidebar-footer__update',
+    title: 'A new version is installed. Restart to use it.',
+    hidden: true,
+    onClick: () => window.steward.lifecycle.restart(),
+  },
+  h('i', { class: 'codicon codicon-debug-restart' }),
+  h('span', { class: 'sidebar-nav-item__label' }, 'Restart to Update'),
+)
+const showUpdateButton = (): void => {
+  updateButton.hidden = false
+}
+window.steward.lifecycle.onUpdateInstalled(showUpdateButton)
+void window.steward.lifecycle
+  .updateInstalled()
+  .then((installed) => installed && showUpdateButton())
+  .catch(() => {})
+
 // The quit guard in main asks about the buffers only the viewer holds.
 window.steward.workspaces.onEvicted((id) => columns.viewer.evict(id))
 window.steward.lifecycle.onDirtyDocuments((ids) => {
@@ -250,7 +271,7 @@ const sidebarShell = h(
   { class: 'sidebar-shell' },
   h('nav', { class: 'sidebar-nav' }, homeButton),
   sidebar.el,
-  h('div', { class: 'sidebar-footer' }, settingsButton),
+  h('div', { class: 'sidebar-footer' }, updateButton, settingsButton),
 )
 layout.append(titleBar, sidebarShell, resizer.el, columns.el, home.el)
 document.getElementById('root')!.append(layout)

@@ -77,6 +77,7 @@ describe('preload bridge', () => {
 })
 
 const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
+  ['lifecycle.updateInstalled', 'lifecycle:updateInstalled', () => api.lifecycle.updateInstalled()],
   ['dialog.chooseFolder', 'dialog:chooseFolder', () => api.dialog.chooseFolder('/tmp')],
   ['dialog.chooseTextFile', 'dialog:chooseTextFile', () => api.dialog.chooseTextFile()],
   ['workspaces.read', 'workspaces:read', () => api.workspaces.read()],
@@ -211,6 +212,7 @@ const sendCases: ReadonlyArray<[string, string, () => void]> = [
   ['uiState.setOpenFiles', 'uiState:setOpenFiles', () => api.uiState.setOpenFiles('w', { openFiles: [], activeURL: null })],
   ['terminals.detach', 'terminals:detach', () => api.terminals.detach('key')],
   ['lifecycle.ready', 'lifecycle:ready', () => api.lifecycle.ready()],
+  ['lifecycle.restart', 'lifecycle:restart', () => api.lifecycle.restart()],
   ['terminals.write', 'terminals:write', () => api.terminals.write('key', 'data')],
   ['terminals.writeBinary', 'terminals:writeBinary', () => api.terminals.writeBinary('key', 'data')],
   ['terminals.typed', 'terminals:typed', () => api.terminals.typed('key')],
@@ -265,6 +267,7 @@ const onCases: ReadonlyArray<[string, string, () => () => void]> = [
   ['terminals.onState', 'terminals:state', () => api.terminals.onState(() => {})],
   ['files.onChanged', 'files:changed', () => api.files.onChanged(() => {})],
   ['activity.onRefresh', 'activity:refresh', () => api.activity.onRefresh(() => {})],
+  ['lifecycle.onUpdateInstalled', 'lifecycle:updateInstalled', () => api.lifecycle.onUpdateInstalled(() => {})],
   ['remoteLists.onRefresh', 'remoteLists:refresh', () => api.remoteLists.onRefresh(() => {})],
 ]
 

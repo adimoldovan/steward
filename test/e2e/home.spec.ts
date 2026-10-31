@@ -48,7 +48,7 @@ test('Home shows while nothing is selected, and the settings button opens the se
     // The rail keeps both buttons, at one glyph each.
     await window.locator('.titlebar__sidebar-toggle').click()
     await expect(window.locator('.app-layout')).toHaveClass(/app-layout--sidebar-collapsed/)
-    await expect(window.locator('.sidebar-nav-item__label')).toBeHidden()
+    await expect(homeButton.locator('.sidebar-nav-item__label')).toBeHidden()
     await homeButton.click()
     await expect(home).toBeVisible()
     expect(await homeIsOnTop(window)).toBe(true)

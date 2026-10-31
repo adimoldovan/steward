@@ -85,6 +85,7 @@ import { showMessageBoxIn, showOpenDialogIn } from './dialog.ts'
 import { clearLaunched, removeSpace } from './claudeSpaces.ts'
 import { guardGate, RendererRequests, unsavedIn, type UnsavedDeps } from './quitGuard.ts'
 import { RefreshOnActivation } from './refreshOnActivation.ts'
+import { installChanged } from './installWatch.ts'
 import { SessionManager } from './sessions.ts'
 import { IdleSweep } from './idleSweep.ts'
 import { AutoPullCoordinator } from './autoPull.ts'
@@ -372,6 +373,21 @@ export function registerHandlers(
   })
   app.on('browser-window-focus', () => foregroundRefresh.windowFocused())
   app.on('browser-window-blur', () => foregroundRefresh.windowBlurred())
+  // `install:app` ends with `open -a`: a foreground return, or `activate` when the install ran in
+  // one of Steward's own panes and the app never left the front. A window that loads later asks
+  // instead, since a push to a page still loading is dropped. Not `app.getAppPath()`: that is
+  // `app.asar`, and Electron's `fs` gives a path in an asar a new made-up inode on every stat.
+  const changed = app.isPackaged ? installChanged(process.execPath) : () => false
+  ipcMain.handle('lifecycle:updateInstalled', () => changed())
+  if (app.isPackaged) {
+    const check = (): void => {
+      if (changed()) broadcast('lifecycle:updateInstalled')
+    }
+    foregroundRefresh.onActiveChange((active) => {
+      if (active) check()
+    })
+    app.on('activate', check)
+  }
   // The CI poll for worktrees with an open PR. It starts inactive and goes active on the first
   // foreground edge; its triggers and non-triggers live in the wiring.
   const ciDetector = new WorktreeCIStatusDetector(homedir())

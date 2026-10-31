@@ -186,6 +186,7 @@ void app.whenReady().then(async () => {
       ),
     ),
   )
+  ipcMain.on('lifecycle:restart', () => quitGuard.restart())
   createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

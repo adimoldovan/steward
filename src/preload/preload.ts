@@ -421,6 +421,16 @@ const api = {
       answering('lifecycle:saveDocuments', cb),
     /** After both handlers are registered: until then main counts this renderer as holding nothing unsaved. */
     ready: (): void => ipcRenderer.send('lifecycle:ready'),
+    /** Whether a new build was installed over the running one. */
+    updateInstalled: (): Promise<boolean> => ipcRenderer.invoke('lifecycle:updateInstalled'),
+    /** The same, pushed when the app comes forward after the install. */
+    onUpdateInstalled: (cb: () => void): (() => void) => {
+      const listener = (): void => cb()
+      ipcRenderer.on('lifecycle:updateInstalled', listener)
+      return () => ipcRenderer.removeListener('lifecycle:updateInstalled', listener)
+    },
+    /** Steward ▸ Restart Steward, through the same quit guard. */
+    restart: (): void => ipcRenderer.send('lifecycle:restart'),
   },
   /** The Activity pane: a read-only, in-memory log of every git command Steward ran. */
   activity: {

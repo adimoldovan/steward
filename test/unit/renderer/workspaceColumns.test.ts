@@ -320,7 +320,7 @@ function stubApi(stubs: Stubs): StewardApi {
       onRefresh: () => () => {},
     },
     linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null) },
-    lifecycle: { onDirtyDocuments: () => () => {}, onSaveDocuments: () => () => {}, ready: () => {} },
+    lifecycle: { onDirtyDocuments: () => () => {}, onSaveDocuments: () => () => {}, ready: () => {}, updateInstalled: () => Promise.resolve(false), onUpdateInstalled: () => () => {}, restart: () => {} },
     activity: {
       entries: () => Promise.resolve([]),
       onRefresh: () => () => {},

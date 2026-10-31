@@ -60,6 +60,9 @@ interface Harness {
     readyAfter?: number | null
     dirtyDocuments?: Parameters<StewardApi['lifecycle']['onDirtyDocuments']>[0]
     saveDocuments?: Parameters<StewardApi['lifecycle']['onSaveDocuments']>[0]
+    /** What `updateInstalled` answers, and the push `onUpdateInstalled` registered. */
+    updateInstalled?: boolean
+    onUpdateInstalled?: () => void
   }
 }
 
@@ -220,6 +223,9 @@ function stubApi(ws: Workspace): StewardApi {
       ready: () => {
         harness.lifecycle.readyAfter = [harness.lifecycle.dirtyDocuments, harness.lifecycle.saveDocuments].filter(Boolean).length
       },
+      updateInstalled: () => Promise.resolve(harness.lifecycle.updateInstalled === true),
+      onUpdateInstalled: (cb) => ((harness.lifecycle.onUpdateInstalled = cb), () => {}),
+      restart: () => {},
     },
     activity: {
       entries: () => Promise.resolve([]),
@@ -275,6 +281,28 @@ describe('main.ts wiring', () => {
 
     expect(harness.lifecycle.dirtyDocuments?.(null)).toEqual([])
     expect(await harness.lifecycle.saveDocuments?.([])).toEqual({ cancelled: false, failed: [] })
+  }, 20_000)
+
+  it('hides Restart to Update until main reports a new build, then shows it on the push', async () => {
+    await boot(workspace([]))
+    const button = document.querySelector<HTMLElement>('.sidebar-footer__update')!
+    expect(button.hidden).toBe(true)
+
+    harness.lifecycle.onUpdateInstalled?.()
+
+    expect(button.hidden).toBe(false)
+  }, 20_000)
+
+  // A push sent before the page loaded is dropped, so the window asks once at startup as well.
+  it('shows Restart to Update at startup when the build was already replaced', async () => {
+    document.body.innerHTML = '<div id="root"></div>'
+    vi.stubGlobal('steward', stubApi(workspace([])))
+    harness.lifecycle.updateInstalled = true
+    vi.resetModules()
+    await import('../../../src/renderer/main.ts')
+    await tick()
+
+    expect(document.querySelector<HTMLElement>('.sidebar-footer__update')!.hidden).toBe(false)
   }, 20_000)
 
   // Main counts a renderer that has not said ready as holding nothing, so the signal must follow both handlers.

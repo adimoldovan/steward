@@ -167,7 +167,22 @@
 }
 
 .app-layout--sidebar-collapsed .sidebar-footer {
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.sidebar-footer__update {
+  margin-right: auto;
+}
+
+.sidebar-footer__update[hidden] {
+  display: none;
+}
+
+.app-layout--sidebar-collapsed .sidebar-footer__update {
+  width: 28px;
+  margin-right: 0;
 }
 
 /* No top padding: the sticky toolbar carries it instead, so it can sit flush against the
