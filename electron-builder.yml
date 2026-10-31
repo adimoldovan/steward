@@ -1,5 +1,6 @@
 appId: com.adimoldovan.Steward
 productName: Steward
+forceCodeSigning: true
 directories:
   output: dist
   buildResources: build
@@ -20,22 +21,29 @@ electronFuses:
   enableCookieEncryption: true
   enableEmbeddedAsarIntegrityValidation: true
   onlyLoadAppFromAsar: true
-  # Flipping a fuse breaks Electron's ad-hoc signature, and a build whose identity is missing skips
-  # signing with only a warning. Without this, that build would not launch on Apple Silicon.
+  # Flipping a fuse breaks Electron's ad-hoc signature. A real identity replaces it and
+  # `forceCodeSigning` fails a build that has none, so this matters only where electron-builder
+  # skips signing outright: on a Mac with a pull-request variable set. Without it, that build would
+  # not launch on Apple Silicon.
   resetAdHocDarwinSignature: true
 mac:
   category: public.app-category.developer-tools
   icon: assets/icon.icns
   target:
     - dir
-  # The same self-signed certificate the Swift app used. macOS keys its TCC grants to the code
-  # signature, and an ad-hoc one changes hash on every build, so each build reads as a new app.
-  # Recreate it with Keychain Access ▸ Certificate Assistant ▸ Create a Certificate (Code Signing,
-  # self-signed), named exactly as below.
-  identity: Steward Local Signing
+  # An Apple-issued certificate, for its Team ID. A keychain item's partition list names the
+  # signers that may read it without a prompt: `teamid:<id>`, or `cdhash:<hash>` for a signer with
+  # no Team ID — and a self-signed or ad-hoc build's hash changes on every build, so the "Steward
+  # Safe Storage" prompt came back after each install. TCC grants are keyed to the signature too.
+  # Create one in Xcode ▸ Settings ▸ Accounts ▸ Manage Certificates ▸ Apple Development; a free
+  # team will do. It expires yearly (the last one did on 1 Sep 2026, `0971ca5`), and
+  # `forceCodeSigning` turns a missing or expired one from a warning and an ad-hoc build into a
+  # failed build.
+  identity: "Apple Development: my-apple-id@example.com (24Z84ZSWJ5)"
   # No trusted timestamp. It needs Apple's timestamp server, and it is only worth having so a
   # signature outlives its certificate's expiry — which matters for a distributed, notarized app.
-  # This one is neither, and the certificate runs to 2046.
+  # This one is neither. The certificate expires after a year; a renewed one in the same team
+  # keeps the Team ID.
   timestamp: none
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
