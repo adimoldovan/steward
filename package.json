@@ -1,13 +1,13 @@
 {
   "name": "steward",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "main": "out/main/main.cjs",
   "scripts": {
     "build": "node esbuild.mjs",
     "build:icons": "node scripts/build-icons.mjs",
-    "package": "npm run build && electron-builder --mac --dir",
+    "package": "npm run build && electron-builder --mac --dir -c.buildVersion=$(git rev-list --count HEAD)",
     "install:app": "npm run package && rm -rf /Applications/Steward.app && cp -R dist/mac-arm64/Steward.app /Applications/ && open -a /Applications/Steward.app",
     "dev": "node esbuild.mjs --watch",
     "start": "npm run build && electron .",

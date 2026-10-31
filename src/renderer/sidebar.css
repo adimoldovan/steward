@@ -172,6 +172,24 @@
   gap: 4px;
 }
 
+.sidebar-footer__build {
+  align-self: center;
+  margin-right: auto;
+  padding-inline: 8px;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+/* The footer has room for one of the two; the update matters more. */
+.sidebar-footer__update:not([hidden]) + .sidebar-footer__build {
+  display: none;
+}
+
+.app-layout--sidebar-collapsed .sidebar-footer__build {
+  display: none;
+}
+
 .sidebar-footer__update {
   margin-right: auto;
 }

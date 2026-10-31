@@ -283,6 +283,12 @@ describe('main.ts wiring', () => {
     expect(await harness.lifecycle.saveDocuments?.([])).toEqual({ cancelled: false, failed: [] })
   }, 20_000)
 
+  it('shows the build label in the sidebar footer', async () => {
+    await boot(workspace([]))
+
+    expect(document.querySelector('.sidebar-footer__build')!.textContent).toBe('test')
+  }, 20_000)
+
   it('hides Restart to Update until main reports a new build, then shows it on the push', async () => {
     await boot(workspace([]))
     const button = document.querySelector<HTMLElement>('.sidebar-footer__update')!

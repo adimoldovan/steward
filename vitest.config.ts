@@ -54,7 +54,7 @@ export default defineConfig({
     globals: true,
     projects: [
       { test: { name: 'main', environment: 'node', include: ['test/unit/**/*.test.ts'], exclude: ['test/unit/renderer/**'], env: ENV, setupFiles: SETUP } },
-      { test: { name: 'renderer', environment: 'happy-dom', include: ['test/unit/renderer/**/*.test.ts'], env: ENV, setupFiles: SETUP } },
+      { define: { STEWARD_BUILD: '"test"' }, test: { name: 'renderer', environment: 'happy-dom', include: ['test/unit/renderer/**/*.test.ts'], env: ENV, setupFiles: SETUP } },
       /**
        * Real `fs.watch`, so a real machine: macOS Seatbelt denies the FSEvents lookup and every
        * watch under an agent sandbox fails `EMFILE` at once. Left out of `npm test` and run by

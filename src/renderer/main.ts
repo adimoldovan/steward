@@ -271,7 +271,13 @@ const sidebarShell = h(
   { class: 'sidebar-shell' },
   h('nav', { class: 'sidebar-nav' }, homeButton),
   sidebar.el,
-  h('div', { class: 'sidebar-footer' }, updateButton, settingsButton),
+  h(
+    'div',
+    { class: 'sidebar-footer' },
+    updateButton,
+    h('span', { class: 'sidebar-footer__build' }, STEWARD_BUILD),
+    settingsButton,
+  ),
 )
 layout.append(titleBar, sidebarShell, resizer.el, columns.el, home.el)
 document.getElementById('root')!.append(layout)
