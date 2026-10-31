@@ -198,11 +198,39 @@ export class FileTreeView implements View {
 
   private readonly onFilesChanged = (workspaceID: string, signal: WatchSignal): void => {
     if (workspaceID !== this.workspaceID || !signal.treeChanged) return
+    this.refresh()
+  }
+
+  /**
+   * Re-lists every folder already listed. The watcher is the usual trigger; this is also the
+   * fallback when it missed a change. The old listings stay on screen until the new ones land:
+   * clearing the cache first would empty the list and throw its scroll position away.
+   */
+  private refresh(): void {
     this.generation += 1
-    this.cache.clear()
     this.pending.clear()
-    if (this.root !== null) this.ensureLoaded(this.root)
-    this.render()
+    const reachable = this.reachableDirectories()
+    for (const path of [...this.cache.keys()]) if (!reachable.has(path)) this.cache.delete(path)
+    for (const path of reachable) void this.load(path, this.generation)
+  }
+
+  /** The folders `flatten` reads: the root, each expanded folder under it, and every folder they list. */
+  private reachableDirectories(): Set<string> {
+    const reachable = new Set<string>()
+    if (this.root === null) return reachable
+    const expandedSet = this.expanded()
+    const walk = (dirPath: string): void => {
+      reachable.add(dirPath)
+      const result = this.cache.get(dirPath)
+      if (result === undefined || result.kind !== 'ok') return
+      for (const entry of result.entries) {
+        if (!entry.isDirectory) continue
+        if (expandedSet.has(entry.path)) walk(entry.path)
+        else reachable.add(entry.path)
+      }
+    }
+    walk(this.root)
+    return reachable
   }
 
   /**
@@ -226,6 +254,18 @@ export class FileTreeView implements View {
     this.pending.delete(path)
     this.cache.set(path, result)
     this.render()
+  }
+
+  /** A row whose file is gone means the watcher missed its removal, so the rest of the tree may be wrong too. */
+  private refreshIfMissing(path: string): void {
+    const workspaceID = this.workspaceID
+    if (workspaceID === null) return
+    void window.steward.files
+      .pathKind(workspaceID, path)
+      .catch(() => null)
+      .then((kind) => {
+        if (!this.disposed && workspaceID === this.workspaceID && kind === 'missing') this.refresh()
+      })
   }
 
   private ensureLoaded(path: string): void {
@@ -359,6 +399,8 @@ export class FileTreeView implements View {
         this.selected = path
         this.applySelection()
         this.callbacks.onOpen(path)
+        // A symlink to a file outside the workspace, or to nothing, also reads as missing.
+        if (!entry.isSymlink) this.refreshIfMissing(path)
       },
       onOpenPinned: this.callbacks.onOpenPinned,
       copyToClipboard: this.copyToClipboard,
@@ -395,6 +437,8 @@ export class FileTreeView implements View {
       { label: 'Copy Name', run: () => this.copyToClipboard(entry.name) },
       'separator',
       { label: 'Move to Trash', run: () => this.beginTrash(entry) },
+      'separator',
+      { label: 'Refresh', run: () => this.refresh() },
     ]
     this.closeMenu = openContextMenu(event, items)
   }
@@ -414,6 +458,8 @@ export class FileTreeView implements View {
     const items: MenuEntry[] = [
       { label: 'New File…', run: () => this.beginCreate('file', root) },
       { label: 'New Folder…', run: () => this.beginCreate('folder', root) },
+      'separator',
+      { label: 'Refresh', run: () => this.refresh() },
     ]
     this.closeMenu = openContextMenu(event, items)
   }

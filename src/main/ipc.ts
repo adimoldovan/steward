@@ -352,6 +352,9 @@ export function registerHandlers(
     if (typeof id === 'string') void autoPull.activate(id)
   })
 
+  const watchers = new FileWatchers((workspaceID, signal: WatchSignal) =>
+    broadcast('files:changed', workspaceID, signal),
+  )
   // The app's return to the foreground, at the Activity pane's own 60s throttle (previously a
   // second, identical `RefreshOnActivation` in `main.ts`, merged here): `browser-window-focus`/
   // `-blur` fire per window; `RefreshOnActivation` turns that into one whole-app inactive→active
@@ -359,6 +362,7 @@ export function registerHandlers(
   // all nudge off of. A third subscription to `browser-window-focus` would undo that merge, and the
   // 60s throttle is irrelevant against a 7-day retention.
   const foregroundRefresh = new RefreshOnActivation(60_000, () => {
+    watchers.rescan()
     void refreshBranches()
     void pullRequests.refresh().catch(() => undefined)
     broadcast('activity:refresh')
@@ -619,9 +623,6 @@ export function registerHandlers(
     if (typeof workspaceID === 'string') sessions.stop(workspaceID)
   })
 
-  const watchers = new FileWatchers((workspaceID, signal: WatchSignal) =>
-    broadcast('files:changed', workspaceID, signal),
-  )
   // The root is still resolving when this returns; `start` re-checks the intent once it has, so an
   // `unwatch` in the same tick wins.
   ipcMain.on('files:watch', (_event, workspaceID: unknown) => {

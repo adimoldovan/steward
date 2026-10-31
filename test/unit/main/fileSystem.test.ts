@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { chmod, mkdir, mkdtemp, open, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WatchSignal } from '../../../src/shared/fileSystem.ts'
 import {
   affectsStatus,
@@ -663,13 +663,169 @@ describe('FileWatchers lifetime', () => {
     expect(watchers.isWatching('w1')).toBe(false)
   })
 
-  it('gives a workspace up when its watch errors, rather than leaving a dead one behind', async () => {
+  it('closes a watch that errors and starts a new one, reporting everything as changed', async () => {
     await watchers.start('w1', root)
     const fake = started[0]!
     fake.emit('error', new Error('EMFILE'))
 
     expect(watchers.isWatching('w1')).toBe(false)
     expect(fake.closed).toBe(true)
+    await until(() => signals.length > 0)
+    expect(started).toHaveLength(2)
+    expect(watchers.isWatching('w1')).toBe(true)
+    expect(signals).toEqual([{ workspaceID: 'w1', signal: { paths: null, treeChanged: true, statusChanged: true, refsChanged: true } }])
+  })
+
+  it('does not restart an errored watch whose workspace was stopped meanwhile', async () => {
+    await watchers.start('w1', root)
+    await watchers.start('w2', root)
+    started[0]!.emit('error', new Error('EMFILE'))
+    started[1]!.emit('error', new Error('EMFILE'))
+    watchers.stop('w1')
+
+    // w2 is the positive control: its restart proves the delay has passed.
+    await until(() => watchers.isWatching('w2'))
+    expect(watchers.isWatching('w1')).toBe(false)
+    expect(started).toHaveLength(3)
+    expect(signals.map((s) => s.workspaceID)).toEqual(['w2'])
+  })
+
+  it('doubles the wait after each error in a row, and gives up after the fifth restart', async () => {
+    // Refs watched elsewhere skips the real `stat`, so `start` settles under fake timers.
+    vi.useFakeTimers()
+    try {
+      await watchers.start('w1', root, true)
+      for (let attempt = 1; attempt <= 5; attempt += 1) {
+        started.at(-1)!.emit('error', new Error('EMFILE'))
+        const wait = 1000 * 2 ** (attempt - 1)
+        await vi.advanceTimersByTimeAsync(wait - 1)
+        expect(started).toHaveLength(attempt)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(started).toHaveLength(attempt + 1)
+      }
+      signals.length = 0
+      started.at(-1)!.emit('error', new Error('EMFILE'))
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      expect(started).toHaveLength(6)
+      expect(watchers.isWatching('w1')).toBe(false)
+      // The batch the closed watch held is gone, so giving up asks for one full re-read.
+      expect(signals).toEqual([{ workspaceID: 'w1', signal: { paths: null, treeChanged: true, statusChanged: true, refsChanged: true } }])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps retrying when the restart itself cannot open a watch', async () => {
+    vi.useFakeTimers()
+    try {
+      const opened: FakeWatch[] = []
+      let calls = 0
+      const flaky = new FileWatchers(
+        () => {},
+        () => {
+          calls += 1
+          if (calls === 2) throw new Error('EMFILE')
+          const fake = new FakeWatch()
+          opened.push(fake)
+          return fake
+        },
+      )
+      await flaky.start('w1', root, true)
+      opened[0]!.emit('error', new Error('EMFILE'))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(calls).toBe(2)
+      await vi.advanceTimersByTimeAsync(2000)
+
+      expect(calls).toBe(3)
+      expect(flaky.isWatching('w1')).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps doubling the wait across delivered events, so git writes after a restart cannot reset it', async () => {
+    vi.useFakeTimers()
+    try {
+      await watchers.start('w1', root, true)
+      started.at(-1)!.emit('error', new Error('EMFILE'))
+      await vi.advanceTimersByTimeAsync(1000)
+      started.at(-1)!.emit('change', 'change', '.git/index')
+      started.at(-1)!.emit('error', new Error('EMFILE'))
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(started).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(1)
+
+      expect(started).toHaveLength(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('rescan gives a watch that was given up on a fresh set of restarts', async () => {
+    vi.useFakeTimers()
+    try {
+      await watchers.start('w1', root, true)
+      for (let attempt = 1; attempt <= 6; attempt += 1) {
+        started.at(-1)!.emit('error', new Error('EMFILE'))
+        await vi.advanceTimersByTimeAsync(60_000)
+      }
+      expect(watchers.isWatching('w1')).toBe(false)
+      expect(started).toHaveLength(6)
+      signals.length = 0
+
+      watchers.rescan()
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(started).toHaveLength(7)
+      expect(watchers.isWatching('w1')).toBe(true)
+      expect(signals).toEqual([{ workspaceID: 'w1', signal: { paths: null, treeChanged: true, statusChanged: true, refsChanged: true } }])
+      started.at(-1)!.emit('error', new Error('EMFILE'))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(started).toHaveLength(8)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps a revived watch in the retry chain when its first restart cannot open', async () => {
+    vi.useFakeTimers()
+    try {
+      const opened: FakeWatch[] = []
+      let throwing = false
+      const flaky = new FileWatchers(
+        () => {},
+        () => {
+          if (throwing) throw new Error('EMFILE')
+          const fake = new FakeWatch()
+          opened.push(fake)
+          return fake
+        },
+      )
+      await flaky.start('w1', root, true)
+      for (let attempt = 1; attempt <= 6; attempt += 1) {
+        opened.at(-1)!.emit('error', new Error('EMFILE'))
+        await vi.advanceTimersByTimeAsync(60_000)
+      }
+      throwing = true
+      flaky.rescan()
+      await vi.advanceTimersByTimeAsync(0)
+      throwing = false
+      await vi.advanceTimersByTimeAsync(1000)
+
+      expect(flaky.isWatching('w1')).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('rescan reports everything as changed for each watched workspace only', async () => {
+    await watchers.start('w1', root)
+    await watchers.start('w2', root)
+    watchers.stop('w2')
+    watchers.rescan()
+
+    expect(signals).toEqual([{ workspaceID: 'w1', signal: { paths: null, treeChanged: true, statusChanged: true, refsChanged: true } }])
   })
 
   it('closes the watcher it started when the workspace is stopped', async () => {

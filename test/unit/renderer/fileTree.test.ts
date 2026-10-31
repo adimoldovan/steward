@@ -187,7 +187,7 @@ function stubApi(
       list: list ?? ((_workspaceID, dirPath) => Promise.resolve(listResultFor(tree, dirPath))),
       enumerate: () => Promise.resolve([]),
       read: () => Promise.resolve({ kind: 'denied' }),
-      pathKind: () => Promise.resolve('missing'),
+      pathKind: () => Promise.resolve('file'),
       bytes: () => Promise.resolve(null),
       write: () => Promise.resolve({ outcome: 'denied' }),
       create: (workspaceID, directory, kind, name) => {
@@ -683,6 +683,8 @@ describe('FileTreeView context menu', () => {
       'Copy Name',
       'separator',
       'Move to Trash',
+      'separator',
+      'Refresh',
     ])
 
     clickMenuItem('Copy Path')
@@ -782,6 +784,139 @@ describe('FileTreeView watcher lifetime', () => {
 
     expect(watchCalls).toEqual([])
     expect(unwatchCalls).toEqual([])
+  })
+})
+
+describe('FileTreeView refresh without a watcher signal', () => {
+  /** basicTree with `a.txt` removed on disk, as a missed FSEvents event would leave it. */
+  async function staleView(kind: 'file' | 'missing'): Promise<{ view: FileTreeView; tree: Tree }> {
+    const tree = structuredClone(basicTree)
+    const api = stubApi(tree)
+    api.files.pathKind = () => Promise.resolve(kind)
+    vi.stubGlobal('steward', api)
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace({ id: 'w1' }))
+    await tick()
+    const rootEntries = tree['/root']
+    if (rootEntries !== undefined && rootEntries !== 'unavailable') {
+      tree['/root'] = rootEntries.filter((entry) => entry.path !== '/root/a.txt')
+    }
+    expect(rowFor(view, '/root/a.txt')).not.toBeNull()
+    return { view, tree }
+  }
+
+  it('re-lists when a clicked file is gone from disk', async () => {
+    const { view } = await staleView('missing')
+    rowFor(view, '/root/a.txt')!.querySelector('.file-row__main')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    await tick()
+
+    expect(rowFor(view, '/root/a.txt')).toBeNull()
+    view.dispose()
+  })
+
+  it('keeps the listing when the clicked file is still there', async () => {
+    const { view } = await staleView('file')
+    rowFor(view, '/root/a.txt')!.querySelector('.file-row__main')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    await tick()
+
+    expect(rowFor(view, '/root/a.txt')).not.toBeNull()
+    view.dispose()
+  })
+
+  it('keeps the old rows on screen while a refresh is listing', async () => {
+    const tree = structuredClone(basicTree)
+    let holding = false
+    vi.stubGlobal(
+      'steward',
+      stubApi(tree, (_workspaceID, dirPath) =>
+        holding ? new Promise<ListResult>(() => {}) : Promise.resolve(listResultFor(tree, dirPath)),
+      ),
+    )
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace({ id: 'w1' }))
+    await tick()
+    holding = true
+
+    view.el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }))
+    clickMenuItem('Refresh')
+    await tick()
+
+    expect(rowFor(view, '/root/a.txt')).not.toBeNull()
+    view.dispose()
+  })
+
+  it('re-lists only the folders still on screen, not every folder ever listed', async () => {
+    const tree: Tree = {
+      ...structuredClone(basicTree),
+      '/root/src': [{ path: '/root/src/lib', name: 'lib', isDirectory: true }],
+      '/root/src/lib': [],
+    }
+    const listed: string[] = []
+    vi.stubGlobal(
+      'steward',
+      stubApi(tree, (_workspaceID, dirPath) => {
+        listed.push(dirPath)
+        return Promise.resolve(listResultFor(tree, dirPath))
+      }),
+    )
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace({ id: 'w1' }))
+    await tick()
+    const twisty = (): Element => rowFor(view, '/root/src')!.querySelector('.file-row__twisty')!
+    twisty().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await tick()
+    expect(listed).toContain('/root/src/lib')
+    twisty().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    listed.length = 0
+
+    fireChanged('w1', { paths: null, treeChanged: true, statusChanged: false, refsChanged: false })
+    await tick()
+
+    expect(listed.toSorted()).toEqual(['/root', '/root/empty', '/root/src'])
+    view.dispose()
+  })
+
+  it('drops a missing-file answer that lands after a switch to another workspace', async () => {
+    const tree = { ...structuredClone(basicTree), '/other': [] }
+    let answer: ((kind: 'missing') => void) | null = null
+    const listed: string[] = []
+    const api = stubApi(tree, (_workspaceID, dirPath) => {
+      listed.push(dirPath)
+      return Promise.resolve(listResultFor(tree, dirPath))
+    })
+    api.files.pathKind = () => new Promise((resolve) => (answer = resolve))
+    vi.stubGlobal('steward', api)
+    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
+    view.show(workspace({ id: 'w1' }))
+    await tick()
+    rowFor(view, '/root/a.txt')!.querySelector('.file-row__main')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    view.show(workspace({ id: 'w2', path: '/other' }))
+    await tick()
+    listed.length = 0
+
+    answer!('missing')
+    await tick()
+
+    expect(listed).toEqual([])
+    view.dispose()
+  })
+
+  it('re-lists from Refresh in both context menus', async () => {
+    const { view, tree } = await staleView('file')
+    rowFor(view, '/root/src')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('Refresh')
+    await tick()
+    expect(rowFor(view, '/root/a.txt')).toBeNull()
+
+    const rootEntries = tree['/root']
+    if (rootEntries !== undefined && rootEntries !== 'unavailable') {
+      rootEntries.push({ path: '/root/new.txt', name: 'new.txt', isDirectory: false })
+    }
+    view.el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }))
+    clickMenuItem('Refresh')
+    await tick()
+    expect(rowFor(view, '/root/new.txt')).not.toBeNull()
+    view.dispose()
   })
 })
 
@@ -906,7 +1041,7 @@ describe('FileTreeView create at the root', () => {
 
     view.el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }))
     const items = [...document.body.querySelectorAll('.file-tree-menu__item')].map((item) => item.textContent)
-    expect(items).toEqual(['New File…', 'New Folder…'])
+    expect(items).toEqual(['New File…', 'New Folder…', 'Refresh'])
 
     clickMenuItem('New File…')
     commitPrompt('top-level.txt')
@@ -924,9 +1059,9 @@ describe('FileTreeView create at the root', () => {
 
     rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     const items = [...document.body.querySelectorAll('.file-tree-menu__item')].map((item) => item.textContent)
-    // The row's own eight-item menu, not the two-item root menu.
+    // The row's own nine-item menu, not the three-item root menu.
     expect(items).toContain('Move to Trash')
-    expect(items).not.toEqual(['New File…', 'New Folder…'])
+    expect(items).not.toEqual(['New File…', 'New Folder…', 'Refresh'])
 
     view.dispose()
   })

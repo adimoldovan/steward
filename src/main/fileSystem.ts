@@ -9,6 +9,12 @@ import { DEFAULT_IGNORED_NAMES, extensionOf, MAX_EDITABLE_BYTES } from '../share
 const SNIFF_BYTES = 8192
 /** `FileSystemWatcher.latency`. */
 const DEBOUNCE_MS = 200
+/** The wait before the first restart of a watch that errored. It doubles for each later error. */
+const RESTART_MS = 1000
+/** Restarts before the next error leaves a workspace unwatched, until it is selected again or `rescan` runs. */
+const MAX_RESTARTS = 5
+/** A batch the watcher cannot describe: re-list, re-read and re-status everything. */
+const EVERYTHING: WatchSignal = { paths: null, treeChanged: true, statusChanged: true, refsChanged: true }
 /** `highChurnGitSubdirs`. */
 const HIGH_CHURN_GIT_SUBDIRS = new Set(['objects', 'subtree-cache'])
 
@@ -400,12 +406,22 @@ interface Watch {
  * per expanded folder to rebuild an identical tree. A batch of nothing but object-store churn
  * reports neither.
  *
- * Start and stop only. Whoever opens and closes a workspace decides when to call them.
+ * Whoever opens and closes a workspace calls `start` and `stop`. A watch that errors is restarted
+ * here, with a doubling delay, and given up on at the error after its `MAX_RESTARTS`th restart.
  */
 export class FileWatchers {
   private readonly watches = new Map<string, Watch>()
   /** Which workspaces should be watched, which is not yet which ones are — see `start`. */
   private readonly wanted = new Set<string>()
+  private readonly restarts = new Map<string, NodeJS.Timeout>()
+  /**
+   * Errors since the caller started the workspace, or since `rescan` revived it. A delivered event
+   * does not clear it: a restart makes the renderer run `git status`, whose own writes would then
+   * reset the count every time.
+   */
+  private readonly failures = new Map<string, number>()
+  /** Workspaces past `MAX_RESTARTS`, kept so `rescan` can give them a fresh set of tries. */
+  private readonly givenUp = new Map<string, { root: string; refsWatchedElsewhere: boolean | Promise<boolean> }>()
 
   constructor(
     private readonly emit: (workspaceID: string, signal: WatchSignal) => void,
@@ -413,8 +429,7 @@ export class FileWatchers {
   ) {}
 
   /**
-   * Idempotent. A root that cannot be watched leaves the workspace silently unwatched
-   * does.
+   * Idempotent. A root that cannot be watched leaves the workspace unwatched.
    *
    * `root` may still be resolving, because the caller looks it up from a workspace id. The intent is
    * recorded before that settles and re-checked after, so a `stop` arriving in between wins: without
@@ -424,7 +439,7 @@ export class FileWatchers {
    * `refsWatchedElsewhere` is for a workspace whose refs another watcher already reports — a git
    * worktree's live in its parent's `.git` — so a root without a `.git` directory need not treat
    * every status change as a ref change. It is read once, here: if that other watch fails later,
-   * the commit history goes stale until the pane's Refresh button or a workspace switch.
+   * the commit history goes stale until the pane's Refresh button, a workspace switch, or `rescan`.
    */
   async start(
     workspaceID: string,
@@ -432,6 +447,8 @@ export class FileWatchers {
     refsWatchedElsewhere: boolean | Promise<boolean> = false,
   ): Promise<void> {
     this.wanted.add(workspaceID)
+    this.givenUp.delete(workspaceID)
+    this.cancelRestart(workspaceID)
     const resolved = await root
     if (this.watches.has(workspaceID)) return
     const refsVisible =
@@ -447,7 +464,9 @@ export class FileWatchers {
     try {
       watcher = this.startWatch(resolved)
     } catch {
-      this.wanted.delete(workspaceID)
+      // A restart keeps its retries: `fs.watch` throws at once when it is out of handles.
+      if (this.failures.has(workspaceID)) this.scheduleRestart(workspaceID, resolved, refsWatchedElsewhere)
+      else this.wanted.delete(workspaceID)
       return
     }
     const entry: Watch = { watcher, root: resolved, refsVisible, pending: [], timer: null }
@@ -456,11 +475,65 @@ export class FileWatchers {
       entry.pending.push(typeof filename === 'string' ? filename : null)
       if (entry.timer === null) entry.timer = setTimeout(() => this.flush(workspaceID), DEBOUNCE_MS)
     })
-    watcher.on('error', () => this.stop(workspaceID))
+    watcher.on('error', () => {
+      if (this.watches.get(workspaceID) !== entry) return
+      this.close(workspaceID)
+      this.scheduleRestart(workspaceID, resolved, refsWatchedElsewhere)
+    })
   }
 
   stop(workspaceID: string): void {
     this.wanted.delete(workspaceID)
+    this.failures.delete(workspaceID)
+    this.givenUp.delete(workspaceID)
+    this.cancelRestart(workspaceID)
+    this.close(workspaceID)
+  }
+
+  /** Events are lost while the watch is down, so a restart reports everything as changed. */
+  private scheduleRestart(workspaceID: string, root: string, refsWatchedElsewhere: boolean | Promise<boolean>): void {
+    const failures = (this.failures.get(workspaceID) ?? 0) + 1
+    this.failures.set(workspaceID, failures)
+    if (failures > MAX_RESTARTS) {
+      // One last re-read, since the batch the closed watch held was dropped with it.
+      this.wanted.delete(workspaceID)
+      this.givenUp.set(workspaceID, { root, refsWatchedElsewhere })
+      this.emit(workspaceID, EVERYTHING)
+      return
+    }
+    const timer = setTimeout(() => {
+      this.restarts.delete(workspaceID)
+      this.restart(workspaceID, root, refsWatchedElsewhere)
+    }, RESTART_MS * 2 ** (failures - 1))
+    this.restarts.set(workspaceID, timer)
+  }
+
+  private restart(workspaceID: string, root: string, refsWatchedElsewhere: boolean | Promise<boolean>): void {
+    void this.start(workspaceID, root, refsWatchedElsewhere).then(() => {
+      if (this.watches.has(workspaceID)) this.emit(workspaceID, EVERYTHING)
+    })
+  }
+
+  private cancelRestart(workspaceID: string): void {
+    clearTimeout(this.restarts.get(workspaceID))
+    this.restarts.delete(workspaceID)
+  }
+
+  /**
+   * Tells every watched workspace that anything may have changed. For the app's return to the
+   * foreground: FSEvents can drop an event, and a dropped one leaves the browser wrong until the
+   * next change happens to land in the same folder. A workspace whose watch was given up on gets
+   * a fresh set of restarts instead.
+   */
+  rescan(): void {
+    for (const workspaceID of this.watches.keys()) this.emit(workspaceID, EVERYTHING)
+    for (const [workspaceID, { root, refsWatchedElsewhere }] of [...this.givenUp]) {
+      this.failures.set(workspaceID, 0)
+      this.restart(workspaceID, root, refsWatchedElsewhere)
+    }
+  }
+
+  private close(workspaceID: string): void {
     const entry = this.watches.get(workspaceID)
     if (entry === undefined) return
     this.watches.delete(workspaceID)
