@@ -92,7 +92,7 @@ describe('workspaceRow', () => {
     expect(row.el.textContent).toContain('steward')
     expect(row.el.textContent).toContain('~/code/steward')
     expect(row.el.querySelector('.name-idle')).not.toBeNull()
-    expect(row.el.querySelector('.codicon-source-control')).toBeNull()
+    expect(row.el.querySelector('.sidebar-git-badge')).toBeNull()
   })
 
   it('shows displayPath, not the expanded path, when the bridge sends both', () => {
@@ -111,7 +111,7 @@ describe('workspaceRow', () => {
   it('shows the git badge only when the workspace is a git repo', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a', worktreeCount: 0, hiddenAttention: false }
     const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: true, style: 'running', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
-    expect(row.el.querySelector('.codicon-source-control')).not.toBeNull()
+    expect(row.el.querySelector('.sidebar-git-badge')).not.toBeNull()
     expect(row.el.querySelector('.name-running')).not.toBeNull()
   })
 

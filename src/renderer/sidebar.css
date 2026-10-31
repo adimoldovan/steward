@@ -552,7 +552,9 @@
 
 .sidebar-git-badge {
   flex: none;
-  color: var(--fg-muted);
+  width: 14px;
+  height: 14px;
+  fill: var(--git-logo);
 }
 
 /* The leading chevron that folds a workspace's worktrees away. It sizes to its glyph, like the "+"

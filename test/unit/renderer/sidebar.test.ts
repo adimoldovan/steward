@@ -342,7 +342,7 @@ describe('SidebarView', () => {
     expect(sidebar.el.textContent).toContain('~/code/steward')
     expect(sidebar.el.textContent).toContain('fix-thing')
     expect(sidebar.el.textContent).toContain('other')
-    expect(sidebar.el.querySelector('.codicon-source-control')).not.toBeNull()
+    expect(sidebar.el.querySelector('.sidebar-git-badge')).not.toBeNull()
   })
 
   // Review Important 2: readWorkspaces' git-badge stat is untimed and can hang forever on a
@@ -359,7 +359,7 @@ describe('SidebarView', () => {
     await sidebar.ready
 
     expect(sidebar.el.querySelectorAll('.sidebar-row--workspace')).toHaveLength(1)
-    expect(sidebar.el.querySelector('.codicon-source-control')).toBeNull()
+    expect(sidebar.el.querySelector('.sidebar-git-badge')).toBeNull()
     sidebar.dispose()
   })
 

@@ -54,6 +54,9 @@
   --hue-green: #5fb37f;
   --hue-purple: #c678dd;
 
+  /* Git's own brand orange on the sidebar's git badge. The one decorative colour here. */
+  --git-logo: #f05032;
+
   /* The commit list's ref pills and the dot of a commit only this branch holds. */
   --ref-upstream: var(--hue-green);
   --ref-upstream-bg: color-mix(in oklab, var(--hue-green) 20%, transparent);

@@ -26,6 +26,9 @@ The accent is spent on one meaning only: focus, selection, or work in flight. It
 ring, the active tab's top rule, the drag divider under the pointer, the insertion line of a row
 drag, the terminal cursor, and every spinner. Nothing decorative uses it.
 
+One colour is decoration on purpose: `--git-logo`, Git's own orange on the git badge of a workspace
+row. It is a brand mark, not a state.
+
 Three things outside CSS read those tokens back through `themeValue`, because each parses colour
 itself and understands only a literal: the terminal (all sixteen ANSI slots, `terminalPane.ts`), the
 editor (`ensureEditorTheme` in `monaco.ts`, over `vs-dark`), and the markdown preview, whose frame
