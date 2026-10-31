@@ -16,12 +16,8 @@ const PARENT_ID = 'beta2'
 
 const UUID_SOURCE = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 const UUID = new RegExp(`^${UUID_SOURCE}$`)
-// A space or more, not exactly one: `unwrappedPaneText` strips each row's *trailing* spaces before
-// joining rows with no separator, so a wrap that happens to land on the space between the flag and
-// its quoted value deletes that space. Where the wrap falls depends on the run's `mkdtemp` path
-// length, so a pattern requiring exactly one space is green by luck, not by proof. This still can't
-// match `STEWARD_SPACE_ID='<uuid>'` — that value has no `--resume`/`--session-id` prefix before it.
-const SESSION_ID_FLAG = new RegExp(`--(?:resume|session-id) *'(${UUID_SOURCE})'`)
+// Cannot match `STEWARD_SPACE_ID='<uuid>'`: that value has no `--resume`/`--session-id` before it.
+const SESSION_ID_FLAG = new RegExp(`--(?:resume|session-id) '(${UUID_SOURCE})'`)
 
 interface WorkspaceRecord {
   id: string

@@ -593,23 +593,34 @@ export async function expectPaneText(window: Page, kind: PaneKind, needle: strin
  * `paneText`, but rejoined the way the pty actually sent it rather than the way xterm laid it out.
  * xterm hard-wraps a line too long for the pane at the column edge — no space added, none removed,
  * just a row break in the middle of the text — so a long needle (a full shell command line, say)
- * can straddle two `.xterm-rows` rows and never appear as a `paneText` substring. Stripping each
- * row's own trailing padding (the blank cells past its real content — real only on a row that
- * *isn't* a wrapped continuation, since a wrapped one is full to the edge) and joining with no
- * separator at all reconstructs the original unwrapped text. Any spec asserting on a line that can
- * be longer than the pane is wide should use this, not `paneText`, for that assertion — it collapses
- * genuine line breaks too, so it is the wrong tool for anything shorter.
+ * can straddle two `.xterm-rows` rows and never appear as a `paneText` substring. Each row that
+ * stops short of the pane's right edge loses its trailing padding; a row that reaches the edge is
+ * kept whole, since a wrapped row ends there and a space in its last cell is real text. The rows
+ * are then joined with no separator. Any spec asserting on a line that can be longer than the pane is wide
+ * should use this, not `paneText`, for that assertion — it collapses genuine line breaks too, so it
+ * is the wrong tool for anything shorter.
  *
- * Caveat: stripping trailing padding cannot tell "the wrap fell here" from "there was a real space
- * here". If the wrap column ever lands exactly on a space *inside* the asserted needle, that space
- * is stripped along with the padding and the needle can never match — deterministic for a given
- * fixture path and window size, not flaky, but a confusing 20s timeout if it happens. A needle that
- * dies this way needs a different fixture path length or window size, not a different assertion.
+ * The edge is measured, not counted: the DOM renderer draws a row only up to its last cell with
+ * content or a background, so a row's characters cannot say whether the row is full. Its drawn width against `.xterm-screen`
+ * can.
  */
 export async function unwrappedPaneText(window: Page, kind: PaneKind): Promise<string> {
-  const rows = pane(window, kind).locator('.xterm-rows > div')
-  const lines = await rows.evaluateAll((elements) => elements.map((element) => element.textContent ?? ''))
-  return lines.map((line) => line.replaceAll(' ', ' ').replace(/ +$/, '')).join('')
+  return pane(window, kind)
+    .locator('.xterm-screen')
+    .evaluate((screen) => {
+      const screenRight = screen.getBoundingClientRect().right
+      const range = document.createRange()
+      return [...screen.querySelectorAll('.xterm-rows > div')]
+        .map((row) => {
+          const text = (row.textContent ?? '').replaceAll('\u00a0', ' ')
+          if (text.length === 0) return ''
+          range.selectNodeContents(row)
+          const box = range.getBoundingClientRect()
+          const cellWidth = box.width / text.length
+          return screenRight - box.right < cellWidth / 2 ? text : text.replace(/ +$/, '')
+        })
+        .join('')
+    })
 }
 
 export async function expectPaneTextUnwrapped(window: Page, kind: PaneKind, needle: string): Promise<void> {
