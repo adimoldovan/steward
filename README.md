@@ -2,8 +2,7 @@
 
 Steward is a command center for AI-assisted projects. Each project opens as a **workspace**: one
 window with the AI agent's terminal, a shell, a file browser and a code editor, all rooted at the
-project folder. Each workspace can have its own commands, with buttons and keyboard shortcuts.
-macOS only, for personal use.
+project folder. macOS only, for personal use.
 
 Built with Electron, TypeScript, [Monaco](https://microsoft.github.io/monaco-editor/) and
 [xterm.js](https://xtermjs.org).
@@ -38,8 +37,8 @@ All settings live in `~/.config/steward/` (or `$STEWARD_CONFIG_DIR`). The worksp
 | ⇧⌘W | Close the window |
 | ⌘L | Focus the address bar of the browser or pull request pane |
 | ⇧⏎ | New line in Claude Code without sending the prompt |
-| ⌥-drag | Select text in a terminal program that uses the mouse |
-| ⌘Q | Quit (asks about unsaved files first) |
+| ⌥-drag | Select text in a terminal program that uses the mouse. The selection is copied as you make it |
+| ⌘Q | Quit. Asks about unsaved files, then stops every terminal |
 
 A workspace command can have its own shortcut. Set it in the workspace settings.
 
@@ -49,7 +48,6 @@ A workspace command can have its own shortcut. Set it in the workspace settings.
   shows when no workspace is selected. It also holds the app settings and the archived worktrees.
 - **Groups.** Right-click a workspace ▸ Group to put it in a collapsible sidebar group, or drag it
   onto a group. Drag a group's header to move the whole group.
-- **Collapse the sidebar** with ⌘B, the title bar button, or View ▸ Show Sidebar.
 - **Details.** Rest the pointer on a worktree row for one second to see its branch, pull request,
   checks and reviewers.
 
@@ -59,8 +57,6 @@ A workspace is **active** when one of its panes runs, **idle** when nothing runs
 when you set it aside with the row menu's Park. A workspace starts its sessions only when you select
 it, so every workspace is idle at launch. The sidebar's filter button shows or hides each state;
 parked workspaces are hidden by default.
-
-⌘Q asks about unsaved files, then stops every terminal.
 
 ## Worktrees
 
@@ -107,8 +103,3 @@ Push and pull from the VM shell instead.
 
 The Activity pane shows every git and CLI command Steward ran for the workspace, with its output.
 The log is in `~/.config/steward/activity/`.
-
-## Terminals
-
-Programs such as Claude Code, `vim` and `tmux` get mouse clicks. **Hold ⌥ and drag to select text**
-in them. A selection is copied as you make it.

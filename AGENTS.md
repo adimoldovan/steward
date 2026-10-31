@@ -4,8 +4,7 @@ Always work in the main branch when on the primary worktree, or in the current b
 
 Steward is an Electron + TypeScript app, and this repo holds nothing else. Build and run it with
 `./run.sh`. `./watch.sh` rebuilds and reloads on every edit, for UI work only: a reload throws the
-terminals' scrollback away. `npm run install:app` builds a signed bundle and installs it to
-`/Applications`.
+terminals' scrollback away.
 
 The Swift app this replaced is tagged `steward-native-final`, on branch `steward-native`. Source
 comments that cite `Steward/…swift` paths resolve there.
@@ -21,7 +20,7 @@ them, and update it when its behaviour changes.
 | `monaco-editor` | The editor |
 | `@xterm/xterm` | The terminal |
 | `@xterm/addon-fit` | Measures the cell box for `cols`/`rows`; a hand-rolled one is wrong on fractional pixels |
-| `@xterm/addon-webgl` | The DOM renderer repaints every row on each status-line redraw. e2e runs set `STEWARD_TERMINAL_RENDERER=dom`, because `paneText` reads the DOM rows |
+| `@xterm/addon-webgl` | The DOM renderer repaints every row on each status-line redraw |
 | `node-pty` | The pty. There is no other option |
 | `@vscode/codicons` | The VS Code icon set: a font and a stylesheet |
 | `markdown-it` | A hand-rolled parser is a security surface for untrusted READMEs |
@@ -40,7 +39,8 @@ code — in that order.** Build and test tooling is not rationed.
 - `npm run test:e2e` (Playwright, `test/e2e/`) launches the real app. **Run the full e2e suite after
   every task, and again before you call anything done**, then fix what it catches.
 - `npm run verify:pty` proves node-pty was rebuilt for Electron's ABI. `npm run verify:monaco` proves
-  Monaco works under the app's renderer sandbox and CSP. Run it after a Monaco or Electron upgrade.
+  Monaco works under the app's renderer sandbox and CSP. Run `verify:monaco` after a Monaco or Electron
+  upgrade.
 - `npm run ci` runs everything except `verify:monaco`. `githooks/pre-push` runs it before each
   push; each clone needs `git config core.hooksPath githooks` once. Skip with
   `git push --no-verify` or `SKIP_CI=1`.
@@ -51,9 +51,10 @@ its own sandbox, and all specs fail waiting for a navigation. **CI must never se
 `terminals.spec.ts` (`UNSANDBOXED`), because the sandbox shell's profile `cd`s on startup. Every
 other red under the flag is real.
 
-e2e runs one worker per spec file, in parallel. Each `launchApp` has its own fixture root, config
-directory and Chromium profile. The system pasteboard is shared, so a test that touches it wraps its
-body in `withClipboard` (`launchApp.ts`). A new spec that uses anything else global — a fixed port, a
+e2e runs one worker per spec file, at most six at a time (`playwright.config.ts`). e2e runs set
+`STEWARD_TERMINAL_RENDERER=dom`, because `paneText` reads the DOM rows. Each `launchApp` has its
+own fixture root, config directory and Chromium profile. The system pasteboard is shared, so a test
+that touches it wraps its body in `withClipboard` (`launchApp.ts`). A new spec that uses anything else global — a fixed port, a
 path under `$HOME` — needs a lock too. `markdownPreview.spec.ts` runs its own tests in parallel
 (`mode: 'parallel'`); do not copy that into a file whose tests share state or write one shared path.
 
@@ -91,7 +92,7 @@ what it walks.
 ## Three things that will bite again
 
 - **`node-pty` needs a rebuild against Electron's ABI** on every Electron upgrade. `postinstall`
-  does it, and it needs the Xcode command line tools.
+  does it.
 - **Monaco claims many key combinations.** The app's shortcuts (⌘2, ⌘3, ⌘K) must win.
 - **A `<webview>` goes blank the moment anything above it is re-parented.** Never take apart a
   splitter around the file viewer; hide panes with `setEndCollapsed`. Only the file-tree toggle in
