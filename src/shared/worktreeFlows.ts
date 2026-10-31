@@ -232,7 +232,7 @@ export function worktreeContainer(repoPath: string, folder: string | null = null
 
 /**
  * The container for `parent`'s worktrees. A remote parent ignores the worktrees folder: its
- * worktrees must resolve inside the VM, and only the bridge path does (see the README's symlink).
+ * worktrees must resolve inside the VM, and only the bridge path does (see the symlink in docs/implementation-notes.md).
  */
 export function containerFor(parent: Workspace, repoPath: string, folder: string | null): string {
   return worktreeContainer(repoPath, resolveCommand(parent.remoteCommand) === null ? folder : null)

@@ -283,7 +283,7 @@ export function parseConfig(text: string, path: string): ParseResult {
     workspaces.push(decoded)
   }
 
-  // The same limit as `decodeWorkspace`'s refusal, at the width the README states it: no plain
+  // The same limit as `decodeWorkspace`'s refusal, at the width docs/implementation-notes.md states it: no plain
   // worktrees for a remote workspace. The child carries no `remoteCommand` of its own, so it cannot
   // be caught one entry at a time — and it is the more harmful half of the pair. The child shares
   // its parent's folder, which for a remote workspace is the OrbStack bridge, and an unprefixed

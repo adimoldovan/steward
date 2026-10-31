@@ -140,7 +140,7 @@ describe('eligibility', () => {
     expect(h.pulls).toHaveLength(1)
   })
 
-  // A Mac-side pull with the Mac's credentials against the VM's repo — the README's deliberate limit.
+  // A Mac-side pull with the Mac's credentials against the VM's repo — a deliberate limit in docs/implementation-notes.md.
   it('refuses a remote workspace', async () => {
     const h = harness({ workspaces: [workspace({ remoteCommand: 'orb -m dev-vm' })] })
 

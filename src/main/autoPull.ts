@@ -57,7 +57,7 @@ export class AutoPullCoordinator {
   /**
    * Auto-pull the workspace `id` names, if it is eligible and not throttled. No-op for an unknown
    * id, the setting off, a remote workspace (a Mac-side pull with the Mac's credentials against the
-   * VM's repo — the README's "Deliberate limits"), a non-repository, an archived worktree, one
+   * VM's repo — "Deliberate limits" in docs/implementation-notes.md), a non-repository, an archived worktree, one
    * already pulling, or one pulled within the interval.
    */
   async activate(id: string): Promise<void> {
