@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
-import type { ActivityEntry } from '../shared/activityLog.ts'
+import type { ActivityLogFile } from '../shared/activityLog.ts'
 import type { AutoPullStatusMap } from '../shared/autoPull.ts'
 import type { PaletteFileMatch } from '../shared/commandPalette.ts'
 import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
@@ -432,9 +432,9 @@ const api = {
     /** Steward ▸ Restart Steward, through the same quit guard. */
     restart: (): void => ipcRenderer.send('lifecycle:restart'),
   },
-  /** The Activity pane: a read-only, in-memory log of every git command Steward ran. */
+  /** The Activity pane: the workspace's log file of every git and CLI command Steward ran. */
   activity: {
-    entries: (workspaceID: string): Promise<readonly ActivityEntry[]> => ipcRenderer.invoke('activity:entries', workspaceID),
+    log: (workspaceID: string): Promise<ActivityLogFile | null> => ipcRenderer.invoke('activity:log', workspaceID),
     /** The app's return to the foreground — the pane re-fetches when this fires. */
     onRefresh: (cb: () => void): (() => void) => {
       const listener = (): void => cb()

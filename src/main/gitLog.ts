@@ -12,7 +12,7 @@ function shortName(ref: string): string {
 /**
  * The branch's history, newest first, each commit marked pushed or not and branch-only or not.
  * Every call here exits 0 on the normal paths (unborn branch, detached HEAD, no or deleted
- * upstream, no base branch), since each failed run is a red Activity row — hence `for-each-ref`,
+ * upstream, no base branch), since each failed run is an error entry in the Activity log — hence `for-each-ref`,
  * which exits 0 when nothing matches, where `rev-parse` would not.
  */
 export async function readGitLog(repo: string, workspaceRoot: string, limit: number): Promise<GitLog> {

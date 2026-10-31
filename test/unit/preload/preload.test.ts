@@ -144,7 +144,7 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['git.fetch', 'git:fetch', () => api.git.fetch('w')],
   ['git.pull', 'git:pull', () => api.git.pull('w')],
   ['git.push', 'git:push', () => api.git.push('w')],
-  ['activity.entries', 'activity:entries', () => api.activity.entries('w')],
+  ['activity.log', 'activity:log', () => api.activity.log('w')],
   ['remoteLists.issues', 'remoteLists:issues', () => api.remoteLists.issues('w')],
   ['remoteLists.issuesBrowseURL', 'remoteLists:issuesBrowseURL', () => api.remoteLists.issuesBrowseURL('w')],
   ['remoteLists.pullRequests', 'remoteLists:pullRequests', () => api.remoteLists.pullRequests('w')],

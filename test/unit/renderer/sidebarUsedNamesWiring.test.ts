@@ -185,7 +185,7 @@ function stubApi(usedNames: () => Promise<string[] | null>, extra: Extra = {}): 
     remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), onRefresh: () => () => {}, ...extra.remoteLists },
     linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null), ...extra.linear },
     lifecycle: { onDirtyDocuments: () => () => {}, onSaveDocuments: () => () => {}, ready: () => {}, updateInstalled: () => Promise.resolve(false), onUpdateInstalled: () => () => {}, restart: () => {} },
-    activity: { entries: () => Promise.resolve([]), onRefresh: () => () => {} },
+    activity: { log: () => Promise.resolve(null), onRefresh: () => () => {} },
   }
 }
 

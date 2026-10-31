@@ -64,8 +64,8 @@ import { enumerateWorkspaceFiles } from './fileEnumerator.ts'
 import { createEntry, moveEntry, renameEntry, trashEntry } from './fileOperations.ts'
 import type { CreateKind, TrashItem } from './fileOperations.ts'
 import type { CreateOutcome, MoveOutcome, RenameOutcome } from '../shared/fileOperations.ts'
-import { activityKey, activityLog } from './activityLog.ts'
-import type { ActivityEntry } from '../shared/activityLog.ts'
+import { activityKey, activityLogPath, readActivityLog } from './activityLog.ts'
+import type { ActivityLogFile } from '../shared/activityLog.ts'
 import { showExternalAppFailure } from './externalAppFailureDialog.ts'
 import { openInITerm, openInVSCode, openWebURL } from './externalApps.ts'
 import { buildCommitDiff, buildDiff } from './gitDiff.ts'
@@ -809,11 +809,13 @@ export function registerHandlers(
   })
 
   // The Activity pane's one read. `root` — not a cached repository root — is the key every
-  // `runGit` caller attributes under (`RunGitOptions.attributedTo`), so this is the same identity
-  // the pane's entries were filed against.
-  ipcMain.handle('activity:entries', async (_event, workspaceID: unknown): Promise<readonly ActivityEntry[]> => {
+  // `runGit` caller attributes under (`RunGitOptions.attributedTo`), so this is the same file
+  // the pane's entries were written to.
+  ipcMain.handle('activity:log', async (_event, workspaceID: unknown): Promise<ActivityLogFile | null> => {
     const root = await workspaceRoot(workspaceID)
-    return root === null ? [] : activityLog.entries(await activityKey(root))
+    if (root === null) return null
+    const key = await activityKey(root)
+    return { path: activityLogPath(key), text: await readActivityLog(key) }
   })
 
   // Shared with any later channel (staging, diff) that needs the same workspace's repository root:

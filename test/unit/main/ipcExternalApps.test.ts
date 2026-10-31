@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { activityKey, activityLog } from '../../../src/main/activityLog.ts'
+import { activityKey } from '../../../src/main/activityLog.ts'
+import { freshActivityLog, recordedRuns } from '../helpers/activity.ts'
 
 type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 interface FakeWindow {
@@ -68,7 +69,7 @@ beforeEach(async () => {
   openWebURLSpy.mockClear()
   launchers.openInVSCode.mockReset()
   launchers.openInITerm.mockReset()
-  activityLog.removeAll()
+  freshActivityLog()
   registerHandlers(undefined, undefined, launchers)
 })
 
@@ -118,7 +119,7 @@ describe('external:openInVSCode / external:openInITerm', () => {
     handlers.get('external:openInVSCode')!({}, 'w1')
     await waitUntil(() => launchers.openInVSCode.mock.calls.length > 0)
 
-    expect(activityLog.entries(await activityKey('/code/project'))).toEqual([])
+    expect((await recordedRuns(await activityKey('/code/project')))).toEqual([])
   })
 
   // MUTATION: swallowing the launcher's returned message (never checking it against null) leaves
@@ -176,7 +177,7 @@ describe('external:openOnGitHub', () => {
     handlers.get('external:openOnGitHub')!({}, 'w1')
     await waitUntil(() => shell.openExternal.mock.calls.length > 0)
 
-    const entries = activityLog.entries(await activityKey(home))
+    const entries = (await recordedRuns(await activityKey(home)))
     expect(entries.some((entry) => entry.command === 'git remote get-url origin')).toBe(true)
   })
 

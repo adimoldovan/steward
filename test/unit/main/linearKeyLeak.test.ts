@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inspect } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { activityLog } from '../../../src/main/activityLog.ts'
+import { flushActivityLog, recordCliRun } from '../../../src/main/activityLog.ts'
+import { freshActivityLog } from '../helpers/activity.ts'
 import { deleteLinearKey, linearKeyStatus, saveLinearKey } from '../../../src/main/linearKeyStore.ts'
 import { lookUpLinearIssue } from '../../../src/main/linearLookup.ts'
 import { fakeSafeStorage } from '../helpers/fakeSafeStorage.ts'
@@ -23,11 +24,12 @@ vi.mock('electron', () => ({ safeStorage: {} }))
 const KEY = 'lin_api_LEAKCANARY_7f3e9a'
 
 let directory: string
+let activityDirectory: string
 const spies: Array<{ name: string; spy: { mock: { calls: unknown[][] } } }> = []
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'steward-linear-leak-'))
-  activityLog.removeAll()
+  activityDirectory = freshActivityLog()
   for (const name of Object.keys(console) as Array<keyof Console>) {
     if (typeof console[name] === 'function') spies.push({ name: `console.${name}`, spy: vi.spyOn(console, name as 'log').mockImplementation(() => {}) })
   }
@@ -68,8 +70,9 @@ async function expectKeyNowhere(results: readonly unknown[], thrown: unknown): P
     for (const call of spy.mock.calls) expect(call.map(stringify).join(' '), name).not.toContain(KEY)
   }
 
-  for (const key of activityLog.recordedDirectories()) {
-    expect(stringify(activityLog.entries(key))).not.toContain(KEY)
+  await flushActivityLog()
+  for (const file of await filesUnder(activityDirectory)) {
+    expect((await readFile(file)).includes(KEY), file).toBe(false)
   }
 
   for (const file of await filesUnder(directory)) {
@@ -178,7 +181,10 @@ describe('the Linear key does not leak', () => {
     await expect(
       expectNoLeak([
         async () =>
-          activityLog.record({ id: 'x', startedAt: 0, durationMs: 0, command: `curl -H ${KEY}`, outcome: { type: 'exited', code: 0 }, output: '', repeats: 1 }, directory),
+          recordCliRun(
+            { commandLine: `curl -H ${KEY}`, directory, startedAt: 0, status: 0, timedOut: false, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), launchErrorMessage: '' },
+            directory,
+          ),
       ]),
     ).rejects.toThrow()
   })

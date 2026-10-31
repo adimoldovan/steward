@@ -1,43 +1,26 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   activityKey,
-  ActivityLog,
-  activityLog,
-  MAX_DIRECTORIES,
-  MAX_ENTRIES_PER_DIRECTORY,
+  activityLogPath,
+  flushActivityLog,
+  MAX_LOG_BYTES,
   MAX_OUTPUT_BYTES,
+  readActivityLog,
   REDACTION_SLACK,
   recordCliRun,
   recordGitRun,
   redact,
+  resetActivityMemory,
+  type GitRunRecord,
 } from '../../../src/main/activityLog.ts'
-import { isFailure } from '../../../src/shared/activityLog.ts'
-import type { ActivityEntry } from '../../../src/shared/activityLog.ts'
-
-function entry(overrides: Partial<ActivityEntry> = {}): ActivityEntry {
-  return {
-    id: `id-${Math.random()}`,
-    startedAt: 0,
-    durationMs: 1,
-    command: 'git status',
-    outcome: { type: 'exited', code: 0 },
-    output: '',
-    repeats: 1,
-    ...overrides,
-  }
-}
 
 // MUTATION: a test that builds its fixtures from these constants can't catch the constants
-// themselves drifting — pin the port's required numbers as literals.
-describe('cap values (ported from the Swift originals, verbatim)', () => {
-  it('caps entries per directory at 200', () => {
-    expect(MAX_ENTRIES_PER_DIRECTORY).toBe(200)
-  })
-
+// themselves drifting — pin the required numbers as literals.
+describe('cap values', () => {
   it('caps captured output at 4096 bytes', () => {
     expect(MAX_OUTPUT_BYTES).toBe(4096)
   })
@@ -46,161 +29,8 @@ describe('cap values (ported from the Swift originals, verbatim)', () => {
     expect(REDACTION_SLACK).toBe(2048)
   })
 
-  it('keeps at most 32 directory rings', () => {
-    expect(MAX_DIRECTORIES).toBe(32)
-  })
-})
-
-describe('ActivityLog ring caps', () => {
-  it('keeps at most MAX_ENTRIES_PER_DIRECTORY entries per directory, dropping the oldest', () => {
-    const log = new ActivityLog()
-    // Distinct commands: coalescing would otherwise collapse identical clean commands
-    // into one row before the cap ever comes into play.
-    for (let i = 0; i < MAX_ENTRIES_PER_DIRECTORY + 5; i += 1) {
-      log.record(entry({ id: `e${i}`, startedAt: i, command: `git status ${i}` }), 'dir')
-    }
-    const entries = log.entries('dir')
-    expect(entries).toHaveLength(MAX_ENTRIES_PER_DIRECTORY)
-    // Newest first; the oldest 5 (startedAt 0..4) fell off the back.
-    expect(entries[0]!.startedAt).toBe(MAX_ENTRIES_PER_DIRECTORY + 4)
-    expect(entries.at(-1)!.startedAt).toBe(5)
-  })
-
-  // MUTATION: appending instead of inserting by start time (`ring.push(entry)` in place of the
-  // back-scan insert) leaves this red — recording the later-started run first would then put it
-  // ahead of the one that started earlier but finished later, in arrival order rather than
-  // start-time order.
-  it('inserts by start time, not arrival order', () => {
-    const log = new ActivityLog()
-    // Distinct commands, so coalescing doesn't merge the two into one row.
-    // The later-starting command finishes (arrives) first — a slower earlier command lands second.
-    log.record(entry({ id: 'later', startedAt: 2000, command: 'git later' }), 'dir')
-    log.record(entry({ id: 'earlier', startedAt: 1000, command: 'git earlier' }), 'dir')
-
-    expect(log.entries('dir').map((e) => e.id)).toEqual(['later', 'earlier'])
-  })
-
-  it('evicts the least-recently-recorded directory ring once MAX_DIRECTORIES is exceeded', () => {
-    const log = new ActivityLog()
-    for (let i = 0; i < MAX_DIRECTORIES; i += 1) {
-      log.record(entry({ id: `e${i}` }), `dir${i}`)
-    }
-    expect(log.recordedDirectories()).toHaveLength(MAX_DIRECTORIES)
-
-    log.record(entry({ id: 'overflow' }), 'dirNew')
-
-    expect(log.recordedDirectories()).toHaveLength(MAX_DIRECTORIES)
-    expect(log.entries('dir0')).toEqual([]) // the least-recently-recorded ring, evicted whole
-    expect(log.entries('dirNew')).toHaveLength(1)
-    expect(log.entries('dir1')).toHaveLength(1) // untouched
-  })
-
-  it('recording again into an existing ring moves it to the back, so it is not next to evict', () => {
-    const log = new ActivityLog()
-    for (let i = 0; i < MAX_DIRECTORIES; i += 1) {
-      log.record(entry({ id: `e${i}` }), `dir${i}`)
-    }
-    // dir0 is recorded again, making dir1 the new least-recently-recorded. A distinct command
-    // keeps this a second row rather than coalescing into the first.
-    log.record(entry({ id: 'e0-again', command: 'git status again' }), 'dir0')
-    log.record(entry({ id: 'overflow' }), 'dirNew')
-
-    expect(log.entries('dir1')).toEqual([])
-    expect(log.entries('dir0')).toHaveLength(2)
-  })
-
-  it('removeAll clears every ring and the directory order', () => {
-    const log = new ActivityLog()
-    log.record(entry(), 'dir')
-    log.removeAll()
-    expect(log.entries('dir')).toEqual([])
-    expect(log.recordedDirectories()).toEqual([])
-  })
-})
-
-// A watcher-driven `git status` re-runs every 150-200ms, and without coalescing the ring
-// fills with identical clean rows and evicts everything the reader opened the pane to see.
-describe('ActivityLog coalescing of repeated clean commands', () => {
-  it('coalesces three identical clean runs into one row, carrying the latest run\'s fields', () => {
-    const log = new ActivityLog()
-    log.record(entry({ id: 'first', startedAt: 1, durationMs: 10, output: 'first' }), 'dir')
-    log.record(entry({ id: 'second', startedAt: 2, durationMs: 20, output: 'second' }), 'dir')
-    log.record(entry({ id: 'third', startedAt: 3, durationMs: 30, output: 'third' }), 'dir')
-
-    const entries = log.entries('dir')
-    expect(entries).toHaveLength(1)
-    const [merged] = entries
-    // The first run's id survives the merge — it's the pane's per-row disclosure key.
-    expect(merged!.id).toBe('first')
-    expect(merged!.repeats).toBe(3)
-    expect(merged!.startedAt).toBe(3)
-    expect(merged!.durationMs).toBe(30)
-    expect(merged!.output).toBe('third')
-  })
-
-  // Arrival order is not start order: a slow, earlier run can land after a faster, later one. The
-  // merge must keep the actually-newer run's fields rather than whichever just arrived, or a
-  // late-arriving but chronologically older run would drag the row's timestamp backwards.
-  it('a merge keeps the newer run\'s fields even when the older run arrives second', () => {
-    const log = new ActivityLog()
-    log.record(entry({ id: 'first', startedAt: 5, durationMs: 50, output: 'first' }), 'dir')
-    log.record(entry({ id: 'second', startedAt: 2, durationMs: 20, output: 'second' }), 'dir')
-
-    const entries = log.entries('dir')
-    expect(entries).toHaveLength(1)
-    const [merged] = entries
-    expect(merged!.id).toBe('first')
-    expect(merged!.repeats).toBe(2)
-    expect(merged!.startedAt).toBe(5)
-    expect(merged!.durationMs).toBe(50)
-    expect(merged!.output).toBe('first')
-  })
-
-  // A failing run recorded between two clean ones must stand on its own row rather than merging
-  // into the clean one — a transient red must never be swallowed by the green runs around it.
-  it('a failing run of the same command produces its own entry and does not change the clean row\'s repeats', () => {
-    const log = new ActivityLog()
-    log.record(entry({ id: 'clean1', startedAt: 1 }), 'dir')
-    log.record(entry({ id: 'fail1', startedAt: 2, outcome: { type: 'exited', code: 1 } }), 'dir')
-    log.record(entry({ id: 'clean2', startedAt: 3 }), 'dir')
-
-    const entries = log.entries('dir')
-    expect(entries).toHaveLength(2)
-    const cleanRow = entries.find((candidate) => !isFailure(candidate.outcome))
-    expect(cleanRow!.id).toBe('clean1')
-    expect(cleanRow!.repeats).toBe(2)
-    const failRow = entries.find((candidate) => isFailure(candidate.outcome))
-    expect(failRow!.id).toBe('fail1')
-    expect(failRow!.repeats).toBe(1)
-    // Newest first: the merged clean row's startedAt (3, from clean2) sorts ahead of the
-    // failure's (2) — pinning that the merge re-inserts at the newer entry's chronological
-    // position rather than staying put at the row it replaced.
-    expect(entries.map((candidate) => candidate.id)).toEqual(['clean1', 'fail1'])
-  })
-
-  it('two identical failures stay two entries', () => {
-    const log = new ActivityLog()
-    log.record(entry({ id: 'fail1', startedAt: 1, outcome: { type: 'exited', code: 1 } }), 'dir')
-    log.record(entry({ id: 'fail2', startedAt: 2, outcome: { type: 'exited', code: 1 } }), 'dir')
-
-    expect(log.entries('dir')).toHaveLength(2)
-  })
-
-  it('two different commands never coalesce with each other', () => {
-    const log = new ActivityLog()
-    log.record(entry({ id: 'a', startedAt: 1, command: 'git status' }), 'dir')
-    log.record(entry({ id: 'b', startedAt: 2, command: 'git fetch' }), 'dir')
-
-    expect(log.entries('dir')).toHaveLength(2)
-  })
-
-  it('the same command recorded in two different directories stays two rings, one entry each', () => {
-    const log = new ActivityLog()
-    log.record(entry({ id: 'a' }), 'dirA')
-    log.record(entry({ id: 'b' }), 'dirB')
-
-    expect(log.entries('dirA')).toHaveLength(1)
-    expect(log.entries('dirB')).toHaveLength(1)
+  it('trims a log past 2 MiB', () => {
+    expect(MAX_LOG_BYTES).toBe(2 * 1024 * 1024)
   })
 })
 
@@ -297,286 +127,282 @@ describe('redact', () => {
   })
 })
 
-describe('the recorded command line', () => {
-  const dir = '/tmp/steward-activity-redact-test'
-  const run = { directory: dir, startedAt: Date.now(), status: 0, timedOut: false, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), launchErrorMessage: '' }
+
+describe('the log file', () => {
+  let configRoot: string
+  const previousConfigDir = process.env.STEWARD_CONFIG_DIR
+  const key = '/work/project'
+
+  function git(overrides: Partial<GitRunRecord> = {}): GitRunRecord {
+    return {
+      args: ['status'],
+      directory: key,
+      startedAt: new Date(2026, 0, 1, 9, 5, 3).getTime(),
+      status: 0,
+      timedOut: false,
+      stdout: Buffer.alloc(0),
+      stderr: Buffer.alloc(0),
+      launchErrorMessage: '',
+      ...overrides,
+    }
+  }
+
+  async function logOf(recordKey = key): Promise<string> {
+    await flushActivityLog()
+    return readActivityLog(recordKey)
+  }
 
   beforeEach(() => {
-    activityLog.removeAll()
+    configRoot = mkdtempSync(join(tmpdir(), 'steward-activity-log-'))
+    process.env.STEWARD_CONFIG_DIR = configRoot
+    resetActivityMemory()
   })
 
-  it('redacts a credential in a git argv and in a CLI command line before either is shown', async () => {
-    const key = await activityKey(dir)
-    recordGitRun({ ...run, args: ['clone', 'https://adi:ghp_secret@github.com/o/r.git'] }, key)
-    recordCliRun({ ...run, commandLine: 'gh repo clone https://ghp_secret@github.com/o/r' }, key)
-    const commands = activityLog.entries(key).map((recorded) => recorded.command)
-    expect(commands.sort()).toEqual(['gh repo clone https://***@github.com/o/r', 'git clone https://***@github.com/o/r.git'])
-  })
-})
-
-describe('recordGitRun', () => {
-  const dir = '/tmp/steward-activity-record-test'
-
-  beforeEach(() => {
-    activityLog.removeAll()
+  afterEach(async () => {
+    await flushActivityLog()
+    if (previousConfigDir === undefined) delete process.env.STEWARD_CONFIG_DIR
+    else process.env.STEWARD_CONFIG_DIR = previousConfigDir
+    await rm(configRoot, { recursive: true, force: true })
   })
 
-  it('maps a clean exit to exited(0), isFailure false', async () => {
-    recordGitRun(
-      {
-        args: ['status'],
-        directory: dir,
-        startedAt: Date.now() - 5,
-        status: 0,
-        timedOut: false,
-        stdout: Buffer.from('clean'),
-        stderr: Buffer.alloc(0),
-        launchErrorMessage: '',
-      },
-      await activityKey(dir),
-    )
-    const [recorded] = activityLog.entries(await activityKey(dir))
-    expect(recorded!.command).toBe('git status')
-    expect(recorded!.outcome).toEqual({ type: 'exited', code: 0 })
-    expect(isFailure(recorded!.outcome)).toBe(false)
-    expect(recorded!.output).toBe('clean')
+  it('lives under the config directory, named for the folder, distinct per key', () => {
+    expect(activityLogPath('/work/my project')).toMatch(new RegExp(`^${configRoot}/activity/my_project-[0-9a-f]{8}\\.log$`))
+    expect(activityLogPath('/a/project')).not.toBe(activityLogPath('/b/project'))
   })
 
-  it('maps a non-zero exit to a failure, and concatenates stdout+stderr with a separating newline', async () => {
-    recordGitRun(
-      {
-        args: ['status'],
-        directory: dir,
-        startedAt: Date.now(),
-        status: 128,
-        timedOut: false,
-        stdout: Buffer.from('out'),
-        stderr: Buffer.from('err'),
-        launchErrorMessage: '',
-      },
-      await activityKey(dir),
-    )
-    const [recorded] = activityLog.entries(await activityKey(dir))
-    expect(recorded!.outcome).toEqual({ type: 'exited', code: 128 })
-    expect(isFailure(recorded!.outcome)).toBe(true)
-    expect(recorded!.output).toBe('out\nerr')
+  it('reads as empty before anything ran', async () => {
+    expect(await logOf()).toBe('')
   })
 
-  // MUTATION: always joining with '\n' regardless of whether stdout already ends in one (dropping
-  // the `data[data.length - 1] !== 0x0a` guard) leaves this red — it would double the newline
-  // instead of concatenating directly.
+  it('writes the time, outcome, whole command and output of a clean run', async () => {
+    recordGitRun(git({ stdout: Buffer.from('clean') }), key)
+    expect(await logOf()).toMatch(/^── 2026-01-01 09:05:03 · ok · [\d.]+m?s\n\$ git status\nclean\n\n$/)
+  })
+
+  it('appends, oldest first', async () => {
+    recordGitRun(git({ args: ['fetch'] }), key)
+    recordGitRun(git({ args: ['pull'] }), key)
+    const log = await logOf()
+    expect(log.indexOf('$ git fetch')).toBeLessThan(log.indexOf('$ git pull'))
+  })
+
+  it('writes the full CLI command line, however long', async () => {
+    const line = `orb -m dev-vm sh -c '${'x'.repeat(600)}'`
+    recordCliRun({ ...git(), commandLine: line }, key)
+    expect(await logOf()).toContain(`$ ${line}\n`)
+  })
+
+  it('labels a non-zero exit, and joins stdout and stderr with one newline', async () => {
+    recordGitRun(git({ status: 128, stdout: Buffer.from('out'), stderr: Buffer.from('err') }), key)
+    const log = await logOf()
+    expect(log).toContain(' · exit 128 · ')
+    expect(log).toContain('$ git status\nout\nerr\n')
+  })
+
+  // MUTATION: dropping the `data[data.length - 1] !== 0x0a` guard doubles the newline here.
   it('does not add a second newline when stdout already ends with one', async () => {
-    recordGitRun(
-      {
-        args: ['status'],
-        directory: dir,
-        startedAt: Date.now(),
-        status: 128,
-        timedOut: false,
-        stdout: Buffer.from('out\n'),
-        stderr: Buffer.from('err'),
-        launchErrorMessage: '',
-      },
-      await activityKey(dir),
-    )
-    const [recorded] = activityLog.entries(await activityKey(dir))
-    expect(recorded!.output).toBe('out\nerr')
+    recordGitRun(git({ status: 1, stdout: Buffer.from('out\n'), stderr: Buffer.from('err') }), key)
+    expect(await logOf()).toContain('\nout\nerr\n')
   })
 
-  it('maps a launch failure (status null, not timed out) to launchFailed, output the redacted error message', async () => {
-    recordGitRun(
-      {
-        args: ['status'],
-        directory: dir,
-        startedAt: Date.now(),
-        status: null,
-        timedOut: false,
-        stdout: Buffer.alloc(0),
-        stderr: Buffer.alloc(0),
-        launchErrorMessage: 'spawn /usr/bin/git ENOENT',
-      },
-      await activityKey(dir),
-    )
-    const [recorded] = activityLog.entries(await activityKey(dir))
-    expect(recorded!.outcome).toEqual({ type: 'launchFailed' })
-    expect(recorded!.output).toBe('spawn /usr/bin/git ENOENT')
+  it('labels a launch failure and writes its error, or says it had none', async () => {
+    recordGitRun(git({ args: ['a'], status: null, launchErrorMessage: 'spawn /usr/bin/git ENOENT' }), key)
+    recordGitRun(git({ args: ['b'], status: null }), key)
+    const log = await logOf()
+    expect(log).toContain(' · launch failed · ')
+    expect(log).toContain('$ git a\nspawn /usr/bin/git ENOENT\n')
+    expect(log).toContain('$ git b\n(no error message)\n')
   })
 
-  it('maps a timeout (timedOut true) to timedOut, with empty output regardless of any captured bytes', async () => {
-    recordGitRun(
-      {
-        args: ['fetch'],
-        directory: dir,
-        startedAt: Date.now(),
-        status: null,
-        timedOut: true,
-        stdout: Buffer.from('partial'),
-        stderr: Buffer.alloc(0),
-        launchErrorMessage: '',
-      },
-      await activityKey(dir),
-    )
-    const [recorded] = activityLog.entries(await activityKey(dir))
-    expect(recorded!.outcome).toEqual({ type: 'timedOut' })
-    expect(recorded!.output).toBe('')
+  it('labels a timeout, with no output whatever was captured', async () => {
+    recordGitRun(git({ status: null, timedOut: true, stdout: Buffer.from('partial') }), key)
+    const log = await logOf()
+    expect(log).toContain(' · timed out · ')
+    expect(log).toContain('$ git status\n(no output)\n')
   })
 
-  it('quotes a whitespace-carrying argument, so the command line cannot read as two paths', async () => {
-    recordGitRun(
-      {
-        args: ['diff', '--', 'my file.txt'],
-        directory: dir,
-        startedAt: Date.now(),
-        status: 0,
-        timedOut: false,
-        stdout: Buffer.alloc(0),
-        stderr: Buffer.alloc(0),
-        launchErrorMessage: '',
-      },
-      await activityKey(dir),
-    )
-    const [recorded] = activityLog.entries(await activityKey(dir))
-    expect(recorded!.command).toBe("git diff -- 'my file.txt'")
+  it('quotes a whitespace-carrying or empty argument', async () => {
+    recordGitRun(git({ args: ['diff', '--', 'my file.txt'] }), key)
+    recordGitRun(git({ args: ['commit', '-m', ''] }), key)
+    const log = await logOf()
+    expect(log).toContain("$ git diff -- 'my file.txt'\n")
+    expect(log).toContain("$ git commit -m ''\n")
   })
 
-  // MUTATION: dropping `arg.length === 0 ||` leaves this red — an empty argument would render as
-  // nothing at all, collapsing `git commit -m ''` into `git commit -m`, which reads as one fewer
-  // argument than what actually ran.
-  it('quotes an empty-string argument, so it does not vanish from the command line', async () => {
-    recordGitRun(
-      {
-        args: ['commit', '-m', ''],
-        directory: dir,
-        startedAt: Date.now(),
-        status: 0,
-        timedOut: false,
-        stdout: Buffer.alloc(0),
-        stderr: Buffer.alloc(0),
-        launchErrorMessage: '',
-      },
-      await activityKey(dir),
-    )
-    const [recorded] = activityLog.entries(await activityKey(dir))
-    expect(recorded!.command).toBe("git commit -m ''")
+  it('redacts a credential in a git argv and in a CLI command line', async () => {
+    recordGitRun(git({ args: ['clone', 'https://adi:ghp_secret@github.com/o/r.git'] }), key)
+    recordCliRun({ ...git(), commandLine: 'gh repo clone https://ghp_secret@github.com/o/r' }, key)
+    const log = await logOf()
+    expect(log).not.toContain('ghp_secret')
+    expect(log).toContain('$ git clone https://***@github.com/o/r.git\n')
+    expect(log).toContain('$ gh repo clone https://***@github.com/o/r\n')
   })
 
-  // MUTATION: redacting after truncating (slicing to MAX_OUTPUT_BYTES first, then calling
-  // `redact`) leaves this red — the raw secret would survive in the truncated fragment, because
-  // the cut lands inside the credential and the `@` the regex needs to match is on the far side
-  // of the cut.
-  it('redacts a credential straddling MAX_OUTPUT_BYTES before truncating, so no raw secret survives', async () => {
+  // MUTATION: truncating before redacting leaves the raw secret right at the cut.
+  it('redacts a credential straddling MAX_OUTPUT_BYTES before truncating', async () => {
     const secret = 'supersecrettoken12345'
-    // The `@` the redaction regex needs lands exactly one byte past MAX_OUTPUT_BYTES: a
-    // truncate-first implementation cuts the raw text right before it, leaving no `@` for
-    // `redact` to match against — the secret then survives verbatim, right at the cut.
     const prefixBeforeAt = `https://user:${secret}`
     const filler = 'x'.repeat(MAX_OUTPUT_BYTES - prefixBeforeAt.length)
-    const credential = `${prefixBeforeAt}@example.com/repo.git`
-    const trailer = 'y'.repeat(500)
-    recordGitRun(
-      {
-        args: ['remote', 'get-url', 'origin'],
-        directory: dir,
-        startedAt: Date.now(),
-        status: 0,
-        timedOut: false,
-        stdout: Buffer.from(filler + credential + trailer),
-        stderr: Buffer.alloc(0),
-        launchErrorMessage: '',
-      },
-      await activityKey(dir),
-    )
-    const [recorded] = activityLog.entries(await activityKey(dir))
-    expect(recorded!.output).not.toContain(secret)
-    expect(recorded!.output).toContain('***@example.com')
-    expect(recorded!.output).toContain('… truncated')
+    recordGitRun(git({ stdout: Buffer.from(`${filler}${prefixBeforeAt}@example.com/repo.git${'y'.repeat(500)}`) }), key)
+    const log = await logOf()
+    expect(log).not.toContain(secret)
+    expect(log).toContain('***@example.com')
+    expect(log).toContain('… truncated')
   })
 
-  // MUTATION: always cutting at MAX_OUTPUT_BYTES regardless of how much redaction shrank the
-  // scanned window (dropping the `hasUnscannedBytes` compensation) leaves this red — the shown
-  // text would run past what redaction ever looked at, since heavy shrinkage inside the scanned
-  // window leaves less redacted text than MAX_OUTPUT_BYTES to show honestly.
+  // MUTATION: dropping the `hasUnscannedBytes` compensation shows text redaction never looked at.
   it('shortens the display cut by exactly what redaction removed from the scanned window', async () => {
     const credential = `https://user:${'x'.repeat(3000)}@host.com/`
-    const filler = 'a'.repeat(7000 - credential.length)
-    recordGitRun(
-      {
-        args: ['remote', 'get-url', 'origin'],
-        directory: dir,
-        startedAt: Date.now(),
-        status: 0,
-        timedOut: false,
-        stdout: Buffer.from(credential + filler),
-        stderr: Buffer.alloc(0),
-        launchErrorMessage: '',
-      },
-      await activityKey(dir),
-    )
-    const [recorded] = activityLog.entries(await activityKey(dir))
-    expect(recorded!.output).toBe(`https://***@host.com/${'a'.repeat(1073)}\n… truncated (7000 bytes)`)
+    recordGitRun(git({ stdout: Buffer.from(credential + 'a'.repeat(7000 - credential.length)) }), key)
+    expect(await logOf()).toContain(`\nhttps://***@host.com/${'a'.repeat(1073)}\n… truncated (7000 bytes)\n`)
   })
 
-  it('files entries under exactly the key it is given, with no resolution of its own', async () => {
-    // recordGitRun no longer resolves the directory itself — `activityKey` runs
-    // concurrently with the spawn, in the caller. This pins that recordGitRun trusts the key it's
-    // handed rather than recomputing one from `directory`.
-    recordGitRun(
-      {
-        args: ['status'],
-        directory: '/does/not/exist/one',
-        startedAt: Date.now(),
-        status: 0,
-        timedOut: false,
-        stdout: Buffer.alloc(0),
-        stderr: Buffer.alloc(0),
-        launchErrorMessage: '',
-      },
-      'a-caller-supplied-key',
-    )
-    expect(activityLog.entries('a-caller-supplied-key')).toHaveLength(1)
-    expect(activityLog.entries('/does/not/exist/one')).toEqual([])
+  it('writes a repeated clean run once, but writes it again once its output changes', async () => {
+    recordGitRun(git({ stdout: Buffer.from('same') }), key)
+    recordGitRun(git({ stdout: Buffer.from('same') }), key)
+    recordGitRun(git({ stdout: Buffer.from('changed') }), key)
+    const log = await logOf()
+    expect(log.match(/\$ git status\nsame\n/g)).toHaveLength(1)
+    expect(log).toContain('$ git status\nchanged\n')
   })
 
-  it('collapses two genuinely different spellings of one directory — a symlink and its target — into one ring', async () => {
+  it('writes every failure, and the clean run that follows one', async () => {
+    recordGitRun(git({ stdout: Buffer.from('same') }), key)
+    recordGitRun(git({ status: 1 }), key)
+    recordGitRun(git({ status: 1 }), key)
+    recordGitRun(git({ stdout: Buffer.from('same') }), key)
+    const log = await logOf()
+    expect(log.match(/ · exit 1 · /g)).toHaveLength(2)
+    expect(log.match(/\$ git status\nsame\n/g)).toHaveLength(2)
+  })
+
+  it('keeps one key\'s repeats apart from another\'s', async () => {
+    recordGitRun(git(), '/work/a')
+    recordGitRun(git(), '/work/b')
+    expect(await logOf('/work/a')).toContain('$ git status')
+    expect(await logOf('/work/b')).toContain('$ git status')
+  })
+
+  it('files under exactly the key it is given, not the record\'s directory', async () => {
+    recordGitRun(git({ directory: '/does/not/exist/one' }), 'a-caller-supplied-key')
+    expect(await logOf('a-caller-supplied-key')).toContain('$ git status')
+    expect(await logOf('/does/not/exist/one')).toBe('')
+  })
+
+  it('cuts a log past MAX_LOG_BYTES back to whole entries from its newest half', async () => {
+    const path = activityLogPath(key)
+    mkdirSync(join(configRoot, 'activity'), { recursive: true })
+    const first = `── 2025-01-01 00:00:00 · ok · 1ms\n$ git first\nf\n\n`
+    const old = `── 2025-01-01 00:00:00 · ok · 1ms\n$ git old\n${'o'.repeat(MAX_LOG_BYTES)}\n\n`
+    const middle = `── 2025-01-01 00:00:01 · ok · 1ms\n$ git middle\nm\n\n`
+    await writeFile(path, first + old + middle)
+    recordGitRun(git({ args: ['new'] }), key)
+    const log = await logOf()
+    expect(log.startsWith('── 2025-01-01 00:00:01')).toBe(true)
+    expect(Buffer.byteLength(log)).toBeLessThanOrEqual(MAX_LOG_BYTES / 2)
+    expect(log).not.toContain('$ git old')
+    expect(log).toContain('$ git new\n')
+  })
+
+  it('measures the trim in bytes, so a log of multi-byte text drops to about half, not one entry', async () => {
+    const entryOf = (i: number): string => `── 2025-01-01 00:00:00 · ok · 1ms\n$ git show ${i}\n${'漢'.repeat(3000)}\n\n`
+    let text = ''
+    for (let i = 0; Buffer.byteLength(text) <= MAX_LOG_BYTES; i += 1) text += entryOf(i)
+    mkdirSync(join(configRoot, 'activity'), { recursive: true })
+    await writeFile(activityLogPath(key), text)
+    recordGitRun(git({ args: ['new'] }), key)
+    const log = await logOf()
+    expect(Buffer.byteLength(log)).toBeLessThanOrEqual(MAX_LOG_BYTES / 2)
+    expect(log.startsWith('── 2025-01-01')).toBe(true)
+    expect(log).toContain('$ git new\n')
+  })
+
+  it('cuts only at a whole header, not at a "── " line inside output', async () => {
+    const fake = `── not a header\n`.repeat(10)
+    const big = `── 2025-01-01 00:00:00 · ok · 1ms\n$ git old\n${'o'.repeat(MAX_LOG_BYTES)}\n${fake}\n`
+    const last = `── 2025-01-01 00:00:01 · ok · 1ms\n$ git last\nl\n\n`
+    mkdirSync(join(configRoot, 'activity'), { recursive: true })
+    await writeFile(activityLogPath(key), big + last)
+    recordGitRun(git({ args: ['new'] }), key)
+    expect((await logOf()).startsWith('── 2025-01-01 00:00:01')).toBe(true)
+  })
+
+  it('writes the folder and the file for their owner only', async () => {
+    recordGitRun(git(), key)
+    await flushActivityLog()
+    expect(statSync(join(configRoot, 'activity')).mode & 0o777).toBe(0o700)
+    expect(statSync(activityLogPath(key)).mode & 0o777).toBe(0o600)
+  })
+
+  it('a failed write neither throws to the caller nor stops later writes to the same file', async () => {
+    writeFileSync(join(configRoot, 'activity'), 'not a folder')
+    expect(() => recordGitRun(git({ args: ['first'] }), key)).not.toThrow()
+    await flushActivityLog()
+    rmSync(join(configRoot, 'activity'))
+    recordGitRun(git({ args: ['second'] }), key)
+    const log = await logOf()
+    expect(log).not.toContain('$ git first')
+    expect(log).toContain('$ git second\n')
+  })
+
+  it('remembers repeats for the 32 most recently recorded keys, forgetting the least recently used', async () => {
+    const same = (k: string): void => recordGitRun(git({ stdout: Buffer.from('same') }), k)
+    same('/k0')
+    same('/k1')
+    same('/k0') // a repeat, skipped, and now the most recently used
+    for (let i = 2; i <= 32; i += 1) same(`/k${i}`)
+    same('/k0') // remembered: skipped
+    same('/k2') // the oldest key still inside the cap: skipped
+    same('/k1') // forgotten: written again
+    expect((await logOf('/k0')).match(/\nsame\n/g)).toHaveLength(1)
+    expect((await logOf('/k2')).match(/\nsame\n/g)).toHaveLength(1)
+    expect((await logOf('/k1')).match(/\nsame\n/g)).toHaveLength(2)
+  })
+
+  it('writes a repeat again when the first write of it failed', async () => {
+    writeFileSync(join(configRoot, 'activity'), 'not a folder')
+    recordGitRun(git({ stdout: Buffer.from('same') }), key)
+    await flushActivityLog()
+    rmSync(join(configRoot, 'activity'))
+    recordGitRun(git({ stdout: Buffer.from('same') }), key)
+    expect(await logOf()).toContain('$ git status\nsame\n')
+  })
+
+  it('keeps a written entry deduped when only the trim fails', async () => {
+    const folder = join(configRoot, 'activity')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(activityLogPath(key), `── 2025-01-01 00:00:00 · ok · 1ms\n$ git old\n${'o'.repeat(MAX_LOG_BYTES)}\n\n`, { mode: 0o600 })
+    // A read-only folder still takes an append to an existing file, but not the trim's temp file.
+    chmodSync(folder, 0o500)
+    try {
+      recordGitRun(git({ stdout: Buffer.from('same') }), key)
+      await flushActivityLog()
+      recordGitRun(git({ stdout: Buffer.from('same') }), key)
+      const log = await logOf()
+      expect(log).toContain('$ git old')
+      expect(log.match(/\$ git status\nsame\n/g)).toHaveLength(1)
+    } finally {
+      chmodSync(folder, 0o700)
+    }
+  })
+
+  it('a read waits for the writes queued before it', async () => {
+    recordGitRun(git({ args: ['queued'] }), key)
+    expect(await readActivityLog(key)).toContain('$ git queued\n')
+  })
+
+  it('collapses a symlink and its target into one file', async () => {
     const root = mkdtempSync(join(tmpdir(), 'steward-activity-symlink-'))
     try {
       const real = join(root, 'real')
       const link = join(root, 'link')
       mkdirSync(real)
       symlinkSync(real, link)
-      expect(link).not.toBe(real)
-
-      // Distinct commands, so the two recordings stay two rows instead of coalescing —
-      // this test is about the shared key, not the coalescing rule.
-      recordGitRun(
-        {
-          args: ['status'],
-          directory: real,
-          startedAt: Date.now(),
-          status: 0,
-          timedOut: false,
-          stdout: Buffer.alloc(0),
-          stderr: Buffer.alloc(0),
-          launchErrorMessage: '',
-        },
-        await activityKey(real),
-      )
-      recordGitRun(
-        {
-          args: ['fetch'],
-          directory: link,
-          startedAt: Date.now(),
-          status: 0,
-          timedOut: false,
-          stdout: Buffer.alloc(0),
-          stderr: Buffer.alloc(0),
-          launchErrorMessage: '',
-        },
-        await activityKey(link),
-      )
-
-      expect(activityLog.entries(await activityKey(real))).toHaveLength(2)
-      expect(activityLog.entries(await activityKey(link))).toHaveLength(2)
+      recordGitRun(git({ args: ['status'], directory: real }), await activityKey(real))
+      recordGitRun(git({ args: ['fetch'], directory: link }), await activityKey(link))
+      const log = await logOf(await activityKey(link))
+      expect(log).toContain('$ git status')
+      expect(log).toContain('$ git fetch')
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

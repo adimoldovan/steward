@@ -14,7 +14,8 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 import { execFileSync, spawn } from 'node:child_process'
 import { findExecutable, NATIVE_WALK_IGNORED_NAMES, nativeWalk, scan, type ScanTools } from '../../../src/main/fileEnumerator.ts'
-import { activityKey, activityLog } from '../../../src/main/activityLog.ts'
+import { activityKey } from '../../../src/main/activityLog.ts'
+import { freshActivityLog, recordedRuns } from '../helpers/activity.ts'
 import { GIT } from '../../../src/main/git.ts'
 
 /**
@@ -149,11 +150,11 @@ esac`,
   // rather than waiting for the process to `close` — so the tier already can't reach the
   // recording chokepoint. This pins that absence directly, rather than trusting the source read.
   it('the git tier records nothing to the Activity log', async () => {
-    activityLog.removeAll()
+    freshActivityLog()
     await initRepo(root)
     await writeFile(join(root, 'tracked.txt'), 'x')
     await scan(root, { ripgrep: null, git: GIT, ignoredNames: NATIVE_WALK_IGNORED_NAMES, limit: 50 })
-    expect(activityLog.entries(await activityKey(root))).toEqual([])
+    expect((await recordedRuns(await activityKey(root)))).toEqual([])
   })
 
   it('git tier does NOT apply the native fallback ignore set — a tracked node_modules survives', async () => {

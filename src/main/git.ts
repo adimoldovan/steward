@@ -49,8 +49,8 @@ export function runGit(args: readonly string[], cwd: string, options: RunGitOpti
   const directory = options.attributedTo ?? cwd
   // Started beside the spawn, never awaited here: `activityKey` can hang on a dead mount, and
   // waiting for it before spawning would gate every git command on that same stat. The handlers
-  // below await it instead, so `await runGit(...)` still guarantees the entry is logged by the
-  // time it returns.
+  // below await it instead, so by the time `await runGit(...)` returns the entry is queued for
+  // the log file (`flushActivityLog` waits for the write itself).
   const keyPromise = activityKey(directory)
   return new Promise((resolve) => {
     const child = spawn(GIT, [...args], {

@@ -537,6 +537,20 @@ make one request from there, the same leak a remote badge already is.
 Proved end to end in `test/e2e/markdownPreview.spec.ts`: a document that tries
 `<meta http-equiv="refresh">` does not navigate the pane, and a path-traversal image renders nothing.
 
+## The Activity log
+
+Every git and CLI command Steward runs for a workspace is added to a log file at
+`~/.config/steward/activity/<folder>-<hash>.log`, one file per workspace folder. The Activity pane, at the
+bottom of the file viewer column, shows that file with its path, so a failure can be copied, or read
+after a relaunch. Each entry holds the start time, the outcome, the duration, the whole command line and
+up to 4 KB of output.
+
+The output can hold file contents and issue text, so the folder is readable by its owner only. URL
+credentials are redacted before anything is written. A clean run with the same command and output as
+the last clean run of that command is not written again, so the file watcher's `git status` does not
+flood the log. A file past 2 MiB is cut back to its newest 1 MiB. Nothing deletes a file yet
+([#118](https://github.com/adimoldovan/steward/issues/118)).
+
 ## Terminal mouse behavior
 
 Mouse reporting stays on, so a mouse-aware program running in a pane — Claude Code, `vim` with

@@ -1,27 +1,28 @@
-import { randomUUID } from 'node:crypto'
-import { realpath } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { appendFile, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
+import { configDir } from './paths.ts'
 import { singleQuoted } from '../shared/shellQuoting.ts'
-import { isFailure } from '../shared/activityLog.ts'
-import type { ActivityEntry, ActivityOutcome } from '../shared/activityLog.ts'
 
 /**
- * The in-memory record of every git command `runGit` ran on a workspace's behalf (port of
- * `ActivityLog.swift`, f-242). Nothing is persisted — the log starts empty each launch, and there
- * is no file path, no format, no rotation.
- *
- * Caps:
+ * Every git and CLI command Steward ran on a workspace's behalf, appended to one plain-text file
+ * per directory under `<configDir>/activity/`. The Activity pane shows that file, and the file
+ * outlives the app, so a failure can still be read after a relaunch.
  */
-/** Ring size per directory; oldest entries fall off the back. */
-export const MAX_ENTRIES_PER_DIRECTORY = 200
+
 /** Cap on the captured output kept per entry — a `git diff` read can run to megabytes. */
 export const MAX_OUTPUT_BYTES = 4096
 /** How far past `MAX_OUTPUT_BYTES` redaction still looks, so a URL straddling the cut is matched whole. */
 export const REDACTION_SLACK = 2048
-/** Total directory rings kept; the least-recently-recorded ring is evicted whole past this. */
-export const MAX_DIRECTORIES = 32
+/** A log past this size is cut back to its newest half. */
+export const MAX_LOG_BYTES = 2 * 1024 * 1024
+/** Marks the start of each entry. */
+const ENTRY_MARK = '── '
+/** An entry's whole header start, which output is unlikely to reproduce, so a trim cuts only there. */
+const ENTRY_START = /\n── \d{4}-\d\d-\d\d \d\d:\d\d:\d\d · /
 
 /**
- * Path key for a directory, resolved so the *same* directory reached two ways lands in one ring
+ * Path key for a directory, resolved so the *same* directory reached two ways lands in one file
  * (`ActivityLog.swift:153-172`) — e.g. a workspace root reached through a symlink against the
  * physical path `git rev-parse --show-toplevel` reports. Falls back to the raw path when the
  * directory can't be statted (gone since the launch being recorded, or a throwaway test path).
@@ -47,79 +48,23 @@ export async function activityKey(directory: string): Promise<string> {
   }
 }
 
-/** One directory's ring, plus the store's LRU order and eviction. */
-export class ActivityLog {
-  private readonly entriesByDirectory = new Map<string, ActivityEntry[]>()
-  /** Directory keys in least-recently-recorded order, so the cap evicts the quietest ring. */
-  private readonly directoryOrder: string[] = []
+let directoryOverride: string | null = null
 
-  /** The launches recorded for `key`, newest first. */
-  entries(key: string): readonly ActivityEntry[] {
-    const ring = this.entriesByDirectory.get(key)
-    return ring === undefined ? [] : [...ring].reverse()
-  }
-
-  /** Directory keys currently holding a ring, least-recently-recorded first — for the cap tests. */
-  recordedDirectories(): readonly string[] {
-    return [...this.directoryOrder]
-  }
-
-  /** Only for tests — the app never clears the log. */
-  removeAll(): void {
-    this.entriesByDirectory.clear()
-    this.directoryOrder.length = 0
-  }
-
-  record(entry: ActivityEntry, key: string): void {
-    const ring = this.entriesByDirectory.get(key) ?? []
-
-    // Coalesce a repeated clean command — a watcher-driven `git status` re-running every
-    // 150-200ms would otherwise flood the ring with identical rows and evict what the reader opened
-    // the pane to see. A failure never coalesces in either direction, so a transient red stays its
-    // own row instead of being swallowed by the green runs around it.
-    let toInsert = entry
-    if (!isFailure(entry.outcome)) {
-      const previousIndex = ring.findIndex((candidate) => candidate.command === entry.command && !isFailure(candidate.outcome))
-      if (previousIndex !== -1) {
-        const previous = ring[previousIndex]!
-        ring.splice(previousIndex, 1)
-        // Arrival order is not start order (see the insert-by-start-time comment below), so the
-        // merge takes whichever of the two actually started later, not whichever just arrived —
-        // otherwise a slow, earlier run landing second could drag the row's timestamp backwards
-        // and discard the newer run's own duration and output.
-        const newer = entry.startedAt >= previous.startedAt ? entry : previous
-        // The previous row's `id` survives the merge — it's the pane's per-row disclosure key, and
-        // handing out a fresh one every repeat would collapse an expanded row on the next tick.
-        toInsert = { ...newer, id: previous.id, repeats: previous.repeats + 1 }
-      }
-    }
-
-    // Insert by start time, not arrival: a slow command can finish after one that started later,
-    // so appending would let a stale entry outlive newer ones at the trim. Scanning from the back
-    // finds the ordinary append case (nearly every insert) on its first step.
-    let position = 0
-    for (let i = ring.length - 1; i >= 0; i--) {
-      if (ring[i]!.startedAt <= toInsert.startedAt) {
-        position = i + 1
-        break
-      }
-    }
-    ring.splice(position, 0, toInsert)
-    if (ring.length > MAX_ENTRIES_PER_DIRECTORY) ring.splice(0, ring.length - MAX_ENTRIES_PER_DIRECTORY)
-    this.entriesByDirectory.set(key, ring)
-
-    const existing = this.directoryOrder.indexOf(key)
-    if (existing !== -1) this.directoryOrder.splice(existing, 1)
-    this.directoryOrder.push(key)
-    while (this.directoryOrder.length > MAX_DIRECTORIES) {
-      const evicted = this.directoryOrder.shift() as string
-      this.entriesByDirectory.delete(evicted)
-    }
-  }
+/** Only for tests: writes every log into `directory`, or back under the config directory with `null`. */
+export function setActivityLogDirectory(directory: string | null): void {
+  directoryOverride = directory
 }
 
-/** The one instance every `runGit` launch and every pane read goes through. */
-export const activityLog = new ActivityLog()
+function activityDirectory(): string {
+  return directoryOverride ?? join(configDir(), 'activity')
+}
+
+/** `<configDir>/activity/<folder name>-<hash of the key>.log`: readable in Finder, unique per key. */
+export function activityLogPath(key: string): string {
+  const name = basename(key).replace(/[^A-Za-z0-9._-]/g, '_') || 'root'
+  const hash = createHash('sha1').update(key).digest('hex').slice(0, 8)
+  return join(activityDirectory(), `${name}-${hash}.log`)
+}
 
 /**
  * Strips the whole userinfo of any `scheme://…@host` to `***@` (`ActivityLog.swift:201-224`), so
@@ -137,10 +82,23 @@ export function redact(text: string): string {
   )
 }
 
-function toOutcome(status: number | null, timedOut: boolean): ActivityOutcome {
+type Outcome = { readonly type: 'exited'; readonly code: number } | { readonly type: 'launchFailed' } | { readonly type: 'timedOut' }
+
+function toOutcome(status: number | null, timedOut: boolean): Outcome {
   if (timedOut) return { type: 'timedOut' }
   if (status === null) return { type: 'launchFailed' }
   return { type: 'exited', code: status }
+}
+
+function outcomeLabel(outcome: Outcome): string {
+  switch (outcome.type) {
+    case 'exited':
+      return outcome.code === 0 ? 'ok' : `exit ${outcome.code}`
+    case 'launchFailed':
+      return 'launch failed'
+    case 'timedOut':
+      return 'timed out'
+  }
 }
 
 /**
@@ -152,7 +110,7 @@ function toOutcome(status: number | null, timedOut: boolean): ActivityOutcome {
  * window is scanned purely to catch a credential straddling the display cut; past the window
  * entirely isn't scanned at all, since nothing there could ever be displayed.
  */
-function capturedOutput(outcome: ActivityOutcome, stdout: Buffer, stderr: Buffer, launchErrorMessage: string): string {
+function capturedOutput(outcome: Outcome, stdout: Buffer, stderr: Buffer, launchErrorMessage: string): string {
   if (outcome.type === 'timedOut') return ''
   if (outcome.type === 'launchFailed') return redact(launchErrorMessage)
 
@@ -180,6 +138,21 @@ function commandText(args: readonly string[]): string {
   return ['git', ...words].join(' ')
 }
 
+function pad2(value: number): string {
+  return value < 10 ? `0${value}` : `${value}`
+}
+
+/** Local `YYYY-MM-DD HH:MM:SS`. */
+function timestamp(at: number): string {
+  const d = new Date(at)
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+}
+
+/** Sub-second runs read better in milliseconds than as "0.0s". */
+function durationLabel(durationMs: number): string {
+  return durationMs < 1000 ? `${Math.round(durationMs)}ms` : `${(durationMs / 1000).toFixed(1)}s`
+}
+
 /** What every runner reports about one launch, whatever it launched. */
 interface RunRecord {
   /** The runner's `cwd`, or its `attributedTo` override for a reader running below the workspace root. */
@@ -203,23 +176,18 @@ export interface CliRunRecord extends RunRecord {
 }
 
 /**
- * The recording chokepoint for `runGit` — the one place any git launch becomes an
- * `ActivityEntry`; no caller records for itself and there is no second runner.
+ * The recording chokepoint for `runGit` — the one place any git launch reaches the log; no caller
+ * records for itself and there is no second runner.
  *
  * `key` arrives already resolved — the caller starts `activityKey` concurrently with the
  * spawn rather than this function calling it synchronously on the way in.
- *
- * No cancellation skip: nothing here cancels or supersedes a run. Add one, gated on whatever
- * supersedes a run, the day that changes.
  */
 export function recordGitRun(record: GitRunRecord, key: string): void {
   recordRun(commandText(record.args), record, key)
 }
 
 /**
- * The same chokepoint for `runCli`. `runGit` and `runCli` are siblings, so the log
- * gains a second entry point rather than a generalized runner: what differs is only how the
- * displayed command reads, since `runCli` is handed a whole command line where `runGit` is handed
+ * The same chokepoint for `runCli`, which is handed a whole command line where `runGit` is handed
  * argv and has to spell `git` in front of it.
  *
  * The line is recorded **in full** (verified rather than assumed): neither `gh` nor `fizzy`
@@ -230,16 +198,108 @@ export function recordCliRun(record: CliRunRecord, key: string): void {
   recordRun(record.commandLine, record, key)
 }
 
+/**
+ * Per key, the output of the last clean run of each command written. A watcher-driven
+ * `git status` re-runs every few hundred milliseconds, and writing each identical run would push
+ * what the reader came for out past the trim. A failure is always written and forgets the clean
+ * output, so the recovery after it is written too.
+ */
+const lastClean = new Map<string, Map<string, string>>()
+// ponytail: forgets everything past this many commands per key; an LRU if repeats ever flood back in.
+const MAX_REMEMBERED_COMMANDS = 500
+/** Keys remembered at once; the least recently recorded is forgotten past this. */
+const MAX_REMEMBERED_KEYS = 32
+
 function recordRun(command: string, record: RunRecord, key: string): void {
   const outcome = toOutcome(record.status, record.timedOut)
-  const entry: ActivityEntry = {
-    id: randomUUID(),
-    startedAt: record.startedAt,
-    durationMs: Date.now() - record.startedAt,
-    command: redact(command),
-    outcome,
-    output: capturedOutput(outcome, record.stdout, record.stderr, record.launchErrorMessage),
-    repeats: 1,
+  const shown = redact(command)
+  const output = capturedOutput(outcome, record.stdout, record.stderr, record.launchErrorMessage)
+  const clean = outcome.type === 'exited' && outcome.code === 0
+
+  const remembered = lastClean.get(key) ?? new Map<string, string>()
+  lastClean.delete(key)
+  lastClean.set(key, remembered)
+  if (lastClean.size > MAX_REMEMBERED_KEYS) lastClean.delete(lastClean.keys().next().value!)
+  if (clean) {
+    if (remembered.get(shown) === output) return
+    if (remembered.size >= MAX_REMEMBERED_COMMANDS) remembered.clear()
+    remembered.set(shown, output)
+  } else {
+    remembered.delete(shown)
   }
-  activityLog.record(entry, key)
+
+  const header = `${ENTRY_MARK}${timestamp(record.startedAt)} · ${outcomeLabel(outcome)} · ${durationLabel(Date.now() - record.startedAt)}`
+  const body = output.length > 0 ? output : outcome.type === 'launchFailed' ? '(no error message)' : '(no output)'
+  const text = `${header}\n$ ${shown}\n${body.endsWith('\n') ? body : `${body}\n`}\n`
+  const path = activityLogPath(key)
+  enqueue(path, () =>
+    appendEntry(path, text).catch((error: unknown) => {
+      // Not written after all, so the next identical run must not be skipped.
+      if (clean && remembered.get(shown) === output) remembered.delete(shown)
+      throw error
+    }),
+  )
+}
+
+/**
+ * The log holds command output — file contents from `git show`, issue text from `gh` — so it is
+ * readable by its owner only, like the Linear key's file.
+ */
+async function appendEntry(path: string, text: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  await appendFile(path, text, { mode: 0o600 })
+  // The entry is written; a failed trim only leaves the file long, and must not undo the dedupe.
+  await trimLog(path).catch(() => undefined)
+}
+
+async function trimLog(path: string): Promise<void> {
+  if ((await stat(path)).size <= MAX_LOG_BYTES) return
+  // Measured in bytes, not characters: a log of mostly multi-byte text would otherwise trim on
+  // nearly every append. A cut landing inside a character only garbles text before the first
+  // header, which is dropped anyway.
+  const content = await readFile(path)
+  const tail = content.subarray(content.length - MAX_LOG_BYTES / 2).toString('utf8')
+  const match = ENTRY_START.exec(tail)
+  // Unique per write, so a second Steward running at once can't rename this one's half-written
+  // file. An entry that other process appends between this read and the rename is still lost.
+  const tempPath = `${path}.${process.pid}.${randomUUID()}.tmp`
+  try {
+    await writeFile(tempPath, match === null ? '' : tail.slice(match.index + 1), { mode: 0o600 })
+    await rename(tempPath, path)
+  } catch (error) {
+    await rm(tempPath, { force: true })
+    throw error
+  }
+}
+
+/** One write chain per file, so two appends and a trim never interleave. */
+const chains = new Map<string, Promise<void>>()
+
+function enqueue(path: string, write: () => Promise<void>): void {
+  // A failed write is dropped: the log must never break the git or CLI call that fed it.
+  const next = (chains.get(path) ?? Promise.resolve()).then(write).catch(() => undefined)
+  chains.set(path, next)
+  void next.then(() => {
+    if (chains.get(path) === next) chains.delete(path)
+  })
+}
+
+/** Resolves once every write queued so far has landed. */
+export async function flushActivityLog(): Promise<void> {
+  await Promise.all([...chains.values()])
+}
+
+/** The whole log for `key`, oldest entry first; empty when nothing has run there yet. */
+export async function readActivityLog(key: string): Promise<string> {
+  await chains.get(activityLogPath(key))
+  try {
+    return await readFile(activityLogPath(key), 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+/** Only for tests: forgets which clean runs were written. */
+export function resetActivityMemory(): void {
+  lastClean.clear()
 }

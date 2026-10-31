@@ -12,7 +12,8 @@ import type { GitLog } from '../../../src/shared/gitLog.ts'
 import type { GitNetworkOutcome, GitWriteOutcome } from '../../../src/shared/gitNetwork.ts'
 import { notARepositoryStatus } from '../../../src/shared/gitStatus.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../../../src/shared/gitStatus.ts'
-import { activityKey, activityLog } from '../../../src/main/activityLog.ts'
+import { activityKey, activityLogPath, recordGitRun } from '../../../src/main/activityLog.ts'
+import { freshActivityLog, recordedRuns } from '../helpers/activity.ts'
 
 type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 
@@ -654,9 +655,9 @@ describe('git:stage / git:unstage / git:discard', () => {
   //
   // MUTATION: passing `resolved.repo` instead of `resolved.root` as the third argument to `stage`
   // in ipc.ts's `git:stage` handler leaves this red — the entry lands under the repo root's key,
-  // and `activityLog.entries(activityKey(nested))` comes back empty.
+  // and `(await recordedRuns(activityKey(nested)))` comes back empty.
   it('files a nested workspace\'s write under the workspace root, not the repository root', async () => {
-    activityLog.removeAll()
+    freshActivityLog()
     const repo = join(home, 'repo')
     const nested = join(repo, 'nested')
     await makeRepo(repo)
@@ -668,8 +669,8 @@ describe('git:stage / git:unstage / git:discard', () => {
     // Both the root-discovery `rev-parse` (already attributed to `nested` by default, since it
     // runs with cwd `nested`) and the `add` write itself (attributed via `attributedTo`) land
     // here — none of it under the repository root.
-    expect(activityLog.entries(await activityKey(repo))).toEqual([])
-    const commands = activityLog.entries(await activityKey(nested)).map((e) => e.command)
+    expect((await recordedRuns(await activityKey(repo)))).toEqual([])
+    const commands = (await recordedRuns(await activityKey(nested))).map((e) => e.command)
     expect(commands).toContain('git add -- tracked.txt')
   })
 
@@ -935,11 +936,11 @@ describe('git:log / git:commitFiles / git:commitDiff', () => {
     const repo = join(home, 'repo')
     await makeRepo(repo)
     await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
-    const before = activityLog.entries(await activityKey(repo)).length
+    const before = (await recordedRuns(await activityKey(repo))).length
 
     expect(await handlers.get('git:commitFiles')!({}, 'w1', bad)).toBeNull()
     expect(await handlers.get('git:commitDiff')!({}, 'w1', bad, 'a.txt')).toEqual(REFUSAL)
-    expect(activityLog.entries(await activityKey(repo)).length).toBe(before)
+    expect((await recordedRuns(await activityKey(repo))).length).toBe(before)
   })
 
   it('refuses a missing or empty path for commitDiff', async () => {
@@ -1066,42 +1067,33 @@ describe('git:fetch / git:pull / git:push', () => {
   })
 })
 
-describe('activity:entries', () => {
+describe('activity:log', () => {
   beforeEach(() => {
-    activityLog.removeAll()
+    freshActivityLog()
   })
 
-  // MUTATION: reading with `activityLog.entries(root)` in place of
-  // `activityLog.entries(activityKey(root))` survives every other case in this file, since none of
-  // them reaches the workspace root through a symlink. This one does, so the raw root and its
-  // activityKey differ and only the resolved read finds the entry.
+  // MUTATION: reading with `root` in place of `activityKey(root)` survives every other case in
+  // this file, since none of them reaches the workspace root through a symlink. This one does, so
+  // the raw root and its activityKey differ and only the resolved read finds the entry.
   it('resolves the workspace root through activityKey before reading, so a symlinked root sees entries filed under its real path', async () => {
     const real = join(home, 'real')
     const link = join(home, 'link')
     await mkdir(real, { recursive: true })
     symlinkSync(real, link)
     await writeWorkspaces([{ id: 'w1', name: 'link', path: link }])
-    activityLog.record(
-      {
-        id: 'e1',
-        startedAt: Date.now(),
-        durationMs: 1,
-        command: 'git status',
-        outcome: { type: 'exited', code: 0 },
-        output: '',
-        repeats: 1,
-      },
+    recordGitRun(
+      { args: ['status'], directory: real, startedAt: Date.now(), status: 0, timedOut: false, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), launchErrorMessage: '' },
       await activityKey(real),
     )
 
-    const entries = (await handlers.get('activity:entries')!({}, 'w1')) as unknown[]
+    const log = (await handlers.get('activity:log')!({}, 'w1')) as { path: string; text: string }
 
-    expect(entries).toHaveLength(1)
+    expect(log.path).toBe(activityLogPath(await activityKey(real)))
+    expect(log.text).toContain('$ git status\n')
   })
 
-  it('returns an empty list for an unknown workspace id', async () => {
-    const entries = (await handlers.get('activity:entries')!({}, 'does-not-exist')) as unknown[]
-    expect(entries).toEqual([])
+  it('returns null for an unknown workspace id', async () => {
+    expect(await handlers.get('activity:log')!({}, 'does-not-exist')).toBeNull()
   })
 })
 

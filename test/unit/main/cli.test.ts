@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { activityLog } from '../../../src/main/activityLog.ts'
+import { freshActivityLog, recordedRuns } from '../helpers/activity.ts'
 import { CLI_TIMEOUT_MS, MAX_CONCURRENT_CLI_RUNS, runCli } from '../../../src/main/cli.ts'
 import type { Spawn } from '../../../src/main/externalApps.ts'
 
@@ -53,7 +53,7 @@ async function settle(): Promise<void> {
 }
 
 beforeEach(() => {
-  activityLog.removeAll()
+  freshActivityLog()
 })
 
 afterEach(() => {
@@ -291,7 +291,7 @@ describe('the result it returns', () => {
     await vi.advanceTimersByTimeAsync(2_000)
 
     expect(await result).toEqual({ status: 0, stdout: '[]', stderr: '', timedOut: false })
-    expect(activityLog.entries(CWD)[0]!.outcome).toEqual({ type: 'exited', code: 0 })
+    expect((await recordedRuns(CWD))[0]!.outcome).toEqual({ type: 'exited', code: 0 })
     expect(child.kill).not.toHaveBeenCalled()
   })
 
@@ -309,7 +309,7 @@ describe('the result it returns', () => {
       stderr: '',
       timedOut: false,
     })
-    expect(activityLog.entries(CWD)[0]!.output).toContain('spawn EACCES')
+    expect((await recordedRuns(CWD))[0]!.output).toContain('spawn EACCES')
   })
 
   it('honours a caller’s own timeout', async () => {
@@ -355,7 +355,7 @@ describe('the result it returns', () => {
     children[0]!.emit('close', 0)
 
     expect((await result).status).toBe(0)
-    expect(activityLog.entries(CWD)).toHaveLength(1)
+    expect((await recordedRuns(CWD))).toHaveLength(1)
   })
 })
 
@@ -399,7 +399,7 @@ describe('what it records in the activity log', () => {
     children[0]!.emit('close', 0)
     await result
 
-    expect(activityLog.entries(CWD).map((e) => e.command)).toEqual([line])
+    expect((await recordedRuns(CWD)).map((e) => e.command)).toEqual([line])
   })
 
   // MUTATION: reusing `recordGitRun` would spell `git` in front of every `gh` call.
@@ -411,7 +411,7 @@ describe('what it records in the activity log', () => {
     children[0]!.emit('close', 0)
     await result
 
-    expect(activityLog.entries(CWD)[0]!.command).not.toContain('git')
+    expect((await recordedRuns(CWD))[0]!.command).not.toContain('git')
   })
 
   it('files the entry under attributedTo when the caller runs below the workspace root', async () => {
@@ -422,8 +422,8 @@ describe('what it records in the activity log', () => {
     children[0]!.emit('close', 0)
     await result
 
-    expect(activityLog.entries(CWD)).toHaveLength(1)
-    expect(activityLog.entries(`${CWD}/nested`)).toHaveLength(0)
+    expect((await recordedRuns(CWD))).toHaveLength(1)
+    expect((await recordedRuns(`${CWD}/nested`))).toHaveLength(0)
   })
 
   it('records a timeout as a timeout and a launch failure as a launch failure', async () => {
@@ -442,6 +442,6 @@ describe('what it records in the activity log', () => {
     await vi.advanceTimersByTimeAsync(0)
     await failed
 
-    expect(activityLog.entries(CWD).map((e) => e.outcome)).toEqual([{ type: 'launchFailed' }, { type: 'timedOut' }])
+    expect((await recordedRuns(CWD)).map((e) => e.outcome)).toEqual([{ type: 'launchFailed' }, { type: 'timedOut' }])
   })
 })

@@ -3,7 +3,8 @@ import { chmod, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { activityKey, activityLog } from '../../../src/main/activityLog.ts'
+import { activityKey } from '../../../src/main/activityLog.ts'
+import { freshActivityLog, recordedRuns } from '../helpers/activity.ts'
 import { attributedToOptions, DEFAULT_TIMEOUT_MS, gitFailureMessage, repositoryRoot, runGit } from '../../../src/main/git.ts'
 
 /**
@@ -188,12 +189,12 @@ describe('gitFailureMessage', () => {
 // actually reaches the log, filed under the right key.
 describe('runGit records into the Activity log', () => {
   beforeEach(() => {
-    activityLog.removeAll()
+    freshActivityLog()
   })
 
   it('records a real, successful launch under cwd, by default', async () => {
     await runGit(['status'], repo)
-    const [recorded] = activityLog.entries(await activityKey(repo))
+    const [recorded] = (await recordedRuns(await activityKey(repo)))
     expect(recorded?.command).toBe('git status')
     expect(recorded?.outcome).toEqual({ type: 'exited', code: 0 })
   })
@@ -201,20 +202,20 @@ describe('runGit records into the Activity log', () => {
   it('records a launch failure (nonexistent cwd) as launchFailed', async () => {
     const gone = join(bare, 'does-not-exist')
     await runGit(['status'], gone)
-    const [recorded] = activityLog.entries(await activityKey(gone))
+    const [recorded] = (await recordedRuns(await activityKey(gone)))
     expect(recorded?.outcome).toEqual({ type: 'launchFailed' })
   })
 
   it('records a timeout as timedOut', async () => {
     await runGit(STALL, repo, { timeoutMs: 1 })
-    const [recorded] = activityLog.entries(await activityKey(repo))
+    const [recorded] = (await recordedRuns(await activityKey(repo)))
     expect(recorded?.outcome).toEqual({ type: 'timedOut' })
   })
 
   it('files under `attributedTo` instead of `cwd` when given one', async () => {
     await runGit(['status'], repo, { attributedTo: '/somewhere/else' })
-    expect(activityLog.entries(await activityKey(repo))).toEqual([])
-    const [recorded] = activityLog.entries(await activityKey('/somewhere/else'))
+    expect((await recordedRuns(await activityKey(repo)))).toEqual([])
+    const [recorded] = (await recordedRuns(await activityKey('/somewhere/else')))
     expect(recorded?.command).toBe('git status')
   })
 })

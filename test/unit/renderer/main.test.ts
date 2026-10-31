@@ -228,7 +228,7 @@ function stubApi(ws: Workspace): StewardApi {
       restart: () => {},
     },
     activity: {
-      entries: () => Promise.resolve([]),
+      log: () => Promise.resolve(null),
       onRefresh: () => () => {},
     },
   }
