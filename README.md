@@ -2,8 +2,8 @@
 
 Steward is a command center for AI-assisted projects. Each project opens as a **workspace**: one
 window with the AI agent's terminal, a shell, a file browser and a code editor, all rooted at the
-project folder. Workspaces can also define their own actions and controls. macOS only, for personal
-use.
+project folder. Each workspace can have its own commands, with buttons and keyboard shortcuts.
+macOS only, for personal use.
 
 Built with Electron, TypeScript, [Monaco](https://microsoft.github.io/monaco-editor/) and
 [xterm.js](https://xtermjs.org).
@@ -82,8 +82,7 @@ Steward ▸ Settings….
 
 Each workspace runs the Claude command in its settings. If it names none, it runs the default from
 Steward ▸ Settings… (`claude` if unset). Set the default to a wrapper such as `sv claude` on a
-machine where your repositories are sandboxed. When a pane starts again, it resumes its last
-conversation.
+machine where your repositories are sandboxed.
 
 ## Remote workspaces (OrbStack VMs)
 

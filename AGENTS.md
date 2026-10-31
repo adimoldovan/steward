@@ -39,8 +39,11 @@ code — in that order.** Build and test tooling is not rationed.
   check of the batch shape the kernel really sends.
 - `npm run test:e2e` (Playwright, `test/e2e/`) launches the real app. **Run the full e2e suite after
   every task, and again before you call anything done**, then fix what it catches.
-- `npm run ci` runs everything. `githooks/pre-push` runs it before each push; each clone needs
-  `git config core.hooksPath githooks` once. Skip with `git push --no-verify` or `SKIP_CI=1`.
+- `npm run verify:pty` proves node-pty was rebuilt for Electron's ABI. `npm run verify:monaco` proves
+  Monaco works under the app's renderer sandbox and CSP. Run it after a Monaco or Electron upgrade.
+- `npm run ci` runs everything except `verify:monaco`. `githooks/pre-push` runs it before each
+  push; each clone needs `git config core.hooksPath githooks` once. Skip with
+  `git push --no-verify` or `SKIP_CI=1`.
 
 **Under an agent sandbox, set `STEWARD_E2E_NO_SANDBOX=1`** for e2e. Without it Chromium cannot start
 its own sandbox, and all specs fail waiting for a navigation. **CI must never set it**;
@@ -89,7 +92,7 @@ what it walks.
 
 - **`node-pty` needs a rebuild against Electron's ABI** on every Electron upgrade. `postinstall`
   does it, and it needs the Xcode command line tools.
-- **Monaco claims many key combinations.** The app's shortcuts (⌘1..9, the command palette) must win.
+- **Monaco claims many key combinations.** The app's shortcuts (⌘2, ⌘3, ⌘K) must win.
 - **A `<webview>` goes blank the moment anything above it is re-parented.** Never take apart a
   splitter around the file viewer; hide panes with `setEndCollapsed`. Only the file-tree toggle in
   `test/e2e/browser.spec.ts` catches this.
