@@ -86,10 +86,7 @@ rooted at the translated VM path, as `<prefix> sh -c 'cd <vm-path> && exec …'`
 `shared/remoteShell.ts` holds that rule. The shell pane does not use it: its fallback must stay the
 bare prefix, or `${SHELL}` would expand on the Mac.
 
-The owner-logo fetch is the one Mac-side network request for a remote workspace. `parse` in
-`shared/githubRemoteURL.ts` refuses any host that is not a plain hostname, so a hostile remote cannot
-redirect it, and it carries `referrerpolicy="no-referrer"`. The sidebar must never await that read:
-an untimed `stat` on a dead mount never settles (`configStoreGitRepoHang.test.ts`).
+The owner-logo fetch (below) also runs Mac-side for a remote workspace.
 
 ### The worktree symlink
 
@@ -103,8 +100,20 @@ so worktree creation probes for it and refuses with the commands. The probe is c
 
 - No app-wide default Claude command: a wrapper like `sv` lives on the Mac.
 - No auto-pull: it would run Mac-side git, with the Mac's credentials, against the VM's repo.
+- The branch menu's Fetch, Pull and Push run Mac-side git, for the same reason as auto-pull.
 - No plain worktrees: they depend on session pinning, which a prefixed command drops. `parseConfig`
   refuses both pairings (a remote plain worktree, and a plain worktree of a remote parent), because a
   hand-written `workspaces.json` can produce either and neither fails visibly. The second is worse:
   the child has no prefix, so it runs under the Mac's Claude and `gh` identities against the VM's
   project.
+
+## Owner logo
+
+Each top-level git workspace fetches `https://<host>/<owner>.png` from its `origin` remote, a host
+named by a `.git/config` the user may not have written. `parse` in `shared/githubRemoteURL.ts`
+refuses any host that is not a plain hostname, so a remote cannot smuggle in a `?`, `#` or `\` to
+redirect the request. The same guard protects `Open on GitHub`. The request carries
+`referrerpolicy="no-referrer"`.
+
+The sidebar must never await the read of the remote URL: it stats and runs `git` per workspace, and an untimed
+`stat` on a dead mount or a stopped VM never settles (`configStoreGitRepoHang.test.ts`).

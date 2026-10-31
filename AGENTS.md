@@ -10,8 +10,8 @@ The Swift app this replaced is tagged `steward-native-final`, on branch `steward
 comments that cite `Steward/…swift` paths resolve there.
 
 `docs/implementation-notes.md` explains the designs that span many files: the markdown preview's
-security limits, Claude session pinning, and remote workspaces. Read it before you change one of
-them, and update it when its behaviour changes.
+security limits, Claude session pinning, remote workspaces, and the owner logo. Read it before you
+change one of them, and update it when its behaviour changes.
 
 ## The shipped dependency budget: nine, and it stays nine
 
