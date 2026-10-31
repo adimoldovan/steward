@@ -35,6 +35,7 @@ import {
   type Workspace,
 } from '../shared/workspace.ts'
 import type { ExistingWorktreesResult } from '../shared/gitWorktree.ts'
+import { deleteActivityLog } from './activityLog.ts'
 import { mutateWorkspaces, readStartCommands, readWorkspaces, readWorktreesFolder, evictWorktreeState } from './configStore.ts'
 import { confirmPermanentWorktreeDelete } from './confirmRemoveWorkspace.ts'
 import { guardGate, type UnsavedDeps } from './quitGuard.ts'
@@ -375,6 +376,7 @@ export function registerWorktreeHandlers(
       sessions.evictWorkspace(id)
       sessions.forgetSeed(id)
     },
+    deleteActivityLog,
     evictPersistedState: (id) => {
       evictWorktreeState(id)
       // The renderer's own half of the eviction: the deleted worktree's buffers, its name and its

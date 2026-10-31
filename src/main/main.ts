@@ -22,6 +22,7 @@ import { showMessageBoxIn } from './dialog.ts'
 import { confirmUnsaved, QuitGuard, registerQuitHandlers, RendererRequests, unsavedIn } from './quitGuard.ts'
 import { watchBundles } from './devReload.ts'
 import { migrateUserData } from './migrateUserData.ts'
+import { pruneActivityLogs } from './activityLog.ts'
 
 // This file is bundled to CJS, where __dirname is native. esbuild.mjs defines only
 // `import.meta.url`, so the ESM spellings of this are not available to substitute.
@@ -125,6 +126,7 @@ registerQuitHandlers(app, quitGuard)
 protocol.registerSchemesAsPrivileged([{ scheme: MARKDOWN_SCHEME, privileges: { standard: true, secure: true } }])
 
 void app.whenReady().then(async () => {
+  void pruneActivityLogs()
   // A packaged app takes its icon from the bundle; an unpackaged one shows Electron's own, so the
   // Dock is told about `assets/icon.png` (`out/main` → `steward`).
   if (isDev) app.dock?.setIcon(join(here, '..', '..', 'assets', 'icon.png'))

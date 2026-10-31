@@ -116,6 +116,7 @@ interface Harness {
     selectedOnPullRequest: string[]
     evictedSessions: string[]
     evictedState: string[]
+    deletedLogs: string[]
     seededInput: { id: string; contents: string }[]
     ensured: { id: string; sessionID: string }[]
     seeded: { id: string; sessionID: string }[]
@@ -142,6 +143,8 @@ interface HarnessOptions {
   holdConfirm?: Promise<void>
   mostRecentSession?: string | null
   worktreesFolder?: string | null
+  /** Held open to stand for a `realpath` hung on a dead mount. */
+  holdDeleteLog?: Promise<void>
 }
 
 function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
@@ -160,6 +163,7 @@ function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
     selectedOnPullRequest: [],
     evictedSessions: [],
     evictedState: [],
+    deletedLogs: [],
     seededInput: [],
     ensured: [],
     seeded: [],
@@ -228,6 +232,10 @@ function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
     evictSession: (id) => {
       rec.evictedSessions.push(id)
       events.push('evictSession')
+    },
+    async deleteActivityLog(path) {
+      rec.deletedLogs.push(path)
+      await options.holdDeleteLog
     },
     evictPersistedState: (id) => {
       rec.evictedState.push(id)
@@ -1262,6 +1270,7 @@ describe('archiveWorktree', () => {
 
     expect((store.list[1] as Workspace).archivedAt).not.toBeNull()
     expect(rec.evictedSessions).toEqual(['wt'])
+    expect(rec.deletedLogs).toEqual([`${HOME}/wt`])
     expect(flows.confirmingDirtyArchive).toBeNull()
   })
 
@@ -1274,6 +1283,7 @@ describe('archiveWorktree', () => {
     expect(flows.confirmingDirtyArchive?.id).toBe('wt')
     expect((store.list[1] as Workspace).archivedAt).toBeNull()
     expect(rec.evictedSessions).toEqual([])
+    expect(rec.deletedLogs).toEqual([])
   })
 
   it('skips the dirty check for a plain worktree, which has no git worktree of its own', async () => {
@@ -1287,6 +1297,8 @@ describe('archiveWorktree', () => {
     expect((store.list[1] as Workspace).archivedAt).not.toBeNull()
     expect(flows.confirmingDirtyArchive).toBeNull()
     expect(rec.evictedSessions).toEqual(['p'])
+    // Its folder is shared, so the log is too.
+    expect(rec.deletedLogs).toEqual([])
   })
 
   it('keeps the persisted state and the Claude sidecar an archive is not meant to reclaim', async () => {
@@ -1300,6 +1312,16 @@ describe('archiveWorktree', () => {
     expect(rec.removedSpaces).toEqual([])
   })
 
+  it('does not wait for the log delete, which can hang on a dead mount', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo' })
+    const { flows, store, rec } = harness([repo, child], { git: { hasUncommitted: false }, holdDeleteLog: new Promise(() => {}) })
+
+    await flows.archiveWorktree(child)
+
+    expect((store.list[1] as Workspace).archivedAt).not.toBeNull()
+    expect(rec.deletedLogs).toEqual([`${HOME}/wt`])
+  })
+
   it('does not tear down a session for an archive that never landed', async () => {
     const child = workspace({ id: 'wt', parentID: 'repo' })
     const { flows, store, rec } = harness([repo, child])
@@ -1308,6 +1330,7 @@ describe('archiveWorktree', () => {
     await flows.archiveWorktree(child)
 
     expect(rec.evictedSessions).toEqual([])
+    expect(rec.deletedLogs).toEqual([])
   })
 })
 

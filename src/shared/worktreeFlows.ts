@@ -141,6 +141,8 @@ export interface WorktreeFlowDeps {
 
   /** The *full* session teardown, not a stop-only idle: an archived worktree has no row to reach its panes through. */
   evictSession(id: string): void
+  /** Delete the Activity log of a git worktree's own folder. Archive only, since a permanent delete always follows one. */
+  deleteActivityLog(path: string): Promise<void>
   /** Reclaim the persisted pane layout and open tabs — permanent delete only, never archive. */
   evictPersistedState(id: string): void
   /** Pre-type the prompt, unsubmitted, into the worktree's Claude pane. */
@@ -930,6 +932,8 @@ export class WorktreeFlows {
     const outcome = await this.deps.store.mutate((list) => archive(list, worktree.id, at))
     if (outcome !== 'written') return
     this.deps.evictSession(worktree.id)
+    // A plain worktree's folder, and so its log, is shared with its parent or a sibling.
+    if (isGitBackedWorktree(worktree)) void this.deps.deleteActivityLog(this.expanded(worktree))
   }
 
   private presentNextDirtyArchiveIfIdle(): void {

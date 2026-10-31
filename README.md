@@ -548,8 +548,9 @@ up to 4 KB of output.
 The output can hold file contents and issue text, so the folder is readable by its owner only. URL
 credentials are redacted before anything is written. A clean run with the same command and output as
 the last clean run of that command is not written again, so the file watcher's `git status` does not
-flood the log. A file past 2 MiB is cut back to its newest 1 MiB. Nothing deletes a file yet
-([#118](https://github.com/adimoldovan/steward/issues/118)).
+flood the log. A file past 2 MiB is cut back to its newest 1 MiB. Archiving a git worktree deletes its
+file, and each launch deletes every file unwritten for 30 days, which catches removed workspaces and
+moved folders. A plain worktree's file is shared with its folder, so only the 30 days remove it.
 
 ## Terminal mouse behavior
 

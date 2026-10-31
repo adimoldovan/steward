@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { appendFile, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { configDir } from './paths.ts'
 import { singleQuoted } from '../shared/shellQuoting.ts'
@@ -297,6 +297,51 @@ export async function readActivityLog(key: string): Promise<string> {
   } catch {
     return ''
   }
+}
+
+/**
+ * Deletes the log of `directory`, through the file's write chain so an append already queued for it
+ * cannot bring it back. A run still in flight can, with one entry; the launch prune takes that file. The directory must still exist, or its key cannot resolve to the one its
+ * entries were written under.
+ */
+export async function deleteActivityLog(directory: string): Promise<void> {
+  const key = await activityKey(directory)
+  lastClean.delete(key)
+  const path = activityLogPath(key)
+  enqueue(path, () => rm(path, { force: true }))
+  await chains.get(path)
+}
+
+/** A log unwritten for this long belongs to a folder no longer in use. */
+export const MAX_LOG_AGE_MS = 30 * 24 * 60 * 60 * 1000
+
+/** Deletes every log, and every temp file a failed trim left, last changed more than `MAX_LOG_AGE_MS` ago. */
+export async function pruneActivityLogs(now = Date.now()): Promise<void> {
+  const directory = activityDirectory()
+  let names: string[]
+  try {
+    names = await readdir(directory)
+  } catch {
+    return
+  }
+  await Promise.all(
+    names
+      .filter((name) => name.endsWith('.log') || name.endsWith('.tmp'))
+      .map(async (name) => {
+        const path = join(directory, name)
+        const prune = async (): Promise<void> => {
+          try {
+            if (now - (await stat(path)).mtimeMs > MAX_LOG_AGE_MS) await rm(path, { force: true })
+          } catch {
+            // Gone already, or unreadable: nothing to prune.
+          }
+        }
+        // A log is checked inside its write chain, so an entry appended at launch is not deleted with it.
+        if (!name.endsWith('.log')) return prune()
+        enqueue(path, prune)
+        await chains.get(path)
+      }),
+  )
 }
 
 /** Only for tests: forgets which clean runs were written. */

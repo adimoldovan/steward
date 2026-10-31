@@ -1,18 +1,21 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { rm, writeFile } from 'node:fs/promises'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   activityKey,
   activityLogPath,
+  deleteActivityLog,
   flushActivityLog,
+  MAX_LOG_AGE_MS,
   MAX_LOG_BYTES,
   MAX_OUTPUT_BYTES,
   readActivityLog,
   REDACTION_SLACK,
   recordCliRun,
   recordGitRun,
+  pruneActivityLogs,
   redact,
   resetActivityMemory,
   type GitRunRecord,
@@ -31,6 +34,10 @@ describe('cap values', () => {
 
   it('trims a log past 2 MiB', () => {
     expect(MAX_LOG_BYTES).toBe(2 * 1024 * 1024)
+  })
+
+  it('prunes a log unwritten for 30 days', () => {
+    expect(MAX_LOG_AGE_MS).toBe(30 * 24 * 60 * 60 * 1000)
   })
 })
 
@@ -406,5 +413,119 @@ describe('the log file', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe('removing logs', () => {
+  let configRoot: string
+  const previousConfigDir = process.env.STEWARD_CONFIG_DIR
+  const now = new Date(2026, 5, 1).getTime()
+  const day = 24 * 60 * 60 * 1000
+
+  beforeEach(() => {
+    configRoot = mkdtempSync(join(tmpdir(), 'steward-activity-prune-'))
+    process.env.STEWARD_CONFIG_DIR = configRoot
+    resetActivityMemory()
+  })
+
+  afterEach(async () => {
+    await flushActivityLog()
+    if (previousConfigDir === undefined) delete process.env.STEWARD_CONFIG_DIR
+    else process.env.STEWARD_CONFIG_DIR = previousConfigDir
+    await rm(configRoot, { recursive: true, force: true })
+  })
+
+  async function fileAged(name: string, ageMs: number): Promise<string> {
+    const path = join(configRoot, 'activity', name)
+    mkdirSync(join(configRoot, 'activity'), { recursive: true })
+    writeFileSync(path, 'x')
+    const at = new Date(now - ageMs)
+    await utimes(path, at, at)
+    return path
+  }
+
+  it('deletes a workspace log, with a write still queued for it', async () => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), 'steward-activity-gone-')))
+    try {
+      // Resolved once first, so the delete reaches its `rm` with no I/O wait for the append to finish in.
+      const key = await activityKey(directory)
+      const record = (args: string[]): GitRunRecord => ({
+        args,
+        directory,
+        startedAt: now,
+        status: 0,
+        timedOut: false,
+        stdout: Buffer.from('clean'),
+        stderr: Buffer.alloc(0),
+        launchErrorMessage: '',
+      })
+      recordGitRun(record(['status']), key)
+      await flushActivityLog()
+      expect(existsSync(activityLogPath(key))).toBe(true)
+
+      recordGitRun(record(['fetch']), key)
+      await deleteActivityLog(directory)
+      await flushActivityLog()
+      expect(existsSync(activityLogPath(key))).toBe(false)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('is no error when the log does not exist', async () => {
+    await expect(deleteActivityLog('/work/never')).resolves.toBeUndefined()
+  })
+
+  it('prunes logs and trim leftovers older than 30 days, and keeps the rest', async () => {
+    const oldLog = await fileAged('old-1.log', 31 * day)
+    const oldTemp = await fileAged('old-1.log.1.abc.tmp', 31 * day)
+    const freshLog = await fileAged('fresh-2.log', 29 * day)
+    const freshTemp = await fileAged('fresh-2.log.1.abc.tmp', 29 * day)
+    const other = await fileAged('notes.txt', 90 * day)
+
+    await pruneActivityLogs(now)
+
+    expect(existsSync(oldLog)).toBe(false)
+    expect(existsSync(oldTemp)).toBe(false)
+    expect(existsSync(freshLog)).toBe(true)
+    expect(existsSync(freshTemp)).toBe(true)
+    expect(existsSync(other)).toBe(true)
+  })
+
+  it('keeps an old log that gets an entry while the prune runs', async () => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), 'steward-activity-busy-')))
+    try {
+      const key = await activityKey(directory)
+      const path = activityLogPath(key)
+      mkdirSync(join(configRoot, 'activity'), { recursive: true })
+      writeFileSync(path, 'old entry\n')
+      const old = new Date(Date.now() - 31 * day)
+      await utimes(path, old, old)
+
+      const pruned = pruneActivityLogs(Date.now())
+      recordGitRun(
+        {
+          args: ['status'],
+          directory,
+          startedAt: Date.now(),
+          status: 0,
+          timedOut: false,
+          stdout: Buffer.from('fresh'),
+          stderr: Buffer.alloc(0),
+          launchErrorMessage: '',
+        },
+        key,
+      )
+      await pruned
+      await flushActivityLog()
+
+      expect(await readActivityLog(key)).toContain('$ git status\nfresh\n')
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('is no error when the activity folder does not exist', async () => {
+    await expect(pruneActivityLogs(now)).resolves.toBeUndefined()
   })
 })
