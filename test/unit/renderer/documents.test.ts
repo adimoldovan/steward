@@ -53,10 +53,13 @@ class FakeBuffer implements DocumentBuffer {
 }
 
 const buffers = new Map<string, FakeBuffer>()
+/** Every buffer built, in order — `buffers` keeps only the last one per path. */
+const createdBuffers: string[] = []
 
 function fakeBufferFor(path: string, text: string): DocumentBuffer {
   const buffer = new FakeBuffer(text)
   buffers.set(path, buffer)
+  createdBuffers.push(path)
   return buffer
 }
 
@@ -270,6 +273,7 @@ function stubApi(overrides: Partial<StewardXApi['files']> = {}): StewardXApi {
 
 beforeEach(() => {
   buffers.clear()
+  createdBuffers.length = 0
   disk = new FakeDisk(new Map([['/root/a.txt', { kind: 'text', text: 'one\ntwo' }]]))
   vi.stubGlobal('stewardx', stubApi())
 })
@@ -666,6 +670,78 @@ describe('external reload', () => {
 
     expect(store.get('/root/a.txt')?.text).toBe('one\ntwo')
     expect(store.get('/root/a.txt')?.state.kind).toBe('text')
+    store.dispose()
+  })
+
+  // A read that lands mid-write can cut a multi-byte character in half and see invalid UTF-8.
+  // An SVG is drawn when it reads as not text, but it is text, so it is not one of the previews kept.
+  it.each(['opf', 'svg'])('opens the editor once a .%s first read as not text changes to text', async (extension) => {
+    disk.setContents('/root/a.txt', { kind: 'nonText', extension })
+    const store = await loaded()
+    expect(store.get('/root/a.txt')?.state.kind).toBe('nonText')
+
+    disk.set('/root/a.txt', '<package/>')
+    store.reconcile({ paths: ['/root/a.txt'], treeChanged: false, statusChanged: true, refsChanged: false })
+    await tick()
+
+    expect(store.get('/root/a.txt')?.state.kind).toBe('text')
+    expect(store.get('/root/a.txt')?.text).toBe('<package/>')
+    expect(store.isDirty('/root/a.txt')).toBe(false)
+    store.dispose()
+  })
+
+  it('leaves a non-text document as it is when the re-read is still not text', async () => {
+    disk.setContents('/root/a.txt', { kind: 'nonText', extension: 'txt' })
+    const store = await loaded()
+    const changed: string[] = []
+    store.onChange((document) => changed.push(document.path))
+
+    store.reconcile({ paths: ['/root/a.txt'], treeChanged: false, statusChanged: true, refsChanged: false })
+    await tick()
+
+    expect(disk.reads).toEqual(['/root/a.txt', '/root/a.txt'])
+    expect(store.get('/root/a.txt')?.state.kind).toBe('nonText')
+    expect(changed).toEqual([])
+    store.dispose()
+  })
+
+  // A rewrite caught part-way: an empty file, or a preview's leading bytes, which decode as text.
+  it.each([
+    { first: { kind: 'nonText', extension: 'bin' }, partial: '' },
+    { first: { kind: 'nonText', extension: 'png' }, partial: 'GIF89a' },
+    { first: { kind: 'nonText', extension: 'pdf' }, partial: '%PDF-1.7' },
+    { first: { kind: 'tooLarge', byteCount: 99_000_000 }, partial: '{"head": "of a large file"' },
+  ] as const)('keeps a $first.kind tab off the editor when a rewrite is read part-way, as $partial', async ({ first, partial }) => {
+    disk.setContents('/root/a.txt', first)
+    const store = await loaded()
+
+    disk.set('/root/a.txt', partial)
+    store.reconcile({ paths: ['/root/a.txt'], treeChanged: false, statusChanged: true, refsChanged: false })
+    await tick()
+
+    expect(store.get('/root/a.txt')?.state.kind).toBe(first.kind)
+    expect(buffers.has('/root/a.txt')).toBe(false)
+    store.dispose()
+  })
+
+  it('builds one buffer when two re-reads of a non-text document overlap, and none once it is forgotten', async () => {
+    disk.setContents('/root/a.txt', { kind: 'nonText', extension: 'txt' })
+    disk.setContents('/root/b.txt', { kind: 'nonText', extension: 'txt' })
+    const store = await loaded()
+    store.open('/root/b.txt')
+    await tick()
+    disk.set('/root/a.txt', 'a')
+    disk.set('/root/b.txt', 'b')
+    disk.holdReads = true
+    store.reconcile({ paths: ['/root'], treeChanged: true, statusChanged: true, refsChanged: false })
+    store.reconcile({ paths: ['/root'], treeChanged: true, statusChanged: true, refsChanged: false })
+    await tick()
+    store.forget('/root/b.txt')
+    disk.releaseReads()
+    await tick()
+
+    expect(createdBuffers).toEqual(['/root/a.txt'])
+    expect(store.get('/root/a.txt')?.text).toBe('a')
     store.dispose()
   })
 

@@ -1,5 +1,6 @@
 import type * as monaco from 'monaco-editor/editor/editor.api.js'
 import { isWithin } from '../shared/filePath.ts'
+import { imageTypeFor } from '../shared/fileTree.ts'
 import type { FileContents, WatchSignal, WriteResult } from '../shared/fileSystem.ts'
 
 /**
@@ -34,6 +35,14 @@ export type DocumentState =
   | { readonly kind: 'tooLarge'; readonly byteCount: number }
   | { readonly kind: 'denied' }
   | { readonly kind: 'closed' }
+
+/**
+ * The binary files the viewer draws itself rather than leaving on "Open Externally". An SVG is
+ * drawn too, but it is text, so it is re-read like any other text file.
+ */
+function isDrawnBinary(extension: string): boolean {
+  return extension === 'pdf' || (extension !== 'svg' && imageTypeFor(extension) !== null)
+}
 
 function stateFor(contents: FileContents): DocumentState {
   switch (contents.kind) {
@@ -100,7 +109,7 @@ export class FileDocument {
     return this.currentState.kind === 'text' && this.text !== this.savedText
   }
 
-  /** The first read's result. Called once, by the store. */
+  /** The first read that found text, or the first read's result. Never called once a buffer exists. */
   applyLoad(contents: FileContents): void {
     this.currentState = stateFor(contents)
     if (contents.kind === 'text') {
@@ -282,11 +291,21 @@ export class DocumentStore {
   }
 
   private async reload(document: FileDocument): Promise<void> {
+    // A first read that landed mid-write can see half a multi-byte character, so a tab that read as
+    // not text is read again on every change rather than left on "Open Externally" until reopened.
+    // Not an image or a PDF, whose part-written leading bytes can decode as text. Not `tooLarge`
+    // either: a part-written large file reads as text too, and once an editor it never goes back.
+    const unloaded = document.state.kind === 'nonText' && !isDrawnBinary(document.state.extension)
     // A dirty document is never reloaded: it is not even read.
-    if (document.state.kind !== 'text' || document.isDirty) return
+    if (!unloaded && (document.state.kind !== 'text' || document.isDirty)) return
     const generation = this.bump(document.path)
     const contents = await this.read(document.path)
     if (!this.isCurrent(document, generation)) return
+    if (unloaded) {
+      // An empty read is a truncating writer caught mid-write, and would leave a binary as an editor.
+      if (contents.kind === 'text' && contents.text !== '') document.applyLoad(contents)
+      return
+    }
     // Deleted, or no longer readable as text: the buffer is kept rather than blanked.
     if (contents.kind !== 'text') return
     // An edit can land while the read is in flight.
