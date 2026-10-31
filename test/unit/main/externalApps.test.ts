@@ -44,6 +44,23 @@ describe('failureMessage', () => {
     )
   })
 
+  it('strips the escape sequences a .zshrc writes into stderr', () => {
+    const stderr = '\x1b]1337;CurrentDir=/Users/user\x07\x1b[31mzsh: command not found: code\x1b[0m\n'
+    expect(failureMessage('open VS Code', stderr, 1)).toBe("Couldn't open VS Code: zsh: command not found: code")
+  })
+
+  it('falls back to the exit code for stderr that holds nothing but escapes', () => {
+    expect(failureMessage('open VS Code', '\x1b]1337;ShellIntegrationVersion=13\x07', 1)).toBe(
+      "Couldn't open VS Code: exit code 1",
+    )
+  })
+
+  // MUTATION: trimming before the strip leaves the space between the colour codes, so this reports
+  // an empty detail instead of falling back to the exit code.
+  it('strips before it trims, so whitespace inside escapes still counts as empty', () => {
+    expect(failureMessage('open VS Code', '\x1b[31m \x1b[0m\n', 1)).toBe("Couldn't open VS Code: exit code 1")
+  })
+
   // MUTATION: trimming after the empty check (or not trimming at all) leaves this string
   // detected as non-empty and reported verbatim instead of falling back to the exit code.
   it('falls back to the exit code for whitespace-only stderr', () => {

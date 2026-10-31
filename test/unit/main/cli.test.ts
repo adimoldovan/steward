@@ -52,6 +52,10 @@ async function settle(): Promise<void> {
   await new Promise((resolve) => setImmediate(resolve))
 }
 
+/** The shape iTerm2's shell integration wrote ahead of a probe's answer on a real Mac. */
+const ITERM2_PREFIX =
+  '\x1b]1337;RemoteHost=user@host.local\x07\x1b]1337;CurrentDir=/Users/user\x07\x1b]1337;ShellIntegrationVersion=13;shell=zsh\x07'
+
 beforeEach(() => {
   freshActivityLog()
 })
@@ -134,6 +138,38 @@ describe('the result it returns', () => {
     child.emit('close', 3)
 
     expect(await result).toEqual({ status: 3, stdout: '[{"number":1}]', stderr: 'a warning\n', timedOut: false })
+  })
+
+  it('strips the escape sequences a .zshrc shell integration writes before the answer', async () => {
+    const { spawn, children } = fakeSpawn()
+
+    const result = runCli('gh pr list', CWD, { spawn })
+    await settle()
+    const child = children[0]!
+    child.stdout.emit('data', Buffer.from(ITERM2_PREFIX + '[{"number":1}]'))
+    child.stderr.emit('data', Buffer.from('\x1b[31ma warning\x1b[0m\n'))
+    child.emit('close', 0)
+
+    expect(await result).toEqual({ status: 0, stdout: '[{"number":1}]', stderr: 'a warning\n', timedOut: false })
+    expect((await recordedRuns(CWD))[0]!.output).toContain('\x1b]1337;')
+  })
+
+  it.each([
+    ['an OSC ended by ESC \\', '\x1b]133;A\x1b\\READY\n', 'READY\n'],
+    ['a two-byte escape after a CSI', '\x1b[?1h\x1b=READY\n', 'READY\n'],
+    ['a tmux passthrough DCS', '\x1bPtmux;\x1b\x1b]1337;X=1\x07\x1b\\READY\n', 'READY\n'],
+    ['a DCS at its 1024-unit cap', `\x1bP${'a'.repeat(1024)}\x1b\\READY\n`, 'READY\n'],
+    ['only the introducer of a DCS past its cap', `\x1bP${'a'.repeat(1025)}\x1b\\READY\n`, `${'a'.repeat(1025)}READY\n`],
+    ['an unterminated OSC, without eating the lines after it', '\x1b]1337;X=1\nREADY\n\x07tail', '1337;X=1\nREADY\n\x07tail'],
+  ])('strips %s', async (_name, raw, clean) => {
+    const { spawn, children } = fakeSpawn()
+
+    const result = runCli('gh pr list', CWD, { spawn })
+    await settle()
+    children[0]!.stdout.emit('data', Buffer.from(raw))
+    children[0]!.emit('close', 0)
+
+    expect((await result).stdout).toBe(clean)
   })
 
   // MUTATION: reading one stream to completion before the other deadlocks a command that floods

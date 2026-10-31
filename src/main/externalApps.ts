@@ -1,5 +1,6 @@
 import { spawn as nodeSpawn } from 'node:child_process'
 import { singleQuoted } from '../shared/shellQuoting.ts'
+import { stripTerminalEscapes } from './cli.ts'
 
 /**
  * The "jump out to another app" bridges (the Swift app's `ExternalApps.swift`), ported onto the sidebar
@@ -26,9 +27,12 @@ export function itermCommand(directory: string): LaunchCommand {
   return { file: '/usr/bin/open', args: ['-a', 'iTerm', directory] }
 }
 
-/** Straight ASCII apostrophe — `ExternalApps.swift`'s own spelling, not `FileOperations.swift`'s typographic one. */
+/**
+ * Straight ASCII apostrophe — `ExternalApps.swift`'s own spelling, not `FileOperations.swift`'s
+ * typographic one. Escapes are stripped because a `-l -i` shell's `.zshrc` can colour its errors.
+ */
 export function failureMessage(action: string, stderr: string, exitCode: number): string {
-  const trimmed = stderr.trim()
+  const trimmed = stripTerminalEscapes(stderr).trim()
   const detail = trimmed === '' ? `exit code ${exitCode}` : trimmed
   return `Couldn't ${action}: ${detail}`
 }

@@ -109,6 +109,25 @@ function loginShell(): string {
   return process.env.SHELL ?? '/bin/zsh'
 }
 
+/**
+ * `-i` sources `.zshrc`, and a terminal's shell integration there (iTerm2's `ESC ]1337;…BEL`) writes
+ * escape sequences to stdout even into a pipe, with no newline after them. They would prefix the
+ * first line of every answer, so a JSON parse or an exact-line match fails. Only the caller's copy is
+ * stripped; the activity log keeps the raw bytes.
+ *
+ * In order: OSC, CSI, DCS (tmux passthrough doubles each ESC inside it), then any other two-byte
+ * escape such as `ESC =`. OSC and DCS bodies stop at a newline, so an unterminated one can't eat
+ * the lines after it. The DCS body is capped because an ESC ESC pair can open a new DCS at its
+ * second ESC, and an uncapped body made that rescan quadratic; a longer DCS is not stripped whole
+ * and leaves its body behind. An 8-bit C1 introducer decodes to U+FFFD and is not caught.
+ */
+const TERMINAL_ESCAPE =
+  /\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1bP(?:[^\x1b\n]|\x1b\x1b){0,1024}\x1b\\|\x1b[ -/]*[0-~]/g
+
+export function stripTerminalEscapes(text: string): string {
+  return text.includes('\x1b') ? text.replace(TERMINAL_ESCAPE, '') : text
+}
+
 /** The app-wide limiter. Module-scoped so no caller can opt out of the cap by forgetting to pass one. */
 const limiter = new Semaphore(MAX_CONCURRENT_CLI_RUNS)
 
@@ -174,7 +193,7 @@ function spawnLoginShell(
         try {
           recordCliRun({ commandLine, directory, startedAt, status, timedOut: ranTimedOut, stdout, stderr, launchErrorMessage }, key)
         } finally {
-          resolve({ status, stdout: stdout.toString('utf8'), stderr: stderr.toString('utf8'), timedOut: ranTimedOut })
+          resolve({ status, stdout: stripTerminalEscapes(stdout.toString('utf8')), stderr: stripTerminalEscapes(stderr.toString('utf8')), timedOut: ranTimedOut })
         }
       }
       void keyPromise.then(finish, () => finish(directory))
