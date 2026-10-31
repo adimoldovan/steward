@@ -258,7 +258,8 @@ export function ciStatusOf(counts: CheckCounts): WorktreeCIStatus | null {
   return counts.running > 0 ? 'running' : 'passed'
 }
 
-/** The row's dot. Over `countChecks`, so the dot and the hover sheet's tally cannot disagree. */
+/** The row's CI status, shown as the tint on its PR icon ("the dot" in the comments here). Over
+ *  `countChecks`, so the tint and the hover sheet's tally cannot disagree. */
 export function reduceCIStatus(checks: readonly CIStatusCheck[]): WorktreeCIStatus | null {
   return ciStatusOf(countChecks(checks))
 }

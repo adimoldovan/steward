@@ -46,7 +46,7 @@
   --danger-border: #cc4444;
   --warning: #e5c07b;
 
-  /* Status hues: the file icons, the CI dots, the PR badges and the diff badges. */
+  /* Status hues: the file icons, the PR icon's CI tint, the PR badges and the diff badges. */
   --hue-red: #dc6b6b;
   --hue-blue: #61afef;
   --hue-yellow: #e5c07b;

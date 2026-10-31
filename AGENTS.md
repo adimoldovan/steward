@@ -178,7 +178,7 @@ rule's advice would write a bug.
   preview's frame — read the same tokens back through `themeValue`. `cssBundle.test.ts` enforces the
   colour rule in both directions: a `var()` on a token nothing defines, and a literal colour in any
   stylesheet but that one. The rest is convention, and the one standing exception is a glyph size on
-  an icon — a CI dot or a resize grip is sized to the box it sits in, not to the type scale.
+  an icon — a resize grip is sized to the box it sits in, not to the type scale.
 - **All config lives in `~/.config/steward/`, or `STEWARDX_CONFIG_DIR`.** One directory, one
   `workspaces.json`. There is no second copy and no import step.
 - The Claude hook env var is `STEWARDX_SPACE_ID`, never `STEWARD_SPACE_ID`.

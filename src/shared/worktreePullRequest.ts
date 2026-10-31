@@ -212,7 +212,7 @@ export const PULL_REQUEST_STATE_LABEL: Readonly<Record<WorktreePullRequestState,
   CLOSED: 'Closed',
 }
 
-/** The badge a settled PR shows in place of the CI dot. An open PR has none. */
+/** The badge a settled PR shows in place of the CI tint on its icon. An open PR has none. */
 export function pullRequestBadgeLabel(state: WorktreePullRequestState): string | null {
   return state === 'OPEN' ? null : PULL_REQUEST_STATE_LABEL[state]
 }

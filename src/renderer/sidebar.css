@@ -339,6 +339,24 @@
   /* The workspace text edge: 10px of padding, the 22px box, and the row's 8px gap. A worktree's own
      text lines up under its parent's name rather than under its parent's logo. */
   padding-left: 40px;
+  position: relative;
+}
+
+/* Inset at both ends and faded, so it groups the rows without reading as a rule. It sits in the
+   gap between rows, above the row's box, so it never draws over a hover or selection fill. */
+.sidebar-row--worktree + .sidebar-row--worktree::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 40px;
+  right: 24px;
+  height: 1px;
+  background: var(--border);
+  opacity: 0.5;
+}
+
+.app-layout--sidebar-collapsed .sidebar-row--worktree + .sidebar-row--worktree::before {
+  content: none;
 }
 
 .sidebar-row__text {
@@ -477,20 +495,15 @@
   color: var(--hue-red);
 }
 
-.sidebar-ci-dot {
-  flex: none;
-  font-size: 8px;
-}
-
-.sidebar-ci-dot--passed {
+.sidebar-row__icon.sidebar-ci-icon--passed {
   color: var(--hue-green);
 }
 
-.sidebar-ci-dot--running {
+.sidebar-row__icon.sidebar-ci-icon--running {
   color: var(--hue-yellow);
 }
 
-.sidebar-ci-dot--failed {
+.sidebar-row__icon.sidebar-ci-icon--failed {
   color: var(--hue-red);
 }
 

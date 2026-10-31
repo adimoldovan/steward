@@ -4,7 +4,7 @@ import type { SidebarItem } from '../../../src/shared/sidebarItems.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { WorktreePullRequest } from '../../../src/shared/worktreePullRequest.ts'
 
-const NO_PR = { pullRequest: null, ciStatus: null, viewerLogin: null, approval: null, rechecking: false } as const
+const NO_PR = { pullRequest: null, ciStatus: null, approval: null, rechecking: false } as const
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
@@ -504,7 +504,6 @@ describe('worktreeRow — the pull request', () => {
       onContextMenu: vi.fn(),
       autoPullStatus: null,
       pullRequest: pullRequest(),
-      viewerLogin: 'me',
       ...options,
     }).el
   }
@@ -532,18 +531,24 @@ describe('worktreeRow — the pull request', () => {
     ['passed', 'CI passed'],
     ['running', 'CI running'],
     ['failed', 'CI failed'],
-  ] as const)('shows the %s dot on an open PR, labelled %s', (ciStatus, label) => {
-    const dot = row({ ciStatus }).querySelector('.sidebar-row__pr .sidebar-ci-dot')
-    expect(dot?.classList.contains(`sidebar-ci-dot--${ciStatus}`)).toBe(true)
-    expect(dot?.classList.contains('codicon')).toBe(true)
-    expect(dot?.getAttribute('title')).toBe(label)
-    expect(dot?.getAttribute('aria-label')).toBe(label)
-    expect(row({ ciStatus }).querySelector('.sidebar-pr-badge')).toBeNull()
+  ] as const)('tints the PR icon %s on an open PR, labelled %s', (ciStatus, label) => {
+    const el = row({ ciStatus })
+    const icon = el.querySelector('.sidebar-row__main .codicon-git-pull-request')
+    expect(icon?.classList.contains(`sidebar-ci-icon--${ciStatus}`)).toBe(true)
+    expect(icon?.getAttribute('title')).toBe(label)
+    expect(icon?.getAttribute('aria-label')).toBe(label)
+    expect(el.querySelector('.codicon-git-branch')).toBeNull()
+    expect(el.querySelector('.sidebar-pr-badge')).toBeNull()
   })
 
-  it('shows nothing ahead of the number on an open PR with no CI status', () => {
+  it('shows an untinted PR icon and nothing ahead of the number on an open PR with no CI status', () => {
     const el = row({ ciStatus: null })
-    expect(el.querySelector('.sidebar-ci-dot')).toBeNull()
+    const icon = el.querySelector('.codicon-git-pull-request')
+    expect(icon).not.toBeNull()
+    expect([...icon!.classList].some((c) => c.startsWith('sidebar-ci-icon--'))).toBe(false)
+    expect(icon!.hasAttribute('title')).toBe(false)
+    expect(icon!.hasAttribute('aria-label')).toBe(false)
+    expect(el.querySelector('.sidebar-row__pr .codicon')).toBeNull()
     expect(el.querySelector('.sidebar-pr-badge')).toBeNull()
   })
 
@@ -557,10 +562,11 @@ describe('worktreeRow — the pull request', () => {
     expect(badge?.hasAttribute('title')).toBe(false)
   })
 
-  it('shows the badge and not the dot when both are present', () => {
+  it('shows the badge and leaves the PR icon untinted when both are present', () => {
     const el = row({ pullRequest: pullRequest({ state: 'MERGED' }), ciStatus: 'failed' })
     expect(el.querySelector('.sidebar-pr-badge')?.textContent).toBe('Merged')
-    expect(el.querySelector('.sidebar-ci-dot')).toBeNull()
+    expect(el.querySelector('.codicon-git-pull-request')).not.toBeNull()
+    expect(el.querySelector('.sidebar-ci-icon--failed')).toBeNull()
   })
 
   it('puts the author beside the directory caption, with its tooltip and label', () => {
@@ -578,16 +584,9 @@ describe('worktreeRow — the pull request', () => {
     expect(el.querySelector('.sidebar-caption-separator')).toBeNull()
   })
 
-  it('drops my own author, case-insensitively', () => {
-    const el = row({ branch: 'renamed-branch', pullRequest: pullRequest({ author: { login: 'ME' } }) })
-    expect(el.querySelector('.sidebar-pr-author')).toBeNull()
-    expect(el.querySelector('.sidebar-row__secondary')?.textContent).toBe('fix-thing')
-  })
-
-  it('withholds the author while the viewer login is unknown', () => {
-    const el = row({ branch: 'fix-thing', viewerLogin: null })
-    expect(el.querySelector('.sidebar-pr-author')).toBeNull()
-    expect(el.querySelector('.sidebar-row__secondary')).toBeNull()
+  it('shows my own login as the author too', () => {
+    const el = row({ branch: 'renamed-branch', pullRequest: pullRequest({ author: { login: 'me' } }) })
+    expect(el.querySelector('.sidebar-row__secondary')?.textContent).toBe('fix-thing · me')
   })
 
   it('shows a ghost author as no author', () => {

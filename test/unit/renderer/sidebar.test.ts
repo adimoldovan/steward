@@ -2444,7 +2444,7 @@ describe('the dirty-archive confirmation', () => {
 })
 
 /**
- * The PR line, the dot, the caption author, the approval glyph and the recheck spinner all come from
+ * The PR line, the PR icon's CI tint, the caption author, the approval glyph and the recheck spinner all come from
  * pushed maps. The reconcile reuses a row whose key is unchanged, so each input the row reads has to
  * be in `rowKey`: a push that changes only that input must re-render the row.
  */
@@ -2508,16 +2508,13 @@ describe('the worktree row pull request', () => {
     const sidebar = await open()
     push(ciPollHandlers, { a1: poll({ ciStatus: 'running' }) })
     push(ciPollHandlers, { a1: poll({ ciStatus: 'failed' }) })
-    expect(worktreeRowEl(sidebar).querySelector('.sidebar-ci-dot--failed')).not.toBeNull()
+    expect(worktreeRowEl(sidebar).querySelector('.sidebar-ci-icon--failed')).not.toBeNull()
     sidebar.dispose()
   })
 
-  it('withholds the author until the login lands after the poll, then shows it', async () => {
+  it('shows the author before the login lands', async () => {
     const sidebar = await open()
     push(ciPollHandlers, { a1: poll() })
-    expect(worktreeRowEl(sidebar).querySelector('.sidebar-pr-author')).toBeNull()
-
-    push(viewerLoginHandlers, ME)
     expect(worktreeRowEl(sidebar).querySelector('.sidebar-pr-author')?.textContent).toBe('alice')
     sidebar.dispose()
   })

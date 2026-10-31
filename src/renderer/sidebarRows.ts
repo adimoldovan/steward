@@ -266,8 +266,6 @@ export interface WorktreeRowOptions {
   pullRequest: WorktreePullRequest | null
   /** Only ever from the poll. The badge wins over it. */
   ciStatus: WorktreeCIStatus | null
-  /** `null` while the login for this worktree's host is unknown: the author is withheld until then. */
-  viewerLogin: string | null
   approval: PullRequestApproval | null
   /** Check PR State is running for this worktree. */
   rechecking: boolean
@@ -286,18 +284,27 @@ const APPROVAL_LABEL: Readonly<Record<PullRequestApproval, string>> = {
   ofViewersPullRequest: 'Your pull request is approved',
 }
 
-/** Badge XOR dot: a settled PR's badge is the terminal fact about it. */
-function pullRequestIndicator(pullRequest: WorktreePullRequest, ciStatus: WorktreeCIStatus | null): HTMLElement | null {
+function pullRequestBadge(pullRequest: WorktreePullRequest): HTMLElement | null {
   const badge = pullRequestBadgeLabel(pullRequest.state)
-  if (badge !== null) {
-    return h('span', { class: `sidebar-pr-badge sidebar-pr-badge--${pullRequest.state.toLowerCase()}` }, badge)
-  }
-  if (ciStatus === null) return null
+  if (badge === null) return null
+  return h('span', { class: `sidebar-pr-badge sidebar-pr-badge--${pullRequest.state.toLowerCase()}` }, badge)
+}
+
+/** The branch icon, or the PR icon tinted by CI. Badge XOR tint: a settled PR's badge is the terminal fact about it. */
+function worktreeIcon(
+  plainWorktree: boolean | undefined,
+  pullRequest: WorktreePullRequest | null,
+  ciStatus: WorktreeCIStatus | null,
+): HTMLElement {
+  if (plainWorktree) return h('i', { class: 'codicon codicon-files sidebar-row__icon' })
+  if (pullRequest === null) return h('i', { class: 'codicon codicon-git-branch sidebar-row__icon' })
+  const status = pullRequestBadgeLabel(pullRequest.state) === null ? ciStatus : null
+  if (status === null) return h('i', { class: 'codicon codicon-git-pull-request sidebar-row__icon' })
   return h('i', {
-    class: `codicon codicon-circle-filled sidebar-ci-dot sidebar-ci-dot--${ciStatus}`,
+    class: `codicon codicon-git-pull-request sidebar-row__icon sidebar-ci-icon--${status}`,
     role: 'img',
-    title: CI_LABEL[ciStatus],
-    'aria-label': CI_LABEL[ciStatus],
+    title: CI_LABEL[status],
+    'aria-label': CI_LABEL[status],
   })
 }
 
@@ -315,7 +322,6 @@ export function worktreeRow(
   item: Extract<SidebarItem, { kind: 'worktree' }>,
   options: WorktreeRowOptions,
 ): View {
-  const icon = item.workspace.plainWorktree ? 'files' : 'git-branch'
   const pr = options.pullRequest
   const labels = worktreeLabels({
     branch: options.branch,
@@ -324,7 +330,6 @@ export function worktreeRow(
     pullRequestNumber: pr?.number ?? null,
     pullRequestTitle: pr?.title ?? null,
     pullRequestAuthor: pr?.author?.login ?? null,
-    viewerLogin: options.viewerLogin,
   })
   const pullRequestLine =
     pr === null
@@ -332,7 +337,7 @@ export function worktreeRow(
       : h(
           'div',
           { class: 'sidebar-row__pr' },
-          pullRequestIndicator(pr, options.ciStatus),
+          pullRequestBadge(pr),
           h('span', { class: `sidebar-pr-number name-${options.style}` }, labels.pullRequest),
           labels.pullRequestTitle !== null ? h('span', { class: 'sidebar-pr-title' }, labels.pullRequestTitle) : null,
         )
@@ -375,7 +380,7 @@ export function worktreeRow(
     h(
       'div',
       { class: 'sidebar-row__main' },
-      h('i', { class: `codicon codicon-${icon} sidebar-row__icon` }),
+      worktreeIcon(item.workspace.plainWorktree, pr, options.ciStatus),
       h('span', { class: `sidebar-name name-${options.style}` }, labels.primary),
       autoPullBadge(options.autoPullStatus),
       approvalBadge(options.approval),

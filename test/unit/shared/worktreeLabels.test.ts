@@ -85,7 +85,6 @@ describe('worktreeLabels', () => {
       pullRequestNumber: 237,
       pullRequestTitle: 'Add the PR author',
       pullRequestAuthor: 'octocat',
-      viewerLogin: 'adimoldovan',
       branch: 'add-pr-author',
       directory: 'pr-237',
     })
@@ -97,7 +96,6 @@ describe('worktreeLabels', () => {
     const labels = worktreeLabels({
       pullRequestNumber: 237,
       pullRequestAuthor: 'octocat',
-      viewerLogin: 'adimoldovan',
       branch: 'happy-otter',
       directory: 'happy-otter',
     })
@@ -105,37 +103,11 @@ describe('worktreeLabels', () => {
     expect(labels.pullRequestAuthor).toBe('octocat')
   })
 
-  it('drops the author when it is the viewer, case-insensitively', () => {
-    for (const login of ['adimoldovan', 'AdiMoldovan']) {
-      const labels = worktreeLabels({
-        pullRequestNumber: 237,
-        pullRequestAuthor: login,
-        viewerLogin: 'adimoldovan',
-        branch: 'add-pr-author',
-        directory: 'pr-237',
-      })
-      expect(labels.pullRequestAuthor).toBeNull()
-      expect(labels.secondary).toBe('pr-237')
-    }
-  })
-
-  it('withholds the author while the viewer login is unresolved', () => {
-    const labels = worktreeLabels({
-      pullRequestNumber: 237,
-      pullRequestAuthor: 'octocat',
-      branch: 'b',
-      directory: 'd',
-    })
-    expect(labels.pullRequestAuthor).toBeNull()
-    expect(labels.secondary).toBe('d')
-  })
-
   it('drops a blank author', () => {
     for (const blank of ['', '   ', '\n']) {
       const labels = worktreeLabels({
         pullRequestNumber: 237,
         pullRequestAuthor: blank,
-        viewerLogin: 'adimoldovan',
         branch: 'b',
         directory: 'd',
       })
@@ -147,7 +119,6 @@ describe('worktreeLabels', () => {
     const labels = worktreeLabels({
       pullRequestNumber: 237,
       pullRequestAuthor: '  octocat\n',
-      viewerLogin: 'adimoldovan',
       branch: 'b',
       directory: 'd',
     })
@@ -157,7 +128,6 @@ describe('worktreeLabels', () => {
   it('ignores an author without a PR number', () => {
     const labels = worktreeLabels({
       pullRequestAuthor: 'octocat',
-      viewerLogin: 'adimoldovan',
       branch: 'b',
       directory: 'd',
     })

@@ -134,15 +134,15 @@ describe('sidebar.css worktree creation classes', () => {
   })
 })
 
-// The PR line's state classes carry the only colour the badge, the dot and the approval glyph have:
+// The PR line's state classes carry the only colour the badge, the PR icon's CI tint and the approval glyph have:
 // the markup sets no inline colour, so a class missing here renders an untinted mark.
 describe('sidebar.css pull request marks', () => {
   it.each([
     ['.sidebar-pr-badge--merged', '--hue-purple'],
     ['.sidebar-pr-badge--closed', '--hue-red'],
-    ['.sidebar-ci-dot--passed', '--hue-green'],
-    ['.sidebar-ci-dot--running', '--hue-yellow'],
-    ['.sidebar-ci-dot--failed', '--hue-red'],
+    ['.sidebar-row__icon.sidebar-ci-icon--passed', '--hue-green'],
+    ['.sidebar-row__icon.sidebar-ci-icon--running', '--hue-yellow'],
+    ['.sidebar-row__icon.sidebar-ci-icon--failed', '--hue-red'],
     ['.sidebar-approval-badge--byViewer', '--hue-green'],
     ['.sidebar-approval-badge--ofViewersPullRequest', '--hue-green'],
   ])('%s is coloured from %s', (selector, token) => {
@@ -204,6 +204,13 @@ describe('sidebar.css collapsed layout', () => {
  * The owner logo and the initial it falls back to are one 22px box, shown in both sidebar states —
  * so neither rule may be scoped to the rail. They were, while the logo was a rail-only mark.
  */
+describe('sidebar.css worktree separator', () => {
+  it('draws between adjacent worktree rows and hides in the rail', () => {
+    expect(ruleBlock('.sidebar-row--worktree + .sidebar-row--worktree::before')).toContain("content: ''")
+    expect(ruleBlock('.app-layout--sidebar-collapsed .sidebar-row--worktree + .sidebar-row--worktree::before')).toContain('content: none')
+  })
+})
+
 describe('sidebar.css workspace logo box', () => {
   it('shows the initial in both sidebar states, not only in the rail', () => {
     expect(ruleBlock('.sidebar-row--workspace::before')).toContain('content: attr(data-initial)')

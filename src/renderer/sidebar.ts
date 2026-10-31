@@ -462,8 +462,6 @@ export class SidebarView implements View {
       item.workspace.workStatus,
       pr?.pullRequest ?? null,
       pr?.ciStatus ?? null,
-      // The author and the approval both wait on it.
-      pr?.viewerLogin ?? null,
       pr?.approval ?? null,
       pr?.rechecking ?? false,
       // The fold chevron: its presence, its direction, and the mark a hidden worktree's bell puts
@@ -477,12 +475,11 @@ export class SidebarView implements View {
 
   /**
    * The PR inputs a worktree row renders. The login map can land after the poll of the same tick, so
-   * until the login for this row's host is known the author is withheld and approval is `null`.
+   * until the login for this row's host is known approval is `null`.
    */
   private pullRequestState(workspace: Workspace): {
     pullRequest: WorktreePullRequest | null
     ciStatus: WorktreeCIStatus | null
-    viewerLogin: string | null
     approval: PullRequestApproval | null
     rechecking: boolean
   } {
@@ -491,7 +488,6 @@ export class SidebarView implements View {
     return {
       pullRequest: this.shownPullRequestFor(workspace.id),
       ciStatus: poll?.ciStatus ?? null,
-      viewerLogin,
       approval: poll === null ? null : pullRequestApproval(poll, viewerLogin),
       rechecking: this.recheckingIDs.has(workspace.id),
     }

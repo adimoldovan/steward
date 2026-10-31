@@ -2,7 +2,6 @@ export interface WorktreeLabelsInput {
   pullRequestNumber?: number | null
   pullRequestTitle?: string | null
   pullRequestAuthor?: string | null
-  viewerLogin?: string | null
   branch: string | null
   directory: string
 }
@@ -30,15 +29,7 @@ export function worktreeLabels(input: WorktreeLabelsInput): WorktreeLabels {
   const secondary =
     input.branch !== null && input.branch !== input.directory ? input.directory : null
 
-  const cleanedAuthor = cleaned(input.pullRequestAuthor)
-  const cleanedViewer = cleaned(input.viewerLogin)
-  const pullRequestAuthor =
-    cleanedAuthor !== null &&
-    pullRequestNumber !== null &&
-    cleanedViewer !== null &&
-    cleanedAuthor.toLowerCase() !== cleanedViewer.toLowerCase()
-      ? cleanedAuthor
-      : null
+  const pullRequestAuthor = pullRequestNumber === null ? null : cleaned(input.pullRequestAuthor)
 
   return { pullRequest, pullRequestTitle, primary, secondary, pullRequestAuthor }
 }
