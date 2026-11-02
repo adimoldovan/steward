@@ -131,6 +131,7 @@ let selectedWorkspace: Workspace | null = null
 const sidebar = new SidebarView((workspace) => {
   selectedWorkspace = workspace
   windowTitle.textContent = workspace?.name ?? 'Steward'
+  document.title = windowTitle.textContent
   searchButton.disabled = workspace === null
   if (workspace !== null) home.commitEdits()
   home.el.hidden = workspace !== null

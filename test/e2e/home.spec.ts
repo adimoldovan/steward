@@ -11,7 +11,8 @@ async function homeIsOnTop(window: Page): Promise<boolean> {
 }
 
 test('Home shows while nothing is selected, and the settings button opens the settings menu', async () => {
-  const { window, close } = await launchApp()
+  const { app, window, close } = await launchApp()
+  const nativeTitle = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getTitle())
   try {
     const home = window.locator('.home-view')
     const homeButton = window.locator('.sidebar-nav .sidebar-nav-item')
@@ -38,6 +39,8 @@ test('Home shows while nothing is selected, and the settings button opens the se
     await expect(frontendRow).toHaveClass(/sidebar-row--selected/)
     await expect(home).toBeHidden()
     await expect(homeButton).toHaveAttribute('aria-current', 'false')
+    await expect(window.locator('.titlebar__title')).toHaveText('frontend')
+    await expect.poll(nativeTitle).toBe('frontend')
 
     await settingsButton.click()
     await items.first().click()
@@ -51,6 +54,7 @@ test('Home shows while nothing is selected, and the settings button opens the se
     await expect(homeButton.locator('.sidebar-nav-item__label')).toBeHidden()
     await homeButton.click()
     await expect(home).toBeVisible()
+    await expect.poll(nativeTitle).toBe('Steward')
     expect(await homeIsOnTop(window)).toBe(true)
     await expect(frontendRow).not.toHaveClass(/sidebar-row--selected/)
     await settingsButton.click()
