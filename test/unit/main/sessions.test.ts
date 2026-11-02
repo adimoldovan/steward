@@ -1363,6 +1363,21 @@ describe('seeding a prompt', () => {
     expect(recorded.ptys[2]?.writes).toEqual(['sv claude -- --continue\n'])
   })
 
+  it('marks a wrapped launch when it submits the handover pickup', async () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {}, () => Promise.resolve(true))
+    writeFileSync(join(temp, 'handover.md'), '# Handover\n')
+    manager.expectHandover(realpathSync(temp))
+    manager.open(workspace({ claudeCommand: 'sv claude' }), [])
+    await settle()
+    claudePty(recorded).emit('% ')
+    claudePty(recorded).emit(READY)
+    expect(claudePty(recorded).writes).toEqual(['sv claude\n', `${pasted('/handover-pickup')}\r`])
+    manager.restart(sessionKey('a', 'claude'))
+    recorded.ptys[2]?.emit('% ')
+    expect(recorded.ptys[2]?.writes).toEqual(['sv claude -- --continue\n'])
+  })
+
   it('does not mark a wrapped launch for a seed it only pastes', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
