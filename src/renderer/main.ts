@@ -1,6 +1,7 @@
 import { h } from './dom.ts'
 import { HomeView } from './home.ts'
 import { openCommandPalette } from './commandPalette.ts'
+import { openWorkspaceSwitcher } from './workspaceSwitcher.ts'
 import { openContextMenu } from './fileTreeMenu.ts'
 import { bindCommandShortcuts, isBareCommandKeydown } from './commandShortcuts.ts'
 import { DiffEditorView } from './diffEditor.ts'
@@ -97,12 +98,23 @@ const searchButton = h(
   },
   h('span', { class: 'codicon codicon-search' }),
 )
+const switcherButton = h(
+  'button',
+  {
+    class: 'titlebar__button',
+    type: 'button',
+    title: 'Open Workspace (⌘O)',
+    'aria-label': 'Open Workspace',
+    onClick: () => openSwitcher(),
+  },
+  h('span', { class: 'codicon codicon-multiple-windows' }),
+)
 const titleBar = h(
   'div',
   { class: 'titlebar' },
   sidebarToggle,
   windowTitle,
-  h('div', { class: 'titlebar__tools' }, searchButton),
+  h('div', { class: 'titlebar__tools' }, switcherButton, searchButton),
 )
 
 const homeButton = h(
@@ -291,6 +303,7 @@ document.getElementById('root')!.append(layout)
 let closePalette: (() => void) | null = null
 function openPalette(): void {
   if (closePalette !== null || selectedWorkspace === null) return
+  closeSwitcher?.()
   closePalette = openCommandPalette(selectedWorkspace, {
     onOpenFile: (path) => columns.viewer.openPinned(path),
     onClose: () => {
@@ -305,6 +318,34 @@ document.addEventListener(
     event.preventDefault()
     if (closePalette !== null) closePalette()
     else openPalette()
+  },
+  true,
+)
+
+// ⌘O toggles the workspace switcher, bound the way ⌘K is. It works from Home too.
+let closeSwitcher: (() => void) | null = null
+function openSwitcher(): void {
+  if (closeSwitcher !== null) return
+  closePalette?.()
+  // After the palette's close: still refuse over a name prompt or a settings sheet.
+  if (isOverlayOpen()) return
+  closeSwitcher = openWorkspaceSwitcher(sidebar.openableWorkspaces, {
+    onOpen: (id) => {
+      sidebar.open(id)
+      panes.focusPane('claude')
+    },
+    onClose: () => {
+      closeSwitcher = null
+    },
+  })
+}
+document.addEventListener(
+  'keydown',
+  (event) => {
+    if (!isBareCommandKeydown(event, 'o')) return
+    event.preventDefault()
+    if (closeSwitcher !== null) closeSwitcher()
+    else openSwitcher()
   },
   true,
 )

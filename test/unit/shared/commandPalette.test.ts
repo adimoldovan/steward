@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isEmpty, results, type PaletteFileMatch } from '../../../src/shared/commandPalette.ts'
+import { isEmpty, results, workspaceResults, type PaletteFileMatch } from '../../../src/shared/commandPalette.ts'
 import type { WorkspaceCommand } from '../../../src/shared/workspace.ts'
 
 const command = (name: string, body: string): WorkspaceCommand => ({ name, command: body, shortcut: null })
@@ -122,5 +122,31 @@ describe('results', () => {
   it('is not empty when only one side has matches', () => {
     expect(isEmpty(results('', [build], []))).toBe(false)
     expect(isEmpty(results('main', [], [file('Main.swift')]))).toBe(false)
+  })
+})
+
+describe('workspaceResults', () => {
+  const row = (name: string, detail: string) => ({ id: name, name, detail })
+  const api = row('api', '/code/api')
+  const web = row('web', '/code/web')
+  const fix = row('fix-login', 'web')
+
+  it('keeps every workspace in input order for an empty query', () => {
+    expect(workspaceResults(' ', [web, api, fix])).toEqual([web, api, fix])
+  })
+
+  it('ranks a name match above a detail-only match, and drops a miss', () => {
+    expect(workspaceResults('WEB', [fix, api, web])).toEqual([web, fix])
+  })
+
+  it('breaks a tie in natural order, inside the detail tier too', () => {
+    const wt10 = row('wt10', 'web')
+    const wt9 = row('wt9', 'web')
+    expect(workspaceResults('web', [wt10, wt9])).toEqual([wt9, wt10])
+  })
+
+  it('ranks an earlier name match first', () => {
+    const later = row('login-fix', 'x')
+    expect(workspaceResults('fix', [later, fix])).toEqual([fix, later])
   })
 })

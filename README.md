@@ -28,6 +28,7 @@ All settings live in `~/.config/steward/` (or `$STEWARD_CONFIG_DIR`). The worksp
 | ⌘N | Add a workspace |
 | ⌘, | Steward settings |
 | ⌘K | Open or close the command palette |
+| ⌘O | Open any workspace by name, including the ones the sidebar filter hides |
 | ⌘B | Show or hide the sidebar |
 | ⌃⌘[ / ⌃⌘] | Previous / next workspace |
 | ⌘2 | Focus the Claude terminal |

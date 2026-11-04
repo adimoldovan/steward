@@ -390,6 +390,18 @@ export class SidebarView implements View {
     this.onSelect(this.workspaces.find((workspace) => workspace.id === id) ?? null)
   }
 
+  /** Every workspace with a row, the ones the filter hides too: what ⌘O lists. */
+  get openableWorkspaces(): Workspace[] {
+    return this.workspaces.filter((workspace) => !isArchived(workspace))
+  }
+
+  /** Selects a row the filter, a collapsed group or a fold may hide: `buildSidebarItems` always shows the selected one. */
+  open(id: string): void {
+    if (!this.openableWorkspaces.some((workspace) => workspace.id === id)) return
+    this.select(id)
+    this.rows.get(id)?.view.el.scrollIntoView({ block: 'nearest' })
+  }
+
   /** Home is the absence of a selection: the main area shows the home view whenever nothing is selected. */
   showHome(): void {
     if (this.selection === null) return

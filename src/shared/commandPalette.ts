@@ -79,3 +79,29 @@ export function results(
 export function isEmpty(results: PaletteResults): boolean {
   return results.commands.length === 0 && results.files.length === 0
 }
+
+/** One ⌘O row: the workspace, and the text under its name — a worktree's parent, a root's path. */
+export interface WorkspaceMatch {
+  id: string
+  name: string
+  detail: string
+}
+
+/**
+ * ⌘O's ranking, on `results()`'s rules: the name tier before the detail tier, an earlier match
+ * first, `NATURAL_SORT` to break a tie. An empty query keeps every row in input order.
+ */
+export function workspaceResults<T extends WorkspaceMatch>(query: string, workspaces: readonly T[]): T[] {
+  const trimmed = query.trim()
+  if (trimmed === '') return [...workspaces]
+  return workspaces
+    .map((workspace) => {
+      const nameOffset = matchOffset(trimmed, workspace.name)
+      const detailOffset = nameOffset === null ? matchOffset(trimmed, workspace.detail) : null
+      const score = nameOffset ?? (detailOffset === null ? null : BODY_PENALTY + detailOffset)
+      return { workspace, score }
+    })
+    .filter((entry): entry is { workspace: T; score: number } => entry.score !== null)
+    .sort((a, b) => a.score - b.score || NATURAL_SORT.compare(a.workspace.name, b.workspace.name))
+    .map((entry) => entry.workspace)
+}
