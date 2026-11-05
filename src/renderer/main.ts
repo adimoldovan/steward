@@ -147,7 +147,11 @@ const home = new HomeView(
   () => window.steward.workspaces.add(),
   () => void sidebar.load(),
 )
-const pulls = new MyPullRequestsView((message) => sidebar.showWorktreeRefusal(message))
+const pulls = new MyPullRequestsView(
+  (message) => sidebar.showWorktreeRefusal(message),
+  pullRequestStore(),
+  (id) => sidebar.open(id),
+)
 
 /** What the main area shows while no workspace is selected. */
 type Page = 'home' | 'pulls'

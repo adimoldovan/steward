@@ -171,6 +171,23 @@
   white-space: nowrap;
 }
 
+.my-pulls-row__title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.my-pulls-row__worktree-chip {
+  font-family: inherit;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.my-pulls-row__worktree-chip:hover {
+  border-color: var(--fg-muted);
+}
+
 .my-pulls-row__review,
 .my-pulls-row__checks {
   display: flex;

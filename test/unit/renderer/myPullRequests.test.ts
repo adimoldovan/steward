@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { metaLine, MyPullRequestsView } from '../../../src/renderer/myPullRequests.ts'
+import type { PullRequestMapSource } from '../../../src/renderer/pullRequestMaps.ts'
+import type { PullRequestMap } from '../../../src/shared/worktreePullRequest.ts'
 import type { MyPullRequest, MyPullRequests, MyPullRequestsSection, MyPullRequestsSorts } from '../../../src/shared/myPullRequests.ts'
 
 function pullRequest(overrides: Partial<MyPullRequest> = {}): MyPullRequest {
@@ -233,6 +235,62 @@ describe('MyPullRequestsView', () => {
     expect(more.textContent).toBe('10 more on GitHub')
     more.click()
     expect(opened[0]).toMatch(/^https:\/\/github\.com\/pulls\?q=is%3Apr%20is%3Aclosed/)
+  })
+
+  it('shows a Worktree chip for a pull request a worktree has, and opens that worktree on click', async () => {
+    const listeners: Array<(map: PullRequestMap) => void> = []
+    const worktrees = {
+      value: {} as PullRequestMap,
+      subscribe: (listener: (map: PullRequestMap) => void) => {
+        listeners.push(listener)
+        return () => undefined
+      },
+    } satisfies PullRequestMapSource
+    const openedWorktrees: string[] = []
+    const view = new MyPullRequestsView(undefined, worktrees, (id) => openedWorktrees.push(id))
+    view.show()
+    reads[0]!.resolve({
+      created: list([pullRequest({ title: 'checked out' }), pullRequest({ title: 'other', number: 8, url: 'https://github.com/o/r/pull/8' })]),
+      review: list([]), team: list([]), closed: list([]),
+    })
+    await settle()
+    const chips = () => [...view.el.querySelectorAll<HTMLButtonElement>('.my-pulls-row__worktree-chip')]
+    expect(chips()).toHaveLength(0)
+
+    const detected = { url: 'https://github.com/o/r/pull/7' } as PullRequestMap[string]
+    worktrees.value = { 'wt-1': detected }
+    listeners.forEach((listener) => listener(worktrees.value))
+    const rowWith = (chip: HTMLElement) => chip.closest('.my-pulls-row')!.querySelector('.my-pulls-row__title')!.textContent
+    expect(chips().map(rowWith)).toEqual(['checked out'])
+
+    chips()[0]!.click()
+    expect(openedWorktrees).toEqual(['wt-1'])
+    expect(opened).toEqual([])
+  })
+
+  it('keeps the rows, and so keyboard focus, when a map push changes no worktree URL', async () => {
+    const listeners: Array<(map: PullRequestMap) => void> = []
+    const worktrees = {
+      value: { 'wt-1': { url: 'https://github.com/o/r/pull/7', title: 'old' } as PullRequestMap[string] } as PullRequestMap,
+      subscribe: (listener: (map: PullRequestMap) => void) => {
+        listeners.push(listener)
+        return () => undefined
+      },
+    } satisfies PullRequestMapSource
+    const view = new MyPullRequestsView(undefined, worktrees)
+    view.show()
+    reads[0]!.resolve(all([pullRequest()]))
+    await settle()
+    const row = view.el.querySelector('.my-pulls-row')
+
+    worktrees.value = { 'wt-1': { url: 'https://github.com/o/r/pull/7', title: 'new' } as PullRequestMap[string] }
+    listeners.forEach((listener) => listener(worktrees.value))
+    expect(view.el.querySelector('.my-pulls-row')).toBe(row)
+
+    // The positive control: a new URL does redraw.
+    worktrees.value = { 'wt-2': { url: 'https://github.com/o/r/pull/9' } as PullRequestMap[string] }
+    listeners.forEach((listener) => listener(worktrees.value))
+    expect(view.el.querySelector('.my-pulls-row')).not.toBe(row)
   })
 
   it('offers the worktree items only for an open pull request in a repository a workspace holds', async () => {

@@ -1,6 +1,7 @@
 import { copyToClipboard } from './clipboard.ts'
 import { h, onEnterOrSpace, type View } from './dom.ts'
 import { openContextMenu } from './fileTreeMenu.ts'
+import type { PullRequestMapSource } from './pullRequestMaps.ts'
 import { pullRequestWorktreeName } from './pullRequestsPane.ts'
 import { formatRelative } from './relativeTime.ts'
 import {
@@ -87,7 +88,10 @@ function showMenu(event: MouseEvent, pullRequest: MyPullRequest, workspaceID: st
 interface RowContext {
   readonly section: MyPullRequestsSection
   readonly workspaceID: string | null
+  /** The live worktree that already has this pull request's branch, if any. */
+  readonly worktreeID: string | null
   readonly onRefusal: (message: string) => void
+  readonly onOpenWorktree: (worktreeID: string) => void
 }
 
 function row(pullRequest: MyPullRequest, context: RowContext): HTMLElement {
@@ -95,6 +99,7 @@ function row(pullRequest: MyPullRequest, context: RowContext): HTMLElement {
   const open = (): void => window.steward.external.openURL(pullRequest.url)
   const checks = pullRequest.checks
   const checkIcon = checks === null ? null : checks.state === 'success' ? 'check' : checks.state === 'failure' ? 'close' : 'circle-filled'
+  const { worktreeID } = context
   return h(
     'div',
     { class: 'my-pulls-row', role: 'link', tabindex: 0, title: pullRequest.url,
@@ -108,7 +113,28 @@ function row(pullRequest: MyPullRequest, context: RowContext): HTMLElement {
     h(
       'div',
       { class: 'my-pulls-row__text' },
-      h('div', { class: 'my-pulls-row__title' }, pullRequest.title),
+      h(
+        'div',
+        { class: 'my-pulls-row__title-line' },
+        h('div', { class: 'my-pulls-row__title' }, pullRequest.title),
+        worktreeID === null
+          ? null
+          : h(
+              'button',
+              {
+                type: 'button',
+                class: 'remote-list-chip remote-list-chip--neutral my-pulls-row__worktree-chip',
+                title: 'Open the worktree',
+                'aria-label': 'Open the worktree',
+                // The row's click opens the pull request in the browser.
+                onClick: (event: Event) => {
+                  event.stopPropagation()
+                  context.onOpenWorktree(worktreeID)
+                },
+              },
+              'Worktree',
+            ),
+      ),
       h('div', { class: 'my-pulls-row__meta' }, metaLine(pullRequest, section)),
     ),
     h(
@@ -147,7 +173,15 @@ export class MyPullRequestsView implements View {
   private mapSequence = 0
   private readonly disposeOnRefresh: () => void
 
-  constructor(private readonly onWorktreeRefusal: (message: string) => void = () => undefined) {
+  private readonly disposeOnWorktrees: () => void
+  /** The URL-to-worktree pairs the rows were last drawn with. */
+  private shownWorktrees = '[]'
+
+  constructor(
+    private readonly onWorktreeRefusal: (message: string) => void = () => undefined,
+    private readonly worktrees: PullRequestMapSource | null = null,
+    private readonly onOpenWorktree: (worktreeID: string) => void = () => undefined,
+  ) {
     this.el = h(
       'div',
       { class: 'my-pulls', hidden: true },
@@ -156,6 +190,11 @@ export class MyPullRequestsView implements View {
     this.disposeOnRefresh = window.steward.remoteLists.onRefresh(() => {
       if (!this.el.hidden) this.show()
     })
+    // The map changes with any detected pull request's title or state; a redraw drops keyboard focus.
+    this.disposeOnWorktrees =
+      worktrees?.subscribe(() => {
+        if (JSON.stringify([...this.worktreeIDs()]) !== this.shownWorktrees) this.render()
+      }) ?? (() => undefined)
   }
 
   /** Reads every section again each time it comes up. */
@@ -215,16 +254,32 @@ export class MyPullRequestsView implements View {
     return MY_PULL_REQUESTS_SECTIONS.some((section) => this.shown[section] !== undefined)
   }
 
+  /** The first worktree per pull request URL, by URL because the map spans every repository. */
+  private worktreeIDs(): Map<string, string> {
+    const ids = new Map<string, string>()
+    for (const [id, pullRequest] of Object.entries(this.worktrees?.value ?? {})) {
+      if (!ids.has(pullRequest.url)) ids.set(pullRequest.url, id)
+    }
+    return ids
+  }
+
   private render(): void {
+    const worktreeIDs = this.worktreeIDs()
+    this.shownWorktrees = JSON.stringify([...worktreeIDs])
     this.body.replaceChildren(
       ...MY_PULL_REQUESTS_SECTIONS.flatMap((section) => {
         const shown = this.shown[section]
-        return shown === undefined ? [] : [this.section(section, shown.read, shown.sorts)]
+        return shown === undefined ? [] : [this.section(section, shown.read, shown.sorts, worktreeIDs)]
       }),
     )
   }
 
-  private section(section: MyPullRequestsSection, read: GithubReadResult<MyPullRequestsList>, sorts: MyPullRequestsSorts): HTMLElement {
+  private section(
+    section: MyPullRequestsSection,
+    read: GithubReadResult<MyPullRequestsList>,
+    sorts: MyPullRequestsSorts,
+    worktreeIDs: ReadonlyMap<string, string>,
+  ): HTMLElement {
     const items = read.status === 'ok' ? read.value.items : []
     const total = read.status === 'ok' ? read.value.total : 0
     const sortable = section === 'created' || section === 'review' ? section : null
@@ -273,7 +328,9 @@ export class MyPullRequestsView implements View {
               row(pullRequest, {
                 section,
                 workspaceID: this.repoWorkspaces[pullRequest.repository.toLowerCase()] ?? null,
+                worktreeID: worktreeIDs.get(pullRequest.url) ?? null,
                 onRefusal: this.onWorktreeRefusal,
+                onOpenWorktree: this.onOpenWorktree,
               }),
             )),
       more,
@@ -282,6 +339,7 @@ export class MyPullRequestsView implements View {
 
   dispose(): void {
     this.disposeOnRefresh()
+    this.disposeOnWorktrees()
     this.el.remove()
   }
 }
