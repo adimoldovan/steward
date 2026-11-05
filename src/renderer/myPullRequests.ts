@@ -12,7 +12,7 @@ import {
   type MyPullRequestsList,
   type MyPullRequestsSection,
   type MyPullRequestsSort,
-  type MyPullRequestsSorts,
+  type MyPullRequestsQuery,
 } from '../shared/myPullRequests.ts'
 import type { GithubReadResult } from '../shared/githubCliResult.ts'
 
@@ -35,6 +35,9 @@ const REVIEW_LABELS = {
   CHANGES_REQUESTED: 'Changes requested',
   REVIEW_REQUIRED: 'Awaiting approval',
 } as const
+
+/** A run of checkbox clicks becomes one read: each read is four `gh` calls, and stale ones are not cancelled. */
+export const OWNER_FILTER_DELAY_MS = 400
 
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
 
@@ -204,9 +207,20 @@ export class MyPullRequestsView implements View {
   readonly el: HTMLElement
   private readonly body = h('div', { class: 'my-pulls__body' })
   private readonly status = h('p', { class: 'my-pulls__status' }, 'Loading…')
-  private sorts: { created: MyPullRequestsSort; review: MyPullRequestsSort } = { created: 'updated', review: 'updated' }
-  /** Each section's last answer, with the sorts it was read with. */
-  private readonly shown: Partial<Record<MyPullRequestsSection, { read: GithubReadResult<MyPullRequestsList>; sorts: MyPullRequestsSorts }>> = {}
+  private readonly owners = h('div', { class: 'my-pulls__owners', role: 'group', 'aria-label': 'Repository owners', hidden: true })
+  private query: { created: MyPullRequestsSort; review: MyPullRequestsSort; excludedOwners: readonly string[] } = {
+    created: 'updated',
+    review: 'updated',
+    excludedOwners: [],
+  }
+  /** Each section's last answer, with the query it was read with. */
+  private readonly shown: Partial<Record<MyPullRequestsSection, { read: GithubReadResult<MyPullRequestsList>; query: MyPullRequestsQuery }>> = {}
+  /** Every owner an answer named, so an unchecked one keeps its checkbox after its pull requests are gone. */
+  private readonly knownOwners = new Set<string>()
+  private shownOwners = '[]'
+  private ownerFilterTimer: ReturnType<typeof setTimeout> | undefined
+  /** Reads started by a checkbox. A one-section read that overlaps one could leave the sections on different filters. */
+  private filterReadsInFlight = 0
   private repoWorkspaces: Readonly<Record<string, string>> = {}
   /** Per section, so a sort change that reloads one section does not throw away another's answer. */
   private readonly sequences: Record<MyPullRequestsSection, number> = { created: 0, review: 0, team: 0, closed: 0 }
@@ -225,7 +239,7 @@ export class MyPullRequestsView implements View {
     this.el = h(
       'div',
       { class: 'my-pulls', hidden: true },
-      h('div', { class: 'my-pulls__content' }, h('h1', { class: 'home-view__title' }, 'Pull Requests'), this.status, this.body),
+      h('div', { class: 'my-pulls__content' }, h('h1', { class: 'home-view__title' }, 'Pull Requests'), this.owners, this.status, this.body),
     )
     this.disposeOnRefresh = window.steward.remoteLists.onRefresh(() => {
       if (!this.el.hidden) this.show()
@@ -256,29 +270,40 @@ export class MyPullRequestsView implements View {
     )
   }
 
-  private load(sections: readonly MyPullRequestsSection[]): void {
-    const sorts: MyPullRequestsSorts = { ...this.sorts }
+  private load(sections: readonly MyPullRequestsSection[], asFilterChange = false): void {
+    const query: MyPullRequestsQuery = { ...this.query }
+    // A refresh during the wait reads the new filter, so it stands in for the waiting read.
+    const filterChange = asFilterChange || this.ownerFilterTimer !== undefined
+    clearTimeout(this.ownerFilterTimer)
+    this.ownerFilterTimer = undefined
     const tickets = sections.map((section) => [section, ++this.sequences[section]] as const)
+    if (filterChange) this.filterReadsInFlight++
     if (!this.anyShown()) {
       this.status.textContent = 'Loading…'
       this.status.hidden = false
     }
-    void window.steward.myPullRequests.read(sorts, sections).then(
+    void window.steward.myPullRequests.read(query, sections).then(
       (result) => {
+        if (filterChange) this.filterReadsInFlight--
         for (const [section, ticket] of tickets) {
           const read = result[section]
-          if (read !== undefined && ticket === this.sequences[section]) this.shown[section] = { read, sorts }
+          if (read === undefined || ticket !== this.sequences[section]) continue
+          this.shown[section] = { read, query }
+          if (read.status === 'ok') for (const pullRequest of read.value.items) this.knownOwners.add(pullRequest.repository.split('/')[0]!)
         }
         this.status.hidden = this.anyShown()
         this.render()
       },
       () => {
+        if (filterChange) this.filterReadsInFlight--
         if (!tickets.some(([section, ticket]) => ticket === this.sequences[section])) return
-        // A failed sort change puts the picker back on the order the list still shows.
+        // A failed change puts the picker and the checkboxes back on what the list still shows.
         for (const [section, ticket] of tickets) {
           const shown = this.shown[section]
           if (ticket !== this.sequences[section] || shown === undefined) continue
-          if (section === 'created' || section === 'review') this.sorts[section] = shown.sorts[section]
+          if (section === 'created' || section === 'review') this.query[section] = shown.query[section]
+          // A click still in its wait is applied, or reverted, by its own read.
+          if (this.ownerFilterTimer === undefined) this.query.excludedOwners = shown.query.excludedOwners
         }
         if (this.anyShown()) {
           this.render()
@@ -303,13 +328,49 @@ export class MyPullRequestsView implements View {
     return ids
   }
 
+  /** Rebuilt only when an owner is added, and then the focused checkbox gets its focus back. */
+  private renderOwners(): void {
+    const owners = [...this.knownOwners].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+    const key = JSON.stringify(owners)
+    if (key !== this.shownOwners) {
+      this.shownOwners = key
+      const active = document.activeElement
+      const focused = active instanceof HTMLInputElement && this.owners.contains(active) ? active.value : null
+      this.owners.replaceChildren(
+        ...owners.map((owner) =>
+          h(
+            'label',
+            { class: 'my-pulls__owner' },
+            h('input', {
+              type: 'checkbox',
+              value: owner,
+              onChange: (event: Event) => {
+                const others = this.query.excludedOwners.filter((excluded) => excluded !== owner)
+                this.query.excludedOwners = (event.target as HTMLInputElement).checked ? others : [...others, owner]
+                clearTimeout(this.ownerFilterTimer)
+                this.ownerFilterTimer = setTimeout(() => this.load(MY_PULL_REQUESTS_SECTIONS, true), OWNER_FILTER_DELAY_MS)
+              },
+            }),
+            owner,
+          ),
+        ),
+      )
+      if (focused !== null) {
+        for (const input of this.owners.querySelectorAll('input')) if (input.value === focused) input.focus()
+      }
+    }
+    this.owners.hidden = owners.length === 0
+    for (const input of this.owners.querySelectorAll('input')) input.checked = !this.query.excludedOwners.includes(input.value)
+  }
+
   private render(): void {
+    this.renderOwners()
     const worktreeIDs = this.worktreeIDs()
     this.shownWorktrees = JSON.stringify([...worktreeIDs])
     this.body.replaceChildren(
       ...MY_PULL_REQUESTS_SECTIONS.flatMap((section) => {
         const shown = this.shown[section]
-        return shown === undefined ? [] : [this.section(section, shown.read, shown.sorts, worktreeIDs)]
+        return shown === undefined ? [] : [this.section(section, shown.read, shown.query, worktreeIDs)]
       }),
     )
   }
@@ -317,7 +378,7 @@ export class MyPullRequestsView implements View {
   private section(
     section: MyPullRequestsSection,
     read: GithubReadResult<MyPullRequestsList>,
-    sorts: MyPullRequestsSorts,
+    query: MyPullRequestsQuery,
     worktreeIDs: ReadonlyMap<string, string>,
   ): HTMLElement {
     const items = read.status === 'ok' ? read.value.items : []
@@ -332,12 +393,13 @@ export class MyPullRequestsView implements View {
               class: 'my-pulls-section__sort',
               'aria-label': `Order ${TITLES[section]} by`,
               onChange: (event: Event) => {
-                this.sorts[sortable] = (event.target as HTMLSelectElement).value === 'created' ? 'created' : 'updated'
-                this.load([sortable])
+                this.query[sortable] = (event.target as HTMLSelectElement).value === 'created' ? 'created' : 'updated'
+                const filterPending = this.ownerFilterTimer !== undefined || this.filterReadsInFlight > 0
+                this.load(filterPending ? MY_PULL_REQUESTS_SECTIONS : [sortable], filterPending)
               },
             },
-            h('option', { value: 'updated', selected: this.sorts[sortable] === 'updated' }, 'Updated'),
-            h('option', { value: 'created', selected: this.sorts[sortable] === 'created' }, 'Created'),
+            h('option', { value: 'updated', selected: this.query[sortable] === 'updated' }, 'Updated'),
+            h('option', { value: 'created', selected: this.query[sortable] === 'created' }, 'Created'),
           )
     const more =
       total > sectionLimit(section)
@@ -346,7 +408,7 @@ export class MyPullRequestsView implements View {
             {
               type: 'button',
               class: 'panel-button my-pulls-section__more',
-              onClick: () => window.steward.external.openURL(sectionBrowseURL(section, sorts)),
+              onClick: () => window.steward.external.openURL(sectionBrowseURL(section, query)),
             },
             `${total - items.length} more on GitHub`,
           )
@@ -378,6 +440,7 @@ export class MyPullRequestsView implements View {
   }
 
   dispose(): void {
+    clearTimeout(this.ownerFilterTimer)
     this.disposeOnRefresh()
     this.disposeOnWorktrees()
     this.el.remove()

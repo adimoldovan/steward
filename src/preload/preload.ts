@@ -18,7 +18,7 @@ import type { CIPollMap, ViewerLoginMap } from '../shared/worktreeCIStatus.ts'
 import type { PullRequestMap } from '../shared/worktreePullRequest.ts'
 import type { RemoteIssue, RemoteListRead } from '../shared/remoteList.ts'
 import type { GitHubPullRequest } from '../shared/githubPullRequest.ts'
-import type { MyPullRequests, MyPullRequestsSection, MyPullRequestsSorts } from '../shared/myPullRequests.ts'
+import type { MyPullRequests, MyPullRequestsSection, MyPullRequestsQuery } from '../shared/myPullRequests.ts'
 import type { LinearLookupResult } from '../shared/linearIssue.ts'
 import type { LinearKeyStatus } from '../shared/linearKey.ts'
 import type { ExistingWorktreesResult } from '../shared/gitWorktree.ts'
@@ -410,8 +410,8 @@ const api = {
   /** The Pull Requests screen: the signed-in user's pull requests across every repository. */
   myPullRequests: {
     /** Only `sections` are read; the answer holds only those. */
-    read: (sorts: MyPullRequestsSorts, sections: readonly MyPullRequestsSection[]): Promise<MyPullRequests> =>
-      ipcRenderer.invoke('myPullRequests:read', sorts, sections),
+    read: (query: MyPullRequestsQuery, sections: readonly MyPullRequestsSection[]): Promise<MyPullRequests> =>
+      ipcRenderer.invoke('myPullRequests:read', query, sections),
     /** `owner/repo`, lower-cased, to the workspace that holds a clone of it. */
     repoWorkspaces: (): Promise<Record<string, string>> => ipcRenderer.invoke('myPullRequests:repoWorkspaces'),
   },

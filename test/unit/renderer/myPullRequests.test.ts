@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { metaLine, MyPullRequestsView } from '../../../src/renderer/myPullRequests.ts'
+import { metaLine, MyPullRequestsView, OWNER_FILTER_DELAY_MS } from '../../../src/renderer/myPullRequests.ts'
 import type { PullRequestMapSource } from '../../../src/renderer/pullRequestMaps.ts'
 import type { PullRequestMap } from '../../../src/shared/worktreePullRequest.ts'
-import type { MyPullRequest, MyPullRequests, MyPullRequestsSection, MyPullRequestsSorts } from '../../../src/shared/myPullRequests.ts'
+import type { MyPullRequest, MyPullRequests, MyPullRequestsSection, MyPullRequestsQuery } from '../../../src/shared/myPullRequests.ts'
 
 function pullRequest(overrides: Partial<MyPullRequest> = {}): MyPullRequest {
   return {
@@ -18,7 +18,7 @@ const all = (items: MyPullRequest[], total = items.length): MyPullRequests => ({
 })
 
 interface Read {
-  readonly sorts: MyPullRequestsSorts
+  readonly query: MyPullRequestsQuery
   readonly sections: readonly MyPullRequestsSection[]
   resolve(answer: MyPullRequests): void
 }
@@ -33,8 +33,8 @@ beforeEach(() => {
   creates = []
   vi.stubGlobal('steward', {
     myPullRequests: {
-      read: (sorts: MyPullRequestsSorts, sections: readonly MyPullRequestsSection[]) =>
-        new Promise<MyPullRequests>((resolve) => reads.push({ sorts, sections, resolve })),
+      read: (query: MyPullRequestsQuery, sections: readonly MyPullRequestsSection[]) =>
+        new Promise<MyPullRequests>((resolve) => reads.push({ query, sections, resolve })),
       repoWorkspaces: () => Promise.resolve({ 'o/r': 'ws-1' }),
     },
     remoteLists: { onRefresh: () => () => {} },
@@ -54,6 +54,8 @@ afterEach(() => {
 })
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+const afterFilterDelay = () => new Promise((resolve) => setTimeout(resolve, OWNER_FILTER_DELAY_MS + 10))
+const ownerBoxes = (view: MyPullRequestsView) => [...view.el.querySelectorAll<HTMLInputElement>('.my-pulls__owner input')]
 const titles = (view: MyPullRequestsView, section: MyPullRequestsSection) =>
   [...view.el.querySelectorAll(`[data-section="${section}"] .my-pulls-row__title`)].map((el) => el.textContent)
 
@@ -72,7 +74,7 @@ describe('MyPullRequestsView', () => {
 
     pickSort(view, 'review', 'created')
     expect(reads[1]!.sections).toEqual(['review'])
-    expect(reads[1]!.sorts).toEqual({ created: 'updated', review: 'created' })
+    expect(reads[1]!.query).toEqual({ created: 'updated', review: 'created', excludedOwners: [] })
     reads[1]!.resolve({ review: list([pullRequest({ title: 'newest' })]) })
     await settle()
 
@@ -140,6 +142,120 @@ describe('MyPullRequestsView', () => {
     pickSort(view, 'created', 'created')
     view.el.querySelector<HTMLButtonElement>('[data-section="created"] .my-pulls-section__more')!.click()
     expect(decodeURIComponent(opened[0]!)).toContain('author:@me sort:updated-desc')
+  })
+
+  it('lists every owner it has seen, and reloads all sections without the ones unchecked', async () => {
+    const view = new MyPullRequestsView()
+    document.body.append(view.el)
+    view.show()
+    reads[0]!.resolve(all([pullRequest({ repository: 'zed/r' }), pullRequest({ repository: 'Acme/r' }), pullRequest({ repository: 'ann/r' })]))
+    await settle()
+    expect(ownerBoxes(view).map((box) => [box.value, box.checked])).toEqual([['Acme', true], ['ann', true], ['zed', true]])
+
+    const acme = ownerBoxes(view)[0]!
+    acme.focus()
+    acme.click()
+    await afterFilterDelay()
+    expect(reads[1]!.sections).toEqual(['created', 'review', 'team', 'closed'])
+    expect(reads[1]!.query.excludedOwners).toEqual(['Acme'])
+    reads[1]!.resolve(all([pullRequest({ repository: 'ann/r' })]))
+    await settle()
+
+    expect(ownerBoxes(view).map((box) => [box.value, box.checked])).toEqual([['Acme', false], ['ann', true], ['zed', true]])
+    expect(document.activeElement).toBe(acme)
+    ownerBoxes(view)[0]!.click()
+    await afterFilterDelay()
+    expect(reads[2]!.query.excludedOwners).toEqual([])
+  })
+
+  it('keeps focus on the clicked checkbox when the answer brings a new owner', async () => {
+    const view = new MyPullRequestsView()
+    document.body.append(view.el)
+    view.show()
+    reads[0]!.resolve(all([pullRequest({ repository: 'acme/r' }), pullRequest({ repository: 'ann/r' })]))
+    await settle()
+    ownerBoxes(view)[0]!.focus()
+    ownerBoxes(view)[0]!.click()
+    await afterFilterDelay()
+    reads[1]!.resolve(all([pullRequest({ repository: 'ann/r' }), pullRequest({ repository: 'bob/r' })]))
+    await settle()
+
+    expect(ownerBoxes(view).map((box) => box.value)).toEqual(['acme', 'ann', 'bob'])
+    expect(document.activeElement).toBe(ownerBoxes(view)[0])
+  })
+
+  it('reads once for a run of checkbox clicks', async () => {
+    const view = new MyPullRequestsView()
+    document.body.append(view.el)
+    view.show()
+    reads[0]!.resolve(all([pullRequest({ repository: 'acme/r' }), pullRequest({ repository: 'ann/r' })]))
+    await settle()
+    ownerBoxes(view)[0]!.click()
+    ownerBoxes(view)[1]!.click()
+    await settle()
+    expect(reads).toHaveLength(1)
+    await afterFilterDelay()
+    expect(reads.map((read) => read.query.excludedOwners)).toEqual([[], ['acme', 'ann']])
+  })
+
+  it('reads every section for a sort change that overlaps a filter change', async () => {
+    const view = new MyPullRequestsView()
+    document.body.append(view.el)
+    view.show()
+    reads[0]!.resolve(all([pullRequest({ repository: 'acme/r' })]))
+    await settle()
+    ownerBoxes(view)[0]!.click()
+    pickSort(view, 'review', 'created')
+    expect(reads[1]!.sections).toEqual(['created', 'review', 'team', 'closed'])
+    expect(reads[1]!.query).toEqual({ created: 'updated', review: 'created', excludedOwners: ['acme'] })
+    await afterFilterDelay()
+    expect(reads).toHaveLength(2)
+
+    pickSort(view, 'review', 'updated')
+    expect(reads[2]!.sections).toEqual(['created', 'review', 'team', 'closed'])
+    reads[1]!.resolve(all([]))
+    reads[2]!.resolve(all([]))
+    await settle()
+    // The positive control: with no filter read in flight, a sort change reads its section only.
+    pickSort(view, 'created', 'created')
+    expect(reads[3]!.sections).toEqual(['created'])
+  })
+
+  it('puts a checkbox back when the read it started fails', async () => {
+    const view = new MyPullRequestsView()
+    document.body.append(view.el)
+    view.show()
+    reads[0]!.resolve(all([pullRequest({ repository: 'acme/r' })]))
+    await settle()
+    window.steward.myPullRequests.read = () => Promise.reject(new Error('gone'))
+    const box = view.el.querySelector<HTMLInputElement>('.my-pulls__owner input')!
+    box.click()
+    await afterFilterDelay()
+    expect(box.checked).toBe(true)
+  })
+
+  it('keeps a checkbox click that is still waiting when an earlier read fails', async () => {
+    const view = new MyPullRequestsView()
+    document.body.append(view.el)
+    view.show()
+    reads[0]!.resolve(all([pullRequest({ repository: 'acme/r' })]))
+    await settle()
+    const read = window.steward.myPullRequests.read
+    window.steward.myPullRequests.read = () => Promise.reject(new Error('gone'))
+    pickSort(view, 'review', 'created')
+    window.steward.myPullRequests.read = read
+    const box = ownerBoxes(view)[0]!
+    box.click()
+    await settle()
+    expect(box.checked).toBe(false)
+    await afterFilterDelay()
+    expect(reads.at(-1)!.query.excludedOwners).toEqual(['acme'])
+  })
+
+  it('hides the owner list until an answer names an owner', () => {
+    const view = new MyPullRequestsView()
+    view.show()
+    expect(view.el.querySelector<HTMLElement>('.my-pulls__owners')!.hidden).toBe(true)
   })
 
   it('keeps Loading… up when a stale answer lands first', async () => {

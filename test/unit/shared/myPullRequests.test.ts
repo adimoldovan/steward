@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   decodeMyPullRequestsSections,
-  decodeMyPullRequestsSorts,
+  decodeMyPullRequestsQuery,
   decodeSectionResult,
   sectionCommand,
   sectionBrowseURL,
@@ -28,19 +28,32 @@ const section = (nodes: unknown[], issueCount = nodes.length) => ({ issueCount, 
 
 describe('my pull requests', () => {
   it('splits explicit and team review requests, and sorts only the first two sections', () => {
-    const sorts = { created: 'created', review: 'updated' } as const
-    expect(sectionSearch('created', sorts)).toBe('is:pr is:open archived:false author:@me sort:created-desc')
-    expect(sectionSearch('review', sorts)).toContain('user-review-requested:@me sort:updated-desc')
-    expect(sectionSearch('team', { created: 'created', review: 'created' })).toBe(
+    const query = { created: 'created', review: 'updated', excludedOwners: [] } as const
+    expect(sectionSearch('created', query)).toBe('is:pr is:open archived:false author:@me sort:created-desc')
+    expect(sectionSearch('review', query)).toContain('user-review-requested:@me sort:updated-desc')
+    expect(sectionSearch('team', { created: 'created', review: 'created', excludedOwners: [] })).toBe(
       'is:pr is:open archived:false review-requested:@me -user-review-requested:@me sort:updated-desc',
     )
-    expect(sectionBrowseURL('created', sorts)).toBe(`https://github.com/pulls?q=${encodeURIComponent(sectionSearch('created', sorts))}`)
+    expect(sectionBrowseURL('created', query)).toBe(`https://github.com/pulls?q=${encodeURIComponent(sectionSearch('created', query))}`)
   })
 
-  it('only takes the two known sorts from the renderer', () => {
-    expect(decodeMyPullRequestsSorts({ created: 'created', review: "x'; echo" })).toEqual({ created: 'created', review: 'updated' })
-    expect(decodeMyPullRequestsSorts(null)).toEqual({ created: 'updated', review: 'updated' })
-    expect(sectionCommand('created', { created: 'updated', review: 'updated' })).toMatch(/^gh api graphql -f query='query \{ result: search\(type: ISSUE, first: 20,/)
+  it('leaves the excluded owners out of every section', () => {
+    const query = { created: 'updated', review: 'updated', excludedOwners: ['acme', 'ann'] } as const
+    expect(sectionSearch('closed', query)).toBe('is:pr is:closed archived:false involves:@me -org:acme -org:ann sort:updated-desc')
+    expect(decodeURIComponent(sectionBrowseURL('team', query))).toContain('-org:acme -org:ann sort:updated-desc')
+  })
+
+  it('only takes the two known sorts and GitHub logins from the renderer', () => {
+    expect(decodeMyPullRequestsQuery({ created: 'created', review: "x'; echo", excludedOwners: ['acme', 'a-b_c', "x'; echo", 'x" y', '-lead', 7] })).toEqual({
+      created: 'created',
+      review: 'updated',
+      excludedOwners: ['acme', 'a-b_c'],
+    })
+    expect(decodeMyPullRequestsQuery(null)).toEqual({ created: 'updated', review: 'updated', excludedOwners: [] })
+    expect(decodeMyPullRequestsQuery({ excludedOwners: 'acme' }).excludedOwners).toEqual([])
+    expect(sectionCommand('created', { created: 'updated', review: 'updated', excludedOwners: [] })).toMatch(
+      /^gh api graphql -f query='query \{ result: search\(type: ISSUE, first: 20,/,
+    )
   })
 
   it('reads only the sections asked for, and all four when the answer names none', () => {

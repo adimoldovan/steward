@@ -8,7 +8,7 @@ import {
 import type { GitHubPullRequest, PullRequestFilter } from '../shared/githubPullRequest.ts'
 import type { GithubReadResult } from '../shared/githubCliResult.ts'
 import { decodeSectionResult, sectionCommand } from '../shared/myPullRequests.ts'
-import type { MyPullRequests, MyPullRequestsSection, MyPullRequestsSorts } from '../shared/myPullRequests.ts'
+import type { MyPullRequests, MyPullRequestsSection, MyPullRequestsQuery } from '../shared/myPullRequests.ts'
 import { workspaceCommandLine } from '../shared/worktreePullRequest.ts'
 import { CLI_TIMEOUT_MS, runCli } from './cli.ts'
 import type { RunCliOptions } from './cli.ts'
@@ -68,7 +68,7 @@ export async function searchGitHubPullRequests(
 
 /** The Pull Requests screen's sections, read together, across every repository, so from `home`. */
 export async function readMyPullRequests(
-  sorts: MyPullRequestsSorts,
+  query: MyPullRequestsQuery,
   sections: readonly MyPullRequestsSection[],
   home: string,
   gh = 'gh',
@@ -76,7 +76,7 @@ export async function readMyPullRequests(
 ): Promise<MyPullRequests> {
   const timeoutMs = options.timeoutMs ?? CLI_TIMEOUT_MS
   const results = await Promise.all(
-    sections.map(async (section) => decodeSectionResult(section, await runCli(sectionCommand(section, sorts, gh), home, options), timeoutMs)),
+    sections.map(async (section) => decodeSectionResult(section, await runCli(sectionCommand(section, query, gh), home, options), timeoutMs)),
   )
   return Object.fromEntries(sections.map((section, index) => [section, results[index]!])) as MyPullRequests
 }

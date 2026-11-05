@@ -83,7 +83,7 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['workspaces.read', 'workspaces:read', () => api.workspaces.read()],
   ['workspaces.gitRepos', 'workspaces:gitRepos', () => api.workspaces.gitRepos()],
   ['workspaces.logos', 'workspaces:logos', () => api.workspaces.logos()],
-  ['myPullRequests.read', 'myPullRequests:read', () => api.myPullRequests.read({ created: 'updated', review: 'created' }, ['review'])],
+  ['myPullRequests.read', 'myPullRequests:read', () => api.myPullRequests.read({ created: 'updated', review: 'created', excludedOwners: [] }, ['review'])],
   ['myPullRequests.repoWorkspaces', 'myPullRequests:repoWorkspaces', () => api.myPullRequests.repoWorkspaces()],
   ['workspaces.branches', 'workspaces:branches', () => api.workspaces.branches()],
   ['workspaces.pullRequests', 'workspaces:pullRequests', () => api.workspaces.pullRequests()],

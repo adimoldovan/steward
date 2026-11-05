@@ -96,7 +96,7 @@ import { wirePullRequestActions } from './worktreePullRequestActions.ts'
 import { wireRemoteLists } from './remoteLists.ts'
 import { readGitHubIssues } from './githubIssues.ts'
 import { readGitHubPullRequests, readMyPullRequests, searchGitHubPullRequests } from './githubPullRequests.ts'
-import { decodeMyPullRequestsSections, decodeMyPullRequestsSorts } from '../shared/myPullRequests.ts'
+import { decodeMyPullRequestsSections, decodeMyPullRequestsQuery } from '../shared/myPullRequests.ts'
 import { wireLinear } from './linearIpc.ts'
 import { readFizzyCards } from './fizzyCards.ts'
 import { readFizzyBoardURL } from './fizzyBoardURL.ts'
@@ -427,8 +427,8 @@ export function registerHandlers(
     on: (channel, listener) => ipcMain.on(channel, (_event, ...args: unknown[]) => listener(...args)),
   })
   ipcMain.handle('myPullRequests:repoWorkspaces', () => readRepoWorkspaces())
-  ipcMain.handle('myPullRequests:read', (_event, sorts: unknown, sections: unknown) =>
-    readMyPullRequests(decodeMyPullRequestsSorts(sorts), decodeMyPullRequestsSections(sections), homedir()),
+  ipcMain.handle('myPullRequests:read', (_event, query: unknown, sections: unknown) =>
+    readMyPullRequests(decodeMyPullRequestsQuery(query), decodeMyPullRequestsSections(sections), homedir()),
   )
   wireLinear({ handle: (channel, handler) => ipcMain.handle(channel, (_event, ...args: unknown[]) => handler(...args)) })
 

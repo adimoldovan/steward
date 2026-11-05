@@ -11,9 +11,11 @@ import { singleQuoted } from './shellQuoting.ts'
 export type MyPullRequestsSection = 'created' | 'review' | 'team' | 'closed'
 export type MyPullRequestsSort = 'created' | 'updated'
 
-export interface MyPullRequestsSorts {
+export interface MyPullRequestsQuery {
   readonly created: MyPullRequestsSort
   readonly review: MyPullRequestsSort
+  /** Repository owners, user or organisation, whose pull requests no section shows. */
+  readonly excludedOwners: readonly string[]
 }
 
 export const MY_PULL_REQUESTS_SECTIONS: readonly MyPullRequestsSection[] = ['created', 'review', 'team', 'closed']
@@ -30,10 +32,15 @@ const SEARCHES: Readonly<Record<MyPullRequestsSection, string>> = {
   closed: 'is:pr is:closed archived:false involves:@me',
 }
 
-export function decodeMyPullRequestsSorts(raw: unknown): MyPullRequestsSorts {
+// A GitHub login. The owner goes into a quoted GraphQL string inside a quoted shell word.
+const OWNER = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/
+
+export function decodeMyPullRequestsQuery(raw: unknown): MyPullRequestsQuery {
   const value = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
   const sort = (field: unknown): MyPullRequestsSort => (field === 'created' ? 'created' : 'updated')
-  return { created: sort(value.created), review: sort(value.review) }
+  const owners = Array.isArray(value.excludedOwners) ? value.excludedOwners : []
+  const excludedOwners = owners.filter((owner): owner is string => typeof owner === 'string' && OWNER.test(owner))
+  return { created: sort(value.created), review: sort(value.review), excludedOwners }
 }
 
 /** The sections the renderer asked for, in screen order. Anything else, or nothing, means all four. */
@@ -42,14 +49,15 @@ export function decodeMyPullRequestsSections(raw: unknown): readonly MyPullReque
   return asked.length === 0 ? MY_PULL_REQUESTS_SECTIONS : asked
 }
 
-export function sectionSearch(section: MyPullRequestsSection, sorts: MyPullRequestsSorts): string {
-  const sort = section === 'created' ? sorts.created : section === 'review' ? sorts.review : 'updated'
-  return `${SEARCHES[section]} sort:${sort}-desc`
+export function sectionSearch(section: MyPullRequestsSection, query: MyPullRequestsQuery): string {
+  const sort = section === 'created' ? query.created : section === 'review' ? query.review : 'updated'
+  const excluded = query.excludedOwners.map((owner) => ` -org:${owner}`).join('')
+  return `${SEARCHES[section]}${excluded} sort:${sort}-desc`
 }
 
 /** The section's search on github.com, for its More on GitHub button. */
-export function sectionBrowseURL(section: MyPullRequestsSection, sorts: MyPullRequestsSorts): string {
-  return `https://github.com/pulls?q=${encodeURIComponent(sectionSearch(section, sorts))}`
+export function sectionBrowseURL(section: MyPullRequestsSection, query: MyPullRequestsQuery): string {
+  return `https://github.com/pulls?q=${encodeURIComponent(sectionSearch(section, query))}`
 }
 
 export function sectionLimit(section: MyPullRequestsSection): number {
@@ -70,11 +78,11 @@ const FRAGMENT = `fragment prs on SearchResultItemConnection {
   } }
 }`
 
-/** The search strings come from `SEARCHES` and a validated sort, so none holds a quote. */
-export function sectionCommand(section: MyPullRequestsSection, sorts: MyPullRequestsSorts, gh = 'gh'): string {
+/** The search strings come from `SEARCHES`, a validated sort and validated owners, so none holds a quote. */
+export function sectionCommand(section: MyPullRequestsSection, query: MyPullRequestsQuery, gh = 'gh'): string {
   const first = section === 'closed' ? CLOSED_FETCH : SECTION_LIMIT
-  const query = `query { result: search(type: ISSUE, first: ${first}, query: "${sectionSearch(section, sorts)}") { ...prs } }\n${FRAGMENT}`
-  return `${gh} api graphql -f query=${singleQuoted(query)}`
+  const graphql = `query { result: search(type: ISSUE, first: ${first}, query: "${sectionSearch(section, query)}") { ...prs } }\n${FRAGMENT}`
+  return `${gh} api graphql -f query=${singleQuoted(graphql)}`
 }
 
 export type ReviewDecision = 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED'
