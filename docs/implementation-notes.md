@@ -88,6 +88,15 @@ bare prefix, or `${SHELL}` would expand on the Mac.
 
 The owner-logo fetch (below) also runs Mac-side for a remote workspace.
 
+### The clipboard
+
+A program in the VM has no Mac pasteboard, so it copies with OSC 52. Claude Code does this for its
+own mouse selection, and vim and tmux can be set up to. `onClipboardWrite` in `renderer/terminalPane.ts` takes
+the write on every pane, local or remote. So any output can set the clipboard while the window has
+focus, including a file from a cloned repository that you `cat`. Without focus, Chromium refuses the
+write and only `console.warn` sees it. Ghostty, kitty and WezTerm accept OSC 52 writes too. A read is
+never answered, and an OSC 52 in replayed output is dropped.
+
 ### The worktree symlink
 
 `git worktree add` runs Mac-side and records absolute bridge paths, which do not exist in the VM. The

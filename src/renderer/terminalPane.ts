@@ -92,6 +92,8 @@ export class TerminalPaneView implements View {
     this.term.attachCustomKeyEventHandler(this.onKeyEvent)
     const selection = this.term.onSelectionChange(() => this.copySelection())
     this.disposers.push(() => selection.dispose())
+    const osc52 = this.term.parser.registerOscHandler(52, this.onClipboardWrite)
+    this.disposers.push(() => osc52.dispose())
     this.observer = new ResizeObserver(() => this.scheduleFit())
   }
 
@@ -238,6 +240,25 @@ export class TerminalPaneView implements View {
     // clipboard on a stray click in the pane.
     if (text === '') return
     this.copyToClipboard(text)
+  }
+
+  /**
+   * OSC 52 (`ESC ] 52 ; c ; <base64> BEL`) is how a program with no pasteboard of its own copies.
+   * Claude Code in an OrbStack VM or over ssh does its own mouse selection and sends one, where on
+   * the Mac it would run `pbcopy`. A replayed one is a past copy, and pasting it now would
+   * overwrite whatever the reader copied since. An empty one would wipe the clipboard.
+   */
+  private readonly onClipboardWrite = (data: string): boolean => {
+    const encoded = data.slice(data.indexOf(';') + 1)
+    if (this.replaying > 0 || encoded === '') return true
+    try {
+      const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0))
+      this.copyToClipboard(new TextDecoder().decode(bytes))
+    } catch {
+      // Not base64, which includes a read (`?`). A read is never answered: the pane would hand the
+      // clipboard to whatever runs in it.
+    }
+    return true
   }
 
   private markExited(): void {

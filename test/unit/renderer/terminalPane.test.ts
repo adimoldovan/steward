@@ -296,6 +296,48 @@ describe('TerminalPaneView', () => {
   })
 
   /**
+   * A program that cannot reach the Mac's pasteboard (Claude Code in a VM or over ssh) copies with
+   * OSC 52. A replayed one is a stale copy; a `?` is a read, which is never answered.
+   */
+  it('copies an OSC 52 write from live output, not from a replay or a read', async () => {
+    const key = sessionKey('a', 'claude')
+    const write = vi.fn()
+    let deliver: ((key: SessionKey, data: string) => void) | null = null
+    Object.defineProperty(window, 'steward', {
+      configurable: true,
+      value: {
+        terminals: {
+          detach: vi.fn(),
+          resize: vi.fn(),
+          write,
+          writeBinary: vi.fn(),
+          onData: (cb: (key: SessionKey, data: string) => void) => {
+            deliver = cb
+            return () => {}
+          },
+          onExit: () => () => {},
+          attach: (): Promise<{ buffered: string; alive: boolean }> =>
+            Promise.resolve({ buffered: `\u001b]52;c;${btoa('stale')}\u0007`, alive: true }),
+        },
+      },
+    })
+    const copy = vi.fn()
+    const pane = new TerminalPaneView(key, copy)
+    await pane.start()
+    await flushWrites(pane)
+    expect(copy).not.toHaveBeenCalled()
+
+    deliver!(key, '\u001b]52;c;?\u0007')
+    deliver!(key, '\u001b]52;c;\u0007')
+    // "héllo ✓" as UTF-8, so a decoder that read bytes as Latin-1 would fail.
+    deliver!(key, '\u001b]52;c;aMOpbGxvIOKckw==\u0007')
+    await flushWrites(pane)
+    expect(copy.mock.calls).toEqual([['héllo ✓']])
+    expect(write).not.toHaveBeenCalled()
+    pane.dispose()
+  })
+
+  /**
    * Copy on selection. The guard matters more than the copy: clearing a selection fires the same
    * event with nothing selected, and copying that would wipe the clipboard on a stray click.
    *
