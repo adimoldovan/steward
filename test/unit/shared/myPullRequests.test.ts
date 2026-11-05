@@ -12,7 +12,8 @@ function node(overrides: Record<string, unknown> = {}): Record<string, unknown> 
   return {
     number: 7, title: 'Fix', url: 'https://github.com/o/r/pull/7', isDraft: false, state: 'OPEN',
     updatedAt: '2026-11-04T00:00:00Z', closedAt: null, reviewDecision: 'REVIEW_REQUIRED',
-    author: { login: 'ann' }, repository: { nameWithOwner: 'o/r' },
+    author: { login: 'ann', avatarUrl: 'https://avatars.githubusercontent.com/u/1?s=40' },
+    repository: { nameWithOwner: 'o/r', owner: { __typename: 'Organization', avatarUrl: 'https://avatars.githubusercontent.com/u/2?s=40' } },
     reviewRequests: { nodes: [{ requestedReviewer: { combinedSlug: 'o/qa' } }, { requestedReviewer: { login: 'bob' } }] },
     commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE', contexts: {
       checkRunCount: 4, checkRunCountsByState: [{ state: 'SUCCESS', count: 2 }, { state: 'SKIPPED', count: 1 }, { state: 'FAILURE', count: 1 }],
@@ -57,6 +58,18 @@ describe('my pull requests', () => {
       repository: 'o/r', author: 'ann', reviewDecision: 'REVIEW_REQUIRED', teams: ['o/qa'],
       checks: { state: 'failure', passed: 4, total: 5 },
     })
+  })
+
+  it('reads the author and owner avatars and the owner kind, and drops an avatar that is not https', () => {
+    const read = (overrides: Record<string, unknown>) => {
+      const result = decodeSectionResult('created', ok(section([node(overrides)])), 1000)
+      if (result.status !== 'ok') throw new Error('unavailable')
+      const { authorAvatar, ownerAvatar, ownerIsUser } = result.value.items[0]!
+      return [authorAvatar, ownerAvatar, ownerIsUser]
+    }
+    expect(read({})).toEqual(['https://avatars.githubusercontent.com/u/1?s=40', 'https://avatars.githubusercontent.com/u/2?s=40', false])
+    expect(read({ author: null, repository: { nameWithOwner: 'o/r', owner: { __typename: 'User', avatarUrl: 'javascript:alert(1)' } } }))
+      .toEqual([null, null, true])
   })
 
   it('orders the closed section by close date and keeps ten', () => {

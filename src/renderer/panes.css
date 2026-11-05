@@ -178,6 +178,21 @@
   min-width: 0;
 }
 
+.my-pulls-row__avatar {
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+  border-radius: var(--radius-xs);
+  vertical-align: -3px;
+  /* A transparent avatar would otherwise lose its edges on the row's fill. */
+  background: var(--bg-elevated);
+  object-fit: cover;
+}
+
+.my-pulls-row__avatar--round {
+  border-radius: 50%;
+}
+
 .my-pulls-row__worktree-chip {
   font-family: inherit;
   color: var(--fg);

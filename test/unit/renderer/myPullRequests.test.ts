@@ -6,7 +6,7 @@ import type { MyPullRequest, MyPullRequests, MyPullRequestsSection, MyPullReques
 
 function pullRequest(overrides: Partial<MyPullRequest> = {}): MyPullRequest {
   return {
-    number: 7, title: 'Fix', url: 'https://github.com/o/r/pull/7', repository: 'O/R', author: 'ann', isDraft: false,
+    number: 7, title: 'Fix', url: 'https://github.com/o/r/pull/7', repository: 'O/R', author: 'ann', authorAvatar: null, ownerAvatar: null, ownerIsUser: false, isDraft: false,
     state: 'OPEN', updatedAt: '2026-11-04T00:00:00Z', closedAt: null, reviewDecision: null, teams: ['o/qa'], checks: null,
     ...overrides,
   }
@@ -316,6 +316,51 @@ describe('MyPullRequestsView', () => {
     expect(disabled('mapped')).toEqual([false, false, false])
     expect(disabled('elsewhere')).toEqual([true, true, true])
     expect(disabled('merged')).toEqual([true, true, true])
+  })
+})
+
+describe('avatars', () => {
+  it('draws the owner logo before the repository and the author picture before the author, and drops one that fails', async () => {
+    const view = new MyPullRequestsView()
+    view.show()
+    reads[0]!.resolve(all([pullRequest({ ownerAvatar: 'https://a/owner', authorAvatar: 'https://a/ann' })]))
+    await settle()
+    const meta = view.el.querySelector<HTMLElement>('[data-section="created"] .my-pulls-row__meta')!
+    const images = [...meta.querySelectorAll('img')]
+    expect(images.map((img) => [img.getAttribute('src'), img.nextSibling?.textContent])).toEqual([
+      ['https://a/owner', 'O/R#7'],
+      ['https://a/ann', 'ann'],
+    ])
+    expect(images.every((img) => img.getAttribute('referrerpolicy') === 'no-referrer' && img.getAttribute('alt') === '')).toBe(true)
+    expect(meta.title).toBe(`${meta.textContent}\nhttps://github.com/o/r/pull/7`)
+
+    images[1]!.dispatchEvent(new Event('error'))
+    expect(meta.querySelectorAll('img')).toHaveLength(1)
+  })
+
+  it('draws a user owner round and an organisation owner square', async () => {
+    const view = new MyPullRequestsView()
+    view.show()
+    reads[0]!.resolve({
+      created: list([pullRequest({ ownerAvatar: 'https://a/org' })]),
+      review: list([pullRequest({ ownerAvatar: 'https://a/user', ownerIsUser: true })]),
+      team: list([]), closed: list([]),
+    })
+    await settle()
+    const round = (section: MyPullRequestsSection) =>
+      view.el.querySelector(`[data-section="${section}"] .my-pulls-row__avatar`)!.classList.contains('my-pulls-row__avatar--round')
+    expect([round('created'), round('review')]).toEqual([false, true])
+  })
+
+  it('draws no author picture and no empty part for a deleted author', async () => {
+    const view = new MyPullRequestsView()
+    view.show()
+    reads[0]!.resolve(all([pullRequest({ author: null, authorAvatar: 'https://a/ghost', ownerAvatar: 'https://a/owner' })]))
+    await settle()
+    const meta = view.el.querySelector<HTMLElement>('[data-section="created"] .my-pulls-row__meta')!
+    expect([...meta.querySelectorAll('img')].map((img) => img.getAttribute('src'))).toEqual(['https://a/owner'])
+    expect(meta.textContent).toMatch(/^O\/R#7 • Updated /)
+    expect(meta.title.split('\n')[0]).toBe(meta.textContent)
   })
 })
 

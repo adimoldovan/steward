@@ -48,18 +48,58 @@ function stateIcon(pullRequest: MyPullRequest): string {
   return pullRequest.isDraft ? 'git-pull-request-draft my-pulls-row__icon--draft' : 'git-pull-request my-pulls-row__icon--open'
 }
 
-/** The second line: where it lives, who wrote it, when it last moved, and why it is on this list. */
-export function metaLine(pullRequest: MyPullRequest, section: MyPullRequestsSection, now = Date.now()): string {
+/** The second line after the repository and the author: when it last moved, and why it is on this list. */
+function metaDetails(pullRequest: MyPullRequest, section: MyPullRequestsSection, now: number): string[] {
   const when =
     pullRequest.state === 'MERGED' && pullRequest.closedAt !== null
       ? `Merged ${ago(pullRequest.closedAt, now)}`
       : pullRequest.state === 'CLOSED' && pullRequest.closedAt !== null
         ? `Closed ${ago(pullRequest.closedAt, now)}`
         : `Updated ${ago(pullRequest.updatedAt, now)}`
-  const parts = [`${pullRequest.repository}#${pullRequest.number}`, pullRequest.author, when]
+  const parts = [when]
   if (section === 'review') parts.push('Review requested from you')
   if (section === 'team' && pullRequest.teams.length > 0) parts.push(`Review requested from ${pullRequest.teams.join(', ')}`)
-  return parts.filter((part) => part !== null).join(' • ')
+  return parts
+}
+
+/** The second line as text: where it lives, who wrote it, when it last moved, and why it is on this list. */
+export function metaLine(pullRequest: MyPullRequest, section: MyPullRequestsSection, now = Date.now()): string {
+  return [`${pullRequest.repository}#${pullRequest.number}`, pullRequest.author, ...metaDetails(pullRequest, section, now)]
+    .filter((part) => part !== null)
+    .join(' • ')
+}
+
+/**
+ * Decoration: `alt=""`, since the text beside it names the same thing. A failed load removes it.
+ * `no-referrer`, as the sidebar's logos: the avatar host has no business knowing who asked.
+ */
+function avatar(url: string | null, round: boolean): HTMLElement | null {
+  if (url === null) return null
+  const img = h('img', {
+    class: `my-pulls-row__avatar${round ? ' my-pulls-row__avatar--round' : ''}`,
+    src: url,
+    alt: '',
+    loading: 'lazy',
+    referrerpolicy: 'no-referrer',
+    onError: () => img.remove(),
+  })
+  return img
+}
+
+function metaRow(pullRequest: MyPullRequest, section: MyPullRequestsSection): HTMLElement {
+  const now = Date.now()
+  const parts: Array<HTMLElement | string> = [
+    h('span', {}, avatar(pullRequest.ownerAvatar, pullRequest.ownerIsUser), `${pullRequest.repository}#${pullRequest.number}`),
+  ]
+  if (pullRequest.author !== null) {
+    parts.push(h('span', {}, avatar(pullRequest.authorAvatar, true), pullRequest.author))
+  }
+  parts.push(...metaDetails(pullRequest, section, now))
+  return h(
+    'div',
+    { class: 'my-pulls-row__meta', title: `${metaLine(pullRequest, section, now)}\n${pullRequest.url}` },
+    ...parts.flatMap((part, index) => (index === 0 ? [part] : [' • ', part])),
+  )
 }
 
 /** The workspace pull requests pane's menu. The worktree items need an open pull request and a workspace that holds its repository. */
@@ -135,7 +175,7 @@ function row(pullRequest: MyPullRequest, context: RowContext): HTMLElement {
               'Worktree',
             ),
       ),
-      h('div', { class: 'my-pulls-row__meta' }, metaLine(pullRequest, section)),
+      metaRow(pullRequest, section),
     ),
     h(
       'div',

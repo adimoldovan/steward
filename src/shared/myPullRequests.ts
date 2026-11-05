@@ -60,8 +60,8 @@ const FRAGMENT = `fragment prs on SearchResultItemConnection {
   issueCount
   nodes { ... on PullRequest {
     number title url isDraft state updatedAt closedAt reviewDecision
-    author { login }
-    repository { nameWithOwner }
+    author { login avatarUrl(size: 40) }
+    repository { nameWithOwner owner { __typename avatarUrl(size: 40) } }
     reviewRequests(first: 20) { nodes { requestedReviewer { ... on Team { combinedSlug } } } }
     commits(last: 1) { nodes { commit { statusCheckRollup { state contexts {
       checkRunCount checkRunCountsByState { state count }
@@ -87,6 +87,11 @@ export interface MyPullRequest {
   /** `owner/name`. */
   readonly repository: string
   readonly author: string | null
+  readonly authorAvatar: string | null
+  /** The repository owner's avatar: a user's picture or an organisation's logo. */
+  readonly ownerAvatar: string | null
+  /** A user's picture is drawn round, an organisation's logo square, as GitHub does. */
+  readonly ownerIsUser: boolean
   readonly isDraft: boolean
   readonly state: 'OPEN' | 'CLOSED' | 'MERGED'
   readonly updatedAt: string
@@ -109,6 +114,12 @@ export type MyPullRequests = Readonly<Partial<Record<MyPullRequestsSection, Gith
 type Json = Record<string, unknown>
 const object = (value: unknown): Json | null => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Json) : null)
 const array = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : [])
+
+/** The renderer loads these as `<img>`, so only an `https` URL gets through. */
+function avatar(raw: unknown): string | null {
+  const url = object(raw)?.avatarUrl
+  return typeof url === 'string' && url.startsWith('https://') ? url : null
+}
 
 const PASSING = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
 
@@ -141,7 +152,8 @@ export function decodeMyPullRequest(raw: unknown): MyPullRequest | null {
   const { number, title, url, isDraft, state, updatedAt, closedAt, reviewDecision } = value
   if (typeof number !== 'number' || typeof title !== 'string' || typeof url !== 'string' || url === '') return null
   if (typeof isDraft !== 'boolean' || typeof updatedAt !== 'string' || !STATES.has(state)) return null
-  const repository = object(value.repository)?.nameWithOwner
+  const repositoryNode = object(value.repository)
+  const repository = repositoryNode?.nameWithOwner
   if (typeof repository !== 'string') return null
   const login = object(value.author)?.login
   const teams = array(object(value.reviewRequests)?.nodes)
@@ -153,6 +165,9 @@ export function decodeMyPullRequest(raw: unknown): MyPullRequest | null {
     url,
     repository,
     author: typeof login === 'string' ? login : null,
+    authorAvatar: avatar(value.author),
+    ownerAvatar: avatar(repositoryNode?.owner),
+    ownerIsUser: object(repositoryNode?.owner)?.__typename === 'User',
     isDraft,
     state: state as MyPullRequest['state'],
     updatedAt,

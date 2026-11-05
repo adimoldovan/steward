@@ -9,8 +9,9 @@
          bridge rather than as a file:// src. Measured, not guessed: an <img> needs img-src, and
          Chromium's PDF viewer needs both object-src (the plugin's own data) and frame-src (the
          viewer is a subframe). Missing either one fails as a blank pane. -->
-    <!-- https: in img-src has two users: the markdown preview's badges, and the sidebar rail's
-         workspace logos (an owner avatar on the host named by the workspace's own git remote).
+    <!-- https: in img-src has three users: the markdown preview's badges, the sidebar rail's
+         workspace logos (an owner avatar on the host named by the workspace's own git remote), and
+         the Pull Requests screen's owner and author avatars (GitHub's GraphQL `avatarUrl`).
          steward-markdown: is the preview's workspace images. The preview's srcdoc frame inherits
          this policy on top of its own, so an image must pass both; the frame's own policy has no
          'self', data: or blob:. -->

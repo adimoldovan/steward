@@ -96,8 +96,9 @@
   --term-bright-cyan: #73c7d3;
   --term-bright-white: #ffffff;
 
-  /* Three steps, and nothing rounds to a value outside them: chips and fields, rows and buttons,
-     anything that floats. */
+  /* Four steps, and nothing rounds to a value outside them: inline avatars, chips and fields,
+     rows and buttons, anything that floats. */
+  --radius-xs: 3px;
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
