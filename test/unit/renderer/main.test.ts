@@ -64,12 +64,14 @@ interface Harness {
     updateInstalled?: boolean
     onUpdateInstalled?: () => void
   }
+  /** Every `workspaces.onChanged` listener: calling them is a `workspaces.json` write. */
+  configChanged: Array<() => void>
 }
 
 let harness: Harness
 
 function stubApi(ws: Workspace): StewardApi {
-  harness = { writes: [], activated: [], adds: 0, menu: new Map(), claudeCommands: [], startCommands: [], lifecycle: {} }
+  harness = { writes: [], activated: [], adds: 0, menu: new Map(), claudeCommands: [], startCommands: [], lifecycle: {}, configChanged: [] }
   return {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
@@ -99,7 +101,10 @@ function stubApi(ws: Workspace): StewardApi {
       remove: () => Promise.resolve({ outcome: 'refused' } as const),
       onEvicted: () => () => {},
       onSelect: () => () => {},
-      onChanged: () => () => {},
+      onChanged: (listener) => {
+        harness.configChanged.push(listener)
+        return () => {}
+      },
     },
     worktrees: {
       create: () => Promise.resolve(null),
@@ -217,6 +222,7 @@ function stubApi(ws: Workspace): StewardApi {
     },
     remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), onRefresh: () => () => {} },
     linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null) },
+    myPullRequests: { read: () => new Promise<never>(() => undefined), repoWorkspaces: () => Promise.resolve({}) },
     lifecycle: {
       onDirtyDocuments: (cb) => ((harness.lifecycle.dirtyDocuments = cb), () => {}),
       onSaveDocuments: (cb) => ((harness.lifecycle.saveDocuments = cb), () => {}),
@@ -364,6 +370,58 @@ describe('main.ts wiring', () => {
     expect(read, 'and again when Home is already up').toHaveBeenCalled()
   }, 20_000)
 
+  it('switches between Home, Pull Requests and a workspace, and loads the pull requests when shown', async () => {
+    await boot(workspace([]))
+    const read = vi.spyOn(window.steward.myPullRequests, 'read')
+    const home = document.querySelector<HTMLElement>('.home-view')!
+    const pulls = document.querySelector<HTMLElement>('.my-pulls')!
+    const homeButton = document.querySelector<HTMLElement>('.sidebar-nav [title="Home"]')!
+    const pullsButton = document.querySelector<HTMLElement>('.sidebar-nav [title="Pull Requests"]')!
+    const state = () => [home.hidden, pulls.hidden, homeButton.getAttribute('aria-current'), pullsButton.getAttribute('aria-current')]
+    expect(state(), 'a workspace is selected').toEqual([true, true, 'false', 'false'])
+
+    pullsButton.click()
+    await tick()
+    expect(state()).toEqual([true, false, 'false', 'true'])
+    expect(read).toHaveBeenCalledOnce()
+
+    document.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
+    await tick()
+    expect(state()).toEqual([true, true, 'false', 'false'])
+
+    // The archived list reads on every load; the settings load drops a superseded read before it asks.
+    const homeLoads = vi.spyOn(window.steward.workspaces, 'read')
+    harness.menu.get('menu:showArchived')!(false)
+    await tick()
+    expect(state(), 'Show Archived lives on Home').toEqual([false, true, 'true', 'false'])
+    expect(homeLoads, 'Home loads once').toHaveBeenCalledOnce()
+
+    pullsButton.click()
+    homeButton.click()
+    await tick()
+    expect(state()).toEqual([false, true, 'true', 'false'])
+  }, 20_000)
+
+  it('reloads the page that comes back when the selected workspace is removed', async () => {
+    await boot(workspace([]))
+    const pullsButton = document.querySelector<HTMLElement>('.sidebar-nav [title="Pull Requests"]')!
+    pullsButton.click()
+    await tick()
+    document.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
+    await tick()
+    const pulls = document.querySelector<HTMLElement>('.my-pulls')!
+    expect(pulls.hidden).toBe(true)
+
+    const read = vi.spyOn(window.steward.myPullRequests, 'read')
+    vi.spyOn(window.steward.workspaces, 'read').mockResolvedValue({ ok: true, workspaces: [] })
+    for (const listener of harness.configChanged) listener()
+    await tick()
+    await tick()
+
+    expect(pulls.hidden).toBe(false)
+    expect(read).toHaveBeenCalledOnce()
+  }, 20_000)
+
   it("asks main for the folder picker from Home's Add Workspace button", async () => {
     await boot(workspace([]))
 
@@ -417,7 +475,7 @@ describe('main.ts wiring', () => {
     issue!.dispatchEvent(new Event('change', { bubbles: true }))
     pullRequest!.focus()
     pullRequest!.value = '/typing'
-    const homeButton = document.querySelector<HTMLElement>('.sidebar-nav .sidebar-nav-item')!
+    const homeButton = document.querySelector<HTMLElement>('.sidebar-nav [title="Home"]')!
     homeButton.click()
     await tick()
     expect(issue!.value, 'the read waits for the save').toBe('/fix')
@@ -451,7 +509,7 @@ describe('main.ts wiring', () => {
         }),
     )
 
-    document.querySelector<HTMLElement>('.sidebar-nav .sidebar-nav-item')!.click()
+    document.querySelector<HTMLElement>('.sidebar-nav [title="Home"]')!.click()
     await tick()
     issue.value = '/fix'
     issue.dispatchEvent(new Event('change', { bubbles: true }))

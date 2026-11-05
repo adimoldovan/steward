@@ -1,5 +1,6 @@
 import { h } from './dom.ts'
 import { HomeView } from './home.ts'
+import { MyPullRequestsView } from './myPullRequests.ts'
 import { openCommandPalette } from './commandPalette.ts'
 import { openWorkspaceSwitcher } from './workspaceSwitcher.ts'
 import { openContextMenu } from './fileTreeMenu.ts'
@@ -124,20 +125,60 @@ const homeButton = h(
     class: 'sidebar-nav-item',
     title: 'Home',
     'aria-current': 'true',
-    onClick: () => {
-      sidebar.showHome()
-      // Again when Home was already up: `showHome` reports nothing then.
-      home.show()
-    },
+    onClick: () => showPage('home'),
   },
   h('i', { class: 'codicon codicon-home' }),
   h('span', { class: 'sidebar-nav-item__label' }, 'Home'),
 )
-// Never disposed, like `sidebar` and `columns`: it lives as long as the window.
+const pullsButton = h(
+  'button',
+  {
+    type: 'button',
+    class: 'sidebar-nav-item',
+    title: 'Pull Requests',
+    'aria-current': 'false',
+    onClick: () => showPage('pulls'),
+  },
+  h('i', { class: 'codicon codicon-git-pull-request' }),
+  h('span', { class: 'sidebar-nav-item__label' }, 'Pull Requests'),
+)
+// Never disposed, like `sidebar` and `columns`: they live as long as the window.
 const home = new HomeView(
   () => window.steward.workspaces.add(),
   () => void sidebar.load(),
 )
+const pulls = new MyPullRequestsView((message) => sidebar.showWorktreeRefusal(message))
+
+/** What the main area shows while no workspace is selected. */
+type Page = 'home' | 'pulls'
+let page: Page = 'home'
+let pageSwitching = false
+
+function renderPage(): void {
+  const none = selectedWorkspace === null
+  home.el.hidden = !none || page !== 'home'
+  pulls.el.hidden = !none || page !== 'pulls'
+  homeButton.setAttribute('aria-current', String(none && page === 'home'))
+  pullsButton.setAttribute('aria-current', String(none && page === 'pulls'))
+}
+
+/** `load: false` for a caller that loads Home itself, as Settings and Show Archived do. */
+function showPage(next: Page, load = true): void {
+  if (next !== 'home') home.commitEdits()
+  page = next
+  // `showHome` reports the deselection, and that report must not load Home: this function does.
+  pageSwitching = true
+  try {
+    sidebar.showHome()
+  } finally {
+    pageSwitching = false
+  }
+  renderPage()
+  if (!load) return
+  // Again when the page was already up: `showHome` reports nothing then.
+  if (page === 'home') home.show()
+  else pulls.show()
+}
 
 let selectedWorkspace: Workspace | null = null
 const sidebar = new SidebarView((workspace) => {
@@ -146,9 +187,12 @@ const sidebar = new SidebarView((workspace) => {
   document.title = windowTitle.textContent
   searchButton.disabled = workspace === null
   if (workspace !== null) home.commitEdits()
-  home.el.hidden = workspace !== null
-  if (workspace === null) home.show()
-  homeButton.setAttribute('aria-current', String(workspace === null))
+  renderPage()
+  // An archived or removed workspace also lands here: the page that comes back reloads.
+  if (workspace === null && !pageSwitching) {
+    if (page === 'home') home.show()
+    else pulls.show()
+  }
   columns.show(workspace)
   // Selecting a workspace makes it active: auto-pull's selection trigger (f-103). Main keeps the id
   // as the last activated one, so its foreground trigger has something to replay.
@@ -180,7 +224,7 @@ window.steward.menu.on('menu:openSettings', openWorkspaceSettings)
 const openAppSettings = (): void => {
   closeSettingsMenu?.()
   if (isOverlayOpen()) return
-  sidebar.showHome()
+  showPage('home', false)
   home.showSettings()
 }
 window.steward.menu.on('menu:appSettings', openAppSettings)
@@ -240,7 +284,7 @@ window.steward.lifecycle.ready()
 // from under an open sheet would leave it editing one that is no longer on screen.
 window.steward.menu.on('menu:showArchived', () => {
   if (isOverlayOpen()) return
-  sidebar.showHome()
+  showPage('home', false)
   home.showArchived()
 })
 
@@ -282,7 +326,7 @@ void window.steward.uiState
 const sidebarShell = h(
   'div',
   { class: 'sidebar-shell' },
-  h('nav', { class: 'sidebar-nav' }, homeButton),
+  h('nav', { class: 'sidebar-nav' }, homeButton, pullsButton),
   sidebar.el,
   h(
     'div',
@@ -292,7 +336,7 @@ const sidebarShell = h(
     settingsButton,
   ),
 )
-layout.append(titleBar, sidebarShell, resizer.el, columns.el, home.el)
+layout.append(titleBar, sidebarShell, resizer.el, columns.el, home.el, pulls.el)
 document.getElementById('root')!.append(layout)
 
 // ⌘K toggles the command palette — closed when open, otherwise opened for the selected

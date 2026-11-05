@@ -71,7 +71,7 @@ import { openInITerm, openInVSCode, openWebURL } from './externalApps.ts'
 import { buildCommitDiff, buildDiff } from './gitDiff.ts'
 import { readCommitFiles, readGitLog } from './gitLog.ts'
 import { gitQueue, repositoryRoot } from './git.ts'
-import { readWorkspaceLogos, repoURL } from './githubRemote.ts'
+import { readRepoWorkspaces, readWorkspaceLogos, repoURL } from './githubRemote.ts'
 import { fetchBranch, pullBranch, pushBranch } from './gitNetwork.ts'
 import { readGitStatus, RepositoryRootCache } from './gitStatus.ts'
 import { discard, stage, unstage } from './gitWrite.ts'
@@ -95,7 +95,8 @@ import { WorktreeCIStatusDetector, wireCIStatusDetector } from './worktreeCIStat
 import { wirePullRequestActions } from './worktreePullRequestActions.ts'
 import { wireRemoteLists } from './remoteLists.ts'
 import { readGitHubIssues } from './githubIssues.ts'
-import { readGitHubPullRequests, searchGitHubPullRequests } from './githubPullRequests.ts'
+import { readGitHubPullRequests, readMyPullRequests, searchGitHubPullRequests } from './githubPullRequests.ts'
+import { decodeMyPullRequestsSections, decodeMyPullRequestsSorts } from '../shared/myPullRequests.ts'
 import { wireLinear } from './linearIpc.ts'
 import { readFizzyCards } from './fizzyCards.ts'
 import { readFizzyBoardURL } from './fizzyBoardURL.ts'
@@ -425,6 +426,10 @@ export function registerHandlers(
     handle: (channel, handler) => ipcMain.handle(channel, (_event, ...args: unknown[]) => handler(...args)),
     on: (channel, listener) => ipcMain.on(channel, (_event, ...args: unknown[]) => listener(...args)),
   })
+  ipcMain.handle('myPullRequests:repoWorkspaces', () => readRepoWorkspaces())
+  ipcMain.handle('myPullRequests:read', (_event, sorts: unknown, sections: unknown) =>
+    readMyPullRequests(decodeMyPullRequestsSorts(sorts), decodeMyPullRequestsSections(sections), homedir()),
+  )
   wireLinear({ handle: (channel, handler) => ipcMain.handle(channel, (_event, ...args: unknown[]) => handler(...args)) })
 
   ipcMain.handle('workspaces:mutate', async (_event, payload: unknown): Promise<MutateOutcome> => {

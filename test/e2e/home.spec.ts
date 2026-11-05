@@ -15,7 +15,7 @@ test('Home shows while nothing is selected, and the settings button opens the se
   const nativeTitle = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getTitle())
   try {
     const home = window.locator('.home-view')
-    const homeButton = window.locator('.sidebar-nav .sidebar-nav-item')
+    const homeButton = window.locator('.sidebar-nav [title="Home"]')
     const settingsButton = window.locator('.sidebar-footer [aria-label="Settings"]')
     const items = window.locator('.file-tree-menu__item')
     await expect(home).toContainText('Welcome')

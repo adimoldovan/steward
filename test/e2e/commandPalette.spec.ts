@@ -112,7 +112,7 @@ test('the title bar search button opens the palette, and is disabled until a wor
 
     await window.keyboard.press('Escape')
     await expect(palette).toBeHidden()
-    await window.locator('.sidebar-nav .sidebar-nav-item').click()
+    await window.locator('.sidebar-nav [title="Home"]').click()
     await expect(search).toBeDisabled()
   } finally {
     await close()

@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest'
+import {
+  decodeMyPullRequestsSections,
+  decodeMyPullRequestsSorts,
+  decodeSectionResult,
+  sectionCommand,
+  sectionBrowseURL,
+  sectionSearch,
+} from '../../../src/shared/myPullRequests.ts'
+
+function node(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    number: 7, title: 'Fix', url: 'https://github.com/o/r/pull/7', isDraft: false, state: 'OPEN',
+    updatedAt: '2026-11-04T00:00:00Z', closedAt: null, reviewDecision: 'REVIEW_REQUIRED',
+    author: { login: 'ann' }, repository: { nameWithOwner: 'o/r' },
+    reviewRequests: { nodes: [{ requestedReviewer: { combinedSlug: 'o/qa' } }, { requestedReviewer: { login: 'bob' } }] },
+    commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE', contexts: {
+      checkRunCount: 4, checkRunCountsByState: [{ state: 'SUCCESS', count: 2 }, { state: 'SKIPPED', count: 1 }, { state: 'FAILURE', count: 1 }],
+      statusContextCount: 1, statusContextCountsByState: [{ state: 'SUCCESS', count: 1 }],
+    } } } }] },
+    ...overrides,
+  }
+}
+
+const ok = (result: unknown) => ({ status: 0, stdout: JSON.stringify({ data: { result } }), stderr: '', timedOut: false })
+const section = (nodes: unknown[], issueCount = nodes.length) => ({ issueCount, nodes })
+
+describe('my pull requests', () => {
+  it('splits explicit and team review requests, and sorts only the first two sections', () => {
+    const sorts = { created: 'created', review: 'updated' } as const
+    expect(sectionSearch('created', sorts)).toBe('is:pr is:open archived:false author:@me sort:created-desc')
+    expect(sectionSearch('review', sorts)).toContain('user-review-requested:@me sort:updated-desc')
+    expect(sectionSearch('team', { created: 'created', review: 'created' })).toBe(
+      'is:pr is:open archived:false review-requested:@me -user-review-requested:@me sort:updated-desc',
+    )
+    expect(sectionBrowseURL('created', sorts)).toBe(`https://github.com/pulls?q=${encodeURIComponent(sectionSearch('created', sorts))}`)
+  })
+
+  it('only takes the two known sorts from the renderer', () => {
+    expect(decodeMyPullRequestsSorts({ created: 'created', review: "x'; echo" })).toEqual({ created: 'created', review: 'updated' })
+    expect(decodeMyPullRequestsSorts(null)).toEqual({ created: 'updated', review: 'updated' })
+    expect(sectionCommand('created', { created: 'updated', review: 'updated' })).toMatch(/^gh api graphql -f query='query \{ result: search\(type: ISSUE, first: 20,/)
+  })
+
+  it('reads only the sections asked for, and all four when the answer names none', () => {
+    expect(decodeMyPullRequestsSections(['review', 'nope', 'created'])).toEqual(['created', 'review'])
+    expect(decodeMyPullRequestsSections('review')).toEqual(['created', 'review', 'team', 'closed'])
+    expect(decodeMyPullRequestsSections([])).toEqual(['created', 'review', 'team', 'closed'])
+  })
+
+  it('decodes review state, team requests and check counts', () => {
+    const result = decodeSectionResult('created', ok(section([node()], 25)), 1000)
+    expect(result.status).toBe('ok')
+    if (result.status !== 'ok') return
+    expect(result.value.total).toBe(25)
+    expect(result.value.items[0]).toMatchObject({
+      repository: 'o/r', author: 'ann', reviewDecision: 'REVIEW_REQUIRED', teams: ['o/qa'],
+      checks: { state: 'failure', passed: 4, total: 5 },
+    })
+  })
+
+  it('orders the closed section by close date and keeps ten', () => {
+    const closed = Array.from({ length: 12 }, (_, index) =>
+      node({ number: index, state: 'MERGED', closedAt: `2026-10-${String(10 + index).padStart(2, '0')}T00:00:00Z` }),
+    )
+    const result = decodeSectionResult('closed', ok(section([...closed.filter((_, i) => i % 2 === 0), ...closed.filter((_, i) => i % 2 === 1)], 40)), 1000)
+    if (result.status !== 'ok') throw new Error('unavailable')
+    expect(result.value.items.map((pr) => pr.number)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2])
+  })
+
+  it('reports a failed or malformed answer as unavailable, not as empty', () => {
+    expect(decodeSectionResult('team', { status: 1, stdout: '', stderr: 'HTTP 502\n', timedOut: false }, 1000)).toEqual({ status: 'unavailable', message: 'HTTP 502' })
+    expect(decodeSectionResult('team', ok(null), 1000).status).toBe('unavailable')
+  })
+})

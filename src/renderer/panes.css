@@ -23,7 +23,8 @@
 /* The home view covers the columns rather than replacing them: taking the columns out of the
    page would kill the file viewer's webviews. Both are placed explicitly so the grid overlaps them. */
 .app-layout > .workspace-columns,
-.app-layout > .home-view {
+.app-layout > .home-view,
+.app-layout > .my-pulls {
   grid-column: 3;
   grid-row: 2;
 }
@@ -36,6 +37,182 @@
 
 .home-view[hidden] {
   display: none;
+}
+
+.my-pulls {
+  z-index: 1;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+.my-pulls[hidden] {
+  display: none;
+}
+
+.my-pulls__content {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 48px 16px;
+}
+
+.my-pulls__status {
+  margin: 0;
+  color: var(--fg-muted);
+  user-select: text;
+}
+
+.my-pulls__body {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.my-pulls-section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.my-pulls-section__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  align-self: stretch;
+}
+
+.my-pulls-section__title {
+  margin: 0;
+}
+
+.my-pulls-section__sort {
+  color: var(--fg);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: var(--text-xs);
+}
+
+.my-pulls-section__empty {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+
+.my-pulls-section__rows {
+  align-self: stretch;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.my-pulls-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 150px 80px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.my-pulls-row + .my-pulls-row {
+  border-top: 1px solid var(--border);
+}
+
+.my-pulls-row:hover {
+  background: var(--fill-hover);
+}
+
+.my-pulls-row__icon {
+  align-self: start;
+  padding-top: 2px;
+}
+
+.my-pulls-row__icon--open {
+  color: var(--hue-green);
+}
+
+.my-pulls-row__icon--merged {
+  color: var(--hue-purple);
+}
+
+.my-pulls-row__icon--closed {
+  color: var(--hue-red);
+}
+
+.my-pulls-row__icon--draft {
+  color: var(--fg-muted);
+}
+
+.my-pulls-row__text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.my-pulls-row__title {
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.my-pulls-row__meta {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.my-pulls-row__review,
+.my-pulls-row__checks {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.my-pulls-row__decision::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.my-pulls-row__decision--review_required {
+  color: var(--warning);
+}
+
+.my-pulls-row__decision--approved {
+  color: var(--hue-green);
+}
+
+.my-pulls-row__decision--changes_requested {
+  color: var(--hue-red);
+}
+
+.my-pulls-row__checks-icon--success {
+  color: var(--hue-green);
+}
+
+.my-pulls-row__checks-icon--failure {
+  color: var(--hue-red);
+}
+
+.my-pulls-row__checks-icon--pending {
+  color: var(--warning);
 }
 
 .home-view__content {

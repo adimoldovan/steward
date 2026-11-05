@@ -35,7 +35,7 @@ export function pullRequestCountLabel(count: number): string {
 }
 
 /** `pr-<n>`: fixed, so opening the same pull request twice names the same worktree. */
-export function pullRequestWorktreeName(pullRequest: GitHubPullRequest): string {
+export function pullRequestWorktreeName(pullRequest: Pick<GitHubPullRequest, 'number'>): string {
   return `pr-${pullRequest.number}`
 }
 
