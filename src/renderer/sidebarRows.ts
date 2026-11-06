@@ -276,8 +276,6 @@ export interface WorktreeRowOptions {
   /** A flow is in flight for this worktree — its archive's dirty check, or a permanent delete.
    *  A trailing spinner, matching the "+"'s. */
   busy: boolean
-  /** Claude is working in this worktree. Pulses the row's icon. */
-  working: boolean
   /** This worktree's auto-pull state, or `null` for nothing to show. */
   autoPullStatus: AutoPullStatus | null
   /** The PR the row shows — the poll's when there is one, else discovery's. `null` for no PR line. */
@@ -383,8 +381,6 @@ export function worktreeRow(
   // The `title` stays, even though the hover sheet (`worktreeHoverSheet.ts`) says all of this and
   // more: in the collapsed rail the name is not rendered at all, so it is the only thing that
   // identifies the row there — and it is what a screen reader reads, which the sheet is not.
-  const icon = worktreeIcon(item.workspace.plainWorktree, pr, options.ciStatus)
-  icon.classList.toggle('sidebar-row__icon--working', options.working)
   const el = h(
     'div',
     {
@@ -400,7 +396,7 @@ export function worktreeRow(
     h(
       'div',
       { class: 'sidebar-row__main' },
-      icon,
+      worktreeIcon(item.workspace.plainWorktree, pr, options.ciStatus),
       h('span', { class: `sidebar-name name-${options.style}` }, labels.primary),
       autoPullBadge(options.autoPullStatus),
       approvalBadge(options.approval),

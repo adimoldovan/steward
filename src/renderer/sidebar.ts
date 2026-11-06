@@ -439,7 +439,7 @@ export class SidebarView implements View {
     this.rebuild()
   }
 
-  /** Every input `buildRow` reads. A row whose key is unchanged renders identically. */
+  /** Every input `buildRow` reads. A row whose key is unchanged keeps its element; `rebuild` then sets `sidebar-row--working` on it. */
   private rowKey(item: SidebarItem): string {
     if (item.kind === 'group') {
       return JSON.stringify([
@@ -460,7 +460,6 @@ export class SidebarView implements View {
       item.workspace.plainWorktree,
       item.id === this.selection,
       nameStyle(item.id, this.runningWorkspaceIDs, this.attentionWorkspaceIDs, this.doneWorkspaceIDs),
-      item.kind === 'worktree' && this.workingWorkspaceIDs.has(item.id),
       this.gitRepoIDs.has(item.id),
       item.kind === 'workspace' ? this.logos[item.id] ?? null : null,
       this.canDrag(),
@@ -563,7 +562,6 @@ export class SidebarView implements View {
           onContextMenu,
           branch: this.branches[item.id] ?? null,
           busy: this.isWorktreeBusy(item.id),
-          working: this.workingWorkspaceIDs.has(item.id),
           autoPullStatus: this.autoPullStatuses[item.id] ?? null,
           ...this.pullRequestState(item.workspace),
         })
@@ -785,8 +783,8 @@ export class SidebarView implements View {
   }
 
   /**
-   * A keyed reconcile, not a rebuild: this now runs on every BEL and every process exit, and
-   * recreating each row would destroy the click target under the pointer mid-click.
+   * A keyed reconcile, not a rebuild: this now runs on every status change and every process exit,
+   * and recreating each row would destroy the click target under the pointer mid-click.
    */
   private rebuild(): void {
     if (this.disposed) return
@@ -809,6 +807,11 @@ export class SidebarView implements View {
       (item) => this.rowKey(item),
       (item) => this.buildRow(item),
     )
+    // A class on the row, not an input to its key: `working` changes on every turn, and replacing a
+    // row drops its keyboard focus and the `dragend` of a drag that started on it.
+    for (const [id, row] of this.rows) {
+      row.view.el.classList.toggle('sidebar-row--working', this.workingWorkspaceIDs.has(id))
+    }
     this.renderFilterEmpty()
     // After the reconcile, so an open card re-anchors onto the row this pass produced rather than
     // onto the one it replaced. See `WorktreeHoverSheets.refresh`.

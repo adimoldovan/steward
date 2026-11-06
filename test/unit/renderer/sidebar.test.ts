@@ -484,6 +484,36 @@ describe('SidebarView', () => {
     sidebar.dispose()
   })
 
+  it('marks a working row on its existing element, and through a rebuild for another reason', async () => {
+    const fixture = [
+      workspace({ id: 'a', name: 'steward' }),
+      workspace({ id: 'a1', name: 'fix', parentID: 'a' }),
+    ]
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
+    const sidebar = newSidebar(() => {})
+    await sidebar.ready
+    pushState({ running: ['a', 'a1'], attention: [], working: [], done: [] })
+    const top = sidebar.el.querySelector('.sidebar-row--workspace')!
+    const worktree = sidebar.el.querySelector('.sidebar-row--worktree')!
+    expect(top.classList.contains('sidebar-row--working')).toBe(false)
+
+    pushState({ running: ['a', 'a1'], attention: [], working: ['a', 'a1'], done: [] })
+    expect(sidebar.el.querySelector('.sidebar-row--workspace')).toBe(top)
+    expect(sidebar.el.querySelector('.sidebar-row--worktree')).toBe(worktree)
+    expect(top.classList.contains('sidebar-row--working')).toBe(true)
+    expect(worktree.classList.contains('sidebar-row--working')).toBe(true)
+    expect(worktree.querySelector('.sidebar-row-spinner')).toBeNull()
+
+    pushState({ running: ['a', 'a1'], attention: ['a'], working: ['a1'], done: [] })
+    const rebuilt = sidebar.el.querySelector('.sidebar-row--workspace')!
+    expect(rebuilt).not.toBe(top)
+    expect(rebuilt.classList.contains('sidebar-row--working')).toBe(false)
+
+    pushState({ running: ['a', 'a1'], attention: [], working: ['a'], done: [] })
+    expect(sidebar.el.querySelector('.sidebar-row--workspace')!.classList.contains('sidebar-row--working')).toBe(true)
+    sidebar.dispose()
+  })
+
   it('starts folded when the stored set names the workspace', async () => {
     const fixture = [
       workspace({ id: 'a', name: 'steward' }),
@@ -2692,7 +2722,7 @@ describe('the worktree hover sheet', () => {
   })
 
   /**
-   * A rebuild runs on every BEL and every process exit, and replaces any row whose key moved. The
+   * A rebuild runs on every status change and every process exit, and replaces any row whose key moved. The
    * card measures the row it hangs off, and a detached element reports an all-zero rectangle — so
    * a card that did not follow the rebuild would jump to the window's top-left corner showing the
    * data it was drawn with.

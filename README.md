@@ -61,8 +61,8 @@ parked workspaces are hidden by default.
 
 ### Claude status
 
-A worktree's icon grows and shrinks while Claude works. Its name turns yellow when Claude needs an
-answer from you, and stays yellow until Claude moves on.
+A row's icon, logo or letter grows and shrinks while Claude works. Its name turns yellow when
+Claude needs an answer from you, and stays yellow until Claude moves on.
 
 ## Worktrees
 

@@ -96,7 +96,7 @@ session state, such as `clear` when Claude quits or `error` when a turn fails, r
 
 | Report | Sidebar |
 |---|---|
-| `working` | The worktree's icon pulses |
+| `working` | The row's icon, logo or letter box pulses |
 | `blocked` | Yellow name. It stays when you select the workspace |
 | `done` | The running colour, through its own `name-done` style. It does not appear on the foreground workspace, and it clears when a workspace comes to the foreground. A workspace is not in the foreground while Steward's window is out of focus |
 | `idle` | As if nothing ran |
