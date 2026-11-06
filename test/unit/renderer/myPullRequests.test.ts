@@ -468,6 +468,36 @@ describe('avatars', () => {
     expect([round('created'), round('review')]).toEqual([false, true])
   })
 
+  it('draws each owner logo in the filter, keeps it after the owner leaves the list, and drops one that fails', async () => {
+    const view = new MyPullRequestsView()
+    view.show()
+    reads[0]!.resolve(all([
+      pullRequest({ repository: 'acme/r', ownerAvatar: null }),
+      pullRequest({ repository: 'acme/s', ownerAvatar: 'https://a/acme' }),
+      pullRequest({ repository: 'ann/r', ownerAvatar: 'https://a/ann', ownerIsUser: true }),
+      pullRequest({ repository: 'zed/r', ownerAvatar: null }),
+    ]))
+    await settle()
+    const owners = () => [...view.el.querySelectorAll<HTMLElement>('.my-pulls__owner')]
+    const logos = () => owners().map((owner) => owner.querySelector('img')?.getAttribute('src') ?? null)
+    expect(owners().map((owner) => owner.textContent)).toEqual(['acme', 'ann', 'zed'])
+    expect(logos()).toEqual(['https://a/acme', 'https://a/ann', null])
+    expect(owners().map((owner) => owner.querySelector('img')?.classList.contains('my-pulls__owner-logo--round'))).toEqual([false, true, undefined])
+
+    view.show()
+    reads[1]!.resolve(all([pullRequest({ repository: 'zed/r', ownerAvatar: 'https://a/zed' })]))
+    await settle()
+    expect(logos()).toEqual(['https://a/acme', 'https://a/ann', 'https://a/zed'])
+
+    view.show()
+    reads[2]!.resolve(all([pullRequest({ repository: 'acme/r', ownerAvatar: null })]))
+    await settle()
+    expect(logos()).toEqual(['https://a/acme', 'https://a/ann', 'https://a/zed'])
+
+    owners()[0]!.querySelector('img')!.dispatchEvent(new Event('error'))
+    expect(logos()).toEqual([null, 'https://a/ann', 'https://a/zed'])
+  })
+
   it('draws no author picture and no empty part for a deleted author', async () => {
     const view = new MyPullRequestsView()
     view.show()

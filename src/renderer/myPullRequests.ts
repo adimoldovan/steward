@@ -76,10 +76,10 @@ export function metaLine(pullRequest: MyPullRequest, section: MyPullRequestsSect
  * Decoration: `alt=""`, since the text beside it names the same thing. A failed load removes it.
  * `no-referrer`, as the sidebar's logos: the avatar host has no business knowing who asked.
  */
-function avatar(url: string | null, round: boolean): HTMLElement | null {
+function avatar(url: string | null, round: boolean, block = 'my-pulls-row__avatar'): HTMLElement | null {
   if (url === null) return null
   const img = h('img', {
-    class: `my-pulls-row__avatar${round ? ' my-pulls-row__avatar--round' : ''}`,
+    class: `${block}${round ? ` ${block}--round` : ''}`,
     src: url,
     alt: '',
     loading: 'lazy',
@@ -216,7 +216,7 @@ export class MyPullRequestsView implements View {
   /** Each section's last answer, with the query it was read with. */
   private readonly shown: Partial<Record<MyPullRequestsSection, { read: GithubReadResult<MyPullRequestsList>; query: MyPullRequestsQuery }>> = {}
   /** Every owner an answer named, so an unchecked one keeps its checkbox after its pull requests are gone. */
-  private readonly knownOwners = new Set<string>()
+  private readonly knownOwners = new Map<string, { readonly logo: string | null; readonly isUser: boolean }>()
   private shownOwners = '[]'
   private ownerFilterTimer: ReturnType<typeof setTimeout> | undefined
   /** Reads started by a checkbox. A one-section read that overlaps one could leave the sections on different filters. */
@@ -289,7 +289,7 @@ export class MyPullRequestsView implements View {
           const read = result[section]
           if (read === undefined || ticket !== this.sequences[section]) continue
           this.shown[section] = { read, query }
-          if (read.status === 'ok') for (const pullRequest of read.value.items) this.knownOwners.add(pullRequest.repository.split('/')[0]!)
+          if (read.status === 'ok') for (const pullRequest of read.value.items) this.rememberOwner(pullRequest)
         }
         this.status.hidden = this.anyShown()
         this.render()
@@ -315,6 +315,13 @@ export class MyPullRequestsView implements View {
     )
   }
 
+  /** A later answer can bring the logo that an earlier one lacked, but never takes one away. */
+  private rememberOwner(pullRequest: MyPullRequest): void {
+    const owner = pullRequest.repository.split('/')[0]!
+    if ((this.knownOwners.get(owner)?.logo ?? null) !== null) return
+    this.knownOwners.set(owner, { logo: pullRequest.ownerAvatar, isUser: pullRequest.ownerIsUser })
+  }
+
   private anyShown(): boolean {
     return MY_PULL_REQUESTS_SECTIONS.some((section) => this.shown[section] !== undefined)
   }
@@ -328,16 +335,16 @@ export class MyPullRequestsView implements View {
     return ids
   }
 
-  /** Rebuilt only when an owner is added, and then the focused checkbox gets its focus back. */
+  /** Rebuilt only when an owner or a logo is added, and then the focused checkbox gets its focus back. */
   private renderOwners(): void {
-    const owners = [...this.knownOwners].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+    const owners = [...this.knownOwners].sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
     const key = JSON.stringify(owners)
     if (key !== this.shownOwners) {
       this.shownOwners = key
       const active = document.activeElement
       const focused = active instanceof HTMLInputElement && this.owners.contains(active) ? active.value : null
       this.owners.replaceChildren(
-        ...owners.map((owner) =>
+        ...owners.map(([owner, { logo, isUser }]) =>
           h(
             'label',
             { class: 'my-pulls__owner' },
@@ -351,7 +358,8 @@ export class MyPullRequestsView implements View {
                 this.ownerFilterTimer = setTimeout(() => this.load(MY_PULL_REQUESTS_SECTIONS, true), OWNER_FILTER_DELAY_MS)
               },
             }),
-            owner,
+            avatar(logo, isUser, 'my-pulls__owner-logo'),
+            h('span', { class: 'my-pulls__owner-name' }, owner),
           ),
         ),
       )

@@ -69,7 +69,7 @@ const FRAGMENT = `fragment prs on SearchResultItemConnection {
   nodes { ... on PullRequest {
     number title url isDraft state updatedAt closedAt reviewDecision
     author { login avatarUrl(size: 40) }
-    repository { nameWithOwner owner { __typename avatarUrl(size: 40) } }
+    repository { nameWithOwner owner { __typename avatarUrl(size: 48) } }
     reviewRequests(first: 20) { nodes { requestedReviewer { ... on Team { combinedSlug } } } }
     commits(last: 1) { nodes { commit { statusCheckRollup { state contexts {
       checkRunCount checkRunCountsByState { state count }
