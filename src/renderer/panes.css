@@ -127,7 +127,7 @@
 }
 
 .my-pulls__owner-logo--round {
-  border-radius: 50%;
+  border-radius: var(--radius-round);
 }
 
 .my-pulls__owner:has(input:not(:checked)) .my-pulls__owner-logo {
@@ -271,7 +271,7 @@
 }
 
 .my-pulls-row__avatar--round {
-  border-radius: 50%;
+  border-radius: var(--radius-round);
 }
 
 .my-pulls-row__worktree-chip {
@@ -300,7 +300,7 @@
   width: 8px;
   height: 8px;
   margin-right: 6px;
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   background: currentColor;
 }
 

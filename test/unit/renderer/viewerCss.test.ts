@@ -28,7 +28,7 @@ describe('viewer.css tab strip', () => {
 
   it('draws the dirty dot as a dot', () => {
     const rule = ruleFor('.tab__dot')
-    expect(rule).toContain('border-radius: 50%')
+    expect(rule).toContain('border-radius: var(--radius-round)')
     expect(rule).toContain('width: 8px')
   })
 })

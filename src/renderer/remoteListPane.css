@@ -162,7 +162,7 @@
   flex: none;
   padding: 1px 5px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: var(--text-2xs);
 }
 

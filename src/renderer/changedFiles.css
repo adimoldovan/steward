@@ -193,7 +193,7 @@
   width: 8px;
   height: 8px;
   border: 1px solid var(--fg-muted);
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   background: var(--fg-muted);
 }
 
