@@ -1,4 +1,5 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
+import { SIDEBAR_MIN_PX } from '../../src/shared/sidebarWidth.ts'
 import { clickMenuItem, launchApp, workspaceRow } from './launchApp.ts'
 
 /** `toBeVisible` passes for an element something else is drawn over, so ask what the columns' centre hits. */
@@ -59,6 +60,44 @@ test('Home shows while nothing is selected, and the settings button opens the se
     await expect(frontendRow).not.toHaveClass(/sidebar-row--selected/)
     await settingsButton.click()
     await expect(items).toHaveCount(2)
+  } finally {
+    await close()
+  }
+})
+
+test('Home and Pull Requests are two tiles side by side, stacked on the rail', async () => {
+  const { window, close } = await launchApp()
+  try {
+    const box = async (locator: Locator) => (await locator.boundingBox())!
+    const homeTile = window.locator('.sidebar-nav [title="Home"]')
+    const pullsTile = window.locator('.sidebar-nav [title="Pull Requests"]')
+    await expect(pullsTile).toBeVisible()
+
+    const home = await box(homeTile)
+    const pulls = await box(pullsTile)
+    const row = await box(workspaceRow(window, 'frontend'))
+    expect(pulls.y).toBe(home.y)
+    expect(pulls.width).toBe(home.width)
+    expect(pulls.x - (home.x + home.width)).toBeGreaterThan(0)
+    expect(home.height).toBeGreaterThanOrEqual(row.height)
+    expect((await box(window.locator('.sidebar-footer [aria-label="Settings"]'))).height, 'the footer keeps its small buttons').toBe(28)
+
+    await window.locator('.app-layout').evaluate((layout: HTMLElement, width) => layout.style.setProperty('--sidebar-width', `${width}px`), SIDEBAR_MIN_PX)
+    expect((await box(window.locator('.sidebar-shell'))).width, 'the sidebar is at its minimum width').toBe(SIDEBAR_MIN_PX)
+    // Fractional widths: scrollWidth rounds, and hides an ellipsis that a sub-pixel overflow brings.
+    expect(await pullsTile.locator('.sidebar-nav-item__label').evaluate((label) => {
+      const text = document.createRange()
+      text.selectNodeContents(label)
+      return text.getBoundingClientRect().width <= label.getBoundingClientRect().width
+    }), 'the label fits').toBe(true)
+
+    await window.locator('.titlebar__sidebar-toggle').click()
+    await expect(window.locator('.app-layout')).toHaveClass(/app-layout--sidebar-collapsed/)
+    await expect(homeTile.locator('.sidebar-nav-item__label')).toBeHidden()
+    const railHome = await box(homeTile)
+    const railPulls = await box(pullsTile)
+    expect(railPulls.y).toBeGreaterThanOrEqual(railHome.y + railHome.height)
+    expect(railHome.x + railHome.width).toBeLessThanOrEqual(44)
   } finally {
     await close()
   }
